@@ -85,7 +85,9 @@ def classify_sdk_error(message: str, *, phase: Phase) -> Classified:
         if 500 <= status <= 599:
             return Classified(ErrorCode.UNAVAILABLE, vendor_code)
         return Classified(ErrorCode.UNKNOWN, vendor_code)
-    if message.startswith(("error sending request", "builder error")):
+    if message.startswith("builder error"):
+        return Classified(ErrorCode.UNAVAILABLE, "builder_error")
+    if message.startswith("error sending request"):
         return Classified(ErrorCode.UNAVAILABLE, "connection")
     if message.startswith("Invalid command value"):
         return Classified(ErrorCode.INVALID_REFERENCE, "invalid_command")

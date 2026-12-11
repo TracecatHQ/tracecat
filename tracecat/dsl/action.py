@@ -93,6 +93,7 @@ from tracecat.storage.backends.s3 import S3ObjectStorage
 from tracecat.storage.collection import (
     COLLECTION_IO_MAX_CONCURRENCY,
     COLLECTION_IO_YIELD_EVERY,
+    get_collection_item,
     materialize_collection_values,
     store_collection,
 )
@@ -685,7 +686,11 @@ async def _store_list_result(key: str, items: list[Any]) -> StoredObject:
     return InlineObject(data=items, typename="list")
 
 
-async def _materialize_task_result(task_result: TaskResult) -> MaterializedTaskResult:
+async def _materialize_task_result(
+    task_result: TaskResult,
+    *,
+    on_bytes: Callable[[int], None] | None = None,
+) -> MaterializedTaskResult:
     """Materialize a TaskResult's StoredObject result to raw value.
 
     Handles collection_index for scatter items. When set:
@@ -694,7 +699,7 @@ async def _materialize_task_result(task_result: TaskResult) -> MaterializedTaskR
 
     Args:
         task_result: A TaskResult
-        cache: Shared cache for ExternalObject retrievals
+        on_bytes: Optional byte-budget callback charged across collection chunks/items.
 
     Returns:
         MaterializedTaskResult with raw result value
@@ -711,11 +716,18 @@ async def _materialize_task_result(task_result: TaskResult) -> MaterializedTaskR
             raw_result = await storage.retrieve(task_result.result)
         case CollectionObject() as collection:
             if task_result.collection_index is not None:
-                raw_result = await storage.retrieve(
-                    collection.at(task_result.collection_index)
-                )
+                if on_bytes is not None:
+                    raw_result = await get_collection_item(
+                        collection, task_result.collection_index, on_bytes=on_bytes
+                    )
+                else:
+                    raw_result = await storage.retrieve(
+                        collection.at(task_result.collection_index)
+                    )
             else:
-                raw_result = await materialize_collection_values(collection)
+                raw_result = await materialize_collection_values(
+                    collection, on_bytes=on_bytes
+                )
         case _:
             raise TypeError(
                 "Expected TaskResult.result to be a StoredObject, "
@@ -730,10 +742,41 @@ async def _materialize_task_result(task_result: TaskResult) -> MaterializedTaskR
     )
 
 
+class _MaterializationByteBudget:
+    """Shared cumulative byte budget for one materialize_context() call."""
+
+    __slots__ = ("max_bytes", "used_bytes")
+
+    def __init__(self, max_bytes: int) -> None:
+        self.max_bytes = max_bytes
+        self.used_bytes = 0
+
+    def consume(self, size_bytes: int) -> None:
+        if size_bytes <= 0:
+            return
+        self.used_bytes += size_bytes
+        if self.used_bytes > self.max_bytes:
+            raise MaterializedContextLimitError(
+                "Action input context exceeds maximum materialized size "
+                f"({self.used_bytes} bytes > {self.max_bytes} bytes)"
+            )
+
+
+class MaterializedContextLimitError(TracecatException):
+    """Raised when an action's externalized input context exceeds the host byte cap."""
+
+
 def _materialization_error_classification(
     error: Exception,
 ) -> RuntimeErrorClassification:
     """Classify one StoredObject materialization failure."""
+    if isinstance(error, MaterializedContextLimitError):
+        return RuntimeErrorClassification.user(
+            kind=RuntimeErrorKind.SANDBOX_RESOURCE_LIMIT_EXCEEDED,
+            message=str(error),
+            retry_disposition=RetryDisposition.NON_RETRYABLE,
+            cause=error,
+        )
     retryable = is_retryable_storage_transport_error(error)
     return RuntimeErrorClassification.platform(
         kind=(
@@ -822,6 +865,8 @@ def _result_persistence_error_classification(
 
 def _agent_preparation_error_classification(
     error: Exception,
+    *,
+    retryable: bool = True,
 ) -> RuntimeErrorClassification:
     """Classify agent argument preparation at its typed activity boundary."""
     if isinstance(error, (TracecatException, ValidationError, UserError)):
@@ -834,9 +879,29 @@ def _agent_preparation_error_classification(
     return RuntimeErrorClassification.platform(
         kind=RuntimeErrorKind.WORKFLOW_AGENT_PREPARATION_FAILED,
         message="Tracecat could not prepare the agent action",
-        retry_disposition=RetryDisposition.RETRYABLE,
+        retry_disposition=(
+            RetryDisposition.RETRYABLE if retryable else RetryDisposition.NON_RETRYABLE
+        ),
         cause=error,
     )
+
+
+def _agent_preparation_compute_error_classification(
+    error: Exception,
+) -> RuntimeErrorClassification:
+    """Classify deterministic compute/validation failures during agent arg building."""
+    return _agent_preparation_error_classification(error, retryable=False)
+
+
+def _external_stored_object_bytes(stored: StoredObject) -> int:
+    """Return known externalized payload size in bytes for OOM budgeting."""
+    match stored:
+        case ExternalObject(ref=ref):
+            return max(0, ref.size_bytes)
+        case CollectionObject(manifest_ref=ref):
+            return max(0, ref.size_bytes)
+        case _:
+            return 0
 
 
 async def materialize_context(ctx: ExecutionContext) -> MaterializedExecutionContext:
@@ -880,14 +945,43 @@ async def materialize_context(ctx: ExecutionContext) -> MaterializedExecutionCon
         if trigger := ctx.get("TRIGGER"):
             validated_trigger = StoredObjectValidator.validate_python(trigger)
 
+        max_context_bytes = config.TRACECAT__EXECUTOR_MAX_MATERIALIZED_CONTEXT_BYTES
+        budget = (
+            _MaterializationByteBudget(max_context_bytes)
+            if max_context_bytes > 0
+            else None
+        )
+        on_bytes = budget.consume if budget is not None else None
+        if budget is not None:
+            for _, task_result in validated_actions:
+                budget.consume(_external_stored_object_bytes(task_result.result))
+            if validated_trigger is not None:
+                budget.consume(_external_stored_object_bytes(validated_trigger))
+
         action_refs.extend(ref for ref, _ in validated_actions)
-        coros = [
-            _materialize_task_result(task_result)
+        coros: list[Coroutine[Any, Any, Any]] = [
+            _materialize_task_result(task_result, on_bytes=on_bytes)
             for _, task_result in validated_actions
         ]
         if validated_trigger is not None:
             trigger_task_idx = len(action_refs)
-            coros.append(retrieve_stored_object(validated_trigger))
+            if isinstance(validated_trigger, CollectionObject) and on_bytes is not None:
+                if validated_trigger.index is not None:
+                    coros.append(
+                        get_collection_item(
+                            validated_trigger,
+                            validated_trigger.index,
+                            on_bytes=on_bytes,
+                        )
+                    )
+                else:
+                    coros.append(
+                        materialize_collection_values(
+                            validated_trigger, on_bytes=on_bytes
+                        )
+                    )
+            else:
+                coros.append(retrieve_stored_object(validated_trigger))
 
         materialized_results = await asyncio.gather(*coros)
 
@@ -1247,7 +1341,12 @@ class DSLActivities:
         with activity_error_boundary(_agent_preparation_error_classification):
             evaluated = await _evaluate_agent_args(input)
             await _apply_mcp_servers(evaluated.args, input=input)
-            return AgentActionArgs(**evaluated.args, environment=evaluated.environment)
+            with activity_error_boundary(
+                _agent_preparation_compute_error_classification
+            ):
+                return AgentActionArgs(
+                    **evaluated.args, environment=evaluated.environment
+                )
 
     @staticmethod
     @activity.defn
@@ -1263,14 +1362,24 @@ class DSLActivities:
                 registry_lock=input.registry_lock,
                 environment=evaluated.environment,
             ):
-                prepared = await prepare_slackbot(
-                    event=evaled_args.get("event"),
-                    prompt=evaled_args["prompt"],
-                    instructions=evaled_args["instructions"],
-                    channel_id=evaled_args["channel_id"],
-                    actions=evaled_args.get("actions"),
-                    limit_messages=evaled_args.get("limit_messages", 5),
-                )
+                try:
+                    prepared = await prepare_slackbot(
+                        event=evaled_args.get("event"),
+                        prompt=evaled_args["prompt"],
+                        instructions=evaled_args["instructions"],
+                        channel_id=evaled_args["channel_id"],
+                        actions=evaled_args.get("actions"),
+                        limit_messages=evaled_args.get("limit_messages", 5),
+                    )
+                except (KeyError, ValueError) as error:
+                    raise_application_error_from_classification(
+                        RuntimeErrorClassification.user(
+                            kind=RuntimeErrorKind.WORKFLOW_AGENT_INPUT_INVALID,
+                            message="The agent action inputs are invalid",
+                            retry_disposition=RetryDisposition.NON_RETRYABLE,
+                            cause=error,
+                        )
+                    )
                 try:
                     for key in ("event", "prompt", "channel_id", "limit_messages"):
                         evaled_args.pop(key, None)
@@ -1278,12 +1387,15 @@ class DSLActivities:
                     evaled_args["instructions"] = prepared.instructions
                     evaled_args["actions"] = prepared.actions
                     await _apply_mcp_servers(evaled_args, input=input)
-                    return PreparedSlackbot(
-                        args=AgentActionArgs(
-                            **evaled_args, environment=evaluated.environment
-                        ),
-                        context=prepared.context,
-                    )
+                    with activity_error_boundary(
+                        _agent_preparation_compute_error_classification
+                    ):
+                        return PreparedSlackbot(
+                            args=AgentActionArgs(
+                                **evaled_args, environment=evaluated.environment
+                            ),
+                            context=prepared.context,
+                        )
                 except BaseException:
                     # Slack was already acked; clear it even on cancellation.
                     try:
@@ -1314,9 +1426,12 @@ class DSLActivities:
         """Build PresetAgentActionArgs via the shared _evaluate_agent_args helper."""
         with activity_error_boundary(_agent_preparation_error_classification):
             evaluated = await _evaluate_agent_args(input)
-            return PresetAgentActionArgs(
-                **evaluated.args, environment=evaluated.environment
-            )
+            with activity_error_boundary(
+                _agent_preparation_compute_error_classification
+            ):
+                return PresetAgentActionArgs(
+                    **evaluated.args, environment=evaluated.environment
+                )
 
     @staticmethod
     @activity.defn
@@ -1455,30 +1570,35 @@ async def _evaluate_agent_args(
 ) -> _EvaluatedAgentArgs:
     """Resolve environment and VARS, materialize the operand, and evaluate templated args."""
     operand = input.operand
-    materialized = await materialize_context(operand)
-    environment = await asyncio.to_thread(
-        _resolve_environment,
-        input.task_environment,
-        input.default_environment,
-        materialized,
-    )
-    collected = await asyncio.to_thread(collect_expressions, input.args)
-    if collected.variables:
-        workspace_variables = await get_workspace_variables(
-            variable_exprs=collected.variables,
-            environment=environment,
-            role=input.role,
+    with activity_error_boundary(_materialization_error_classification):
+        materialized = await materialize_context(operand)
+    with activity_error_boundary(_agent_preparation_compute_error_classification):
+        environment = await asyncio.to_thread(
+            _resolve_environment,
+            input.task_environment,
+            input.default_environment,
+            materialized,
         )
+        collected = await asyncio.to_thread(collect_expressions, input.args)
+    if collected.variables:
+        with activity_error_boundary(_agent_preparation_error_classification):
+            workspace_variables = await get_workspace_variables(
+                variable_exprs=collected.variables,
+                environment=environment,
+                role=input.role,
+            )
         if workspace_variables:
             operand["VARS"] = workspace_variables
-            materialized = await materialize_context(operand)
-    args = _strip_string_values(input.args)
-    evaluated_args = await asyncio.to_thread(
-        eval_templated_object, args, operand=materialized
-    )
-    # Action args must never override the server-resolved environment.
-    evaluated_args.pop("environment", None)
-    return _EvaluatedAgentArgs(args=evaluated_args, environment=environment)
+            with activity_error_boundary(_materialization_error_classification):
+                materialized = await materialize_context(operand)
+    with activity_error_boundary(_agent_preparation_compute_error_classification):
+        args = _strip_string_values(input.args)
+        evaluated_args = await asyncio.to_thread(
+            eval_templated_object, args, operand=materialized
+        )
+        # Action args must never override the server-resolved environment.
+        evaluated_args.pop("environment", None)
+        return _EvaluatedAgentArgs(args=evaluated_args, environment=environment)
 
 
 def _subflow_error_classification(error: Exception) -> RuntimeErrorClassification:

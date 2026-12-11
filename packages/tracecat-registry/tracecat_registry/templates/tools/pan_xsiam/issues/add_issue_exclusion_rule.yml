@@ -1,0 +1,37 @@
+type: action
+definition:
+  title: Add issue exclusion rule
+  description: "This endpoint creates an issue exclusion rule from a condition on issue fields. Set apply_on_existing_issues to true to also exclude the existing issues that match the condition. Calls POST /public_api/v1/issue/exclusion_rules/add/."
+  display_group: Palo Alto Networks (Cortex XSIAM)
+  doc_url: https://cortex-docs.paloaltonetworks.com/xsiam-api/issues-apis/issues#post-public_api-v1-issue-exclusion_rules-add
+  namespace: tools.pan_xsiam
+  name: add_issue_exclusion_rule
+  secrets:
+    - name: pan_xsiam
+      keys:
+        - PAN_XSIAM_API_KEY
+        - PAN_XSIAM_API_KEY_ID
+  expects:
+    request_data:
+      # Generic: Cortex XSIAM validates optional body fields strictly and rejects
+      # explicit null, and a literal payload map cannot omit an unset optional.
+      type: dict[str, Any]
+      description: "API-native request_data object for POST /public_api/v1/issue/exclusion_rules/add/. Documented fields: name (string, required), comment (string), rule_condition (object, required), status (string), apply_on_existing_issues (boolean)."
+    base_url:
+      type: str | None
+      description: "Cortex XSIAM API base URL (FQDN) for your tenant, e.g. https://api-yourtenant.xdr.us.paloaltonetworks.com. Falls back to the workspace variable pan_xsiam.base_url."
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.pan_xsiam.base_url }}/public_api/v1/issue/exclusion_rules/add/
+        method: POST
+        headers:
+          Authorization: ${{ SECRETS.pan_xsiam.PAN_XSIAM_API_KEY }}
+          x-xdr-auth-id: ${{ SECRETS.pan_xsiam.PAN_XSIAM_API_KEY_ID }}
+          Accept: application/json
+          Content-Type: application/json
+        payload:
+          request_data: ${{ inputs.request_data }}
+  returns: ${{ steps.request.result }}

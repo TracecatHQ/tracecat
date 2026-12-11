@@ -1,0 +1,50 @@
+type: action
+definition:
+  title: "Update case"
+  description: "Update fields on a Salesforce Case record."
+  display_group: Salesforce (Service Cloud)
+  doc_url: https://developer.salesforce.com/docs/atlas.en-us.api_rest.meta/api_rest/resources_sobject_retrieve_patch.htm
+  namespace: tools.salesforce
+  name: update_case
+  secrets:
+    - type: oauth
+      provider_id: salesforce
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: salesforce
+      grant_type: client_credentials
+      optional: true
+    - name: salesforce
+      keys: [SALESFORCE_ACCESS_TOKEN]
+      optional: true
+  expects:
+    base_url:
+      type: str | None
+      description: "Salesforce instance URL (My Domain)."
+      default: null
+    apiVersion:
+      type: str
+      description: "REST API version without the leading v, for example 65.0."
+    id:
+      type: str
+      description: "The unique ID of the Case record."
+    fields:
+      # Salesforce accepts a free-form map of standard and custom Case fields.
+      type: dict[str, Any]
+      description: "Case field API names and updated values."
+    If_Unmodified_Since:
+      type: str | None
+      description: "Update the record only if it has not been modified since this HTTP date."
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.salesforce.base_url }}/services/data/v${{ FN.url_encode(inputs.apiVersion) }}/sobjects/Case/${{ FN.url_encode(inputs.id) }}
+        method: PATCH
+        headers:
+          Authorization: Bearer ${{ SECRETS.salesforce_oauth.SALESFORCE_USER_TOKEN || SECRETS.salesforce_oauth.SALESFORCE_SERVICE_TOKEN || SECRETS.salesforce.SALESFORCE_ACCESS_TOKEN }}
+          If-Unmodified-Since: ${{ inputs.If_Unmodified_Since }}
+        payload: ${{ inputs.fields }}
+  returns: ${{ steps.request.result }}

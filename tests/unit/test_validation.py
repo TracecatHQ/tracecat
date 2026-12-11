@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import UUID
 
 import pytest
-from pydantic import SecretStr, ValidationError
+from pydantic import SecretStr, TypeAdapter, ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from tracecat_registry import RegistryOAuthSecret, registry
@@ -51,11 +51,21 @@ from tracecat.registry.versions.schemas import RegistryVersionManifestAction
 from tracecat.registry.versions.service import RegistryVersionsService
 from tracecat.tiers import defaults as tier_defaults
 from tracecat.validation.schemas import (
+    ValidationDetail,
     ValidationResultType,
 )
 from tracecat.validation.service import validate_dsl, validate_registry_action_args
 
 TEST_VERSION = "test-version"
+
+
+def test_validation_detail_uses_none_for_empty_pydantic_location() -> None:
+    with pytest.raises(ValidationError) as exc_info:
+        TypeAdapter(int).validate_python("not-an-integer")
+
+    details = ValidationDetail.list_from_pydantic(exc_info.value)
+
+    assert details[0].loc is None
 
 
 async def create_manifest_for_actions(

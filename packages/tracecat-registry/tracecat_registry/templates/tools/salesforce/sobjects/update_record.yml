@@ -1,0 +1,49 @@
+type: action
+definition:
+  title: Update record
+  description: "Updates a record based on the specified object and record ID. Field values provided in the request body replace the existing values. Containment examples: deactivate a user with sObject `User` and `{\"IsActive\": false}`; freeze a user with sObject `UserLogin`, the UserLogin ID, and `{\"IsFrozen\": true}`."
+  display_group: Salesforce
+  doc_url: https://developer.salesforce.com/docs/atlas.en-us.api_rest.meta/api_rest/resources_sobject_retrieve_patch.htm
+  namespace: tools.salesforce
+  name: update_record
+  secrets:
+    - type: oauth
+      provider_id: salesforce
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: salesforce
+      grant_type: client_credentials
+      optional: true
+    - name: salesforce
+      keys: [SALESFORCE_ACCESS_TOKEN]
+      optional: true
+  expects:
+    sObject:
+      type: str
+      description: "The name of the object. For example, Account."
+    id:
+      type: str
+      description: "The identifier of the record. For example, 001R0000005hDFYIA2."
+    fields:
+      # Generic: an sObject's field map differs per object and includes custom fields.
+      type: dict[str, Any]
+      description: "Field names and the new values to set on the record, for example `{\"IsActive\": false}`."
+    base_url:
+      type: str | None
+      description: "Salesforce My Domain URL, for example https://MyDomainName.my.salesforce.com. Defaults to the `salesforce.base_url` workspace variable."
+      default: null
+    apiVersion:
+      type: str
+      description: "REST API version without the leading v, for example 65.0."
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.salesforce.base_url }}/services/data/v${{ FN.url_encode(inputs.apiVersion) }}/sobjects/${{ FN.url_encode(inputs.sObject) }}/${{ FN.url_encode(inputs.id) }}
+        method: PATCH
+        headers:
+          Authorization: Bearer ${{ SECRETS.salesforce_oauth.SALESFORCE_USER_TOKEN || SECRETS.salesforce_oauth.SALESFORCE_SERVICE_TOKEN || SECRETS.salesforce.SALESFORCE_ACCESS_TOKEN }}
+          Accept: application/json
+        payload: ${{ inputs.fields }}
+  returns: ${{ steps.request.result }}

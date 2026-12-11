@@ -34,6 +34,7 @@ GOOGLE_NAMESPACES = (
     "google_docs",
     "google_slides",
     "google_forms",
+    "google_vault",
     "google_directory",
     "google_reports",
     "google_alert_center",

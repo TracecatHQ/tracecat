@@ -236,5 +236,15 @@ def test_github_template_credential_priority(path: Path) -> None:
             " || SECRETS.github_oauth.GITHUB_USER_TOKEN"
             " || SECRETS.github_app_oauth.GITHUB_APP_SERVICE_TOKEN }}"
         )
+    # GitHub Apps can't call GET /enterprises/{enterprise}/audit-log, so the
+    # OAuth app user token (read:audit_log) goes first.
+    if path.relative_to(path.parents[1]) == Path(
+        "organization/get_enterprise_audit_log.yml"
+    ):
+        expected = (
+            "Bearer ${{ SECRETS.github_oauth.GITHUB_USER_TOKEN"
+            " || SECRETS.github_app_oauth.GITHUB_APP_USER_TOKEN"
+            " || SECRETS.github_app_oauth.GITHUB_APP_SERVICE_TOKEN }}"
+        )
     assert expected in raw
     assert raw.count("SECRETS.") == (4 if gist else 3)

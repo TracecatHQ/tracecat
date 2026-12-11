@@ -1,0 +1,9 @@
+{"provider": {"name":"ModelScope","api":"https://api-inference.modelscope.cn/v1","has_logo":true}, "models": [
+{"id":"Qwen/Qwen3-235B-A22B-Instruct-2507","base_model":"alibaba/qwen3-235b-a22b-instruct-2507","price":null,"name":"Qwen3 235B A22B Instruct 2507","output_limit":131072},
+{"id":"Qwen/Qwen3-235B-A22B-Thinking-2507","base_model":"alibaba/qwen3-235b-a22b-thinking-2507","price":null,"name":"Qwen3-235B-A22B-Thinking-2507","output_limit":131072},
+{"id":"Qwen/Qwen3-30B-A3B-Instruct-2507","base_model":"alibaba/qwen3-30b-a3b-instruct-2507","price":null,"name":"Qwen3 30B A3B Instruct 2507"},
+{"id":"Qwen/Qwen3-30B-A3B-Thinking-2507","base_model":null,"price":null,"name":"Qwen3 30B A3B Thinking 2507","type":"chat","context_window":262144,"input_limit":null,"output_limit":32768,"input_modalities":["text"],"output_modalities":["text"],"supports_tools":true,"supports_tool_choice":false,"supports_structured_output":false,"supports_reasoning":true,"reasoning_levels":null,"default_reasoning_level":null},
+{"id":"Qwen/Qwen3-Coder-30B-A3B-Instruct","base_model":"alibaba/qwen3-coder-30b-a3b-instruct","price":null,"name":"Qwen3 Coder 30B A3B Instruct"},
+{"id":"ZhipuAI/GLM-4.5","base_model":"zhipuai/glm-4.5","price":null,"reasoning_levels":["off","high"]},
+{"id":"ZhipuAI/GLM-4.6","base_model":"zhipuai/glm-4.6","price":null,"output_limit":98304,"reasoning_levels":["off","high"]}
+]}

@@ -213,14 +213,6 @@
       "icon": "https://www.google.com/s2/favicons?domain=zscaler.com&sz=128"
     },
     {
-      "slug": "palo-alto-mcp",
-      "name": "Palo Alto Networks",
-      "description": "Investigate incidents and assets on Cortex XSIAM and XDR",
-      "category": "Network",
-      "status": "coming_soon",
-      "icon": "https://cdn.simpleicons.org/paloaltonetworks"
-    },
-    {
       "slug": "hubspot-mcp",
       "name": "HubSpot",
       "description": "Search, read, and update HubSpot CRM records",
@@ -500,6 +492,34 @@
       "description": "Run DataPrime queries, investigate logs, spans, and metrics, and manage SIEM alerts and cases in Coralogix",
       "category": "SIEM / Datalake",
       "icon": "https://coralogix.com/docs/img/logo.svg"
+    },
+    {
+      "slug": "anvilogic-docs-mcp",
+      "name": "Anvilogic (Documentation)",
+      "description": "Search and read Anvilogic's public product documentation",
+      "category": "SIEM / Datalake",
+      "icon": "https://cdn.prod.website-files.com/6a4cfd0a31bb60a376cd1ee9/6a4cfd0a31bb60a376cd2f1f_anvilogic-icon.svg"
+    },
+    {
+      "slug": "salesforce-mcp",
+      "name": "Salesforce (Platform)",
+      "description": "Query and retrieve Salesforce records using the read-only sObject server",
+      "category": "CRM",
+      "icon": "https://images.ctfassets.net/ct4bxoykjwgb/4d9QNKh54Xnpy6bT3mgffN/0da717aa8debd3941435a18bce842d80/logo-salesforce-no-type.svg"
+    },
+    {
+      "slug": "flashpoint-mcp",
+      "name": "Flashpoint (Ignite)",
+      "description": "Research threat intelligence and investigate indicators with Flashpoint",
+      "category": "Threat Intelligence",
+      "icon": "https://flashpoint.io/favicon.ico"
+    },
+    {
+      "slug": "spycloud-mcp",
+      "name": "SpyCloud (Investigations)",
+      "description": "Research exposure and breach intelligence with SpyCloud Investigations",
+      "category": "Threat Intelligence",
+      "icon": "https://spycloud.com/wp-content/uploads/2025/04/cropped-fav-icon-32x32.png"
     }
   ]
 }

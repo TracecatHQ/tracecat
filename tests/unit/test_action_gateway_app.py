@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 
 import pytest
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.exceptions import RequestValidationError
 from fastapi.testclient import TestClient
 
@@ -15,9 +15,17 @@ from tracecat.db.exceptions import AuthPoolExhaustedError
 from tracecat.dsl.enums import PlatformAction
 from tracecat.executor.action_gateway import app as action_gateway_app
 from tracecat.executor.action_gateway.app import (
+    _add_exception_handlers,
     create_app,
     request_logging_middleware,
     validation_exception_handler,
+)
+from tracecat.executor.action_gateway.db_gate import GatewayAdmissionRefusedError
+from tracecat.executor.action_gateway.error_tracker import (
+    ACTION_GATEWAY_ERROR_OWNER_HEADER,
+    ACTION_GATEWAY_PLATFORM_ERROR_OWNER,
+    clear_recorded_platform_gateway_errors,
+    has_recorded_platform_gateway_error,
 )
 from tracecat.executor.action_gateway.policy import (
     enforce_agent_script_gateway_access,
@@ -286,3 +294,65 @@ def test_all_action_gateway_routes_enforce_agent_script_policy() -> None:
             dependency.call for dependency in route.dependant.dependencies
         }
         assert enforce_agent_script_gateway_access in dependency_calls, route.path
+
+
+def test_action_gateway_tags_platform_5xx_and_omits_4xx_and_tenant_busy() -> None:
+    """Action Gateway sets X-Tracecat-Error-Owner: platform only on platform 5xx."""
+    clear_recorded_platform_gateway_errors()
+    app = FastAPI()
+    app.middleware("http")(request_logging_middleware)
+    _add_exception_handlers(app)
+
+    @app.get("/boom-500")
+    async def boom_500() -> None:
+        raise RuntimeError("unhandled")
+
+    @app.get("/boom-auth-pool")
+    async def boom_auth_pool() -> None:
+        raise AuthPoolExhaustedError("pool exhausted")
+
+    @app.get("/boom-tenant-busy")
+    async def boom_tenant_busy() -> None:
+        raise GatewayAdmissionRefusedError(retry_after_seconds=2)
+
+    @app.get("/boom-404")
+    async def boom_404() -> None:
+        raise HTTPException(status_code=404, detail="missing")
+
+    try:
+        with TestClient(app, raise_server_exceptions=False) as client:
+            resp_500 = client.get(
+                "/boom-500", headers={"Authorization": "Bearer tok-500"}
+            )
+            assert resp_500.status_code == 500
+            assert (
+                resp_500.headers.get(ACTION_GATEWAY_ERROR_OWNER_HEADER)
+                == ACTION_GATEWAY_PLATFORM_ERROR_OWNER
+            )
+            assert has_recorded_platform_gateway_error("tok-500") is True
+
+            resp_503 = client.get(
+                "/boom-auth-pool", headers={"Authorization": "Bearer tok-503"}
+            )
+            assert resp_503.status_code == 503
+            assert (
+                resp_503.headers.get(ACTION_GATEWAY_ERROR_OWNER_HEADER)
+                == ACTION_GATEWAY_PLATFORM_ERROR_OWNER
+            )
+            assert has_recorded_platform_gateway_error("tok-503") is True
+
+            resp_busy = client.get(
+                "/boom-tenant-busy", headers={"Authorization": "Bearer tok-busy"}
+            )
+            assert resp_busy.status_code == 503
+            assert ACTION_GATEWAY_ERROR_OWNER_HEADER not in resp_busy.headers
+            assert has_recorded_platform_gateway_error("tok-busy") is False
+
+            resp_404 = client.get(
+                "/boom-404", headers={"Authorization": "Bearer tok-404"}
+            )
+            assert resp_404.status_code == 404
+            assert ACTION_GATEWAY_ERROR_OWNER_HEADER not in resp_404.headers
+            assert has_recorded_platform_gateway_error("tok-404") is False
+    finally:
+        clear_recorded_platform_gateway_errors()

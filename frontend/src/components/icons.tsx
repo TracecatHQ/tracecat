@@ -57,7 +57,6 @@ import {
   Network,
   Newspaper,
   Plug2,
-  Radar,
   Repeat,
   ScanSearch,
   Search,
@@ -566,18 +565,29 @@ export const UDFIcons: Record<string, (props: CustomIconProps) => JSX.Element> =
     }),
     "tools.servicenow": createIconRenderer(ServiceNowIcon),
     "tools.workday": createIconRenderer(WorkdayIcon),
+    "tools.zoom": createIconRenderer(ZoomIcon),
     "tools.deel": createIconRenderer(DeelIcon),
     "tools.slack": createIconRenderer(SlackIcon),
     "tools.slack_blocks": createIconRenderer(SlackIcon),
     "tools.hubspot": createIconRenderer(HubSpotIcon),
     "tools.jira": createIconRenderer(JiraIcon),
     "tools.jira_service_management": createIconRenderer(AtlassianIcon),
+    "tools.atlassian_admin": createIconRenderer(AtlassianIcon),
     "tools.github": createIconRenderer(GitHubIcon),
     "tools.microsoft_defender_endpoint": createIconRenderer(
       MicrosoftDefenderIcon
     ),
+    "tools.microsoft_defender_office365": createIconRenderer(
+      MicrosoftDefenderIcon
+    ),
+    "tools.microsoft_defender_identity": createIconRenderer(
+      MicrosoftDefenderIcon
+    ),
+    "tools.microsoft_defender_cloud": createIconRenderer(MicrosoftDefenderIcon),
     "tools.microsoft_defender_xdr": createIconRenderer(MicrosoftDefenderIcon),
     "tools.microsoft_entra": createIconRenderer(MicrosoftEntraIcon),
+    "tools.microsoft_intune": createIconRenderer(MicrosoftIntuneIcon),
+    "tools.microsoft_onedrive": createIconRenderer(MicrosoftOneDriveIcon),
     "tools.microsoft_graph_sdk": createIconRenderer(MicrosoftGraphIcon),
     "tools.microsoft_graph_security": createIconRenderer(MicrosoftGraphIcon),
     "tools.microsoft_outlook": createIconRenderer(MicrosoftOutlookIcon),
@@ -591,6 +601,7 @@ export const UDFIcons: Record<string, (props: CustomIconProps) => JSX.Element> =
     "tools.azure_compute": createIconRenderer(AzureManagementIcon),
     "tools.azure_container_registry": createIconRenderer(AzureManagementIcon),
     "tools.azure_cosmos_db": createIconRenderer(AzureManagementIcon),
+    "tools.azure_data_explorer": createIconRenderer(AzureManagementIcon),
     "tools.azure_key_vault": createIconRenderer(AzureManagementIcon),
     "tools.azure_kubernetes_service": createIconRenderer(AzureManagementIcon),
     "tools.azure_network": createIconRenderer(AzureManagementIcon),
@@ -617,6 +628,7 @@ export const UDFIcons: Record<string, (props: CustomIconProps) => JSX.Element> =
     "tools.gmail": createIconRenderer(GmailIcon),
     "tools.google_slides": createIconRenderer(GoogleSlidesIcon),
     "tools.google_forms": createIconRenderer(GoogleFormsIcon),
+    "tools.google_vault": createIconRenderer(GoogleVaultIcon),
     "tools.google_directory": createIconRenderer(GoogleIcon),
     "tools.google_reports": createIconRenderer(GoogleIcon),
     "tools.google_alert_center": createIconRenderer(GoogleIcon),
@@ -636,6 +648,8 @@ export const UDFIcons: Record<string, (props: CustomIconProps) => JSX.Element> =
     "tools.amazon_redshift": createIconRenderer(AwsIcon),
     "tools.aws_auto_scaling": createIconRenderer(AwsIcon),
     "tools.aws_cloudtrail": createIconRenderer(AwsIcon),
+    "tools.aws_cloudwatch_logs": createIconRenderer(AwsIcon),
+    "tools.aws_codebuild": createIconRenderer(AwsIcon),
     "tools.aws_config": createIconRenderer(AwsIcon),
     "tools.aws_identity_center": createIconRenderer(AwsIcon),
     "tools.aws_organizations": createIconRenderer(AwsIcon),
@@ -657,8 +671,10 @@ export const UDFIcons: Record<string, (props: CustomIconProps) => JSX.Element> =
     "tools.pan_os": createIconRenderer(PaloAltoIcon),
     "tools.pan_prisma": createIconRenderer(PaloAltoIcon),
     "tools.pan_strata": createIconRenderer(PaloAltoIcon),
+    "tools.pan_xsiam": createIconRenderer(PaloAltoIcon),
     "tools.proofpoint_tap": createIconRenderer(ProofpointIcon),
     "tools.proofpoint_threat_protection": createIconRenderer(ProofpointIcon),
+    "tools.push_security": createIconRenderer(PushSecurityIcon),
     "tools.runreveal": createIconRenderer(RunRevealIcon),
     "tools.spur": createIconRenderer(SpurIcon),
     "tools.swif": createIconRenderer(SwifIcon),
@@ -688,6 +704,12 @@ export const UDFIcons: Record<string, (props: CustomIconProps) => JSX.Element> =
     "tools.recorded_future": createIconRenderer(RecordedFutureIcon),
     "tools.snowflake": createIconRenderer(SnowflakeIcon),
     "tools.zendesk": createIconRenderer(ZendeskIcon),
+    "tools.flashpoint": createCatalogIconRenderer("flashpoint_mcp"),
+    "tools.gurucul": createCatalogIconRenderer("gurucul", {
+      wrapperClassName: "dark:bg-white",
+    }),
+    "tools.salesforce": createCatalogIconRenderer("salesforce_mcp"),
+    "tools.spycloud": createCatalogIconRenderer("spycloud_mcp"),
     // MCP catalog raster brand marks reused for tool namespaces
     "tools.cloudflare_sdk": createCatalogIconRenderer("cloudflare_mcp"),
     "tools.cloudflare_waf": createCatalogIconRenderer("cloudflare_mcp"),
@@ -840,10 +862,7 @@ export const UDFIcons: Record<string, (props: CustomIconProps) => JSX.Element> =
       Fingerprint,
       "bg-red-500/10 text-red-600 dark:text-red-400"
     ),
-    "tools.threatstream": createColoredLucideRenderer(
-      Radar,
-      "bg-violet-500/10 text-violet-600 dark:text-violet-400"
-    ),
+    "tools.threatstream": createIconRenderer(AnomaliIcon),
     "tools.urlhaus": createColoredLucideRenderer(
       Link,
       "bg-rose-500/10 text-rose-600 dark:text-rose-400"
@@ -908,6 +927,16 @@ export const providerIcons: Record<
   microsoft_entra: ({ className, ...rest }) => (
     <div className={className}>
       <MicrosoftEntraIcon {...rest} />
+    </div>
+  ),
+  microsoft_intune: ({ className, ...rest }) => (
+    <div className={className}>
+      <MicrosoftIntuneIcon {...rest} />
+    </div>
+  ),
+  microsoft_onedrive: ({ className, ...rest }) => (
+    <div className={className}>
+      <MicrosoftOneDriveIcon {...rest} />
     </div>
   ),
   microsoft_teams: ({ className, ...rest }) => (
@@ -1030,6 +1059,11 @@ export const providerIcons: Record<
       <GoogleFormsIcon {...rest} />
     </div>
   ),
+  google_vault: ({ className, ...rest }) => (
+    <div className={className}>
+      <GoogleVaultIcon {...rest} />
+    </div>
+  ),
   github: ({ className, ...rest }) => (
     <div className={className}>
       <GitHubIcon {...rest} />
@@ -1055,9 +1089,19 @@ export const providerIcons: Record<
       <WorkdayIcon {...rest} />
     </div>
   ),
+  salesforce: ({ className, ...rest }) => (
+    <div className={className}>
+      <SalesforceIcon {...rest} />
+    </div>
+  ),
   deel: ({ className, ...rest }) => (
     <div className={className}>
       <DeelIcon {...rest} />
+    </div>
+  ),
+  zoom: ({ className, ...rest }) => (
+    <div className={className}>
+      <ZoomIcon {...rest} />
     </div>
   ),
   databricks: ({ className, ...rest }) => (
@@ -1229,6 +1273,11 @@ export const secretIcons: Record<
       <GmailIcon {...rest} />
     </div>
   ),
+  okta: ({ className, ...rest }) => (
+    <div className={className}>
+      <OktaIcon {...rest} />
+    </div>
+  ),
   slack: ({ className, iconClassName, flairsize: _ignored, ...rest }) => (
     <div className={cn("!rounded-sm", className)}>
       <SlackIcon {...rest} className={cn("size-full", iconClassName)} />
@@ -1244,9 +1293,19 @@ export const secretIcons: Record<
       <WorkdayIcon {...rest} />
     </div>
   ),
+  salesforce: ({ className, ...rest }) => (
+    <div className={className}>
+      <SalesforceIcon {...rest} />
+    </div>
+  ),
   deel: ({ className, ...rest }) => (
     <div className={className}>
       <DeelIcon {...rest} />
+    </div>
+  ),
+  zoom: ({ className, ...rest }) => (
+    <div className={className}>
+      <ZoomIcon {...rest} />
     </div>
   ),
   github: ({ className, ...rest }) => (
@@ -1269,12 +1328,22 @@ export const secretIcons: Record<
       <JiraIcon {...rest} />
     </div>
   ),
+  atlassian_admin: ({ className, ...rest }) => (
+    <div className={className}>
+      <AtlassianIcon {...rest} />
+    </div>
+  ),
   pan_os: ({ className, ...rest }) => (
     <div className={className}>
       <PaloAltoIcon {...rest} />
     </div>
   ),
   pan_prisma: ({ className, ...rest }) => (
+    <div className={className}>
+      <PaloAltoIcon {...rest} />
+    </div>
+  ),
+  pan_xsiam: ({ className, ...rest }) => (
     <div className={className}>
       <PaloAltoIcon {...rest} />
     </div>
@@ -1292,6 +1361,11 @@ export const secretIcons: Record<
   spur: ({ className, ...rest }) => (
     <div className={className}>
       <SpurIcon {...rest} />
+    </div>
+  ),
+  push_security: ({ className, ...rest }) => (
+    <div className={className}>
+      <PushSecurityIcon {...rest} />
     </div>
   ),
   swif: ({ className, ...rest }) => (
@@ -1750,6 +1824,30 @@ export function WazuhIcon({ className, ...rest }: IconProps) {
   )
 }
 
+/** Anomali brand mark, rendered in the current text color. */
+export function AnomaliIcon({ className, ...rest }: IconProps) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      width="100%"
+      height="100%"
+      viewBox="0 -3 71 71"
+      preserveAspectRatio="xMidYMid meet"
+      className={className}
+      {...rest}
+    >
+      <path
+        d="M23.7901 0.769531H15.9401C15.4801 0.769531 15.1401 1.18953 15.2401 1.62953C17.0401 9.35953 21.2701 18.5295 27.4001 25.6295C15.9001 22.2795 11.1601 13.2195 9.21008 6.29953C9.12008 5.98953 8.85008 5.78953 8.53008 5.78953H0.710081C0.250081 5.78953 -0.0899187 6.21953 0.0200813 6.65953C1.64008 13.5695 6.27008 25.9395 19.1801 32.1595C6.26008 38.3795 1.63008 50.7495 0.0200813 57.6595C-0.0799187 58.1095 0.250081 58.5295 0.710081 58.5295H8.54008C8.86008 58.5295 9.13008 58.3195 9.22008 58.0195C11.2601 50.7795 16.3501 41.1795 29.0801 38.2495H29.0901C22.0801 45.5095 17.2701 55.5495 15.2901 63.9395C15.1801 64.3795 15.5301 64.8095 15.9901 64.8095H23.8401C24.1601 64.8095 24.4301 64.6095 24.5101 64.3095C27.4301 54.2495 36.0501 39.0095 47.9201 37.4895C49.0101 37.3495 49.8501 36.4695 49.8501 35.3695V30.3695C49.8501 29.2695 49.0101 28.3895 47.9201 28.2495C35.9901 26.7195 27.3601 11.3395 24.4701 1.28953C24.3801 0.989531 24.1101 0.779531 23.7901 0.779531V0.769531Z"
+        fill="currentColor"
+      />
+      <path
+        d="M66.05 27.5796H59.31C57.0567 27.5796 55.23 29.4063 55.23 31.6596V34.0696C55.23 36.3229 57.0567 38.1496 59.31 38.1496H66.05C68.3033 38.1496 70.13 36.3229 70.13 34.0696V31.6596C70.13 29.4063 68.3033 27.5796 66.05 27.5796Z"
+        fill="currentColor"
+      />
+    </svg>
+  )
+}
+
 export function VirusTotalIcon({ className, ...rest }: IconProps) {
   return (
     <svg
@@ -1908,6 +2006,7 @@ export function AtlassianIcon({ className, ...rest }: IconProps) {
       className={className}
       {...rest}
     >
+      <title>Atlassian</title>
       <path
         d="M7.12 11.084a.683.683 0 0 0-1.16.126L.075 22.974a.703.703 0 0 0 .63 1.018h8.19a.678.678 0 0 0 .63-.39c1.767-3.65.696-9.203-2.406-12.52ZM11.434.386a15.515 15.515 0 0 0-.906 15.317l3.95 7.9a.703.703 0 0 0 .628.388h8.19a.703.703 0 0 0 .63-1.017L12.63.38a.664.664 0 0 0-1.196.006Z"
         fill="#0052CC"
@@ -2132,6 +2231,30 @@ export function GoogleSlidesIcon({ className, ...rest }: IconProps) {
       <path
         d="M11.75 29.545h23.5c1.22 0 2.203.99 2.203 2.216v13.296c0 1.226-.983 2.216-2.203 2.216h-23.5c-1.22 0-2.203-.99-2.203-2.216V31.761c0-1.226.983-2.216 2.203-2.216zm2.203 4.432v8.864h19.094v-8.864H13.953z"
         fill="#F1F1F1"
+      />
+    </svg>
+  )
+}
+
+/** Official Google Vault product mark. */
+export function GoogleVaultIcon({ className, ...rest }: IconProps) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 192 192"
+      width="100%"
+      height="100%"
+      className={className}
+      {...rest}
+    >
+      <title>Google Vault</title>
+      <path
+        d="M132.32,96.3l12.43-9.42l10.99-14.01c-3.48-8.8-12.6-25.05-12.6-25.05s-15.95-8.1-23.69-11.14 l-14.18,10.08l-9.15,13.08l-9.16-13.26l-14-10.07c-7.81,3-23.88,12.09-23.88,12.09s-9.31,15.37-12.83,24.27l11.01,14.03 l12.27,9.26l-13.03,9.93l-10.49,13.42c3.1,8.08,11.67,23.5,11.67,23.5s16.05,9.8,24.68,13.22l13.19-10.17L96,132.62l9.27,12.29 l14.35,11.33c8.08-3.19,23.44-11.96,23.44-11.96s9.43-15.86,12.75-24.33l-10.79-13.9L132.32,96.3z M96.01,122.59 c-14.41,0-26.1-11.68-26.1-26.1c0-14.41,11.68-26.1,26.1-26.1s26.1,11.68,26.1,26.1C122.11,110.91,110.42,122.59,96.01,122.59z"
+        fill="#1967D2"
+      />
+      <path
+        d="M132.32,96.3l23.43-23.43c2.9,7.31,4.5,15.28,4.5,23.62c0,8.28-1.58,16.19-4.44,23.46L132.32,96.3z M36.26,72.88c-2.89,7.31-4.5,15.27-4.5,23.61c0,8.12,1.52,15.87,4.27,23.02l23.51-23.35L36.26,72.88z M119.46,36.68 c-7.27-2.85-15.17-4.43-23.45-4.43c-8.12,0-15.88,1.52-23.04,4.27l23.16,23.32L119.46,36.68z M72.39,156.23 c7.31,2.9,15.28,4.5,23.62,4.5c8.34,0,16.3-1.61,23.61-4.5L96,132.62L72.39,156.23z M155.81,119.95 c-6.5,16.55-19.66,29.74-36.19,36.28l22.91,22.91c3.14,3.14,8.22,3.14,11.36,0l24.8-24.8c3.13-3.13,3.14-8.2,0.02-11.34 L155.81,119.95z M155.75,72.87l23.4-23.4c3.14-3.14,3.14-8.22,0-11.36l-24.8-24.8c-3.13-3.13-8.2-3.14-11.34-0.02l-23.56,23.39 C136.01,43.18,149.21,56.34,155.75,72.87z M36.03,119.51l-23.16,23c-3.16,3.13-3.16,8.23-0.02,11.38l25.26,25.26 c3.14,3.14,8.22,3.14,11.36,0l22.92-22.92C55.71,149.63,42.47,136.27,36.03,119.51z M72.97,36.52L49.49,12.87 c-3.13-3.16-8.23-3.16-11.38-0.02L12.85,38.11c-3.14,3.14-3.14,8.22,0,11.36l23.41,23.41C42.86,56.21,56.22,42.96,72.97,36.52z"
+        fill="#4285F4"
       />
     </svg>
   )
@@ -2396,6 +2519,9 @@ export function MicrosoftEntraIcon({ className, ...rest }: IconProps) {
  */
 const MICROSOFT_GRAPH_CLIP_ID = "tracecat-microsoft-graph-clip"
 const MICROSOFT_OUTLOOK_GRADIENT_ID = "tracecat-microsoft-outlook-gradient"
+const MICROSOFT_INTUNE_SCREEN_GRADIENT_ID = "tracecat-microsoft-intune-screen"
+const MICROSOFT_INTUNE_STAND_GRADIENT_ID = "tracecat-microsoft-intune-stand"
+const MICROSOFT_INTUNE_USER_GRADIENT_ID = "tracecat-microsoft-intune-user"
 
 /**
  * Microsoft Graph product mark, also used for Microsoft Graph Security.
@@ -2547,6 +2673,145 @@ export function MicrosoftOutlookIcon({ className, ...rest }: IconProps) {
       <path
         opacity="0.05"
         d="M57.96875,55.49316a2.53779,2.53779,0,0,0,.69873-.75732L39.36475,44.13965c-.06446.03662-.12989.07178-.19776.10351A2.7542,2.7542,0,0,1,38,44.5l-.05518-.001Z"
+      />
+    </svg>
+  )
+}
+
+/**
+ * Microsoft Intune product mark.
+ *
+ * Source: Microsoft's official Azure architecture icon set,
+ * https://arch-center.azureedge.net/icons/Azure_Public_Service_Icons_V25.zip
+ * (`Icons/intune/10329-icon-service-Intune.svg`). Shapes, fill colors,
+ * gradient stops, and the `0 0 18 18` viewBox are copied verbatim; only the
+ * gradient ids were namespaced and the title renamed. Provenance note only —
+ * not an endorsement by Microsoft.
+ */
+export function MicrosoftIntuneIcon({ className, ...rest }: IconProps) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 18 18"
+      className={className}
+      {...rest}
+    >
+      <title>Microsoft Intune</title>
+      <defs>
+        <linearGradient
+          id={MICROSOFT_INTUNE_SCREEN_GRADIENT_ID}
+          x1="8.05"
+          y1="11.32"
+          x2="8.05"
+          y2="1.26"
+          gradientUnits="userSpaceOnUse"
+        >
+          <stop offset="0" stopColor="#0078d4" />
+          <stop offset="0.82" stopColor="#5ea0ef" />
+        </linearGradient>
+        <linearGradient
+          id={MICROSOFT_INTUNE_STAND_GRADIENT_ID}
+          x1="8.05"
+          y1="15.21"
+          x2="8.05"
+          y2="11.32"
+          gradientUnits="userSpaceOnUse"
+        >
+          <stop offset="0" stopColor="#1490df" />
+          <stop offset="0.98" stopColor="#1f56a3" />
+        </linearGradient>
+        <linearGradient
+          id={MICROSOFT_INTUNE_USER_GRADIENT_ID}
+          x1="8.05"
+          y1="7.87"
+          x2="8.05"
+          y2="4.94"
+          gradientUnits="userSpaceOnUse"
+        >
+          <stop offset="0" stopColor="#d2ebff" />
+          <stop offset="1" stopColor="#f0fffd" />
+        </linearGradient>
+      </defs>
+      <rect
+        x="0.5"
+        y="1.26"
+        width="15.1"
+        height="10.06"
+        rx="0.5"
+        fill={`url(#${MICROSOFT_INTUNE_SCREEN_GRADIENT_ID})`}
+      />
+      <rect
+        x="1.34"
+        y="2.1"
+        width="13.42"
+        height="8.39"
+        rx="0.28"
+        fill="#fff"
+      />
+      <path
+        d="M11.08,14.37c-1.5-.23-1.56-1.31-1.55-3h-3c0,1.74-.06,2.82-1.55,3a.87.87,0,0,0-.74.84h7.54A.88.88,0,0,0,11.08,14.37Z"
+        fill={`url(#${MICROSOFT_INTUNE_STAND_GRADIENT_ID})`}
+      />
+      <path
+        d="M17.17,5.91H10.29a2.31,2.31,0,1,0,0,.92H11v9.58a.33.33,0,0,0,.33.33h5.83a.33.33,0,0,0,.33-.33V6.24A.33.33,0,0,0,17.17,5.91Z"
+        fill="#32bedd"
+      />
+      <rect
+        x="11.62"
+        y="6.82"
+        width="5.27"
+        height="8.7"
+        rx="0.12"
+        fill="#fff"
+      />
+      <circle
+        cx="8.05"
+        cy="6.41"
+        r="1.46"
+        opacity="0.9"
+        fill={`url(#${MICROSOFT_INTUNE_USER_GRADIENT_ID})`}
+      />
+      <path
+        d="M14.88,10.82,13.76,9.7a.06.06,0,0,0-.1.05v.68a.06.06,0,0,1-.06.06H11v.83H13.6a.06.06,0,0,1,.06.06v.69a.06.06,0,0,0,.1,0L14.88,11A.12.12,0,0,0,14.88,10.82Z"
+        fill="#0078d4"
+      />
+    </svg>
+  )
+}
+
+/**
+ * Microsoft OneDrive product mark.
+ *
+ * Source: Microsoft's official Fluent brand icon,
+ * https://res.cdn.office.net/files/fabric-cdn-prod_20230815.002/assets/brand-icons/product/svg/onedrive_48x1.svg.
+ * Path data, fill colors, and the `0 0 48 48` viewBox are copied verbatim;
+ * only the transparent bounding-box path was dropped and a title added.
+ * Provenance note only — not an endorsement by Microsoft.
+ */
+export function MicrosoftOneDriveIcon({ className, ...rest }: IconProps) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 48 48"
+      className={className}
+      {...rest}
+    >
+      <title>Microsoft OneDrive</title>
+      <path
+        d="M28 27s8.854-6.054 9.045-6.041A13.126 13.126 0 0 0 13.366 17h.134z"
+        fill="#0364b8"
+      />
+      <path
+        d="M19.016 18.564A10.447 10.447 0 0 0 13.5 17h-.134a10.5 10.5 0 0 0-8.479 16.5L19 32l8.833-8.155z"
+        fill="#0f78d4"
+      />
+      <path
+        d="M37.045 20.959a8.455 8.455 0 0 0-.576-.021 8.506 8.506 0 0 0-3.382.7l-5.254 2.21L34 31l9.98 2.517a8.532 8.532 0 0 0-6.935-12.558z"
+        fill="#1490df"
+      />
+      <path
+        d="M36.529 29.054l-2.178-1.3-4.994-2.991-1.524-.913-4.019 1.692-7.7 3.238-3.452 1.45-7.775 3.27A10.484 10.484 0 0 0 13.5 38h22.969a8.531 8.531 0 0 0 7.511-4.483z"
+        fill="#28a8ea"
       />
     </svg>
   )
@@ -3279,6 +3544,20 @@ export function SpurIcon({ className, ...rest }: IconProps) {
   )
 }
 
+export function PushSecurityIcon({ className, ...rest }: IconProps) {
+  return (
+    <svg role="img" viewBox="0 0 49 22" className={className} {...rest}>
+      <title>Push Security</title>
+      <path
+        fill="#FF4824"
+        fillRule="evenodd"
+        clipRule="evenodd"
+        d="M0 21.98L13.6931 0H19.1522L5.45911 21.98H0ZM22.2338 0L8.54065 21.98H13.9998L27.6929 0H22.2407H22.2338ZM36.7288 21.98C43.2686 21.98 48.5883 17.051 48.5883 10.99C48.5883 4.92901 43.2686 0 36.7288 0C30.189 0 24.8694 4.92901 24.8694 10.99C24.8694 17.051 30.189 21.98 36.7288 21.98ZM31.6811 6.31327C33.0267 5.06484 34.8185 4.37918 36.7218 4.37918C38.6252 4.37918 40.417 5.06484 41.7626 6.31327C43.1082 7.56169 43.8543 9.2241 43.8543 10.99C43.8543 12.7559 43.1152 14.4183 41.7626 15.6667C40.417 16.9152 38.6252 17.6008 36.7218 17.6008C34.8185 17.6008 33.0267 16.9152 31.6811 15.6667C30.3354 14.4183 29.5964 12.7559 29.5964 10.99C29.5964 9.2241 30.3354 7.56169 31.6811 6.31327Z"
+      />
+    </svg>
+  )
+}
+
 export function SwifIcon({ className, ...rest }: IconProps) {
   return (
     <svg role="img" viewBox="0 0 512 512" className={className} {...rest}>
@@ -3531,6 +3810,23 @@ export function DatabricksIcon({ className, ...rest }: IconProps) {
 }
 
 /** Deel wordmark; the official mark is monochrome with a white variant for dark mode. */
+export function ZoomIcon({ className, ...rest }: IconProps) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 90.6 20.6"
+      className={className}
+      {...rest}
+    >
+      <title>Zoom</title>
+      <path
+        fill="#0B5CFF"
+        d="M19,20.33H2.89A2.89,2.89,0,0,1,.31,18.82a2.81,2.81,0,0,1,.51-3.27L12,4.33H4a4,4,0,0,1-4-4H14.85a2.89,2.89,0,0,1,2.58,1.51,2.81,2.81,0,0,1-.51,3.27L5.7,16.33H15A4,4,0,0,1,19,20.33ZM82.81,0A7.8,7.8,0,0,0,77,2.62,7.8,7.8,0,0,0,71.19,0,8,8,0,0,0,63.4,8V20.33a4,4,0,0,0,4-4V7.92A3.87,3.87,0,0,1,71.05,4a3.81,3.81,0,0,1,4,3.8v8.5a4,4,0,0,0,4,4V7.92A3.87,3.87,0,0,1,82.65,4a3.81,3.81,0,0,1,3.95,3.8v8.5a4,4,0,0,0,4,4V8A8,8,0,0,0,82.81,0ZM39.2,10.33A10.3,10.3,0,1,1,28.9,0,10.31,10.31,0,0,1,39.2,10.33Zm-4,0a6.3,6.3,0,1,0-6.3,6.3A6.31,6.31,0,0,0,35.2,10.33Zm26.2,0A10.3,10.3,0,1,1,51.1,0,10.31,10.31,0,0,1,61.4,10.33Zm-4,0a6.3,6.3,0,1,0-6.3,6.3A6.31,6.31,0,0,0,57.4,10.33Z"
+      />
+    </svg>
+  )
+}
+
 export function DeelIcon({ className, ...rest }: IconProps) {
   return (
     <svg
@@ -3559,6 +3855,32 @@ export function DeelIcon({ className, ...rest }: IconProps) {
       <path
         d="M73.2188 21.2539H77.9981V25.8885H73.2188V21.2539Z"
         className="fill-[#1B1B1B] dark:fill-white"
+      />
+    </svg>
+  )
+}
+
+export function SalesforceIcon({ className, ...rest }: IconProps) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 273 191"
+      fillRule="evenodd"
+      className={className}
+      {...rest}
+    >
+      <title>Salesforce</title>
+      <path
+        fill="#00A1E0"
+        d="m113 21.3c8.78-9.14 21-14.8 34.5-14.8 18 0 33.6 10 42 24.9a58 58 0 0 1 23.7-5.05c32.4 0 58.7 26.5 58.7 59.2s-26.3 59.2-58.7 59.2c-3.96 0-7.82-0.398-11.6-1.15-7.35 13.1-21.4 22-37.4 22a42.7 42.7 0 0 1-18.8-4.32c-7.45 17.5-24.8 29.8-45 29.8-21.1 0-39-13.3-45.9-32a45.1 45.1 0 0 1-9.34 0.972c-25.1 0-45.4-20.6-45.4-45.9 0-17 9.14-31.8 22.7-39.8a52.6 52.6 0 0 1-4.35-21c0-29.2 23.7-52.8 52.9-52.8 17.1 0 32.4 8.15 42 20.8"
+      />
+      <path
+        fill="#FFFFFE"
+        d="m39.4 99.3c-0.171 0.446 0.061 0.539 0.116 0.618 0.511 0.37 1.03 0.638 1.55 0.939 2.78 1.47 5.4 1.9 8.14 1.9 5.58 0 9.05-2.97 9.05-7.75v-0.094c0-4.42-3.92-6.03-7.58-7.18l-0.479-0.155c-2.77-0.898-5.16-1.68-5.16-3.5v-0.093c0-1.56 1.4-2.71 3.56-2.71 2.4 0 5.26 0.799 7.09 1.81 0 0 0.542 0.35 0.739-0.173 0.107-0.283 1.04-2.78 1.14-3.06 0.106-0.293-0.08-0.514-0.271-0.628-2.1-1.28-5-2.15-8-2.15l-0.557 2e-3c-5.11 0-8.68 3.09-8.68 7.51v0.095c0 4.66 3.94 6.18 7.62 7.23l0.592 0.184c2.68 0.824 5 1.54 5 3.42v0.094c0 1.73-1.51 3.02-3.93 3.02-0.941 0-3.94-0.016-7.19-2.07-0.393-0.229-0.617-0.394-0.92-0.579-0.16-0.097-0.56-0.272-0.734 0.252l-1.1 3.06m81.7 0c-0.171 0.446 0.061 0.539 0.118 0.618 0.509 0.37 1.03 0.638 1.55 0.939 2.78 1.47 5.4 1.9 8.14 1.9 5.58 0 9.05-2.97 9.05-7.75v-0.094c0-4.42-3.91-6.03-7.58-7.18l-0.479-0.155c-2.77-0.898-5.16-1.68-5.16-3.5v-0.093c0-1.56 1.4-2.71 3.56-2.71 2.4 0 5.25 0.799 7.09 1.81 0 0 0.542 0.35 0.74-0.173 0.106-0.283 1.04-2.78 1.13-3.06 0.107-0.293-0.08-0.514-0.27-0.628-2.1-1.28-5-2.15-8-2.15l-0.558 2e-3c-5.11 0-8.68 3.09-8.68 7.51v0.095c0 4.66 3.94 6.18 7.62 7.23l0.591 0.184c2.69 0.824 5 1.54 5 3.42v0.094c0 1.73-1.51 3.02-3.93 3.02-0.943 0-3.95-0.016-7.19-2.07-0.393-0.229-0.623-0.387-0.921-0.579-0.101-0.064-0.572-0.248-0.733 0.252l-1.1 3.06m55.8-9.36c0 2.7-0.504 4.83-1.49 6.34-0.984 1.49-2.47 2.22-4.54 2.22s-3.55-0.724-4.52-2.21c-0.977-1.5-1.47-3.64-1.47-6.34 0-2.7 0.496-4.82 1.47-6.31 0.968-1.48 2.44-2.19 4.52-2.19s3.56 0.717 4.54 2.19c0.992 1.49 1.49 3.61 1.49 6.31m4.66-5.01c-0.459-1.55-1.17-2.91-2.12-4.05-0.951-1.14-2.15-2.06-3.58-2.72-1.42-0.665-3.1-1-5-1s-3.57 0.337-5 1c-1.42 0.664-2.63 1.58-3.58 2.72-0.948 1.14-1.66 2.5-2.12 4.05-0.455 1.54-0.686 3.22-0.686 5.01 0 1.79 0.231 3.47 0.686 5.01 0.457 1.55 1.17 2.91 2.12 4.05 0.951 1.14 2.16 2.05 3.58 2.7 1.43 0.648 3.11 0.978 5 0.978 1.89 0 3.57-0.33 4.99-0.978 1.42-0.648 2.63-1.56 3.58-2.7 0.949-1.14 1.66-2.5 2.12-4.05 0.454-1.54 0.685-3.22 0.685-5.01 0-1.78-0.231-3.47-0.685-5.01m38.3 12.8c-0.153-0.453-0.595-0.282-0.595-0.282-0.677 0.259-1.4 0.499-2.17 0.619-0.776 0.122-1.64 0.183-2.55 0.183-2.25 0-4.05-0.671-5.33-2-1.29-1.33-2.01-3.47-2-6.37 7e-3 -2.64 0.645-4.62 1.79-6.14 1.13-1.5 2.87-2.28 5.17-2.28 1.92 0 3.39 0.223 4.93 0.705 0 0 0.365 0.159 0.54-0.322 0.409-1.13 0.711-1.94 1.15-3.18 0.124-0.355-0.18-0.505-0.291-0.548-0.604-0.236-2.03-0.623-3.11-0.786-1.01-0.154-2.18-0.234-3.5-0.234-1.96 0-3.7 0.335-5.19 0.999-1.49 0.663-2.75 1.58-3.75 2.72-1 1.14-1.76 2.5-2.27 4.05-0.505 1.54-0.76 3.23-0.76 5.02 0 3.86 1.04 6.99 3.1 9.28 2.06 2.3 5.16 3.46 9.2 3.46 2.39 0 4.84-0.483 6.6-1.18 0 0 0.336-0.162 0.19-0.554l-1.15-3.16m8.15-10.4c0.223-1.5 0.634-2.75 1.28-3.72 0.967-1.48 2.44-2.29 4.51-2.29 2.07 0 3.44 0.814 4.42 2.29 0.65 0.975 0.934 2.27 1.04 3.72l-11.3-2e-3zm15.7-3.3c-0.397-1.49-1.38-3-2.02-3.69-1.02-1.09-2.01-1.86-3-2.28a11.5 11.5 0 0 0-4.52-0.917c-1.97 0-3.76 0.333-5.21 1.01-1.45 0.682-2.67 1.61-3.63 2.77-0.959 1.16-1.68 2.53-2.14 4.1-0.46 1.55-0.692 3.25-0.692 5.03 0 1.82 0.241 3.51 0.715 5.04 0.479 1.54 1.25 2.89 2.29 4.01 1.04 1.13 2.37 2.01 3.97 2.63 1.59 0.615 3.52 0.934 5.73 0.927 4.56-0.015 6.96-1.03 7.94-1.58 0.175-0.098 0.34-0.267 0.134-0.754l-1.03-2.89c-0.158-0.431-0.594-0.275-0.594-0.275-1.13 0.422-2.73 1.18-6.48 1.17-2.45-4e-3 -4.26-0.727-5.4-1.86-1.16-1.16-1.74-2.85-1.83-5.25l15.8 0.012s0.416-4e-3 0.459-0.41c0.017-0.168 0.541-3.24-0.471-6.79zm-142 3.3c0.223-1.5 0.635-2.75 1.28-3.72 0.968-1.48 2.44-2.29 4.51-2.29 2.07 0 3.44 0.814 4.42 2.29 0.649 0.975 0.933 2.27 1.04 3.72l-11.3-2e-3zm15.7-3.3c-0.396-1.49-1.38-3-2.02-3.69-1.02-1.09-2.01-1.86-3-2.28a11.5 11.5 0 0 0-4.52-0.917c-1.97 0-3.76 0.333-5.21 1.01-1.45 0.682-2.67 1.61-3.63 2.77-0.957 1.16-1.68 2.53-2.14 4.1-0.459 1.55-0.69 3.25-0.69 5.03 0 1.82 0.239 3.51 0.716 5.04 0.478 1.54 1.25 2.89 2.28 4.01 1.04 1.13 2.37 2.01 3.97 2.63 1.59 0.615 3.51 0.934 5.73 0.927 4.56-0.015 6.96-1.03 7.94-1.58 0.174-0.098 0.34-0.267 0.133-0.754l-1.03-2.89c-0.159-0.431-0.595-0.275-0.595-0.275-1.13 0.422-2.73 1.18-6.48 1.17-2.44-4e-3 -4.26-0.727-5.4-1.86-1.16-1.16-1.74-2.85-1.83-5.25l15.8 0.012s0.416-4e-3 0.459-0.41c0.017-0.168 0.541-3.24-0.472-6.79zm-49.8 13.6c-0.619-0.494-0.705-0.615-0.91-0.936-0.313-0.483-0.473-1.17-0.473-2.05 0-1.38 0.46-2.38 1.41-3.05-0.01 2e-3 1.36-1.18 4.58-1.14a32 32 0 0 1 4.28 0.365v7.17h2e-3s-2 0.431-4.26 0.567c-3.21 0.193-4.63-0.924-4.62-0.921zm6.28-11.1c-0.64-0.047-1.47-0.07-2.46-0.07-1.35 0-2.66 0.168-3.88 0.498-1.23 0.332-2.34 0.846-3.29 1.53a7.63 7.63 0 0 0-2.29 2.6c-0.559 1.04-0.844 2.26-0.844 3.64 0 1.4 0.243 2.61 0.723 3.6a6.54 6.54 0 0 0 2.06 2.47c0.877 0.638 1.96 1.11 3.21 1.39 1.24 0.283 2.64 0.426 4.18 0.426 1.62 0 3.23-0.136 4.79-0.399a95.1 95.1 0 0 0 3.97-0.772c0.526-0.121 1.11-0.28 1.11-0.28 0.39-0.099 0.36-0.516 0.36-0.516l-9e-3 -14.4c0-3.16-0.844-5.51-2.51-6.96-1.66-1.45-4.09-2.18-7.24-2.18-1.18 0-3.09 0.16-4.23 0.389 0 0-3.44 0.668-4.86 1.78 0 0-0.312 0.192-0.142 0.627l1.12 3c0.139 0.389 0.518 0.256 0.518 0.256s0.119-0.047 0.259-0.13c3.03-1.65 6.87-1.6 6.87-1.6 1.7 0 3.02 0.345 3.9 1.02 0.861 0.661 1.3 1.66 1.3 3.76v0.667c-1.35-0.196-2.6-0.309-2.6-0.309zm127-8.13a0.428 0.428 0 0 0-0.237-0.568c-0.269-0.102-1.61-0.385-2.64-0.449-1.98-0.124-3.08 0.21-4.07 0.654-0.978 0.441-2.06 1.15-2.66 1.97l-2e-3 -1.92c0-0.264-0.187-0.477-0.453-0.477h-4.04c-0.262 0-0.452 0.213-0.452 0.477v23.5a0.48 0.48 0 0 0 0.479 0.479h4.14a0.479 0.479 0 0 0 0.478-0.479v-11.8c0-1.58 0.174-3.15 0.521-4.14 0.342-0.979 0.807-1.76 1.38-2.32a4.79 4.79 0 0 1 1.95-1.17 7.68 7.68 0 0 1 2.12-0.298c0.825 0 1.73 0.212 1.73 0.212 0.304 0.034 0.473-0.152 0.576-0.426 0.271-0.721 1.04-2.88 1.19-3.31"
+      />
+      <path
+        fill="#FFFFFE"
+        d="M162.201 67.548a13.258 13.258 0 0 0-1.559-.37 12.217 12.217 0 0 0-2.144-.166c-2.853 0-5.102.806-6.681 2.398-1.568 1.58-2.635 3.987-3.17 7.154l-.193 1.069h-3.581s-.437-.018-.529.459l-.588 3.28c-.041.314.094.51.514.508h3.486l-3.537 19.743c-.277 1.59-.594 2.898-.945 3.889-.346.978-.684 1.711-1.1 2.243-.403.515-.785.894-1.444 1.115-.544.183-1.17.267-1.856.267-.382 0-.89-.064-1.265-.139-.375-.074-.57-.158-.851-.276 0 0-.409-.156-.57.254-.131.335-1.06 2.89-1.17 3.206-.112.312.045.558.243.629.464.166.809.272 1.441.421.878.207 1.618.22 2.311.22 1.452 0 2.775-.204 3.872-.6 1.104-.399 2.065-1.094 2.915-2.035.919-1.015 1.497-2.078 2.05-3.528.547-1.437 1.013-3.221 1.386-5.3l3.554-20.109h5.196s.438.016.529-.459l.588-3.28c.041-.314-.093-.51-.515-.508h-5.043c.025-.114.254-1.888.833-3.558.247-.713.712-1.288 1.106-1.683a3.273 3.273 0 0 1 1.321-.822 5.48 5.48 0 0 1 1.693-.244c.475 0 .941.057 1.296.131.489.104.679.159.807.197.514.157.583.005.684-.244l1.206-3.312c.124-.356-.178-.506-.29-.55m-70.474 34.117c0 .264-.188.479-.452.479h-4.183c-.265 0-.453-.215-.453-.479V67.997c0-.263.188-.476.453-.476h4.183c.264 0 .452.213.452.476v33.668"
       />
     </svg>
   )

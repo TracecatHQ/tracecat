@@ -2,9 +2,11 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from temporalio import activity
+from temporalio.exceptions import is_cancelled_exception
 
+from tracecat import config
 from tracecat.admission.limits import get_effective_limits
 from tracecat.feature_flags import FeatureFlag, is_feature_enabled
 from tracecat.identifiers import OrganizationID
@@ -13,7 +15,7 @@ from tracecat.runtime.errors import (
     RuntimeErrorClassification,
     RuntimeErrorKind,
 )
-from tracecat.temporal.errors import raise_application_error_from_classification
+from tracecat.temporal.errors import raise_wrapped_application_error
 from tracecat.tiers.exceptions import DefaultTierNotConfiguredError
 from tracecat.workflow.executions.enums import TriggerType
 
@@ -62,6 +64,14 @@ class RunLimitsSnapshot(BaseModel):
     """The org's action limit at run start. The run throttle keeps at most this many
     action activities outstanding; ``None`` means no throttle. Histories recorded
     before this field decode it as ``None``."""
+    workflow_owned_user_retries: bool = Field(
+        default=False,
+        description=(
+            "Whether this run uses workflow-owned user retries (X1) with "
+            "uncapped Temporal platform retries on action activities. "
+            "Histories recorded before this field decode it as False."
+        ),
+    )
 
 
 @activity.defn
@@ -70,13 +80,18 @@ async def resolve_run_limits_activity(org_id: OrganizationID) -> RunLimitsSnapsh
 
     Replaces the flag snapshot plus a separate tier-limits activity. With the
     ``workflow-concurrency-limits`` flag off, nothing is limited and no lookup
-    runs.
+    runs, while per-run runtime flags are still snapshotted into workflow history.
     """
+    workflow_owned_user_retries = config.TRACECAT__WORKFLOW_OWNED_USER_RETRIES
     if not is_feature_enabled(FeatureFlag.WORKFLOW_CONCURRENCY_LIMITS):
-        return RunLimitsSnapshot()
+        return RunLimitsSnapshot(
+            workflow_owned_user_retries=workflow_owned_user_retries,
+        )
     try:
         limits = await get_effective_limits(org_id)
     except Exception as e:
+        if is_cancelled_exception(e):
+            raise
         invalid_data = isinstance(e, DefaultTierNotConfiguredError)
         classification = RuntimeErrorClassification.platform(
             kind=(
@@ -92,8 +107,13 @@ async def resolve_run_limits_activity(org_id: OrganizationID) -> RunLimitsSnapsh
             ),
             cause=e,
         )
-        raise_application_error_from_classification(classification)
+        raise_wrapped_application_error(
+            e,
+            fallback_classification=classification,
+            include_implicit_context=False,
+        )
     return RunLimitsSnapshot(
         max_action_executions_per_workflow=limits.max_action_executions_per_workflow,
         max_concurrent_actions=limits.max_concurrent_actions,
+        workflow_owned_user_retries=workflow_owned_user_retries,
     )

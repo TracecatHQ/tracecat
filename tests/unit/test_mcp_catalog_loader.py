@@ -603,12 +603,34 @@ def test_private_catalog_overlay_does_not_drop_public_rows() -> None:
 
     for slug in (
         "hashicorp-vault-mcp",
-        "palo-alto-mcp",
         "terraform-mcp",
     ):
         coming_soon = private_by_slug[slug]
         assert coming_soon.status == "coming_soon"
         assert coming_soon.connection_spec is None
+
+
+@pytest.mark.parametrize(
+    ("slug", "server_uri"),
+    [
+        ("flashpoint-mcp", "https://api.flashpoint.io/mcp"),
+        ("spycloud-mcp", "https://mcp.spycloud.com/mcp"),
+    ],
+)
+def test_hosted_threat_intelligence_rows_use_oauth_discovery(
+    slug: str, server_uri: str
+) -> None:
+    entry = loader.get_platform_mcp_catalog_entry_by_slug(slug, include_private=True)
+    assert entry is not None
+    assert entry.status == "available"
+    spec = entry.connection_spec
+    assert spec is not None
+    assert spec.server_type == "http"
+    assert spec.auth_type == MCPAuthType.OAUTH2
+    assert spec.server_uri == server_uri
+    assert spec.oauth_authorization_endpoint is None
+    assert spec.oauth_token_endpoint is None
+    assert not spec.credentials
 
 
 def test_google_secops_row_ships_templated_uri_and_pinned_authorize_params() -> None:

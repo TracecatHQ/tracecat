@@ -85,9 +85,21 @@ async def authenticate_scim_connection(
         organization_id = connection.organization_id
         last_used_at = connection.last_used_at
 
+    role = Role(
+        type="scim",
+        service_id="tracecat-api",
+        organization_id=organization_id,
+        scim_connection_id=connection_id,
+        scopes=SCIM_ROLE_SCOPES,
+    )
+
     # The allowlist loader uses the auth pool on a cache miss. Close the token
     # lookup session first so the loader does not acquire a nested auth session.
-    await enforce_org_ip_allowlist(organization_id)
+    await enforce_org_ip_allowlist(
+        organization_id,
+        role=role,
+        operation="scim_request",
+    )
 
     # Skip the second auth-pool checkout when last_used_at is already fresh,
     # matching ServiceAccountApiKey (which also enforces the org IP allowlist
@@ -105,14 +117,6 @@ async def authenticate_scim_connection(
                     ScimConnection.key_id == parsed.key_id,
                 ),
             )
-
-    role = Role(
-        type="scim",
-        service_id="tracecat-api",
-        organization_id=organization_id,
-        scim_connection_id=connection_id,
-        scopes=SCIM_ROLE_SCOPES,
-    )
 
     ctx_role.set(role)
     return role

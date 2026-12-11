@@ -1,0 +1,47 @@
+type: action
+definition:
+  title: Create matter
+  description: >-
+    Creates a matter with the given name and description. The initial state is open, and
+    the owner is the method caller. Returns the created matter with default view.
+  display_group: Google Vault
+  doc_url: https://developers.google.com/workspace/vault/reference/rest/v1/matters/create
+  namespace: tools.google_vault
+  name: create_matter
+  secrets:
+    - type: oauth
+      provider_id: google_vault
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: google_vault
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional_keys: ["GOOGLE_API_SUBJECT"]
+      optional: true
+  expects:
+    body:
+      # Generic: the vendor rejects null on optional body fields of the Matter
+      # resource, and a literal params map cannot omit an unset optional.
+      type: dict[str, Any]
+      description: >-
+        Matter resource. See
+        https://developers.google.com/workspace/vault/reference/rest/v1/matters.
+        Fields: name (the name of the matter), description (an optional description for the
+        matter), and matterRegion (the requested data region for the matter:
+        MATTER_REGION_UNSPECIFIED, ANY, US, EUROPE).
+  steps:
+    - ref: create_matter
+      action: tools.google_api.call_api
+      args:
+        service_name: vault
+        version: v1
+        resource: matters
+        method_name: create
+        access_token: ${{ SECRETS.google_vault_oauth.GOOGLE_VAULT_USER_TOKEN || SECRETS.google_vault_oauth.GOOGLE_VAULT_SERVICE_TOKEN }}
+        scopes: ["https://www.googleapis.com/auth/ediscovery"]
+        params:
+          body: ${{ inputs.body }}
+  returns: ${{ steps.create_matter.result }}

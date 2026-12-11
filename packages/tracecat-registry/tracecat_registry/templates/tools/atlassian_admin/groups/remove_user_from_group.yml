@@ -1,0 +1,34 @@
+type: action
+definition:
+  title: Remove user from group
+  description: "Remove a user from a group. This removes any app access and permissions granted by this group, but the user may still be in other groups that grant the same app access and permissions. Removing a user from the org-admins group doesn't revoke organization admin access."
+  display_group: Atlassian Admin
+  doc_url: https://developer.atlassian.com/cloud/admin/organization/rest/api-group-groups/#api-v2-orgs-orgid-directories-directoryid-groups-groupid-memberships-accountid-delete
+  namespace: tools.atlassian_admin
+  name: remove_user_from_group
+  secrets:
+    - name: atlassian_admin
+      keys: ["ATLASSIAN_ADMIN_API_KEY"]
+  expects:
+    orgId:
+      type: str
+      description: "Your organization has a unique ID. Find this ID in your Atlassian Administration URL or when you create your API key."
+    directoryId:
+      type: str
+      description: "A directory has a unique ID. Use the `get_directories` action to find the directory ID."
+    groupId:
+      type: str
+      description: "A group has a unique ID."
+    accountId:
+      type: str
+      description: "Every user has a unique ID. Use the `get_managed_accounts` action to find a user's account ID."
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://api.atlassian.com/admin/v2/orgs/${{ FN.url_encode(inputs.orgId) }}/directories/${{ FN.url_encode(inputs.directoryId) }}/groups/${{ FN.url_encode(inputs.groupId) }}/memberships/${{ FN.url_encode(inputs.accountId) }}
+        method: DELETE
+        headers:
+          Authorization: Bearer ${{ SECRETS.atlassian_admin.ATLASSIAN_ADMIN_API_KEY }}
+          Accept: application/json
+  returns: ${{ steps.request.result }}

@@ -20,7 +20,7 @@ from typing import Any, ClassVar, Literal, NamedTuple, Protocol, cast
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import InstrumentedAttribute, Mapped
+from sqlalchemy.orm import InstrumentedAttribute
 from sqlalchemy.sql.base import ExecutableOption
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -45,6 +45,13 @@ MANAGED_MAPPING_NAMESPACE = "managed"
 
 It is not a VCS provider value, so a rollout's source-to-local identities can
 never be read or adopted by the workspace's own Git sync.
+"""
+
+CONTENT_PACK_MAPPING_NAMESPACE = "content-pack"
+"""Sync mapping namespace of the single-tenant built-in content pack.
+
+Kept distinct from both customer VCS providers and :data:`MANAGED_MAPPING_NAMESPACE`
+so content-pack upgrades update only their own rows.
 """
 
 # Attribute on ``WorkspaceSpec`` and ``WorkspaceManifestResources`` that holds a
@@ -155,6 +162,14 @@ class _SourceIdAssigner:
         self.reserved.add(source_id)
         return source_id
 
+    def assign_all(self, rows: Iterable[tuple[uuid.UUID, str]]) -> dict[uuid.UUID, str]:
+        """:meth:`assign` each ``(local_id, name)`` row, in the given order.
+
+        A minted id's ``-2`` suffix goes to whichever row asks second, so the
+        order of ``rows`` decides which row gets it.
+        """
+        return {local_id: self.assign(local_id, name) for local_id, name in rows}
+
     def assign_environment(
         self, local_id: uuid.UUID, environment: str, name: str
     ) -> str:
@@ -171,14 +186,79 @@ class _SourceIdAssigner:
 class _WorkspaceRow(Protocol):
     """A workspace-scoped database row addressable by its public ``id``.
 
-    The bound for :meth:`ResourceAdapter._row_by_source_id`, satisfied by every
-    ``WorkspaceModel`` carrying a UUID ``id`` column (tables, variables, agent
-    presets, etc.). Declared structurally because ``id`` lives on each concrete
-    model rather than the shared base.
+    The bound for :class:`NameSwapPlan` and :meth:`ResourceAdapter._row_by_source_id`,
+    satisfied by every ``WorkspaceModel`` instance carrying a UUID ``id`` column
+    (tables, variables, agent presets, etc.). Declared structurally because ``id``
+    lives on each concrete model rather than the shared base.
     """
 
-    id: Mapped[uuid.UUID]
-    workspace_id: Mapped[uuid.UUID]
+    @property
+    def id(self) -> uuid.UUID: ...
+
+    @property
+    def workspace_id(self) -> uuid.UUID: ...
+
+
+class _WorkspaceModel[ModelT: _WorkspaceRow](Protocol):
+    """A SQLAlchemy model class whose rows satisfy :class:`_WorkspaceRow`.
+
+    Models class-level ``InstrumentedAttribute`` column descriptors separately
+    from instance-level row attributes so concrete declarative models satisfy
+    the protocol under ``ty`` without suppressions.
+    """
+
+    @property
+    def id(self) -> InstrumentedAttribute[uuid.UUID]: ...
+
+    @property
+    def workspace_id(self) -> InstrumentedAttribute[uuid.UUID]: ...
+
+    def __call__(self, *args: Any, **kwargs: Any) -> ModelT: ...
+
+
+class _WorkspaceRefModel[ModelT: _WorkspaceRow](_WorkspaceModel[ModelT], Protocol):
+    """A workspace model class whose ``ref`` column mints its source id.
+
+    The contract for :func:`ref_order` and :meth:`ResourceAdapter._sync_names`
+    (case tags and case dropdowns).
+    """
+
+    @property
+    def ref(self) -> InstrumentedAttribute[str]: ...
+
+
+def ref_order[ModelT: _WorkspaceRow](
+    model: _WorkspaceRefModel[ModelT],
+) -> tuple[ColumnElement[Any], ...]:
+    """The order source ids are assigned to ``model``'s rows in: ref, then id.
+
+    A fixed order keeps the serialized output stable, and makes a minted id's
+    ``-2`` suffix land on the same row every time.
+    """
+    return (model.ref.asc(), model.id.asc())
+
+
+@dataclass(frozen=True, slots=True)
+class SyncNames:
+    """Both directions of naming for one ref-named resource type.
+
+    Git files name a row by its source id: the sync mapping's, else one minted
+    from its ref. A local rename changes the ref but not the mapping, and a ref
+    need not be a valid source id, so the two can differ.
+    """
+
+    source_ids: dict[uuid.UUID, str]
+    """Each row's source id by row id, in :func:`ref_order`, for export."""
+    local_ids: dict[str, uuid.UUID]
+    """Each row's id by Git name, for import: by mapped source id, else by
+    ref, else by the id minted for it. A mapping names its row even after a
+    rename, so it wins over a ref; a minted id can equal another row's ref,
+    so a ref wins over it, as the tag and dropdown imports bind that name.
+
+    One case differs: a pull that skips an unmapped row's own file as
+    unchanged, while another row's ref equals the id minted for it, binds the
+    name to the ref's row here. That needs the file to come from another
+    workspace or by hand, since a full push maps every row it projects."""
 
 
 _TEMP_NAME_PREFIX = "__tracecat_sync_tmp_"
@@ -223,6 +303,14 @@ class SyncMappingService(BaseWorkspaceService):
     def _mapping_provider_value(self) -> str:
         """Namespace value used for workspace sync resource mappings."""
         return self._mapping_namespace or self._mapping_provider.value
+
+    @property
+    def is_managed_writer(self) -> bool:
+        """Whether this service writes a Tracecat-managed package rather than Git sync."""
+        return self._mapping_namespace in (
+            MANAGED_MAPPING_NAMESPACE,
+            CONTENT_PACK_MAPPING_NAMESPACE,
+        )
 
     @property
     def is_managed_rollout(self) -> bool:
@@ -284,7 +372,7 @@ class NameSwapPlan[ModelT: _WorkspaceRow]:
     collision check and parking are confined to that scope column.
     """
 
-    model: type[ModelT]
+    model: _WorkspaceModel[ModelT]
     """Workspace-scoped model whose synced name column is reconciled."""
     name_attr: str
     """Attribute on ``model`` holding the synced name (e.g. ``"slug"``)."""
@@ -603,6 +691,17 @@ class ResourceAdapter(ABC):
         """
         return self.root_read_scopes if self.specs(spec) else frozenset()
 
+    async def normalize_for_pull(
+        self,
+        workspace_service: SyncMappingService,
+        specs: Mapping[str, BaseModel],
+    ) -> dict[str, BaseModel]:
+        """Incoming specs as importing them would store them, for pull diffs.
+
+        By default they are compared as they are.
+        """
+        return dict(specs)
+
     # -- helpers ----------------------------------------------------------
     def specs(self, spec: WorkspaceSpec) -> dict[str, BaseModel]:
         """Pull this resource type's ``source_id`` -> spec map off a workspace spec."""
@@ -728,7 +827,7 @@ class ResourceAdapter(ABC):
         workspace_service: SyncMappingService,
         *,
         source_id: str,
-        model: type[ModelT],
+        model: _WorkspaceModel[ModelT],
         options: Sequence[ExecutableOption] = (),
         row_predicates: Sequence[ColumnElement[bool]] = (),
     ) -> ModelT | None:
@@ -741,7 +840,10 @@ class ResourceAdapter(ABC):
         local_id = await self.local_id_for_source_id(workspace_service, source_id)
         if local_id is None:
             return None
-        stmt = select(model).where(
+        # SQLAlchemy's ``select()`` overload expects ``type[ModelT]``, while
+        # ``_WorkspaceModel[ModelT]`` models the class-level column descriptors
+        # that cannot be expressed on ``type[Protocol]`` under ``ty``.
+        stmt = select(cast(type[ModelT], model)).where(
             model.workspace_id == workspace_service.workspace_id,
             model.id == local_id,
             *row_predicates,
@@ -750,12 +852,56 @@ class ResourceAdapter(ABC):
             stmt = stmt.options(*options)
         return await workspace_service.session.scalar(stmt)
 
+    async def _sync_names[ModelT: _WorkspaceRow](
+        self,
+        workspace_service: SyncMappingService,
+        model: _WorkspaceRefModel[ModelT],
+    ) -> SyncNames:
+        """Name every ``model`` row both ways: by source id and by local id.
+
+        Source ids come from the same assignment ``project`` uses. Column
+        queries read the database, not rows already loaded in the session.
+
+        Args:
+            workspace_service: Workspace-scoped sync service.
+            model: The ref-named model this adapter syncs.
+
+        Returns:
+            Each row's source id by id, and each row's id by Git name.
+        """
+        rows = (
+            (
+                await workspace_service.session.execute(
+                    select(model.id, model.ref)
+                    .where(model.workspace_id == workspace_service.workspace_id)
+                    .order_by(*ref_order(model))
+                )
+            )
+            .tuples()
+            .all()
+        )
+        assigner = await self.source_id_assigner(workspace_service)
+        source_ids = assigner.assign_all(rows)
+        refs = {ref: row_id for row_id, ref in rows}
+        existing_ids = set(refs.values())
+        mapped = {
+            source_id: row_id
+            for row_id, source_id in assigner.mapped.items()
+            if row_id in existing_ids
+        }
+        # As the import resolves a name: its mapping, else a row with that
+        # ref. A name minted for an unmapped row (such as ``foo-2``) fills in
+        # only where no row holds it as a ref or a mapping, since a minted name
+        # can equal another row's ref.
+        minted = {source_id: row_id for row_id, source_id in source_ids.items()}
+        return SyncNames(source_ids=source_ids, local_ids=minted | refs | mapped)
+
     async def plan_name_swap[ModelT: _WorkspaceRow](
         self,
         workspace_service: SyncMappingService,
         *,
         targets: Mapping[str, str],
-        model: type[ModelT],
+        model: _WorkspaceModel[ModelT],
         name_column: InstrumentedAttribute[str | None],
         noun: str,
         kind_label: str,

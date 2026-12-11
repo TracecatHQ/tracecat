@@ -1,0 +1,41 @@
+type: action
+definition:
+  title: Close matter
+  description: >-
+    Closes the specified matter. Returns the matter with updated state.
+  display_group: Google Vault
+  doc_url: https://developers.google.com/workspace/vault/reference/rest/v1/matters/close
+  namespace: tools.google_vault
+  name: close_matter
+  secrets:
+    - type: oauth
+      provider_id: google_vault
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: google_vault
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional_keys: ["GOOGLE_API_SUBJECT"]
+      optional: true
+  expects:
+    matter_id:
+      type: str
+      description: >-
+        The matter ID.
+  steps:
+    - ref: close_matter
+      action: tools.google_api.call_api
+      args:
+        service_name: vault
+        version: v1
+        resource: matters
+        method_name: close
+        access_token: ${{ SECRETS.google_vault_oauth.GOOGLE_VAULT_USER_TOKEN || SECRETS.google_vault_oauth.GOOGLE_VAULT_SERVICE_TOKEN }}
+        scopes: ["https://www.googleapis.com/auth/ediscovery"]
+        params:
+          matterId: ${{ inputs.matter_id }}
+          body: {}
+  returns: ${{ steps.close_matter.result }}

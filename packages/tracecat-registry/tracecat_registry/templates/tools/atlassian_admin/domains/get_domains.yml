@@ -1,0 +1,31 @@
+type: action
+definition:
+  title: Get domains
+  description: "Returns a list of domains in an organization one page at a time. Requires the `read:domains:admin` scope."
+  display_group: Atlassian Admin
+  doc_url: https://developer.atlassian.com/cloud/admin/organization/rest/api-group-domains/#api-v1-orgs-orgid-domains-get
+  namespace: tools.atlassian_admin
+  name: get_domains
+  secrets:
+    - name: atlassian_admin
+      keys: ["ATLASSIAN_ADMIN_API_KEY"]
+  expects:
+    orgId:
+      type: str
+      description: "Your organization has a unique ID. Find this ID in your Atlassian Administration URL or when you create your API key."
+    cursor:
+      type: str | None
+      description: "Sets the starting point for the page of results to return."
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://api.atlassian.com/admin/v1/orgs/${{ FN.url_encode(inputs.orgId) }}/domains
+        method: GET
+        headers:
+          Authorization: Bearer ${{ SECRETS.atlassian_admin.ATLASSIAN_ADMIN_API_KEY }}
+          Accept: application/json
+        params:
+          cursor: ${{ inputs.cursor }}
+  returns: ${{ steps.request.result }}

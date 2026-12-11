@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 import uvloop
 from temporalio.worker import Worker
+from tracecat_ee.tunnels.gateways import validate_gateway_config
 
 from tracecat import config
 from tracecat.admission.leases import shutdown_lease_store
@@ -99,6 +100,7 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
         if shutdown_event is None:
             shutdown_event = asyncio.Event()
         runtime_failure_reason = None
+        validate_gateway_config()
         await verify_rls_enforceable_login()
         if config.TRACECAT__EXECUTOR_BACKEND.uses_nsjail:
             sandbox_cgroup()

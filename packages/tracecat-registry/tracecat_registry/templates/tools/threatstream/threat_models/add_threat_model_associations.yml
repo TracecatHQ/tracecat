@@ -1,0 +1,46 @@
+type: action
+definition:
+  title: Add threat model associations
+  description: >-
+    Create associations between a threat model entity and other entities or observables. Calls
+    POST /api/v1/{entity_type}/{entity_id}/{associated_entity_type}/bulk_add/ directly.
+  display_group: Anomali ThreatStream
+  doc_url: https://docs.anomali.com/Content/ThreatStream%20API/manage_tm_associations_api.htm
+  namespace: tools.threatstream
+  name: add_threat_model_associations
+  secrets:
+    - name: threatstream
+      keys: ["ANOMALI_USERNAME", "ANOMALI_API_KEY"]
+  expects:
+    entity_type:
+      type: str
+      description: >-
+        Type of threat model entity: actor, attackpattern, campaign, courseofaction, identity, infrastructure, intrusionset, incident, malware, signature, tipreport (Threat Bulletin), tool, ttp, vulnerability.
+    entity_id:
+      type: str
+      description: ID of the threat model entity.
+    associated_entity_type:
+      type: str
+      description: >-
+        Type of the associated entities: actor, attackpattern, campaign, courseofaction, identity, infrastructure, intrusionset, incident, malware, signature, tipreport (Threat Bulletin), tool, ttp, vulnerability, or intelligence for observables.
+    ids:
+      type: list[int]
+      description: Unique IDs of the threat model entities or observables to associate with the initial entity.
+    base_url:
+      type: str | None
+      description: >-
+        ThreatStream API base URL. Defaults to https://api.threatstream.com (US Cloud). Use
+        https://api-eu.threatstream.com for EU Cloud or your ThreatStream OnPrem URL.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.threatstream.base_url || "https://api.threatstream.com" }}/api/v1/${{ FN.url_encode(inputs.entity_type) }}/${{ FN.url_encode(inputs.entity_id) }}/${{ FN.url_encode(inputs.associated_entity_type) }}/bulk_add/
+        method: POST
+        headers:
+          Accept: application/json
+          Authorization: apikey ${{ SECRETS.threatstream.ANOMALI_USERNAME }}:${{ SECRETS.threatstream.ANOMALI_API_KEY }}
+        payload:
+          ids: ${{ inputs.ids }}
+  returns: ${{ steps.request.result }}

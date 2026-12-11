@@ -1,0 +1,36 @@
+type: action
+definition:
+  title: Delete issue exclusion rule
+  description: "This endpoint deletes an issue exclusion rule. Calls POST /public_api/v1/issue/exclusion_rules/delete/."
+  display_group: Palo Alto Networks (Cortex XSIAM)
+  doc_url: https://cortex-docs.paloaltonetworks.com/xsiam-api/issues-apis/issues#post-public_api-v1-issue-exclusion_rules-delete
+  namespace: tools.pan_xsiam
+  name: delete_issue_exclusion_rule
+  secrets:
+    - name: pan_xsiam
+      keys:
+        - PAN_XSIAM_API_KEY
+        - PAN_XSIAM_API_KEY_ID
+  expects:
+    exclusion_id:
+      type: int
+      description: "ID of the exclusion rule to delete."
+    base_url:
+      type: str | None
+      description: "Cortex XSIAM API base URL (FQDN) for your tenant, e.g. https://api-yourtenant.xdr.us.paloaltonetworks.com. Falls back to the workspace variable pan_xsiam.base_url."
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.pan_xsiam.base_url }}/public_api/v1/issue/exclusion_rules/delete/
+        method: POST
+        headers:
+          Authorization: ${{ SECRETS.pan_xsiam.PAN_XSIAM_API_KEY }}
+          x-xdr-auth-id: ${{ SECRETS.pan_xsiam.PAN_XSIAM_API_KEY_ID }}
+          Accept: application/json
+          Content-Type: application/json
+        payload:
+          request_data:
+            exclusion_id: ${{ inputs.exclusion_id }}
+  returns: ${{ steps.request.result }}

@@ -1,0 +1,50 @@
+type: action
+definition:
+  title: "Create case comment"
+  description: "Create a comment on a Salesforce Case."
+  display_group: Salesforce (Service Cloud)
+  doc_url: https://developer.salesforce.com/docs/atlas.en-us.object_reference.meta/object_reference/sforce_api_objects_casecomment.htm
+  namespace: tools.salesforce
+  name: create_case_comment
+  secrets:
+    - type: oauth
+      provider_id: salesforce
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: salesforce
+      grant_type: client_credentials
+      optional: true
+    - name: salesforce
+      keys: [SALESFORCE_ACCESS_TOKEN]
+      optional: true
+  expects:
+    base_url:
+      type: str | None
+      description: "Salesforce instance URL (My Domain)."
+      default: null
+    apiVersion:
+      type: str
+      description: "REST API version without the leading v, for example 65.0."
+    ParentId:
+      type: str
+      description: "ID of the parent Case."
+    CommentBody:
+      type: str
+      description: "Text of the CaseComment. Maximum size is 4,000 bytes."
+    IsPublished:
+      type: bool
+      description: "Whether the comment is visible to customers in the Self-Service portal."
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.salesforce.base_url }}/services/data/v${{ FN.url_encode(inputs.apiVersion) }}/sobjects/CaseComment
+        method: POST
+        headers:
+          Authorization: Bearer ${{ SECRETS.salesforce_oauth.SALESFORCE_USER_TOKEN || SECRETS.salesforce_oauth.SALESFORCE_SERVICE_TOKEN || SECRETS.salesforce.SALESFORCE_ACCESS_TOKEN }}
+        payload:
+          ParentId: ${{ inputs.ParentId }}
+          CommentBody: ${{ inputs.CommentBody }}
+          IsPublished: ${{ inputs.IsPublished }}
+  returns: ${{ steps.request.result }}

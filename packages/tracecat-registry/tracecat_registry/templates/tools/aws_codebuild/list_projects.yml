@@ -1,0 +1,60 @@
+type: action
+definition:
+  title: List projects
+  description: >-
+    Gets a list of build project names, with each build project name representing a single
+    build project.
+  display_group: AWS CodeBuild
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/codebuild/client/list_projects.html
+  namespace: tools.aws_codebuild
+  name: list_projects
+  expects:
+    sortBy:
+      type: str | None
+      description: >-
+        The criterion to be used to list build project names. Valid values: `NAME`,
+        `CREATED_TIME`, `LAST_MODIFIED_TIME`.
+      default: null
+    sortOrder:
+      type: str | None
+      description: >-
+        The order in which to list build projects. Valid values: `ASCENDING`, `DESCENDING`.
+      default: null
+    nextToken:
+      type: str | None
+      description: >-
+        During a previous call, if there are more than 100 items in the list, only the first
+        100 items are returned, along with a unique string called a nextToken. To get the next
+        batch of items in the list, call this operation again, adding the next token to the
+        call.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: list_projects
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: codebuild
+        method_name: list_projects
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          sortBy: ${{ inputs.sortBy }}
+          sortOrder: ${{ inputs.sortOrder }}
+          nextToken: ${{ inputs.nextToken }}
+  returns: ${{ steps.list_projects.result }}

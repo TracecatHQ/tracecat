@@ -1,0 +1,3 @@
+{"provider": {"name":"CedarLLM","api":"https://api.cedarllm.com/v1","has_logo":true}, "models": [
+{"id":"qwen3.8-27b","base_model":"alibaba/qwen3.8-27b","price":{"input_cost_per_token":3e-8,"cache_read_input_token_cost":3e-8,"output_cost_per_token":1.15e-6},"input_modalities":["text","image/jpeg","image/png"],"supports_structured_output":true,"reasoning_levels":["off","high"]}
+]}

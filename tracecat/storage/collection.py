@@ -32,7 +32,9 @@ from tracecat.logger import logger
 from tracecat.storage import blob
 from tracecat.storage.object import (
     CollectionObject,
+    ExternalObject,
     ObjectRef,
+    StoredObject,
     StoredObjectValidator,
     content_addressed_key,
     retrieve_stored_object,
@@ -254,13 +256,23 @@ async def _fetch_manifest(collection: CollectionObject) -> CollectionManifestV1:
     return CollectionManifestV1.model_validate(data)
 
 
-async def _fetch_chunk(ref: ObjectRef) -> CollectionChunkV1:
+async def _fetch_chunk(
+    ref: ObjectRef,
+    *,
+    on_bytes: Callable[[int], None] | None = None,
+) -> CollectionChunkV1:
     """Fetch and parse a single chunk."""
     content = await cached_blob_download(
         sha256=ref.sha256,
         bucket=ref.bucket,
         key=ref.key,
     )
+    if on_bytes is not None:
+        # Callers charge ref.size_bytes before download; charge any excess if
+        # actual downloaded bytes exceed the manifest metadata.
+        extra_bytes = len(content) - max(0, ref.size_bytes)
+        if extra_bytes > 0:
+            on_bytes(extra_bytes)
 
     actual_sha256 = await compute_sha256_async(content)
     if actual_sha256 != ref.sha256:
@@ -272,17 +284,23 @@ async def _fetch_chunk(ref: ObjectRef) -> CollectionChunkV1:
     return CollectionChunkV1.model_validate(data)
 
 
-async def _fetch_chunk_item(ref: ObjectRef, local_index: int) -> Any:
+async def _fetch_chunk_item(
+    ref: ObjectRef,
+    local_index: int,
+    *,
+    on_bytes: Callable[[int], None] | None = None,
+) -> Any:
     """Fetch a single item from a chunk.
 
     Args:
         ref: ObjectRef to the chunk.
         local_index: Index within the chunk's items array.
+        on_bytes: Optional byte-budget callback charged for chunk/payload sizes.
 
     Returns:
         The item at the given index.
     """
-    chunk = await _fetch_chunk(ref)
+    chunk = await _fetch_chunk(ref, on_bytes=on_bytes)
     if local_index < 0 or local_index >= len(chunk.items):
         raise IndexError(
             f"Chunk index {local_index} out of range for chunk with {len(chunk.items)} items"
@@ -294,6 +312,8 @@ async def get_collection_page(
     collection: CollectionObject,
     offset: int = 0,
     limit: int | None = None,
+    *,
+    on_bytes: Callable[[int], None] | None = None,
 ) -> list[Any]:
     """Get a page of items from a collection.
 
@@ -301,6 +321,7 @@ async def get_collection_page(
         collection: CollectionObject handle.
         offset: Starting index (0-indexed).
         limit: Maximum items to return (None = all remaining).
+        on_bytes: Optional byte-budget callback charged before downloading chunks.
 
     Returns:
         List of items (raw values or StoredObject dicts depending on element_kind).
@@ -323,8 +344,16 @@ async def get_collection_page(
     start_chunk = offset // collection.chunk_size
     end_chunk = (end - 1) // collection.chunk_size
 
+    if on_bytes is not None:
+        for chunk_idx in range(start_chunk, end_chunk + 1):
+            on_bytes(manifest.chunks[chunk_idx].size_bytes)
+
     async def _fetch_chunk_slice(chunk_idx: int) -> list[Any]:
-        chunk = await _fetch_chunk(manifest.chunks[chunk_idx])
+        chunk = (
+            await _fetch_chunk(manifest.chunks[chunk_idx], on_bytes=on_bytes)
+            if on_bytes is not None
+            else await _fetch_chunk(manifest.chunks[chunk_idx])
+        )
 
         # Calculate slice within this chunk
         chunk_start = chunk_idx * collection.chunk_size
@@ -347,12 +376,40 @@ async def get_collection_page(
     return items
 
 
-async def get_collection_item(collection: CollectionObject, index: int) -> Any:
+def _stored_object_ref_bytes(stored: StoredObject) -> int:
+    match stored:
+        case ExternalObject(ref=ref):
+            return max(0, ref.size_bytes)
+        case CollectionObject(manifest_ref=ref):
+            return max(0, ref.size_bytes)
+        case _:
+            return 0
+
+
+async def _retrieve_collection_stored_object(
+    stored: StoredObject,
+    *,
+    on_bytes: Callable[[int], None] | None = None,
+) -> Any:
+    if isinstance(stored, CollectionObject):
+        if stored.index is not None:
+            return await get_collection_item(stored, stored.index, on_bytes=on_bytes)
+        return await materialize_collection_values(stored, on_bytes=on_bytes)
+    return await retrieve_stored_object(stored)
+
+
+async def get_collection_item(
+    collection: CollectionObject,
+    index: int,
+    *,
+    on_bytes: Callable[[int], None] | None = None,
+) -> Any:
     """Get a single item from a collection by index.
 
     Args:
         collection: CollectionObject handle.
         index: Item index (0-indexed, supports negative indexing).
+        on_bytes: Optional byte-budget callback charged before downloading data.
 
     Returns:
         The item at the given index.
@@ -373,19 +430,31 @@ async def get_collection_item(collection: CollectionObject, index: int) -> Any:
     chunk_idx = index // collection.chunk_size
     local_idx = index % collection.chunk_size
 
-    item = await _fetch_chunk_item(manifest.chunks[chunk_idx], local_idx)
+    chunk_ref = manifest.chunks[chunk_idx]
+    if on_bytes is not None:
+        on_bytes(chunk_ref.size_bytes)
+
+    item = (
+        await _fetch_chunk_item(chunk_ref, local_idx, on_bytes=on_bytes)
+        if on_bytes is not None
+        else await _fetch_chunk_item(chunk_ref, local_idx)
+    )
 
     if collection.element_kind == "value":
         return item
 
     stored = StoredObjectValidator.validate_python(item)
-    return await retrieve_stored_object(stored)
+    if on_bytes is not None:
+        on_bytes(_stored_object_ref_bytes(stored))
+    return await _retrieve_collection_stored_object(stored, on_bytes=on_bytes)
 
 
 async def materialize_collection_values(
     collection: CollectionObject,
     offset: int = 0,
     limit: int | None = None,
+    *,
+    on_bytes: Callable[[int], None] | None = None,
 ) -> list[Any]:
     """Materialize collection items to raw values.
 
@@ -398,24 +467,33 @@ async def materialize_collection_values(
         collection: CollectionObject handle.
         offset: Starting index (0-indexed).
         limit: Maximum items to return (None = all remaining).
+        on_bytes: Optional byte-budget callback charged across chunks and items.
 
     Returns:
         List of raw values.
     """
-    items = await get_collection_page(collection, offset, limit)
+    items = (
+        await get_collection_page(collection, offset, limit, on_bytes=on_bytes)
+        if on_bytes is not None
+        else await get_collection_page(collection, offset, limit)
+    )
 
     if collection.element_kind == "value":
         return items
 
+    validated_items = [StoredObjectValidator.validate_python(item) for item in items]
+    if on_bytes is not None:
+        for stored in validated_items:
+            on_bytes(_stored_object_ref_bytes(stored))
+
     # element_kind == "stored_object": retrieve each handle with bounded
     # parallelism, storing by fixed index and yielding periodically so large
     # inline-handle collections cannot monopolize the shared I/O loop.
-    async def _materialize_item(item: Any) -> Any:
-        stored = StoredObjectValidator.validate_python(item)
-        return await retrieve_stored_object(stored)
+    async def _materialize_item(stored: StoredObject) -> Any:
+        return await _retrieve_collection_stored_object(stored, on_bytes=on_bytes)
 
     return await map_bounded(
-        items,
+        validated_items,
         _materialize_item,
         max_concurrency=COLLECTION_IO_MAX_CONCURRENCY,
         yield_every=COLLECTION_IO_YIELD_EVERY,

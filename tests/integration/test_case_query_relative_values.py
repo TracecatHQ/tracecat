@@ -16,7 +16,7 @@ from tracecat.cases.search_adapters import CurrentUserRequiredError
 from tracecat.cases.search_schemas import CaseSearchRequest, RelativeTimeWindow
 from tracecat.cases.search_service import relative_window_start
 from tracecat.cases.service import CasesService
-from tracecat.db.models import Case, CaseEvent, User
+from tracecat.db.models import Case, CaseEvent, CaseTag, CaseTagLink, User
 
 pytestmark = [pytest.mark.anyio, pytest.mark.integration, pytest.mark.usefixtures("db")]
 
@@ -203,3 +203,123 @@ async def test_relative_window_math_runs_in_postgres(
     result = (await session.execute(sa.select(start))).scalar_one()
 
     assert result == expected
+
+
+async def test_exclude_assignee_semantics_in_postgres(
+    session: AsyncSession, svc_role: Role, seeded: SeededCases
+) -> None:
+    # Excluding "me" keeps other users AND unassigned cases.
+    assert await _search(session, svc_role, exclude_assignee_id=["me"]) == {
+        seeded.recent_other,
+        seeded.by_workflow,
+        seeded.future,
+    }
+
+    # Excluding "unassigned" keeps only assigned cases.
+    assert await _search(session, svc_role, exclude_assignee_id=["unassigned"]) == {
+        seeded.recent_mine,
+        seeded.old_mine,
+        seeded.recent_other,
+        seeded.future,
+    }
+
+    # Excluding both "me" and "unassigned" leaves only other users' cases.
+    assert await _search(
+        session, svc_role, exclude_assignee_id=["me", "unassigned"]
+    ) == {seeded.recent_other, seeded.future}
+
+
+async def test_exclude_tags_keeps_untagged_and_other_tagged_cases(
+    session: AsyncSession, svc_role: Role, seeded: SeededCases
+) -> None:
+    assert svc_role.workspace_id is not None
+    noisy_tag = CaseTag(
+        id=uuid.uuid4(),
+        workspace_id=svc_role.workspace_id,
+        ref="noisy",
+        name="Noisy",
+    )
+    keep_tag = CaseTag(
+        id=uuid.uuid4(),
+        workspace_id=svc_role.workspace_id,
+        ref="keep",
+        name="Keep",
+    )
+    session.add_all([noisy_tag, keep_tag])
+    await session.flush()
+    session.add_all(
+        [
+            CaseTagLink(
+                case_id=seeded.recent_mine,
+                tag_id=noisy_tag.id,
+            ),
+            CaseTagLink(
+                case_id=seeded.recent_other,
+                tag_id=keep_tag.id,
+            ),
+        ]
+    )
+    await session.flush()
+    session.expunge_all()
+
+    found = await _search(session, svc_role, exclude_tags=["noisy"])
+    assert found == {
+        seeded.old_mine,
+        seeded.recent_other,
+        seeded.by_workflow,
+        seeded.future,
+    }
+
+
+async def test_created_time_of_day_daytime_and_overnight_in_postgres(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    assert svc_role.workspace_id is not None
+    # 2026-01-15 is in EST (UTC-5):
+    # - 14:30 UTC == 09:30 America/New_York (inside 09:00-17:00)
+    # - 22:00 UTC == 17:00 America/New_York (exclusive end of 09:00-17:00, inside 17:00-09:00)
+    # - 03:00 UTC == 22:00 America/New_York (overnight)
+    timestamps = {
+        "morning_ny": datetime(2026, 1, 15, 14, 30, tzinfo=UTC),
+        "edge_end_ny": datetime(2026, 1, 15, 22, 0, tzinfo=UTC),
+        "night_ny": datetime(2026, 1, 15, 3, 0, tzinfo=UTC),
+    }
+    ids: dict[str, uuid.UUID] = {}
+    for idx, (label, ts) in enumerate(timestamps.items(), start=100):
+        case = Case(
+            id=uuid.uuid4(),
+            case_number=idx,
+            workspace_id=svc_role.workspace_id,
+            created_at=ts,
+            summary=f"TOD {label}",
+            description="",
+            priority=CasePriority.LOW,
+            severity=CaseSeverity.LOW,
+            status=CaseStatus.NEW,
+        )
+        session.add(case)
+        ids[label] = case.id
+    await session.flush()
+    session.expunge_all()
+
+    business_hours = await _search(
+        session,
+        svc_role,
+        created_time_of_day={
+            "start": "09:00",
+            "end": "17:00",
+            "timezone": "America/New_York",
+        },
+    )
+    assert business_hours == {ids["morning_ny"]}
+
+    after_hours = await _search(
+        session,
+        svc_role,
+        created_time_of_day={
+            "start": "17:00",
+            "end": "09:00",
+            "timezone": "America/New_York",
+        },
+    )
+    assert after_hours == {ids["edge_end_ny"], ids["night_ny"]}

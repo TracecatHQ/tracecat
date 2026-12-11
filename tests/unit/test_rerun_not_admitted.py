@@ -71,7 +71,11 @@ def _source(event: HistoryEvent) -> WorkflowExecutionEventCompact:
     )
 
 
-async def _rerun_source(not_admitted_attempt: int) -> Any:
+async def _rerun_source(
+    not_admitted_attempt: int,
+    *,
+    workflow_owned_user_retries: bool = False,
+) -> Any:
     """A retry_until action ran once, then its next execution wasn't admitted."""
     ran = _scheduled(1)
     bounced = _scheduled(3)
@@ -87,6 +91,7 @@ async def _rerun_source(not_admitted_attempt: int) -> Any:
                 in_use=1,
                 limit=1,
                 attempt=not_admitted_attempt,
+                workflow_owned_user_retries=workflow_owned_user_retries,
             ),
         ),
     ]
@@ -132,7 +137,11 @@ async def test_later_attempt_not_admitted_offers_no_stale_result() -> None:
     assert source.actions["poll"].fixed is None
 
 
-def _not_admitted_history(attempt: int) -> list[HistoryEvent]:
+def _not_admitted_history(
+    attempt: int,
+    *,
+    workflow_owned_user_retries: bool = False,
+) -> list[HistoryEvent]:
     """One executor activity, completed with a not-admitted answer on ``attempt``."""
     return [
         _scheduled(1),
@@ -144,6 +153,7 @@ def _not_admitted_history(attempt: int) -> list[HistoryEvent]:
                 in_use=2,
                 limit=2,
                 attempt=attempt,
+                workflow_owned_user_retries=workflow_owned_user_retries,
             ),
         ),
     ]
@@ -180,8 +190,14 @@ def _service() -> WorkflowExecutionsService:
     return WorkflowExecutionsService(MagicMock(), role=role)
 
 
-async def _compact(attempt: int) -> list[WorkflowExecutionEventCompact]:
-    history = _not_admitted_history(attempt)
+async def _compact(
+    attempt: int,
+    *,
+    workflow_owned_user_retries: bool = False,
+) -> list[WorkflowExecutionEventCompact]:
+    history = _not_admitted_history(
+        attempt, workflow_owned_user_retries=workflow_owned_user_retries
+    )
 
     async def fetch_history_events(**_: Any) -> AsyncIterator[HistoryEvent]:
         for event in history:
@@ -207,8 +223,16 @@ async def _compact(attempt: int) -> list[WorkflowExecutionEventCompact]:
         )
 
 
-async def _detailed(attempt: int) -> list[Any]:
-    history = MagicMock(events=_not_admitted_history(attempt))
+async def _detailed(
+    attempt: int,
+    *,
+    workflow_owned_user_retries: bool = False,
+) -> list[Any]:
+    history = MagicMock(
+        events=_not_admitted_history(
+            attempt, workflow_owned_user_retries=workflow_owned_user_retries
+        )
+    )
     handle = MagicMock()
     handle.fetch_history = AsyncMock(return_value=history)
     group = EventGroup.model_construct(
@@ -252,3 +276,20 @@ async def test_history_shows_a_later_attempt_not_admitted_as_failed() -> None:
         WorkflowEventType.ACTIVITY_TASK_SCHEDULED,
         WorkflowEventType.ACTIVITY_TASK_COMPLETED,
     ]
+
+
+@pytest.mark.anyio
+async def test_x1_later_attempt_not_admitted_is_hidden_across_all_readers() -> None:
+    """Under workflow-owned user retries, later Temporal attempts are platform retries."""
+    source = await _rerun_source(
+        not_admitted_attempt=3, workflow_owned_user_retries=True
+    )
+    assert source.actions["poll"].fixed is not None
+    assert source.actions["poll"].fixed.source_event_id == 1
+
+    assert [
+        e
+        for e in await _compact(3, workflow_owned_user_retries=True)
+        if e.action_ref == "poll"
+    ] == []
+    assert await _detailed(3, workflow_owned_user_retries=True) == []

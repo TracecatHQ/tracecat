@@ -1,0 +1,36 @@
+type: action
+definition:
+  title: Get quarantine status
+  description: "Retrieve the quarantine status for specified files. Calls POST /public_api/v1/quarantine/status."
+  display_group: Palo Alto Networks (Cortex XSIAM)
+  doc_url: https://cortex-docs.paloaltonetworks.com/xsiam-api/cortex-platform/response-action#post-public_api-v1-quarantine-status
+  namespace: tools.pan_xsiam
+  name: get_quarantine_status
+  secrets:
+    - name: pan_xsiam
+      keys:
+        - PAN_XSIAM_API_KEY
+        - PAN_XSIAM_API_KEY_ID
+  expects:
+    files:
+      type: list[dict[str, Any]]
+      description: "Array of endpoint IDs, filepaths, and file hash."
+    base_url:
+      type: str | None
+      description: "Cortex XSIAM API base URL (FQDN) for your tenant, e.g. https://api-yourtenant.xdr.us.paloaltonetworks.com. Falls back to the workspace variable pan_xsiam.base_url."
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.pan_xsiam.base_url }}/public_api/v1/quarantine/status
+        method: POST
+        headers:
+          Authorization: ${{ SECRETS.pan_xsiam.PAN_XSIAM_API_KEY }}
+          x-xdr-auth-id: ${{ SECRETS.pan_xsiam.PAN_XSIAM_API_KEY_ID }}
+          Accept: application/json
+          Content-Type: application/json
+        payload:
+          request_data:
+            files: ${{ inputs.files }}
+  returns: ${{ steps.request.result }}

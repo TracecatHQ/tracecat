@@ -126,7 +126,12 @@ class SandboxService:
         self.package_cache = self.cache_dir / "packages"
 
         # Ensure cache directories exist
-        self.package_cache.mkdir(parents=True, exist_ok=True)
+        try:
+            self.package_cache.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise SandboxInfrastructureError(
+                "Failed to prepare sandbox package cache directory"
+            ) from exc
 
         # Initialize executors lazily when selected by the configured backend.
         self._nsjail_executor: NsjailExecutor | None = None
@@ -136,7 +141,13 @@ class SandboxService:
     def nsjail_executor(self) -> NsjailExecutor:
         """Get the nsjail executor, creating it if needed."""
         if self._nsjail_executor is None:
-            self._nsjail_executor = NsjailExecutor(cgroup_mount=sandbox_cgroup())
+            try:
+                cgroup_mount = sandbox_cgroup()
+            except (RuntimeError, OSError) as exc:
+                raise SandboxInfrastructureError(
+                    "Sandbox cgroup v2 delegation is unavailable"
+                ) from exc
+            self._nsjail_executor = NsjailExecutor(cgroup_mount=cgroup_mount)
         return self._nsjail_executor
 
     @property
@@ -184,7 +195,12 @@ class SandboxService:
         Yields:
             Path to the temporary job directory.
         """
-        temp_dir = tempfile.mkdtemp(prefix="sandbox-job-")
+        try:
+            temp_dir = tempfile.mkdtemp(prefix="sandbox-job-")
+        except OSError as exc:
+            raise SandboxInfrastructureError(
+                "Failed to create sandbox job directory"
+            ) from exc
         job_dir = Path(temp_dir)
         try:
             yield job_dir
@@ -238,21 +254,29 @@ class SandboxService:
         Raises:
             PackageInstallError: If package installation fails.
         """
-        # Create cache dir in job_dir
+        # Serialize before filesystem writes so non-JSON user inputs stay user-owned.
+        deps_json = json.dumps(dependencies)
+
+        # Create cache dir and installation scripts in job_dir
         cache_dir = job_dir / "cache"
-        cache_dir.mkdir(exist_ok=True)
-        (cache_dir / "site-packages").mkdir(exist_ok=True)
+        try:
+            cache_dir.mkdir(exist_ok=True)
+            (cache_dir / "site-packages").mkdir(exist_ok=True)
 
-        # Write dependencies to secure JSON file (prevents code injection)
-        # SECURITY: Never interpolate user-provided dependency strings into Python code
-        deps_path = job_dir / "dependencies.json"
-        deps_path.write_text(json.dumps(dependencies))
-        deps_path.chmod(0o600)
+            # Write dependencies to secure JSON file (prevents code injection)
+            # SECURITY: Never interpolate user-provided dependency strings into Python code
+            deps_path = job_dir / "dependencies.json"
+            deps_path.write_text(deps_json)
+            deps_path.chmod(0o600)
 
-        # Write static install script
-        install_path = job_dir / "install.py"
-        install_path.write_text(INSTALL_SCRIPT)
-        install_path.chmod(0o600)
+            # Write static install script
+            install_path = job_dir / "install.py"
+            install_path.write_text(INSTALL_SCRIPT)
+            install_path.chmod(0o600)
+        except OSError as exc:
+            raise SandboxInfrastructureError(
+                "Failed to prepare sandbox package installation directory"
+            ) from exc
 
         logger.info(
             "Installing packages",
@@ -294,7 +318,12 @@ class SandboxService:
         # try to install the same dependencies.
         site_packages = cache_dir / "site-packages"
         dest = self.package_cache / cache_key / "site-packages"
-        dest.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise SandboxInfrastructureError(
+                "Failed to prepare sandbox package cache entry"
+            ) from exc
 
         # The installer has stopped, so validate the tree and preserve symlinks
         # rather than dereferencing sandbox-selected targets in the host process.
@@ -397,20 +426,28 @@ class SandboxService:
             script: User's Python script content.
             inputs: Input data for the script.
         """
-        # Write user script
-        script_path = job_dir / "script.py"
-        script_path.write_text(script)
-        script_path.chmod(0o600)
+        # Serialize inputs before filesystem writes so non-JSON user values stay user-owned.
+        inputs_json = json.dumps(inputs or {})
 
-        # Write inputs
-        inputs_path = job_dir / "inputs.json"
-        inputs_path.write_text(json.dumps(inputs or {}))
-        inputs_path.chmod(0o600)
+        try:
+            # Write user script
+            script_path = job_dir / "script.py"
+            script_path.write_text(script)
+            script_path.chmod(0o600)
 
-        # Write wrapper script
-        wrapper_path = job_dir / "wrapper.py"
-        wrapper_path.write_text(WRAPPER_SCRIPT)
-        wrapper_path.chmod(0o600)
+            # Write inputs
+            inputs_path = job_dir / "inputs.json"
+            inputs_path.write_text(inputs_json)
+            inputs_path.chmod(0o600)
+
+            # Write wrapper script
+            wrapper_path = job_dir / "wrapper.py"
+            wrapper_path.write_text(WRAPPER_SCRIPT)
+            wrapper_path.chmod(0o600)
+        except OSError as exc:
+            raise SandboxInfrastructureError(
+                "Failed to prepare sandbox execution files"
+            ) from exc
 
     async def run_python(
         self,

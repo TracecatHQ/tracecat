@@ -15,11 +15,13 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 import httpx
+import httpx2
 from fastmcp import Client
 from fastmcp.client.transports import SSETransport, StreamableHttpTransport
 from fastmcp.exceptions import ToolError
-from mcp import McpError
+from mcp import MCPError
 from mcp.shared._httpx_utils import McpHttpClientFactory
+from mcp.types import REQUEST_TIMEOUT as MCP_REQUEST_TIMEOUT
 from tenacity import (
     AsyncRetrying,
     retry_if_exception,
@@ -62,6 +64,11 @@ MCP_DISCOVERY_CONCURRENCY = 4
 _RETRYABLE_DISCOVERY_STATUS_CODES = frozenset(
     {int(httpx.codes.REQUEST_TIMEOUT), int(httpx.codes.TOO_MANY_REQUESTS)}
 )
+# MCP SDK clients raise httpx2 errors; credential paths may still raise httpx.
+_HTTP_STATUS_ERRORS = (httpx.HTTPStatusError, httpx2.HTTPStatusError)
+_HTTP_TIMEOUT_ERRORS = (TimeoutError, httpx.TimeoutException, httpx2.TimeoutException)
+_HTTP_TRANSPORT_ERRORS = (httpx.TransportError, httpx2.TransportError)
+_DEFAULT_MCP_READ_TIMEOUT_SECONDS = 300.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,21 +84,26 @@ def _drop_forwarded_authorization(
     *,
     origin_url: str,
     tunnel_proxy: str | None = None,
+    read_timeout: float | None = None,
 ) -> McpHttpClientFactory:
     """Build a client factory that strips fastmcp's forwarded inbound auth."""
     keeps_authorization = configured is not None and "authorization" in configured
 
     def factory(
         headers: dict[str, str] | None = None,
-        timeout: httpx.Timeout | None = None,
-        auth: httpx.Auth | None = None,
+        timeout: httpx2.Timeout | None = None,
+        auth: httpx2.Auth | None = None,
         **kwargs: Any,
-    ) -> httpx.AsyncClient:
+    ) -> httpx2.AsyncClient:
         merged = dict(headers or {})
         if not keeps_authorization:
             merged.pop("authorization", None)
         if timeout is None:
-            timeout = httpx.Timeout(30.0, read=300.0)
+            # Like FastMCP, a configured timeout may only extend the 300s read.
+            timeout = httpx2.Timeout(
+                30.0,
+                read=max(_DEFAULT_MCP_READ_TIMEOUT_SECONDS, read_timeout or 0),
+            )
         kwargs.setdefault("follow_redirects", True)
         return create_bounded_mcp_http_client(
             origin_url=origin_url,
@@ -121,7 +133,7 @@ def _create_transport(
     # Lowercasing alone only wins the merge when our credential is itself an
     # Authorization header; strip the forwarded token in every other case.
     httpx_client_factory = _drop_forwarded_authorization(
-        headers, origin_url=url, tunnel_proxy=tunnel_proxy
+        headers, origin_url=url, tunnel_proxy=tunnel_proxy, read_timeout=timeout
     )
     if transport_type == "sse":
         return SSETransport(
@@ -131,10 +143,10 @@ def _create_transport(
             httpx_client_factory=httpx_client_factory,
         )
     # Default to HTTP (Streamable HTTP transport)
+    # Streamable HTTP takes its read timeout from the client factory.
     return StreamableHttpTransport(
         url=url,
         headers=headers,
-        sse_read_timeout=timeout,
         httpx_client_factory=httpx_client_factory,
     )
 
@@ -195,13 +207,13 @@ def _contains_response_too_large(exc: BaseException) -> bool:
 
 
 def _is_retryable_discovery_error_leaf(exc: BaseException) -> bool:
-    if isinstance(exc, httpx.HTTPStatusError):
+    if isinstance(exc, _HTTP_STATUS_ERRORS):
         status_code = exc.response.status_code
         return status_code >= 500 or status_code in _RETRYABLE_DISCOVERY_STATUS_CODES
-    if isinstance(exc, httpx.TransportError | httpx.TimeoutException | TimeoutError):
+    if isinstance(exc, _HTTP_TRANSPORT_ERRORS + _HTTP_TIMEOUT_ERRORS):
         return True
-    if isinstance(exc, McpError):
-        return exc.error.code == int(httpx.codes.REQUEST_TIMEOUT)
+    if isinstance(exc, MCPError):
+        return exc.error.code == MCP_REQUEST_TIMEOUT
     return False
 
 
@@ -217,7 +229,7 @@ def _discovery_error_status_codes(exc: BaseException) -> set[int]:
     return {
         chained.response.status_code
         for chained in _iter_exception_chain(exc)
-        if isinstance(chained, httpx.HTTPStatusError)
+        if isinstance(chained, _HTTP_STATUS_ERRORS)
     }
 
 
@@ -233,7 +245,7 @@ def _typed_discovery_error(
     }:
         return UserMCPDiscoveryAuthError(server_name)
     if any(
-        isinstance(chained, TimeoutError | httpx.TimeoutException)
+        isinstance(chained, _HTTP_TIMEOUT_ERRORS)
         for chained in _iter_exception_chain(exc)
     ):
         return UserMCPDiscoveryTimeoutError(server_name)
@@ -243,7 +255,7 @@ def _typed_discovery_error(
     if (
         any(400 <= code < 500 for code in status_codes)
         or _contains_response_too_large(exc)
-        or any(isinstance(chained, McpError) for chained in _iter_exception_chain(exc))
+        or any(isinstance(chained, MCPError) for chained in _iter_exception_chain(exc))
     ):
         return UserMCPDiscoveryUnavailableError(server_name, retryable=False)
     return UserMCPDiscoveryError(server_name)
@@ -253,9 +265,9 @@ def _safe_discovery_error_summary(exc: BaseException) -> str:
     """Summarize a discovery error without response bodies or URLs."""
     if isinstance(exc, SharedDiscoveryError) and exc.__cause__ is not None:
         return _safe_discovery_error_summary(exc.__cause__)
-    if isinstance(exc, httpx.HTTPStatusError):
+    if isinstance(exc, _HTTP_STATUS_ERRORS):
         return f"{type(exc).__name__}(status_code={exc.response.status_code})"
-    if isinstance(exc, McpError):
+    if isinstance(exc, MCPError):
         return f"{type(exc).__name__}(code={exc.error.code})"
     if exc.__cause__ is not None:
         return (
@@ -530,7 +542,7 @@ class UserMCPClient:
                 tools[prefixed_name] = MCPToolDefinition(
                     name=prefixed_name,
                     description=tool.description or f"Tool from {server_name}",
-                    parameters_json_schema=tool.inputSchema or {},
+                    parameters_json_schema=tool.input_schema or {},
                 )
 
                 logger.debug(

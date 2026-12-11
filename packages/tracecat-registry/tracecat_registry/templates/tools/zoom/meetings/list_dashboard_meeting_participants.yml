@@ -1,0 +1,51 @@
+type: action
+definition:
+  title: List dashboard meeting participants
+  description: List participants of a live or past meeting from the Dashboard, including IP address, location, and device details. Requires a Business or higher plan. Requires the `dashboard:read:list_meeting_participants:admin` granular scope.
+  display_group: Zoom
+  doc_url: https://developers.zoom.us/docs/api/accounts/#tag/dashboards/GET/metrics/meetings/{meetingId}/participants
+  namespace: tools.zoom
+  name: list_dashboard_meeting_participants
+  secrets:
+  - type: oauth
+    provider_id: zoom
+    grant_type: client_credentials
+  expects:
+    meetingId:
+      type: int | str
+      description: The meeting's ID or UUID. A UUID that begins with `/` or contains `//` must be URL-encoded once before it is passed here.
+    type:
+      type: str | None
+      description: 'Meeting type: `past`, `pastOne`, or `live`. Zoom defaults to `live`.'
+      default: null
+    page_size:
+      type: int | None
+      description: The number of records returned within a single API call.
+      default: null
+    next_page_token:
+      type: str | None
+      description: The next page token from a previous response, used to paginate through large result sets. Expires after 15 minutes.
+      default: null
+    include_fields:
+      type: str | None
+      description: Set to `registrant_id` to include each participant's registrant ID.
+      default: null
+    base_url:
+      type: str | None
+      description: Zoom REST API base URL. Defaults to the `zoom.base_url` workspace variable, then https://api.zoom.us/v2. Use https://api.zoomgov.com/v2 for Zoom for Government.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.zoom.base_url || "https://api.zoom.us/v2" }}/metrics/meetings/${{ FN.url_encode(inputs.meetingId) }}/participants
+      method: GET
+      headers:
+        Authorization: Bearer ${{ SECRETS.zoom_oauth.ZOOM_SERVICE_TOKEN }}
+        Accept: application/json
+      params:
+        type: ${{ inputs.type }}
+        page_size: ${{ inputs.page_size }}
+        next_page_token: ${{ inputs.next_page_token }}
+        include_fields: ${{ inputs.include_fields }}
+  returns: ${{ steps.request.result }}

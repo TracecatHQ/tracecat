@@ -1,0 +1,31 @@
+type: action
+definition:
+  title: Get all endpoints
+  description: "Gets a list of all of your endpoints. The response is concatenated using AND condition (OR is not supported). Calls POST /public_api/v1/endpoints/get_endpoints."
+  display_group: Palo Alto Networks (Cortex XSIAM)
+  doc_url: https://cortex-docs.paloaltonetworks.com/xsiam-api/cortex-platform/endpoint-management#post-public_api-v1-endpoints-get_endpoints
+  namespace: tools.pan_xsiam
+  name: get_all_endpoints
+  secrets:
+    - name: pan_xsiam
+      keys:
+        - PAN_XSIAM_API_KEY
+        - PAN_XSIAM_API_KEY_ID
+  expects:
+    base_url:
+      type: str | None
+      description: "Cortex XSIAM API base URL (FQDN) for your tenant, e.g. https://api-yourtenant.xdr.us.paloaltonetworks.com. Falls back to the workspace variable pan_xsiam.base_url."
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.pan_xsiam.base_url }}/public_api/v1/endpoints/get_endpoints
+        method: POST
+        headers:
+          Authorization: ${{ SECRETS.pan_xsiam.PAN_XSIAM_API_KEY }}
+          x-xdr-auth-id: ${{ SECRETS.pan_xsiam.PAN_XSIAM_API_KEY_ID }}
+          Accept: application/json
+          Content-Type: application/json
+        payload: {}
+  returns: ${{ steps.request.result }}

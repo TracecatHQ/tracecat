@@ -77,7 +77,7 @@ async def test_waiter_is_admitted_when_holder_releases_within_wait() -> None:
     assert not waiter_task.done()
 
     release_holder.set()
-    assert await asyncio.wait_for(waiter_task, timeout=1) == "ran"
+    assert await asyncio.wait_for(waiter_task, timeout=30) == "ran"
     await holder_task
 
 

@@ -1,0 +1,42 @@
+type: action
+definition:
+  title: Delete project
+  description: >-
+    Deletes a build project. When you delete a project, its builds are not deleted.
+  display_group: AWS CodeBuild
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/codebuild/client/delete_project.html
+  namespace: tools.aws_codebuild
+  name: delete_project
+  expects:
+    name:
+      type: str
+      description: >-
+        The name of the build project to delete.
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: delete_project
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: codebuild
+        method_name: delete_project
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          name: ${{ inputs.name }}
+  returns: ${{ steps.delete_project.result }}

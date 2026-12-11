@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import base64
 import uuid
-from collections.abc import Awaitable, Callable, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Protocol
@@ -31,6 +31,7 @@ from tracecat.sanitization import redact_sensitive_text
 from tracecat.tiers.enums import Entitlement
 from tracecat.triggers.dispatch_types import (
     AgentTarget,
+    ExtensionTarget,
     PublishedWorkflow,
     Target,
     WorkflowTarget,
@@ -71,6 +72,8 @@ OUTBOX_TARGET_COLUMNS = (
     TriggerBinding.instruction,
     Trigger.name,
     Trigger.id,
+    TriggerBinding.target_trigger_id,
+    TriggerBinding.workspace_id,
 )
 
 
@@ -201,10 +204,10 @@ class TriggerHandler(Protocol):
     ) -> dict[int, list[Target]]: ...
 
     def workflow_payload(
-        self, payload: dict[str, Any], published: PublishedWorkflow
+        self, payload: Mapping[str, object], published: PublishedWorkflow
     ) -> TriggerInputs | None: ...
 
-    def agent_event(self, payload: dict[str, Any]) -> dict[str, Any]: ...
+    def agent_event(self, payload: Mapping[str, object]) -> Mapping[str, object]: ...
 
 
 class BaseTriggerHandler:
@@ -262,13 +265,13 @@ class BaseTriggerHandler:
         return {}
 
     def workflow_payload(
-        self, payload: dict[str, Any], published: PublishedWorkflow
+        self, payload: Mapping[str, object], published: PublishedWorkflow
     ) -> TriggerInputs | None:
         """A workflow target's run input for an outbox row: the payload as stored."""
         del published
         return payload
 
-    def agent_event(self, payload: dict[str, Any]) -> dict[str, Any]:
+    def agent_event(self, payload: Mapping[str, object]) -> Mapping[str, object]:
         """What an agent target's message shows of an outbox row: the payload."""
         return payload
 
@@ -418,6 +421,8 @@ def build_outbox_targets(
             str | None,
             str,
             uuid.UUID,
+            uuid.UUID | None,
+            uuid.UUID,
         ]
     ],
 ) -> dict[int, list[Target]]:
@@ -432,28 +437,40 @@ def build_outbox_targets(
         instruction,
         name,
         trigger_id,
+        target_trigger_id,
+        workspace_id,
     ) in rows:
         target: Target
-        match TriggerTargetType(target_type):
-            case TriggerTargetType.WORKFLOW if workflow_id is not None:
-                target = WorkflowTarget(
-                    binding_id=binding_id,
-                    workflow_id=workflow_id,
-                    trigger_id=trigger_id,
-                )
-            case TriggerTargetType.AGENT if (
-                preset_id is not None and instruction is not None
-            ):
-                target = AgentTarget(
-                    binding_id=binding_id,
-                    agent_preset_id=preset_id,
-                    instruction=instruction,
-                    trigger_name=name,
-                    trigger_id=trigger_id,
-                )
-            case _:
-                # The table's check constraint rules this out.
-                continue
+        if target_type == TriggerTargetType.WORKFLOW and workflow_id is not None:
+            target = WorkflowTarget(
+                binding_id=binding_id,
+                workflow_id=workflow_id,
+                trigger_id=trigger_id,
+            )
+        elif (
+            target_type == TriggerTargetType.AGENT
+            and preset_id is not None
+            and instruction is not None
+        ):
+            target = AgentTarget(
+                binding_id=binding_id,
+                agent_preset_id=preset_id,
+                instruction=instruction,
+                trigger_name=name,
+                trigger_id=trigger_id,
+            )
+        elif target_trigger_id is not None:
+            target = ExtensionTarget(
+                binding_id=binding_id,
+                workspace_id=workspace_id,
+                target_type=target_type,
+                target_trigger_id=target_trigger_id,
+                trigger_name=name,
+                trigger_id=trigger_id,
+            )
+        else:
+            # The table's check constraint rules this out.
+            continue
         targets.setdefault(row_id, []).append(target)
     return targets
 

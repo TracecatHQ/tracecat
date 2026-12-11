@@ -1,0 +1,46 @@
+type: action
+definition:
+  title: Search sandbox submissions
+  description: >-
+    Search submissions your organization has made to the ThreatStream sandbox. Calls GET
+    /api/v1/submit/search/ directly.
+  display_group: Anomali ThreatStream
+  doc_url: https://docs.anomali.com/Content/ThreatStream%20API/sandbox_api.htm
+  namespace: tools.threatstream
+  name: search_sandbox_submissions
+  secrets:
+    - name: threatstream
+      keys: ["ANOMALI_USERNAME", "ANOMALI_API_KEY"]
+  expects:
+    q:
+      type: str | None
+      description: Keyword to query. Searches the vendor, platform, status, result, and notes (tags) fields.
+      default: null
+    limit:
+      type: int | None
+      description: Number of results returned. Defaults to 20. limit=0 returns up to a maximum of 1000 results.
+      default: null
+    offset:
+      type: int | None
+      description: The result row number to start from.
+      default: null
+    base_url:
+      type: str | None
+      description: >-
+        ThreatStream API base URL. Defaults to https://api.threatstream.com (US Cloud). Use
+        https://api-eu.threatstream.com for EU Cloud or your ThreatStream OnPrem URL.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.threatstream.base_url || "https://api.threatstream.com" }}/api/v1/submit/search/
+        method: GET
+        headers:
+          Accept: application/json
+          Authorization: apikey ${{ SECRETS.threatstream.ANOMALI_USERNAME }}:${{ SECRETS.threatstream.ANOMALI_API_KEY }}
+        params:
+          q: ${{ inputs.q }}
+          limit: ${{ inputs.limit }}
+          offset: ${{ inputs.offset }}
+  returns: ${{ steps.request.result }}

@@ -35,12 +35,16 @@ from tracecat.runtime.errors import (
 from tracecat.storage.object import InlineObject
 from tracecat.temporal.errors import (
     ERROR_TRANSPORT_DETAIL_SCHEMA,
+    WORKFLOW_USER_RETRY_MARKER_SCHEMA,
     ErrorTransportDetail,
     activity_error_boundary,
+    application_error_from_classification,
     build_error_transport_detail,
+    build_workflow_user_retry_marker,
     extract_error_classification,
     extract_error_classifications,
     extract_error_diagnostics,
+    extract_workflow_user_retry_marker,
     parse_classified_error_payload,
     raise_application_error_from_classification,
     raise_wrapped_application_error,
@@ -977,3 +981,57 @@ def test_exception_chain_preserves_runtime_classification() -> None:
         raise RuntimeError("Outer wrapper") from classified
     except RuntimeError as error:
         assert extract_error_classification(error) == classification
+
+
+@pytest.mark.anyio
+async def test_transport_non_retryable_decouples_from_retry_disposition_and_marker_roundtrips() -> (
+    None
+):
+    """X1 transport override sets non_retryable=True while keeping RETRYABLE + marker."""
+    classification = _user_classification(RetryDisposition.RETRYABLE)
+    diagnostic = ActionErrorInfo(
+        ref="http_step",
+        message=classification.message,
+        type="ExecutionError",
+        attempt=2,
+    )
+    app_error = application_error_from_classification(
+        classification,
+        build_error_transport_detail(classification, diagnostic),
+        build_workflow_user_retry_marker(retry_delay_seconds=3.5),
+        transport_non_retryable=True,
+    )
+
+    assert app_error.non_retryable is True
+    assert extract_error_classification(app_error) == classification
+    marker = extract_workflow_user_retry_marker(app_error)
+    assert marker is not None
+    assert marker.schema_ == WORKFLOW_USER_RETRY_MARKER_SCHEMA
+    assert marker.retry_delay_seconds == 3.5
+
+    # Round-trip through Temporal DataConverter and ActivityError wrapper.
+    failure = Failure()
+    data_converter = get_data_converter()
+    await data_converter.encode_failure(app_error, failure)
+    decoded = await data_converter.decode_failure(failure)
+    assert isinstance(decoded, ApplicationError)
+    assert decoded.non_retryable is True
+
+    wrapped = _activity_error_from(decoded)
+    assert extract_error_classification(wrapped) == classification
+    decoded_marker = extract_workflow_user_retry_marker(wrapped)
+    assert decoded_marker is not None
+    assert decoded_marker.retry_delay_seconds == 3.5
+    # Error transport detail at details[0] remains parseable for error handlers.
+    parsed_first = parse_classified_action_error_payload(decoded.details[0])
+    assert isinstance(parsed_first, ActionErrorTransportDetail)
+    assert parsed_first.diagnostic == diagnostic
+
+    # Unrelated payloads without the required schema discriminator must not match.
+    assert extract_workflow_user_retry_marker(ApplicationError("x", {})) is None
+    assert (
+        extract_workflow_user_retry_marker(
+            ApplicationError("x", {"retry_delay_seconds": 1.0})
+        )
+        is None
+    )

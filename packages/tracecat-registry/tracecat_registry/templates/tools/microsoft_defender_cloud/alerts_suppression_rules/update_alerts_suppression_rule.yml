@@ -1,0 +1,55 @@
+type: action
+definition:
+  title: Update alerts suppression rule
+  description: >-
+    Create a new Microsoft Defender for Cloud alert suppression rule or update an existing
+    one for a subscription.
+  display_group: Microsoft Defender for Cloud
+  doc_url: https://learn.microsoft.com/en-us/rest/api/defenderforcloud/alerts-suppression-rules/update?view=rest-defenderforcloud-2019-01-01-preview
+  namespace: tools.microsoft_defender_cloud
+  name: update_alerts_suppression_rule
+  secrets:
+    - type: oauth
+      provider_id: azure_management
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: azure_management
+      grant_type: client_credentials
+      optional: true
+  expects:
+    subscriptionId:
+      type: str
+      description: The ID of the target subscription (UUID).
+    alertsSuppressionRuleName:
+      type: str
+      description: The unique name of the suppression alert rule.
+    payload:
+      # Generic: nested ARM resource body; explicit nulls on optional fields are rejected by ARM.
+      type: dict[str, Any]
+      description: >-
+        API-native `AlertsSuppressionRule` JSON body. Documented `properties` fields:
+        `alertType` (required), `reason` (required), `state` (required: `Enabled`,
+        `Disabled`, `Expired`), `expirationDateUtc`, `comment`, `suppressionAlertsScope`.
+    api_version:
+      type: str
+      description: API version.
+      default: "2019-01-01-preview"
+    base_url:
+      type: str | None
+      description: >-
+        Azure Resource Manager base URL, e.g. `https://management.usgovcloudapi.net` for
+        Azure Government. Defaults to `https://management.azure.com`.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.microsoft_defender_cloud.base_url || VARS.azure_management.base_url || "https://management.azure.com" }}/subscriptions/${{ FN.url_encode(inputs.subscriptionId) }}/providers/Microsoft.Security/alertsSuppressionRules/${{ FN.url_encode(inputs.alertsSuppressionRuleName) }}
+        method: PUT
+        headers:
+          Authorization: Bearer ${{ SECRETS.azure_management_oauth.AZURE_MANAGEMENT_USER_TOKEN || SECRETS.azure_management_oauth.AZURE_MANAGEMENT_SERVICE_TOKEN }}
+        params:
+          api-version: ${{ inputs.api_version }}
+        payload: ${{ inputs.payload }}
+  returns: ${{ steps.request.result }}

@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, patch
 from uuid import UUID
 
 import pytest
-from botocore.exceptions import ClientError
+from botocore.exceptions import ClientError, ParamValidationError
 
 from tracecat.auth.types import Role
 from tracecat.dsl.schemas import RunContext
@@ -118,6 +118,57 @@ class TestAssumeRoleViaIrsa:
                 external_id=_EXTERNAL_ID,
                 workspace_id=str(_WORKSPACE_ID),
                 run_id=str(uuid.uuid4()),
+            )
+
+    @pytest.mark.anyio
+    async def test_invalid_region_raises_credentials_error_without_sts_call(
+        self,
+    ) -> None:
+        """Unknown AWS_REGION values fail immediately without calling STS."""
+        with (
+            patch(
+                "tracecat.executor.secret_preprocessors.aioboto3.Session"
+            ) as mock_session_cls,
+            pytest.raises(TracecatCredentialsError, match="Invalid AWS region"),
+        ):
+            await _assume_role_via_irsa(
+                role_arn=_VALID_ROLE_ARN,
+                external_id=_EXTERNAL_ID,
+                workspace_id=str(_WORKSPACE_ID),
+                run_id=str(uuid.uuid4()),
+                region_name="mars-north-1",
+            )
+
+        mock_session_cls.assert_not_called()
+
+    @pytest.mark.anyio
+    async def test_param_validation_error_raises_credentials_error(self) -> None:
+        """Botocore ParamValidationError (e.g. short session name) becomes user error."""
+        mock_sts_client = AsyncMock()
+        mock_sts_client.assume_role = AsyncMock(
+            side_effect=ParamValidationError(
+                report="Invalid length for parameter RoleSessionName"
+            )
+        )
+
+        with (
+            patch(
+                "tracecat.executor.secret_preprocessors.aioboto3.Session"
+            ) as mock_session_cls,
+            pytest.raises(
+                TracecatCredentialsError, match="Invalid AWS STS role assumption"
+            ),
+        ):
+            mock_session = mock_session_cls.return_value
+            mock_session.client.return_value.__aenter__.return_value = mock_sts_client
+
+            await _assume_role_via_irsa(
+                role_arn=_VALID_ROLE_ARN,
+                external_id=_EXTERNAL_ID,
+                workspace_id=str(_WORKSPACE_ID),
+                run_id=str(uuid.uuid4()),
+                role_session_name="x",
+                region_name="us-east-1",
             )
 
 
@@ -473,3 +524,20 @@ class TestSecretValuesNeverEchoed:
         masks = collect_mask_values([{"aws": {"AWS_ROLE_ARN": "  padded-value \n"}}])
         assert "padded-value" in masks
         assert "  padded-value \n" in masks
+
+    @pytest.mark.parametrize(
+        "region",
+        [
+            "us-east-1",
+            "us-east-1-fips",
+            "fips-us-east-1",
+            "aws-global",
+            "us-gov-east-1-fips",
+            "fips-us-gov-west-1",
+        ],
+    )
+    def test_sts_region_allowlist_preserves_sdk_aliases(self, region: str) -> None:
+        from tracecat.executor.secret_preprocessors import _VALID_AWS_STS_REGIONS
+
+        assert region in _VALID_AWS_STS_REGIONS
+        assert "not-a-region" not in _VALID_AWS_STS_REGIONS

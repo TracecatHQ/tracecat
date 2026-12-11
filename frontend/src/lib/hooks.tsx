@@ -47,7 +47,6 @@ import {
   type CaseDropdownsUpdateDropdownDefinitionData,
   type CaseDropdownsUpdateDropdownOptionData,
   type CaseDurationDefinitionRead,
-  type CaseDurationRead,
   type CaseEventsWithUsers,
   type CaseFieldReadMinimal,
   type CaseRead,
@@ -305,6 +304,7 @@ import {
   triggersDeleteWebhookApiKey,
   triggersGenerateWebhookApiKey,
   triggersGetCaseTrigger,
+  triggersGetWebhook,
   triggersRevokeWebhookApiKey,
   triggersUpdateWebhook,
   type UserRoleAssignmentCreate,
@@ -335,6 +335,7 @@ import {
   vcsGetGitlabTokenCredentialsStatus,
   vcsSaveGithubAppCredentials,
   vcsSaveGitlabTokenCredentials,
+  type WebhookRead,
   type WebhookUpdate,
   type WorkflowDirectoryItem,
   type WorkflowExecutionCreate,
@@ -372,6 +373,7 @@ import {
   workspacesUpdateWorkspace,
 } from "@/client"
 import { toast } from "@/components/ui/use-toast"
+import { contentPackQueryKey } from "@/hooks/use-content-pack"
 import {
   markStdioMcpVerificationStarted,
   useStdioMcpVerificationStatus,
@@ -383,18 +385,20 @@ import {
   getAuditWebhookTestDescription,
   getAuditWebhookTestTitle,
 } from "@/lib/audit-webhook-test"
+import { listCaseDurationDefinitions } from "@/lib/case-durations"
 import {
-  listCaseDurationDefinitions,
-  listCaseDurations,
-} from "@/lib/case-durations"
-import {
+  activeCaseCommentInvocationIds,
+  activeCaseCommentThreadInvocationIds,
   CASE_COMMENT_ACTIVE_POLL_INTERVAL_MS,
   caseCommentQueryKeys,
   hasActiveCaseCommentInvocations,
   hasActiveCaseCommentThreadInvocations,
   invalidateCaseCommentQueries,
 } from "@/lib/cases/comment-queries"
-import { invalidateCaseActivityQueries } from "@/lib/cases/invalidation"
+import {
+  invalidateAfterCaseUpdate,
+  invalidateCaseActivityQueries,
+} from "@/lib/cases/invalidation"
 import type { ModelInfo } from "@/lib/chat"
 import {
   getApiErrorDetail,
@@ -659,6 +663,24 @@ export function useGraphOperations(workspaceId: string, workflowId: string) {
   }
 }
 
+/** Query key for one workflow's webhook configuration. */
+export function webhookQueryKey(workspaceId: string, workflowId: string) {
+  return ["workflow-webhook", workspaceId, workflowId] as const
+}
+
+/** Fetch a workflow's webhook configuration when the caller can read it. */
+export function useWebhook(
+  workspaceId: string,
+  workflowId: string,
+  options?: { enabled?: boolean }
+) {
+  return useQuery<WebhookRead, ApiError>({
+    queryKey: webhookQueryKey(workspaceId, workflowId),
+    queryFn: async () => await triggersGetWebhook({ workspaceId, workflowId }),
+    enabled: Boolean(workspaceId && workflowId) && (options?.enabled ?? true),
+  })
+}
+
 export function useUpdateWebhook(workspaceId: string, workflowId: string) {
   const queryClient = useQueryClient()
   const mutation = useMutation({
@@ -669,6 +691,9 @@ export function useUpdateWebhook(workspaceId: string, workflowId: string) {
         requestBody: params,
       }),
     onSuccess: () => {
+      queryClient.invalidateQueries({
+        queryKey: webhookQueryKey(workspaceId, workflowId),
+      })
       queryClient.invalidateQueries({ queryKey: ["workflow", workflowId] })
       // A webhook that has been turned on also shows in the Triggers tab.
       queryClient.invalidateQueries({
@@ -1633,6 +1658,10 @@ export function useWorkspaceSecrets(
       queryClient.invalidateQueries({
         queryKey: ["workspace-secrets", workspaceId],
       })
+      // Built-in connection status reads these secrets and variables.
+      queryClient.invalidateQueries({
+        queryKey: contentPackQueryKey(workspaceId),
+      })
     },
     onError: (error: TracecatApiError) => {
       switch (error.status) {
@@ -1680,6 +1709,10 @@ export function useWorkspaceSecrets(
       queryClient.invalidateQueries({
         queryKey: ["workspace-secrets", workspaceId],
       })
+      // Built-in connection status reads these secrets and variables.
+      queryClient.invalidateQueries({
+        queryKey: contentPackQueryKey(workspaceId),
+      })
     },
     onError: (error: TracecatApiError) => {
       switch (error.status) {
@@ -1705,6 +1738,10 @@ export function useWorkspaceSecrets(
     onSuccess: () => {
       queryClient.invalidateQueries({
         queryKey: ["workspace-secrets", workspaceId],
+      })
+      // Built-in connection status reads these secrets and variables.
+      queryClient.invalidateQueries({
+        queryKey: contentPackQueryKey(workspaceId),
       })
       toast({
         title: "Deleted secret",
@@ -1818,6 +1855,10 @@ export function useWorkspaceVariables(
       queryClient.invalidateQueries({
         queryKey: ["workspace-variables", workspaceId],
       })
+      // Built-in connection status reads these secrets and variables.
+      queryClient.invalidateQueries({
+        queryKey: contentPackQueryKey(workspaceId),
+      })
     },
     onError: (error: TracecatApiError) => {
       switch (error.status) {
@@ -1864,6 +1905,10 @@ export function useWorkspaceVariables(
       queryClient.invalidateQueries({
         queryKey: ["workspace-variables", workspaceId],
       })
+      // Built-in connection status reads these secrets and variables.
+      queryClient.invalidateQueries({
+        queryKey: contentPackQueryKey(workspaceId),
+      })
     },
     onError: (error: TracecatApiError) => {
       switch (error.status) {
@@ -1892,6 +1937,10 @@ export function useWorkspaceVariables(
     onSuccess: () => {
       queryClient.invalidateQueries({
         queryKey: ["workspace-variables", workspaceId],
+      })
+      // Built-in connection status reads these secrets and variables.
+      queryClient.invalidateQueries({
+        queryKey: contentPackQueryKey(workspaceId),
       })
       toast({
         title: "Deleted variable",
@@ -4077,6 +4126,8 @@ export function useGetCase(
   const {
     data: caseData,
     isLoading: caseDataIsLoading,
+    isFetching: caseDataIsFetching,
+    dataUpdatedAt: caseDataUpdatedAt,
     error: caseDataError,
   } = useQuery<CaseRead, TracecatApiError>({
     queryKey: ["case", caseId],
@@ -4092,6 +4143,8 @@ export function useGetCase(
   return {
     caseData,
     caseDataIsLoading,
+    caseDataIsFetching,
+    caseDataUpdatedAt,
     caseDataError,
   }
 }
@@ -4134,7 +4187,7 @@ export function useCreateCase(workspaceId: string) {
 }
 
 /** Readable message for a parent close blocked by a sub-case's empty required fields. */
-function subCaseClosureMessage(error: TracecatApiError): string | null {
+export function subCaseClosureMessage(error: TracecatApiError): string | null {
   const detail = error.body?.detail
   if (typeof detail !== "string") {
     return null
@@ -4145,8 +4198,12 @@ function subCaseClosureMessage(error: TracecatApiError): string | null {
       typeof parsed === "object" &&
       parsed !== null &&
       "case_short_id" in parsed &&
+      typeof parsed.case_short_id === "string" &&
       "missing_fields" in parsed &&
-      Array.isArray(parsed.missing_fields)
+      Array.isArray(parsed.missing_fields) &&
+      parsed.missing_fields.every(
+        (field): field is string => typeof field === "string"
+      )
     ) {
       return `Sub-case ${parsed.case_short_id} is missing required fields: ${parsed.missing_fields.join(", ")}`
     }
@@ -4173,21 +4230,7 @@ export function useUpdateCase({
       await casesUpdateCase({ caseId, workspaceId, requestBody: params }),
 
     onSuccess: (_, params) => {
-      queryClient.invalidateQueries({
-        queryKey: ["cases", workspaceId],
-      })
-      // Use partial matching to invalidate all paginated queries regardless of filters
-      queryClient.invalidateQueries({
-        queryKey: ["cases", "paginated"],
-        exact: false,
-      })
-      invalidateCaseActivityQueries(queryClient, caseId, workspaceId)
-      if (params.status === "closed" || params.status === "resolved") {
-        // Closing a parent can also close its sub-cases on the server.
-        queryClient.invalidateQueries({
-          queryKey: ["cases", "search-infinite", workspaceId],
-        })
-      }
+      void invalidateAfterCaseUpdate(queryClient, caseId, workspaceId, params)
       if (params.summary !== undefined || params.description !== undefined) {
         queryClient.invalidateQueries({
           queryKey: ["case-versions", workspaceId, caseId],
@@ -4340,36 +4383,6 @@ export function useBatchDeleteCases({ workspaceId }: { workspaceId: string }) {
   }
 }
 
-export function useCaseDurations({
-  caseId,
-  workspaceId,
-  enabled = true,
-}: {
-  caseId: string
-  workspaceId: string
-  enabled: boolean
-}) {
-  const {
-    data: caseDurations,
-    isLoading: caseDurationsIsLoading,
-    error: caseDurationsError,
-  } = useQuery<CaseDurationRead[], TracecatApiError>({
-    queryKey: ["case-durations", caseId, workspaceId],
-    queryFn: async () => await listCaseDurations(workspaceId, caseId),
-    enabled: Boolean(caseId && workspaceId) && enabled,
-    // Durations materialize asynchronously (Redis consumer), so a mutation's
-    // one-shot invalidation can read before the worker finishes. Poll while
-    // the case is open so the recomputed values eventually appear.
-    refetchInterval: 5000,
-  })
-
-  return {
-    caseDurations,
-    caseDurationsIsLoading,
-    caseDurationsError,
-  }
-}
-
 export function useCaseDurationDefinitions(
   workspaceId: string,
   enabled = true
@@ -4412,6 +4425,31 @@ export function useCaseFields(workspaceId: string, enabled = true) {
     caseFieldsError,
   }
 }
+/**
+ * Refetch a case's activity each time a comment agent invocation settles.
+ *
+ * An agent's reply is written after the comment mutation returns, and it is
+ * a case event: the feed and durations show it. Comment polling sees each
+ * invocation leave the pending or running state; each time one does, case
+ * activity refetches once, even while other invocations are still running.
+ */
+function useRefreshCaseActivityWhenInvocationsSettle(
+  activeInvocationIds: string[],
+  caseId: string,
+  workspaceId: string
+) {
+  const queryClient = useQueryClient()
+  const activeKey = [...activeInvocationIds].sort().join(",")
+  const previous = useRef(new Set(activeInvocationIds))
+  useEffect(() => {
+    const now = new Set(activeInvocationIds)
+    if ([...previous.current].some((id) => !now.has(id))) {
+      invalidateCaseActivityQueries(queryClient, caseId, workspaceId)
+    }
+    previous.current = now
+  }, [activeKey, queryClient, caseId, workspaceId])
+}
+
 export function useCaseComments({
   caseId,
   workspaceId,
@@ -4430,6 +4468,11 @@ export function useCaseComments({
         ? CASE_COMMENT_ACTIVE_POLL_INTERVAL_MS
         : false,
   })
+  useRefreshCaseActivityWhenInvocationsSettle(
+    activeCaseCommentInvocationIds(caseComments),
+    caseId,
+    workspaceId
+  )
 
   return {
     caseComments,
@@ -4456,6 +4499,11 @@ export function useCaseCommentThreads({
         ? CASE_COMMENT_ACTIVE_POLL_INTERVAL_MS
         : false,
   })
+  useRefreshCaseActivityWhenInvocationsSettle(
+    activeCaseCommentThreadInvocationIds(caseCommentThreads),
+    caseId,
+    workspaceId
+  )
 
   return {
     caseCommentThreads,
@@ -4483,6 +4531,8 @@ export function useCreateCaseComment({
       }),
     onSuccess: () => {
       invalidateCaseCommentQueries(queryClient, caseId, workspaceId)
+      // A comment writes a case event, which the feed and durations show.
+      invalidateCaseActivityQueries(queryClient, caseId, workspaceId)
     },
     onError: (error: TracecatApiError) => {
       console.error("Error creating comment", error)
@@ -4526,6 +4576,8 @@ export function useUpdateCaseComment({
       }),
     onSuccess: () => {
       invalidateCaseCommentQueries(queryClient, caseId, workspaceId)
+      // A comment writes a case event, which the feed and durations show.
+      invalidateCaseActivityQueries(queryClient, caseId, workspaceId)
     },
     onError: (error: TracecatApiError) => {
       console.error("Error updating comment", error)
@@ -4568,6 +4620,8 @@ export function useDeleteCaseComment({
       }),
     onSuccess: () => {
       invalidateCaseCommentQueries(queryClient, caseId, workspaceId)
+      // A comment writes a case event, which the feed and durations show.
+      invalidateCaseActivityQueries(queryClient, caseId, workspaceId)
     },
     onError: (error: TracecatApiError) => {
       console.error("Error deleting comment", error)

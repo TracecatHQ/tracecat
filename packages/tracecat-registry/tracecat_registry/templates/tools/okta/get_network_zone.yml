@@ -1,0 +1,29 @@
+type: action
+definition:
+  title: Get network zone
+  description: "Retrieves a Network Zone by `zoneId`."
+  display_group: Okta
+  doc_url: https://developer.okta.com/docs/api/openapi/okta-management/management/tags/networkzone/#tag/NetworkZone/operation/getNetworkZone
+  namespace: tools.okta
+  name: get_network_zone
+  secrets:
+    - name: okta
+      keys: ["OKTA_API_TOKEN"]
+  expects:
+    zoneId:
+      type: str
+      description: "`id` of the Network Zone"
+    base_url:
+      type: str | None
+      description: "Okta organization URL, for example https://example.okta.com. Used only when the `okta.base_url` workspace variable is not set."
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ VARS.okta.base_url || inputs.base_url }}/api/v1/zones/${{ FN.url_encode(inputs.zoneId) }}
+        method: GET
+        headers:
+          Authorization: "SSWS ${{ SECRETS.okta.OKTA_API_TOKEN }}"
+          Accept: application/json
+  returns: ${{ steps.request.result }}

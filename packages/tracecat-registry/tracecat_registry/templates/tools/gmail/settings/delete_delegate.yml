@@ -1,0 +1,51 @@
+type: action
+definition:
+  title: Delete delegate
+  description: >-
+    Removes the specified delegate (which can be of any verification status), and revokes
+    any verification that may have been required for using it. Requires the
+    `gmail.settings.sharing` scope. This method is only available to service account
+    clients that have been delegated domain-wide authority.
+  display_group: Gmail
+  doc_url: https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.settings.delegates/delete
+  namespace: tools.gmail
+  name: delete_delegate
+  secrets:
+    - type: oauth
+      provider_id: google_gmail
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: google_gmail
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional_keys: ["GOOGLE_API_SUBJECT"]
+      optional: true
+  expects:
+    delegate_email:
+      type: str
+      description: >-
+        The email address of the user to be removed as a delegate. A delegate user must be
+        referred to by their primary email address, and not an email alias.
+    user_id:
+      type: str
+      description: >-
+        User's email address. The special value `me` can be used to indicate the
+        authenticated user.
+      default: me
+  steps:
+    - ref: delete_delegate
+      action: tools.google_api.call_api
+      args:
+        service_name: gmail
+        version: v1
+        resource: users.settings.delegates
+        method_name: delete
+        access_token: ${{ SECRETS.google_gmail_oauth.GOOGLE_GMAIL_USER_TOKEN || SECRETS.google_gmail_oauth.GOOGLE_GMAIL_SERVICE_TOKEN }}
+        scopes: ["https://www.googleapis.com/auth/gmail.settings.sharing"]
+        params:
+          userId: ${{ inputs.user_id }}
+          delegateEmail: ${{ inputs.delegate_email }}
+  returns: ${{ steps.delete_delegate.result }}

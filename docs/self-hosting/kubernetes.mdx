@@ -462,7 +462,7 @@ tracecat:
 Once deployed, access your instance at:
 
 - UI: `https://<your-domain>`
-- API docs: `https://<your-domain>/api/docs`
+- OpenAPI schema: `https://<your-domain>/api/openapi.json` (Swagger UI at `/api/docs` and ReDoc at `/api/redoc` are off by default; set `TRACECAT__API_DOCS_ENABLED=true` to enable them. The base schema is built at image build time with default settings and trimmed or extended to the API's own routes and server URL at startup; if you override settings that change the schema (for example `TRACECAT__LIMIT_AGG_GROUPS_DEFAULT` or `TRACECAT__LIMIT_AGG_GROUPS_MAX`) and need `/openapi.json` to reflect them exactly, set `TRACECAT__API_DOCS_ENABLED=true` to build it in process.)
 - MCP: `https://<your-domain>/mcp`
 
 ## First login
@@ -553,7 +553,9 @@ Set `tracecat.auth.types` to `oidc` or `saml` for production deployments. See [O
 
 ## Autoscaling
 
-The chart uses KEDA with a Temporal queue-based scaler to auto-scale worker, executor, and agent-executor deployments.
+The chart supports horizontal pod autoscaling with KEDA. The Temporal scaler adjusts the workflow worker, action executor, and agent executor independently based on their task queue backlogs. Configure a node autoscaler separately to add cluster capacity for pending pods.
+
+For replica ranges, data service sizing, and infrastructure costs on EKS, see [AWS deployment tiers](/self-hosting/aws-deployment-tiers).
 
 Prerequisites:
 - `keda.enabled: true` (installs the KEDA subchart)
@@ -575,6 +577,12 @@ worker:
     cooldownPeriod: 120
 
 executor:
+  autoscaling:
+    enabled: true
+    minReplicas: 1
+    maxReplicas: 8
+
+agentExecutor:
   autoscaling:
     enabled: true
     minReplicas: 1

@@ -55,9 +55,11 @@ from tracecat.dsl.schemas import (
     RunContext,
 )
 from tracecat.dsl.worker import new_sandbox_runner
+from tracecat.executor.action_gateway.server import ActionGateway
 from tracecat.executor.action_runner import ActionRunner
 from tracecat.executor.backends.ephemeral import EphemeralBackend
 from tracecat.executor.enums import ExecutorBackendType
+from tracecat.executor.platform_errors import RegistryArtifactLoadError
 from tracecat.executor.schemas import (
     ActionImplementation,
     ExecutorResultSuccess,
@@ -68,6 +70,7 @@ from tracecat.executor.service import (
     get_registry_artifacts_for_lock,
 )
 from tracecat.identifiers.workflow import WorkflowUUID
+from tracecat.registry.artifact_keys import REGISTRY_ARTIFACT_FILENAME
 from tracecat.registry.constants import DEFAULT_REGISTRY_ORIGIN
 from tracecat.registry.lock.types import RegistryLock
 from tracecat.registry.repositories.platform_service import PlatformRegistryReposService
@@ -117,13 +120,11 @@ def _parse_s3_uri(uri: str) -> tuple[str, str]:
 
 
 def _artifact_keys_for_tarball_uri(tarball_uri: str) -> list[str]:
+    # Sync uploads a single SquashFS image; there is no tarball beside it.
     _, key = _parse_s3_uri(tarball_uri)
-    if not key.endswith("site-packages.tar.gz"):
+    if not key.endswith(REGISTRY_ARTIFACT_FILENAME):
         raise ValueError(f"Unexpected registry artifact URI: {tarball_uri}")
-    return [
-        key,
-        key.removesuffix(".tar.gz") + ".squashfs",
-    ]
+    return [key]
 
 
 def _run_sync_artifact_sandbox_smoke_in_docker_or_skip(
@@ -196,6 +197,11 @@ def _run_sync_artifact_sandbox_smoke_in_docker_or_skip(
                 "  executor:",
                 "    build:",
                 "      target: test",
+                # Same shape as docker-compose.sandbox.yml: the bootstrap
+                # delegates the container's cgroup, then drops to apiuser.
+                '    user: "0:0"',
+                "    cgroup: private",
+                '    entrypoint: ["python", "-m", "tracecat.sandbox.bootstrap"]',
                 "    privileged: true",
                 "    security_opt:",
                 "      - seccomp:unconfined",
@@ -239,9 +245,8 @@ def _run_sync_artifact_sandbox_smoke_in_docker_or_skip(
                 "--no-deps",
                 "--build",
                 "-T",
-                "--entrypoint",
-                "sh",
                 "executor",
+                "sh",
                 "-lc",
                 "uv run python -m tests.integration.test_syncv2_execv2_e2e "
                 "--run-sync-artifact-sandbox-smoke",
@@ -656,12 +661,17 @@ async def shared_synced_registry(
     - version: The version string
     - tarball_uri: The S3 URI of the tarball
     """
-    # Sync to org tables first (original behavior)
+    # Sync to org tables first (original behavior). The function-scoped fixture
+    # that turns the Temporal path off does not reach this module-scoped one,
+    # and the builtin registry's action list is over Temporal's 4 MB message
+    # limit, so the activity result would be rejected.
     async with RegistrySyncService.with_session(
         session=module_committing_session, role=module_test_role
     ) as org_sync_service:
         sync_result = await org_sync_service.sync_repository_v2(
-            module_builtin_repo, target_version=module_unique_version
+            module_builtin_repo,
+            target_version=module_unique_version,
+            bypass_temporal=True,
         )
 
     # Also sync to platform tables (executor queries platform tables for tracecat_registry)
@@ -727,17 +737,10 @@ class TestSyncv2MinioIntegration:
         bucket = uri_parts[0]
         key = uri_parts[1]
 
-        # Verify tarball exists in MinIO
-        try:
-            stat = minio_client.stat_object(bucket, key)
-            assert stat.size is not None and stat.size > 0
-            assert stat.content_type in (
-                "application/gzip",
-                "application/x-gzip",
-                "application/octet-stream",
-            )
-        except Exception as e:
-            pytest.fail(f"Tarball not found in MinIO: {e}")
+        # Verify the SquashFS artifact exists in MinIO
+        stat = minio_client.stat_object(bucket, key)
+        assert stat.size is not None and stat.size > 0
+        assert stat.content_type == "application/vnd.squashfs"
 
     @pytest.mark.anyio
     async def test_sync_uploads_all_artifact_formats_and_executor_sandbox_runs_udf(
@@ -1070,14 +1073,7 @@ class TestFailureScenarios:
         run_action_input_factory,
         temp_cache_dir: Path,
     ):
-        """Verify execution raises an error when tarball is missing from MinIO.
-
-        Note: Currently the executor raises HTTPStatusError when the tarball
-        download fails. A future improvement could convert this to a graceful
-        ExecutorResultFailure.
-        """
-        import httpx
-
+        """A missing artifact fails as a non-retryable platform error."""
         # Sync registry to org-scoped tables
         async with RegistrySyncService.with_session(
             session=committing_session, role=test_role
@@ -1161,9 +1157,7 @@ class TestFailureScenarios:
                 side_effect=execute_without_nsjail,
             ),
         ):
-            # Currently raises HTTPStatusError for missing tarball
-            # A future improvement could convert this to ExecutorResultFailure
-            with pytest.raises(httpx.HTTPStatusError) as exc_info:
+            with pytest.raises(RegistryArtifactLoadError) as exc_info:
                 await backend.execute(
                     input_data,
                     test_role,
@@ -1171,7 +1165,8 @@ class TestFailureScenarios:
                     timeout=30.0,
                 )
 
-            assert exc_info.value.response.status_code == 404
+            # A missing artifact will not appear on retry.
+            assert exc_info.value.retryable is False
 
     @pytest.mark.anyio
     async def test_registry_lock_fails_on_nonexistent_version(
@@ -1779,12 +1774,19 @@ async def _run_sync_artifact_sandbox_smoke_child() -> None:
     )
 
     backend = EphemeralBackend()
-    result = await backend.execute(
-        input_data,
-        role,
-        resolved_context=resolved_context,
-        timeout=120.0,
-    )
+    # The sandbox mounts the action gateway socket, which the executor worker
+    # normally starts before running actions.
+    action_gateway = ActionGateway()
+    await action_gateway.start()
+    try:
+        result = await backend.execute(
+            input_data,
+            role,
+            resolved_context=resolved_context,
+            timeout=120.0,
+        )
+    finally:
+        await action_gateway.stop()
     if not isinstance(result, ExecutorResultSuccess):
         raise AssertionError(f"Expected sandbox execution success, got: {result}")
 

@@ -21,6 +21,7 @@ import {
 } from "@/components/ui/dialog"
 import { toast } from "@/components/ui/use-toast"
 import { useResponseActionMutations } from "@/hooks/use-response-actions"
+import { getApiErrorDetail } from "@/lib/errors"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
 const FORM_ID = "response-action-agent-form"
@@ -63,11 +64,9 @@ export function ResponseActionAgentDialog({
           onClose()
         },
         onError: (apiError: ApiError) => {
-          const detail = (apiError.body as { detail?: unknown } | undefined)
-            ?.detail
           toast({
             title: "Failed to save agent",
-            description: typeof detail === "string" ? detail : apiError.message,
+            description: getApiErrorDetail(apiError) ?? apiError.message,
             variant: "destructive",
           })
         },

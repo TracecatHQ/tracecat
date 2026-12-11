@@ -1,0 +1,44 @@
+type: action
+definition:
+  title: Delete record
+  description: "Deletes a record based on the specified object and record ID. OauthToken records can't be deleted; use `revoke_token` with the record's DeleteToken instead."
+  display_group: Salesforce
+  doc_url: https://developer.salesforce.com/docs/atlas.en-us.api_rest.meta/api_rest/resources_sobject_retrieve_delete.htm
+  namespace: tools.salesforce
+  name: delete_record
+  secrets:
+    - type: oauth
+      provider_id: salesforce
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: salesforce
+      grant_type: client_credentials
+      optional: true
+    - name: salesforce
+      keys: [SALESFORCE_ACCESS_TOKEN]
+      optional: true
+  expects:
+    sObject:
+      type: str
+      description: "The name of the object. For example, Account."
+    id:
+      type: str
+      description: "The identifier of the record. For example, 001R0000005hDFYIA2."
+    base_url:
+      type: str | None
+      description: "Salesforce My Domain URL, for example https://MyDomainName.my.salesforce.com. Defaults to the `salesforce.base_url` workspace variable."
+      default: null
+    apiVersion:
+      type: str
+      description: "REST API version without the leading v, for example 65.0."
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.salesforce.base_url }}/services/data/v${{ FN.url_encode(inputs.apiVersion) }}/sobjects/${{ FN.url_encode(inputs.sObject) }}/${{ FN.url_encode(inputs.id) }}
+        method: DELETE
+        headers:
+          Authorization: Bearer ${{ SECRETS.salesforce_oauth.SALESFORCE_USER_TOKEN || SECRETS.salesforce_oauth.SALESFORCE_SERVICE_TOKEN || SECRETS.salesforce.SALESFORCE_ACCESS_TOKEN }}
+          Accept: application/json
+  returns: ${{ steps.request.result }}

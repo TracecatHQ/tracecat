@@ -315,7 +315,7 @@ class PresetResourceBindingService(BaseWorkspaceService):
         bindings: Sequence[ResourceBinding],
         skill_version_ids: Sequence[uuid.UUID],
         *,
-        model_provider: str,
+        model_provider: str | None,
         attached_skill_version_ids: Collection[uuid.UUID] = (),
     ) -> list[ResourceBinding]:
         """Merge preset and skill bindings and check the Bedrock cap.

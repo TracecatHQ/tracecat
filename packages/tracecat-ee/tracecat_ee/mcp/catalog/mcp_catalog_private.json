@@ -427,15 +427,15 @@
       "connection_spec": {
         "server_type": "http",
         "auth_type": "OAUTH2",
-        "server_uri": "https://mcp.datadoghq.com/api/unstable/mcp-server/mcp",
+        "server_uri": "https://mcp.datadoghq.com/v1/mcp",
         "scopes": [],
-        "oauth_authorization_endpoint": null,
-        "oauth_token_endpoint": null,
+        "oauth_authorization_endpoint": "https://app.datadoghq.com/oauth2/v1/authorize",
+        "oauth_token_endpoint": "https://app.datadoghq.com/api/v2/oauth2/token",
         "credentials": [],
         "_research": {
           "confidence": "high",
           "docker_only": false,
-          "notes": "Official Datadog MCP Server (Bits AI). Verified first-party from docs.datadoghq.com. Transport: Streamable HTTP (remote). Endpoint path is /api/unstable/mcp-server/mcp; hostname is site-specific. US1 host is mcp.datadoghq.com (full URL: https://mcp.datadoghq.com/api/unstable/mcp-server/mcp). Other sites replace the host: EU=mcp.datadoghq.eu, US3=mcp.us3.datadoghq.com, US5=mcp.us5.datadoghq.com, AP1/AP2 analogous; same path. app.ddog-gov.com (GovCloud) is NOT supported. Primary auth is OAuth 2.0 with a browser-based sign-in/redirect (\"You are prompted to login through OAuth\"). The docs do not state whether DCR or discovery metadata is used; as a modern remote MCP server it almost certainly advertises authorization/token endpoints via OAuth discovery (.well-known), so oauth_authorization_endpoint/token_endpoint are left null and OAuth endpoints are discovered from the MCP metadata chain. No specific OAuth scopes are documented. ALTERNATIVE auth (not chosen here, since intended transport is HTTP+OAuth) for headless/server environments: pass two HTTP headers DD_API_KEY and DD_APPLICATION_KEY (Datadog recommends a scoped service-account API key + application key). If the catalog instead wants the API-key path, switch auth_type to CUSTOM with two required secret credentials keyed DD_API_KEY and DD_APPLICATION_KEY plus an optional non-secret site/host field for region selection. A toolsets query param controls available tools (?toolsets=all, default core, or comma-separated e.g. apm,llmobs,monitors,logs). No npx/uvx/pip package — it is a hosted remote server, so packages[] is empty.",
+          "notes": "Official Datadog MCP Server (Bits AI). Verified first-party from docs.datadoghq.com. Transport: Streamable HTTP (remote) at /v1/mcp (the older /api/unstable/mcp-server/mcp path is deprecated by Datadog). Hostname is site-specific; this row targets US1 (mcp.datadoghq.com). Other sites replace the host: EU=mcp.datadoghq.eu, US3=mcp.us3.datadoghq.com, US5=mcp.us5.datadoghq.com, AP1/AP2 analogous; app.ddog-gov.com (GovCloud) is NOT supported. Auth is OAuth 2.1 with PKCE and dynamic client registration. Discovery metadata on mcp.datadoghq.com advertises authorization, token, and registration endpoints on the sibling host app.datadoghq.com (verified live), so the authorization/token endpoints are pinned here to mark app.datadoghq.com trusted during discovery; DCR still runs against the discovered registration endpoint. No specific OAuth scopes are required (server advertises mcp_all). ALTERNATIVE auth for headless/server environments: DD_API_KEY and DD_APPLICATION_KEY HTTP headers, usable via a custom MCP integration. A toolsets query param controls available tools (?toolsets=all, default core, or comma-separated e.g. apm,llmobs,monitors,logs). Hosted remote server, so packages[] is empty.",
           "sources": [
             "https://docs.datadoghq.com/bits_ai/mcp_server/",
             "https://docs.datadoghq.com/bits_ai/mcp_server/setup/",
@@ -1546,18 +1546,6 @@
             "https://pypi.org/project/zscaler-mcp/"
           ]
         }
-      }
-    },
-    {
-      "slug": "palo-alto-mcp",
-      "docs": "https://docs-cortex.paloaltonetworks.com/r/Cortex-XSIAM/Cortex-XSIAM-Enterprise-Documentation/Cortex-MCP-server",
-      "_research": {
-        "notes": "Coming soon. QA (2026-07-15): Palo Alto's official Cortex MCP server is obtainable only by downloading a tenant-specific archive from the Cortex console. The archive supports local Poetry/Python or Docker execution and stdio or streamable HTTP, but Palo Alto does not publish the Cortex server as public source, an npx package, or a PyPI package that Tracecat can install. The public PaloAltoNetworks/pan-mcp-relay project is a Prisma AIRS security proxy and is not the Cortex XSIAM/XDR operations server represented by this catalog entry.",
-        "sources": [
-          "https://docs-cortex.paloaltonetworks.com/r/Cortex/Cortex-MCP-server/Install-the-Cortex-MCP-server",
-          "https://docs-cortex.paloaltonetworks.com/r/Cortex/Cortex-MCP-server/Configure-the-MCP-client",
-          "https://github.com/PaloAltoNetworks/pan-mcp-relay"
-        ]
       }
     },
     {
@@ -3219,6 +3207,81 @@
           }
         }
       ]
+    },
+    {
+      "slug": "anvilogic-docs-mcp",
+      "status": "available",
+      "docs": "https://public-docs.anvilogic.com/",
+      "connection_spec": {
+        "server_type": "http",
+        "server_uri": "https://public-docs.anvilogic.com/~gitbook/mcp",
+        "auth_type": "NONE",
+        "credentials": []
+      }
+    },
+    {
+      "slug": "salesforce-mcp",
+      "status": "available",
+      "docs": "https://developer.salesforce.com/docs/platform/hosted-mcp-servers/guide/sobject-reads.html",
+      "connection_spec": {
+        "server_type": "http",
+        "server_uri": "https://api.salesforce.com/platform/mcp/v1/platform/sobject-reads",
+        "auth_type": "OAUTH2",
+        "scopes": ["mcp_api", "refresh_token"],
+        "oauth_authorization_endpoint": "https://login.salesforce.com/services/oauth2/authorize",
+        "oauth_token_endpoint": "https://login.salesforce.com/services/oauth2/token",
+        "credentials": [
+          {
+            "key": "client_id",
+            "label": "Salesforce External Client App consumer key",
+            "description": "Set up an External Client App for your production org with the Tracecat callback URL and the mcp_api and refresh_token scopes.",
+            "required": true,
+            "secret": false,
+            "target": "oauth_client"
+          },
+          {
+            "key": "client_secret",
+            "label": "Salesforce External Client App consumer secret",
+            "description": "The consumer secret for the External Client App's web-server flow.",
+            "required": true,
+            "secret": true,
+            "target": "oauth_client"
+          }
+        ],
+        "_research": {
+          "confidence": "high",
+          "notes": "The production sObject Reads server is read-only. Salesforce publishes resource metadata, but login.salesforce.com does not publish RFC 8414 issuer metadata; it publishes OpenID Connect metadata instead. Pin the documented OAuth endpoints and use a registered External Client App with PKCE.",
+          "sources": [
+            "https://developer.salesforce.com/docs/platform/hosted-mcp-servers/guide/sobject-reads.html",
+            "https://developer.salesforce.com/docs/platform/hosted-mcp-servers/guide/create-external-client-app.html",
+            "https://developer.salesforce.com/docs/platform/hosted-mcp-servers/guide/postman.html"
+          ]
+        }
+      }
+    },
+    {
+      "slug": "flashpoint-mcp",
+      "status": "available",
+      "docs": "https://flashpoint.io/resources/product-updates/introducing-the-flashpoint-mcp-server/",
+      "connection_spec": {
+        "server_type": "http",
+        "server_uri": "https://api.flashpoint.io/mcp",
+        "auth_type": "OAUTH2",
+        "scopes": ["openid", "profile", "email", "mcp.session"],
+        "credentials": []
+      }
+    },
+    {
+      "slug": "spycloud-mcp",
+      "status": "available",
+      "docs": "https://docs.spycloud.com/public-sc/docs/investigations-mcp",
+      "connection_spec": {
+        "server_type": "http",
+        "server_uri": "https://mcp.spycloud.com/mcp",
+        "auth_type": "OAUTH2",
+        "scopes": ["openid", "mcp:breach", "mcp:stats", "mcp:infostealer", "mcp:idlink", "mcp:chatter", "mcp:reports"],
+        "credentials": []
+      }
     }
   ]
 }

@@ -13,7 +13,7 @@ from sqlalchemy.exc import TimeoutError as SQLAlchemyTimeoutError
 from tracecat.agent.llm import (
     LLMCompletionError,
     ResolvedCompletionTarget,
-    _extract_chat_completion_content,
+    _read_chat_completion,
 )
 from tracecat.agent.session.service import (
     AgentSessionService,
@@ -379,9 +379,7 @@ async def test_auto_title_falls_back_on_reasoning_only_empty_response(
 
     with patch(
         "tracecat.agent.session.title_generator.llm_complete_with_target",
-        AsyncMock(
-            return_value=_extract_chat_completion_content(reasoning_only_response)
-        ),
+        AsyncMock(return_value=_read_chat_completion(reasoning_only_response)[0]),
     ):
         result = await _run_auto_title(
             service,

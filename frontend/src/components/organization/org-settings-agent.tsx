@@ -42,6 +42,7 @@ import { ProviderIcon } from "@/components/icons"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { AlertNotification } from "@/components/notifications"
 import { AgentCredentialsDialog } from "@/components/organization/org-agent-credentials-dialog"
+import { getProviderIconId } from "@/components/organization/org-settings-agent-utils"
 import {
   RbacListContainer,
   RbacListItem,
@@ -658,35 +659,6 @@ function getProviderDisplayLabel(provider: string): string {
   }
 }
 
-function getProviderIconId(provider?: string | null): string {
-  switch (provider) {
-    case "anthropic":
-      return "anthropic"
-    case "azure_ai":
-    case "azure_openai":
-      return "microsoft"
-    case "bedrock":
-      return "amazon-bedrock"
-    case "gemini":
-    case "vertex_ai":
-      return "google"
-    case "mistral":
-      return "mistral"
-    case "openai":
-      return "openai"
-    case "ollama":
-      return "ollama"
-    case "vllm":
-      return "vllm"
-    case "litellm":
-      return "litellm"
-    case "openrouter":
-      return "openrouter"
-    default:
-      return "custom"
-  }
-}
-
 function normalizeSourceName(value: string): string {
   return value
     .trim()
@@ -766,6 +738,35 @@ function getModelModeLabel(model: { metadata?: unknown | null }): string {
 
 function getModelLabel(model: Pick<ModelCatalogEntry, "model_name">): string {
   return model.model_name
+}
+
+/** Row labels keyed by catalog ID: a display name shared by several rows stays on the shortest model ID. */
+function getModelRowLabels(
+  models: readonly BuiltInCatalogEntry[]
+): Map<string, string> {
+  const ownerByName = new Map<string, string>()
+  for (const model of models) {
+    const name = model.metadata_display_name?.trim()
+    const owner = name ? ownerByName.get(name) : undefined
+    if (
+      name &&
+      (owner === undefined ||
+        model.model_name.length < owner.length ||
+        (model.model_name.length === owner.length && model.model_name < owner))
+    ) {
+      ownerByName.set(name, model.model_name)
+    }
+  }
+  return new Map(
+    models.map((model) => {
+      const name = model.metadata_display_name?.trim()
+      const label =
+        name && ownerByName.get(name) === model.model_name
+          ? name
+          : model.model_name
+      return [model.id, label]
+    })
+  )
 }
 
 function getCustomSourceModelTitle(
@@ -1333,6 +1334,7 @@ function CustomSourceModelRow({
 function ProviderAllowlistModelRow({
   canManageModels,
   disabled,
+  label,
   model,
   showCapabilityColumns,
   onToggle,
@@ -1342,6 +1344,7 @@ function ProviderAllowlistModelRow({
 }: {
   canManageModels: boolean
   disabled: boolean
+  label: string
   model: BuiltInCatalogEntry
   showCapabilityColumns: boolean
   onToggle: (model: ModelCatalogEntry) => Promise<void>
@@ -1364,7 +1367,6 @@ function ProviderAllowlistModelRow({
   const isOrgScoped = model.organization_id != null
   const showOverflowMenu =
     isOrgScoped && isCloudCatalogModel && (onEdit || onDelete)
-  const displayName = model.metadata_display_name?.trim()
 
   return (
     <div className="border-b border-border/40 py-3 last:border-b-0">
@@ -1384,9 +1386,9 @@ function ProviderAllowlistModelRow({
           <div className="flex min-w-0 items-center gap-2">
             <p
               className="min-w-0 truncate text-sm font-medium"
-              title={displayName || getModelLabel(model)}
+              title={model.model_name}
             >
-              {displayName || getModelLabel(model)}
+              {label}
             </p>
             {subscriptionStatus ? (
               <BedrockSubscriptionBadge status={subscriptionStatus} />
@@ -1413,14 +1415,6 @@ function ProviderAllowlistModelRow({
               </Button>
             ) : null}
           </div>
-          {displayName ? (
-            <p
-              className="truncate text-xs text-muted-foreground"
-              title={model.model_name}
-            >
-              {model.model_name}
-            </p>
-          ) : null}
           {showCapabilityColumns ? (
             <p className="text-xs text-muted-foreground sm:hidden">
               {getModelContextLabel(model)} ctx {"·"}{" "}
@@ -1551,6 +1545,11 @@ function ProviderConnectionItem({
       )
     })
   }, [allProviderModels, catalogQuery])
+  // Labels come from the unfiltered list so a search never changes them.
+  const rowLabels = useMemo(
+    () => getModelRowLabels(allProviderModels),
+    [allProviderModels]
+  )
 
   useEffect(() => {
     setCatalogQueryInput("")
@@ -1789,6 +1788,7 @@ function ProviderConnectionItem({
                       canManageModels={canManageModels}
                       disabled={disabled}
                       key={getModelSelectionKey(toModelSelection(model))}
+                      label={rowLabels.get(model.id) ?? model.model_name}
                       model={model}
                       onDelete={onDeleteCatalogModel}
                       onEdit={onEditCatalogModel}
@@ -2282,8 +2282,15 @@ export function OrgSettingsAgentForm() {
         const discoveredModels = [
           ...(entriesByProvider.get(providerConfig.provider) ?? []),
         ]
-          .sort((left, right) =>
-            left.model_name.localeCompare(right.model_name)
+          // Newest release first; rows without a release date go last.
+          .sort(
+            (left, right) =>
+              getCatalogMetadataString(
+                right.model_metadata,
+                "release_date"
+              ).localeCompare(
+                getCatalogMetadataString(left.model_metadata, "release_date")
+              ) || left.model_name.localeCompare(right.model_name)
           )
           .map(
             (entry): BuiltInCatalogEntry => ({

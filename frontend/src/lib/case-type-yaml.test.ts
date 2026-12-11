@@ -14,6 +14,8 @@ import {
   duplicateCaseTypeName,
   duplicateCaseTypeRef,
   missingCaseTypeKeys,
+  parseCaseTypeTaskGroups,
+  parseCaseTypeTasks,
   parseCaseTypeYaml,
   readCaseTypeYamlDraft,
 } from "@/lib/case-type-yaml"
@@ -83,6 +85,43 @@ describe("parseCaseTypeYaml", () => {
     const text = VALID.replace('"#ef4444"', "red")
     const [problem] = parseCaseTypeYaml(text).problems
     expect(text.slice(problem.from, problem.to)).toBe("icon_color: red")
+  })
+
+  it("rejects non-string field and table entries", () => {
+    const fieldText = VALID.replace("fields: [sender_domain]", "fields: [123]")
+    const fieldResult = parseCaseTypeYaml(fieldText)
+    expect(fieldResult.draft).toBeNull()
+    expect(fieldResult.problems).toHaveLength(1)
+    expect(fieldResult.problems[0].message).toContain("Expected string")
+    expect(
+      fieldText.slice(fieldResult.problems[0].from, fieldResult.problems[0].to)
+    ).toBe("123")
+
+    const tableResult = parseCaseTypeYaml(`${VALID}tables: [true]\n`)
+    expect(tableResult.draft).toBeNull()
+    expect(tableResult.problems[0].message).toContain("Expected string")
+  })
+
+  it("validates task and task_group element shapes", () => {
+    const badPriority = `${VALID}    priority: urgent\n`
+    const priorityResult = parseCaseTypeYaml(badPriority)
+    expect(priorityResult.draft).toBeNull()
+    expect(priorityResult.problems[0].message).toContain("Invalid enum value")
+    expect(
+      badPriority.slice(
+        priorityResult.problems[0].from,
+        priorityResult.problems[0].to
+      )
+    ).toBe("urgent")
+
+    const unknownTaskKey = `${VALID}    extra_key: nope\n`
+    expect(messages(unknownTaskKey)[0]).toContain("Unrecognized key")
+
+    const badArgs = `${VALID}    args: [1, 2]\n`
+    expect(messages(badArgs)[0]).toContain("Expected object")
+
+    const badGroup = `${VALID}task_groups:\n  - title: Triage\n    tasks:\n      - 123\n`
+    expect(messages(badGroup)[0]).toContain("Expected object")
   })
 })
 
@@ -287,16 +326,23 @@ tasks: []
   })
 
   it("compacts task values without changing key order", () => {
-    expect(
-      compactCaseTypeTask({
-        title: "Review",
-        description: null,
-        priority: "unknown",
-        response_action: null,
-        args: {},
-        custom: "keep",
-      })
-    ).toEqual({ title: "Review", custom: "keep" })
+    const compacted = compactCaseTypeTask({
+      title: "Review",
+      response_action: "isolate_host",
+      description: null,
+      priority: "high",
+      args: {},
+    })
+    expect(compacted).toEqual({
+      title: "Review",
+      response_action: "isolate_host",
+      priority: "high",
+    })
+    expect(Object.keys(compacted)).toEqual([
+      "title",
+      "response_action",
+      "priority",
+    ])
   })
 
   it("rejects an unquoted hex color, which YAML reads as a comment", () => {
@@ -366,6 +412,27 @@ describe("readCaseTypeYamlDraft", () => {
   it("returns null for YAML syntax errors and invalid definition lists", () => {
     expect(readCaseTypeYamlDraft("tasks: [")).toBeNull()
     expect(readCaseTypeYamlDraft("tasks: 3")).toBeNull()
+    expect(readCaseTypeYamlDraft("fields: [123]")).toBeNull()
+    expect(readCaseTypeYamlDraft("tasks:\n  - 123\n")).toBeNull()
+    expect(
+      readCaseTypeYamlDraft("task_groups:\n  - title: Triage\n    tasks: bad\n")
+    ).toBeNull()
+  })
+
+  it("parses valid task and task group arrays and rejects invalid elements", () => {
+    expect(parseCaseTypeTasks([{ title: "Review", priority: "high" }])).toEqual(
+      [{ title: "Review", priority: "high" }]
+    )
+    expect(
+      parseCaseTypeTasks([{ title: "Review", priority: "bogus" }])
+    ).toBeNull()
+    expect(parseCaseTypeTasks(["not-an-object"])).toBeNull()
+    expect(
+      parseCaseTypeTaskGroups([{ title: "Triage", tasks: [{ title: "Look" }] }])
+    ).toEqual([{ title: "Triage", tasks: [{ title: "Look" }] }])
+    expect(
+      parseCaseTypeTaskGroups([{ title: "Triage", tasks: [123] }])
+    ).toBeNull()
   })
 })
 

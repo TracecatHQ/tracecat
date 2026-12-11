@@ -15,15 +15,19 @@ from tracecat import config
 from tracecat.auth.types import Role
 from tracecat.contexts import ctx_role
 from tracecat.db.engine import get_async_engine
+from tracecat.db.models import Workflow
 from tracecat.db.rls import (
     _RLS_CONTEXT_INFO_KEY,
     RLS_BYPASS_OFF,
     RLS_BYPASS_ON,
     RLS_UNSET_VALUE,
     _RLSContext,
+    require_rls_access,
     set_rls_context,
     set_rls_context_from_role,
+    verify_rls_access,
 )
+from tracecat.exceptions import TracecatRLSViolationError
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -598,3 +602,33 @@ async def test_set_rls_context_reapplies_after_savepoint_rollback(db: Any) -> No
                     str(ws_b),
                     str(user_id),
                 )
+
+
+class TestVerifyAndRequireRlsAccess:
+    """Verify _RlsModel protocol compatibility and runtime behavior."""
+
+    @pytest.mark.anyio
+    async def test_verify_rls_access_accepts_model_class(self) -> None:
+        mock_session = AsyncMock(spec=AsyncSession)
+        result = MagicMock()
+        result.scalar_one_or_none.return_value = object()
+        mock_session.execute.return_value = result
+
+        assert await verify_rls_access(mock_session, Workflow, uuid.uuid4()) is True
+        mock_session.execute.assert_awaited_once()
+
+    @pytest.mark.anyio
+    async def test_require_rls_access_raises_on_missing_record(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(config, "TRACECAT__RLS_MODE", config.RLSMode.ENFORCE)
+        mock_session = AsyncMock(spec=AsyncSession)
+        result = MagicMock()
+        result.scalar_one_or_none.return_value = None
+        mock_session.execute.return_value = result
+
+        with pytest.raises(TracecatRLSViolationError) as exc_info:
+            await require_rls_access(
+                mock_session, Workflow, uuid.uuid4(), operation="read"
+            )
+        assert exc_info.value.table == Workflow.__tablename__

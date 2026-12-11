@@ -1,0 +1,12 @@
+{"provider": {"name":"Inference Cooperative","api":"https://gateway.inference.coop/v1","has_logo":true}, "models": [
+{"id":"greenpt/deepseek-v4.1-flash","base_model":"deepseek/deepseek-v4.1-flash","price":{"input_cost_per_token":2.2e-7,"cache_read_input_token_cost":1.1e-8,"output_cost_per_token":1.1e-6},"supports_structured_output":true,"reasoning_levels":["off","minimal","low","medium","high"]},
+{"id":"greenpt/glm-5.3-flash","base_model":"zhipuai/glm-5.3-flash","price":{"input_cost_per_token":1.1e-7,"cache_read_input_token_cost":2.2e-8,"output_cost_per_token":4.4e-7},"input_modalities":["text"],"supports_structured_output":true,"reasoning_levels":["off","minimal","low","medium","high"]},
+{"id":"greenpt/glm-5.3","base_model":"zhipuai/glm-5.3","price":{"input_cost_per_token":1.1e-6,"cache_read_input_token_cost":2.75e-7,"output_cost_per_token":4.4e-6},"supports_structured_output":true,"reasoning_levels":["off","minimal","low","medium","high"]},
+{"id":"regolo/apertus-70b","base_model":"swiss-ai/apertus-v1.5-70b","price":{"input_cost_per_token":1.16e-6,"output_cost_per_token":3.94e-6},"input_modalities":["text","image/bmp","image/gif","image/jpeg","image/png","image/tiff"]},
+{"id":"regolo/qwen-image","base_model":"alibaba/qwen-image","price":null},
+{"id":"regolo/qwen3.5-122b","base_model":"alibaba/qwen3.5-122b-a10b","price":{"input_cost_per_token":7e-7,"output_cost_per_token":3.94e-6},"name":"Qwen3.5-122B","output_limit":16384,"input_modalities":["text","image/bmp","image/jpeg","image/png","image/tiff","image/webp","image/heic"],"reasoning_levels":["off","high"]},
+{"id":"tinfoil/deepseek-v4-1-flash","base_model":"deepseek/deepseek-v4.1-flash","price":{"input_cost_per_token":6.5e-7,"cache_read_input_token_cost":1.3e-7,"output_cost_per_token":1.45e-6},"context_window":1048576,"supports_structured_output":true,"reasoning_levels":["off","minimal","low","medium","high","xhigh","max"]},
+{"id":"tinfoil/glm-5.3","base_model":"zhipuai/glm-5.3","price":{"input_cost_per_token":1.8e-6,"cache_read_input_token_cost":4.5e-7,"output_cost_per_token":5.75e-6},"context_window":1048576,"supports_structured_output":true,"reasoning_levels":["low","high","max"]},
+{"id":"tinfoil/gpt-oss-120b","base_model":"openai/gpt-oss-120b","price":{"input_cost_per_token":1.5e-7,"output_cost_per_token":6e-7},"supports_structured_output":true,"reasoning_levels":["low","medium","high"]},
+{"id":"tinfoil/whisper-large-v3-turbo","base_model":"openai/whisper-large-v3-turbo","price":null}
+]}

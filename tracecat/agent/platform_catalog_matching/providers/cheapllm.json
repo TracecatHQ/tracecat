@@ -1,0 +1,3 @@
+{"provider": {"name":"cheapllm.shop","api":"https://cheapllm.shop/v1","has_logo":true}, "models": [
+{"id":"deepseek-v4.1-flash-1017","base_model":"deepseek/deepseek-v4.1-flash-1017","price":null,"reasoning_levels":["off","low","high","max"]}
+]}

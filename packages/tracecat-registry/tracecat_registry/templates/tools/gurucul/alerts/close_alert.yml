@@ -1,0 +1,42 @@
+type: action
+definition:
+  title: "Close alert"
+  description: "Close alert in Gurucul Risk Analytics."
+  display_group: Gurucul (Risk Analytics)
+  doc_url: https://xsoar.pan.dev/docs/reference/integrations/gurucul-gra#gra-alert-action
+  namespace: tools.gurucul
+  name: close_alert
+  secrets:
+    - name: gurucul
+      keys: [GURUCUL_API_KEY]
+  expects:
+    base_url:
+      type: str | None
+      description: "Gurucul Risk Analytics server URL, without /api."
+      default: null
+    alertId:
+      type: int
+      description: "The alert ID."
+    alertComment:
+      type: str
+      description: "The alert comment."
+    incidentType:
+      type: str
+      description: "Use Incident or Not An Incident."
+    subStatus:
+      type: str
+      description: "For Incident: True Positive, Benign Positive, or Policy Violation. For Not An Incident: Model Review, Disable Model, or False Positive."
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.gurucul.base_url }}/api/alerts/closeAlert
+        method: POST
+        headers:
+          Authorization: Bearer ${{ SECRETS.gurucul.GURUCUL_API_KEY }}
+        payload:
+          alertId: ${{ inputs.alertId }}
+          alertComment: ${{ inputs.alertComment }}
+          incidentType: ${{ inputs.incidentType }}
+          subStatus: ${{ inputs.subStatus }}
+  returns: ${{ steps.request.result }}

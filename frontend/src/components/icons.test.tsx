@@ -8,13 +8,17 @@ import {
   getModelProviderIconId,
   MicrosoftGraphIcon,
   MicrosoftIcon,
+  MicrosoftIntuneIcon,
+  MicrosoftOneDriveIcon,
   MicrosoftOutlookIcon,
   OnePasswordIcon,
   providerIcons,
+  SalesforceIcon,
   SecretIcon,
   SnowflakeIcon,
   secretIcons,
   UDFIcons,
+  ZoomIcon,
 } from "@/components/icons"
 
 const DATABRICKS_RED = "#FF3621"
@@ -81,6 +85,35 @@ describe("Microsoft registry icon mappings", () => {
   it("renders the Microsoft Outlook mark for the microsoft_outlook provider", () => {
     const Icon = providerIcons.microsoft_outlook
     expect(renderedFragmentIds(<Icon />)).toContain(OUTLOOK_GRADIENT_ID)
+  })
+})
+
+describe("Microsoft Intune and OneDrive icons", () => {
+  it.each([
+    ["microsoft_intune", "Microsoft Intune"],
+    ["microsoft_onedrive", "Microsoft OneDrive"],
+  ])("maps the %s provider and tool namespace to its mark", (id, title) => {
+    const Icon = providerIcons[id]
+    expect(Icon).toBeDefined()
+    expect(svgTitle(<Icon />)).toBe(title)
+    expect(svgTitle(getIcon(`tools.${id}`))).toBe(title)
+  })
+
+  it("keeps the Intune gradients distinct from other Microsoft marks", () => {
+    const { container } = render(
+      <>
+        <MicrosoftGraphIcon />
+        <MicrosoftOutlookIcon />
+        <MicrosoftIntuneIcon />
+        <MicrosoftOneDriveIcon />
+      </>
+    )
+    const declared = Array.from(
+      container.querySelectorAll("clipPath, linearGradient, radialGradient")
+    ).map((element) => element.id)
+    expect(new Set(declared).size).toBe(declared.length)
+    const referenced = referencedFragmentIds(container)
+    expect(referenced.filter((id) => !declared.includes(id))).toEqual([])
   })
 })
 
@@ -159,6 +192,23 @@ describe("Databricks and Snowflake brand marks", () => {
   })
 })
 
+describe("Salesforce brand mark", () => {
+  it("renders the official Salesforce cloud logo", () => {
+    const salesforce = renderIcon(<SalesforceIcon />)
+    expect(salesforce.querySelector("svg > title")?.textContent).toBe(
+      "Salesforce"
+    )
+    expect(salesforce.querySelector('[fill="#00A1E0"]')).not.toBeNull()
+  })
+
+  it.each([
+    ["OAuth provider", providerIcons.salesforce],
+    ["credential", secretIcons.salesforce],
+  ])("maps the %s to the Salesforce mark", (_label, Icon) => {
+    expect(svgTitle(<Icon />)).toBe("Salesforce")
+  })
+})
+
 describe("1Password brand mark", () => {
   it("renders the official vector mark in its primary blue", () => {
     const onepassword = renderIcon(<OnePasswordIcon />)
@@ -192,6 +242,22 @@ describe("action namespace icons", () => {
   it("falls back to a generic glyph for unregistered namespaces", () => {
     // Proves the assertions above are not satisfied by the generic fallback.
     expect(svgTitle(getIcon("tools.unregistered_vendor"))).toBeNull()
+  })
+})
+
+describe("Zoom brand mark", () => {
+  it("renders the official Zoom blue wordmark", () => {
+    const zoom = renderIcon(<ZoomIcon />)
+    expect(zoom.querySelector("svg > title")?.textContent).toBe("Zoom")
+    expect(zoom.querySelector('[fill="#0B5CFF"]')).not.toBeNull()
+  })
+
+  it.each([
+    ["tool namespace", UDFIcons["tools.zoom"]],
+    ["OAuth provider", providerIcons.zoom],
+    ["credential", secretIcons.zoom],
+  ])("maps the %s to the Zoom mark", (_label, Icon) => {
+    expect(svgTitle(<Icon />)).toBe("Zoom")
   })
 })
 
@@ -320,6 +386,20 @@ describe("Swif registry icon mappings", () => {
   })
 })
 
+describe("Push Security registry icon mappings", () => {
+  it.each([
+    "tools.push_security",
+    "tools.push_security.get_control_configuration",
+  ])("renders the Push Security mark for %s", (key) => {
+    expect(svgTitle(getIcon(key))).toBe("Push Security")
+  })
+
+  it("renders the Push Security mark for the push_security secret", () => {
+    const Icon = secretIcons.push_security
+    expect(svgTitle(<Icon />)).toBe("Push Security")
+  })
+})
+
 describe("Trend Micro registry icon mappings", () => {
   it.each([
     "tools.trend_vision_one",
@@ -339,9 +419,11 @@ describe("Palo Alto Networks registry icon mappings", () => {
     "tools.pan_os",
     "tools.pan_strata",
     "tools.pan_prisma",
+    "tools.pan_xsiam",
     "tools.pan_os.block_ip",
     "tools.pan_prisma.dismiss_alerts",
     "tools.pan_strata.push_candidate_config",
+    "tools.pan_xsiam.search_cases",
   ])("renders the Palo Alto Networks mark for %s", (key) => {
     expect(svgTitle(getIcon(key))).toBe("Palo Alto Networks")
   })
@@ -351,13 +433,25 @@ describe("Palo Alto Networks registry icon mappings", () => {
     expect(svgTitle(<Icon />)).toBe("Palo Alto Networks")
   })
 
-  it.each(["pan_os", "pan_prisma"] as const)(
+  it.each(["pan_os", "pan_prisma", "pan_xsiam"] as const)(
     "renders the Palo Alto Networks mark for the %s secret",
     (name) => {
       const Icon = secretIcons[name]
       expect(svgTitle(<Icon />)).toBe("Palo Alto Networks")
     }
   )
+})
+
+describe("Atlassian Admin icon mappings", () => {
+  it("renders the Atlassian mark for its tool namespace", () => {
+    const Icon = UDFIcons["tools.atlassian_admin"]
+    expect(svgTitle(<Icon />)).toBe("Atlassian")
+  })
+
+  it("renders the Atlassian mark for the atlassian_admin secret", () => {
+    const Icon = secretIcons.atlassian_admin
+    expect(svgTitle(<Icon />)).toBe("Atlassian")
+  })
 })
 
 describe("OAuth provider and credential icons", () => {
@@ -388,6 +482,18 @@ describe("OAuth provider and credential icons", () => {
       expect(svgTitle(<Icon />)).toBe(title)
     }
   )
+})
+
+describe("Google Vault icons", () => {
+  it("maps the google_vault provider to the Google Vault mark", () => {
+    const Icon = providerIcons.google_vault
+    expect(Icon).toBeDefined()
+    expect(svgTitle(<Icon />)).toBe("Google Vault")
+  })
+
+  it("maps the tools.google_vault namespace to the Google Vault mark", () => {
+    expect(svgTitle(getIcon("tools.google_vault"))).toBe("Google Vault")
+  })
 })
 
 describe("icon source identities", () => {
@@ -557,5 +663,12 @@ describe("SecretIcon integration fallbacks", () => {
     expect(svgMarkup(<SecretIcon secretName="slack" />)).toBe(
       svgMarkup(secretIcons.slack({}))
     )
+  })
+})
+
+describe("Okta secret icon", () => {
+  it("renders the Okta mark for the okta secret", () => {
+    const Icon = secretIcons.okta
+    expect(svgTitle(<Icon />)).toBe("Okta")
   })
 })

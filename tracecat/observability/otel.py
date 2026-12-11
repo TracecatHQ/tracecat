@@ -52,6 +52,7 @@ from temporalio.exceptions import ApplicationError, ApplicationErrorCategory
 from temporalio.worker import WorkflowInboundInterceptor, WorkflowInterceptorClassInput
 
 from tracecat import __version__, config
+from tracecat.middleware.request import normalize_user_agent
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
@@ -582,6 +583,14 @@ def current_trace_id() -> str | None:
     return f"{span_context.trace_id:032x}"
 
 
+def _normalized_scope_user_agent(scope: Scope) -> str | None:
+    """Return the bounded client family/version, never the raw header."""
+    for name, value in scope.get("headers", ()):
+        if name.lower() == b"user-agent":
+            return normalize_user_agent(value.decode("latin-1"))
+    return None
+
+
 def _sanitize_server_span(span: Span, scope: Scope) -> None:
     """Replace raw URLs with a credential-safe route template."""
     # Sentry's outer ASGI wrapper reports after this span has ended. Save
@@ -609,6 +618,8 @@ def _sanitize_server_span(span: Span, scope: Scope) -> None:
     # independently of its configurable request-header capture list.
     span.set_attribute("http.user_agent", _REDACTED_ATTRIBUTE_VALUE)
     span.set_attribute("user_agent.original", _REDACTED_ATTRIBUTE_VALUE)
+    if user_agent := _normalized_scope_user_agent(scope):
+        span.set_attribute("user_agent.name", user_agent)
     if scope.get("query_string"):
         span.set_attribute("url.query", _REDACTED_ATTRIBUTE_VALUE)
 

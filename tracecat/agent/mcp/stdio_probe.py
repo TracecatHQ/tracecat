@@ -216,7 +216,7 @@ async def main() -> None:
                         {
                             "name": tool.name,
                             "description": tool.description,
-                            "input_schema": tool.inputSchema,
+                            "input_schema": tool.input_schema,
                         }
                         for tool in tools
                     ]

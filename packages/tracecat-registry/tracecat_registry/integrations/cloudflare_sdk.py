@@ -1,6 +1,6 @@
 """Generic interface for Cloudflare Python SDK."""
 
-from typing import Annotated, Any, cast
+from typing import Annotated, Any
 
 from cloudflare import Cloudflare
 from cloudflare._base_client import BaseSyncPage
@@ -75,7 +75,7 @@ def call_method(
             "Cloudflare paginated responses must be called with "
             "`tools.cloudflare_sdk.call_paginated_method`."
         )
-    return cast(Any, to_jsonable_python(result))
+    return to_jsonable_python(result)
 
 
 @registry.register(

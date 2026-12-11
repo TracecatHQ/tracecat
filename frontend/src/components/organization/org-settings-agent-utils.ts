@@ -1,4 +1,5 @@
 import type { AgentCatalogRead, AgentCustomProviderRead } from "@/client"
+import { getModelProviderIconId } from "@/components/icons"
 
 /**
  * Return a stable key for a catalog row.
@@ -26,4 +27,11 @@ export function getAgentCatalogSourceName(
     providersById.get(entry.custom_provider_id)?.display_name ??
     "Custom provider"
   )
+}
+
+/**
+ * Map a backend model provider identifier to a ProviderIcon identifier.
+ */
+export function getProviderIconId(provider?: string | null): string {
+  return provider ? getModelProviderIconId(provider) : "custom"
 }

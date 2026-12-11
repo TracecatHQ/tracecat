@@ -17,7 +17,10 @@ import { GitSyncConnectionPanel } from "@/components/workspace-sync/git-sync-con
 import { GitSyncPullTab } from "@/components/workspace-sync/git-sync-pull"
 import { GitSyncPushTab } from "@/components/workspace-sync/git-sync-push"
 import { GitSyncRepoStatus } from "@/components/workspace-sync/git-sync-repo-status"
-import { SyncOperationStatus } from "@/components/workspace-sync/sync-operation-status"
+import {
+  SyncOperationStatus,
+  useSyncOperationHistory,
+} from "@/components/workspace-sync/sync-operation-status"
 import { WORKSPACE_SYNC_PACKAGE_QUERY_KEY } from "@/components/workspace-sync/use-workspace-package"
 import {
   useRepositoryBranches,
@@ -119,6 +122,7 @@ function GitSyncConnectedView({
   canDeleteConnection: boolean
 }) {
   const workspaceId = workspace.id
+  useSyncOperationHistory(workspaceId)
   const queryClient = useQueryClient()
   const [direction, setDirection] = useState<SyncDirection>(
     canPush ? "push" : "pull"
@@ -214,7 +218,6 @@ function GitSyncConnectedView({
           </div>
         )}
       </GitSyncHeader>
-      <SyncOperationStatus workspaceId={workspaceId} />
       {showConnection && (
         <GitSyncConnectionPanel
           workspace={workspace}

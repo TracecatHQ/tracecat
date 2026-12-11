@@ -11,7 +11,7 @@ import threading
 from collections.abc import Callable
 from pathlib import Path
 from timeit import default_timer
-from types import ModuleType
+from types import FunctionType, ModuleType
 from typing import Annotated, Any, Literal, cast, get_args, get_origin, get_type_hints
 
 from pydantic import (
@@ -219,7 +219,7 @@ class Repository:
         role: Role | None = None,
         package_name_override: str | None = None,
     ):
-        self._store: dict[str, BoundRegistryAction[ArgsClsT]] = {}  # ty: ignore[invalid-type-form]
+        self._store: dict[str, BoundRegistryAction] = {}
         self._is_initialized: bool = False
         self._origin = origin
         self._package_name_override = package_name_override
@@ -228,7 +228,7 @@ class Repository:
     def __contains__(self, name: str) -> bool:
         return name in self._store
 
-    def __getitem__(self, name: str) -> BoundRegistryAction[ArgsClsT]:  # ty: ignore[invalid-type-form]
+    def __getitem__(self, name: str) -> BoundRegistryAction:
         return self.get(name)
 
     def __iter__(self):
@@ -248,14 +248,14 @@ class Repository:
         return self._is_initialized
 
     @property
-    def store(self) -> dict[str, BoundRegistryAction[ArgsClsT]]:  # ty: ignore[invalid-type-form]
+    def store(self) -> dict[str, BoundRegistryAction]:
         return self._store
 
     @property
     def keys(self) -> list[str]:
         return list(self._store.keys())
 
-    def get(self, name: str) -> BoundRegistryAction[ArgsClsT]:  # ty: ignore[invalid-type-form]
+    def get(self, name: str) -> BoundRegistryAction:
         """Retrieve a registered udf."""
         return self._store[name]
 
@@ -1019,18 +1019,18 @@ def _udf_slug_camelcase(func: F, namespace: str) -> str:
     return "".join(word.capitalize() for word in words)
 
 
-def _enforce_restrictions(fn: F) -> F:
+def _enforce_restrictions(fn: FunctionType) -> FunctionType:
     """
     Ensure that a function does not access os.environ, os.getenv, or import os.
 
     Parameters
     ----------
-    fn : F
+    fn : FunctionType
         The function to be checked.
 
     Returns
     -------
-    F
+    FunctionType
         The original function if no access to os.environ, os.getenv, or imports os is found.
 
     Raises
@@ -1038,9 +1038,9 @@ def _enforce_restrictions(fn: F) -> F:
     ValueError
         If the function accesses os.environ, os.getenv, or imports os.
     """
-    code = fn.__code__  # ty: ignore[missing-attribute]
+    code = fn.__code__
     names = code.co_names
-    path = f"{fn.__module__}.{fn.__qualname__}"  # ty: ignore[missing-attribute]
+    path = f"{fn.__module__}.{fn.__qualname__}"
     # consts = code.co_consts
     # Check for import statements of os
     if "os" in names:

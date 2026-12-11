@@ -1,0 +1,14 @@
+{"provider": {"name":"UplinkSwitch","api":"https://api.uplinkswitch.com/v1","has_logo":true}, "models": [
+{"id":"gemini-3.5-flash-lite","base_model":"google/gemini-3.5-flash-lite","price":{"input_cost_per_token":2.25e-7,"cache_read_input_token_cost":2.25e-8,"output_cost_per_token":1.875e-6},"reasoning_levels":["minimal","low","medium","high"]},
+{"id":"gemini-3.8-flash","base_model":"google/gemini-3.8-flash","price":{"input_cost_per_token":4.92502e-7,"cache_read_input_token_cost":4.9251e-8,"output_cost_per_token":2.25e-6},"reasoning_levels":["low","medium","high"]},
+{"id":"gemini-4-argon","base_model":"google/gemini-4-argon","price":{"input_cost_per_token":6e-7,"cache_read_input_token_cost":6e-8,"output_cost_per_token":3e-6},"reasoning_levels":["low","medium","high"]},
+{"id":"glm-5.3-flash","base_model":"zhipuai/glm-5.3-flash","price":{"input_cost_per_token":8.73e-8,"cache_read_input_token_cost":1.0864e-8,"output_cost_per_token":1.455e-7},"reasoning_levels":["low","high","max"]},
+{"id":"glm-5.3","base_model":"zhipuai/glm-5.3","price":{"input_cost_per_token":3.17772e-7,"cache_read_input_token_cost":6.596e-8,"output_cost_per_token":9.98712e-7},"reasoning_levels":["low","high","max"]},
+{"id":"gpt-5.3-codex","base_model":"openai/gpt-5.3-codex","price":{"input_cost_per_token":1.75e-6,"cache_read_input_token_cost":1.8e-7,"output_cost_per_token":0.000014},"reasoning_levels":["off","low","medium","high","xhigh"]},
+{"id":"gpt-5.5","base_model":"openai/gpt-5.5","price":{"input_cost_per_token":1.8e-6,"cache_read_input_token_cost":1.6e-7,"output_cost_per_token":9e-6},"reasoning_levels":["off","low","medium","high","xhigh"]},
+{"id":"gpt-6-astra","base_model":"openai/gpt-6-astra","price":{"input_cost_per_token":3e-6,"cache_read_input_token_cost":3e-7,"output_cost_per_token":0.000015},"reasoning_levels":["low","medium","high","xhigh","max"]},
+{"id":"gpt-6-luna","base_model":"openai/gpt-6-luna","price":{"input_cost_per_token":6.25e-8,"cache_read_input_token_cost":1.25e-8,"output_cost_per_token":2e-7},"reasoning_levels":["off","low","medium","high","xhigh","max"]},
+{"id":"gpt-6-sol","base_model":"openai/gpt-6-sol","price":{"input_cost_per_token":6e-7,"cache_read_input_token_cost":1.2e-7,"output_cost_per_token":3e-6},"reasoning_levels":["off","low","medium","high","xhigh","max"]},
+{"id":"gpt-6.1-sol","base_model":"openai/gpt-6.1-sol","price":{"input_cost_per_token":5.82e-7,"cache_read_input_token_cost":5.82e-8,"output_cost_per_token":2.91e-6},"reasoning_levels":["low","medium","high","xhigh","max"]},
+{"id":"kimi-k3","base_model":"moonshotai/kimi-k3","price":{"input_cost_per_token":9e-7,"cache_read_input_token_cost":1.2e-7,"output_cost_per_token":4.5e-6},"reasoning_levels":["low","high","max"]}
+]}

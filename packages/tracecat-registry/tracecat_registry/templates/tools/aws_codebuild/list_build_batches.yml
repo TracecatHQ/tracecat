@@ -1,0 +1,62 @@
+type: action
+definition:
+  title: List build batches
+  description: >-
+    Retrieves the identifiers of your build batches in the current region.
+  display_group: AWS CodeBuild
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/codebuild/client/list_build_batches.html
+  namespace: tools.aws_codebuild
+  name: list_build_batches
+  expects:
+    filter:
+      type: dict[str, Any] | None
+      description: >-
+        A BuildBatchFilter object that specifies the filters for the search. Fields: `status`.
+      default: null
+    maxResults:
+      type: int | None
+      description: >-
+        The maximum number of results to return (1 to 100).
+      default: null
+    sortOrder:
+      type: str | None
+      description: >-
+        Specifies the sort order of the returned items. Valid values: `ASCENDING`, `DESCENDING`.
+      default: null
+    nextToken:
+      type: str | None
+      description: >-
+        The nextToken value returned from a previous call to list_build_batches. This specifies
+        the next item to return.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: list_build_batches
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: codebuild
+        method_name: list_build_batches
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          filter: ${{ inputs.filter }}
+          maxResults: ${{ inputs.maxResults }}
+          sortOrder: ${{ inputs.sortOrder }}
+          nextToken: ${{ inputs.nextToken }}
+  returns: ${{ steps.list_build_batches.result }}

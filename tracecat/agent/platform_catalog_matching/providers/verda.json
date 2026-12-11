@@ -1,0 +1,5 @@
+{"provider": {"name":"Verda","api":"https://inference.verda.com/v1","has_logo":true}, "models": [
+{"id":"deepseek-4-1-flash-1017","base_model":"deepseek/deepseek-v4.1-flash-1017","price":{"input_cost_per_token":1.5e-7,"cache_read_input_token_cost":6e-9,"output_cost_per_token":6e-7},"context_window":1048576,"output_limit":393216,"reasoning_levels":["off","low","high","max"],"default_reasoning_level":"off"},
+{"id":"glm-5-4","base_model":"zhipuai/glm-5.4","price":{"input_cost_per_token":1.4e-6,"cache_read_input_token_cost":2.6e-7,"output_cost_per_token":4.4e-6},"context_window":1048576,"input_modalities":["text","image/jpeg","image/png"],"reasoning_levels":["low","medium","high","max"]},
+{"id":"kimi-k3-1-pro","base_model":"moonshotai/kimi-k3.1-pro","price":{"input_cost_per_token":2e-6,"cache_read_input_token_cost":2e-7,"output_cost_per_token":0.00001},"input_modalities":["text","image"],"reasoning_levels":["low","high","max"],"default_reasoning_level":"max"}
+]}

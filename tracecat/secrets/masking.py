@@ -14,7 +14,12 @@ from collections.abc import Mapping, Set
 from dataclasses import dataclass, field
 from typing import Any
 
-from tracecat.secrets.common import _apply_masks_object, _compile_mask_pattern
+from tracecat.secrets.common import (
+    MaskTraversalLimitError,
+    _apply_masks_object,
+    _compile_mask_pattern,
+)
+from tracecat.secrets.constants import MASK_VALUE
 from tracecat.secrets.matcher import SecretSubstringIndex
 
 
@@ -81,4 +86,8 @@ class SecretMaskCollector:
         if self._pattern_dirty:
             self._pattern = _compile_mask_pattern(self._values, include_short=True)
             self._pattern_dirty = False
-        return _apply_masks_object(value, self._pattern, mask_keys=True)
+        try:
+            return _apply_masks_object(value, self._pattern, mask_keys=True)
+        except MaskTraversalLimitError:
+            # Fail closed without raising inside callers' exception handlers.
+            return MASK_VALUE  # ty: ignore[invalid-explicit-return] -- fail-closed diagnostic sentinel

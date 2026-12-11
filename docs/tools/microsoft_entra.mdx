@@ -217,6 +217,59 @@ Default: `null`.
 
 </ParamField>
 
+## Create IP named location
+
+Action ID: `tools.microsoft_entra.create_ip_named_location`
+
+Create a new ipNamedLocation object, for example a list of attacker IP ranges that a Conditional Access policy blocks. Returns `201 Created` and the new location. Least privileged permissions: Policy.Read.All and Policy.ReadWrite.ConditionalAccess for delegated (work or school account) and application. Neither is in the default delegated scopes of the Microsoft Entra connection; add both before connecting. Delegated callers need the Conditional Access Administrator or Security Administrator role. Available in the global service, US Government L4 and US Government L5 (DOD); not available in China operated by 21Vianet.
+
+Reference: [https://learn.microsoft.com/en-us/graph/api/conditionalaccessroot-post-namedlocations?view=graph-rest-1.0](https://learn.microsoft.com/en-us/graph/api/conditionalaccessroot-post-namedlocations?view=graph-rest-1.0)
+
+### Secrets
+
+Optional secrets:
+
+- `microsoft_entra_oauth`: OAuth token `MICROSOFT_ENTRA_USER_TOKEN`.
+- `microsoft_entra_oauth`: OAuth token `MICROSOFT_ENTRA_SERVICE_TOKEN`.
+
+### Input fields
+
+<ParamField path="displayName" type="string" required>
+
+Human-readable name of the location.
+
+</ParamField>
+
+<ParamField path="ipRanges" type="array[object]" required>
+
+List of IP address ranges in IPv4 CIDR or IPv6 CIDR format. Each entry is an ipRange object, for example `&#123;"@odata.type": "#microsoft.graph.iPv4CidrRange", "cidrAddress": "192.0.2.0/24"&#125;` or `&#123;"@odata.type": "#microsoft.graph.iPv6CidrRange", "cidrAddress": "2001:db8::/32"&#125;`.
+
+</ParamField>
+
+<ParamField path="api_version" type="string">
+
+Microsoft Graph API version.
+
+Default: `"v1.0"`.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+Microsoft Graph host, without the API version. If omitted, uses the workspace variable `microsoft_entra.base_url`, then https://graph.microsoft.com. National clouds: https://graph.microsoft.us (US Government L4) and https://dod-graph.microsoft.us (US Government L5 DOD).
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="isTrusted" type="boolean">
+
+true if this location is explicitly trusted.
+
+Default: `false`.
+
+</ParamField>
+
 ## Create user
 
 Action ID: `tools.microsoft_entra.create_user`
@@ -373,6 +426,45 @@ Default: `null`.
 
 </ParamField>
 
+## Delete named location
+
+Action ID: `tools.microsoft_entra.delete_named_location`
+
+Delete a namedLocation object. Microsoft Graph rejects deleting a location that a Conditional Access policy still references. Returns `204 No Content`. Least privileged permissions: Policy.Read.All and Policy.ReadWrite.ConditionalAccess for delegated (work or school account) and application. Neither is in the default delegated scopes of the Microsoft Entra connection; add both before connecting. Delegated callers need the Conditional Access Administrator or Security Administrator role. Available in the global service, US Government L4 and US Government L5 (DOD); not available in China operated by 21Vianet.
+
+Reference: [https://learn.microsoft.com/en-us/graph/api/namedlocation-delete?view=graph-rest-1.0](https://learn.microsoft.com/en-us/graph/api/namedlocation-delete?view=graph-rest-1.0)
+
+### Secrets
+
+Optional secrets:
+
+- `microsoft_entra_oauth`: OAuth token `MICROSOFT_ENTRA_USER_TOKEN`.
+- `microsoft_entra_oauth`: OAuth token `MICROSOFT_ENTRA_SERVICE_TOKEN`.
+
+### Input fields
+
+<ParamField path="namedLocationId" type="string" required>
+
+The unique identifier of the named location.
+
+</ParamField>
+
+<ParamField path="api_version" type="string">
+
+Microsoft Graph API version.
+
+Default: `"v1.0"`.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+Microsoft Graph host, without the API version. If omitted, uses the workspace variable `microsoft_entra.base_url`, then https://graph.microsoft.com. National clouds: https://graph.microsoft.us (US Government L4) and https://dod-graph.microsoft.us (US Government L5 DOD).
+
+Default: `null`.
+
+</ParamField>
+
 ## Delete user
 
 Action ID: `tools.microsoft_entra.delete_user`
@@ -393,6 +485,45 @@ Optional secrets:
 <ParamField path="user_id" type="string" required>
 
 The unique identifier of the user to delete.
+
+</ParamField>
+
+<ParamField path="api_version" type="string">
+
+Microsoft Graph API version.
+
+Default: `"v1.0"`.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+Microsoft Graph host, without the API version. If omitted, uses the workspace variable `microsoft_entra.base_url`, then https://graph.microsoft.com. National clouds: https://graph.microsoft.us (US Government L4) and https://dod-graph.microsoft.us (US Government L5 DOD).
+
+Default: `null`.
+
+</ParamField>
+
+## Dismiss risky users
+
+Action ID: `tools.microsoft_entra.dismiss_risky_users`
+
+Dismiss the risk of one or more riskyUser objects. This sets the user's risk level to none. Returns `204 No Content`. Least privileged permission: IdentityRiskyUser.ReadWrite.All for delegated (work or school account) and application. It is not in the default delegated scopes of the Microsoft Entra connection; add it before connecting. Delegated callers need the Security Operator or Security Administrator role. Requires Microsoft Entra ID P2. Available in the global service, US Government L4 and US Government L5 (DOD); not available in China operated by 21Vianet.
+
+Reference: [https://learn.microsoft.com/en-us/graph/api/riskyuser-dismiss?view=graph-rest-1.0](https://learn.microsoft.com/en-us/graph/api/riskyuser-dismiss?view=graph-rest-1.0)
+
+### Secrets
+
+Optional secrets:
+
+- `microsoft_entra_oauth`: OAuth token `MICROSOFT_ENTRA_USER_TOKEN`.
+- `microsoft_entra_oauth`: OAuth token `MICROSOFT_ENTRA_SERVICE_TOKEN`.
+
+### Input fields
+
+<ParamField path="userIds" type="array[string]" required>
+
+Specify the risky user IDs to dismiss.
 
 </ParamField>
 
@@ -454,6 +585,45 @@ Default: `null`.
 <ParamField path="select" type="string | null">
 
 Select properties to be returned.
+
+Default: `null`.
+
+</ParamField>
+
+## Get Conditional Access policy
+
+Action ID: `tools.microsoft_entra.get_conditional_access_policy`
+
+Retrieve the properties and relationships of a conditionalAccessPolicy object. Least privileged permission: Policy.Read.All for delegated (work or school account) and application. Delegated callers need a supported Microsoft Entra role such as Global Reader, Security Reader or Conditional Access Administrator. Available in the global service, US Government L4 and US Government L5 (DOD); not available in China operated by 21Vianet.
+
+Reference: [https://learn.microsoft.com/en-us/graph/api/conditionalaccesspolicy-get?view=graph-rest-1.0](https://learn.microsoft.com/en-us/graph/api/conditionalaccesspolicy-get?view=graph-rest-1.0)
+
+### Secrets
+
+Optional secrets:
+
+- `microsoft_entra_oauth`: OAuth token `MICROSOFT_ENTRA_USER_TOKEN`.
+- `microsoft_entra_oauth`: OAuth token `MICROSOFT_ENTRA_SERVICE_TOKEN`.
+
+### Input fields
+
+<ParamField path="conditionalAccessPolicyId" type="string" required>
+
+The unique identifier of the Conditional Access policy.
+
+</ParamField>
+
+<ParamField path="api_version" type="string">
+
+Microsoft Graph API version.
+
+Default: `"v1.0"`.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+Microsoft Graph host, without the API version. If omitted, uses the workspace variable `microsoft_entra.base_url`, then https://graph.microsoft.com. National clouds: https://graph.microsoft.us (US Government L4) and https://dod-graph.microsoft.us (US Government L5 DOD).
 
 Default: `null`.
 
@@ -564,6 +734,84 @@ Default: `null`.
 <ParamField path="select" type="array[string] | null">
 
 Optional set of group properties to return.
+
+Default: `null`.
+
+</ParamField>
+
+## Get named location
+
+Action ID: `tools.microsoft_entra.get_named_location`
+
+Retrieve the properties and relationships of a namedLocation object. Least privileged permission: Policy.Read.All for delegated (work or school account) and application. Delegated callers need a supported Microsoft Entra role such as Global Reader, Security Reader or Conditional Access Administrator. Available in the global service, US Government L4 and US Government L5 (DOD); not available in China operated by 21Vianet.
+
+Reference: [https://learn.microsoft.com/en-us/graph/api/namedlocation-get?view=graph-rest-1.0](https://learn.microsoft.com/en-us/graph/api/namedlocation-get?view=graph-rest-1.0)
+
+### Secrets
+
+Optional secrets:
+
+- `microsoft_entra_oauth`: OAuth token `MICROSOFT_ENTRA_USER_TOKEN`.
+- `microsoft_entra_oauth`: OAuth token `MICROSOFT_ENTRA_SERVICE_TOKEN`.
+
+### Input fields
+
+<ParamField path="namedLocationId" type="string" required>
+
+The unique identifier of the named location.
+
+</ParamField>
+
+<ParamField path="api_version" type="string">
+
+Microsoft Graph API version.
+
+Default: `"v1.0"`.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+Microsoft Graph host, without the API version. If omitted, uses the workspace variable `microsoft_entra.base_url`, then https://graph.microsoft.com. National clouds: https://graph.microsoft.us (US Government L4) and https://dod-graph.microsoft.us (US Government L5 DOD).
+
+Default: `null`.
+
+</ParamField>
+
+## Get risky user
+
+Action ID: `tools.microsoft_entra.get_risky_user`
+
+Read the properties and relationships of a riskyUser object. Least privileged permission: IdentityRiskyUser.Read.All for delegated (work or school account) and application. It is not in the default delegated scopes of the Microsoft Entra connection; add it before connecting. Requires Microsoft Entra ID P2. Available in the global service, US Government L4 and US Government L5 (DOD); not available in China operated by 21Vianet.
+
+Reference: [https://learn.microsoft.com/en-us/graph/api/riskyuser-get?view=graph-rest-1.0](https://learn.microsoft.com/en-us/graph/api/riskyuser-get?view=graph-rest-1.0)
+
+### Secrets
+
+Optional secrets:
+
+- `microsoft_entra_oauth`: OAuth token `MICROSOFT_ENTRA_USER_TOKEN`.
+- `microsoft_entra_oauth`: OAuth token `MICROSOFT_ENTRA_SERVICE_TOKEN`.
+
+### Input fields
+
+<ParamField path="riskyUserId" type="string" required>
+
+The unique identifier of the risky user, which is the user's Microsoft Entra object ID.
+
+</ParamField>
+
+<ParamField path="api_version" type="string">
+
+Microsoft Graph API version.
+
+Default: `"v1.0"`.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+Microsoft Graph host, without the API version. If omitted, uses the workspace variable `microsoft_entra.base_url`, then https://graph.microsoft.com. National clouds: https://graph.microsoft.us (US Government L4) and https://dod-graph.microsoft.us (US Government L5 DOD).
 
 Default: `null`.
 
@@ -786,6 +1034,87 @@ Default: `null`.
 <ParamField path="top" type="integer | null">
 
 Show only the first n items.
+
+Default: `null`.
+
+</ParamField>
+
+## List Conditional Access policies
+
+Action ID: `tools.microsoft_entra.list_conditional_access_policies`
+
+Retrieve a list of conditionalAccessPolicy objects. Least privileged permission: Policy.Read.All for delegated (work or school account) and application. Delegated callers need a supported Microsoft Entra role such as Global Reader, Security Reader or Conditional Access Administrator. Available in the global service, US Government L4 and US Government L5 (DOD); not available in China operated by 21Vianet.
+
+Reference: [https://learn.microsoft.com/en-us/graph/api/conditionalaccessroot-list-policies?view=graph-rest-1.0](https://learn.microsoft.com/en-us/graph/api/conditionalaccessroot-list-policies?view=graph-rest-1.0)
+
+### Secrets
+
+Optional secrets:
+
+- `microsoft_entra_oauth`: OAuth token `MICROSOFT_ENTRA_USER_TOKEN`.
+- `microsoft_entra_oauth`: OAuth token `MICROSOFT_ENTRA_SERVICE_TOKEN`.
+
+### Input fields
+
+<ParamField path="api_version" type="string">
+
+Microsoft Graph API version.
+
+Default: `"v1.0"`.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+Microsoft Graph host, without the API version. If omitted, uses the workspace variable `microsoft_entra.base_url`, then https://graph.microsoft.com. National clouds: https://graph.microsoft.us (US Government L4) and https://dod-graph.microsoft.us (US Government L5 DOD).
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="count" type="boolean">
+
+Include @odata.count in the response by setting $count=true.
+
+Default: `false`.
+
+</ParamField>
+
+<ParamField path="filter" type="string | null">
+
+OData $filter expression.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="orderby" type="string | null">
+
+OData $orderby expression.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="select" type="array[string] | null">
+
+Properties to return ($select).
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="skip" type="integer | null">
+
+Number of results to skip ($skip).
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="top" type="integer | null">
+
+Maximum number of results to return in one page ($top).
 
 Default: `null`.
 
@@ -1151,6 +1480,264 @@ Default: `null`.
 <ParamField path="top" type="integer | null">
 
 Maximum number of results to return in a single page ($top).
+
+Default: `null`.
+
+</ParamField>
+
+## List named locations
+
+Action ID: `tools.microsoft_entra.list_named_locations`
+
+Get a list of namedLocation objects, which are IP ranges or countries used in Conditional Access policies. Least privileged permission: Policy.Read.All for delegated (work or school account) and application. Delegated callers need a supported Microsoft Entra role such as Global Reader, Security Reader or Conditional Access Administrator. Available in the global service, US Government L4 and US Government L5 (DOD); not available in China operated by 21Vianet.
+
+Reference: [https://learn.microsoft.com/en-us/graph/api/conditionalaccessroot-list-namedlocations?view=graph-rest-1.0](https://learn.microsoft.com/en-us/graph/api/conditionalaccessroot-list-namedlocations?view=graph-rest-1.0)
+
+### Secrets
+
+Optional secrets:
+
+- `microsoft_entra_oauth`: OAuth token `MICROSOFT_ENTRA_USER_TOKEN`.
+- `microsoft_entra_oauth`: OAuth token `MICROSOFT_ENTRA_SERVICE_TOKEN`.
+
+### Input fields
+
+<ParamField path="api_version" type="string">
+
+Microsoft Graph API version.
+
+Default: `"v1.0"`.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+Microsoft Graph host, without the API version. If omitted, uses the workspace variable `microsoft_entra.base_url`, then https://graph.microsoft.com. National clouds: https://graph.microsoft.us (US Government L4) and https://dod-graph.microsoft.us (US Government L5 DOD).
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="count" type="boolean">
+
+Include @odata.count in the response by setting $count=true.
+
+Default: `false`.
+
+</ParamField>
+
+<ParamField path="filter" type="string | null">
+
+OData $filter expression.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="orderby" type="string | null">
+
+OData $orderby expression.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="select" type="array[string] | null">
+
+Properties to return ($select).
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="skip" type="integer | null">
+
+Number of results to skip ($skip).
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="top" type="integer | null">
+
+Maximum number of results to return in one page ($top).
+
+Default: `null`.
+
+</ParamField>
+
+## List risk detections
+
+Action ID: `tools.microsoft_entra.list_risk_detections`
+
+Retrieve the properties of a collection of riskDetection objects, such as anonymous IP sign-ins, leaked credentials and impossible travel. Least privileged permission: IdentityRiskEvent.Read.All for delegated (work or school account) and application. It is not in the default delegated scopes of the Microsoft Entra connection; add it before connecting. Requires Microsoft Entra ID P2. Available in the global service, US Government L4 and US Government L5 (DOD); not available in China operated by 21Vianet.
+
+Reference: [https://learn.microsoft.com/en-us/graph/api/riskdetection-list?view=graph-rest-1.0](https://learn.microsoft.com/en-us/graph/api/riskdetection-list?view=graph-rest-1.0)
+
+### Secrets
+
+Optional secrets:
+
+- `microsoft_entra_oauth`: OAuth token `MICROSOFT_ENTRA_USER_TOKEN`.
+- `microsoft_entra_oauth`: OAuth token `MICROSOFT_ENTRA_SERVICE_TOKEN`.
+
+### Input fields
+
+<ParamField path="api_version" type="string">
+
+Microsoft Graph API version.
+
+Default: `"v1.0"`.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+Microsoft Graph host, without the API version. If omitted, uses the workspace variable `microsoft_entra.base_url`, then https://graph.microsoft.com. National clouds: https://graph.microsoft.us (US Government L4) and https://dod-graph.microsoft.us (US Government L5 DOD).
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="filter" type="string | null">
+
+OData $filter expression.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="select" type="array[string] | null">
+
+Properties to return ($select).
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="skip_token" type="string | null">
+
+Opaque continuation token taken from the `$skiptoken` in a previous response's `@odata.nextLink`.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="top" type="integer | null">
+
+Maximum number of results to return in one page ($top).
+
+Default: `null`.
+
+</ParamField>
+
+## List risky user history
+
+Action ID: `tools.microsoft_entra.list_risky_user_history`
+
+Get the riskyUserHistoryItems from the history navigation property, which records each change to a user's risk state. Least privileged permission: IdentityRiskyUser.Read.All for delegated (work or school account) and application. It is not in the default delegated scopes of the Microsoft Entra connection; add it before connecting. Requires Microsoft Entra ID P2. Available in the global service, US Government L4 and US Government L5 (DOD); not available in China operated by 21Vianet.
+
+Reference: [https://learn.microsoft.com/en-us/graph/api/riskyuser-list-history?view=graph-rest-1.0](https://learn.microsoft.com/en-us/graph/api/riskyuser-list-history?view=graph-rest-1.0)
+
+### Secrets
+
+Optional secrets:
+
+- `microsoft_entra_oauth`: OAuth token `MICROSOFT_ENTRA_USER_TOKEN`.
+- `microsoft_entra_oauth`: OAuth token `MICROSOFT_ENTRA_SERVICE_TOKEN`.
+
+### Input fields
+
+<ParamField path="riskyUserId" type="string" required>
+
+The unique identifier of the risky user, which is the user's Microsoft Entra object ID.
+
+</ParamField>
+
+<ParamField path="api_version" type="string">
+
+Microsoft Graph API version.
+
+Default: `"v1.0"`.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+Microsoft Graph host, without the API version. If omitted, uses the workspace variable `microsoft_entra.base_url`, then https://graph.microsoft.com. National clouds: https://graph.microsoft.us (US Government L4) and https://dod-graph.microsoft.us (US Government L5 DOD).
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="select" type="array[string] | null">
+
+Properties to return ($select).
+
+Default: `null`.
+
+</ParamField>
+
+## List risky users
+
+Action ID: `tools.microsoft_entra.list_risky_users`
+
+Get a list of the riskyUser objects and their properties, such as riskLevel, riskState and riskDetail. Least privileged permission: IdentityRiskyUser.Read.All for delegated (work or school account) and application. It is not in the default delegated scopes of the Microsoft Entra connection; add it before connecting. Requires Microsoft Entra ID P2. Available in the global service, US Government L4 and US Government L5 (DOD); not available in China operated by 21Vianet.
+
+Reference: [https://learn.microsoft.com/en-us/graph/api/riskyuser-list?view=graph-rest-1.0](https://learn.microsoft.com/en-us/graph/api/riskyuser-list?view=graph-rest-1.0)
+
+### Secrets
+
+Optional secrets:
+
+- `microsoft_entra_oauth`: OAuth token `MICROSOFT_ENTRA_USER_TOKEN`.
+- `microsoft_entra_oauth`: OAuth token `MICROSOFT_ENTRA_SERVICE_TOKEN`.
+
+### Input fields
+
+<ParamField path="api_version" type="string">
+
+Microsoft Graph API version.
+
+Default: `"v1.0"`.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+Microsoft Graph host, without the API version. If omitted, uses the workspace variable `microsoft_entra.base_url`, then https://graph.microsoft.com. National clouds: https://graph.microsoft.us (US Government L4) and https://dod-graph.microsoft.us (US Government L5 DOD).
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="filter" type="string | null">
+
+OData $filter expression.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="select" type="array[string] | null">
+
+Properties to return ($select).
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="skip_token" type="string | null">
+
+Opaque continuation token taken from the `$skiptoken` in a previous response's `@odata.nextLink`.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="top" type="integer | null">
+
+Maximum number of results to return in one page ($top).
 
 Default: `null`.
 
@@ -1834,6 +2421,51 @@ Default: `null`.
 
 </ParamField>
 
+## Update Conditional Access policy
+
+Action ID: `tools.microsoft_entra.update_conditional_access_policy`
+
+Update the properties of a conditionalAccessPolicy object, for example to set `state` to `enabled`, `disabled` or `enabledForReportingButNotEnforced`. Returns `204 No Content`. Least privileged permissions: Policy.Read.All and Policy.ReadWrite.ConditionalAccess for delegated (work or school account) and application. Neither is in the default delegated scopes of the Microsoft Entra connection; add both before connecting. Delegated callers need the Conditional Access Administrator or Security Administrator role. Available in the global service, US Government L4 and US Government L5 (DOD); not available in China operated by 21Vianet.
+
+Reference: [https://learn.microsoft.com/en-us/graph/api/conditionalaccesspolicy-update?view=graph-rest-1.0](https://learn.microsoft.com/en-us/graph/api/conditionalaccesspolicy-update?view=graph-rest-1.0)
+
+### Secrets
+
+Optional secrets:
+
+- `microsoft_entra_oauth`: OAuth token `MICROSOFT_ENTRA_USER_TOKEN`.
+- `microsoft_entra_oauth`: OAuth token `MICROSOFT_ENTRA_SERVICE_TOKEN`.
+
+### Input fields
+
+<ParamField path="conditionalAccessPolicyId" type="string" required>
+
+The unique identifier of the Conditional Access policy.
+
+</ParamField>
+
+<ParamField path="payload" type="object" required>
+
+API-native request body with only the properties to update. Updatable properties: conditions, displayName, grantControls, sessionControls and state (enabled, disabled, enabledForReportingButNotEnforced). For example `&#123;"state": "disabled"&#125;`.
+
+</ParamField>
+
+<ParamField path="api_version" type="string">
+
+Microsoft Graph API version.
+
+Default: `"v1.0"`.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+Microsoft Graph host, without the API version. If omitted, uses the workspace variable `microsoft_entra.base_url`, then https://graph.microsoft.com. National clouds: https://graph.microsoft.us (US Government L4) and https://dod-graph.microsoft.us (US Government L5 DOD).
+
+Default: `null`.
+
+</ParamField>
+
 ## Update group
 
 Action ID: `tools.microsoft_entra.update_group`
@@ -1860,6 +2492,51 @@ The unique identifier of the group to update.
 <ParamField path="updates" type="object" required>
 
 Group properties to update as defined in the Microsoft Graph group resource.
+
+</ParamField>
+
+<ParamField path="api_version" type="string">
+
+Microsoft Graph API version.
+
+Default: `"v1.0"`.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+Microsoft Graph host, without the API version. If omitted, uses the workspace variable `microsoft_entra.base_url`, then https://graph.microsoft.com. National clouds: https://graph.microsoft.us (US Government L4) and https://dod-graph.microsoft.us (US Government L5 DOD).
+
+Default: `null`.
+
+</ParamField>
+
+## Update named location
+
+Action ID: `tools.microsoft_entra.update_named_location`
+
+Update the properties of a namedLocation object, for example to replace the IP ranges of an ipNamedLocation. Returns `204 No Content`. Least privileged permissions: Policy.Read.All and Policy.ReadWrite.ConditionalAccess for delegated (work or school account) and application. Neither is in the default delegated scopes of the Microsoft Entra connection; add both before connecting. Delegated callers need the Conditional Access Administrator or Security Administrator role. Available in the global service, US Government L4 and US Government L5 (DOD); not available in China operated by 21Vianet.
+
+Reference: [https://learn.microsoft.com/en-us/graph/api/ipnamedlocation-update?view=graph-rest-1.0](https://learn.microsoft.com/en-us/graph/api/ipnamedlocation-update?view=graph-rest-1.0)
+
+### Secrets
+
+Optional secrets:
+
+- `microsoft_entra_oauth`: OAuth token `MICROSOFT_ENTRA_USER_TOKEN`.
+- `microsoft_entra_oauth`: OAuth token `MICROSOFT_ENTRA_SERVICE_TOKEN`.
+
+### Input fields
+
+<ParamField path="namedLocationId" type="string" required>
+
+The unique identifier of the named location.
+
+</ParamField>
+
+<ParamField path="payload" type="object" required>
+
+API-native request body. It must include `@odata.type` (`#microsoft.graph.ipNamedLocation` or `#microsoft.graph.countryNamedLocation`) plus only the properties to update. ipNamedLocation: displayName, ipRanges, isTrusted. countryNamedLocation: displayName, countriesAndRegions, countryLookupMethod, includeUnknownCountriesAndRegions. Arrays such as ipRanges are replaced, not merged. For countryNamedLocation, see https://learn.microsoft.com/en-us/graph/api/countrynamedlocation-update?view=graph-rest-1.0
 
 </ParamField>
 

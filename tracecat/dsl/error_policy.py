@@ -74,6 +74,40 @@ def raise_worker_shutdown_error(
     )
 
 
+def heartbeat_timeout_classification(
+    error: BaseException,
+) -> RuntimeErrorClassification:
+    """Classify an action whose executor stopped heartbeating (worker crash/eviction)."""
+    return RuntimeErrorClassification.platform(
+        kind=RuntimeErrorKind.EXECUTOR_ACTIVITY_TIMED_OUT,
+        message="The action stopped reporting progress because its executor was lost",
+        retry_disposition=RetryDisposition.RETRYABLE,
+        cause=error,
+    )
+
+
+def raise_heartbeat_timeout_error(
+    error: BaseException,
+    *,
+    ref: str,
+    stream_id: StreamID,
+) -> Never:
+    """Raise a heartbeat timeout as a classified platform action failure."""
+    classification = heartbeat_timeout_classification(error)
+    raise_application_error_from_classification(
+        classification,
+        build_error_transport_detail(
+            classification,
+            ActionErrorInfo(
+                ref=ref,
+                message=classification.message,
+                type=type(error).__name__,
+                stream_id=stream_id,
+            ),
+        ),
+    )
+
+
 def raise_child_failures_application_error(
     *, task_ref: str, failures: list[tuple[int, BaseException]]
 ) -> Never:

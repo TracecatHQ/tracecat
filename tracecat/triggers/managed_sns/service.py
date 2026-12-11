@@ -23,7 +23,7 @@ import time
 import uuid
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
-from typing import Any, Literal
+from typing import Literal, TypedDict
 
 import orjson
 from pydantic import ValidationError
@@ -56,6 +56,7 @@ from tracecat.triggers.ingest.aws_sns.types import SnsTopic
 from tracecat.triggers.managed_sns.client import (
     ManagedSnsClient,
     ManagedSnsClientError,
+    ManagedSnsErrorCode,
     SnsSubscription,
 )
 from tracecat.triggers.managed_sns.policy import (
@@ -88,8 +89,24 @@ _FAILED = ProvisioningStatus.FAILED.value
 _DELETING = ProvisioningStatus.DELETING.value
 
 
+class _EventSourceUpdateValues(TypedDict, total=False):
+    """Columns updated by ``ManagedSnsProvisioner._update``."""
+
+    provisioning_status: str
+    provisioning_error: str | None
+    subscription_status: str
+    subscription_ref: str | None
+    updated_at: ColumnElement[datetime] | datetime
+
+
 class _Refused(Exception):
     """A problem no retry can fix, with a message safe to show the user."""
+
+
+def _fallback_region(source: EventSource) -> str:
+    """Best-effort region string from raw source config before schema validation."""
+    raw = source.config.get("region")
+    return raw if isinstance(raw, str) else ""
 
 
 def _config_is(cfg: AwsSnsManagedSourceConfigRead) -> ColumnElement[bool]:
@@ -173,7 +190,11 @@ def _log_failure(
         logger.error(message, reason=str(exc), **ids)
         return
     # OptInRequired can mean the region was disabled with the topic still in it.
-    log = logger.error if exc.code == "OptInRequired" else logger.warning
+    log = (
+        logger.error
+        if exc.code == ManagedSnsErrorCode.OPT_IN_REQUIRED
+        else logger.warning
+    )
     log(message, action=exc.action, code=exc.code, retryable=exc.retryable, **ids)
 
 
@@ -287,7 +308,7 @@ class ManagedSnsProvisioner:
             or source.provisioning_status == _DELETING
         ):
             return
-        region = str(source.config.get("region", ""))
+        region = _fallback_region(source)
         cfg: AwsSnsManagedSourceConfigRead | None = None
         try:
             cfg = _read_config(source)
@@ -334,7 +355,7 @@ class ManagedSnsProvisioner:
             or source.provisioning_status != _READY
         ):
             return
-        region = str(source.config.get("region", ""))
+        region = _fallback_region(source)
         try:
             cfg = _read_config(source)
             if cfg.topic_arn is None:
@@ -378,18 +399,16 @@ class ManagedSnsProvisioner:
         ):
             return
         loaded_at = source.updated_at
-        region = str(source.config.get("region", ""))
+        region = _fallback_region(source)
         topic_arn: str | None = source.config.get(TOPIC_ARN_KEY) or None
         try:
             if topic_arn is None:
                 # CreateTopic may have succeeded before its ARN was saved: the
                 # name is deterministic, so rebuild the ARN from the worker's
                 # identity and delete idempotently.
-                partition, account_id = await self.client.get_caller_identity(
-                    fallback_region=region
-                )
+                identity = await self.client.get_caller_identity(fallback_region=region)
                 topic_arn = (
-                    f"arn:{partition}:sns:{region}:{account_id}:"
+                    f"arn:{identity.partition}:sns:{region}:{identity.account_id}:"
                     f"{managed_topic_name(source.id)}"
                 )
             topic = _managed_topic(source, topic_arn, region)
@@ -523,7 +542,9 @@ class ManagedSnsProvisioner:
         )
         if subscriptions is None:
             raise ManagedSnsClientError(
-                action="ListSubscriptionsByTopic", code="NotFound", retryable=True
+                action="ListSubscriptionsByTopic",
+                code=ManagedSnsErrorCode.NOT_FOUND,
+                retryable=True,
             )
         if (existing := _find_subscription(subscriptions, endpoint_url)) is not None:
             # A pending subscription waits for its confirmation; no second Subscribe.
@@ -625,7 +646,7 @@ class ManagedSnsProvisioner:
     ) -> None:
         """Save the error; a permanent one also marks the source ``failed``."""
         _log_failure("Managed SNS provisioning failed", source, exc, region=region)
-        values: dict[str, Any] = {
+        values: _EventSourceUpdateValues = {
             "provisioning_error": self._error_text(exc, region),
             "updated_at": func.now(),
         }
@@ -661,7 +682,10 @@ class ManagedSnsProvisioner:
             )
 
     async def _update(
-        self, source: EventSource, *conditions: Any, values: dict[str, Any]
+        self,
+        source: EventSource,
+        *conditions: ColumnElement[bool],
+        values: _EventSourceUpdateValues,
     ) -> bool:
         """Update the source's row if ``conditions`` hold; return whether it did."""
         async with get_async_session_bypass_rls_context_manager() as session:
@@ -711,7 +735,7 @@ class ManagedSnsProvisioner:
         confirmed_subscription_arn: str | None,
     ) -> bool:
         """Mark ``ready`` unless the row was deleted or edited since it was loaded."""
-        values: dict[str, Any] = {
+        values: _EventSourceUpdateValues = {
             "provisioning_status": _READY,
             "provisioning_error": None,
             "updated_at": func.now(),

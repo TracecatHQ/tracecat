@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 import threading
 from collections.abc import Iterator
 from contextlib import AsyncExitStack
@@ -21,6 +22,7 @@ from temporalio.client import (
     ScheduleActionStartWorkflow,
     ScheduleOverlapPolicy,
     WorkflowExecutionStatus,
+    WorkflowHandle,
 )
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import WorkflowEnvironment
@@ -33,6 +35,7 @@ from tracecat import config
 from tracecat.background.sandbox import new_sandbox_runner
 from tracecat.db.engine import reset_async_engine
 from tracecat.db.models import SearchChunk, SearchDocument, Table
+from tracecat.redis import client as redis_client_module
 from tracecat.redis.client import RedisClient
 from tracecat.search.capacity import search_capacity
 from tracecat.search.chunking_types import ChunkCheckpoint
@@ -80,7 +83,13 @@ def scoped_database(monkeypatch: pytest.MonkeyPatch, env_sandbox):
 
 
 @pytest.fixture(autouse=True)
-async def close_redis_after_test():
+async def close_redis_after_test(monkeypatch: pytest.MonkeyPatch, redis_server):
+    # The client module read REDIS_URL at import, before conftest pointed it at
+    # this worker's database. Without this, capacity leases are shared with the
+    # other test workers and the dockerized stack.
+    monkeypatch.setattr(redis_client_module, "REDIS_URL", os.environ["REDIS_URL"])
+    monkeypatch.setattr(redis_client_module, "REDIS_URL__ARN", None)
+    await RedisClient().close()
     yield
     await RedisClient().close()
 
@@ -375,18 +384,24 @@ async def test_temporal_dispatch_discovers_committed_row_and_schedule(
     )
 
 
-async def _running_dispatch(client: Client, previous: str | None = None) -> str:
+async def _running_dispatch(
+    client: Client, previous: WorkflowHandle | None = None
+) -> WorkflowHandle:
     handle = client.get_schedule_handle(SCHEDULE_ID)
     # The schedule may not have noticed a terminated run yet; don't skip.
     await handle.trigger(overlap=ScheduleOverlapPolicy.ALLOW_ALL)
-    async with asyncio.timeout(10):
+    async with asyncio.timeout(30):
         while True:
             for action in (await handle.describe()).info.running_actions:
-                if (
-                    isinstance(action, ScheduleActionExecutionStartWorkflow)
-                    and action.workflow_id != previous
+                # Scheduled workflow IDs end in the start time to the second, so
+                # a run started in the same second as `previous` shares its ID.
+                # Only the run ID tells the two apart.
+                if isinstance(action, ScheduleActionExecutionStartWorkflow) and (
+                    previous is None or action.first_execution_run_id != previous.run_id
                 ):
-                    return action.workflow_id
+                    return client.get_workflow_handle(
+                        action.workflow_id, run_id=action.first_execution_run_id
+                    )
             await asyncio.sleep(0.1)
 
 
@@ -404,7 +419,7 @@ async def test_schedule_move_terminates_dispatch_stranded_on_previous_queue():
         try:
             stranded = await _running_dispatch(client)
             await ensure_search_schedule(client, current)
-            stranded_run = await client.get_workflow_handle(stranded).describe()
+            stranded_run = await stranded.describe()
             assert stranded_run.status == WorkflowExecutionStatus.TERMINATED
             action = (await handle.describe()).schedule.action
             assert isinstance(action, ScheduleActionStartWorkflow)
@@ -413,7 +428,7 @@ async def test_schedule_move_terminates_dispatch_stranded_on_previous_queue():
             # A run already on the target queue is left alone.
             active = await _running_dispatch(client, stranded)
             await ensure_search_schedule(client, current)
-            active_run = await client.get_workflow_handle(active).describe()
+            active_run = await active.describe()
             assert active_run.status == WorkflowExecutionStatus.RUNNING
         finally:
             await handle.delete()

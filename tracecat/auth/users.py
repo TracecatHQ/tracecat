@@ -3,8 +3,9 @@ import hashlib
 import os
 import uuid
 from collections.abc import AsyncGenerator, Iterable, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Annotated, Any, cast
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.security import OAuth2PasswordRequestForm
@@ -48,7 +49,9 @@ from tracecat.auth.domain_policy import is_domain_allowed_for_org, is_org_saml_e
 from tracecat.auth.enums import AuthErrorCode, AuthType, CredentialChangeErrorCode
 from tracecat.auth.ip_allowlist import IP_ALLOWLIST_DENIED_DETAIL
 from tracecat.auth.ip_allowlist_enforcement import (
+    IpAllowlistAuthMethod,
     current_client_ip,
+    emit_ip_allowlist_denial_audit,
     is_ip_allowed_for_org,
 )
 from tracecat.auth.mfa.policy import get_session_mfa_state
@@ -241,8 +244,8 @@ class UserManager(UUIDIDMixin, BaseUserManager[User, uuid.UUID]):
         # with the new hash.
         await self._user_db.session.execute(
             delete(AccessToken).where(
-                cast(Any, AccessToken.user_id) == user.id,
-                cast(Any, AccessToken.token) != current_token,
+                AccessToken.user_id == user.id,
+                AccessToken.token != current_token,
             )
         )
         user = await self.user_db.update(
@@ -289,7 +292,7 @@ class UserManager(UUIDIDMixin, BaseUserManager[User, uuid.UUID]):
         # user_db.update commits, so the session revocation lands atomically
         # with the new email.
         await self._user_db.session.execute(
-            delete(AccessToken).where(cast(Any, AccessToken.user_id) == user.id)
+            delete(AccessToken).where(AccessToken.user_id == user.id)
         )
         email_taken = False
         try:
@@ -407,11 +410,15 @@ class UserManager(UUIDIDMixin, BaseUserManager[User, uuid.UUID]):
                 email=user.email,
             )
             return None
-        await self._enforce_login_ip_allowlist(user)
+        await self._enforce_login_ip_allowlist(user, auth_method="basic")
         return user
 
     async def _enforce_login_ip_allowlist(
-        self, user: User, *, organization_id: OrganizationID | None = None
+        self,
+        user: User,
+        *,
+        organization_id: OrganizationID | None = None,
+        auth_method: IpAllowlistAuthMethod | None = None,
     ) -> None:
         """Reject a login whose client IP no member organization admits.
 
@@ -441,6 +448,37 @@ class UserManager(UUIDIDMixin, BaseUserManager[User, uuid.UUID]):
             user_id=str(user.id),
             client_ip=str(client_ip) if client_ip else None,
         )
+        # Match on_after_login: only emit to an organization sink when the login
+        # carries explicit org context (SAML). Unscoped logins (basic/OIDC) emit
+        # to the platform sink only so client IP/User-Agent are never fanned out
+        # to unrelated member organizations.
+        if organization_id is not None:
+            audit_role = Role(
+                type="user",
+                user_id=user.id,
+                organization_id=organization_id,
+                service_id="tracecat-api",
+            )
+            await emit_ip_allowlist_denial_audit(
+                role=audit_role,
+                organization_id=organization_id,
+                operation="sign_in",
+                auth_method=auth_method,
+                audit_sink="organization",
+            )
+        else:
+            platform_audit_role = PlatformRole(
+                type="user",
+                user_id=user.id,
+                service_id="tracecat-api",
+            )
+            await emit_ip_allowlist_denial_audit(
+                role=platform_audit_role,
+                organization_id=None,
+                operation="sign_in",
+                auth_method=auth_method,
+                audit_sink="platform",
+            )
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=IP_ALLOWLIST_DENIED_DETAIL,
@@ -653,7 +691,7 @@ class UserManager(UUIDIDMixin, BaseUserManager[User, uuid.UUID]):
             associate_by_email=associate_by_email,
             is_verified_by_default=is_verified_by_default,
         )  # ty: ignore[invalid-argument-type]
-        await self._enforce_login_ip_allowlist(user)
+        await self._enforce_login_ip_allowlist(user, auth_method="oidc")
         return user
 
     async def create(
@@ -960,7 +998,9 @@ class UserManager(UUIDIDMixin, BaseUserManager[User, uuid.UUID]):
             is_verified_by_default=is_verified_by_default,
             allow_auto_provisioning=allow_auto_provisioning,
         )
-        await self._enforce_login_ip_allowlist(user, organization_id=organization_id)
+        await self._enforce_login_ip_allowlist(
+            user, organization_id=organization_id, auth_method="saml"
+        )
         self.logger.info(f"User {user.id} authenticated via SAML.")
         return user
 
@@ -1002,6 +1042,14 @@ class UserManager(UUIDIDMixin, BaseUserManager[User, uuid.UUID]):
         return user
 
 
+@dataclass(frozen=True, slots=True)
+class UserWithWebAuthnStatus:
+    """User loaded together with whether they have an enrolled WebAuthn key."""
+
+    user: User
+    has_credentials: bool
+
+
 class TracecatSQLAlchemyUserDatabase(SQLAlchemyUserDatabase[User, uuid.UUID]):
     """User database adapter that loads ``User.oauth_accounts`` only on OAuth paths.
 
@@ -1011,16 +1059,19 @@ class TracecatSQLAlchemyUserDatabase(SQLAlchemyUserDatabase[User, uuid.UUID]):
     explicitly load ``oauth_accounts`` here before accessing it.
     """
 
-    async def get_with_webauthn_status(self, id: uuid.UUID) -> tuple[User, bool] | None:
+    async def get_with_webauthn_status(
+        self, id: uuid.UUID
+    ) -> UserWithWebAuthnStatus | None:
         """Load a user and whether they have any enrolled WebAuthn key in one query."""
+        user_id_col = User.__table__.c.id
         statement = select(
             User,
-            exists().where(WebAuthnCredential.user_id == cast(Any, User.id)),
-        ).where(cast(Any, User.id) == id)
+            exists().where(WebAuthnCredential.user_id == user_id_col),
+        ).where(user_id_col == id)
         row = (await self.session.execute(statement)).one_or_none()
         if row is None:
             return None
-        return row[0], bool(row[1])
+        return UserWithWebAuthnStatus(user=row[0], has_credentials=bool(row[1]))
 
     async def get_by_oauth_account(self, oauth: str, account_id: str) -> User | None:
         if self.oauth_account_table is None:
@@ -1030,8 +1081,8 @@ class TracecatSQLAlchemyUserDatabase(SQLAlchemyUserDatabase[User, uuid.UUID]):
             select(User)
             .options(selectinload(User.oauth_accounts))
             .join(OAuthAccount)
-            .where(cast(Any, OAuthAccount.oauth_name) == oauth)
-            .where(cast(Any, OAuthAccount.account_id) == account_id)
+            .where(OAuthAccount.oauth_name == oauth)
+            .where(OAuthAccount.account_id == account_id)
         )
         return await self._get_user(statement)
 
@@ -1187,7 +1238,8 @@ class SessionMetadataDatabaseStrategy(DatabaseStrategy[User, uuid.UUID, AccessTo
                 )
                 if user_with_mfa is None:
                     return None
-                user, has_credentials = user_with_mfa
+                user = user_with_mfa.user
+                has_credentials = user_with_mfa.has_credentials
             else:
                 user = await user_manager.get(parsed_user_id)
         except (UserNotExists, InvalidID):
@@ -1340,7 +1392,7 @@ async def search_users(
 ) -> Sequence[User]:
     statement = select(User)
     if user_ids:
-        statement = statement.where(User.id.in_(user_ids))  # ty: ignore[missing-attribute]
+        statement = statement.where(User.__table__.c.id.in_(user_ids))
     result = await session.execute(statement)
     return result.scalars().all()
 

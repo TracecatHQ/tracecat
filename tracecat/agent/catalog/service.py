@@ -21,8 +21,7 @@ from tracecat.agent.bedrock import (
     BedrockSubscription,
     resolve_foundation_model_id,
 )
-from tracecat.agent.catalog.bundled import get_retired_platform_models
-from tracecat.agent.catalog.lifecycle import read_model_lifecycle
+from tracecat.agent.catalog.lifecycle import read_platform_model_lifecycle
 from tracecat.agent.catalog.schemas import AgentCatalogRead
 from tracecat.agent.catalog.types import ModelKey, ModelLifecycle, ModelReplacement
 from tracecat.audit.logger import audit_log
@@ -510,18 +509,14 @@ class AgentCatalogService(BaseService):
         ).one_or_none()
         if row is None:
             key = ModelKey(model_provider, model_name)
-            lifecycle = get_retired_platform_models().get(key)
+            lifecycle = read_platform_model_lifecycle(key, None)
             return (key, lifecycle) if lifecycle is not None else None
         if row.organization_id is not None:
             # Org-owned rows have no provider lifecycle.
             return None
         # The row, not the caller's fields, names the model.
         key = ModelKey(row.model_provider, row.model_name)
-        # The bundle wins: a retired row is no longer refreshed, so its
-        # stored lifecycle can name a replacement that has since retired.
-        lifecycle = get_retired_platform_models().get(key) or read_model_lifecycle(
-            row.model_metadata
-        )
+        lifecycle = read_platform_model_lifecycle(key, row.model_metadata)
         return (key, lifecycle) if lifecycle is not None else None
 
     async def list_catalog(

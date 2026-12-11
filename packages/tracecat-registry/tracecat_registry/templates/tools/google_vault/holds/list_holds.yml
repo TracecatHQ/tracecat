@@ -1,0 +1,61 @@
+type: action
+definition:
+  title: List holds
+  description: >-
+    Lists the holds in a matter.
+  display_group: Google Vault
+  doc_url: https://developers.google.com/workspace/vault/reference/rest/v1/matters.holds/list
+  namespace: tools.google_vault
+  name: list_holds
+  secrets:
+    - type: oauth
+      provider_id: google_vault
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: google_vault
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional_keys: ["GOOGLE_API_SUBJECT"]
+      optional: true
+  expects:
+    matter_id:
+      type: str
+      description: >-
+        The matter ID.
+    page_size:
+      type: int | None
+      description: >-
+        The number of holds to return in the response, between 0 and 100 inclusive. Leaving
+        this empty, or as 0, is the same as page_size = 100.
+      default: null
+    page_token:
+      type: str | None
+      description: >-
+        The pagination token as returned in the response. An empty token means start from
+        the beginning.
+      default: null
+    view:
+      type: str | None
+      description: >-
+        The amount of detail to return for a hold. Allowed values: HOLD_VIEW_UNSPECIFIED,
+        BASIC_HOLD, FULL_HOLD.
+      default: null
+  steps:
+    - ref: list_holds
+      action: tools.google_api.call_api
+      args:
+        service_name: vault
+        version: v1
+        resource: matters.holds
+        method_name: list
+        access_token: ${{ SECRETS.google_vault_oauth.GOOGLE_VAULT_USER_TOKEN || SECRETS.google_vault_oauth.GOOGLE_VAULT_SERVICE_TOKEN }}
+        scopes: ["https://www.googleapis.com/auth/ediscovery.readonly"]
+        params:
+          matterId: ${{ inputs.matter_id }}
+          pageSize: ${{ inputs.page_size }}
+          pageToken: ${{ inputs.page_token }}
+          view: ${{ inputs.view }}
+  returns: ${{ steps.list_holds.result }}

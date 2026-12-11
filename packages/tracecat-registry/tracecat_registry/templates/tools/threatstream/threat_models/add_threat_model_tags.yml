@@ -1,0 +1,45 @@
+type: action
+definition:
+  title: Add threat model tags
+  description: >-
+    Add tags to threat model entities in bulk. Calls POST /api/v1/{entity_type}/bulk_tagging/
+    directly.
+  display_group: Anomali ThreatStream
+  doc_url: https://docs.anomali.com/Content/ThreatStream%20API/tm_tags_inbulk_api.htm
+  namespace: tools.threatstream
+  name: add_threat_model_tags
+  secrets:
+    - name: threatstream
+      keys: ["ANOMALI_USERNAME", "ANOMALI_API_KEY"]
+  expects:
+    entity_type:
+      type: str
+      description: "Type of threat model entity: actor, attackpattern, campaign, incident, malware, signature, tipreport, ttp, or vulnerability."
+    ids:
+      type: list[int]
+      description: Unique IDs of the threat model entities to which you are adding tags.
+    tags:
+      type: list[dict[str, Any]]
+      description: >-
+        Tags that will be applied to the specified threat model entities. For example,
+        [{"name": "my_tag", "tlp": "red"}]. tlp values: red, amber, amber+strict, green, clear.
+        Up to 25 tags by default.
+    base_url:
+      type: str | None
+      description: >-
+        ThreatStream API base URL. Defaults to https://api.threatstream.com (US Cloud). Use
+        https://api-eu.threatstream.com for EU Cloud or your ThreatStream OnPrem URL.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.threatstream.base_url || "https://api.threatstream.com" }}/api/v1/${{ FN.url_encode(inputs.entity_type) }}/bulk_tagging/
+        method: POST
+        headers:
+          Accept: application/json
+          Authorization: apikey ${{ SECRETS.threatstream.ANOMALI_USERNAME }}:${{ SECRETS.threatstream.ANOMALI_API_KEY }}
+        payload:
+          ids: ${{ inputs.ids }}
+          tags: ${{ inputs.tags }}
+  returns: ${{ steps.request.result }}

@@ -1,0 +1,36 @@
+type: action
+definition:
+  title: Create issue
+  description: "This endpoint allows users to create a new issue by providing the necessary details. Users can only create one issue at a time. Calls POST /public_api/v1/issue."
+  display_group: Palo Alto Networks (Cortex XSIAM)
+  doc_url: https://cortex-docs.paloaltonetworks.com/xsiam-api/issues-apis/issues#post-public_api-v1-issue
+  namespace: tools.pan_xsiam
+  name: create_issue
+  secrets:
+    - name: pan_xsiam
+      keys:
+        - PAN_XSIAM_API_KEY
+        - PAN_XSIAM_API_KEY_ID
+  expects:
+    issue:
+      type: dict[str, Any]
+      description: "Object with documented fields: owner, name, description, observation_time, issue_domain, category, asset_ids, mitre_tactics, mitre_techniques, type, remediation, extended_description, impact, initial_evidence, tags."
+    base_url:
+      type: str | None
+      description: "Cortex XSIAM API base URL (FQDN) for your tenant, e.g. https://api-yourtenant.xdr.us.paloaltonetworks.com. Falls back to the workspace variable pan_xsiam.base_url."
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.pan_xsiam.base_url }}/public_api/v1/issue
+        method: POST
+        headers:
+          Authorization: ${{ SECRETS.pan_xsiam.PAN_XSIAM_API_KEY }}
+          x-xdr-auth-id: ${{ SECRETS.pan_xsiam.PAN_XSIAM_API_KEY_ID }}
+          Accept: application/json
+          Content-Type: application/json
+        payload:
+          request_data:
+            issue: ${{ inputs.issue }}
+  returns: ${{ steps.request.result }}

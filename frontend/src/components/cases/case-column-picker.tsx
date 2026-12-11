@@ -25,6 +25,7 @@ import {
 } from "@/components/ui/popover"
 import { Switch } from "@/components/ui/switch"
 import { type ToggleTabOption, ToggleTabs } from "@/components/ui/toggle-tabs"
+import { durationColumnId } from "@/lib/cases/duration-columns"
 import { cn } from "@/lib/utils"
 
 const MAX_VISIBLE_COLUMNS = 4
@@ -144,7 +145,7 @@ export function CaseColumnPicker({
     }
     for (const def of durationDefinitions ?? []) {
       options.push({
-        columnId: `duration:${def.id}`,
+        columnId: durationColumnId(def.id),
         label: def.name,
         icon: <TimerIcon className={COLUMN_ICON_CLASS} />,
       })

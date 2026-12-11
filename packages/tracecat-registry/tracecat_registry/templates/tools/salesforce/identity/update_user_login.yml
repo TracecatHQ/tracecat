@@ -1,0 +1,45 @@
+type: action
+definition:
+  title: "Freeze or unfreeze user login"
+  description: "Change whether a Salesforce user can log in without deactivating the user. Requires Manage Users permission."
+  display_group: Salesforce (Service Cloud)
+  doc_url: https://developer.salesforce.com/docs/atlas.en-us.object_reference.meta/object_reference/sforce_api_objects_userlogin.htm
+  namespace: tools.salesforce
+  name: update_user_login
+  secrets:
+    - type: oauth
+      provider_id: salesforce
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: salesforce
+      grant_type: client_credentials
+      optional: true
+    - name: salesforce
+      keys: [SALESFORCE_ACCESS_TOKEN]
+      optional: true
+  expects:
+    base_url:
+      type: str | None
+      description: "Salesforce instance URL (My Domain)."
+      default: null
+    apiVersion:
+      type: str
+      description: "REST API version without the leading v, for example 65.0."
+    id:
+      type: str
+      description: "ID of the UserLogin record."
+    IsFrozen:
+      type: bool
+      description: "Whether the user account is frozen."
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.salesforce.base_url }}/services/data/v${{ FN.url_encode(inputs.apiVersion) }}/sobjects/UserLogin/${{ FN.url_encode(inputs.id) }}
+        method: PATCH
+        headers:
+          Authorization: Bearer ${{ SECRETS.salesforce_oauth.SALESFORCE_USER_TOKEN || SECRETS.salesforce_oauth.SALESFORCE_SERVICE_TOKEN || SECRETS.salesforce.SALESFORCE_ACCESS_TOKEN }}
+        payload:
+          IsFrozen: ${{ inputs.IsFrozen }}
+  returns: ${{ steps.request.result }}

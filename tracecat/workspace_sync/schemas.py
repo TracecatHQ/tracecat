@@ -10,18 +10,26 @@ from typing import Annotated, Any, Literal
 from pydantic import (
     BaseModel,
     ConfigDict,
+    Discriminator,
     Field,
     StringConstraints,
+    Tag,
     field_validator,
     model_validator,
 )
 
+from tracecat.agent.preset.schemas import INHERITED_MODEL_SENTINEL
 from tracecat.case_types.schemas import (
     CaseTypeDefinition,
     CaseTypeTask,
     CaseTypeTaskGroup,
 )
-from tracecat.cases.durations.schemas import CaseDurationAnchorSelection
+from tracecat.cases.durations.schemas import (
+    CaseDurationAnchorSelection,
+    CaseDurationChangeAnchor,
+    anchor_kind,
+    canonical_change_field,
+)
 from tracecat.cases.enums import CaseEventType
 from tracecat.cases.schemas import (
     CASE_TYPE_ICON_COLOR_DOC,
@@ -390,6 +398,12 @@ class AgentPresetResourceSpec(BaseModel):
         default_factory=list,
         description="Preset heads invoked as subagents.",
     )
+    inherit_default_model: bool = Field(
+        default=False,
+        # Pinned presets omit the key, so existing sync repos see no diff.
+        exclude_if=lambda value: not value,
+        description="Whether this preset inherits the workspace/organization default model.",
+    )
     catalog_id: uuid.UUID | None = Field(
         default=None,
         description="Source model catalog entry id, if model is catalog-backed.",
@@ -439,11 +453,36 @@ class AgentPresetResourceSpec(BaseModel):
 
     @model_validator(mode="before")
     @classmethod
-    def drop_removed_library_skills(cls, data: Any) -> Any:
+    def drop_removed_library_skills(cls, data: object) -> object:
         """Discard the removed key so specs still in Git do not diff forever."""
         if isinstance(data, dict) and "library_skills" in data:
             return {k: v for k, v in data.items() if k != "library_skills"}
         return data
+
+    @model_validator(mode="after")
+    def validate_model_inheritance(self) -> AgentPresetResourceSpec:
+        """Reject explicit model fields when inheriting, or the reserved sentinel when pinned."""
+        if self.inherit_default_model and any(
+            value is not None
+            for value in (
+                self.catalog_id,
+                self.model_name,
+                self.model_provider,
+                self.base_url,
+            )
+        ):
+            raise ValueError(
+                "Agent preset spec with inherit_default_model=true cannot set "
+                "catalog_id, model_name, model_provider, or base_url."
+            )
+        if (
+            self.model_name == INHERITED_MODEL_SENTINEL
+            or self.model_provider == INHERITED_MODEL_SENTINEL
+        ):
+            raise ValueError(
+                f"{INHERITED_MODEL_SENTINEL!r} is reserved for inherited default models."
+            )
+        return self
 
     @model_validator(mode="after")
     def validate_mcp_integration_hints(self) -> AgentPresetResourceSpec:
@@ -628,12 +667,52 @@ class CaseDurationAnchorSpec(BaseModel):
     )
 
 
+class CaseDurationChangeAnchorSpec(CaseDurationChangeAnchor):
+    """A field change boundary describing one end of a case duration.
+
+    Tags and dropdowns are named by the ID their own sync file uses, so the
+    file means the same in every workspace: ``tag:<tag ID>`` and
+    ``dropdown:<dropdown ID>``. That ID is the tag's or dropdown's ref,
+    unless it was renamed locally since it was last synced or its ref isn't
+    path-safe. Import also accepts a ref. Options in a dropdown anchor's
+    ``from_values`` and ``to_values`` are named by option ref. Other fields
+    are written as change anchors write them.
+    """
+
+    @field_validator("field")
+    @classmethod
+    def validate_field(cls, value: str) -> str:
+        kind, _, name = value.partition(":")
+        if kind in ("tag", "dropdown"):
+            if not name:
+                raise ValueError(f"{kind}: needs a {kind} ID or ref")
+            return value
+        return canonical_change_field(value)
+
+
+type CaseDurationAnchorSpecVariant = Annotated[
+    Annotated[CaseDurationAnchorSpec, Tag("event")]
+    | Annotated[CaseDurationChangeAnchorSpec, Tag("change")],
+    Discriminator(anchor_kind),
+]
+"""An event boundary, or (version 2) a field change boundary with ``kind: change``."""
+
+
 class CaseDurationResourceSpec(BaseModel):
-    """Canonical Git-owned desired state for a case duration metric."""
+    """Canonical Git-owned desired state for a case duration metric.
+
+    Version 1 anchors are event boundaries. Version 2 also allows change
+    anchors (``kind: change``); a duration with no change anchor is still
+    written as version 1. Once the one-off move to change anchors is done,
+    event anchors on value changes are also stored as change anchors on
+    import, but still export as the event anchors they came from, so such a
+    version 1 file stays version 1. Change anchors are accepted on import
+    only once that move is done.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
-    version: Literal[1] = Field(default=1, description="Spec schema version.")
+    version: Literal[1, 2] = Field(default=1, description="Spec schema version.")
     type: Literal["case_duration"] = Field(
         default="case_duration", description="Resource type discriminator."
     )
@@ -645,12 +724,21 @@ class CaseDurationResourceSpec(BaseModel):
     description: str | None = Field(
         default=None, description="Optional metric description."
     )
-    start: CaseDurationAnchorSpec = Field(
-        description="Event boundary that starts the duration."
+    start: CaseDurationAnchorSpecVariant = Field(
+        description="Event or field change boundary that starts the duration."
     )
-    end: CaseDurationAnchorSpec = Field(
-        description="Event boundary that ends the duration."
+    end: CaseDurationAnchorSpecVariant = Field(
+        description="Event or field change boundary that ends the duration."
     )
+
+    @model_validator(mode="after")
+    def validate_version(self) -> CaseDurationResourceSpec:
+        has_change_anchor = isinstance(
+            self.start, CaseDurationChangeAnchor
+        ) or isinstance(self.end, CaseDurationChangeAnchor)
+        if has_change_anchor and self.version < 2:
+            raise ValueError("Change anchors (kind: change) need version: 2")
+        return self
 
 
 def _validate_response_action_target(
@@ -987,7 +1075,7 @@ class TriggerBindingSpec(BaseModel):
             raise ValueError("instruction applies to agent targets only")
         return self
 
-    def target_key(self) -> tuple[str, str]:
+    def target_key(self) -> tuple[Literal["workflow", "agent"], str]:
         """Return ``(target type, source id)``, unique within one trigger."""
         if self.workflow is not None:
             return ("workflow", self.workflow)
@@ -1087,7 +1175,7 @@ class TriggerResourceSpec(BaseModel):
 
     @field_validator("kind", mode="before")
     @classmethod
-    def validate_kind(cls, value: Any) -> Any:
+    def validate_kind(cls, value: object) -> object:
         """Name the unsupported kind in plain text, not the enum repr."""
         if value not in _TRIGGER_SETTINGS_BY_KIND:
             supported = ", ".join(kind.value for kind in _TRIGGER_SETTINGS_BY_KIND)
@@ -1293,7 +1381,7 @@ class VariableResourceSpec(BaseModel):
 
     @model_validator(mode="before")
     @classmethod
-    def reject_variable_values(cls, data: Any) -> Any:
+    def reject_variable_values(cls, data: object) -> object:
         """Reject input carrying ``value``/``values`` so variables stay metadata-only."""
         if isinstance(data, dict) and ({"value", "values"} & data.keys()):
             raise ValueError("variable value material is not allowed in Git")
@@ -1354,7 +1442,7 @@ class SecretMetadataResourceSpec(BaseModel):
 
     @model_validator(mode="before")
     @classmethod
-    def reject_secret_values(cls, data: Any) -> Any:
+    def reject_secret_values(cls, data: object) -> object:
         """Reject input carrying ``value``/``values`` so secrets never reach Git."""
         if isinstance(data, dict) and ({"value", "values"} & data.keys()):
             raise ValueError("secret value material is not allowed in Git")

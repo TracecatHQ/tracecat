@@ -1,0 +1,7 @@
+{"provider": {"name":"QiHang","api":"https://api.qhaigc.net/v1","has_logo":true}, "models": [
+{"id":"claude-haiku-4-5-20251001","base_model":"anthropic/claude-haiku-4-5-20251001","price":{"input_cost_per_token":1.4e-7,"output_cost_per_token":7.1e-7}},
+{"id":"gemini-2.5-flash","base_model":"google/gemini-2.5-flash","price":{"input_cost_per_token":9e-8,"output_cost_per_token":7.1e-7,"input_cost_per_token_above_200k_tokens":9e-8,"output_cost_per_token_above_200k_tokens":7.1e-7},"supports_structured_output":true},
+{"id":"gemini-3-flash-preview","base_model":"google/gemini-3-flash-preview","price":{"input_cost_per_token":7e-8,"output_cost_per_token":4.3e-7,"input_cost_per_token_above_200k_tokens":7e-8,"output_cost_per_token_above_200k_tokens":4.3e-7},"supports_structured_output":true},
+{"id":"gemini-3-pro-preview","base_model":"google/gemini-3-pro-preview","price":{"input_cost_per_token":5.7e-7,"output_cost_per_token":3.43e-6},"context_window":1000000,"output_limit":65000,"input_modalities":["text","image/png","image/jpeg","image/webp","image/heic","image/heif","audio/wav","audio/mp3","audio/aiff","audio/aac","audio/ogg","audio/flac","audio/mpeg","audio/m4a","audio/l16","audio/opus","audio/alaw","audio/mulaw","audio/webm","video/mp4","video/mpeg","video/mov","video/avi","video/x-flv","video/mpg","video/webm","video/wmv","video/3gpp"]},
+{"id":"gpt-5-mini","base_model":"openai/gpt-5-mini","price":{"input_cost_per_token":4e-8,"output_cost_per_token":2.9e-7},"name":"GPT-5-Mini","context_window":200000,"input_limit":null,"output_limit":64000}
+]}

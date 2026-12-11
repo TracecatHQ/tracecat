@@ -90,6 +90,7 @@ RETIRED_STDIO_LAUNCHERS = (
 # stdio recipe.
 RETIRED_CATALOG_SLUGS = (
     "google-security-command-center-mcp",
+    "palo-alto-mcp",
     "virustotal-mcp",
 )
 
@@ -161,12 +162,24 @@ def test_unavailable_qa_integrations_are_coming_soon_without_specs() -> None:
 
     for slug in (
         "hashicorp-vault-mcp",
-        "palo-alto-mcp",
         "terraform-mcp",
     ):
         assert public_servers[slug]["status"] == "coming_soon"
         assert "connection_spec" not in private_servers[slug]
         assert private_servers[slug]["_research"]["notes"].startswith("Coming soon")
+
+
+def test_datadog_mcp_pins_sibling_oauth_host() -> None:
+    """Datadog serves OAuth on app.* while the MCP server lives on mcp.*.
+
+    Without pinned endpoints, discovery rejects app.datadoghq.com and the
+    catalog connect fails with a domain mismatch.
+    """
+    spec = _catalog_servers()["datadog-mcp"]["connection_spec"]
+
+    assert spec["server_uri"] == "https://mcp.datadoghq.com/v1/mcp"
+    assert spec["oauth_authorization_endpoint"].startswith("https://app.datadoghq.com/")
+    assert spec["oauth_token_endpoint"].startswith("https://app.datadoghq.com/")
 
 
 def test_retired_stdio_launchers_are_absent() -> None:

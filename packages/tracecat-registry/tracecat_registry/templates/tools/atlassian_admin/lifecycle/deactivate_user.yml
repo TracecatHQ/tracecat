@@ -1,0 +1,33 @@
+type: action
+definition:
+  title: Deactivate user
+  description: "Deactivate (block) the specified managed user account from logging into Atlassian. You can optionally set a message associated with the block. If none is supplied, a default message will be used."
+  display_group: Atlassian Admin
+  doc_url: https://developer.atlassian.com/cloud/admin/user-management/rest/api-group-lifecycle/#api-users-account-id-manage-lifecycle-disable-post
+  namespace: tools.atlassian_admin
+  name: deactivate_user
+  secrets:
+    - name: atlassian_admin
+      keys: ["ATLASSIAN_ADMIN_API_KEY"]
+  expects:
+    account_id:
+      type: str
+      description: "The ID of the user."
+    payload:
+      # Generic: Atlassian accepts an omitted `message` or a string, not `null`, and a
+      # literal payload map cannot omit an unset optional.
+      type: dict[str, Any]
+      description: "API-native request body. Documented field: `message` (optional string), a message associated with the block, for example `On 6-month suspension`. Send an empty object to use the default message."
+      default: {}
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://api.atlassian.com/users/${{ FN.url_encode(inputs.account_id) }}/manage/lifecycle/disable
+        method: POST
+        headers:
+          Authorization: Bearer ${{ SECRETS.atlassian_admin.ATLASSIAN_ADMIN_API_KEY }}
+          Accept: application/json
+          Content-Type: application/json
+        payload: ${{ inputs.payload }}
+  returns: ${{ steps.request.result }}

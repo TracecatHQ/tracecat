@@ -1,0 +1,4 @@
+{"provider": {"name":"AI Power Grid","api":"https://api.aipowergrid.io/v1","has_logo":true}, "models": [
+{"id":"gpt-oss-120b","base_model":"openai/gpt-oss-120b","price":{"input_cost_per_token":7.5e-8,"output_cost_per_token":3e-7},"context_window":40000,"output_limit":32768,"supports_structured_output":true,"reasoning_levels":["low","medium"]},
+{"id":"qwen38-flash-next-nvfp4","base_model":"alibaba/qwen3.8-flash-next","price":{"input_cost_per_token":7.5e-8,"output_cost_per_token":3e-7},"context_window":40000,"output_limit":32768,"input_modalities":["text","image/png","image/jpeg","image/webp"],"supports_structured_output":true,"reasoning_levels":["low","medium"]}
+]}

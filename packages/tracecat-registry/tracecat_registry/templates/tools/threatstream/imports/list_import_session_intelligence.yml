@@ -1,0 +1,44 @@
+type: action
+definition:
+  title: List import session intelligence
+  description: >-
+    List the observables in an import job, including their IDs. Calls GET
+    /api/v1/importsession/{import_session_id}/intelligence directly.
+  display_group: Anomali ThreatStream
+  doc_url: https://docs.anomali.com/Content/ThreatStream%20API/import_withapproval_api.htm#View_ids
+  namespace: tools.threatstream
+  name: list_import_session_intelligence
+  secrets:
+    - name: threatstream
+      keys: ["ANOMALI_USERNAME", "ANOMALI_API_KEY"]
+  expects:
+    import_session_id:
+      type: str
+      description: Identifier of the import job.
+    limit:
+      type: int | None
+      description: Number of results returned. Defaults to 20. limit=0 returns up to a maximum of 1000 results.
+      default: null
+    offset:
+      type: int | None
+      description: The result row number to start from.
+      default: null
+    base_url:
+      type: str | None
+      description: >-
+        ThreatStream API base URL. Defaults to https://api.threatstream.com (US Cloud). Use
+        https://api-eu.threatstream.com for EU Cloud or your ThreatStream OnPrem URL.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.threatstream.base_url || "https://api.threatstream.com" }}/api/v1/importsession/${{ FN.url_encode(inputs.import_session_id) }}/intelligence
+        method: GET
+        headers:
+          Accept: application/json
+          Authorization: apikey ${{ SECRETS.threatstream.ANOMALI_USERNAME }}:${{ SECRETS.threatstream.ANOMALI_API_KEY }}
+        params:
+          limit: ${{ inputs.limit }}
+          offset: ${{ inputs.offset }}
+  returns: ${{ steps.request.result }}

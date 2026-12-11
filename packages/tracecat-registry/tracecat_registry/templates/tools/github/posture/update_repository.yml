@@ -1,0 +1,52 @@
+type: action
+definition:
+  title: Update a repository
+  description: "Update a repository"
+  display_group: GitHub
+  doc_url: https://docs.github.com/en/rest/repos/repos#update-a-repository
+  namespace: tools.github
+  name: update_repository
+  secrets:
+    - type: oauth
+      provider_id: github_app
+      grant_type: client_credentials
+      optional: true
+    - type: oauth
+      provider_id: github_app
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: github
+      grant_type: authorization_code
+      optional: true
+  expects:
+    owner:
+      type: str
+      description: "The account owner of the repository. The name is not case sensitive."
+    repo:
+      type: str
+      description: "The name of the repository without the `.git` extension. The name is not case sensitive."
+    payload:
+      # Generic: GitHub rejects explicit nulls on optional body fields (422 'nil is not a boolean'), and a literal payload map cannot omit an unset optional.
+      type: dict[str, Any]
+      description: "API-native request body. Send only the fields to change. Security-relevant fields: `visibility` (`public`, `private` or `internal`), `private`, `archived` (`false` unarchives), `allow_forking`, `has_wiki`, `has_issues`, `default_branch`, `web_commit_signoff_required`, `security_and_analysis`. Other documented fields include `name`, `description`, `homepage`, `has_projects`, `is_template` and the merge settings. Example: `{visibility: private}`."
+    base_url:
+      type: str | None
+      description: >-
+        GitHub REST API base URL, e.g. https://github.example.com/api/v3 for GitHub Enterprise
+        Server. If omitted, uses the workspace variable `github.base_url`, then
+        https://api.github.com.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.github.base_url || "https://api.github.com" }}/repos/${{ FN.url_encode(inputs.owner) }}/${{ FN.url_encode(inputs.repo) }}
+        method: PATCH
+        follow_redirects: true
+        headers:
+          Authorization: Bearer ${{ SECRETS.github_app_oauth.GITHUB_APP_SERVICE_TOKEN || SECRETS.github_app_oauth.GITHUB_APP_USER_TOKEN || SECRETS.github_oauth.GITHUB_USER_TOKEN }}
+          Accept: application/vnd.github+json
+          X-GitHub-Api-Version: '2022-11-28'
+        payload: ${{ inputs.payload }}
+  returns: ${{ steps.request.result }}

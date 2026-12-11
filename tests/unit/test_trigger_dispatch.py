@@ -11,15 +11,19 @@ import contextlib
 import html
 import secrets
 import uuid
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import timedelta
+from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import orjson
 import pytest
+from opentelemetry.sdk.metrics import MeterProvider
+from opentelemetry.sdk.metrics.export import InMemoryMetricReader, NumberDataPoint
 from sqlalchemy import delete, func, select, text, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from temporalio.exceptions import WorkflowAlreadyStartedError
 from temporalio.testing import ActivityEnvironment
@@ -38,14 +42,19 @@ from tracecat.db.models import (
     TableTrigger,
     Trigger,
     TriggerBinding,
+    TriggerDispatchOutcome,
+    Webhook,
     Workflow,
     WorkflowDefinition,
     Workspace,
 )
 from tracecat.dsl.common import DSLInput
-from tracecat.exceptions import AgentProviderCredentialsNotFoundError
+from tracecat.exceptions import (
+    AgentProviderCredentialsNotFoundError,
+    PresetDefaultModelUnavailableError,
+)
 from tracecat.tiers.enums import Entitlement
-from tracecat.triggers import dispatch
+from tracecat.triggers import dispatch, extensions
 from tracecat.triggers import dispatcher as dispatcher_module
 from tracecat.triggers.chain import TRIGGER_CHAIN_MAX_LENGTH
 from tracecat.triggers.dispatch import (
@@ -57,11 +66,21 @@ from tracecat.triggers.dispatch import (
     read_backlog,
     retry_delay,
 )
-from tracecat.triggers.dispatch_types import Backlog
+from tracecat.triggers.dispatch_outcomes import classify_row_delivery_status
+from tracecat.triggers.dispatch_types import (
+    Backlog,
+    BindingOutcomeStatus,
+    PublishedWorkflow,
+    RowDeliveryStatus,
+    Target,
+)
 from tracecat.triggers.dispatcher import (
     dispatch_trigger_events,
     wait_for_trigger_events,
 )
+from tracecat.triggers.extensions import load_trigger_extensions
+from tracecat.triggers.handlers import webhook as webhook_handler
+from tracecat.triggers.handlers.webhook import WebhookEvent, store_webhook_event
 from tracecat.triggers.start import (
     AGENT_EVENT_NOTICE,
     AGENT_TABLE_ROW_NOTICE,
@@ -273,6 +292,7 @@ async def outbox(session: AsyncSession) -> AsyncSession:
     The pick reads every workspace's rows, so other tests' rows are removed
     for this test only; the outer transaction rolls the delete back.
     """
+    await session.execute(delete(TriggerDispatchOutcome))
     await session.execute(delete(EventOutbox))
     await session.flush()
     return session
@@ -794,9 +814,10 @@ async def test_unpublished_workflows_and_deleted_presets_are_dropped(
     "error",
     [
         AgentProviderCredentialsNotFoundError("no openai key"),
+        PresetDefaultModelUnavailableError("no usable workspace default model"),
         SessionAwaitingApprovalsError("waiting for approvals"),
     ],
-    ids=["missing_credentials", "awaiting_approvals"],
+    ids=["missing_credentials", "unavailable_default_model", "awaiting_approvals"],
 )
 async def test_fixable_agent_start_errors_keep_the_row_for_a_retry(
     outbox: AsyncSession, svc_workspace: Workspace, starts: Starts, error: Exception
@@ -1252,6 +1273,11 @@ async def test_two_dispatchers_at_once_start_each_run_once(
     finally:
         async with get_async_session_bypass_rls_context_manager() as session:
             await session.execute(
+                delete(TriggerDispatchOutcome).where(
+                    TriggerDispatchOutcome.outbox_id.in_(row_ids)
+                )
+            )
+            await session.execute(
                 delete(EventOutbox).where(EventOutbox.id.in_(row_ids))
             )
             await session.execute(delete(Trigger).where(Trigger.id == trigger_id))
@@ -1427,23 +1453,37 @@ async def test_a_change_matching_two_triggers_starts_each_once(
 async def test_a_repeated_table_row_reuses_its_run_id(
     outbox: AsyncSession, svc_workspace: Workspace, starts: Starts
 ) -> None:
-    """A change written twice for one trigger (or redelivered) derives the same
-    run ID, so Temporal starts it once and the repeat counts as delivered."""
+    """Duplicate ``(trigger_id, occurrence_key)`` rows for one trigger are
+    refused by the partial unique index; when the single row is retried after a
+    failed start, the retry derives the same run ID so Temporal's
+    ``WorkflowAlreadyStartedError`` counts as delivered."""
     fx = await _table_trigger(outbox, svc_workspace.id)
     await _bind_workflow(outbox, fx)
     change = secrets.token_hex(32)
-    await _enqueue_table_row(
+    row = await _enqueue_table_row(
         outbox, svc_workspace.id, fx.trigger.id, occurrence_key=change
     )
-    await _enqueue_table_row(
-        outbox, svc_workspace.id, fx.trigger.id, occurrence_key=change
-    )
+    row_id = row.id
     await outbox.commit()
-    starts.workflow.side_effect = [None, WorkflowAlreadyStartedError("id", "type")]
 
-    result = await TriggerOutboxDispatcher().dispatch_batch()
+    with pytest.raises(IntegrityError) as exc:
+        async with outbox.begin_nested():
+            await _enqueue_table_row(
+                outbox, svc_workspace.id, fx.trigger.id, occurrence_key=change
+            )
+    assert "uq_event_outbox_trigger_id_occurrence_key" in str(exc.value)
 
-    assert result.delivered == 2
+    starts.workflow.side_effect = [
+        TimeoutError("transient"),
+        WorkflowAlreadyStartedError("id", "type"),
+    ]
+    first_result = await TriggerOutboxDispatcher().dispatch_batch()
+    assert (first_result.delivered, first_result.retrying) == (0, 1)
+
+    await _expire_lease(outbox, row_id)
+    second_result = await TriggerOutboxDispatcher().dispatch_batch()
+    assert (second_result.delivered, second_result.retrying) == (1, 0)
+    assert await _row(outbox, row_id) is None
     first, second = starts.workflow_exec_ids()
     assert first == second
 
@@ -1516,3 +1556,790 @@ async def test_each_kind_needs_its_own_entitlement(
     (call,) = starts.workflow.await_args_list
     assert call.kwargs["trigger_id"] == object_fx.trigger.id
     assert call.kwargs["trigger_type"] is TriggerType.OBJECT_STORAGE
+
+
+# ----- Drop-only dispatch outcomes and owner alerts -----
+
+
+async def _outcomes(
+    session: AsyncSession, outbox_id: int
+) -> dict[uuid.UUID, TriggerDispatchOutcome]:
+    rows = (
+        await session.scalars(
+            select(TriggerDispatchOutcome)
+            .where(
+                TriggerDispatchOutcome.outbox_id == outbox_id,
+                TriggerDispatchOutcome.binding_id.is_not(None),
+            )
+            .execution_options(populate_existing=True)
+        )
+    ).all()
+    return {row.binding_id: row for row in rows if row.binding_id is not None}
+
+
+async def _all_outcomes(
+    session: AsyncSession, outbox_id: int
+) -> list[TriggerDispatchOutcome]:
+    return list(
+        (
+            await session.scalars(
+                select(TriggerDispatchOutcome)
+                .where(TriggerDispatchOutcome.outbox_id == outbox_id)
+                .execution_options(populate_existing=True)
+            )
+        ).all()
+    )
+
+
+def _read_counter(
+    reader: InMemoryMetricReader, name: str, attr_keys: tuple[str, ...]
+) -> dict[tuple[str, ...], int]:
+    data = reader.get_metrics_data()
+    if data is None:
+        return {}
+    counts: dict[tuple[str, ...], int] = {}
+    for resource_metrics in data.resource_metrics:
+        for scope_metrics in resource_metrics.scope_metrics:
+            for metric in scope_metrics.metrics:
+                if metric.name != name:
+                    continue
+                for point in metric.data.data_points:
+                    assert isinstance(point, NumberDataPoint)
+                    attrs = point.attributes or {}
+                    key = tuple(str(attrs[k]) for k in attr_keys)
+                    counts[key] = int(point.value)
+    return counts
+
+
+@contextlib.contextmanager
+def _capture_outcome_metrics(
+    monkeypatch: pytest.MonkeyPatch,
+) -> Iterator[InMemoryMetricReader]:
+    reader = InMemoryMetricReader()
+    provider = MeterProvider(metric_readers=[reader])
+    meter = provider.get_meter("tracecat.triggers")
+    monkeypatch.setattr(
+        dispatch,
+        "_DELIVERY_OUTCOMES",
+        meter.create_counter("triggers.dispatch.delivery_outcomes"),
+    )
+    monkeypatch.setattr(
+        dispatch,
+        "_TERMINAL_DROPS",
+        meter.create_counter("triggers.dispatch.terminal_drops"),
+    )
+    try:
+        yield reader
+    finally:
+        provider.shutdown()
+
+
+def test_classify_row_delivery_status_cases() -> None:
+    assert classify_row_delivery_status([]) is RowDeliveryStatus.DELIVERED
+    assert (
+        classify_row_delivery_status(
+            [BindingOutcomeStatus.STARTED, BindingOutcomeStatus.STARTED]
+        )
+        is RowDeliveryStatus.DELIVERED
+    )
+    assert (
+        classify_row_delivery_status(
+            [BindingOutcomeStatus.STARTED, BindingOutcomeStatus.DROPPED]
+        )
+        is RowDeliveryStatus.PARTIAL
+    )
+    assert (
+        classify_row_delivery_status(
+            [BindingOutcomeStatus.DROPPED, BindingOutcomeStatus.DROPPED]
+        )
+        is RowDeliveryStatus.UNDELIVERED
+    )
+
+
+async def test_clean_delivery_writes_zero_outcome_rows(
+    outbox: AsyncSession,
+    svc_workspace: Workspace,
+    starts: Starts,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A clean delivery where every binding starts writes zero rows to
+    trigger_dispatch_outcome."""
+    fx = await _source_and_trigger(outbox, svc_workspace.id)
+    await _bind_workflow(outbox, fx)
+    await _bind_agent(outbox, fx)
+    row = await _enqueue(outbox, fx)
+    await outbox.commit()
+
+    with _capture_outcome_metrics(monkeypatch) as reader:
+        result = await TriggerOutboxDispatcher().dispatch_batch()
+
+    assert (result.delivered, result.partial, result.undelivered) == (1, 0, 0)
+    assert await _row(outbox, row.id) is None
+    assert starts.workflow.await_count == 1
+    assert starts.agent.await_count == 1
+    assert await _all_outcomes(outbox, row.id) == []
+    assert _read_counter(
+        reader, "triggers.dispatch.delivery_outcomes", ("status",)
+    ) == {("delivered",): 1}
+
+
+async def test_paused_trigger_and_no_bindings_write_zero_outcomes_and_no_alert(
+    outbox: AsyncSession,
+    svc_workspace: Workspace,
+    starts: Starts,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Paused triggers, triggers with no online bindings, and prefix-excluded
+    object-storage rows delete cleanly with zero outcome rows and zero alerts."""
+    paused_fx = await _table_trigger(outbox, svc_workspace.id, status="offline")
+    await _bind_workflow(outbox, paused_fx)
+    paused_row = await _enqueue_table_row(
+        outbox, svc_workspace.id, paused_fx.trigger.id
+    )
+
+    empty_fx = await _table_trigger(outbox, svc_workspace.id, status="online")
+    empty_row = await _enqueue_table_row(outbox, svc_workspace.id, empty_fx.trigger.id)
+
+    prefix_fx = await _source_and_trigger(outbox, svc_workspace.id, prefix="reports/")
+    await _bind_workflow(outbox, prefix_fx)
+    filtered_row = await _enqueue(outbox, prefix_fx, "other/q3.csv")
+    await outbox.commit()
+
+    warning_log = MagicMock()
+    error_log = MagicMock()
+    monkeypatch.setattr(dispatch.logger, "warning", warning_log)
+    monkeypatch.setattr(dispatch.logger, "error", error_log)
+    with _capture_outcome_metrics(monkeypatch) as reader:
+        result = await TriggerOutboxDispatcher().dispatch_batch()
+
+    assert (result.delivered, result.partial, result.undelivered) == (3, 0, 0)
+    starts.workflow.assert_not_awaited()
+    for row_obj in (paused_row, empty_row, filtered_row):
+        assert await _row(outbox, row_obj.id) is None
+        assert await _all_outcomes(outbox, row_obj.id) == []
+    assert _read_counter(
+        reader, "triggers.dispatch.delivery_outcomes", ("status",)
+    ) == {("delivered",): 3}
+    assert (
+        _read_counter(
+            reader, "triggers.dispatch.terminal_drops", ("reason", "delivery_status")
+        )
+        == {}
+    )
+    assert [
+        c
+        for c in (*warning_log.call_args_list, *error_log.call_args_list)
+        if c.kwargs.get("alert_type") == "trigger_dispatch_terminal_drop"
+    ] == []
+
+
+async def test_partial_delivery_when_one_binding_fails_permanently(
+    outbox: AsyncSession,
+    svc_workspace: Workspace,
+    starts: Starts,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When one binding starts and a sibling permanently drops (unpublished
+    workflow), only the dropped binding is written to trigger_dispatch_outcome,
+    the row classifies as partial, and a terminal-drop error alert fires."""
+    fx = await _source_and_trigger(outbox, svc_workspace.id)
+    good = await _bind_workflow(outbox, fx, published=True)
+    bad = await _bind_workflow(outbox, fx, published=False)
+    row = await _enqueue(outbox, fx)
+    await outbox.commit()
+
+    error_log = MagicMock()
+    monkeypatch.setattr(dispatch.logger, "error", error_log)
+    with _capture_outcome_metrics(monkeypatch) as reader:
+        result = await TriggerOutboxDispatcher().dispatch_batch()
+
+    assert (result.delivered, result.partial, result.undelivered) == (1, 1, 0)
+    assert await _row(outbox, row.id) is None
+    assert starts.workflow.await_count == 1
+
+    recorded = await _outcomes(outbox, row.id)
+    # Drop-only table: only the dropped binding is persisted.
+    assert set(recorded) == {bad.id}
+    assert recorded[bad.id].status == BindingOutcomeStatus.DROPPED.value
+    last_error = recorded[bad.id].last_error
+    assert last_error is not None and "published" in last_error
+
+    assert _read_counter(
+        reader, "triggers.dispatch.delivery_outcomes", ("status",)
+    ) == {("partial",): 1}
+    assert _read_counter(
+        reader, "triggers.dispatch.terminal_drops", ("reason", "delivery_status")
+    ) == {("permanent_drop", "partial"): 1}
+    alert_calls = [
+        c
+        for c in error_log.call_args_list
+        if c.kwargs.get("alert_type") == "trigger_dispatch_terminal_drop"
+    ]
+    assert len(alert_calls) == 1
+    assert alert_calls[0].kwargs["delivery_status"] == "partial"
+    assert alert_calls[0].kwargs["reason"] == "permanent_drop"
+    assert alert_calls[0].kwargs["dropped_binding_ids"] == [str(bad.id)]
+    assert alert_calls[0].kwargs["started_binding_ids"] == [str(good.id)]
+
+
+async def test_partial_delivery_at_attempt_cap_writes_dropped_binding_and_alerts(
+    outbox: AsyncSession,
+    svc_workspace: Workspace,
+    starts: Starts,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When one binding succeeds (idempotently on retry) and a sibling hits the
+    attempt cap, the row stops, writes only the dropped binding, classifies as
+    partial, and emits an attempt_cap_reached error alert."""
+    fx = await _source_and_trigger(outbox, svc_workspace.id)
+    good = await _bind_workflow(outbox, fx)
+    bad = await _bind_workflow(outbox, fx)
+    row = await _enqueue(outbox, fx, attempts=MAX_ATTEMPTS - 1)
+    await outbox.commit()
+    assert good.workflow_id is not None
+    assert bad.workflow_id is not None
+
+    good_id = trigger_exec_id(good.id, row.occurrence_key, good.workflow_id)
+    bad_id = trigger_exec_id(bad.id, row.occurrence_key, bad.workflow_id)
+
+    async def start(**kwargs: Any) -> None:
+        if kwargs["wf_exec_id"] == good_id:
+            raise WorkflowAlreadyStartedError(good_id, "workflow")
+        if kwargs["wf_exec_id"] == bad_id:
+            raise RuntimeError("still unavailable")
+
+    starts.workflow.side_effect = start
+    error_log = MagicMock()
+    monkeypatch.setattr(dispatch.logger, "error", error_log)
+    with _capture_outcome_metrics(monkeypatch) as reader:
+        result = await TriggerOutboxDispatcher().dispatch_batch()
+
+    assert (result.stopped, result.partial, result.undelivered) == (1, 1, 0)
+    stopped = await _row(outbox, row.id)
+    assert stopped is not None and stopped.next_attempt_at is None
+
+    recorded = await _outcomes(outbox, row.id)
+    assert set(recorded) == {bad.id}
+    assert recorded[bad.id].status == BindingOutcomeStatus.DROPPED.value
+    assert recorded[bad.id].attempts == MAX_ATTEMPTS
+    last_error = recorded[bad.id].last_error
+    assert last_error is not None and "still unavailable" in last_error
+
+    assert _read_counter(
+        reader, "triggers.dispatch.delivery_outcomes", ("status",)
+    ) == {("partial",): 1}
+    assert _read_counter(
+        reader, "triggers.dispatch.terminal_drops", ("reason", "delivery_status")
+    ) == {("attempt_cap_reached", "partial"): 1}
+    alert_calls = [
+        c
+        for c in error_log.call_args_list
+        if c.kwargs.get("alert_type") == "trigger_dispatch_terminal_drop"
+    ]
+    assert len(alert_calls) == 1
+    assert alert_calls[0].kwargs["delivery_status"] == "partial"
+    assert alert_calls[0].kwargs["reason"] == "attempt_cap_reached"
+    assert alert_calls[0].kwargs["dropped_binding_ids"] == [str(bad.id)]
+    assert alert_calls[0].kwargs["started_binding_ids"] == [str(good.id)]
+
+
+async def test_all_bindings_fail_records_undelivered_and_alerts(
+    outbox: AsyncSession,
+    svc_workspace: Workspace,
+    starts: Starts,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When every binding fails at the attempt cap, all bindings are recorded
+    as dropped, the row classifies as undelivered, and an error alert fires."""
+    fx = await _source_and_trigger(outbox, svc_workspace.id)
+    first = await _bind_workflow(outbox, fx)
+    second = await _bind_workflow(outbox, fx)
+    row = await _enqueue(outbox, fx, attempts=MAX_ATTEMPTS - 1)
+    await outbox.commit()
+
+    starts.workflow.side_effect = RuntimeError("temporal outage")
+    error_log = MagicMock()
+    monkeypatch.setattr(dispatch.logger, "error", error_log)
+    with _capture_outcome_metrics(monkeypatch) as reader:
+        result = await TriggerOutboxDispatcher().dispatch_batch()
+
+    assert (result.stopped, result.partial, result.undelivered) == (1, 0, 1)
+    recorded = await _outcomes(outbox, row.id)
+    assert set(recorded) == {first.id, second.id}
+    assert all(
+        o.status == BindingOutcomeStatus.DROPPED.value and o.attempts == MAX_ATTEMPTS
+        for o in recorded.values()
+    )
+    assert _read_counter(
+        reader, "triggers.dispatch.delivery_outcomes", ("status",)
+    ) == {("undelivered",): 1}
+    assert _read_counter(
+        reader, "triggers.dispatch.terminal_drops", ("reason", "delivery_status")
+    ) == {("attempt_cap_reached", "undelivered"): 1}
+    alert_calls = [
+        c
+        for c in error_log.call_args_list
+        if c.kwargs.get("alert_type") == "trigger_dispatch_terminal_drop"
+    ]
+    assert len(alert_calls) == 1
+    assert alert_calls[0].kwargs["delivery_status"] == "undelivered"
+    assert alert_calls[0].kwargs["reason"] == "attempt_cap_reached"
+    assert alert_calls[0].kwargs["dropped_binding_ids"] == sorted(
+        [str(first.id), str(second.id)]
+    )
+
+
+async def test_lease_expired_final_attempt_writes_row_level_drop_and_alerts(
+    outbox: AsyncSession,
+    svc_workspace: Workspace,
+    starts: Starts,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """claim_rows stops a final-attempt row whose lease expired by writing one
+    row-level dropped outcome and emitting a lease_expired_at_cap error alert,
+    without re-matching bindings."""
+    fx = await _source_and_trigger(outbox, svc_workspace.id)
+    await _bind_workflow(outbox, fx)
+    expired_row = await _enqueue(
+        outbox,
+        fx,
+        "in/expired",
+        attempts=MAX_ATTEMPTS,
+        next_attempt_at=func.now() - timedelta(seconds=5),
+        last_error="previous timeout",
+    )
+    ready_row = await _enqueue(outbox, fx, "in/ready")
+    await outbox.commit()
+    expired_id = expired_row.id
+    ready_id = ready_row.id
+
+    match_spy = AsyncMock(side_effect=AssertionError("claim_rows must not rematch"))
+    monkeypatch.setattr(dispatch, "_matching_targets", match_spy)
+    error_log = MagicMock()
+    monkeypatch.setattr(dispatch.logger, "error", error_log)
+
+    with _capture_outcome_metrics(monkeypatch) as reader:
+        claimed = await claim_rows(outbox, [expired_id, ready_id])
+
+    match_spy.assert_not_awaited()
+    assert [row.id for row in claimed] == [ready_id]
+    stopped = await _row(outbox, expired_id)
+    assert stopped is not None and stopped.next_attempt_at is None
+
+    (drop_rec,) = await _all_outcomes(outbox, expired_id)
+    assert drop_rec.binding_id is None
+    assert drop_rec.target_type == "none"
+    assert drop_rec.status == BindingOutcomeStatus.DROPPED.value
+    assert drop_rec.attempts == MAX_ATTEMPTS
+    assert drop_rec.last_error == "previous timeout"
+
+    assert _read_counter(
+        reader, "triggers.dispatch.delivery_outcomes", ("status",)
+    ) == {("undelivered",): 1}
+    assert _read_counter(
+        reader, "triggers.dispatch.terminal_drops", ("reason", "delivery_status")
+    ) == {("lease_expired_at_cap", "undelivered"): 1}
+    alert_calls = [
+        c
+        for c in error_log.call_args_list
+        if c.kwargs.get("alert_type") == "trigger_dispatch_terminal_drop"
+    ]
+    assert len(alert_calls) == 1
+    assert alert_calls[0].kwargs["outbox_id"] == expired_id
+    assert alert_calls[0].kwargs["reason"] == "lease_expired_at_cap"
+    assert alert_calls[0].kwargs["delivery_status"] == "undelivered"
+
+
+async def test_stale_lease_finish_does_not_write_outcomes_or_alert(
+    outbox: AsyncSession,
+    svc_workspace: Workspace,
+    starts: Starts,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stale batch whose lease was reclaimed writes no drop rows and alerts nothing."""
+    fx = await _source_and_trigger(outbox, svc_workspace.id)
+    await _bind_workflow(outbox, fx, published=False)
+    row = await _enqueue(outbox, fx)
+    await outbox.commit()
+
+    [claimed] = await claim_rows(outbox, [row.id])
+    await _expire_lease(outbox, row.id)
+    [newer] = await claim_rows(outbox, [row.id])
+    assert newer.lease_until != claimed.lease_until
+
+    error_log = MagicMock()
+    monkeypatch.setattr(dispatch.logger, "error", error_log)
+    dispatcher = TriggerOutboxDispatcher()
+    summary = await dispatcher._finish(
+        outbox,
+        [claimed],
+        {
+            claimed.id: dispatch.RowOutcome(
+                terminal_drop_reason="permanent_match_error",
+                terminal_drop_error="stale drop",
+            )
+        },
+    )
+    assert (summary.stopped, summary.partial, summary.undelivered) == (0, 0, 0)
+    assert await _all_outcomes(outbox, row.id) == []
+    assert [
+        c
+        for c in error_log.call_args_list
+        if c.kwargs.get("alert_type") == "trigger_dispatch_terminal_drop"
+    ] == []
+
+
+async def test_no_installed_handler_and_missing_dispatcher_record_drops_and_alert(
+    outbox: AsyncSession,
+    svc_workspace: Workspace,
+    starts: Starts,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Uninstalled extension kinds write a row-level dropped outcome with
+    no_installed_handler alert; uninstalled extension targets alongside a
+    healthy binding write the dropped binding and classify as partial."""
+    monkeypatch.setattr(extensions, "entry_points", Mock(return_value=[]))
+    load_trigger_extensions.cache_clear()
+    try:
+        ext_trigger = Trigger(
+            workspace_id=svc_workspace.id,
+            kind="ext_uninstalled",
+            name="Missing handler",
+            status="online",
+        )
+        outbox.add(ext_trigger)
+        await outbox.flush()
+        ext_kind_row = EventOutbox(
+            workspace_id=svc_workspace.id,
+            kind="ext_uninstalled",
+            trigger_id=ext_trigger.id,
+            occurrence_key=secrets.token_hex(16),
+            payload={"event": "x"},
+        )
+        outbox.add(ext_kind_row)
+
+        table_fx = await _table_trigger(outbox, svc_workspace.id)
+        wf_binding = await _bind_workflow(outbox, table_fx)
+        missing_ext_binding = TriggerBinding(
+            workspace_id=svc_workspace.id,
+            trigger_id=table_fx.trigger.id,
+            target_type="ext_missing_sink",
+            target_trigger_id=ext_trigger.id,
+        )
+        outbox.add(missing_ext_binding)
+        table_row = await _enqueue_table_row(
+            outbox, svc_workspace.id, table_fx.trigger.id
+        )
+        await outbox.commit()
+
+        error_log = MagicMock()
+        monkeypatch.setattr(dispatch.logger, "error", error_log)
+        with _capture_outcome_metrics(monkeypatch) as reader:
+            result = await TriggerOutboxDispatcher().dispatch_batch()
+
+        assert (result.delivered, result.partial, result.undelivered) == (2, 1, 1)
+        assert starts.workflow.await_count == 1
+
+        (handler_drop,) = await _all_outcomes(outbox, ext_kind_row.id)
+        assert handler_drop.binding_id is None
+        assert handler_drop.target_type == "none"
+        assert handler_drop.status == BindingOutcomeStatus.DROPPED.value
+        assert handler_drop.last_error is not None
+        assert "ext_uninstalled" in handler_drop.last_error
+
+        table_drops = await _outcomes(outbox, table_row.id)
+        assert set(table_drops) == {missing_ext_binding.id}
+        assert table_drops[missing_ext_binding.id].status == "dropped"
+        assert table_drops[missing_ext_binding.id].target_type == "ext_missing_sink"
+
+        assert _read_counter(
+            reader, "triggers.dispatch.delivery_outcomes", ("status",)
+        ) == {("partial",): 1, ("undelivered",): 1}
+        assert _read_counter(
+            reader, "triggers.dispatch.terminal_drops", ("reason", "delivery_status")
+        ) == {
+            ("no_installed_handler", "undelivered"): 1,
+            ("permanent_drop", "partial"): 1,
+        }
+        alert_calls = [
+            c
+            for c in error_log.call_args_list
+            if c.kwargs.get("alert_type") == "trigger_dispatch_terminal_drop"
+        ]
+        assert len(alert_calls) == 2
+        by_outbox = {c.kwargs["outbox_id"]: c.kwargs for c in alert_calls}
+        assert by_outbox[ext_kind_row.id]["reason"] == "no_installed_handler"
+        assert by_outbox[table_row.id]["reason"] == "permanent_drop"
+        assert by_outbox[table_row.id]["started_binding_ids"] == [str(wf_binding.id)]
+        assert by_outbox[table_row.id]["dropped_binding_ids"] == [
+            str(missing_ext_binding.id)
+        ]
+    finally:
+        load_trigger_extensions.cache_clear()
+
+
+async def test_entitlement_drop_records_dropped_outcomes_and_warns(
+    outbox: AsyncSession,
+    svc_workspace: Workspace,
+    starts: Starts,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When an organization lacks the entitlement for a row with matched
+    bindings, every binding is recorded as dropped, the row classifies as
+    undelivered, and a warning alert (not error) is emitted."""
+    fx = await _source_and_trigger(outbox, svc_workspace.id)
+    first = await _bind_workflow(outbox, fx)
+    second = await _bind_workflow(outbox, fx)
+    row = await _enqueue(outbox, fx)
+    await outbox.commit()
+
+    warning_log = MagicMock()
+    error_log = MagicMock()
+    monkeypatch.setattr(dispatch.logger, "warning", warning_log)
+    monkeypatch.setattr(dispatch.logger, "error", error_log)
+    with (
+        patch.object(dispatch, "is_org_entitled", AsyncMock(return_value=False)),
+        _capture_outcome_metrics(monkeypatch) as reader,
+    ):
+        result = await TriggerOutboxDispatcher().dispatch_batch()
+
+    assert (result.delivered, result.partial, result.undelivered) == (1, 0, 1)
+    assert await _row(outbox, row.id) is None
+    starts.workflow.assert_not_awaited()
+
+    recorded = await _outcomes(outbox, row.id)
+    assert set(recorded) == {first.id, second.id}
+    assert all(
+        o.status == BindingOutcomeStatus.DROPPED.value
+        and o.last_error == "Organization lacks the required entitlement"
+        for o in recorded.values()
+    )
+    assert _read_counter(
+        reader, "triggers.dispatch.delivery_outcomes", ("status",)
+    ) == {("undelivered",): 1}
+    assert _read_counter(
+        reader, "triggers.dispatch.terminal_drops", ("reason", "delivery_status")
+    ) == {("entitlement_missing", "undelivered"): 1}
+    alert_calls = [
+        c
+        for c in warning_log.call_args_list
+        if c.kwargs.get("alert_type") == "trigger_dispatch_terminal_drop"
+    ]
+    assert len(alert_calls) == 1
+    assert alert_calls[0].kwargs["delivery_status"] == "undelivered"
+    assert alert_calls[0].kwargs["reason"] == "entitlement_missing"
+    assert alert_calls[0].kwargs["dropped_binding_ids"] == sorted(
+        [str(first.id), str(second.id)]
+    )
+    error_log.assert_not_called()
+
+
+async def test_permanent_start_errors_chain_cap_and_oversize_record_dropped_and_alert(
+    outbox: AsyncSession,
+    svc_workspace: Workspace,
+    starts: Starts,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Permanent start errors (full trigger chain and real oversized webhook
+    agent-event ValueError) persist dropped binding outcomes, classify
+    undelivered, and emit error owner alerts."""
+    chain_fx = await _source_and_trigger(outbox, svc_workspace.id, prefix="chain/")
+    wf_binding = await _bind_workflow(outbox, chain_fx)
+    full_chain = [uuid.uuid4() for _ in range(TRIGGER_CHAIN_MAX_LENGTH)]
+    chain_row = await _enqueue(outbox, chain_fx, "chain/cap", chain=full_chain)
+
+    wh_trigger = Trigger(
+        workspace_id=svc_workspace.id,
+        kind="webhook",
+        name="Oversize webhook",
+        status="online",
+    )
+    preset = AgentPreset(
+        workspace_id=svc_workspace.id,
+        name="Oversize Triage",
+        slug=f"oversize-{uuid.uuid4().hex[:8]}",
+        model_name="m",
+        model_provider="p",
+    )
+    outbox.add_all([wh_trigger, preset])
+    await outbox.flush()
+    assert wf_binding.workflow_id is not None
+    outbox.add(
+        Webhook(
+            workspace_id=svc_workspace.id,
+            workflow_id=wf_binding.workflow_id,
+            trigger_id=wh_trigger.id,
+            awaitable=False,
+        )
+    )
+    agent_binding = TriggerBinding(
+        workspace_id=svc_workspace.id,
+        trigger_id=wh_trigger.id,
+        target_type="agent",
+        agent_preset_id=preset.id,
+        instruction="Triage this webhook.",
+    )
+    oversize_row = EventOutbox(
+        workspace_id=svc_workspace.id,
+        kind="webhook",
+        trigger_id=wh_trigger.id,
+        occurrence_key=secrets.token_hex(16),
+        payload=store_webhook_event(WebhookEvent(body={"text": "<" * 200_000})),
+    )
+    outbox.add_all([agent_binding, oversize_row])
+    await outbox.commit()
+
+    monkeypatch.setattr(
+        webhook_handler, "is_org_entitled", AsyncMock(return_value=True)
+    )
+    error_log = MagicMock()
+    monkeypatch.setattr(dispatch.logger, "error", error_log)
+    with _capture_outcome_metrics(monkeypatch) as reader:
+        result = await TriggerOutboxDispatcher().dispatch_batch()
+
+    assert (result.delivered, result.partial, result.undelivered) == (2, 0, 2)
+    assert await _row(outbox, chain_row.id) is None
+    assert await _row(outbox, oversize_row.id) is None
+    starts.workflow.assert_not_awaited()
+    starts.agent.assert_not_awaited()
+
+    chain_rec = (await _outcomes(outbox, chain_row.id))[wf_binding.id]
+    assert chain_rec.status == BindingOutcomeStatus.DROPPED.value
+    assert chain_rec.last_error is not None and "TriggerChain" in chain_rec.last_error
+
+    oversize_rec = (await _outcomes(outbox, oversize_row.id))[agent_binding.id]
+    assert oversize_rec.status == BindingOutcomeStatus.DROPPED.value
+    assert (
+        oversize_rec.last_error is not None
+        and "ValueError:" in oversize_rec.last_error
+        and "too large for an agent message" in oversize_rec.last_error
+    )
+
+    assert _read_counter(
+        reader, "triggers.dispatch.terminal_drops", ("reason", "delivery_status")
+    ) == {("permanent_drop", "undelivered"): 2}
+    alert_calls = [
+        c
+        for c in error_log.call_args_list
+        if c.kwargs.get("alert_type") == "trigger_dispatch_terminal_drop"
+    ]
+    assert len(alert_calls) == 2
+    assert all(c.kwargs["reason"] == "permanent_drop" for c in alert_calls)
+    assert all(c.kwargs["delivery_status"] == "undelivered" for c in alert_calls)
+
+
+async def test_permanent_match_error_records_row_level_drop_and_alerts(
+    outbox: AsyncSession,
+    svc_workspace: Workspace,
+    starts: Starts,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An extension handler whose matcher raises a permanent ValueError drops
+    the row with a row-level dropped record and permanent_match_error alert."""
+
+    class _BrokenExtHandler:
+        kind = "ext_bad_match"
+        entitlement = None
+        trigger_type = TriggerType.WEBHOOK
+        agent_event_notice = AGENT_EVENT_NOTICE
+
+        async def match_outbox_rows(
+            self, session: AsyncSession, row_ids: Sequence[int]
+        ) -> dict[int, list[Target]]:
+            del session, row_ids
+            raise ValueError("corrupt filter config")
+
+        def workflow_payload(
+            self, payload: dict[str, Any], published: PublishedWorkflow
+        ) -> dict[str, Any]:
+            del published
+            return payload
+
+        def agent_event(self, payload: dict[str, Any]) -> dict[str, Any]:
+            return payload
+
+    class _Ext:
+        def handlers(self) -> Sequence[Any]:
+            return (_BrokenExtHandler(),)
+
+        def target_dispatchers(self) -> Sequence[Any]:
+            return ()
+
+    entry = SimpleNamespace(name="bad_match_ext", load=Mock(return_value=_Ext))
+    monkeypatch.setattr(extensions, "entry_points", Mock(return_value=[entry]))
+    load_trigger_extensions.cache_clear()
+    try:
+        trig = Trigger(
+            workspace_id=svc_workspace.id,
+            kind="ext_bad_match",
+            name="Bad match",
+            status="online",
+        )
+        outbox.add(trig)
+        await outbox.flush()
+        row = EventOutbox(
+            workspace_id=svc_workspace.id,
+            kind="ext_bad_match",
+            trigger_id=trig.id,
+            occurrence_key=secrets.token_hex(16),
+            payload={"x": 1},
+        )
+        outbox.add(row)
+        await outbox.commit()
+
+        error_log = MagicMock()
+        monkeypatch.setattr(dispatch.logger, "error", error_log)
+        with _capture_outcome_metrics(monkeypatch) as reader:
+            result = await TriggerOutboxDispatcher().dispatch_batch()
+
+        assert (result.delivered, result.partial, result.undelivered) == (1, 0, 1)
+        assert await _row(outbox, row.id) is None
+        (rec,) = await _all_outcomes(outbox, row.id)
+        assert rec.binding_id is None
+        assert rec.status == BindingOutcomeStatus.DROPPED.value
+        assert rec.last_error is not None and "corrupt filter config" in rec.last_error
+        assert _read_counter(
+            reader, "triggers.dispatch.terminal_drops", ("reason", "delivery_status")
+        ) == {("permanent_match_error", "undelivered"): 1}
+        alert_calls = [
+            c
+            for c in error_log.call_args_list
+            if c.kwargs.get("alert_type") == "trigger_dispatch_terminal_drop"
+        ]
+        assert len(alert_calls) == 1
+        assert alert_calls[0].kwargs["reason"] == "permanent_match_error"
+    finally:
+        load_trigger_extensions.cache_clear()
+
+
+async def test_outcome_last_error_and_alert_redact_credentials(
+    outbox: AsyncSession,
+    svc_workspace: Workspace,
+    starts: Starts,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Credentials echoed in permanent start errors are redacted from both
+    trigger_dispatch_outcome.last_error and owner alerts."""
+    fx = await _source_and_trigger(outbox, svc_workspace.id)
+    binding = await _bind_workflow(outbox, fx)
+    row = await _enqueue(outbox, fx)
+    await outbox.commit()
+
+    secret = "sk-live-secret-token-98765"
+    starts.workflow.side_effect = ValueError(f"Authorization: Bearer {secret}")
+    error_log = MagicMock()
+    monkeypatch.setattr(dispatch.logger, "error", error_log)
+
+    await TriggerOutboxDispatcher().dispatch_batch()
+
+    recorded = await _outcomes(outbox, row.id)
+    last_error = recorded[binding.id].last_error
+    assert last_error is not None
+    assert secret not in last_error
+    alert_calls = [
+        c
+        for c in error_log.call_args_list
+        if c.kwargs.get("alert_type") == "trigger_dispatch_terminal_drop"
+    ]
+    assert len(alert_calls) == 1
+    assert secret not in (alert_calls[0].kwargs["error"] or "")

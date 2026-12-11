@@ -7,6 +7,7 @@ from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any, get_args
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -81,6 +82,13 @@ def auth_session(session: AsyncSession, monkeypatch: pytest.MonkeyPatch) -> None
         "tracecat.auth.users.get_async_session_auth_context_manager",
         _session_cm,
     )
+    # Registration otherwise bootstraps the default organization in its own
+    # committed session: the oldest organization in the shared test database,
+    # which belongs to another xdist worker and deadlocks with its tests.
+    monkeypatch.setattr(
+        "tracecat.auth.users.ensure_single_tenant_user_defaults",
+        AsyncMock(return_value=None),
+    )
 
 
 @pytest.fixture
@@ -149,8 +157,10 @@ async def client(
     app.dependency_overrides[get_async_session] = override_session
     _install_handlers(app)
 
+    # Unhandled server errors raise in the test, so a failure shows their
+    # traceback instead of a bare "Internal Server Error" body.
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
+        transport=httpx.ASGITransport(app=app),
         base_url="http://test",
     ) as test_client:
         yield test_client

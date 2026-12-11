@@ -1,0 +1,62 @@
+type: action
+definition:
+  title: List sandboxes for project
+  description: >-
+    Gets a list of sandboxes for a given project.
+  display_group: AWS CodeBuild
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/codebuild/client/list_sandboxes_for_project.html
+  namespace: tools.aws_codebuild
+  name: list_sandboxes_for_project
+  expects:
+    projectName:
+      type: str
+      description: >-
+        The CodeBuild project name.
+    maxResults:
+      type: int | None
+      description: >-
+        The maximum number of sandbox records to be retrieved (1 to 100).
+      default: null
+    sortOrder:
+      type: str | None
+      description: >-
+        The order in which sandbox records should be retrieved. Valid values: `ASCENDING`,
+        `DESCENDING`.
+      default: null
+    nextToken:
+      type: str | None
+      description: >-
+        The next token, if any, to get paginated results. You will get this value from previous
+        execution of list sandboxes.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: list_sandboxes_for_project
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: codebuild
+        method_name: list_sandboxes_for_project
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          projectName: ${{ inputs.projectName }}
+          maxResults: ${{ inputs.maxResults }}
+          sortOrder: ${{ inputs.sortOrder }}
+          nextToken: ${{ inputs.nextToken }}
+  returns: ${{ steps.list_sandboxes_for_project.result }}

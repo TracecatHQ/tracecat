@@ -12,7 +12,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import AbstractAsyncContextManager, nullcontext
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from typing import Any
 
@@ -30,6 +30,7 @@ from tracecat.audit.enums import AuditEventStatus
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
 from tracecat.cases.enums import CaseEventType
+from tracecat.cases.event_schemas import ResponseRunEvent
 from tracecat.cases.schemas import CaseCommentWorkflowStatus
 from tracecat.cases.triggers.audit import audit_comment_workflow_execution
 from tracecat.cases.triggers.outbox import (
@@ -68,6 +69,7 @@ from tracecat.identifiers.workflow import (
 )
 from tracecat.logger import logger
 from tracecat.registry.lock.types import RegistryLock
+from tracecat.response_actions.case_events import record_response_dispatch
 from tracecat.response_actions.service import ResponseActionsService
 from tracecat.sanitization import redact_sensitive_text
 from tracecat.tiers.access import is_org_entitled
@@ -82,6 +84,7 @@ from tracecat.triggers.dispatch_types import (
     WorkflowTarget,
 )
 from tracecat.triggers.enums import TriggerStatus, TriggerTargetType
+from tracecat.triggers.types import KNOWN_TARGET_TYPES
 from tracecat.workflow.executions.enums import TriggerType
 from tracecat.workflow.executions.service import WorkflowExecutionsService
 from tracecat.workflow.management.definitions import WorkflowDefinitionsService
@@ -651,6 +654,8 @@ class CaseTriggerOutboxDispatcher:
                 TriggerBinding.workspace_id == role.workspace_id,
                 TriggerBinding.trigger_id.in_(linked),
                 TriggerBinding.status == TriggerStatus.ONLINE.value,
+                # Case events start built-in targets only.
+                TriggerBinding.target_type.in_(KNOWN_TARGET_TYPES),
             )
             .order_by(TriggerBinding.trigger_id, TriggerBinding.id)
         )
@@ -1024,6 +1029,21 @@ class CaseTriggerOutboxDispatcher:
                     raise CaseTriggerStartUnknownError(trigger.wf_exec_id)
                 case outcome:
                     started = outcome == "started"
+        response_action_id = (
+            trigger.case_activity_response_action_id or trigger.response_action_id
+        )
+        if response_action_id is not None:
+            await record_response_dispatch(
+                session,
+                role,
+                case.id,
+                ResponseRunEvent(
+                    response_action_id=response_action_id,
+                    execution_id=trigger.wf_exec_id,
+                ),
+                origin=event,
+                start_failed_at=None if started else datetime.now(UTC),
+            )
         if not started:
             await session.execute(
                 update(CaseComment)

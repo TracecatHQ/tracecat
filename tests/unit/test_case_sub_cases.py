@@ -39,14 +39,6 @@ pytestmark = pytest.mark.usefixtures("db")
 @pytest.fixture(autouse=True)
 def stub_case_side_effects() -> Iterator[None]:
     with (
-        patch(
-            "tracecat.cases.events.sync_case_duration",
-            new=AsyncMock(return_value=True),
-        ),
-        patch(
-            "tracecat.cases.events.enqueue_case_duration_sync_after_commit",
-            return_value=None,
-        ),
         patch.object(AuditService, "create_event", new_callable=AsyncMock),
         patch.object(CasesService, "has_entitlement", new=AsyncMock(return_value=True)),
         patch.object(

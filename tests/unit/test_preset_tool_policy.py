@@ -1,6 +1,7 @@
 """Policy is independent of whether a tool is authored or skill-derived."""
 
 import uuid
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -262,7 +263,11 @@ async def test_runtime_loads_direct_mcp_metadata_once(
         enable_thinking=False,
         enable_internet_access=False,
     )
-    service = AgentPresetService(AsyncMock(spec=AsyncSession), role=role)
+    session = AsyncMock(spec=AsyncSession)
+    session.execute.return_value = SimpleNamespace(
+        tuples=lambda: SimpleNamespace(all=lambda: [])
+    )
+    service = AgentPresetService(session, role=role)
     monkeypatch.setattr(
         service.skills,
         "get_resolved_skill_refs_for_preset_version",
@@ -299,7 +304,11 @@ async def test_preview_loads_direct_mcp_metadata_once(
         server_type="stdio",
         tools=[],
     )
-    service = AgentPresetService(AsyncMock(spec=AsyncSession), role=role)
+    session = AsyncMock(spec=AsyncSession)
+    session.execute.return_value = SimpleNamespace(
+        tuples=lambda: SimpleNamespace(all=lambda: [])
+    )
+    service = AgentPresetService(session, role=role)
     monkeypatch.setattr(service.skill_tools, "require_entitlement", AsyncMock())
     load = AsyncMock(return_value=[integration])
     monkeypatch.setattr(IntegrationService, "list_mcp_integrations", load)
@@ -329,7 +338,11 @@ async def test_preview_rejects_invalid_direct_selections(
         workspace_id=uuid.uuid4(),
         organization_id=uuid.uuid4(),
     )
-    service = AgentPresetService(AsyncMock(spec=AsyncSession), role=role)
+    session = AsyncMock(spec=AsyncSession)
+    session.execute.return_value = SimpleNamespace(
+        tuples=lambda: SimpleNamespace(all=lambda: [])
+    )
+    service = AgentPresetService(session, role=role)
     monkeypatch.setattr(service.skills, "validate_binding_inputs", AsyncMock())
     monkeypatch.setattr(
         service, "_binding_specs_from_inputs", AsyncMock(return_value=[])

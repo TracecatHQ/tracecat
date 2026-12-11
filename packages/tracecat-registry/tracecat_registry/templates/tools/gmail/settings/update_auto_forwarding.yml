@@ -1,0 +1,58 @@
+type: action
+definition:
+  title: Update auto-forwarding
+  description: >-
+    Updates the auto-forwarding setting for the specified account. A verified forwarding
+    address must be specified when auto-forwarding is enabled. Requires the
+    `gmail.settings.sharing` scope. This method is only available to service account
+    clients that have been delegated domain-wide authority.
+  display_group: Gmail
+  doc_url: https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.settings/updateAutoForwarding
+  namespace: tools.gmail
+  name: update_auto_forwarding
+  secrets:
+    - type: oauth
+      provider_id: google_gmail
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: google_gmail
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional_keys: ["GOOGLE_API_SUBJECT"]
+      optional: true
+  expects:
+    body:
+      # Generic: the vendor rejects null on optional body fields of the AutoForwarding
+      # resource, and a literal params map cannot omit an unset optional.
+      type: dict[str, Any]
+      description: >-
+        AutoForwarding resource. See
+        https://developers.google.com/workspace/gmail/api/reference/rest/v1/AutoForwarding.
+        Fields: enabled (whether all incoming mail is automatically forwarded to another
+        address), emailAddress (email address to which all incoming messages are forwarded;
+        must be a verified member of the forwarding addresses), and disposition (the state
+        that a message should be left in after it has been forwarded:
+        dispositionUnspecified, leaveInInbox, archive, trash, markRead).
+    user_id:
+      type: str
+      description: >-
+        User's email address. The special value `me` can be used to indicate the
+        authenticated user.
+      default: me
+  steps:
+    - ref: update_auto_forwarding
+      action: tools.google_api.call_api
+      args:
+        service_name: gmail
+        version: v1
+        resource: users.settings
+        method_name: updateAutoForwarding
+        access_token: ${{ SECRETS.google_gmail_oauth.GOOGLE_GMAIL_USER_TOKEN || SECRETS.google_gmail_oauth.GOOGLE_GMAIL_SERVICE_TOKEN }}
+        scopes: ["https://www.googleapis.com/auth/gmail.settings.sharing"]
+        params:
+          userId: ${{ inputs.user_id }}
+          body: ${{ inputs.body }}
+  returns: ${{ steps.update_auto_forwarding.result }}

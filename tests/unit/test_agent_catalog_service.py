@@ -954,7 +954,7 @@ async def test_resolve_model_replacement_leaves_non_retired_and_org_rows(
     deprecated = _catalog(
         None,
         "anthropic",
-        "claude-sonnet-4-5",
+        "claude-sonnet-4-6",
         metadata={
             "lifecycle": {
                 "retires_on": "2999-01-01",
@@ -976,7 +976,7 @@ async def test_resolve_model_replacement_leaves_non_retired_and_org_rows(
     service.logger = MagicMock()
     role = _user_role(svc_organization.id)
 
-    for model_name in ("claude-sonnet-4-5", "claude-sonnet-5-5", "not-in-catalog"):
+    for model_name in ("claude-sonnet-4-6", "claude-sonnet-5-5", "not-in-catalog"):
         assert (
             await service.resolve_model_replacement(
                 role=role,
@@ -987,7 +987,7 @@ async def test_resolve_model_replacement_leaves_non_retired_and_org_rows(
             is None
         )
     assert service.logger.warning.call_args.args[0] == (
-        "Model claude-sonnet-4-5 is deprecated and retires on 2999-01-01"
+        "Model claude-sonnet-4-6 is deprecated and retires on 2999-01-01"
     )
     for catalog_id in (org_row.id, None):
         assert (
@@ -1071,7 +1071,7 @@ async def test_resolve_model_replacement_uses_bundled_retired_list(
     """Bundled retirement map resolves stale/missing rows and overrides kept rows."""
     retired_key = ModelKey("openai", "gpt-5.1-codex-max")
     monkeypatch.setattr(
-        "tracecat.agent.catalog.service.get_retired_platform_models",
+        "tracecat.agent.catalog.lifecycle.get_retired_platform_models",
         lambda: {
             retired_key: ModelLifecycle(
                 retires_on=date(2000, 1, 1), replacement="gpt-6-sol"
@@ -1126,6 +1126,53 @@ async def test_resolve_model_replacement_uses_bundled_retired_list(
 
 
 @pytest.mark.anyio
+async def test_catalog_reads_prefer_bundled_retired_lifecycle(
+    session: AsyncSession,
+    svc_organization: Organization,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Catalog reads use the same bundled-first lifecycle as runs."""
+    monkeypatch.setattr(
+        "tracecat.agent.catalog.lifecycle.get_retired_platform_models",
+        lambda: {
+            ModelKey("openai", "gpt-5-chat"): ModelLifecycle(
+                retires_on=date(2000, 1, 1), replacement="gpt-6-sol"
+            )
+        },
+    )
+    session.add_all(
+        [
+            # Moved to the bundled retired list; stored metadata never updated.
+            _catalog(None, "openai", "gpt-5-chat"),
+            _catalog(None, "openai", "gpt-5.1-codex-max", metadata=_retired(None)),
+            _catalog(None, "openai", "gpt-6-sol"),
+            _catalog(svc_organization.id, "openai", "gpt-5-chat"),
+        ]
+    )
+    await session.commit()
+
+    items, _ = await AgentCatalogService(session=session).list_catalog(
+        org_id=svc_organization.id,
+        cursor_params=CursorPaginationParams(limit=10),
+    )
+    lifecycles = {
+        (item.organization_id is None, item.model_name): item.lifecycle
+        for item in items
+    }
+
+    moved = lifecycles[(True, "gpt-5-chat")]
+    assert moved is not None
+    assert moved.status == "retired"
+    assert moved.replacement == "gpt-6-sol"
+    stored = lifecycles[(True, "gpt-5.1-codex-max")]
+    assert stored is not None
+    assert stored.status == "retired"
+    assert stored.replacement is None
+    assert lifecycles[(True, "gpt-6-sol")] is None
+    assert lifecycles[(False, "gpt-5-chat")] is None
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize(
     ("metadata", "auto_migrate", "reads_setting", "looks_up_replacement"),
     [
@@ -1144,7 +1191,7 @@ async def test_resolve_model_replacement_reads_only_what_the_status_needs(
     reads_setting: bool,
     looks_up_replacement: bool,
 ) -> None:
-    row = _catalog(None, "openai", "gpt-5.1-codex-max", metadata=metadata)
+    row = _catalog(None, "openai", "gpt-5.4", metadata=metadata)
     session.add(row)
     await session.commit()
     service = AgentCatalogService(session=session)
@@ -1156,7 +1203,7 @@ async def test_resolve_model_replacement_reads_only_what_the_status_needs(
     await service.resolve_model_replacement(
         role=_user_role(svc_organization.id),
         model_provider="openai",
-        model_name="gpt-5.1-codex-max",
+        model_name="gpt-5.4",
         catalog_id=row.id,
     )
 

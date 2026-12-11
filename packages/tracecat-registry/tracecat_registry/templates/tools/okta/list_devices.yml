@@ -1,0 +1,47 @@
+type: action
+definition:
+  title: List devices
+  description: "Lists all devices with pagination support. You can return a subset of devices that match a supported search criteria using the `search` query parameter."
+  display_group: Okta
+  doc_url: https://developer.okta.com/docs/api/openapi/okta-management/management/tags/device/#tag/Device/operation/listDevices
+  namespace: tools.okta
+  name: list_devices
+  secrets:
+    - name: okta
+      keys: ["OKTA_API_TOKEN"]
+  expects:
+    after:
+      type: str | None
+      description: "The cursor to use for pagination. It is an opaque string that specifies your current location in the list and is obtained from the `Link` response header."
+      default: null
+    limit:
+      type: int | None
+      description: "A limit on the number of objects to return (recommend `20`). Maximum 200."
+      default: null
+    search:
+      type: str | None
+      description: "A SCIM filter expression that filters the results. Searches include all device `profile` properties and the device `id`, `status`, and `lastUpdated` properties. For example, `status eq \"ACTIVE\"`."
+      default: null
+    expand:
+      type: str | None
+      description: "Includes associated user details and management status for the device in the `_embedded` attribute. One of `user` or `userSummary`."
+      default: null
+    base_url:
+      type: str | None
+      description: "Okta organization URL, for example https://example.okta.com. Used only when the `okta.base_url` workspace variable is not set."
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ VARS.okta.base_url || inputs.base_url }}/api/v1/devices
+        method: GET
+        headers:
+          Authorization: "SSWS ${{ SECRETS.okta.OKTA_API_TOKEN }}"
+          Accept: application/json
+        params:
+          after: ${{ inputs.after }}
+          limit: ${{ inputs.limit }}
+          search: ${{ inputs.search }}
+          expand: ${{ inputs.expand }}
+  returns: ${{ steps.request.result }}

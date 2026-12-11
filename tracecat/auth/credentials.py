@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import secrets
 import uuid
 from contextlib import contextmanager
 from functools import partial
@@ -42,7 +41,7 @@ from tracecat.auth.ip_allowlist_enforcement import (
 )
 from tracecat.auth.last_used import touch_credential_last_used
 from tracecat.auth.mfa.dependencies import VerifiedMfaSession, enforce_step_up
-from tracecat.auth.secrets import get_service_key
+from tracecat.auth.secrets import verify_service_key
 from tracecat.auth.types import PlatformRole, Role
 from tracecat.auth.users import (
     current_active_user,
@@ -55,6 +54,7 @@ from tracecat.contexts import (
     ExecutorProvenance,
     ctx_agent_session_id,
     ctx_executor_provenance,
+    ctx_request_user_id,
     ctx_role,
     ctx_trigger_chain,
 )
@@ -291,7 +291,7 @@ async def _authenticate_service(
         msg = f"x-tracecat-role-service-id {service_role_id!r} invalid or not allowed"
         logger.error(msg)
         raise HTTP_EXC(msg)
-    if not secrets.compare_digest(api_key, get_service_key()):
+    if not verify_service_key(api_key):
         logger.error("Could not validate service key")
         raise UNAUTHORIZED_EXCEPTION
     user_id = (
@@ -838,6 +838,7 @@ async def _role_dependency(
     service_key = internal_service_key or api_key
 
     if user and allow_user:
+        ctx_request_user_id.set(user.id)
         # Membership and org resolution happen before we know the final role.
         # Use an auth-safe context for this phase so deny-default RLS does not
         # block legitimate membership checks.
@@ -893,6 +894,9 @@ async def _role_dependency(
         await enforce_org_ip_allowlist(
             role.organization_id,
             bypass=user is not None and user.is_superuser,
+            role=role,
+            operation="api_request",
+            session=session,
         )
     # Validate structural requirements and compute scopes
     role = await _validate_role(
@@ -1470,17 +1474,22 @@ async def _require_superuser(
     The platform admin IP allowlist is checked after the superuser check so
     non-superusers never learn whether one is configured.
     """
+    ctx_request_user_id.set(user.id)
     if not user.is_superuser:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Forbidden",
         )
-    await enforce_platform_admin_ip_allowlist()
-    return PlatformRole(
+    platform_role = PlatformRole(
         type="user",
         user_id=user.id,
         service_id="tracecat-api",
     )
+    await enforce_platform_admin_ip_allowlist(
+        role=platform_role,
+        operation="platform_admin_request",
+    )
+    return platform_role
 
 
 require_superuser = _require_superuser

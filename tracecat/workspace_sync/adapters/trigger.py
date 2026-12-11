@@ -26,6 +26,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
+from typing import Literal, TypedDict
 
 import yaml
 from pydantic import BaseModel
@@ -151,7 +152,7 @@ class TriggerAdapter(FlatManifestAdapter):
 
         The service lists only kinds the organization is entitled to.
         """
-        if workspace_service.is_managed_rollout:
+        if workspace_service.is_managed_writer:
             return ResourceProjection(specs={}, resources=[])
         triggers = await _list_triggers(_service(workspace_service))
         if not triggers:
@@ -299,7 +300,7 @@ class TriggerAdapter(FlatManifestAdapter):
         ``commit_spec``: references are checked against it, so an unchanged
         table or target still counts as in the commit.
         """
-        if workspace_service.is_managed_rollout or not workspace_spec.triggers:
+        if workspace_service.is_managed_writer or not workspace_spec.triggers:
             return []
         commit = workspace_service.commit_spec or workspace_spec
         service = _service(workspace_service)
@@ -404,6 +405,32 @@ def _settings_spec(
             raise ValueError(f"{trigger.kind.value!r} triggers do not sync")
 
 
+class _MissingTableFeedDetails(TypedDict):
+    """Structured diagnostic details when a trigger's table is missing."""
+
+    code: Literal["trigger_table_not_found"]
+    table: str
+
+
+class _MissingSourceFeedDetails(TypedDict):
+    """Structured diagnostic details when a trigger's event source is missing."""
+
+    code: Literal["trigger_source_not_found"]
+    event_source: str
+
+
+type _MissingFeedDetails = _MissingTableFeedDetails | _MissingSourceFeedDetails
+
+
+class _SkippedBindingDetails(TypedDict):
+    """Structured diagnostic details when a trigger binding's target is missing."""
+
+    code: Literal["trigger_binding_target_not_found"]
+    trigger: str
+    target_type: Literal["workflow", "agent"]
+    target: str
+
+
 def _missing_feed(
     spec: WorkspaceSpec, path: str, trigger: TriggerResourceSpec
 ) -> PullDiagnostic | None:
@@ -416,7 +443,7 @@ def _missing_feed(
                 f"Trigger {trigger.name!r} fires on table {table!r}, "
                 "which is not in this commit"
             )
-            details: dict[str, str] = {
+            details: _MissingFeedDetails = {
                 "code": "trigger_table_not_found",
                 "table": table,
             }
@@ -433,7 +460,7 @@ def _missing_feed(
         workflow_title=trigger.name,
         error_type="dependency",
         message=message,
-        details=details,
+        details=dict(details),
     )
 
 
@@ -733,6 +760,12 @@ def _skipped_binding(
 ) -> PullDiagnostic:
     target_type, target = binding.target_key()
     noun = "workflow" if target_type == "workflow" else "agent"
+    details: _SkippedBindingDetails = {
+        "code": "trigger_binding_target_not_found",
+        "trigger": source_id,
+        "target_type": target_type,
+        "target": target,
+    }
     return PullDiagnostic(
         workflow_path=path,
         workflow_title=trigger.name,
@@ -743,12 +776,7 @@ def _skipped_binding(
             "binding is created, and an existing one is removed. Push the "
             "target with the trigger to keep it."
         ),
-        details={
-            "code": "trigger_binding_target_not_found",
-            "trigger": source_id,
-            "target_type": target_type,
-            "target": target,
-        },
+        details=dict(details),
     )
 
 

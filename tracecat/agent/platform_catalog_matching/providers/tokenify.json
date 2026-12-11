@@ -1,0 +1,7 @@
+{"provider": {"name":"Tokenify","api":"https://api.tokenify.dev/v1","has_logo":true}, "models": [
+{"id":"deepseek/deepseek-v4-flash","base_model":"deepseek/deepseek-v4-flash-0731","price":{"input_cost_per_token":2.2e-7,"cache_read_input_token_cost":1.4e-8,"output_cost_per_token":6.6e-7},"reasoning_levels":["off","low","high","max"]},
+{"id":"deepseek/deepseek-v4-pro","base_model":"deepseek/deepseek-v4-pro-0813","price":{"input_cost_per_token":6.6e-7,"cache_read_input_token_cost":4.4e-8,"output_cost_per_token":1.98e-6},"reasoning_levels":["off","low","high","max"]},
+{"id":"deepseek/deepseek-v4.1-flash","base_model":"deepseek/deepseek-v4.1-flash","price":{"input_cost_per_token":1.5e-7,"cache_read_input_token_cost":6e-9,"output_cost_per_token":6e-7},"reasoning_levels":["off","low","high","max"]},
+{"id":"z-ai/glm-5.2","base_model":"zhipuai/glm-5.2","price":{"input_cost_per_token":7e-7,"cache_read_input_token_cost":2.6e-7,"output_cost_per_token":2.2e-6},"reasoning_levels":["off","high","max"]},
+{"id":"z-ai/glm-5.3-flash","base_model":"zhipuai/glm-5.3-flash","price":{"input_cost_per_token":1.5e-7,"cache_read_input_token_cost":3e-8,"output_cost_per_token":5e-7},"input_modalities":["text","image/jpeg","image/png","video/mp4","video/x-matroska","video/quicktime"],"reasoning_levels":["low","high","max"]}
+]}

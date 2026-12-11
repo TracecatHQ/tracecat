@@ -36,6 +36,10 @@ import { useCases } from "@/hooks/use-cases"
 import { useEntitlements } from "@/hooks/use-entitlements"
 import { useWorkspaceDetails, useWorkspaceMembers } from "@/hooks/use-workspace"
 import {
+  durationColumnId,
+  parseDurationColumnId,
+} from "@/lib/cases/duration-columns"
+import {
   useCaseDropdownDefinitions,
   useCaseDurationDefinitions,
   useCaseFields,
@@ -94,7 +98,7 @@ export default function CasesPage() {
       }
     }
     if (caseAddonsEnabled && caseDurationDefinitions) {
-      for (const d of caseDurationDefinitions) ids.add(`duration:${d.id}`)
+      for (const d of caseDurationDefinitions) ids.add(durationColumnId(d.id))
     }
     return ids
   }, [
@@ -235,19 +239,25 @@ function CasesPageBody({
       .filter((fieldId) => validFieldIds.has(fieldId))
   }, [caseFields, visibleColumnIds])
 
-  const includeDurations = useMemo(() => {
+  // Compute only the durations shown as columns, not every definition.
+  const durationDefinitionIds = useMemo(() => {
     if (!caseAddonsEnabled || !caseDurationDefinitions) {
-      return false
+      return []
     }
-    const durationColumnIds = new Set(
-      caseDurationDefinitions.map((definition) => `duration:${definition.id}`)
+    const definitionIds = new Set(
+      caseDurationDefinitions.map((definition) => definition.id)
     )
-    return visibleColumnIds.some((columnId) => durationColumnIds.has(columnId))
+    return visibleColumnIds
+      .map(parseDurationColumnId)
+      .filter(
+        (definitionId): definitionId is string =>
+          definitionId !== null && definitionIds.has(definitionId)
+      )
   }, [caseAddonsEnabled, caseDurationDefinitions, visibleColumnIds])
 
   const casesResult = useCases({
     fieldIds: selectedFieldIds,
-    includeDurations,
+    durationDefinitionIds,
     view: activeView.mapped ?? undefined,
   })
   const viewControls = useCaseViewControls({
@@ -290,6 +300,7 @@ function CasesPageBody({
     setDropdownSortDirection,
     setUpdatedAfter,
     setCreatedAfter,
+    setCreatedTimeOfDay,
     setIncludeSubCases,
     totalFilteredCaseEstimate,
     isCountCapped,
@@ -367,6 +378,7 @@ function CasesPageBody({
         onTagSortDirectionChange={setTagSortDirection}
         onUpdatedAfterChange={setUpdatedAfter}
         onCreatedAfterChange={setCreatedAfter}
+        onCreatedTimeOfDayChange={setCreatedTimeOfDay}
         onIncludeSubCasesChange={setIncludeSubCases}
         dropdownDefinitions={
           caseAddonsEnabled ? dropdownDefinitions : undefined

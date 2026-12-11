@@ -10,7 +10,10 @@ import orjson
 from tracecat import config
 from tracecat.logger.redaction import redact_url_secrets
 from tracecat.triggers.ingest.aws_sns.types import SnsTopic
-from tracecat.triggers.managed_sns.client import ManagedSnsClientError
+from tracecat.triggers.managed_sns.client import (
+    ManagedSnsClientError,
+    ManagedSnsErrorCode,
+)
 from tracecat.triggers.schemas import aws_partition_for_region
 
 TOPIC_ARN_KEY = "topic_arn"
@@ -93,23 +96,27 @@ def build_managed_topic_policy(
 
 _PERMISSION_CODES = frozenset(
     {
-        "AccessDenied",
-        "AccessDeniedException",
-        "AuthorizationError",
-        "AuthorizationErrorException",
-        "InvalidClientTokenId",
-        "UnrecognizedClientException",
+        ManagedSnsErrorCode.ACCESS_DENIED,
+        ManagedSnsErrorCode.ACCESS_DENIED_EXCEPTION,
+        ManagedSnsErrorCode.AUTHORIZATION_ERROR,
+        ManagedSnsErrorCode.AUTHORIZATION_ERROR_EXCEPTION,
+        ManagedSnsErrorCode.INVALID_CLIENT_TOKEN_ID,
+        ManagedSnsErrorCode.UNRECOGNIZED_CLIENT_EXCEPTION,
     }
 )
 _INVALID_PARAMETER_CODES = frozenset(
-    {"InvalidParameter", "InvalidParameterException", "InvalidParameterValue"}
+    {
+        ManagedSnsErrorCode.INVALID_PARAMETER,
+        ManagedSnsErrorCode.INVALID_PARAMETER_EXCEPTION,
+        ManagedSnsErrorCode.INVALID_PARAMETER_VALUE,
+    }
 )
 
 
 def format_provisioning_error(exc: ManagedSnsClientError, *, region: str) -> str:
     """Turn a structured SNS client error into a safe, user-actionable message."""
     code = exc.code
-    if code == "OptInRequired":
+    if code == ManagedSnsErrorCode.OPT_IN_REQUIRED:
         message = (
             f"AWS region {region} is not enabled on this deployment's AWS account."
             f" Ask your Tracecat administrator to enable {region} or choose"
@@ -121,13 +128,13 @@ def format_provisioning_error(exc: ManagedSnsClientError, *, region: str) -> str
             " Ask your Tracecat administrator to verify the background worker"
             " IAM role and credentials."
         )
-    elif code == "TopicLimitExceeded":
+    elif code == ManagedSnsErrorCode.TOPIC_LIMIT_EXCEEDED:
         message = (
             f"AWS SNS topic quota reached in region {region}. Delete unused"
             " event sources or ask your administrator to raise the SNS topic"
             " limit."
         )
-    elif code == "SubscriptionLimitExceeded":
+    elif code == ManagedSnsErrorCode.SUBSCRIPTION_LIMIT_EXCEEDED:
         message = (
             f"AWS SNS subscription quota reached in region {region}. Ask your"
             " administrator to raise the SNS subscription limit."

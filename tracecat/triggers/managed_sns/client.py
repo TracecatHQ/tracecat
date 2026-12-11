@@ -14,6 +14,7 @@ from __future__ import annotations
 from collections.abc import AsyncGenerator, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import Any, Literal, Protocol
 
 import aioboto3
@@ -22,34 +23,76 @@ from botocore.exceptions import BotoCoreError, ClientError
 
 from tracecat.exceptions import TracecatException
 
+type ManagedSnsAction = Literal[
+    "CreateTopic",
+    "SetTopicAttributes",
+    "ListSubscriptionsByTopic",
+    "Subscribe",
+    "Unsubscribe",
+    "DeleteTopic",
+    "GetCallerIdentity",
+]
+
+
+class ManagedSnsErrorCode(StrEnum):
+    """Known AWS SNS and STS error codes handled by managed SNS provisioning."""
+
+    ACCESS_DENIED = "AccessDenied"
+    ACCESS_DENIED_EXCEPTION = "AccessDeniedException"
+    AUTHORIZATION_ERROR = "AuthorizationError"
+    AUTHORIZATION_ERROR_EXCEPTION = "AuthorizationErrorException"
+    ENDPOINT_DISABLED = "EndpointDisabled"
+    INVALID_CLIENT_TOKEN_ID = "InvalidClientTokenId"
+    INVALID_PARAMETER = "InvalidParameter"
+    INVALID_PARAMETER_EXCEPTION = "InvalidParameterException"
+    INVALID_PARAMETER_VALUE = "InvalidParameterValue"
+    INVALID_RESPONSE = "InvalidResponse"
+    INVALID_SECURITY = "InvalidSecurity"
+    NOT_FOUND = "NotFound"
+    NOT_FOUND_EXCEPTION = "NotFoundException"
+    OPT_IN_REQUIRED = "OptInRequired"
+    REGION_DISABLED_EXCEPTION = "RegionDisabledException"
+    REQUEST_LIMIT_EXCEEDED = "RequestLimitExceeded"
+    SUBSCRIPTION_LIMIT_EXCEEDED = "SubscriptionLimitExceeded"
+    THROTTLED = "Throttled"
+    THROTTLING = "Throttling"
+    THROTTLING_EXCEPTION = "ThrottlingException"
+    TOO_MANY_REQUESTS_EXCEPTION = "TooManyRequestsException"
+    TOPIC_LIMIT_EXCEEDED = "TopicLimitExceeded"
+    UNKNOWN = "Unknown"
+    UNRECOGNIZED_CLIENT_EXCEPTION = "UnrecognizedClientException"
+
+
 # Codes where a retry cannot succeed without a config or IAM change.
 _PERMANENT_ERROR_CODES = frozenset(
     {
-        "AccessDenied",
-        "AccessDeniedException",
-        "AuthorizationError",
-        "AuthorizationErrorException",
-        "EndpointDisabled",
-        "InvalidClientTokenId",
-        "InvalidParameter",
-        "InvalidParameterException",
-        "InvalidParameterValue",
-        "InvalidSecurity",
-        "OptInRequired",
-        "RegionDisabledException",
-        "SubscriptionLimitExceeded",
-        "TopicLimitExceeded",
-        "UnrecognizedClientException",
+        ManagedSnsErrorCode.ACCESS_DENIED,
+        ManagedSnsErrorCode.ACCESS_DENIED_EXCEPTION,
+        ManagedSnsErrorCode.AUTHORIZATION_ERROR,
+        ManagedSnsErrorCode.AUTHORIZATION_ERROR_EXCEPTION,
+        ManagedSnsErrorCode.ENDPOINT_DISABLED,
+        ManagedSnsErrorCode.INVALID_CLIENT_TOKEN_ID,
+        ManagedSnsErrorCode.INVALID_PARAMETER,
+        ManagedSnsErrorCode.INVALID_PARAMETER_EXCEPTION,
+        ManagedSnsErrorCode.INVALID_PARAMETER_VALUE,
+        ManagedSnsErrorCode.INVALID_SECURITY,
+        ManagedSnsErrorCode.OPT_IN_REQUIRED,
+        ManagedSnsErrorCode.REGION_DISABLED_EXCEPTION,
+        ManagedSnsErrorCode.SUBSCRIPTION_LIMIT_EXCEEDED,
+        ManagedSnsErrorCode.TOPIC_LIMIT_EXCEEDED,
+        ManagedSnsErrorCode.UNRECOGNIZED_CLIENT_EXCEPTION,
     }
 )
-_NOT_FOUND_CODES = frozenset({"NotFound", "NotFoundException"})
+_NOT_FOUND_CODES = frozenset(
+    {ManagedSnsErrorCode.NOT_FOUND, ManagedSnsErrorCode.NOT_FOUND_EXCEPTION}
+)
 _THROTTLING_CODES = frozenset(
     {
-        "Throttled",
-        "Throttling",
-        "ThrottlingException",
-        "TooManyRequestsException",
-        "RequestLimitExceeded",
+        ManagedSnsErrorCode.THROTTLED,
+        ManagedSnsErrorCode.THROTTLING,
+        ManagedSnsErrorCode.THROTTLING_EXCEPTION,
+        ManagedSnsErrorCode.TOO_MANY_REQUESTS_EXCEPTION,
+        ManagedSnsErrorCode.REQUEST_LIMIT_EXCEEDED,
     }
 )
 
@@ -69,6 +112,14 @@ _CLIENT_CONFIG = AioConfig(
 
 
 @dataclass(frozen=True, slots=True)
+class AwsCallerIdentity:
+    """Worker AWS partition and account ID from ``sts:GetCallerIdentity``."""
+
+    partition: str
+    account_id: str
+
+
+@dataclass(frozen=True, slots=True)
 class SnsSubscription:
     """One SNS subscription returned by ``ListSubscriptionsByTopic``."""
 
@@ -85,7 +136,7 @@ class SnsSubscription:
 class ManagedSnsClientError(TracecatException):
     """Structured SNS API error without secret URLs or raw AWS error text."""
 
-    def __init__(self, *, action: str, code: str, retryable: bool) -> None:
+    def __init__(self, *, action: ManagedSnsAction, code: str, retryable: bool) -> None:
         super().__init__(f"SNS {action} failed ({code})")
         self.action = action
         self.code = code
@@ -135,8 +186,8 @@ class ManagedSnsClient(Protocol):
         """Delete a topic; a missing one counts as deleted."""
         ...
 
-    async def get_caller_identity(self, *, fallback_region: str) -> tuple[str, str]:
-        """Return the worker's ``(partition, account_id)``.
+    async def get_caller_identity(self, *, fallback_region: str) -> AwsCallerIdentity:
+        """Return the worker's AWS partition and account ID.
 
         Calls STS in the worker's own region, or in ``fallback_region`` when
         the worker has none configured.
@@ -144,9 +195,11 @@ class ManagedSnsClient(Protocol):
         ...
 
 
-def _wrap_client_error(action: str, exc: ClientError) -> ManagedSnsClientError:
+def _wrap_client_error(
+    action: ManagedSnsAction, exc: ClientError
+) -> ManagedSnsClientError:
     """Keep only the AWS error code: messages can echo the secret endpoint URL."""
-    code = str(exc.response.get("Error", {}).get("Code") or "Unknown")
+    code = str(exc.response.get("Error", {}).get("Code") or ManagedSnsErrorCode.UNKNOWN)
     retryable = code not in _PERMANENT_ERROR_CODES and code not in _NOT_FOUND_CODES
     return ManagedSnsClientError(action=action, code=code, retryable=retryable)
 
@@ -169,7 +222,10 @@ class Aioboto3ManagedSnsClient:
 
     @asynccontextmanager
     async def _client(
-        self, service: Literal["sns", "sts"], region: str, action: str
+        self,
+        service: Literal["sns", "sts"],
+        region: str,
+        action: ManagedSnsAction,
     ) -> AsyncGenerator[Any]:
         # aiobotocore clients are dynamically typed, hence ``Any``.
         self._heartbeat()
@@ -255,7 +311,7 @@ class Aioboto3ManagedSnsClient:
             if not exc.is_not_found:
                 raise
 
-    async def get_caller_identity(self, *, fallback_region: str) -> tuple[str, str]:
+    async def get_caller_identity(self, *, fallback_region: str) -> AwsCallerIdentity:
         # The worker's own region first: STS may be off in an opt-in source region.
         region = self._session.region_name or fallback_region
         async with self._client("sts", region, "GetCallerIdentity") as sts:
@@ -263,9 +319,11 @@ class Aioboto3ManagedSnsClient:
         account_id = str(response.get("Account") or "")
         if not account_id:
             raise ManagedSnsClientError(
-                action="GetCallerIdentity", code="InvalidResponse", retryable=True
+                action="GetCallerIdentity",
+                code=ManagedSnsErrorCode.INVALID_RESPONSE,
+                retryable=True,
             )
         # The caller ARN looks like arn:<partition>:sts::<account>:assumed-role/...
         arn_parts = str(response.get("Arn") or "").split(":")
         partition = arn_parts[1] if len(arn_parts) > 1 and arn_parts[1] else "aws"
-        return (partition, account_id)
+        return AwsCallerIdentity(partition=partition, account_id=account_id)

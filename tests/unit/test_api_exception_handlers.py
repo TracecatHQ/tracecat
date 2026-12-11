@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import uuid
 from unittest.mock import Mock
 
 import orjson
@@ -41,6 +42,7 @@ from tracecat.api.common import (
     temporal_rpc_exception_handler,
     tracecat_exception_handler,
 )
+from tracecat.contexts import ctx_request_user_id
 from tracecat.db.errors import CONNECTION_LOST_ERRORS
 from tracecat.exceptions import (
     ScopeDeniedError,
@@ -644,3 +646,39 @@ def test_deeply_nested_rejected_input_returns_422(depth: int) -> None:
     [error] = response.json()["detail"]
     assert error["type"] == "missing"
     assert "input" not in error
+
+
+def test_http_error_log_attributes_the_caller(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A denied request is logged with who sent it and from where, so a probe
+    # can be traced back to its source.
+    logged = Mock()
+    monkeypatch.setattr(api_common, "logger", logged)
+    user_id = uuid.uuid4()
+    app = FastAPI()
+    app.add_exception_handler(HTTPException, api_common.http_exception_handler)
+
+    async def denied() -> None:
+        ctx_request_user_id.set(user_id)
+        raise HTTPException(403, "Forbidden")
+
+    app.add_api_route("/denied", denied, methods=["GET"])
+    with TestClient(app, client=("10.0.0.5", 50000)) as client:
+        response = client.get(
+            "/denied",
+            headers={
+                "X-Forwarded-For": "203.0.113.7",
+                "User-Agent": "Mozilla/5.0 (synthetic-recon)",
+                "Cookie": "session=synthetic-cookie",
+            },
+        )
+
+    assert response.status_code == 403
+    logged.warning.assert_called_once()
+    kwargs = logged.warning.call_args.kwargs
+    assert kwargs["client_ip"] == "203.0.113.7"
+    assert kwargs["user_agent_raw"] == "Mozilla/5.0 (synthetic-recon)"
+    assert kwargs["user_id"] == str(user_id)
+    assert kwargs["credentials"] == ["cookie"]
+    assert "synthetic-cookie" not in repr(logged.warning.call_args)

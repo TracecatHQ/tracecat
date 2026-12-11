@@ -4,10 +4,34 @@ import re
 import traceback
 from collections.abc import Callable, Coroutine, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Final
 
 from tracecat.exceptions import TracecatException
 from tracecat.secrets.constants import MASK_VALUE
+
+DEFAULT_MASK_MAX_DEPTH: Final = 256
+
+
+class MaskTraversalLimitError(TracecatException):
+    """Raised when secret masking exceeds node or nesting-depth guardrails."""
+
+
+@dataclass(slots=True)
+class _MaskWalkBudget:
+    remaining_nodes: int | None
+    max_depth: int
+
+    def consume(self, depth: int) -> None:
+        if depth > self.max_depth:
+            raise MaskTraversalLimitError(
+                f"Object nesting exceeded maximum secret-masking depth ({self.max_depth})"
+            )
+        if self.remaining_nodes is not None:
+            if self.remaining_nodes <= 0:
+                raise MaskTraversalLimitError(
+                    "Object size exceeded maximum secret-masking node budget"
+                )
+            self.remaining_nodes -= 1
 
 
 def _compile_mask_pattern(
@@ -44,21 +68,57 @@ def apply_masks(value: str, masks: Iterable[str]) -> str:
 
 
 def _apply_masks_object[T](
-    obj: T, pattern: re.Pattern[str] | None, *, mask_keys: bool = False
+    obj: T,
+    pattern: re.Pattern[str] | None,
+    *,
+    mask_keys: bool = False,
+    budget: _MaskWalkBudget | None = None,
+    depth: int = 0,
 ) -> T:
+    if pattern is None:
+        return obj
+    active_budget = (
+        budget
+        if budget is not None
+        else _MaskWalkBudget(remaining_nodes=None, max_depth=DEFAULT_MASK_MAX_DEPTH)
+    )
+    active_budget.consume(depth)
     match obj:
         case str():
             return _apply_mask_pattern(obj, pattern)  # ty: ignore[invalid-explicit-return]
+        case bytes() | bytearray():
+            return obj
         case Sequence():
             masked_sequence = (
-                _apply_masks_object(item, pattern, mask_keys=mask_keys) for item in obj
+                _apply_masks_object(
+                    item,
+                    pattern,
+                    mask_keys=mask_keys,
+                    budget=active_budget,
+                    depth=depth + 1,
+                )
+                for item in obj
             )
             return type(obj)(masked_sequence)  # ty: ignore[too-many-positional-arguments]
         case Mapping():
             masked_items = (
                 (
-                    _apply_masks_object(k, pattern, mask_keys=True) if mask_keys else k,
-                    _apply_masks_object(v, pattern, mask_keys=mask_keys),
+                    _apply_masks_object(
+                        k,
+                        pattern,
+                        mask_keys=True,
+                        budget=active_budget,
+                        depth=depth + 1,
+                    )
+                    if mask_keys
+                    else k,
+                    _apply_masks_object(
+                        v,
+                        pattern,
+                        mask_keys=mask_keys,
+                        budget=active_budget,
+                        depth=depth + 1,
+                    ),
                 )
                 for k, v in obj.items()
             )
@@ -73,12 +133,19 @@ def apply_masks_object[T](
     *,
     include_short: bool = False,
     mask_keys: bool = False,
+    max_nodes: int | None = None,
+    max_depth: int = DEFAULT_MASK_MAX_DEPTH,
 ) -> T:
     """Mask secret values in strings, sequences, and mappings."""
+    pattern = _compile_mask_pattern(masks, include_short=include_short)
+    if pattern is None:
+        return obj
+    budget = _MaskWalkBudget(remaining_nodes=max_nodes, max_depth=max_depth)
     return _apply_masks_object(
         obj,
-        _compile_mask_pattern(masks, include_short=include_short),
+        pattern,
         mask_keys=mask_keys,
+        budget=budget,
     )
 
 
@@ -150,7 +217,10 @@ def mask_exception(exc: BaseException, masks: Iterable[str]) -> Exception:
     detail = getattr(exc, "detail", None)
     masked = MaskedSecretError(masked_message)
     if detail is not None:
-        masked.detail = _apply_masks_object(detail, pattern, mask_keys=True)
+        try:
+            masked.detail = _apply_masks_object(detail, pattern, mask_keys=True)
+        except MaskTraversalLimitError:
+            masked.detail = None
     if exc.__traceback__ is not None:
         masked.captured = CapturedFailure.from_exc(exc)
     return masked

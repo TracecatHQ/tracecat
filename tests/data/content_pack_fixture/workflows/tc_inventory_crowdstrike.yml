@@ -1,0 +1,77 @@
+type: workflow
+version: 1
+alias: tc_inventory_crowdstrike
+schedules:
+  - status: offline
+    every: 3600
+definition:
+  title: CrowdStrike device inventory
+  description: Syncs endpoints from CrowdStrike Falcon into the tc_devices table.
+  entrypoint:
+    ref: list_hosts
+  actions:
+    - ref: list_hosts
+      action: tools.crowdstrike.list_hosts
+      description: List CrowdStrike Falcon host IDs.
+      args:
+        limit: 500
+    - ref: check_list_hosts
+      action: core.require
+      description: >-
+        Fail the run when CrowdStrike rejects the request. FalconPy returns
+        errors such as a 401 as data instead of raising.
+      depends_on:
+        - list_hosts
+      args:
+        conditions: ${{ ACTIONS.list_hosts.result.status_code == 200 }}
+    - ref: get_hosts
+      action: tools.crowdstrike.get_hosts
+      description: Fetch device details for returned host IDs.
+      depends_on:
+        - check_list_hosts
+      run_if: ${{ FN.not_empty(ACTIONS.list_hosts.result.body.resources || '') }}
+      args:
+        ids: ${{ ACTIONS.list_hosts.result.body.resources }}
+    - ref: check_get_hosts
+      action: core.require
+      description: Fail the run when CrowdStrike rejects the host details request.
+      depends_on:
+        - get_hosts
+      run_if: ${{ FN.not_empty(ACTIONS.list_hosts.result.body.resources || '') }}
+      args:
+        conditions: ${{ ACTIONS.get_hosts.result.status_code == 200 }}
+    - ref: normalize_devices
+      action: core.transform.apply
+      description: Normalize CrowdStrike host details into tc_devices rows.
+      depends_on:
+        - check_get_hosts
+      run_if: ${{ FN.not_empty(ACTIONS.get_hosts.result.body.resources || '') }}
+      args:
+        value: ${{ ACTIONS.get_hosts.result.body.resources }}
+        python_lambda: >-
+          lambda hosts: [
+            {
+              "hostname": h.get("hostname") or h.get("device_id") or "",
+              "ip": h.get("local_ip") or h.get("external_ip") or "",
+              "os": h.get("os_version") or h.get("platform_name") or "",
+              "owner": h.get("last_login_user") or "",
+              "source": "crowdstrike",
+              "source_id": f"crowdstrike:{h.get('device_id', '')}",
+              "last_seen_at": h.get("last_seen"),
+            }
+            for h in (hosts or [])
+            if h and h.get("device_id")
+          ]
+    - ref: write_devices
+      action: core.table.insert_rows
+      description: Upsert normalized CrowdStrike devices into tc_devices.
+      depends_on:
+        - normalize_devices
+      run_if: ${{ FN.not_empty(ACTIONS.normalize_devices.result || '') }}
+      args:
+        table: tc_devices
+        rows_data: ${{ ACTIONS.normalize_devices.result }}
+        upsert: true
+  returns:
+    source: crowdstrike
+    devices_synced: ${{ ACTIONS.write_devices.result || 0 }}

@@ -15,11 +15,13 @@ repos:
         args:
           - --unsafe
         exclude: ^deployments/helm/.*/templates/
+      # Bundled provider logos are byte-for-byte copies of models.dev's.
       - id: end-of-file-fixer
+        exclude: ^tracecat/agent/platform_catalog_matching/logos/
       - id: trailing-whitespace
-        exclude: \.patch$
+        exclude: (\.patch$|^tracecat/agent/platform_catalog_matching/logos/)
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.14.7
+    rev: v0.15.0
     hooks:
       - id: ruff-check
         args:
@@ -53,6 +55,11 @@ repos:
         types: [python]
         pass_filenames: false
         require_serial: true
+      - id: typing-hygiene
+        name: python typing hygiene
+        entry: uv run python -P scripts/check_typing_hygiene.py --staged --files
+        language: system
+        types: [python]
       - id: biome-check
         name: frontend biome check
         entry: bash -c "pnpm -C frontend check"

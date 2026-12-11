@@ -111,6 +111,7 @@ class _CachedOrgManifest:
     json_size: int
 
 
+# cachetools' runtime LRUCache/TTLCache classes are unsubscriptable without types-cachetools.
 _platform_manifests: LRUCache[uuid.UUID, RegistryVersionManifest] = LRUCache(  # ty: ignore[invalid-type-form]
     maxsize=PLATFORM_MANIFEST_CACHE_SIZE
 )
@@ -130,9 +131,18 @@ _MINIMAL_ACTIONS_ADAPTER = TypeAdapter(list[RegistryActionReadMinimal])
 
 
 @dataclass(frozen=True, slots=True)
+class _RepositoryState:
+    """Repository identity and active version included in action-list cache keys."""
+
+    id: uuid.UUID
+    origin: str
+    current_version_id: uuid.UUID | None
+
+
+@dataclass(frozen=True, slots=True)
 class _ActionListCacheKey:
     organization_id: uuid.UUID
-    repositories: tuple[tuple[uuid.UUID, str, uuid.UUID | None], ...]
+    repositories: tuple[_RepositoryState, ...]
     entitlements: frozenset[str]
     custom_registry_enabled: bool
     include_locked: bool
@@ -155,7 +165,7 @@ REGISTRY_STATE_CACHE_MAX_ORGS = 4096
 class _RegistryState:
     read_started_at: float
     """The cache timer when the reads began; the TTL counts from here."""
-    repositories: tuple[tuple[uuid.UUID, str, uuid.UUID | None], ...]
+    repositories: tuple[_RepositoryState, ...]
     entitlements: frozenset[str]
     custom_registry_enabled: bool
 
@@ -446,8 +456,8 @@ class RegistryActionsService(BaseOrgService):
 
     async def _current_repository_states(
         self,
-    ) -> tuple[tuple[uuid.UUID, str, uuid.UUID | None], ...]:
-        """Return (ID, origin, current version ID) for every listed repository."""
+    ) -> tuple[_RepositoryState, ...]:
+        """Return repository state for every listed repository."""
         org_statement = select(
             RegistryRepository.id,
             RegistryRepository.origin,
@@ -461,7 +471,14 @@ class RegistryActionsService(BaseOrgService):
         result = await self.session.execute(
             union_all(org_statement, platform_statement)
         )
-        return tuple(sorted(result.tuples().all()))
+        return tuple(
+            _RepositoryState(
+                id=repo_id,
+                origin=origin,
+                current_version_id=current_version_id,
+            )
+            for repo_id, origin, current_version_id in sorted(result.tuples().all())
+        )
 
     async def list_actions_from_index(
         self,

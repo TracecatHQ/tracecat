@@ -1,0 +1,8 @@
+{"provider": {"name":"SenseNova (China)","api":"https://token.sensenova.cn/v1","has_logo":true}, "models": [
+{"id":"deepseek-flash","base_model":"deepseek/deepseek-v4.1-flash","price":null,"context_window":1048576,"output_limit":65536,"supports_structured_output":true,"reasoning_levels":["off","low","high","max"]},
+{"id":"deepseek-v4-flash","base_model":"deepseek/deepseek-v4-flash","price":null,"output_limit":65536,"supports_structured_output":true,"reasoning_levels":["off","high"]},
+{"id":"deepseek-v4-pro","base_model":"deepseek/deepseek-v4-pro-0813","price":null,"name":"DeepSeek V4 Pro","context_window":1048576,"output_limit":65536,"supports_structured_output":true,"reasoning_levels":["off","high","max"]},
+{"id":"glm-5.2","base_model":"zhipuai/glm-5.2","price":null,"supports_structured_output":true,"reasoning_levels":["off","high"]},
+{"id":"kimi-k3","base_model":"moonshotai/kimi-k3","price":null,"output_limit":65536,"input_modalities":["text","image/jpeg","image/png","image/gif","image/webp","image/bmp","image/heic","image/heif"],"supports_structured_output":true,"reasoning_levels":["low","high","max"]},
+{"id":"sensenova-6.8-flash-lite","base_model":null,"price":null,"name":"SenseNova 6.8 Flash Lite","type":"chat","context_window":262144,"input_limit":null,"output_limit":65536,"input_modalities":["text","image"],"output_modalities":["text"],"supports_tools":true,"supports_tool_choice":false,"supports_structured_output":true,"supports_reasoning":true,"reasoning_levels":["off","low","medium","high"],"default_reasoning_level":null}
+]}

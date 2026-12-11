@@ -1,0 +1,40 @@
+type: action
+definition:
+  title: "Delete case"
+  description: "Delete a Salesforce Case record by ID."
+  display_group: Salesforce (Service Cloud)
+  doc_url: https://developer.salesforce.com/docs/atlas.en-us.api_rest.meta/api_rest/resources_sobject_retrieve_delete.htm
+  namespace: tools.salesforce
+  name: delete_case
+  secrets:
+    - type: oauth
+      provider_id: salesforce
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: salesforce
+      grant_type: client_credentials
+      optional: true
+    - name: salesforce
+      keys: [SALESFORCE_ACCESS_TOKEN]
+      optional: true
+  expects:
+    base_url:
+      type: str | None
+      description: "Salesforce instance URL (My Domain)."
+      default: null
+    apiVersion:
+      type: str
+      description: "REST API version without the leading v, for example 65.0."
+    id:
+      type: str
+      description: "The unique ID of the Case record."
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.salesforce.base_url }}/services/data/v${{ FN.url_encode(inputs.apiVersion) }}/sobjects/Case/${{ FN.url_encode(inputs.id) }}
+        method: DELETE
+        headers:
+          Authorization: Bearer ${{ SECRETS.salesforce_oauth.SALESFORCE_USER_TOKEN || SECRETS.salesforce_oauth.SALESFORCE_SERVICE_TOKEN || SECRETS.salesforce.SALESFORCE_ACCESS_TOKEN }}
+  returns: ${{ steps.request.result }}

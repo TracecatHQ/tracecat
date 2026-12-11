@@ -32,6 +32,7 @@ services:
       OTEL_TRACES_SAMPLER_ARG: ${OTEL_TRACES_SAMPLER_ARG:-1.0}
       OTEL_EXPORTER_OTLP_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS:-}
       TRACECAT__ALLOW_ORIGINS: ${TRACECAT__ALLOW_ORIGINS}
+      TRACECAT__API_DOCS_ENABLED: ${TRACECAT__API_DOCS_ENABLED:-true}
       TRACECAT__API_ROOT_PATH: ${TRACECAT__API_ROOT_PATH}
       TRACECAT__API_URL: ${TRACECAT__API_URL}
       TRACECAT__APP_ENV: ${TRACECAT__APP_ENV}
@@ -107,11 +108,21 @@ services:
       TRACECAT__LOCAL_REPOSITORY_ENABLED: ${TRACECAT__LOCAL_REPOSITORY_ENABLED:-false}
       # Redis
       REDIS_URL: ${REDIS_URL}
+      # Tunnels (set TRACECAT__TUNNEL_GATEWAY_BACKEND=server with the tunnels profile)
+      TRACECAT__TUNNEL_GATEWAY_BACKEND: ${TRACECAT__TUNNEL_GATEWAY_BACKEND:-none}
+      TRACECAT__TUNNEL_SERVER_KEY: ${TRACECAT__TUNNEL_SERVER_KEY:-} # Sensitive
+      TRACECAT__TUNNEL_GATEWAY_HOST_TEMPLATE: ${TRACECAT__TUNNEL_GATEWAY_HOST_TEMPLATE:-tunnel-server}
+      TRACECAT__TUNNEL_GATEWAY_PORT: ${TRACECAT__TUNNEL_GATEWAY_PORT:-8080}
+      TRACECAT__TUNNEL_PUBLIC_HOST: ${TRACECAT__TUNNEL_PUBLIC_HOST:-}
+      TRACECAT__TUNNEL_PUBLIC_PORT: ${TRACECAT__TUNNEL_PUBLIC_PORT:-443}
+      TRACECAT__TUNNEL_AGENT_IMAGE: ${TRACECAT__TUNNEL_AGENT_IMAGE:-}
+      TRACECAT__TUNNEL_ENROLL_CODE_TTL_SECONDS: ${TRACECAT__TUNNEL_ENROLL_CODE_TTL_SECONDS:-86400}
 
     volumes:
       - ./tracecat:/app/tracecat
       - ./packages:/app/packages
       - ./alembic:/app/alembic
+      - ./content/builtin:/var/lib/tracecat/content-pack:ro
       - ${TRACECAT__LOCAL_REPOSITORY_PATH}:/app/local_registry
     depends_on:
       migrations:
@@ -200,6 +211,7 @@ services:
     volumes:
       - ./tracecat:/app/tracecat
       - ./packages:/app/packages
+      - ./content/builtin:/var/lib/tracecat/content-pack:ro
     command: ["python", "-m", "tracecat.dsl.worker"]
     depends_on:
       migrations:
@@ -389,6 +401,11 @@ services:
       SENTRY_DSN: ${SENTRY_DSN:-}
       # Redis
       REDIS_URL: ${REDIS_URL}
+      # Tunnels (set TRACECAT__TUNNEL_GATEWAY_BACKEND=server with the tunnels profile)
+      TRACECAT__TUNNEL_GATEWAY_BACKEND: ${TRACECAT__TUNNEL_GATEWAY_BACKEND:-none}
+      TRACECAT__TUNNEL_SERVER_KEY: ${TRACECAT__TUNNEL_SERVER_KEY:-} # Sensitive
+      TRACECAT__TUNNEL_GATEWAY_HOST_TEMPLATE: ${TRACECAT__TUNNEL_GATEWAY_HOST_TEMPLATE:-tunnel-server}
+      TRACECAT__TUNNEL_GATEWAY_PORT: ${TRACECAT__TUNNEL_GATEWAY_PORT:-8080}
       # Blob storage (for S3/MinIO wheel access)
       TRACECAT__BLOB_STORAGE_ENDPOINT: ${TRACECAT__BLOB_STORAGE_ENDPOINT:-http://minio:9000}
       TRACECAT__BLOB_STORAGE_SSL_VERIFY: ${TRACECAT__BLOB_STORAGE_SSL_VERIFY:-true}
@@ -473,6 +490,11 @@ services:
       TRACECAT__OUTBOUND_ALLOWED_PRIVATE_CIDRS: ${TRACECAT__OUTBOUND_ALLOWED_PRIVATE_CIDRS:-}
       # Redis
       REDIS_URL: ${REDIS_URL}
+      # Tunnels (set TRACECAT__TUNNEL_GATEWAY_BACKEND=server with the tunnels profile)
+      TRACECAT__TUNNEL_GATEWAY_BACKEND: ${TRACECAT__TUNNEL_GATEWAY_BACKEND:-none}
+      TRACECAT__TUNNEL_SERVER_KEY: ${TRACECAT__TUNNEL_SERVER_KEY:-} # Sensitive
+      TRACECAT__TUNNEL_GATEWAY_HOST_TEMPLATE: ${TRACECAT__TUNNEL_GATEWAY_HOST_TEMPLATE:-tunnel-server}
+      TRACECAT__TUNNEL_GATEWAY_PORT: ${TRACECAT__TUNNEL_GATEWAY_PORT:-8080}
       # Blob storage (for S3/MinIO tarball access)
       TRACECAT__BLOB_STORAGE_ENDPOINT: ${TRACECAT__BLOB_STORAGE_ENDPOINT:-http://minio:9000}
       TRACECAT__BLOB_STORAGE_SSL_VERIFY: ${TRACECAT__BLOB_STORAGE_SSL_VERIFY:-true}
@@ -629,6 +651,11 @@ services:
       TRACECAT__LLM_GATEWAY_STATUS_LOG_INTERVAL_SECONDS: ${TRACECAT__LLM_GATEWAY_STATUS_LOG_INTERVAL_SECONDS:-30}
       # Redis
       REDIS_URL: ${REDIS_URL}
+      # Tunnels (set TRACECAT__TUNNEL_GATEWAY_BACKEND=server with the tunnels profile)
+      TRACECAT__TUNNEL_GATEWAY_BACKEND: ${TRACECAT__TUNNEL_GATEWAY_BACKEND:-none}
+      TRACECAT__TUNNEL_SERVER_KEY: ${TRACECAT__TUNNEL_SERVER_KEY:-} # Sensitive
+      TRACECAT__TUNNEL_GATEWAY_HOST_TEMPLATE: ${TRACECAT__TUNNEL_GATEWAY_HOST_TEMPLATE:-tunnel-server}
+      TRACECAT__TUNNEL_GATEWAY_PORT: ${TRACECAT__TUNNEL_GATEWAY_PORT:-8080}
       # Blob storage (for S3/MinIO tarball access)
       TRACECAT__BLOB_STORAGE_ENDPOINT: ${TRACECAT__BLOB_STORAGE_ENDPOINT:-http://minio:9000}
       TRACECAT__BLOB_STORAGE_SSL_VERIFY: ${TRACECAT__BLOB_STORAGE_SSL_VERIFY:-true}
@@ -680,6 +707,13 @@ services:
       TRACECAT__EE_MULTI_TENANT: ${TRACECAT__EE_MULTI_TENANT:-false}
       # Redis
       REDIS_URL: ${REDIS_URL}
+      # Tunnels: the native tunnel tools create tunnels and enrollment codes
+      TRACECAT__TUNNEL_GATEWAY_BACKEND: ${TRACECAT__TUNNEL_GATEWAY_BACKEND:-none}
+      TRACECAT__TUNNEL_SERVER_KEY: ${TRACECAT__TUNNEL_SERVER_KEY:-} # Sensitive
+      TRACECAT__TUNNEL_PUBLIC_HOST: ${TRACECAT__TUNNEL_PUBLIC_HOST:-}
+      TRACECAT__TUNNEL_PUBLIC_PORT: ${TRACECAT__TUNNEL_PUBLIC_PORT:-443}
+      TRACECAT__TUNNEL_AGENT_IMAGE: ${TRACECAT__TUNNEL_AGENT_IMAGE:-}
+      TRACECAT__TUNNEL_ENROLL_CODE_TTL_SECONDS: ${TRACECAT__TUNNEL_ENROLL_CODE_TTL_SECONDS:-86400}
       # Internal OIDC issuer (on the API server)
       USER_AUTH_SECRET: ${USER_AUTH_SECRET}
       TRACECAT__API_URL: ${TRACECAT__API_URL:-http://api:8000}
@@ -714,6 +748,7 @@ services:
     volumes:
       - ./tracecat:/app/tracecat
       - ./packages:/app/packages
+      - ./content/builtin:/var/lib/tracecat/content-pack:ro
     command: ["python", "-m", "tracecat.mcp"]
     depends_on:
       api:
@@ -753,10 +788,28 @@ services:
       NEXT_SERVER_API_URL: ${NEXT_SERVER_API_URL}
       NODE_ENV: ${NODE_ENV}
       TRACECAT__CSP_CONNECT_SRC_ORIGINS: ${TRACECAT__CSP_CONNECT_SRC_ORIGINS:-${TRACECAT__BLOB_STORAGE_PRESIGNED_URL_ENDPOINT:-${TRACECAT__PUBLIC_APP_URL}/s3}}
-      TRACECAT__SERVICE_KEY: ${TRACECAT__SERVICE_KEY}
     attach: false
     depends_on:
       - api
+
+  tunnel-server:
+    # Serves native tunnels: site agents dial in on the public port, and
+    # executors reach it on port 8080. Start it with `just cluster up -d
+    # --with tunnels` and TRACECAT__TUNNEL_SERVER_IMAGE set in .env.
+    image: ${TRACECAT__TUNNEL_SERVER_IMAGE:-}
+    profiles: ["tunnels"]
+    restart: unless-stopped
+    command: ["server"]
+    ports:
+      - ${TRACECAT__TUNNEL_PUBLIC_PORT:-443}:8443
+    environment:
+      TRACECAT__API_URL: ${TRACECAT__API_URL:-http://api:8000}
+      TRACECAT__TUNNEL_SERVER_KEY: ${TRACECAT__TUNNEL_SERVER_KEY:-} # Sensitive
+      TRACECAT__TUNNEL_PUBLIC_HOST: ${TRACECAT__TUNNEL_PUBLIC_HOST:-}
+      TRACECAT__TUNNEL_PUBLIC_PORT: ${TRACECAT__TUNNEL_PUBLIC_PORT:-443}
+    depends_on:
+      api:
+        condition: service_healthy
 
   postgres_db:
     image: ${TRACECAT__PGVECTOR_IMAGE:-ghcr.io/tracecathq/tracecat-postgres:1}

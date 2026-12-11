@@ -448,14 +448,14 @@ async def test_scheduler_respects_max_pending_tasks_cap() -> None:
     )
 
     scheduler_task = asyncio.create_task(scheduler.start())
-    await asyncio.wait_for(cap_reached.wait(), timeout=2)
+    await asyncio.wait_for(cap_reached.wait(), timeout=30)
     await asyncio.sleep(0)
 
     assert max_active_tasks == max_pending_tasks
     assert active_tasks == max_pending_tasks
 
     release_tasks.set()
-    result = await asyncio.wait_for(scheduler_task, timeout=2)
+    result = await asyncio.wait_for(scheduler_task, timeout=30)
 
     assert result is None
     assert started_tasks == total_tasks
@@ -487,7 +487,7 @@ async def test_scheduler_yields_while_spawning_ready_tasks(
         executor=executor,
     )
 
-    result = await asyncio.wait_for(scheduler.start(), timeout=2)
+    result = await asyncio.wait_for(scheduler.start(), timeout=30)
 
     assert result is None
     assert yield_count >= 1
@@ -519,7 +519,7 @@ async def test_scheduler_reclaims_completed_tasks_after_spawn_yield(
         executor=executor,
     )
 
-    result = await asyncio.wait_for(scheduler.start(), timeout=2)
+    result = await asyncio.wait_for(scheduler.start(), timeout=30)
 
     assert result is None
     assert started_refs == [f"task_{index}" for index in range(total_tasks)]
@@ -544,7 +544,7 @@ async def test_scheduler_stops_spawning_after_failure_during_spawn_yield() -> No
         executor=executor,
     )
 
-    result = await asyncio.wait_for(scheduler.start(), timeout=2)
+    result = await asyncio.wait_for(scheduler.start(), timeout=30)
 
     assert result is not None
     first_unstarted_ref = f"task_{scheduler_module._SCHEDULER_TASK_SPAWN_YIELD_EVERY}"

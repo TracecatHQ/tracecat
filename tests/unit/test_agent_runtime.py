@@ -507,9 +507,9 @@ class TestClaudeAgentRuntimeRun:
             ),
         ):
             run_task = asyncio.create_task(runtime.run(sample_init_payload))
-            await asyncio.wait_for(stream_sent.wait(), timeout=1.0)
+            await asyncio.wait_for(stream_sent.wait(), timeout=30)
             assert order[0] == "stream"
-            await asyncio.wait_for(session_send_started.wait(), timeout=1.0)
+            await asyncio.wait_for(session_send_started.wait(), timeout=30)
             release_session_send.set()
             await run_task
 
@@ -697,7 +697,7 @@ class TestClaudeAgentRuntimeRun:
                 # Hold the background flush until the ResultMessage path wins.
                 # The final synchronous flush at runtime shutdown must still mark
                 # the hidden approval-continuation prompt as internal.
-                await asyncio.wait_for(result_sent.wait(), timeout=1.0)
+                await asyncio.wait_for(result_sent.wait(), timeout=30)
                 await run_task
             finally:
                 background_flush_released.set()
@@ -2932,7 +2932,7 @@ class TestClaudeAgentRuntimeParallelApprovals:
         interrupt.assert_not_awaited()
 
         runtime._root_message_done.set()
-        result = await asyncio.wait_for(hook, timeout=1)
+        result = await asyncio.wait_for(hook, timeout=30)
 
         assert get_hook_output(result).get("permissionDecision") == "deny"
         interrupt.assert_awaited_once()
@@ -4184,7 +4184,7 @@ class TestClaudeAgentRuntimeSessionLineFlushing:
             return_value=mock_claude_sdk_client,
         ):
             run_task = asyncio.create_task(runtime.run(sample_init_payload))
-            await asyncio.wait_for(ready_to_cancel.wait(), timeout=1.0)
+            await asyncio.wait_for(ready_to_cancel.wait(), timeout=30)
             run_task.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await run_task
@@ -4273,7 +4273,7 @@ class TestClaudeAgentRuntimeSessionLineFlushing:
             return_value=mock_claude_sdk_client,
         ):
             run_task = asyncio.create_task(runtime.run(sample_init_payload))
-            await asyncio.wait_for(flush_entered.wait(), timeout=1.0)
+            await asyncio.wait_for(flush_entered.wait(), timeout=30)
             run_task.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await run_task

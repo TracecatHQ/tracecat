@@ -1,0 +1,62 @@
+type: action
+definition:
+  title: Create email threat submission
+  description: >-
+    Report a suspected spam, malware, or phishing email (or a false positive) to Microsoft
+    Defender for Office 365 by creating an emailContentThreatSubmission or
+    emailUrlThreatSubmission object. Uses the Microsoft Graph beta endpoint. Permissions:
+    ThreatSubmission.ReadWrite (delegated) or ThreatSubmission.ReadWrite.All (application).
+  display_group: Microsoft Defender for Office 365
+  doc_url: https://learn.microsoft.com/en-us/graph/api/security-emailthreatsubmission-post-emailthreats?view=graph-rest-beta
+  namespace: tools.microsoft_defender_office365
+  name: create_email_threat_submission
+  secrets:
+    - type: oauth
+      provider_id: microsoft_graph_security
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: microsoft_graph_security
+      grant_type: client_credentials
+      optional: true
+    - type: oauth
+      provider_id: microsoft_graph
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: microsoft_graph
+      grant_type: client_credentials
+      optional: true
+  expects:
+    payload:
+      # Generic: discriminated union between `#microsoft.graph.security.emailContentThreatSubmission`
+      # and `#microsoft.graph.security.emailUrlThreatSubmission` with optional fields rejected as null.
+      type: dict[str, Any]
+      description: >-
+        API-native `emailContentThreatSubmission` or `emailUrlThreatSubmission` JSON body.
+        Documented fields include: `@odata.type` (required:
+        `#microsoft.graph.security.emailContentThreatSubmission` or
+        `#microsoft.graph.security.emailUrlThreatSubmission`), `category` (required:
+        `notJunk`, `spam`, `phishing`, `malware`), `recipientEmailAddress` (required),
+        `fileContent` (for content submission) or `messageUrl` (for URL submission),
+        `tenantAllowOrBlockListAction`.
+    api_version:
+      type: str
+      description: Microsoft Graph API version.
+      default: "beta"
+    base_url:
+      type: str | None
+      description: >-
+        Microsoft Graph host, without the API version. If omitted, uses the workspace variable
+        `microsoft_defender_office365.base_url`, then https://graph.microsoft.com.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.microsoft_defender_office365.base_url || "https://graph.microsoft.com" }}/${{ inputs.api_version }}/security/threatSubmission/emailThreats
+        method: POST
+        headers:
+          Authorization: Bearer ${{ SECRETS.microsoft_graph_security_oauth.MICROSOFT_GRAPH_SECURITY_USER_TOKEN || SECRETS.microsoft_graph_security_oauth.MICROSOFT_GRAPH_SECURITY_SERVICE_TOKEN || SECRETS.microsoft_graph_oauth.MICROSOFT_GRAPH_USER_TOKEN || SECRETS.microsoft_graph_oauth.MICROSOFT_GRAPH_SERVICE_TOKEN }}
+        payload: ${{ inputs.payload }}
+  returns: ${{ steps.request.result }}

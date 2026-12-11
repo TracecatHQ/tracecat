@@ -33,6 +33,8 @@ from tracecat.integrations.providers.google import (
     GoogleSheetsCCProvider,
     GoogleSlidesACProvider,
     GoogleSlidesCCProvider,
+    GoogleVaultACProvider,
+    GoogleVaultCCProvider,
 )
 from tracecat.integrations.providers.hubspot import HubSpotOAuthProvider
 from tracecat.integrations.providers.jamf.oauth import JamfOAuthProvider
@@ -55,6 +57,10 @@ from tracecat.integrations.providers.microsoft import (
     MicrosoftGraphCCProvider,
     MicrosoftGraphSecurityACProvider,
     MicrosoftGraphSecurityCCProvider,
+    MicrosoftIntuneACProvider,
+    MicrosoftIntuneCCProvider,
+    MicrosoftOneDriveACProvider,
+    MicrosoftOneDriveCCProvider,
     MicrosoftOutlookACProvider,
     MicrosoftOutlookCCProvider,
     MicrosoftSentinelACProvider,
@@ -69,6 +75,10 @@ from tracecat.integrations.providers.proofpoint.oauth import (
     ProofpointThreatProtectionOAuthProvider,
 )
 from tracecat.integrations.providers.runreveal.mcp import RunRevealMCPProvider
+from tracecat.integrations.providers.salesforce import (
+    SalesforceACProvider,
+    SalesforceCCProvider,
+)
 from tracecat.integrations.providers.secureannex.mcp import SecureAnnexMCPProvider
 from tracecat.integrations.providers.sentry.mcp import SentryMCPProvider
 from tracecat.integrations.providers.servicenow.oauth import ServiceNowOAuthProvider
@@ -80,6 +90,7 @@ from tracecat.integrations.providers.snowflake import (
 from tracecat.integrations.providers.wiz.mcp import WizMCPProvider
 from tracecat.integrations.providers.workday import WorkdayOAuthProvider
 from tracecat.integrations.providers.zendesk import ZendeskOAuthProvider
+from tracecat.integrations.providers.zoom import ZoomServerToServerOAuthProvider
 from tracecat.integrations.schemas import ProviderKey
 
 _PROVIDER_CLASSES: list[type[BaseOAuthProvider]] = [
@@ -110,6 +121,8 @@ _PROVIDER_CLASSES: list[type[BaseOAuthProvider]] = [
     GoogleSheetsCCProvider,
     GoogleSlidesACProvider,
     GoogleSlidesCCProvider,
+    GoogleVaultACProvider,
+    GoogleVaultCCProvider,
     JamfOAuthProvider,
     PaloAltoSCMOAuthProvider,
     ProofpointThreatProtectionOAuthProvider,
@@ -135,6 +148,10 @@ _PROVIDER_CLASSES: list[type[BaseOAuthProvider]] = [
     MicrosoftDefenderXDRCCProvider,
     MicrosoftEntraACProvider,
     MicrosoftEntraCCProvider,
+    MicrosoftIntuneACProvider,
+    MicrosoftIntuneCCProvider,
+    MicrosoftOneDriveACProvider,
+    MicrosoftOneDriveCCProvider,
     MicrosoftGraphACProvider,
     MicrosoftGraphCCProvider,
     MicrosoftGraphSecurityACProvider,
@@ -147,9 +164,12 @@ _PROVIDER_CLASSES: list[type[BaseOAuthProvider]] = [
     SnowflakeACProvider,
     SnowflakeCCProvider,
     ServiceNowOAuthProvider,
+    ZoomServerToServerOAuthProvider,
     ZendeskOAuthProvider,
     WorkdayOAuthProvider,
     HubSpotOAuthProvider,
+    SalesforceACProvider,
+    SalesforceCCProvider,
 ]
 
 
