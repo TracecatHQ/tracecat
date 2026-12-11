@@ -132,6 +132,7 @@ _UNAVAILABLE_BOUNDED_TRANSIENT_VENDOR_CODES: frozenset[str] = frozenset(
     {
         "connection",
         "fatal",
+        "spawn_transient",
     }
 )
 

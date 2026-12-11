@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import errno
 import os
+import socket
 import sys
 import uuid
 from collections import Counter, defaultdict
@@ -36,6 +38,7 @@ from tracecat.auth.secrets import get_db_encryption_key
 from tracecat.auth.types import Role
 from tracecat.db.models import OrganizationSecretStore, Secret
 from tracecat.exceptions import EntitlementRequired
+from tracecat.network import DisallowedUrlError
 from tracecat.secrets.encryption import encrypt_value
 from tracecat.secrets.enums import (
     SecretMappingMode,
@@ -721,6 +724,71 @@ async def test_fetch_rechecks_that_a_self_hosted_server_is_public(
         WHOLE_A: Failure(SecretResolutionErrorCode.UNAVAILABLE, "server_not_public")
     }
     run_child.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("gai_errno", "expected_vendor_code"),
+    [
+        (socket.EAI_AGAIN, "connection"),
+        (socket.EAI_FAIL, "connection"),
+        (socket.EAI_NONAME, "server_not_public"),
+    ],
+    ids=["eai-again", "eai-fail", "eai-noname"],
+)
+async def test_fetch_distinguishes_transient_dns_from_server_not_public(
+    monkeypatch: pytest.MonkeyPatch,
+    gai_errno: int,
+    expected_vendor_code: str,
+) -> None:
+    run_child = AsyncMock()
+    monkeypatch.setattr(bw, "_run_child", run_child)
+
+    async def _dns_fail(_server: str) -> None:
+        raise DisallowedUrlError("Host could not be resolved") from socket.gaierror(
+            gai_errno, "dns error"
+        )
+
+    monkeypatch.setattr(bw, "validate_url_resolves_public_async", _dns_fail)
+    self_hosted = BitwardenSecretsManagerStoreConfig(
+        server="https://vault.example.com", organization_id=ORG_ID
+    )
+
+    outcomes = await bw.fetch_with_child(self_hosted, TOKEN, [WHOLE_A])
+
+    assert outcomes == {
+        WHOLE_A: Failure(SecretResolutionErrorCode.UNAVAILABLE, expected_vendor_code)
+    }
+    run_child.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("exc", "expected_vendor_code"),
+    [
+        (
+            BlockingIOError(errno.EAGAIN, "Resource temporarily unavailable"),
+            "spawn_transient",
+        ),
+        (OSError(errno.ENOMEM, "Cannot allocate memory"), "spawn_transient"),
+        (OSError(errno.EMFILE, "Too many open files"), "spawn_transient"),
+        (OSError(errno.ENOEXEC, "Exec format error"), "spawn_failed"),
+        (FileNotFoundError(errno.ENOENT, "No such file or directory"), "spawn_failed"),
+    ],
+    ids=["eagain", "enomem", "emfile", "enoexec", "enoent"],
+)
+async def test_spawn_errors_distinguish_transient_pressure_from_permanent_failure(
+    monkeypatch: pytest.MonkeyPatch,
+    exc: OSError,
+    expected_vendor_code: str,
+) -> None:
+    monkeypatch.setattr(
+        bw.asyncio, "create_subprocess_exec", AsyncMock(side_effect=exc)
+    )
+
+    outcomes = await bw.fetch_with_child(BW_CONFIG, TOKEN, [WHOLE_A])
+
+    assert outcomes == {
+        WHOLE_A: Failure(SecretResolutionErrorCode.UNAVAILABLE, expected_vendor_code)
+    }
 
 
 @pytest.mark.slow

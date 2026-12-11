@@ -17,13 +17,15 @@ kept after a fetch: no values, no login.
 from __future__ import annotations
 
 import asyncio
+import errno
 import os
+import socket
 import sys
 import time
 from collections import defaultdict
 from collections.abc import Collection, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 from uuid import UUID
 
 import orjson
@@ -187,7 +189,32 @@ async def _run_child(payload: bytes) -> tuple[bytes, int | None]:
         await terminate_process_group(process)
 
 
-async def server_resolves_public(server: str) -> bool:
+_TRANSIENT_DNS_ERRNOS: Final = frozenset(
+    {
+        socket.EAI_AGAIN,
+        socket.EAI_FAIL,
+        socket.EAI_SYSTEM,
+    }
+)
+_TRANSIENT_SPAWN_ERRNOS: Final = frozenset(
+    {
+        errno.EAGAIN,
+        errno.ENOMEM,
+        errno.EMFILE,
+        errno.ENFILE,
+    }
+)
+
+
+class _TransientServerDnsError(Exception):
+    """Temporary DNS lookup error while verifying a Bitwarden server host."""
+
+
+async def server_resolves_public(
+    server: str,
+    *,
+    raise_on_transient_dns: bool = False,
+) -> bool:
     """Whether a store's server is a Bitwarden cloud or resolves publicly.
 
     The executor posts the machine account's credentials to this server, so a
@@ -198,7 +225,13 @@ async def server_resolves_public(server: str) -> bool:
         return True
     try:
         await validate_url_resolves_public_async(server)
-    except DisallowedUrlError:
+    except DisallowedUrlError as exc:
+        if (
+            raise_on_transient_dns
+            and isinstance(exc.__cause__, socket.gaierror)
+            and exc.__cause__.errno in _TRANSIENT_DNS_ERRNOS
+        ):
+            raise _TransientServerDnsError from None
         return False
     return True
 
@@ -216,7 +249,17 @@ async def fetch_with_child(
             # Checked on save, and again here because the name may resolve
             # elsewhere by now. The SDK resolves it once more, so this narrows
             # the rebinding window rather than closing it.
-            if not await server_resolves_public(config.server):
+            try:
+                is_public = await server_resolves_public(
+                    config.server, raise_on_transient_dns=True
+                )
+            except _TransientServerDnsError:
+                logger.warning("Bitwarden server DNS lookup failed transiently")
+                return fail_all(
+                    references,
+                    Failure(SecretResolutionErrorCode.UNAVAILABLE, "connection"),
+                )
+            if not is_public:
                 logger.warning("Bitwarden server did not resolve to a public address")
                 return fail_all(
                     references,
@@ -248,9 +291,12 @@ async def fetch_with_child(
         )
     except OSError as e:
         logger.warning("Bitwarden child could not start", error_type=type(e).__name__)
+        vendor_code = (
+            "spawn_transient" if e.errno in _TRANSIENT_SPAWN_ERRNOS else "spawn_failed"
+        )
         return fail_all(
             references,
-            Failure(SecretResolutionErrorCode.UNAVAILABLE, "spawn_failed"),
+            Failure(SecretResolutionErrorCode.UNAVAILABLE, vendor_code),
         )
     return _parse_child_output(stdout, returncode, references, config.organization_id)
 

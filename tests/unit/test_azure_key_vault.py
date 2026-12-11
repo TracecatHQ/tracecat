@@ -357,9 +357,9 @@ def test_sdk_errors_map_by_type_and_status(error: Exception, expected: Failure) 
     assert akv.classify_error(error) == expected
 
 
-def _connection_key() -> ConnectionKey:
+def _connection_key(host: str = "mistyped-vault.vault.azure.net") -> ConnectionKey:
     return ConnectionKey(
-        host="mistyped-vault.vault.azure.net",
+        host=host,
         port=443,
         is_ssl=True,
         ssl=True,
@@ -370,7 +370,7 @@ def _connection_key() -> ConnectionKey:
 
 
 @pytest.mark.parametrize(
-    ("error", "expected"),
+    ("error", "vault_host", "expected"),
     [
         (
             ServiceRequestError(
@@ -380,6 +380,7 @@ def _connection_key() -> ConnectionKey:
                     socket.gaierror(socket.EAI_NONAME, "Name or service not known"),
                 ),
             ),
+            "mistyped-vault.vault.azure.net",
             Failure(SecretResolutionErrorCode.UNAVAILABLE, "dns_failed"),
         ),
         (
@@ -387,7 +388,30 @@ def _connection_key() -> ConnectionKey:
                 "dns lookup failed",
                 error=socket.gaierror(socket.EAI_NONAME, "nodename nor servname"),
             ),
+            None,
             Failure(SecretResolutionErrorCode.UNAVAILABLE, "dns_failed"),
+        ),
+        (
+            ServiceRequestError(
+                "aad authority dns failure",
+                error=ClientConnectorDNSError(
+                    _connection_key("login.microsoftonline.com"),
+                    socket.gaierror(socket.EAI_NONAME, "Name or service not known"),
+                ),
+            ),
+            "mistyped-vault.vault.azure.net",
+            Failure(SecretResolutionErrorCode.UNAVAILABLE, "connection"),
+        ),
+        (
+            ServiceRequestError(
+                "proxy dns failure",
+                error=ClientConnectorDNSError(
+                    _connection_key("egress-proxy.internal"),
+                    socket.gaierror(socket.EAI_NONAME, "Name or service not known"),
+                ),
+            ),
+            "mistyped-vault.vault.azure.net",
+            Failure(SecretResolutionErrorCode.UNAVAILABLE, "connection"),
         ),
         (
             ServiceRequestError(
@@ -399,6 +423,20 @@ def _connection_key() -> ConnectionKey:
                     ),
                 ),
             ),
+            "mistyped-vault.vault.azure.net",
+            Failure(SecretResolutionErrorCode.UNAVAILABLE, "connection"),
+        ),
+        (
+            ServiceRequestError(
+                "resolver failure",
+                error=ClientConnectorDNSError(
+                    _connection_key(),
+                    socket.gaierror(
+                        socket.EAI_FAIL, "Non-recoverable failure in name resolution"
+                    ),
+                ),
+            ),
+            "mistyped-vault.vault.azure.net",
             Failure(SecretResolutionErrorCode.UNAVAILABLE, "connection"),
         ),
         (
@@ -409,25 +447,30 @@ def _connection_key() -> ConnectionKey:
                     ConnectionRefusedError(errno.ECONNREFUSED, "Connection refused"),
                 ),
             ),
+            "mistyped-vault.vault.azure.net",
             Failure(SecretResolutionErrorCode.UNAVAILABLE, "connection"),
         ),
         (
             ServiceResponseError("read interrupted"),
+            "mistyped-vault.vault.azure.net",
             Failure(SecretResolutionErrorCode.UNAVAILABLE, "connection"),
         ),
     ],
     ids=[
-        "aiohttp-dns-noname",
+        "aiohttp-dns-noname-vault-host",
         "direct-gaierror-noname",
+        "aiohttp-dns-aad-host",
+        "aiohttp-dns-proxy-host",
         "aiohttp-dns-eai-again",
+        "aiohttp-dns-eai-fail",
         "aiohttp-connection-refused",
         "service-response-error",
     ],
 )
 def test_transport_errors_distinguish_dns_from_connection_failures(
-    error: Exception, expected: Failure
+    error: Exception, vault_host: str | None, expected: Failure
 ) -> None:
-    assert akv.classify_error(error) == expected
+    assert akv.classify_error(error, vault_host=vault_host) == expected
 
 
 async def test_deadline_fails_every_reference_as_timeout(

@@ -2556,7 +2556,9 @@ async def test_prep_fails_fast_on_deterministic_unavailable_vendor_codes(
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("vendor_code", ["connection", "fatal", "exit_1", "exit_-9"])
+@pytest.mark.parametrize(
+    "vendor_code", ["connection", "fatal", "spawn_transient", "exit_1", "exit_-9"]
+)
 @pytest.mark.parametrize(
     ("attempt", "expected_non_retryable"),
     [

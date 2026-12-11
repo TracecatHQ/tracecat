@@ -15,6 +15,7 @@ import re
 import socket
 from collections.abc import Collection, Sequence
 from typing import Final
+from urllib.parse import urlparse
 
 from aiohttp.client_exceptions import ClientConnectorDNSError, ClientConnectorError
 from azure.core.exceptions import (
@@ -69,12 +70,25 @@ def _vendor_code(error: HttpResponseError) -> str | None:
     return f"http_{error.status_code}" if error.status_code else None
 
 
-def _is_dns_resolution_error(error: BaseException) -> bool:
-    """Return whether a transport error stems from a non-transient DNS failure.
+_PERMANENT_DNS_ERRNOS: Final = frozenset({socket.EAI_NONAME, socket.EAI_NODATA})
 
-    ``socket.EAI_AGAIN`` indicates a temporary resolver outage and remains
-    retryable; other ``socket.gaierror`` or ``ClientConnectorDNSError`` causes
-    (such as NXDOMAIN for a mistyped vault hostname) fail fast.
+
+def _host_matches(actual: str, expected: str) -> bool:
+    return actual.rstrip(".").lower() == expected.rstrip(".").lower()
+
+
+def _is_dns_resolution_error(
+    error: BaseException,
+    *,
+    vault_host: str | None = None,
+) -> bool:
+    """Return whether a transport error stems from a permanent vault DNS failure.
+
+    Only ``socket.EAI_NONAME`` / ``socket.EAI_NODATA`` (or an aiohttp
+    ``ClientConnectorDNSError`` with non-transient errno) against the configured
+    vault host fails fast. Proxy or Entra ID authority DNS failures and
+    transient resolver errors (``EAI_AGAIN``, ``EAI_FAIL``, ``EAI_SYSTEM``)
+    stay retryable and preserve platform attribution.
     """
     seen: set[int] = set()
     stack: list[BaseException] = [error]
@@ -84,16 +98,17 @@ def _is_dns_resolution_error(error: BaseException) -> bool:
             continue
         seen.add(id(current))
 
-        if isinstance(current, socket.gaierror):
-            return current.errno != socket.EAI_AGAIN
         if isinstance(current, ClientConnectorDNSError):
-            os_error = current.os_error
-            if (
-                isinstance(os_error, socket.gaierror)
-                and os_error.errno == socket.EAI_AGAIN
-            ):
+            if vault_host is not None and not _host_matches(current.host, vault_host):
                 return False
+            os_error = current.os_error
+            if isinstance(os_error, socket.gaierror):
+                return os_error.errno in _PERMANENT_DNS_ERRNOS
             return True
+        if isinstance(current, socket.gaierror):
+            if vault_host is not None:
+                return False
+            return current.errno in _PERMANENT_DNS_ERRNOS
 
         if isinstance(current, AzureError) and isinstance(
             current.inner_exception, BaseException
@@ -106,10 +121,18 @@ def _is_dns_resolution_error(error: BaseException) -> bool:
     return False
 
 
-def classify_error(error: Exception) -> Failure:
+def classify_error(
+    error: Exception,
+    *,
+    vault_host: str | None = None,
+) -> Failure:
     """Map an Azure SDK exception to a sanitized failure by type and status."""
     if isinstance(error, ServiceRequestError):
-        vendor_code = "dns_failed" if _is_dns_resolution_error(error) else "connection"
+        vendor_code = (
+            "dns_failed"
+            if _is_dns_resolution_error(error, vault_host=vault_host)
+            else "connection"
+        )
         return Failure(SecretResolutionErrorCode.UNAVAILABLE, vendor_code)
     if isinstance(error, ServiceResponseError):
         return Failure(SecretResolutionErrorCode.UNAVAILABLE, "connection")
@@ -133,14 +156,18 @@ def classify_error(error: Exception) -> Failure:
 
 
 async def _read_one(
-    client: SecretClient, name: str, slots: asyncio.Semaphore
+    client: SecretClient,
+    name: str,
+    slots: asyncio.Semaphore,
+    *,
+    vault_host: str | None = None,
 ) -> FetchOutcome:
     """Read the latest version of one secret. Never raises for a remote failure."""
     async with slots:
         try:
             secret = await client.get_secret(name)
         except Exception as e:
-            failure = classify_error(e)
+            failure = classify_error(e, vault_host=vault_host)
             # Type and code only; SDK messages can quote request details.
             logger.warning(
                 "Azure Key Vault read failed",
@@ -183,14 +210,18 @@ async def fetch_from_vault(
             ):
                 # One read first, so the rest reuse its token; a store-wide
                 # failure would repeat for every name.
+                vault_host = urlparse(config.vault_url).hostname
                 first, *rest = references
-                head = await _read_one(client, first, slots)
+                head = await _read_one(client, first, slots, vault_host=vault_host)
                 if isinstance(head, Failure) and head.code in _STORE_WIDE_CODES:
                     return fail_all(references, head)
                 values = [
                     head,
                     *await asyncio.gather(
-                        *(_read_one(client, name, slots) for name in rest)
+                        *(
+                            _read_one(client, name, slots, vault_host=vault_host)
+                            for name in rest
+                        )
                     ),
                 ]
     except TimeoutError:

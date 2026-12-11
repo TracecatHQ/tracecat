@@ -131,6 +131,7 @@ from tracecat.dsl.worker import new_sandbox_runner as new_dsl_sandbox_runner
 from tracecat.dsl.workflow import DSLWorkflow
 from tracecat.identifiers import OrganizationID
 from tracecat.identifiers.workflow import WorkflowUUID, generate_exec_id
+from tracecat.network import DisallowedUrlError
 from tracecat.registry.lock.types import RegistryLock
 from tracecat.runtime.errors import (
     RetryDisposition,
@@ -1456,9 +1457,11 @@ _SECRET_STORE_ID = uuid.UUID("00000000-0000-4000-8000-000000000004")
 _SECRET_STORE_BW_SECRET_ID = "0f1e2d3c-4b5a-4968-8776-a5b4c3d2e1f0"
 
 
-def _secret_store_conn_key() -> ConnectionKey:
+def _secret_store_conn_key(
+    host: str = "mistyped-vault.vault.azure.net",
+) -> ConnectionKey:
     return ConnectionKey(
-        host="mistyped-vault.vault.azure.net",
+        host=host,
         port=443,
         is_ssl=True,
         ssl=True,
@@ -1594,8 +1597,28 @@ def _install_secret_store_failure(
                 ),
             ),
         )
+    if case == "azure_aad_dns_failed":
+        return _install_azure_vault_error(
+            monkeypatch,
+            lambda _n: ServiceRequestError(
+                "aad authority dns failure",
+                error=ClientConnectorDNSError(
+                    _secret_store_conn_key("login.microsoftonline.com"),
+                    socket.gaierror(socket.EAI_NONAME, "Name or service not known"),
+                ),
+            ),
+        )
     if case == "bw_server_not_public":
         return _bitwarden_reference(server="https://127.0.0.1:8443")
+    if case == "bw_dns_eai_again":
+
+        async def _transient_dns(_server: str) -> None:
+            raise DisallowedUrlError("Host could not be resolved") from socket.gaierror(
+                socket.EAI_AGAIN, "Temporary failure in name resolution"
+            )
+
+        monkeypatch.setattr(bw, "validate_url_resolves_public_async", _transient_dns)
+        return _bitwarden_reference(server="https://vault.example.com")
     if case == "bw_builder_error":
 
         class _FakeClient:
@@ -1620,7 +1643,18 @@ def _install_secret_store_failure(
         monkeypatch.setattr(
             bw.asyncio,
             "create_subprocess_exec",
-            AsyncMock(side_effect=OSError("exec format error")),
+            AsyncMock(side_effect=OSError(errno.ENOEXEC, "exec format error")),
+        )
+        return _bitwarden_reference()
+    if case == "bw_spawn_eagain":
+        monkeypatch.setattr(
+            bw.asyncio,
+            "create_subprocess_exec",
+            AsyncMock(
+                side_effect=BlockingIOError(
+                    errno.EAGAIN, "Resource temporarily unavailable"
+                )
+            ),
         )
         return _bitwarden_reference()
     if case == "bw_unparseable":
@@ -1742,6 +1776,24 @@ def _patch_prepare_to_resolve_external_secret(
         ),
         (
             "azure_dns_eai_again",
+            MAX_BOUNDED_SECRET_RESOLUTION_ATTEMPTS,
+            RuntimeErrorOwner.PLATFORM,
+            RuntimeErrorKind.AGENT_PREPARATION_FAILED,
+        ),
+        (
+            "azure_aad_dns_failed",
+            MAX_BOUNDED_SECRET_RESOLUTION_ATTEMPTS,
+            RuntimeErrorOwner.PLATFORM,
+            RuntimeErrorKind.AGENT_PREPARATION_FAILED,
+        ),
+        (
+            "bw_dns_eai_again",
+            MAX_BOUNDED_SECRET_RESOLUTION_ATTEMPTS,
+            RuntimeErrorOwner.PLATFORM,
+            RuntimeErrorKind.AGENT_PREPARATION_FAILED,
+        ),
+        (
+            "bw_spawn_eagain",
             MAX_BOUNDED_SECRET_RESOLUTION_ATTEMPTS,
             RuntimeErrorOwner.PLATFORM,
             RuntimeErrorKind.AGENT_PREPARATION_FAILED,
