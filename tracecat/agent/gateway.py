@@ -3,11 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-import math
 import uuid
 from collections.abc import Mapping
-from datetime import UTC, datetime
-from email.utils import parsedate_to_datetime
 from typing import TYPE_CHECKING, Any, TypedDict, cast
 from urllib.parse import parse_qsl, urlencode
 
@@ -66,6 +63,10 @@ from tracecat.agent.gateway_providers import (
 from tracecat.agent.litellm_compat import apply_patch
 from tracecat.agent.llm_routing import get_litellm_route_model
 from tracecat.agent.preset.types import AgentPresetVersionRef
+from tracecat.agent.retry_after import (
+    clamp_retry_after_seconds,
+    parse_retry_after_headers,
+)
 from tracecat.agent.tokens import verify_llm_token
 from tracecat.agent.usage.parsers import usage_from_chat_completions
 from tracecat.agent.usage.service import record_llm_usage
@@ -606,49 +607,6 @@ def _trace_request_id(data: dict[str, Any]) -> str | None:
             return None
 
 
-# Bounds a provider-supplied wait hint; the LLM socket proxy applies its own cap.
-_MAX_RETRY_AFTER_SECONDS = 300
-
-
-def _numeric_seconds(value: object) -> float | None:
-    if not isinstance(value, str):
-        return None
-    try:
-        seconds = float(value.strip())
-    except ValueError:
-        return None
-    return seconds if math.isfinite(seconds) else None
-
-
-def _http_date_seconds(value: object) -> float | None:
-    if not isinstance(value, str):
-        return None
-    stripped = value.strip()
-    if not stripped:
-        return None
-    try:
-        target = parsedate_to_datetime(stripped)
-    except (TypeError, ValueError, IndexError, OverflowError):
-        return None
-    if target.tzinfo is None:
-        target = target.replace(tzinfo=UTC)
-    seconds = (target - datetime.now(UTC)).total_seconds()
-    return seconds if math.isfinite(seconds) else None
-
-
-def _retry_after_from_headers(headers: Mapping[str, str]) -> int | None:
-    if (millis := _numeric_seconds(headers.get("retry-after-ms"))) is not None:
-        seconds: float | None = millis / 1000
-    else:
-        raw = headers.get("retry-after")
-        seconds = _numeric_seconds(raw)
-        if seconds is None:
-            seconds = _http_date_seconds(raw)
-    if seconds is None or seconds <= 0:
-        return None
-    return min(math.ceil(seconds), _MAX_RETRY_AFTER_SECONDS)
-
-
 def _retry_after_seconds(rate_limit: Exception) -> int | None:
     """Whole seconds from the provider's wait headers; never other text."""
     for current in iter_error_chain(rate_limit):
@@ -656,7 +614,7 @@ def _retry_after_seconds(rate_limit: Exception) -> int | None:
         # (e.g. a wrapped stream APIError) carry no response at all.
         headers = getattr(getattr(current, "response", None), "headers", None)
         if isinstance(headers, Mapping) and (
-            seconds := _retry_after_from_headers(headers)
+            seconds := clamp_retry_after_seconds(parse_retry_after_headers(headers))
         ):
             return seconds
     return None
@@ -690,15 +648,6 @@ class TracecatCallbackHandler(CustomLogger):
                 original_exception.message = _anthropic_error_message(
                     original_exception.type, original_exception.message
                 )
-            if (
-                original_exception.type == "budget_exceeded"
-                and original_exception.headers
-            ):
-                original_exception.headers = {
-                    k: v
-                    for k, v in original_exception.headers.items()
-                    if k.lower() not in {"retry-after", "retry-after-ms"}
-                }
             return None
         retry_after: int | None = None
         if isinstance(original_exception, RouterRateLimitError):
