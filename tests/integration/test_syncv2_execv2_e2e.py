@@ -55,6 +55,7 @@ from tracecat.dsl.schemas import (
     RunContext,
 )
 from tracecat.dsl.worker import new_sandbox_runner
+from tracecat.executor.action_gateway.server import ActionGateway
 from tracecat.executor.action_runner import ActionRunner
 from tracecat.executor.backends.ephemeral import EphemeralBackend
 from tracecat.executor.enums import ExecutorBackendType
@@ -1773,12 +1774,19 @@ async def _run_sync_artifact_sandbox_smoke_child() -> None:
     )
 
     backend = EphemeralBackend()
-    result = await backend.execute(
-        input_data,
-        role,
-        resolved_context=resolved_context,
-        timeout=120.0,
-    )
+    # The sandbox mounts the action gateway socket, which the executor worker
+    # normally starts before running actions.
+    action_gateway = ActionGateway()
+    await action_gateway.start()
+    try:
+        result = await backend.execute(
+            input_data,
+            role,
+            resolved_context=resolved_context,
+            timeout=120.0,
+        )
+    finally:
+        await action_gateway.stop()
     if not isinstance(result, ExecutorResultSuccess):
         raise AssertionError(f"Expected sandbox execution success, got: {result}")
 

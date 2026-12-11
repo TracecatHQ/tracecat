@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 import threading
 from collections.abc import Iterator
 from contextlib import AsyncExitStack
@@ -34,6 +35,7 @@ from tracecat import config
 from tracecat.background.sandbox import new_sandbox_runner
 from tracecat.db.engine import reset_async_engine
 from tracecat.db.models import SearchChunk, SearchDocument, Table
+from tracecat.redis import client as redis_client_module
 from tracecat.redis.client import RedisClient
 from tracecat.search.capacity import search_capacity
 from tracecat.search.chunking_types import ChunkCheckpoint
@@ -81,7 +83,13 @@ def scoped_database(monkeypatch: pytest.MonkeyPatch, env_sandbox):
 
 
 @pytest.fixture(autouse=True)
-async def close_redis_after_test():
+async def close_redis_after_test(monkeypatch: pytest.MonkeyPatch, redis_server):
+    # The client module read REDIS_URL at import, before conftest pointed it at
+    # this worker's database. Without this, capacity leases are shared with the
+    # other test workers and the dockerized stack.
+    monkeypatch.setattr(redis_client_module, "REDIS_URL", os.environ["REDIS_URL"])
+    monkeypatch.setattr(redis_client_module, "REDIS_URL__ARN", None)
+    await RedisClient().close()
     yield
     await RedisClient().close()
 
