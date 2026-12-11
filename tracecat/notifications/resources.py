@@ -24,8 +24,18 @@ READ_SCOPES: Final[dict[NotificationResourceType, str]] = {
 """The scope a user needs to follow, or be notified about, each resource type."""
 
 
-def read_scope(resource_type: NotificationResourceType) -> str:
-    """Return the scope needed to read a resource of this type."""
+WORKSPACE_READ_SCOPE: Final = "workspace:read"
+"""What a person needs for a notification about no resource, such as a
+message, so members limited to forms (intake) neither send nor receive one."""
+
+
+def read_scope(resource_type: NotificationResourceType | None) -> str:
+    """Return the scope needed to read a resource of this type.
+
+    A notification about no resource needs ``workspace:read``.
+    """
+    if resource_type is None:
+        return WORKSPACE_READ_SCOPE
     return READ_SCOPES[resource_type]
 
 
