@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
+from pydantic import Field
 from typing_extensions import Doc
 
 from tracecat_registry import ctx, registry
+from tracecat_registry.sdk.agents import ReasoningEffort
 
 OutputTypeLiteral = Literal[
     "bool",
@@ -112,9 +114,17 @@ async def create_preset(
         int | None,
         Doc("Maximum retry count for the preset."),
     ] = None,
+    reasoning_effort: Annotated[
+        ReasoningEffort | None,
+        Doc(
+            "Reasoning effort agent runs request. A level the model does not "
+            "support runs as the nearest lower supported level."
+        ),
+    ] = None,
     enable_thinking: Annotated[
         bool | None,
-        Doc("Whether to enable model thinking where supported."),
+        Doc("Deprecated. Use `reasoning_effort` instead: true is high, false is off."),
+        Field(deprecated=True),
     ] = None,
     enable_internet_access: Annotated[
         bool | None,
@@ -157,6 +167,8 @@ async def create_preset(
         kwargs["agents"] = agents
     if retries is not None:
         kwargs["retries"] = retries
+    if reasoning_effort is not None:
+        kwargs["reasoning_effort"] = reasoning_effort
     if enable_thinking is not None:
         kwargs["enable_thinking"] = enable_thinking
     if enable_internet_access is not None:
@@ -288,9 +300,24 @@ async def update_preset(
         int | None,
         Doc("The updated retry count."),
     ] = None,
+    reasoning_effort: Annotated[
+        ReasoningEffort | None,
+        Doc(
+            "Reasoning effort agent runs request. A level the model does not "
+            "support runs as the nearest lower supported level."
+        ),
+    ] = None,
+    clear_reasoning_effort: Annotated[
+        bool,
+        Doc(
+            "Set true to run the model's default reasoning level. Omitting "
+            "`reasoning_effort` leaves it unchanged."
+        ),
+    ] = False,
     enable_thinking: Annotated[
         bool | None,
-        Doc("Whether to enable model thinking where supported."),
+        Doc("Deprecated. Use `reasoning_effort` instead: true is high, false is off."),
+        Field(deprecated=True),
     ] = None,
     enable_internet_access: Annotated[
         bool | None,
@@ -301,6 +328,14 @@ async def update_preset(
         Doc("The updated skill bindings for the preset containing `skill_id`."),
     ] = None,
 ) -> dict[str, Any]:
+    if clear_reasoning_effort and reasoning_effort is not None:
+        raise ValueError(
+            "Pass either reasoning_effort or clear_reasoning_effort, not both"
+        )
+    if clear_reasoning_effort and enable_thinking is not None:
+        raise ValueError(
+            "Pass either enable_thinking or clear_reasoning_effort, not both"
+        )
     # Build kwargs, only including non-None values
     kwargs: dict[str, Any] = {}
     if name is not None:
@@ -335,6 +370,10 @@ async def update_preset(
         kwargs["agents"] = agents
     if retries is not None:
         kwargs["retries"] = retries
+    if reasoning_effort is not None:
+        kwargs["reasoning_effort"] = reasoning_effort
+    if clear_reasoning_effort:
+        kwargs["reasoning_effort"] = None
     if enable_thinking is not None:
         kwargs["enable_thinking"] = enable_thinking
     if enable_internet_access is not None:

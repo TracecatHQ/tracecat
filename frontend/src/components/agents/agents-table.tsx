@@ -144,6 +144,7 @@ const hasToolsConfig = (preset: AgentPresetTableRow) =>
 function toDuplicateSourcePreset(
   preset: AgentPresetTableRow
 ): AgentPresetRead | null {
+  // List rows omit the execution config; fetch the full preset for those.
   if (!Object.prototype.hasOwnProperty.call(preset, "instructions")) {
     return null
   }
@@ -152,7 +153,8 @@ function toDuplicateSourcePreset(
     typeof preset.slug !== "string" ||
     (!inheritDefaultModel &&
       (typeof preset.model_name !== "string" ||
-        typeof preset.model_provider !== "string"))
+        typeof preset.model_provider !== "string")) ||
+    preset.reasoning_effort === undefined
   ) {
     return null
   }
@@ -180,7 +182,8 @@ function toDuplicateSourcePreset(
     mcp_integrations: preset.mcp_integrations ?? null,
     agents: preset.agents,
     retries: preset.retries,
-    enable_thinking: preset.enable_thinking,
+    reasoning_effort: preset.reasoning_effort,
+    enable_thinking: preset.reasoning_effort !== "off",
     enable_internet_access: preset.enable_internet_access,
   }
 }

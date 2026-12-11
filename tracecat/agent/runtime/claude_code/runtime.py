@@ -88,6 +88,7 @@ from tracecat.agent.error_policy import (
 from tracecat.agent.gateway_providers import is_gateway_provider
 from tracecat.agent.llm_routing import (
     get_agent_request_model,
+    get_agent_target_model_name,
     get_subagent_request_model,
 )
 from tracecat.agent.mcp.metadata import (
@@ -103,6 +104,11 @@ from tracecat.agent.mcp.utils import (
     sanitize_tool_description,
 )
 from tracecat.agent.runtime.claude_code.adapter import ClaudeSDKAdapter
+from tracecat.agent.runtime.claude_code.reasoning import (
+    claude_code_effort,
+    claude_code_reasoning_options,
+    claude_code_thinking_level,
+)
 from tracecat.agent.runtime.claude_code.session_lines import (
     APPROVAL_CONTINUATION_PROMPT,
     is_approval_continuation_prompt_line,
@@ -1631,6 +1637,7 @@ class ClaudeAgentRuntime:
                 mcpServers=mcp_server_configs or None,
                 disallowedTools=disallowed_tools,
                 maxTurns=subagent.max_turns,
+                effort=claude_code_effort(subagent.config.reasoning_effort),
             )
 
         return definitions
@@ -1846,15 +1853,26 @@ class ClaudeAgentRuntime:
             system_prompt_length=len(system_prompt),
             system_prompt_fragment_count=len(self._system_prompt_fragments),
         )
+        # Subagents inherit the root's thinking flag and effort; the host proxy restates
+        # each agent's level, and high for a Claude agent without one.
+        root_level = payload.config.reasoning_effort
+        levels = [
+            root_level,
+            *(subagent.config.reasoning_effort for subagent in payload.subagents),
+        ]
+        reasoning = claude_code_reasoning_options(
+            claude_code_thinking_level(levels),
+            model_provider=payload.config.model_provider,
+            model_name=get_agent_target_model_name(payload.config),
+        )
         return ClaudeAgentOptions(
             include_partial_messages=True,
             resume=resume_session_id,
             fork_session=fork_session,
-            thinking=(
-                {"type": "enabled", "budget_tokens": 1024}
-                if payload.config.enable_thinking
-                else {"type": "disabled"}
-            ),
+            thinking=reasoning.thinking,
+            # A model-default root sends no effort, not a subagent's; the proxy cannot
+            # restate a model that agents share at different levels.
+            effort=None if root_level is None else reasoning.effort,
             setting_sources=["user"],
             env=self._sdk_env(payload),
             model=get_agent_request_model(payload.config),

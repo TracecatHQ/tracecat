@@ -252,6 +252,7 @@ function makeModel(
     lifecycle: deprecated
       ? { status: "deprecated", retires_on: "2027-01-01" }
       : null,
+    reasoning_levels: null,
   }
 }
 

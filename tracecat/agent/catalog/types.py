@@ -8,6 +8,12 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from tracecat.agent.catalog.enums import ReasoningLevel
+from tracecat.agent.catalog.reasoning import (
+    read_default_reasoning_level,
+    read_reasoning_levels,
+)
+
 
 class ModelKey(NamedTuple):
     """Portable identity of a catalog model across deployments.
@@ -101,10 +107,18 @@ class PlatformCatalogDocument(TypedDict):
     retired: NotRequired[object]
 
 
+# Metadata keys naming the provider model behind a cloud row, by provider.
+MODEL_REFERENCE_METADATA_KEYS: dict[str, tuple[str, ...]] = {
+    "bedrock": ("inference_profile_id", "model_id"),
+    "azure_ai": ("azure_ai_model_name",),
+    "vertex_ai": ("vertex_model",),
+}
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class CatalogModelFacts:
-    """What a model's catalog row says of it: its limits, and whether it reasons
-    and reads images.
+    """What a model's catalog row says of it: its limits, whether it reasons and
+    reads images, the reasoning levels it accepts, and the one it runs by default.
 
     It reads any row: each fact is None when the row does not state it.
     """
@@ -113,6 +127,10 @@ class CatalogModelFacts:
     max_output_tokens: int | None = None
     supports_reasoning: bool | None = None
     supports_vision: bool | None = None
+    reasoning_levels: tuple[ReasoningLevel, ...] | None = None
+    default_reasoning_level: ReasoningLevel | None = None
+    target_model_name: str | None = None
+    """Provider model a cloud row's requests reach, when its metadata names one."""
 
     @classmethod
     def from_metadata(cls, metadata: Mapping[str, Any] | None) -> Self:
@@ -134,4 +152,6 @@ class CatalogModelFacts:
             max_output_tokens=positive_int("max_output_tokens"),
             supports_reasoning=flag("supports_reasoning"),
             supports_vision=flag("supports_vision"),
+            reasoning_levels=read_reasoning_levels(metadata),
+            default_reasoning_level=read_default_reasoning_level(metadata),
         )

@@ -11,9 +11,10 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Discriminator, Field, model_validator
 
+from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.common.types import (
     drop_preset_id,
-    read_reasoning_effort_as_enable_thinking,
+    read_enable_thinking_as_reasoning_effort,
 )
 from tracecat.agent.resources.types import ResourceBinding
 from tracecat.agent.skill.types import SkillOrigin
@@ -120,12 +121,13 @@ class AgentConfigPayload(BaseModel):
     @classmethod
     def normalize_legacy_workflow_history(cls, value: Any) -> Any:
         """Accept the pre-payload AgentConfig shape stored in workflow history,
-        and the ``reasoning_effort`` and ``preset_id`` keys that newer workers write."""
+        the ``enable_thinking`` key that older workers write, and the
+        ``preset_id`` key that newer workers write."""
         if not isinstance(value, dict):
             return value
 
         normalized = drop_preset_id(
-            read_reasoning_effort_as_enable_thinking(
+            read_enable_thinking_as_reasoning_effort(
                 {
                     key: item
                     for key, item in value.items()
@@ -133,7 +135,9 @@ class AgentConfigPayload(BaseModel):
                 }
             )
         )
-        if isinstance(mcp_servers := normalized.get("mcp_servers"), list):
+        if isinstance(normalized, dict) and isinstance(
+            mcp_servers := normalized.get("mcp_servers"), list
+        ):
             normalized["mcp_servers"] = [
                 _normalize_legacy_mcp_server_payload(server) for server in mcp_servers
             ]
@@ -154,8 +158,13 @@ class AgentConfigPayload(BaseModel):
     mcp_servers: list[MCPServerConfigPayload] | None = Field(default=None)
     agents: AgentSubagentsConfig = Field(default_factory=AgentSubagentsConfig)
     retries: int
-    enable_thinking: bool = Field(default=True)
+    reasoning_effort: ReasoningLevel | None = Field(default=None)
     enable_internet_access: bool = Field(default=False)
     resolved_skills: list[ResolvedSkillRefPayload] | None = Field(default=None)
     builtin_skills: list[str] | None = Field(default=None)
     resource_bindings: list[ResourceBinding] | None = Field(default=None)
+
+    @property
+    def enable_thinking(self) -> bool:
+        """Deprecated: runtimes pinned before ``reasoning_effort`` still read it."""
+        return self.reasoning_effort != ReasoningLevel.OFF

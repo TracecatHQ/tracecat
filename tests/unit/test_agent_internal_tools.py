@@ -376,6 +376,32 @@ async def test_update_preset_blocks_unconfigured_tool_add(monkeypatch):
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("args", "reaches_service"),
+    [({}, False), ({"enable_thinking": True}, True)],
+    ids=["empty", "legacy-thinking-flag"],
+)
+async def test_update_preset_needs_a_field_or_the_legacy_thinking_flag(
+    monkeypatch, args, reaches_service
+):
+    claims = _build_claims(uuid.uuid4())
+    sentinel = internal_tools.InternalToolError("reached the preset service")
+
+    async def _get_preset(_preset_id):
+        raise sentinel
+
+    monkeypatch.setattr(
+        "tracecat.agent.preset.service.AgentPresetService.with_session",
+        lambda role: _AsyncContext(SimpleNamespace(get_preset=_get_preset)),
+    )
+
+    with pytest.raises(internal_tools.InternalToolError) as raised:
+        await internal_tools.update_preset(args, claims)
+
+    assert (raised.value is sentinel) is reaches_service
+
+
+@pytest.mark.anyio
 async def test_update_preset_allows_configured_oauth_tool_add(monkeypatch):
     preset_id = uuid.uuid4()
     claims = _build_claims(preset_id)

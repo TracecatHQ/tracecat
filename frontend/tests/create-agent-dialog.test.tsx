@@ -80,6 +80,7 @@ const catalogModels = [
     model_name: "custom-fast",
     model_metadata: {},
     lifecycle: null,
+    reasoning_levels: null,
     custom_provider_name: "Custom",
     custom_provider_base_url: "https://models.example.com/v1",
   },
@@ -91,6 +92,7 @@ const catalogModels = [
     model_name: "gpt-5.5",
     model_metadata: {},
     lifecycle: null,
+    reasoning_levels: null,
   },
 ]
 

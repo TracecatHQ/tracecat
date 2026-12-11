@@ -20,6 +20,7 @@ from tracecat.agent.bedrock import (
     BedrockSubscriptionStatus,
 )
 from tracecat.agent.catalog import model_lookup
+from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.catalog.schemas import (
     BedrockCatalogUpdate,
 )
@@ -445,12 +446,14 @@ async def test_load_selected_model_facts_keeps_selection_order(
                 "max_output_tokens": 64_000,
                 "supports_reasoning": True,
                 "supports_vision": False,
+                "reasoning_levels": ["off", "high"],
             },
             CatalogModelFacts(
                 max_input_tokens=200_000,
                 max_output_tokens=64_000,
                 supports_reasoning=True,
                 supports_vision=False,
+                reasoning_levels=(ReasoningLevel.OFF, ReasoningLevel.HIGH),
             ),
             id="all",
         ),
@@ -464,6 +467,7 @@ async def test_load_selected_model_facts_keeps_selection_order(
                 "max_input_tokens": "128000",
                 "max_output_tokens": True,
                 "supports_reasoning": "yes",
+                "reasoning_levels": ["bogus"],
             },
             CatalogModelFacts(),
             id="wrong-types",

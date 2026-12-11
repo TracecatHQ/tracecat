@@ -1,0 +1,115 @@
+"""Reasoning effort a model runs with, from the level an agent asks for."""
+
+from collections.abc import Collection, Mapping, Sequence
+from typing import Any
+
+from pydantic import TypeAdapter, ValidationError
+
+from tracecat.agent.catalog.enums import ReasoningLevel
+from tracecat.logger import logger
+
+REASONING_LEVELS_METADATA_KEY = "reasoning_levels"
+DEFAULT_REASONING_LEVEL_METADATA_KEY = "default_reasoning_level"
+
+_REASONING_LEVELS_ADAPTER = TypeAdapter(tuple[ReasoningLevel, ...])
+_REASONING_LEVEL_ADAPTER = TypeAdapter(ReasoningLevel)
+_LEVEL_ORDER = {level: rank for rank, level in enumerate(ReasoningLevel)}
+# Bedrock ARNs whose resource names the model they run.
+_BEDROCK_ARN_MODEL_RESOURCES = (":foundation-model/", ":inference-profile/")
+
+
+def routes_to_claude(model: str) -> bool:
+    """Whether a route model is Claude, the family that reads Anthropic thinking fields.
+
+    Matches LiteLLM's Messages check, which counts every Bedrock ARN as Claude,
+    except that an ARN naming another model, such as Nova, is not Claude.
+    """
+    model = model.lower()
+    if "anthropic" in model or "claude" in model:
+        return True
+    is_bedrock_arn = "arn:" in model and ":bedrock:" in model
+    # An application inference profile ARN names no model; LiteLLM reads it as Claude.
+    return is_bedrock_arn and not any(
+        resource in model for resource in _BEDROCK_ARN_MODEL_RESOURCES
+    )
+
+
+def reads_anthropic_thinking(*, model_provider: str, model_name: str) -> bool:
+    """Whether a model reads Anthropic thinking fields, as Claude does.
+
+    ``model_name`` names the model requests reach, which on a cloud row is its
+    target, not its display name.
+    """
+    return routes_to_claude(f"{model_provider}/{model_name}")
+
+
+def read_reasoning_levels(
+    metadata: Mapping[str, Any] | None,
+) -> tuple[ReasoningLevel, ...] | None:
+    """Return the levels a catalog row's model accepts, or ``None`` if unknown."""
+    levels = _read_metadata(
+        metadata, REASONING_LEVELS_METADATA_KEY, _REASONING_LEVELS_ADAPTER
+    )
+    return levels or None
+
+
+def read_default_reasoning_level(
+    metadata: Mapping[str, Any] | None,
+) -> ReasoningLevel | None:
+    """Return the level a catalog row's model runs at by default, or ``None`` if unknown."""
+    return _read_metadata(
+        metadata, DEFAULT_REASONING_LEVEL_METADATA_KEY, _REASONING_LEVEL_ADAPTER
+    )
+
+
+def _read_metadata[T](
+    metadata: Mapping[str, Any] | None, key: str, adapter: TypeAdapter[T]
+) -> T | None:
+    """Return ``metadata[key]`` validated by ``adapter``, or ``None`` if absent or malformed."""
+    if not metadata or (raw := metadata.get(key)) is None:
+        return None
+    try:
+        return adapter.validate_python(raw)
+    except ValidationError as e:
+        logger.warning("Ignoring malformed model metadata", key=key, error=str(e))
+        return None
+
+
+def resolve_reasoning_effort(
+    requested: ReasoningLevel,
+    supported: Sequence[ReasoningLevel] | None,
+    *,
+    model_name: str,
+    runtime_supported: Collection[ReasoningLevel] | None = None,
+) -> ReasoningLevel:
+    """Return the level to send for ``requested`` on a model accepting ``supported``.
+
+    Unsupported levels drop to the nearest lower supported level, else the
+    lowest, with a warning; a level above off never drops to off on a reasoning
+    model. ``None`` means the model's levels are unknown.
+    """
+    if supported is not None and set(supported) <= {ReasoningLevel.OFF}:
+        return ReasoningLevel.OFF
+    model_levels = supported if supported is not None else tuple(ReasoningLevel)
+    candidates = [
+        level
+        for level in model_levels
+        if runtime_supported is None or level in runtime_supported
+    ] or list(model_levels)
+    if requested in candidates:
+        return requested
+    if requested != ReasoningLevel.OFF:
+        candidates = [
+            level for level in candidates if level != ReasoningLevel.OFF
+        ] or candidates
+    rank = _LEVEL_ORDER.__getitem__
+    lower = [level for level in candidates if rank(level) < rank(requested)]
+    resolved = max(lower, key=rank) if lower else min(candidates, key=rank)
+    logger.warning(
+        f"Model {model_name} does not support reasoning effort {requested.value}, "
+        f"running {resolved.value}",
+        model_name=model_name,
+        requested_reasoning_effort=requested.value,
+        reasoning_effort=resolved.value,
+    )
+    return resolved

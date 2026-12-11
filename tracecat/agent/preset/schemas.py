@@ -7,8 +7,22 @@ from collections.abc import Mapping
 from datetime import datetime
 from typing import TYPE_CHECKING, Annotated, Any, Literal, cast
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    computed_field,
+    model_validator,
+)
 
+from tracecat.agent.catalog.enums import (
+    ReasoningLevel,
+)
+from tracecat.agent.common.types import (
+    ENABLE_THINKING_ON_LEVEL,
+    read_enable_thinking_as_reasoning_effort,
+)
 from tracecat.agent.resources.enums import ResourceAccess
 from tracecat.agent.resources.types import ResourceBinding
 from tracecat.agent.subagents import AgentSubagentsConfig, has_manual_tool_approvals
@@ -195,7 +209,7 @@ class AgentPresetExecutionConfig(Schema):
     mcp_integrations: list[str] | None = Field(default=None)
     agents: AgentSubagentsConfig = Field(default_factory=AgentSubagentsConfig)
     retries: int = Field(default=3, ge=0)
-    enable_thinking: bool = Field(default=True)
+    reasoning_effort: ReasoningLevel | None = Field(default=None)
     enable_internet_access: bool = Field(default=False)
 
     @model_validator(mode="after")
@@ -216,6 +230,18 @@ class AgentPresetExecutionConfig(Schema):
             self.model_provider = None
         return self
 
+    @model_validator(mode="before")
+    @classmethod
+    def read_enable_thinking(cls, data: object) -> object:
+        """Accept the deprecated ``enable_thinking`` flag from older callers."""
+        return read_enable_thinking_as_reasoning_effort(data)
+
+    @computed_field(json_schema_extra={"deprecated": True})
+    @property
+    def enable_thinking(self) -> bool:
+        """Deprecated: API readers written before ``reasoning_effort`` read this."""
+        return self.reasoning_effort != ReasoningLevel.OFF
+
 
 class AgentPresetExecutionConfigWrite(Schema):
     """Write-time execution validation for mutable preset fields."""
@@ -234,7 +260,7 @@ class AgentPresetExecutionConfigWrite(Schema):
     mcp_integrations: list[str] | None = Field(default=None)
     agents: AgentSubagentsConfig = Field(default_factory=AgentSubagentsConfig)
     retries: int = Field(default=3, ge=0)
-    enable_thinking: bool = Field(default=True)
+    reasoning_effort: ReasoningLevel | None = Field(default=None)
     enable_internet_access: bool = Field(default=False)
 
     @model_validator(mode="after")
@@ -267,6 +293,12 @@ class AgentPresetExecutionConfigWrite(Schema):
                 f"{INHERITED_MODEL_SENTINEL!r} is reserved for inherited default models"
             )
         return self
+
+    @model_validator(mode="before")
+    @classmethod
+    def read_enable_thinking(cls, data: object) -> object:
+        """Accept the deprecated ``enable_thinking`` flag from older callers."""
+        return read_enable_thinking_as_reasoning_effort(data)
 
 
 class AgentPresetBase(AgentPresetExecutionConfigWrite):
@@ -314,7 +346,7 @@ class AgentPresetUpdate(BaseModel):
     mcp_integrations: list[str] | None = Field(default=None)
     agents: AgentSubagentsConfig | None = Field(default=None)
     retries: int | None = Field(default=None, ge=0)
-    enable_thinking: bool | None = Field(default=None)
+    reasoning_effort: ReasoningLevel | None = Field(default=None)
     enable_internet_access: bool | None = Field(default=None)
     skills: list[AgentPresetSkillBindingBase] | None = Field(default=None)
     resource_bindings: list[ResourceBinding] | None = Field(
@@ -322,13 +354,32 @@ class AgentPresetUpdate(BaseModel):
     )
     """Replaces the preset's bound tables and cases; omit to keep them."""
 
+    enable_thinking: Literal[True] | None = Field(
+        default=None,
+        description="Deprecated: use reasoning_effort. True turns a preset at off on.",
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def read_enable_thinking(cls, data: object) -> object:
+        """Accept the deprecated ``enable_thinking`` flag from older callers."""
+        normalized = read_enable_thinking_as_reasoning_effort(data)
+        # Older builders echo ``true`` on every save; it must not reset the level.
+        if (
+            isinstance(data, dict)
+            and isinstance(normalized, dict)
+            and "reasoning_effort" not in data
+            and normalized.get("reasoning_effort") == ENABLE_THINKING_ON_LEVEL
+        ):
+            return {**data, "enable_thinking": True}
+        return normalized
+
     @model_validator(mode="after")
     def reject_null_required_fields(self) -> AgentPresetUpdate:
         non_nullable = {
             "use_in_chat": self.use_in_chat,
             "inherit_default_model": self.inherit_default_model,
             "retries": self.retries,
-            "enable_thinking": self.enable_thinking,
             "enable_internet_access": self.enable_internet_access,
         }
         for field_name, value in non_nullable.items():
