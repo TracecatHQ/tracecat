@@ -68,15 +68,15 @@ def _render_content_block(block: ContentBlock) -> str:
             return resource.text
         if isinstance(resource, BlobResourceContents):
             return (
-                f"[binary resource: {resource.uri} ({resource.mimeType or 'unknown'})]"
+                f"[binary resource: {resource.uri} ({resource.mime_type or 'unknown'})]"
             )
         return f"[resource: {resource.uri}]"
     if isinstance(block, ImageContent):
-        return f"[image: {block.mimeType}]"
+        return f"[image: {block.mime_type}]"
     if isinstance(block, AudioContent):
-        return f"[audio: {block.mimeType}]"
+        return f"[audio: {block.mime_type}]"
     if isinstance(block, ResourceLink):
-        return f"[resource link: {block.uri} ({block.mimeType or 'unknown'})]"
+        return f"[resource link: {block.uri} ({block.mime_type or 'unknown'})]"
     return f"[unsupported content block: {type(block).__name__}]"
 
 

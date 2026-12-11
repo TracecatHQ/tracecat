@@ -78,6 +78,12 @@ RUN python -m compileall -q -j0 --invalidation-mode checked-hash \
 # The legacy DuckDB CLI only installs its version's extensions and is then
 # removed; the CLI wrapper and init script stay on DUCKDB_VERSION. Its json
 # extension is skipped because the legacy Python package links json statically.
+#
+# The init script caps async_threads before loading httpfs. DuckDB 2.0 defaults
+# to 32 async I/O threads and httpfs starts them on load; with the worker pool
+# that overruns the run_python sandbox's 64-task RLIMIT_NPROC on hosts with 8
+# or more cores, and the CLI aborts. 4 matches what core.duckdb derives for a
+# 64-task cap; a script that needs more can SET async_threads itself.
 RUN set -eu; \
     arch="${TARGETARCH:-$(dpkg --print-architecture)}"; \
     case "${arch}" in \
@@ -131,6 +137,7 @@ RUN set -eu; \
     rm -rf /tmp/ddbext /tmp/duckdb-legacy; \
     printf '%s\n' \
         "SET extension_directories = ['/usr/local/lib/duckdb/extensions'];" \
+        "SET async_threads = 4;" \
         "LOAD httpfs;" \
         "LOAD inet;" \
         "LOAD fts;" \
@@ -142,7 +149,8 @@ RUN set -eu; \
     chmod 0755 /usr/local/bin/duckdb; \
     jq --version; \
     duckdb --version; \
-    test "$(duckdb -csv -noheader -c "SELECT count(*) FROM duckdb_extensions() WHERE extension_name IN ('json', 'httpfs', 'inet', 'fts') AND installed AND loaded;")" = "4"
+    test "$(duckdb -csv -noheader -c "SELECT count(*) FROM duckdb_extensions() WHERE extension_name IN ('json', 'httpfs', 'inet', 'fts') AND installed AND loaded;")" = "4"; \
+    test "$(duckdb -csv -noheader -c "SELECT current_setting('async_threads');")" = "4"
 
 # Offline static-analysis tools, also shared by run_python and agent sandboxes.
 # The Debian packages are pinned to exact versions, so a Bookworm point release
@@ -241,6 +249,30 @@ RUN --network=none set -eu; \
 
 COPY --from=ghcr.io/astral-sh/uv:0.13.4 /uv /usr/local/bin/uv
 COPY --from=ghcr.io/astral-sh/uv:0.13.4 /uvx /usr/local/bin/uvx
+
+# Install meteorjson and its orjson import shim into the sandbox rootfs so
+# jailed workloads (including pre-upgrade pinned registry artifacts that still
+# bundle upstream orjson) resolve `import orjson` to meteorjson 3.13.0 via
+# site.py's .pth startup hook. The workload launcher and agent shim start with
+# -I -S, so no .pth code runs before RLIMIT_NPROC is applied or inside the
+# stdlib-only agent shim; the exec'd workload inherits RLIMIT_NPROC and runs
+# site.py normally. Keep these pins in sync with pyproject.toml / uv.lock (if
+# reverting to upstream orjson, remove this block together with pyproject.toml's
+# exclude-dependencies and [orjson] extra).
+RUN set -eu; \
+    req="$(mktemp)"; \
+    printf '%s\n' \
+        'meteorjson==3.13.0 \' \
+        '    --hash=sha256:2cebda4463266ab9fa4cb7d6131412c4d3f3e99575a324b26e14648a8c7f196d \' \
+        '    --hash=sha256:5cb4b32a622e6f07a97792dfc81bc7cc8a1cbb2dfb71da63d9ddf396ea81e16c' \
+        'meteorjson-orjson==0.1.0 \' \
+        '    --hash=sha256:a6fb3a285d6a8388b5aaf9de3ff721acedcb3b195a98c9767f4ede9998e6db40' \
+        > "${req}"; \
+    uv pip install --system --no-cache --no-deps --only-binary :all: --require-hashes -r "${req}"; \
+    rm -f "${req}"; \
+    python -m compileall -q -j0 --invalidation-mode checked-hash \
+        "$(python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"; \
+    python -c 'import meteorjson, orjson; assert orjson is meteorjson and orjson.__version__ == "3.13.0"'
 COPY --from=node-bin /usr/local/bin/node /usr/local/bin/node
 COPY --from=node-bin /usr/local/lib/node_modules /usr/local/lib/node_modules
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm && \
@@ -455,6 +487,8 @@ RUN --mount=type=cache,target=/home/apiuser/.cache/uv,uid=1001,gid=1001 \
 
 COPY --from=development-source --chown=apiuser:apiuser /source/ /app/
 COPY --from=plugin-skills --chown=apiuser:apiuser /skills/ /var/lib/tracecat/copilot-skills/
+COPY --chown=apiuser:apiuser ./content/builtin /var/lib/tracecat/content-pack
+ENV TRACECAT__CONTENT_PACK_DIR=/var/lib/tracecat/content-pack
 
 RUN --mount=type=cache,target=/home/apiuser/.cache/uv,uid=1001,gid=1001 uv sync --locked --no-dev --group admin
 
@@ -526,6 +560,8 @@ RUN --mount=type=cache,target=/home/apiuser/.cache/uv,uid=1001,gid=1001 \
 COPY --chown=apiuser:apiuser ./tracecat /app/tracecat
 COPY --chown=apiuser:apiuser ./packages /app/packages
 COPY --from=plugin-skills --chown=apiuser:apiuser /skills/ /var/lib/tracecat/copilot-skills/
+COPY --chown=apiuser:apiuser ./content/builtin /var/lib/tracecat/content-pack
+ENV TRACECAT__CONTENT_PACK_DIR=/var/lib/tracecat/content-pack
 COPY --chown=apiuser:apiuser ./pyproject.toml ./uv.lock ./.python-version ./README.md ./LICENSE ./alembic.ini /app/
 COPY --chown=apiuser:apiuser ./alembic /app/alembic
 
@@ -551,6 +587,22 @@ FROM production-app AS production
 # Carry only the generated builtin registry metadata in the image so platform
 # registry startup can update the DB without rediscovering actions on the hot path.
 COPY --from=registry-manifest --chown=apiuser:apiuser /app/.registry-artifacts /app/.registry-artifacts
+
+# Prebuild the OpenAPI schema so production API pods serve /openapi.json from disk
+# without running FastAPI's in-process schema builder (eliminating permanent RSS
+# growth and event-loop stalls on the first hit).
+# IMPORTANT: This RUN must stay after the last COPY of application code (and before
+# build-metadata ARGs) so /app/openapi.json always matches the code baked into the
+# image and only rebuilds when application code changes. Dummy auth env stays inline
+# so no placeholder secrets enter the runtime image environment.
+RUN --network=none \
+    TRACECAT__APP_ENV=production \
+    TRACECAT__AUTH_TYPES=basic,oidc \
+    OIDC_ISSUER=https://issuer.example.com \
+    OIDC_CLIENT_ID=openapi-client \
+    OIDC_CLIENT_SECRET=openapi-client-secret \
+    USER_AUTH_SECRET=openapi-stub-secret \
+    /app/.venv/bin/python -m tracecat.api.openapi_spec /app/openapi.json
 
 # Verification
 RUN nsjail --help > /dev/null 2>&1 && echo "nsjail available"

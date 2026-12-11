@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from tracecat import config
 from tracecat.auth.types import Role
 from tracecat.db.models import Action, Workflow, WorkflowDefinition
 from tracecat.dsl.common import DSLInput
@@ -14,6 +15,7 @@ from tracecat.dsl.enums import JoinStrategy
 from tracecat.dsl.schemas import ActionRetryPolicy, ActionStatement
 from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
 from tracecat.expressions.expectations import ExpectedField
+from tracecat.feature_flags import FeatureFlag
 from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.mcp.schemas import WorkflowEditDocument
 from tracecat.registry.lock.types import RegistryLock
@@ -22,6 +24,7 @@ from tracecat.workflow.events.service import WorkflowEventsService
 from tracecat.workflow.management import management
 from tracecat.workflow.management.draft import (
     WorkflowEditError,
+    _raise_if_alias_taken,
     build_workflow_edit_document,
     validate_workflow_edit_document,
 )
@@ -847,6 +850,31 @@ async def test_validate_edit_document_alias_uniqueness(alias_taken: bool) -> Non
         assert "alias" in str(exc.value).lower()
     else:
         await validate()
+    session.scalar.assert_awaited_once()
+
+
+@pytest.mark.anyio
+async def test_validate_edit_document_rejects_reserved_alias_with_code(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
+    monkeypatch.setattr(
+        config, "TRACECAT__FEATURE_FLAGS", {FeatureFlag.BUILTIN_CONTENT_PACK}
+    )
+    session = SimpleNamespace(scalar=AsyncMock(return_value="customer-workflow"))
+
+    with pytest.raises(WorkflowEditError) as exc_info:
+        await _raise_if_alias_taken(
+            session=cast(Any, session),
+            workspace_id=uuid.uuid4(),
+            workflow_id=WorkflowUUID.new(uuid.uuid4()),
+            alias="tc_reserved_workflow",
+        )
+
+    assert exc_info.value.code == "validation_error"
+    assert exc_info.value.details is not None
+    assert exc_info.value.details["code"] == "reserved_builtin_prefix"
+    assert exc_info.value.details["prefix"] == "tc_"
     session.scalar.assert_awaited_once()
 
 

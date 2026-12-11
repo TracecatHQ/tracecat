@@ -30,6 +30,7 @@ import type {
   CaseSeverity,
   CaseStatus,
   CaseTagRead,
+  CaseUpdate,
   CaseVerdict,
   WorkspaceMember,
 } from "@/client"
@@ -82,6 +83,8 @@ import {
 import { toast } from "@/components/ui/use-toast"
 import { User } from "@/lib/auth"
 import { formatCaseFieldDisplayLabel } from "@/lib/case-field-display"
+import { parseDurationColumnId } from "@/lib/cases/duration-columns"
+import { invalidateAfterCaseUpdate } from "@/lib/cases/invalidation"
 import { caseHref } from "@/lib/cases/urls"
 import { useQueryClient } from "@/lib/query"
 import { durationToHumanReadable, formatISODurationCompact } from "@/lib/time"
@@ -194,6 +197,16 @@ export function CaseItem({
   const isColumns = layout === "columns"
   const workspaceId = useWorkspaceId()
   const queryClient = useQueryClient()
+  // Refetch the list and, if this case is open in a panel, the case itself
+  // with its events and durations. Closing or resolving it can also close its
+  // sub-cases, so then every open case and all case events are refetched.
+  const refreshCaseQueries = async (update: Pick<CaseUpdate, "status"> = {}) =>
+    await invalidateAfterCaseUpdate(
+      queryClient,
+      caseData.id,
+      workspaceId,
+      update
+    )
   const priorityConfig = PRIORITIES[caseData.priority]
   const severityConfig = SEVERITIES[caseData.severity]
   const verdictConfig = caseData.verdict ? VERDICTS[caseData.verdict] : null
@@ -213,6 +226,7 @@ export function CaseItem({
   const columnBadgesById = useMemo(() => {
     const badges = new Map<string, ReactNode>()
     for (const columnId of visibleColumnIds ?? []) {
+      const defId = parseDurationColumnId(columnId)
       if (columnId.startsWith("dropdown:")) {
         const ref = columnId.slice("dropdown:".length)
         const dv = caseData.dropdown_values?.find(
@@ -259,8 +273,7 @@ export function CaseItem({
             )
           )
         }
-      } else if (columnId.startsWith("duration:")) {
-        const defId = columnId.slice("duration:".length)
+      } else if (defId !== null) {
         const dur = caseData.durations?.find((d) => d.definition_id === defId)
         if (dur?.duration == null) {
           continue
@@ -312,14 +325,14 @@ export function CaseItem({
 
   const summaryColumnBadges = useMemo(() => {
     const badges = [...columnBadgesById]
-      .filter(([columnId]) => !columnId.startsWith("duration:"))
+      .filter(([columnId]) => parseDurationColumnId(columnId) === null)
       .map(([, badge]) => badge)
     return badges.length > 0 ? badges : null
   }, [columnBadgesById])
 
   const durationBadges = useMemo(() => {
     const badges = [...columnBadgesById]
-      .filter(([columnId]) => columnId.startsWith("duration:"))
+      .filter(([columnId]) => parseDurationColumnId(columnId) !== null)
       .map(([, badge]) => badge)
     return badges.length > 0 ? badges : null
   }, [columnBadgesById])
@@ -393,7 +406,7 @@ export function CaseItem({
         })
       }
       // Invalidate to refetch - optimistic state will be reset by useEffect when new data arrives
-      await queryClient.invalidateQueries({ queryKey: ["cases"] })
+      await refreshCaseQueries()
     } catch (error) {
       // Revert optimistic update on error
       setOptimisticTags(null)
@@ -418,7 +431,7 @@ export function CaseItem({
         title: "Status updated",
         description: `Case status changed to ${STATUSES[status].label}`,
       })
-      await queryClient.invalidateQueries({ queryKey: ["cases"] })
+      await refreshCaseQueries({ status })
     } catch (error) {
       console.error("Failed to update status:", error)
       toast({
@@ -441,7 +454,7 @@ export function CaseItem({
         title: "Priority updated",
         description: `Case priority changed to ${PRIORITIES[priority].label}`,
       })
-      await queryClient.invalidateQueries({ queryKey: ["cases"] })
+      await refreshCaseQueries()
     } catch (error) {
       console.error("Failed to update priority:", error)
       toast({
@@ -464,7 +477,7 @@ export function CaseItem({
         title: "Severity updated",
         description: `Case severity changed to ${SEVERITIES[severity].label}`,
       })
-      await queryClient.invalidateQueries({ queryKey: ["cases"] })
+      await refreshCaseQueries()
     } catch (error) {
       console.error("Failed to update severity:", error)
       toast({
@@ -489,7 +502,7 @@ export function CaseItem({
           ? `Case verdict changed to ${VERDICTS[verdict].label}`
           : "Case verdict cleared",
       })
-      await queryClient.invalidateQueries({ queryKey: ["cases"] })
+      await refreshCaseQueries()
     } catch (error) {
       console.error("Failed to update verdict:", error)
       toast({
@@ -519,7 +532,7 @@ export function CaseItem({
           ? `Case assigned to ${assigneeName}`
           : "Case unassigned",
       })
-      await queryClient.invalidateQueries({ queryKey: ["cases"] })
+      await refreshCaseQueries()
     } catch (error) {
       console.error("Failed to update assignee:", error)
       toast({
@@ -547,7 +560,7 @@ export function CaseItem({
           ? "Dropdown value updated"
           : "Dropdown value cleared",
       })
-      await queryClient.invalidateQueries({ queryKey: ["cases"] })
+      await refreshCaseQueries()
     } catch (error) {
       console.error("Failed to update dropdown:", error)
       toast({

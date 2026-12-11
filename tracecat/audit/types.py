@@ -49,12 +49,15 @@ AuditAction = Literal[
     "detach",
     "preview",
     "apply",
+    # Security enforcement
+    "deny",
 ]
 AuditResourceType = Literal[
     "user",
     "security_key",
     "organization",
     "auth",
+    "ip_allowlist",
     "workspace",
     "workflow",
     "workflow_execution",
@@ -117,6 +120,7 @@ AuditResourceType = Literal[
     "managed_rollout",
     "managed_reference_match",
     "managed_package_release",
+    "content_pack",
 ]
 
 

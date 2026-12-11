@@ -311,6 +311,14 @@ async def test_run_skips_search_attribute_upsert_without_patch_marker() -> None:
             "tracecat_ee.agent.workflows.durable.workflow.unsafe.is_replaying",
             return_value=False,
         ),
+        patch(
+            "tracecat_ee.agent.workflows.durable.workflow.info",
+            return_value=SimpleNamespace(parent=None),
+        ),
+        patch(
+            "tracecat_ee.agent.workflows.durable.workflow.now",
+            return_value=datetime(2026, 12, 9, tzinfo=UTC),
+        ),
         patch.object(
             workflow_instance, "_upsert_tracecat_search_attributes"
         ) as upsert_mock,
@@ -383,6 +391,14 @@ async def test_run_preserves_v1_finalize_then_done_history_shape() -> None:
             "tracecat_ee.agent.workflows.durable.workflow.unsafe.is_replaying",
             return_value=False,
         ),
+        patch(
+            "tracecat_ee.agent.workflows.durable.workflow.info",
+            return_value=SimpleNamespace(parent=None),
+        ),
+        patch(
+            "tracecat_ee.agent.workflows.durable.workflow.now",
+            return_value=datetime(2026, 12, 9, tzinfo=UTC),
+        ),
         patch.object(workflow_instance, "_build_config", AsyncMock(return_value=cfg)),
         patch.object(
             workflow_instance,
@@ -450,8 +466,13 @@ async def test_run_does_not_emit_done_after_combined_finalize_failure() -> None:
         patch(
             "tracecat_ee.agent.workflows.durable.workflow.info",
             return_value=SimpleNamespace(
-                workflow_id=f"agent/{workflow_args.agent_args.session_id}"
+                workflow_id=f"agent/{workflow_args.agent_args.session_id}",
+                parent=None,
             ),
+        ),
+        patch(
+            "tracecat_ee.agent.workflows.durable.workflow.now",
+            return_value=datetime(2026, 12, 9, tzinfo=UTC),
         ),
         patch.object(workflow_instance, "_build_config", AsyncMock(return_value=cfg)),
         patch.object(
@@ -501,8 +522,13 @@ async def test_finalize_turn_falls_back_only_for_legacy_worker_result(
         patch(
             "tracecat_ee.agent.workflows.durable.workflow.info",
             return_value=SimpleNamespace(
-                workflow_id=f"agent/{workflow_args.agent_args.session_id}"
+                workflow_id=f"agent/{workflow_args.agent_args.session_id}",
+                parent=None,
             ),
+        ),
+        patch(
+            "tracecat_ee.agent.workflows.durable.workflow.now",
+            return_value=datetime(2026, 12, 9, tzinfo=UTC),
         ),
         patch(
             "tracecat_ee.agent.workflows.durable.workflow.execute_activity",
@@ -557,6 +583,14 @@ async def test_run_skips_activity_error_emission_without_patch_marker() -> None:
         patch(
             "tracecat_ee.agent.workflows.durable.workflow.unsafe.is_replaying",
             return_value=False,
+        ),
+        patch(
+            "tracecat_ee.agent.workflows.durable.workflow.info",
+            return_value=SimpleNamespace(parent=None),
+        ),
+        patch(
+            "tracecat_ee.agent.workflows.durable.workflow.now",
+            return_value=datetime(2026, 12, 9, tzinfo=UTC),
         ),
         patch.object(workflow_instance, "_build_config", AsyncMock(return_value=cfg)),
         patch.object(
@@ -1425,6 +1459,14 @@ async def test_run_gates_single_prep_activity_on_batch_prep_patch(
             "tracecat_ee.agent.workflows.durable.workflow.unsafe.is_replaying",
             return_value=False,
         ),
+        patch(
+            "tracecat_ee.agent.workflows.durable.workflow.info",
+            return_value=SimpleNamespace(parent=None),
+        ),
+        patch(
+            "tracecat_ee.agent.workflows.durable.workflow.now",
+            return_value=datetime(2026, 12, 9, tzinfo=UTC),
+        ),
         patch.object(
             workflow_instance,
             "_prepare_agent_run",
@@ -1488,6 +1530,7 @@ async def test_prepare_agent_run_schedules_regular_activity_and_applies_preset_o
         ),
         entity_type=AgentSessionEntity.WORKFLOW,
         entity_id=uuid.uuid4(),
+        environment="test-environment",
         agent_preset_id=uuid.uuid4(),
         agent_preset_version_id=pinned_version_id,
     )
@@ -1528,6 +1571,7 @@ async def test_prepare_agent_run_schedules_regular_activity_and_applies_preset_o
     assert call_args[1].session_id == workflow_args.agent_args.session_id
     assert call_args[1].parent_preset_id == workflow_args.agent_preset_id
     assert call_args[1].parent_slug == "triage-agent"
+    assert call_args[1].environment == "test-environment"
     # Omit task_queue so it inherits the workflow's task queue, matching
     # load_session_activity and resolve_agents_config_activity.
     assert "task_queue" not in call_kwargs

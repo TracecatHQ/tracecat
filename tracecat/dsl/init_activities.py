@@ -4,6 +4,7 @@ from datetime import datetime
 
 from pydantic import BaseModel
 from temporalio import activity
+from temporalio.exceptions import is_cancelled_exception
 
 from tracecat.admission.limits import get_effective_limits
 from tracecat.feature_flags import FeatureFlag, is_feature_enabled
@@ -13,7 +14,7 @@ from tracecat.runtime.errors import (
     RuntimeErrorClassification,
     RuntimeErrorKind,
 )
-from tracecat.temporal.errors import raise_application_error_from_classification
+from tracecat.temporal.errors import raise_wrapped_application_error
 from tracecat.tiers.exceptions import DefaultTierNotConfiguredError
 from tracecat.workflow.executions.enums import TriggerType
 
@@ -77,6 +78,8 @@ async def resolve_run_limits_activity(org_id: OrganizationID) -> RunLimitsSnapsh
     try:
         limits = await get_effective_limits(org_id)
     except Exception as e:
+        if is_cancelled_exception(e):
+            raise
         invalid_data = isinstance(e, DefaultTierNotConfiguredError)
         classification = RuntimeErrorClassification.platform(
             kind=(
@@ -92,7 +95,11 @@ async def resolve_run_limits_activity(org_id: OrganizationID) -> RunLimitsSnapsh
             ),
             cause=e,
         )
-        raise_application_error_from_classification(classification)
+        raise_wrapped_application_error(
+            e,
+            fallback_classification=classification,
+            include_implicit_context=False,
+        )
     return RunLimitsSnapshot(
         max_action_executions_per_workflow=limits.max_action_executions_per_workflow,
         max_concurrent_actions=limits.max_concurrent_actions,

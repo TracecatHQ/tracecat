@@ -86,3 +86,25 @@ async def test_deleted_operation_does_not_retry_receipt_check_forever(svc_role):
         await service.session.commit()
     assert await env.run(workspace_sync_committed_lifecycle, start) == "missing"
     await env.run(workspace_sync_finish_lifecycle, start)
+
+
+@pytest.mark.anyio
+async def test_receipt_with_old_case_duration_backfills_finishes(svc_role):
+    """Receipts committed by versions that stored durations hold a
+    ``case_duration_backfills`` effect. Finishing one ignores it."""
+    start = SyncLifecycleInput(push_inputs(), svc_role, "synthetic-hash")
+    env = ActivityEnvironment()
+    await env.run(workspace_sync_initialize, start)
+    async with SyncOperationService.with_session(svc_role) as service:
+        row = await service.get(start.inputs.id)
+        row.result = {"commit": {"sha": "a" * 40}}
+        row.summary = {
+            **(row.summary or {}),
+            "schedule_changes": {"created": [], "deleted": []},
+            "case_duration_backfills": {"workspaces": [str(svc_role.workspace_id)]},
+        }
+        await service.session.commit()
+
+    await env.run(workspace_sync_finish_lifecycle, start)
+
+    assert await env.run(workspace_sync_committed_lifecycle, start) == "committed"

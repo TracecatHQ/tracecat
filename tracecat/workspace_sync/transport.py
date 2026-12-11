@@ -25,14 +25,10 @@ from datetime import UTC, datetime
 from email.utils import parseaddr
 from functools import partial
 from tempfile import TemporaryDirectory
-from typing import Any, Literal, NoReturn, Protocol
+from typing import TYPE_CHECKING, Any, Literal, NoReturn, Protocol
 from urllib.parse import quote, unquote, urlparse
 
 import httpx
-from github.GithubException import GithubException
-from github.GitTreeElement import GitTreeElement
-from github.InputGitTreeElement import InputGitTreeElement
-from github.Repository import Repository
 from pydantic import BaseModel, JsonValue
 from pydantic import ValidationError as PydanticValidationError
 
@@ -71,7 +67,6 @@ from tracecat.vcs.bitbucket_data_center.types import (
     DataCenterPullRequest,
     DataCenterTag,
 )
-from tracecat.vcs.github.app import GitHubAppError, GitHubAppService
 from tracecat.vcs.github.types import GitHubTagRefsResponse
 from tracecat.vcs.gitlab.app import GitLabApiError, GitLabError, GitLabTokenService
 from tracecat.vcs.gitlab.schemas import GitLabTokenCredentials
@@ -114,6 +109,11 @@ from tracecat.workspace_sync.tags import (
 )
 from tracecat.workspace_sync.types import SyncCommitConflictError
 from tracecat.workspaces.service import WorkspaceService
+
+if TYPE_CHECKING:
+    from github.GitTreeElement import GitTreeElement
+    from github.InputGitTreeElement import InputGitTreeElement
+    from github.Repository import Repository
 
 
 @dataclass(frozen=True)
@@ -474,6 +474,9 @@ async def _github_write_with_retry[T](
     than the remaining budget is re-raised rather than truncated — retrying
     before the requested delay elapses can extend secondary throttling.
     """
+    # Lazy: keeps PyGithub out of non-GitHub workspace sync roles.
+    from github.GithubException import GithubException
+
     while True:
         try:
             return await asyncio.to_thread(call)
@@ -683,6 +686,11 @@ class GitHubWorkspaceSyncTransport(BaseWorkspaceSyncTransport):
         under the manifest's resource roots (plus the manifest itself) into a
         :class:`VcsTreeSnapshot`. Blobs that are not valid UTF-8 are skipped.
         """
+        # Lazy: keeps PyGithub (via tracecat.vcs.github.app) out of non-GitHub sync roles.
+        from github.GithubException import GithubException
+
+        from tracecat.vcs.github.app import GitHubAppError, GitHubAppService
+
         gh_svc = GitHubAppService(session=self.session, role=self.role)
         gh = await gh_svc.get_github_client_for_repo(
             url, release_read_session=self.release_read_session
@@ -758,6 +766,9 @@ class GitHubWorkspaceSyncTransport(BaseWorkspaceSyncTransport):
         Returns an empty mapping when the archive cannot be used, so every
         path falls back to the per-blob API.
         """
+        # Lazy: keeps PyGithub out of non-GitHub workspace sync roles.
+        from github.GithubException import GithubException
+
         try:
             archive_url = await asyncio.to_thread(
                 repo.get_archive_link, "tarball", commit_sha
@@ -811,6 +822,12 @@ class GitHubWorkspaceSyncTransport(BaseWorkspaceSyncTransport):
         branch diverges from its base.
         """
         message = self._normalize_commit_message(files, message)
+
+        # Lazy: keeps PyGithub (via tracecat.vcs.github.app) out of non-GitHub sync roles.
+        from github.GithubException import GithubException
+        from github.InputGitTreeElement import InputGitTreeElement
+
+        from tracecat.vcs.github.app import GitHubAppError, GitHubAppService
 
         gh_svc = GitHubAppService(session=self.session, role=self.role)
         gh = await gh_svc.get_github_client_for_repo(
@@ -1183,6 +1200,11 @@ class GitHubWorkspaceSyncTransport(BaseWorkspaceSyncTransport):
         limit: int = 10,
     ) -> list[GitCommitInfo]:
         """Return up to ``limit`` most recent commits on ``branch``."""
+        # Lazy: keeps PyGithub (via tracecat.vcs.github.app) out of non-GitHub sync roles.
+        from github.GithubException import GithubException
+
+        from tracecat.vcs.github.app import GitHubAppError, GitHubAppService
+
         gh_svc = GitHubAppService(session=self.session, role=self.role)
         gh = await gh_svc.get_github_client_for_repo(
             url, release_read_session=self.release_read_session
@@ -1210,6 +1232,11 @@ class GitHubWorkspaceSyncTransport(BaseWorkspaceSyncTransport):
             gh.close()
 
     async def branch_exists(self, *, url: GitUrl, branch: str) -> bool:
+        # Lazy: keeps PyGithub (via tracecat.vcs.github.app) out of non-GitHub sync roles.
+        from github.GithubException import GithubException
+
+        from tracecat.vcs.github.app import GitHubAppError, GitHubAppService
+
         gh_svc = GitHubAppService(session=self.session, role=self.role)
         gh = await gh_svc.get_github_client_for_repo(
             url, release_read_session=self.release_read_session
@@ -1237,6 +1264,11 @@ class GitHubWorkspaceSyncTransport(BaseWorkspaceSyncTransport):
         limit: int = 100,
     ) -> list[GitBranchInfo]:
         """Return up to ``limit`` branches, flagging the repository default."""
+        # Lazy: keeps PyGithub (via tracecat.vcs.github.app) out of non-GitHub sync roles.
+        from github.GithubException import GithubException
+
+        from tracecat.vcs.github.app import GitHubAppError, GitHubAppService
+
         gh_svc = GitHubAppService(session=self.session, role=self.role)
         gh = await gh_svc.get_github_client_for_repo(
             url, release_read_session=self.release_read_session
@@ -1275,6 +1307,11 @@ class GitHubWorkspaceSyncTransport(BaseWorkspaceSyncTransport):
         """
         if limit <= 0:
             return [], None
+        # Lazy: keeps PyGithub (via tracecat.vcs.github.app) out of non-GitHub sync roles.
+        from github.GithubException import GithubException
+
+        from tracecat.vcs.github.app import GitHubAppError, GitHubAppService
+
         gh_svc = GitHubAppService(session=self.session, role=self.role)
         gh = await gh_svc.get_github_client_for_repo(
             url, release_read_session=self.release_read_session
@@ -1311,6 +1348,11 @@ class GitHubWorkspaceSyncTransport(BaseWorkspaceSyncTransport):
 
     async def create_tag(self, *, url: GitUrl, tag: str, sha: str) -> None:
         """Create a lightweight tag through the Git refs API."""
+        # Lazy: keeps PyGithub (via tracecat.vcs.github.app) out of non-GitHub sync roles.
+        from github.GithubException import GithubException
+
+        from tracecat.vcs.github.app import GitHubAppError, GitHubAppService
+
         gh_svc = GitHubAppService(session=self.session, role=self.role)
         gh = await gh_svc.get_github_client_for_repo(url)
         try:

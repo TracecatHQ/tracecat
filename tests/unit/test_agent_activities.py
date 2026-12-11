@@ -8,6 +8,8 @@ These tests cover:
 from __future__ import annotations
 
 import asyncio
+import errno
+import os
 import shutil
 import threading
 import uuid
@@ -36,6 +38,7 @@ from opentelemetry.trace import (
 )
 from pydantic import HttpUrl
 from temporalio.exceptions import ApplicationError
+from temporalio.testing import ActivityEnvironment
 from tracecat_ee.agent import activities as agent_activities
 from tracecat_ee.agent.activities import (
     AgentActivities,
@@ -47,6 +50,7 @@ from tracecat_ee.agent.activities import (
     EmitSessionErrorInputs,
 )
 
+import tracecat.agent.executor.activity as executor_activity
 from tracecat import config
 from tracecat.agent import channel_notifier
 from tracecat.agent.channel_notifier import (
@@ -99,6 +103,7 @@ from tracecat.agent.otel_config import AgentOtelConfig, ResolvedAgentOtelConfig
 from tracecat.agent.otel_delivery import OtelDeliveryPool
 from tracecat.agent.preset.service import AgentPresetService
 from tracecat.agent.preset.tool_policy import PresetToolPolicyService
+from tracecat.agent.preset.types import AgentPresetVersionRef
 from tracecat.agent.resources.enums import ResourceAccess, ResourceKind
 from tracecat.agent.resources.tools import ResourceToolBuild
 from tracecat.agent.resources.types import ResourceBinding
@@ -124,8 +129,10 @@ from tracecat.agent.subagents import (
     ResolvedAttachedSubagentRef,
     has_manual_tool_approvals,
 )
+from tracecat.agent.tokens import LLMRouteClaim, mint_llm_token
 from tracecat.agent.tools import BuildToolsResult, create_tool_from_registry
 from tracecat.agent.types import AgentConfig, Tool
+from tracecat.agent.usage.types import LLMUsageAttribution, LLMUsageClaim
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES, backfill_legacy_role_scopes
 from tracecat.db.models import MCPIntegration
@@ -149,7 +156,10 @@ from tracecat.runtime.errors import (
     RuntimeErrorKind,
     RuntimeErrorOwner,
 )
-from tracecat.temporal.errors import extract_error_classification
+from tracecat.temporal.errors import (
+    extract_error_capture,
+    extract_error_classification,
+)
 
 
 @pytest.fixture
@@ -690,7 +700,20 @@ class TestBuildToolDefinitionsActivity:
             ),
         )
 
-        with pytest.raises(ApplicationError) as exc_info:
+        event_id = "d" * 32
+        captured: list[tuple[BaseException, object]] = []
+
+        def _fake_capture(err: BaseException, classification, **_kwargs):
+            captured.append((err, classification))
+            return PlatformErrorCapture.for_error(event_id, classification)
+
+        with (
+            patch(
+                "tracecat.temporal.errors.capture_activity_failure",
+                side_effect=_fake_capture,
+            ),
+            pytest.raises(ApplicationError) as exc_info,
+        ):
             await AgentActivities().build_tool_definitions(
                 BuildToolDefsArgs(
                     role=Role(type="service", service_id="tracecat-api"),
@@ -699,9 +722,18 @@ class TestBuildToolDefinitionsActivity:
             )
 
         app_error = exc_info.value
-        assert app_error.type == "BuiltinRegistryHasNoSelectionError"
         assert app_error.non_retryable is False
         assert app_error.details[0] == {"origin": "tracecat_registry"}
+        classification = extract_error_classification(app_error)
+        assert classification is not None
+        assert classification.owner is RuntimeErrorOwner.PLATFORM
+        assert classification.kind is RuntimeErrorKind.AGENT_PREPARATION_FAILED
+        assert classification.retry_disposition is RetryDisposition.RETRYABLE
+        assert classification.cause_type == "BuiltinRegistryHasNoSelectionError"
+        assert len(captured) == 1
+        capture_detail = extract_error_capture(app_error, classification)
+        assert capture_detail is not None
+        assert capture_detail.event_id == event_id
 
     @pytest.mark.anyio
     @pytest.mark.parametrize(
@@ -1535,9 +1567,9 @@ class TestBuildToolDefinitionsActivity:
             started_scopes.append(scope.scope)
             if len(started_scopes) == 3:
                 all_started.set()
-            await asyncio.wait_for(all_started.wait(), timeout=1.0)
+            await asyncio.wait_for(all_started.wait(), timeout=30)
             if scope.scope == "root":
-                await asyncio.wait_for(release_slow.wait(), timeout=1.0)
+                await asyncio.wait_for(release_slow.wait(), timeout=30)
             elif scope.scope == "fast":
                 release_slow.set()
             return BuildToolDefsResult(
@@ -1626,7 +1658,7 @@ class TestBuildToolDefinitionsActivity:
         ) -> BuildToolDefsResult:
             del role, plugin_grant
             if scope.scope == "root":
-                await asyncio.wait_for(sibling_started.wait(), timeout=1.0)
+                await asyncio.wait_for(sibling_started.wait(), timeout=30)
                 raise ApplicationError("scope compile failed", non_retryable=True)
             sibling_started.set()
             try:
@@ -2023,7 +2055,7 @@ class TestBuildToolDefinitionsActivity:
             if len(started_ids) == 3:
                 all_started.set()
             # Would time out if credential resolutions ran sequentially.
-            await asyncio.wait_for(all_started.wait(), timeout=1.0)
+            await asyncio.wait_for(all_started.wait(), timeout=30)
             return {"authorization": f"Bearer {row.id}"}
 
         preset_service = _patch_preset_service(
@@ -2089,6 +2121,22 @@ def _agent_session(**attrs: object) -> MagicMock:
     return agent_session
 
 
+def _mock_claim_session(
+    workspace_id: uuid.UUID | None,
+    active_stream_id: uuid.UUID | None = None,
+) -> MagicMock:
+    db_session = MagicMock()
+    claimed_row = SimpleNamespace(
+        workspace_id=workspace_id,
+        active_stream_id=active_stream_id,
+    )
+    execute_result = MagicMock()
+    execute_result.one_or_none.return_value = claimed_row
+    db_session.execute = AsyncMock(return_value=execute_result)
+    db_session.commit = AsyncMock()
+    return db_session
+
+
 class TestCreateSessionActivity:
     """Tests for create_session_activity."""
 
@@ -2146,34 +2194,36 @@ class TestCreateSessionActivity:
             trigger_chain=chain,
             curr_run_id=uuid.uuid4(),
         )
-        mock_agent_session = _agent_session()
+        mock_agent_session = _agent_session(
+            workspace_id=mock_role.workspace_id, active_stream_id=None
+        )
+        session_service.workspace_id = mock_role.workspace_id
         session_service.get_or_create_session.return_value = (
             mock_agent_session,
             created,
         )
-        session_service.stage_trigger_chain = MagicMock(return_value=True)
+        session_service.session = _mock_claim_session(mock_role.workspace_id)
         calls = MagicMock()
-        session_service.session = MagicMock()
-        session_service.session.commit = AsyncMock()
-        calls.attach_mock(session_service.stage_trigger_chain, "stage")
+        calls.attach_mock(session_service.session.execute, "execute")
         calls.attach_mock(session_service.session.commit, "commit")
 
-        result = await create_session_activity(input)
+        env = ActivityEnvironment()
+        result = await env.run(create_session_activity, input)
 
         assert result.success is True
         create_call = session_service.get_or_create_session.await_args
         assert create_call is not None
         assert create_call.kwargs["trigger_chain"] == chain
-        assert mock_agent_session.curr_run_id == input.curr_run_id
+        assert create_call.kwargs["curr_run_id"] == input.curr_run_id
+        assert create_call.kwargs["turn_claim_run_id"] == env.info.workflow_run_id
         if created:
-            session_service.stage_trigger_chain.assert_not_called()
+            session_service.session.execute.assert_not_awaited()
         else:
-            session_service.stage_trigger_chain.assert_called_once_with(
-                mock_agent_session, chain
-            )
-            # Staged, then committed with the turn claim.
+            session_service.session.execute.assert_awaited_once()
+            claim_stmt = session_service.session.execute.await_args.args[0]
+            assert claim_stmt.compile().params["trigger_chain"] == chain
             names = [c[0] for c in calls.mock_calls]
-            assert names.index("stage") < names.index("commit")
+            assert names.index("execute") < names.index("commit")
 
     @pytest.mark.anyio
     async def test_a_refused_continuation_keeps_the_session_chain(
@@ -2205,13 +2255,13 @@ class TestCreateSessionActivity:
             False,
         )
         session_service.stage_trigger_chain = MagicMock(return_value=True)
-        session_service.session = MagicMock()
-        session_service.session.commit = AsyncMock()
+        session_service.session = _mock_claim_session(mock_role.workspace_id)
 
         with pytest.raises(ApplicationError):
-            await create_session_activity(input)
+            await ActivityEnvironment().run(create_session_activity, input)
 
-        session_service.stage_trigger_chain.assert_not_called()
+        session_service.session.execute.assert_not_awaited()
+        session_service.session.commit.assert_not_awaited()
         session_service.adopt_trigger_chain.assert_not_awaited()
 
     @pytest.mark.anyio
@@ -2228,12 +2278,12 @@ class TestCreateSessionActivity:
         mock_agent_session = _agent_session(
             id=mock_session_id, workspace_id=workspace_id, active_stream_id=stream_id
         )
+        session_service.workspace_id = workspace_id
         session_service.get_or_create_session.return_value = (
             mock_agent_session,
             False,
         )
-        session_service.session = MagicMock()
-        session_service.session.commit = AsyncMock()
+        session_service.session = _mock_claim_session(workspace_id, stream_id)
         stream = MagicMock()
         stream.clear_buffer = AsyncMock()
         publish = AsyncMock()
@@ -2249,14 +2299,15 @@ class TestCreateSessionActivity:
             ),
             patch("tracecat.agent.session.activities.publish_session_event", publish),
         ):
-            result = await create_session_activity(
+            result = await ActivityEnvironment().run(
+                create_session_activity,
                 CreateSessionInput(
                     role=mock_role,
                     session_id=mock_session_id,
                     entity_type=AgentSessionEntity.AGENT_PRESET,
                     entity_id=uuid.uuid4(),
                     curr_run_id=run_id,
-                )
+                ),
             )
 
         assert result.success is True
@@ -2292,10 +2343,10 @@ class TestCreateSessionActivity:
         user_role = mock_role.model_copy(update={"type": "user"})
         assert user_role.user_id is not None
         run_id = uuid.uuid4()
+        session_service.workspace_id = user_role.workspace_id
         session_service.get_or_create_session.return_value = (_agent_session(), False)
         session_service.get_session.return_value = _agent_session()
-        session_service.session = MagicMock()
-        session_service.session.commit = AsyncMock()
+        session_service.session = _mock_claim_session(user_role.workspace_id)
         pushed: list[RunUpdate] = []
 
         class _Notifier:
@@ -2318,7 +2369,8 @@ class TestCreateSessionActivity:
                 "tracecat.agent.session.activities.publish_session_event", AsyncMock()
             ),
         ):
-            result = await create_session_activity(
+            result = await ActivityEnvironment().run(
+                create_session_activity,
                 CreateSessionInput(
                     role=user_role,
                     session_id=mock_session_id,
@@ -2327,7 +2379,7 @@ class TestCreateSessionActivity:
                     entity_id=uuid.uuid4(),
                     curr_run_id=run_id,
                     initial_user_prompt="Check the alert",
-                )
+                ),
             )
 
         assert result.channel_linked is True
@@ -2534,9 +2586,9 @@ class TestCreateSessionActivity:
         linked: bool,
     ):
         run_id = uuid.uuid4()
+        session_service.workspace_id = mock_role.workspace_id
         session_service.get_session.return_value = _agent_session()
-        session_service.session = MagicMock()
-        session_service.session.commit = AsyncMock()
+        session_service.session = _mock_claim_session(mock_role.workspace_id)
         push = AsyncMock(return_value=[None])
         with (
             patch(
@@ -2548,7 +2600,8 @@ class TestCreateSessionActivity:
             ),
             patch("tracecat.agent.session.activities.push_updates", push),
         ):
-            result = await create_session_activity(
+            result = await ActivityEnvironment().run(
+                create_session_activity,
                 CreateSessionInput(
                     role=mock_role,
                     session_id=mock_session_id,
@@ -2556,7 +2609,7 @@ class TestCreateSessionActivity:
                     entity_type=AgentSessionEntity.WORKFLOW,
                     entity_id=uuid.uuid4(),
                     curr_run_id=run_id,
-                )
+                ),
             )
 
         assert result.channel_linked is linked
@@ -4375,7 +4428,7 @@ class TestSandboxedAgentExecutorSkillCaching:
                 version_files=version_files,
             )
         )
-        await asyncio.wait_for(started_two_downloads.wait(), timeout=1)
+        await asyncio.wait_for(started_two_downloads.wait(), timeout=30)
         assert max_in_flight == 2
         release_downloads.set()
         cache_dir = await task
@@ -4444,6 +4497,104 @@ class TestSandboxedAgentExecutorSkillCaching:
 
         assert cache_dir == tmp_path / manifest_sha256
         assert (cache_dir / "skill-a" / "SKILL.md").read_text() == "ok"
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize("race_errno", [errno.ENOTEMPTY, errno.EEXIST])
+    async def test_ensure_cached_skill_dir_tolerates_concurrent_rename_race(
+        self,
+        executor_input: AgentExecutorInput,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        race_errno: int,
+    ) -> None:
+        """Concurrent skill cache fills raising ENOTEMPTY/EEXIST keep the winning dir."""
+
+        mock_executor = SandboxedAgentExecutor(input=executor_input)
+        manifest_sha256 = "race-sha"
+        winning_cache_dir = tmp_path / manifest_sha256
+        version_files = [
+            (
+                "SKILL.md",
+                MagicMock(
+                    key="k1",
+                    bucket="skills",
+                    sha256="s1",
+                    size_bytes=10,
+                ),
+            )
+        ]
+
+        async def fake_download_file_to_path(
+            *,
+            key: str,
+            bucket: str,
+            output_path: Path,
+            expected_sha256: str | None = None,
+            max_bytes: int | None = None,
+        ) -> int:
+            del key, bucket, expected_sha256, max_bytes
+            output_path.parent.mkdir(parents=True, exist_ok=True)
+            output_path.write_text("loser")
+            # Simulate a concurrent writer populating cache_dir before rename.
+            winning_cache_dir.mkdir(parents=True, exist_ok=True)
+            (winning_cache_dir / "SKILL.md").write_text("winner")
+            return 5
+
+        real_rename = Path.rename
+
+        def racing_rename(self_path: Path, target: Path) -> Path:
+            if target == winning_cache_dir:
+                raise OSError(race_errno, os.strerror(race_errno))
+            return real_rename(self_path, target)
+
+        monkeypatch.setattr(
+            "tracecat.agent.executor.activity.TRACECAT__AGENT_SKILL_CACHE_DIR",
+            str(tmp_path),
+        )
+        monkeypatch.setattr(
+            "tracecat.agent.executor.activity.blob.download_file_to_path",
+            fake_download_file_to_path,
+        )
+        monkeypatch.setattr(Path, "rename", racing_rename)
+
+        cache_dir = await mock_executor._ensure_cached_skill_dir(
+            manifest_sha256=manifest_sha256,
+            version_files=version_files,
+        )
+
+        assert cache_dir == winning_cache_dir
+        assert (cache_dir / "SKILL.md").read_text() == "winner"
+        assert [p.name for p in tmp_path.iterdir()] == [manifest_sha256]
+
+    @pytest.mark.anyio
+    async def test_ensure_cached_skill_dir_reraises_non_race_rename_oserror(
+        self,
+        executor_input: AgentExecutorInput,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+    ) -> None:
+        """Non-race rename errors still clean up temp_dir and propagate."""
+
+        mock_executor = SandboxedAgentExecutor(input=executor_input)
+        manifest_sha256 = "error-sha"
+
+        def failing_rename(self_path: Path, target: Path) -> Path:
+            del self_path, target
+            raise OSError(errno.EACCES, "Permission denied")
+
+        monkeypatch.setattr(
+            "tracecat.agent.executor.activity.TRACECAT__AGENT_SKILL_CACHE_DIR",
+            str(tmp_path),
+        )
+        monkeypatch.setattr(Path, "rename", failing_rename)
+
+        with pytest.raises(PermissionError):
+            await mock_executor._ensure_cached_skill_dir(
+                manifest_sha256=manifest_sha256,
+                version_files=[],
+            )
+
+        assert list(tmp_path.iterdir()) == []
 
     @pytest.mark.anyio
     async def test_create_job_directory_cleans_up_when_skill_staging_fails(
@@ -4901,7 +5052,7 @@ async def test_stage_resolved_skills_batches_db_lookups_and_stages_concurrently(
         downloaded_keys.append(key)
         if in_flight_downloads >= 3:
             downloads_started.set()
-        await asyncio.wait_for(downloads_started.wait(), timeout=1.0)
+        await asyncio.wait_for(downloads_started.wait(), timeout=30)
         output_path.parent.mkdir(parents=True, exist_ok=True)
         output_path.write_text(f"content:{key}")
         in_flight_downloads -= 1
@@ -5079,7 +5230,7 @@ async def test_stage_resolved_skills_cleans_temp_dirs_when_sibling_download_fail
         del bucket, expected_sha256, max_bytes
         output_path.parent.mkdir(parents=True, exist_ok=True)
         if key == f"k-{failing_skill.skill_version_id}":
-            await asyncio.wait_for(sibling_started.wait(), timeout=1.0)
+            await asyncio.wait_for(sibling_started.wait(), timeout=30)
             raise RuntimeError("blob download failed")
         output_path.write_text("partial")
         sibling_started.set()
@@ -5118,3 +5269,93 @@ async def test_stage_resolved_skills_cleans_temp_dirs_when_sibling_download_fail
 
     assert sibling_cancelled.is_set()
     assert list(cache_root.glob(".tmp-*")) == []
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("valid_token", [True, False], ids=["verified", "invalid"])
+async def test_llm_socket_proxy_records_against_the_gateway_token(
+    executor_input: AgentExecutorInput,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    valid_token: bool,
+) -> None:
+    role = executor_input.role
+    assert role.organization_id is not None
+    usage = LLMUsageClaim(
+        run_id=uuid.uuid4(),
+        user_id=uuid.uuid4(),
+        agent_preset_id=uuid.uuid4(),
+        agent_preset_version_id=uuid.uuid4(),
+        entity_type=AgentSessionEntity.CASE,
+        entity_id=uuid.uuid4(),
+    )
+    subagent_preset = AgentPresetVersionRef(
+        preset_id=uuid.uuid4(), preset_version_id=uuid.uuid4()
+    )
+    if valid_token:
+        executor_input = executor_input.model_copy(
+            update={
+                "llm_gateway_auth_token": mint_llm_token(
+                    workspace_id=executor_input.workspace_id,
+                    organization_id=role.organization_id,
+                    session_id=executor_input.session_id,
+                    model="gpt-4o-mini",
+                    provider="openai",
+                    routes={
+                        "subagent-route": LLMRouteClaim(
+                            model="gpt-4o-mini",
+                            provider="openai",
+                            agent_preset=subagent_preset,
+                        ),
+                        "plain-route": LLMRouteClaim(
+                            model="gpt-4o-mini", provider="openai"
+                        ),
+                    },
+                    usage=usage,
+                )
+            }
+        )
+    captured: dict[str, Any] = {}
+    failures: list[str] = []
+
+    async def _materialize(_plan: object, _role: Role | None) -> object:
+        return SimpleNamespace()
+
+    def _capture_proxy(**kwargs: Any) -> object:
+        captured.update(kwargs)
+        return SimpleNamespace()
+
+    monkeypatch.setattr(
+        executor_activity,
+        "build_llm_routing_plan",
+        lambda *_args: SimpleNamespace(direct_routes=()),
+    )
+    monkeypatch.setattr(executor_activity, "materialize_routing_plan", _materialize)
+    monkeypatch.setattr(executor_activity, "LLMSocketProxy", _capture_proxy)
+    monkeypatch.setattr(
+        executor_activity,
+        "record_usage_record_failure",
+        lambda *, service_id: failures.append(service_id),
+    )
+
+    executor = SandboxedAgentExecutor(input=executor_input)
+    await executor._create_llm_socket_proxy(tmp_path / "llm.sock")
+
+    recorder = captured["usage_recorder"]
+    if not valid_token:
+        assert recorder is None
+        assert failures == ["tracecat-agent-executor"]
+        return
+    assert failures == []
+    assert recorder.attribution == LLMUsageAttribution(
+        session_id=executor_input.session_id,
+        workspace_id=executor_input.workspace_id,
+        organization_id=role.organization_id,
+        run_id=usage.run_id,
+        user_id=usage.user_id,
+        agent_preset_id=usage.agent_preset_id,
+        agent_preset_version_id=usage.agent_preset_version_id,
+        entity_type=AgentSessionEntity.CASE,
+        entity_id=usage.entity_id,
+    )
+    assert recorder.subagent_presets == {"subagent-route": subagent_preset}

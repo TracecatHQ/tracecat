@@ -46,11 +46,15 @@ export const LEVEL_ACTIONS: Record<AssignableLevel, string[]> = {
   ],
 }
 
+/** Metadata for a group of related RBAC resources. */
+export interface ResourceCategory {
+  label: string
+  description: string
+  resources: string[]
+}
+
 // Resource category definitions with display names
-export const RESOURCE_CATEGORIES: Record<
-  string,
-  { label: string; description: string; resources: string[] }
-> = {
+export const RESOURCE_CATEGORIES = {
   workflows: {
     label: "Workflows",
     description: "Workflow automation and execution",
@@ -106,6 +110,27 @@ export const RESOURCE_CATEGORIES: Record<
     description: "Registry action execution permissions",
     resources: ["action"],
   },
+} satisfies Record<string, ResourceCategory>
+
+/** Valid category keys in {@link RESOURCE_CATEGORIES}. */
+export type ResourceCategoryKey = keyof typeof RESOURCE_CATEGORIES
+
+/** Whether `key` is a known {@link ResourceCategoryKey}. */
+export function isResourceCategoryKey(key: string): key is ResourceCategoryKey {
+  return Object.hasOwn(RESOURCE_CATEGORIES, key)
+}
+
+/** Typed `[key, category]` entries for {@link RESOURCE_CATEGORIES}. */
+export function getResourceCategoryEntries(): Array<
+  [ResourceCategoryKey, ResourceCategory]
+> {
+  const entries: Array<[ResourceCategoryKey, ResourceCategory]> = []
+  for (const key of Object.keys(RESOURCE_CATEGORIES)) {
+    if (isResourceCategoryKey(key)) {
+      entries.push([key, RESOURCE_CATEGORIES[key]])
+    }
+  }
+  return entries
 }
 
 // Display labels for permission levels

@@ -10,33 +10,35 @@ import importlib.resources as resources
 from collections.abc import Iterable
 from functools import cache
 
-import orjson
-
 from tracecat.exceptions import TracecatValidationError
 from tracecat.response_actions.enums import DefendTactic
 from tracecat.response_actions.schemas import DefendCatalogRead, DefendTechniqueRead
-from tracecat.response_actions.types import DefendCatalog, DefendTechnique
+from tracecat.response_actions.types import (
+    DefendCatalog,
+    DefendCatalogFile,
+    DefendTechnique,
+)
 
 
 @cache
 def get_defend_catalog() -> DefendCatalog:
     """Load the bundled catalog once per process."""
-    document = orjson.loads(
+    document = DefendCatalogFile.model_validate_json(
         resources.files("tracecat.response_actions")
         .joinpath("defend.json")
         .read_bytes()
     )
     techniques = {
-        item["id"]: DefendTechnique(
-            id=item["id"],
-            name=item["name"],
-            tactic=DefendTactic(item["tactic"]),
-            parent_id=item["parent_id"],
-            url=item["url"],
+        item.id: DefendTechnique(
+            id=item.id,
+            name=item.name,
+            tactic=item.tactic,
+            parent_id=item.parent_id,
+            url=item.url,
         )
-        for item in document["techniques"]
+        for item in document.techniques
     }
-    return DefendCatalog(version=document["version"], techniques=techniques)
+    return DefendCatalog(version=document.version, techniques=techniques)
 
 
 def normalize_defend_technique_ids(

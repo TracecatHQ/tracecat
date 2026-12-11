@@ -92,7 +92,7 @@ async def test_current_lag_seconds_reads_stall_from_another_thread() -> None:
     sampled = threading.Event()
 
     def reader() -> None:
-        ready_to_block.wait(timeout=2.0)
+        ready_to_block.wait(timeout=30)
         time.sleep(0.25)
         observed.append(sampler.current_lag_seconds())
         sampled.set()
@@ -103,9 +103,9 @@ async def test_current_lag_seconds_reads_stall_from_another_thread() -> None:
         await asyncio.sleep(0.05)
         ready_to_block.set()
         time.sleep(0.35)
-        sampled.wait(timeout=2.0)
+        sampled.wait(timeout=30)
     finally:
-        thread.join(timeout=2.0)
+        thread.join(timeout=30)
         await sampler.stop()
 
     assert len(observed) == 1

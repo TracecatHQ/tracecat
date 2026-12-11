@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import functools
 import shutil
 import tempfile
@@ -91,6 +92,7 @@ from tracecat.agent.metrics import (
     TurnTokens,
     backend_label,
     record_turn,
+    record_usage_record_failure,
 )
 from tracecat.agent.otel_config import (
     AgentOtelConfig,
@@ -114,6 +116,8 @@ from tracecat.agent.sandbox.llm_proxy import (
     LLMSocketProxy,
     build_llm_routing_plan,
 )
+from tracecat.agent.sandbox.llm_routing import materialize_routing_plan
+from tracecat.agent.sandbox.llm_usage_meter import LLMUsageRecorder
 from tracecat.agent.sandbox.otel_relay import (
     OTEL_SOCKET_NAME,
     OtelRoutingPlan,
@@ -130,6 +134,7 @@ from tracecat.agent.skill.builtin.staging import (
 )
 from tracecat.agent.skill.service import SkillService
 from tracecat.agent.skill.types import ResolvedSkillRef
+from tracecat.agent.tokens import verify_llm_token
 from tracecat.agent.types import AgentConfig, clamp_agent_timeout_seconds
 from tracecat.auth.types import Role
 from tracecat.chat.schemas import ChatMessage
@@ -356,13 +361,29 @@ def prompt_author_id(input: AgentExecutorInput) -> uuid.UUID | None:
     Nor does a peer agent's message: no person wrote it, and authorship would
     grant the role's user participation in the session.
     """
+    return resolve_prompt_author_id(
+        author_id=input.author_id,
+        origin=input.origin,
+        from_session_id=input.from_session_id,
+        role=input.role,
+    )
+
+
+def resolve_prompt_author_id(
+    *,
+    author_id: uuid.UUID | None,
+    origin: UserMessageOrigin | None,
+    from_session_id: uuid.UUID | None,
+    role: Role,
+) -> uuid.UUID | None:
+    """The prompt's author from its parts; see ``prompt_author_id``."""
     if (
-        input.author_id is not None
-        or input.origin == UserMessageOrigin.CHANNEL
-        or input.from_session_id is not None
+        author_id is not None
+        or origin == UserMessageOrigin.CHANNEL
+        or from_session_id is not None
     ):
-        return input.author_id
-    return input.role.user_id if input.role.type == "user" else None
+        return author_id
+    return role.user_id if role.type == "user" else None
 
 
 def _agent_correlation_attributes(input: AgentExecutorInput) -> dict[str, str]:
@@ -595,7 +616,9 @@ class SandboxedAgentExecutor:
             self._fatal_error_event.set()
 
         routing_plan = build_llm_routing_plan(self.input.config, self.input.subagents)
-        runtime_routing_plan = await routing_plan.materialize(self.input.role)
+        runtime_routing_plan = await materialize_routing_plan(
+            routing_plan, self.input.role
+        )
 
         logger.info(
             "Creating LLM socket proxy",
@@ -607,6 +630,32 @@ class SandboxedAgentExecutor:
             routing_plan=runtime_routing_plan,
             on_error=on_error,
             backend=_CLAUDE_CODE_BACKEND,
+            usage_recorder=self._llm_usage_recorder(),
+        )
+
+    def _llm_usage_recorder(self) -> LLMUsageRecorder | None:
+        """Record direct calls against the attribution the gateway token carries."""
+        try:
+            claims = verify_llm_token(self.input.llm_gateway_auth_token)
+        except ValueError:
+            logger.warning(
+                "LLM gateway token failed verification; LLM usage will not be recorded",
+                session_id=self.input.session_id,
+            )
+            record_usage_record_failure(service_id="tracecat-agent-executor")
+            return None
+        return LLMUsageRecorder(
+            claims.usage.attribution(
+                session_id=claims.session_id,
+                workspace_id=claims.workspace_id,
+                organization_id=claims.organization_id,
+            ),
+            # Direct routes and route claims share the subagent's scoped model key.
+            subagent_presets={
+                request_model: route.agent_preset
+                for request_model, route in claims.routes.items()
+                if route.agent_preset is not None
+            },
         )
 
     async def _resolve_agent_otel_config(self) -> ResolvedAgentOtelConfig:
@@ -1385,12 +1434,18 @@ class SandboxedAgentExecutor:
 
         temp_dir = cache_root / f".tmp-{manifest_sha256}-{uuid.uuid4().hex}"
         temp_dir.mkdir(parents=True, exist_ok=True)
+
+        def publish_cache_dir() -> None:
+            try:
+                temp_dir.rename(cache_dir)
+            except OSError as exc:
+                if exc.errno not in (errno.EEXIST, errno.ENOTEMPTY):
+                    raise
+                shutil.rmtree(temp_dir, ignore_errors=True)
+
         try:
             if not version_files:
-                try:
-                    temp_dir.rename(cache_dir)
-                except FileExistsError:
-                    shutil.rmtree(temp_dir, ignore_errors=True)
+                publish_cache_dir()
                 return cache_dir
             semaphore = download_semaphore or asyncio.Semaphore(
                 max(
@@ -1418,10 +1473,7 @@ class SandboxedAgentExecutor:
                     for path, blob_row in version_files
                 )
             )
-            try:
-                temp_dir.rename(cache_dir)
-            except FileExistsError:
-                shutil.rmtree(temp_dir, ignore_errors=True)
+            publish_cache_dir()
         except BaseException:
             shutil.rmtree(temp_dir, ignore_errors=True)
             raise

@@ -1,0 +1,30 @@
+type: action
+definition:
+  title: "Get alert"
+  description: "Retrieve one GRA alert by ID."
+  display_group: Gurucul (Risk Analytics)
+  doc_url: https://xsoar.pan.dev/docs/reference/integrations/gurucul-gra#gra-alert-get
+  namespace: tools.gurucul
+  name: get_alert
+  secrets:
+    - name: gurucul
+      keys: [GURUCUL_API_KEY]
+  expects:
+    base_url:
+      type: str | None
+      description: "Gurucul Risk Analytics server URL, without /api."
+      default: null
+    id:
+      type: int
+      description: "The alert ID."
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.gurucul.base_url }}/api/alerts/v1/getAlert
+        method: GET
+        headers:
+          Authorization: Bearer ${{ SECRETS.gurucul.GURUCUL_API_KEY }}
+        params:
+          id: ${{ inputs.id }}
+  returns: ${{ steps.request.result }}

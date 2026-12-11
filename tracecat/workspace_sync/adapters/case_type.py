@@ -218,7 +218,7 @@ class CaseTypeAdapter(FlatManifestAdapter):
             mapped = await self._row_by_source_id(
                 workspace_service,
                 source_id=source_id,
-                model=CaseType,  # ty: ignore[invalid-argument-type]
+                model=CaseType,
             ) or await session.scalar(
                 # The id a first push mints, before any mapping exists
                 select(CaseType).where(

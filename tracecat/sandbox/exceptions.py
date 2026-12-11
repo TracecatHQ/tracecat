@@ -19,6 +19,13 @@ class SandboxInfrastructureError(SandboxError):
     """Sandbox host or setup failed independently of the workload."""
 
 
+class SandboxActionGatewayError(SandboxError):
+    """Sandboxed workload reported an Action Gateway availability failure.
+
+    Must be corroborated by the host before escalating to platform ownership.
+    """
+
+
 class SandboxWorkloadError(SandboxError):
     """Sandboxed workload stopped without producing a structured result."""
 
@@ -58,6 +65,8 @@ def raise_for_sandbox_error_code(
     """Raise the typed exception a sandbox result's error code selects."""
     if error_code is SandboxErrorCode.INFRASTRUCTURE_FAILURE:
         raise SandboxInfrastructureError(message)
+    if error_code is SandboxErrorCode.PLATFORM_GATEWAY_UNAVAILABLE:
+        raise SandboxActionGatewayError(message)
     if error_code is not None:
         raise SandboxWorkloadError(message, error_code=error_code)
 

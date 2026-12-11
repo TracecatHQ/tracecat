@@ -41,6 +41,7 @@ _SA_DIR = Path("/var/run/secrets/kubernetes.io/serviceaccount")
 class TunnelGatewayBackend(StrEnum):
     NONE = "none"
     KUBERNETES = "kubernetes"
+    SERVER = "server"
 
 
 def gateway_backend() -> TunnelGatewayBackend:
@@ -48,7 +49,7 @@ def gateway_backend() -> TunnelGatewayBackend:
         return TunnelGatewayBackend(config.TRACECAT__TUNNEL_GATEWAY_BACKEND)
     except ValueError as exc:
         raise ValueError(
-            "TRACECAT__TUNNEL_GATEWAY_BACKEND must be 'kubernetes' or 'none'"
+            "TRACECAT__TUNNEL_GATEWAY_BACKEND must be 'kubernetes', 'server' or 'none'"
         ) from exc
 
 

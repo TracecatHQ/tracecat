@@ -9,8 +9,9 @@ notification, a webhook call, a schedule).
 The dispatcher writes a run's chain as the event's chain plus the firing
 trigger. It travels on workflow run arguments and run context (child
 workflows inherit it), on the executor token an action's API calls carry, and
-on agent sessions. Nothing reads it to decide anything yet; a trigger kind
-whose events come from inside Tracecat reads it when it writes an event.
+on agent sessions. A trigger kind whose events come from inside Tracecat reads
+it when it writes an event, and ``DurableAgentWorkflow`` checks whether a run's
+chain is non-empty to keep trigger-started runs on uncapped prep retries.
 
 This module only imports pydantic, so low-level schemas can use the type.
 """

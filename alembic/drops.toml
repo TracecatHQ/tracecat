@@ -1,0 +1,28 @@
+# Tables and columns that migrations drop or rename on purpose.
+#
+# CI (scripts/check_migration_drops.py) scans new revision files and base ORM
+# sources statically (using Python ast and pglast, without a database or
+# application imports):
+# - Rule 1 (no override for statically readable targets): fails if the PR base
+#   commit's tracecat/ ORM modules that define __tablename__ still map the
+#   dropped or renamed table or column (mixins outside those modules are not
+#   scanned).
+# - Rule 2: every other drop, rename, or partition detach needs a matching
+#   entry here, and an entry for a new revision that matches no drop fails as
+#   stale. Entries for older revisions are history.
+# See alembic/AGENTS.md, "Dropping tables and columns".
+#
+# One entry per revision and table. Leave out `columns` when a whole table or
+# partition is dropped, renamed, or detached. Prefix the table with its schema
+# when it is not public.
+#
+# [[drop]]
+# revision = "0123456789ab"
+# table = "example_table"
+# columns = ["old_column"]
+# reason = "Unused since the release that moved reads to new_column."
+
+[[drop]]
+revision = "c4e7a2d91b05"
+table = "agent_usage_event_pYYYYMM"
+reason = "maintain_agent_usage_event_partitions drops expired monthly partitions at runtime; never a live table."

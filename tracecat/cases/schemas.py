@@ -25,6 +25,7 @@ from tracecat.cases.dropdowns.schemas import (
 from tracecat.cases.durations.schemas import CaseDurationRead
 from tracecat.cases.enums import (
     CaseCommentAgentInvocationStatus,
+    CaseErrorCode,
     CaseFieldKind,
     CaseFieldReadType,
     CasePriority,
@@ -478,7 +479,7 @@ class CaseFieldUpdate(CustomFieldUpdate):
 
     @model_validator(mode="before")
     @classmethod
-    def reject_kind_updates(cls, data: Any) -> Any:
+    def reject_kind_updates(cls, data: object) -> object:
         """Reject create-only kind updates."""
         if isinstance(data, dict) and "kind" in data:
             raise ValueError("Case field kind can only be set when creating a field")
@@ -750,3 +751,25 @@ class InternalCaseCommentData(Schema):
     user_id: uuid.UUID | None = None
     last_edited_at: datetime | None = None
     deleted_at: datetime | None = None
+
+
+class ClosureRequirementsDetail(Schema):
+    """Structured detail when a case lacks fields or dropdowns required on closure."""
+
+    code: Literal[CaseErrorCode.CLOSURE_REQUIREMENTS_NOT_MET] = Field(
+        default=CaseErrorCode.CLOSURE_REQUIREMENTS_NOT_MET
+    )
+    missing_fields: list[str] = Field(default_factory=list)
+    missing_dropdowns: list[str] = Field(default_factory=list)
+
+
+class SubCaseClosureRequirementsDetail(Schema):
+    """Structured detail when a sub-case lacks fields required to close with its parent."""
+
+    code: Literal[CaseErrorCode.CLOSURE_REQUIREMENTS_NOT_MET] = Field(
+        default=CaseErrorCode.CLOSURE_REQUIREMENTS_NOT_MET
+    )
+    case_id: str
+    case_short_id: str
+    missing_fields: list[str] = Field(default_factory=list)
+    missing_dropdowns: list[str] = Field(default_factory=list)

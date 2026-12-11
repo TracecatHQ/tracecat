@@ -1,11 +1,23 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
 import {
   type SyncOperationRead,
   workflowsGetSyncOperation,
   workflowsListSyncOperations,
   workflowsRetrySyncOperation,
 } from "@/client"
-import { SyncOperationStatus } from "@/components/workspace-sync/sync-operation-status"
+import { GitSyncActionBar } from "@/components/workspace-sync/git-sync-action-bar"
+import {
+  SyncOperationIndicator,
+  SyncOperationStatus,
+} from "@/components/workspace-sync/sync-operation-status"
 import { QueryClient, QueryClientProvider } from "@/lib/query"
 
 jest.mock("@/client", () => ({
@@ -46,6 +58,27 @@ function mountStatus(existingClient?: QueryClient) {
     ...render(
       <QueryClientProvider client={client}>
         <SyncOperationStatus workspaceId="workspace-test" />
+      </QueryClientProvider>
+    ),
+    client,
+  }
+}
+
+function mountIndicator(existingClient?: QueryClient, label = "Push actions") {
+  const client =
+    existingClient ??
+    new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0 } },
+    })
+  return {
+    ...render(
+      <QueryClientProvider client={client}>
+        <GitSyncActionBar
+          label={label}
+          actions={<SyncOperationIndicator workspaceId="workspace-test" />}
+        >
+          <div />
+        </GitSyncActionBar>
       </QueryClientProvider>
     ),
     client,
@@ -134,6 +167,269 @@ it("shows the failure reason and retries a failed pull", async () => {
   )
   view.unmount()
 })
+
+it("shows a retryable push failure inside Push actions without an alert bar", async () => {
+  const user = userEvent.setup()
+  const failed: SyncOperationRead = {
+    ...operation,
+    status: "failed",
+    stage: "applying",
+    can_retry: true,
+    error: "The push could not be completed.",
+  }
+  jest
+    .mocked(workflowsListSyncOperations)
+    .mockResolvedValue({ items: [failed] })
+  jest.mocked(workflowsRetrySyncOperation).mockResolvedValue({
+    ...failed,
+    status: "applying",
+    can_retry: false,
+  })
+  const view = mountIndicator()
+  const actions = screen.getByRole("group", { name: "Push actions" })
+  const chip = await within(actions).findByRole("button", {
+    name: "Push failed",
+  })
+
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+  chip.focus()
+  expect(chip).toHaveFocus()
+  await user.keyboard("{Enter}")
+  expect(
+    await screen.findByText("Last push did not finish")
+  ).toBeInTheDocument()
+  expect(
+    screen.getByText("The push could not be completed.")
+  ).toBeInTheDocument()
+  const retry = screen.getByRole("button", { name: "Retry" })
+  expect(retry).toHaveFocus()
+  expect(retry).not.toHaveAttribute("tabindex", "-1")
+  await user.click(retry)
+  await waitFor(() =>
+    expect(workflowsRetrySyncOperation).toHaveBeenCalledWith(
+      expect.objectContaining({
+        workspaceId: "workspace-test",
+        operationId: failed.id,
+      })
+    )
+  )
+  view.unmount()
+})
+
+it("closes a hover-open card without stealing focus from another input", async () => {
+  const failed: SyncOperationRead = {
+    ...operation,
+    status: "failed",
+    stage: "applying",
+    can_retry: true,
+    error: "The push could not be completed.",
+  }
+  jest
+    .mocked(workflowsListSyncOperations)
+    .mockResolvedValue({ items: [failed] })
+  const view = mountIndicator()
+  const actions = screen.getByRole("group", { name: "Push actions" })
+  const chip = await within(actions).findByRole("button", {
+    name: "Push failed",
+  })
+  const input = document.createElement("input")
+  document.body.appendChild(input)
+  input.focus()
+  jest.useFakeTimers()
+  try {
+    const user = userEvent.setup({
+      advanceTimers: jest.advanceTimersByTime,
+    })
+    await user.hover(chip)
+    act(() => {
+      jest.advanceTimersByTime(100)
+    })
+    expect(screen.getByText("Last push did not finish")).toBeInTheDocument()
+    expect(input).toHaveFocus()
+    await user.unhover(chip)
+    act(() => {
+      jest.advanceTimersByTime(150)
+    })
+    expect(
+      screen.queryByText("Last push did not finish")
+    ).not.toBeInTheDocument()
+    expect(input).toHaveFocus()
+  } finally {
+    view.unmount()
+    input.remove()
+    jest.useRealTimers()
+  }
+})
+
+it("keeps a hover-open card open when its trigger is clicked", async () => {
+  const failed: SyncOperationRead = {
+    ...operation,
+    status: "failed",
+    stage: "applying",
+    can_retry: true,
+    error: "The push could not be completed.",
+  }
+  jest
+    .mocked(workflowsListSyncOperations)
+    .mockResolvedValue({ items: [failed] })
+  const view = mountIndicator()
+  const actions = screen.getByRole("group", { name: "Push actions" })
+  const chip = await within(actions).findByRole("button", {
+    name: "Push failed",
+  })
+  jest.useFakeTimers()
+  try {
+    const user = userEvent.setup({
+      advanceTimers: jest.advanceTimersByTime,
+    })
+    await user.hover(chip)
+    act(() => {
+      jest.advanceTimersByTime(100)
+    })
+    expect(screen.getByText("Last push did not finish")).toBeInTheDocument()
+    await user.click(chip)
+    await user.unhover(chip)
+    act(() => {
+      jest.advanceTimersByTime(150)
+    })
+    expect(screen.getByText("Last push did not finish")).toBeInTheDocument()
+  } finally {
+    view.unmount()
+    jest.useRealTimers()
+  }
+})
+
+it("returns focus to the trigger when Escape closes a pressed hover-open card", async () => {
+  const failed: SyncOperationRead = {
+    ...operation,
+    status: "failed",
+    stage: "applying",
+    can_retry: true,
+    error: "The push could not be completed.",
+  }
+  jest
+    .mocked(workflowsListSyncOperations)
+    .mockResolvedValue({ items: [failed] })
+  const view = mountIndicator()
+  const actions = screen.getByRole("group", { name: "Push actions" })
+  const chip = await within(actions).findByRole("button", {
+    name: "Push failed",
+  })
+  jest.useFakeTimers()
+  try {
+    const user = userEvent.setup({
+      advanceTimers: jest.advanceTimersByTime,
+    })
+    await user.hover(chip)
+    act(() => {
+      jest.advanceTimersByTime(100)
+    })
+    const retry = screen.getByRole("button", { name: "Retry" })
+    await user.hover(retry)
+    retry.focus()
+    fireEvent.pointerDown(retry, { pointerType: "mouse" })
+    await user.keyboard("{Escape}")
+    expect(
+      screen.queryByText("Last push did not finish")
+    ).not.toBeInTheDocument()
+    expect(chip).toHaveFocus()
+  } finally {
+    view.unmount()
+    jest.useRealTimers()
+  }
+})
+
+it("shows pull import and retry errors in the failure card", async () => {
+  const user = userEvent.setup()
+  const failed: SyncOperationRead = {
+    ...operation,
+    direction: "pull",
+    status: "failed",
+    stage: "applying",
+    data_applied: true,
+    can_retry: true,
+    error: "Pull follow-up work failed.",
+    inputs: {
+      id: operation.id,
+      direction: "pull",
+      pull: { commit_sha: "a".repeat(40) },
+    },
+  }
+  jest
+    .mocked(workflowsListSyncOperations)
+    .mockResolvedValue({ items: [failed] })
+  jest
+    .mocked(workflowsRetrySyncOperation)
+    .mockRejectedValue(new Error("Retry failed"))
+  const view = mountIndicator(undefined, "Pull actions")
+  const actions = screen.getByRole("group", { name: "Pull actions" })
+  await user.click(
+    await within(actions).findByRole("button", { name: "Pull failed" })
+  )
+  expect(
+    await screen.findByText(
+      "Workspace changes were already imported and will not be imported again."
+    )
+  ).toBeInTheDocument()
+  await user.click(screen.getByRole("button", { name: "Retry" }))
+  expect(
+    await screen.findByText("Could not retry. Refresh and try again.")
+  ).toBeInTheDocument()
+  view.unmount()
+})
+
+it.each([
+  [
+    "push",
+    "Pushing…",
+    "Pushing to sync/test in the background. You can leave this page.",
+  ],
+  [
+    "pull",
+    "Pulling…",
+    "Pulling into the workspace in the background. You can leave this page.",
+  ],
+] as const)(
+  "shows an applying %s chip and its message",
+  async (direction, label, message) => {
+    jest.mocked(workflowsListSyncOperations).mockResolvedValue({
+      items: [
+        {
+          ...operation,
+          direction,
+          status: "applying",
+          stage: "applying",
+        },
+      ],
+    })
+    const user = userEvent.setup()
+    const view = mountIndicator()
+    const actions = screen.getByRole("group", { name: "Push actions" })
+    const chip = await within(actions).findByRole("button", { name: label })
+
+    await user.click(chip)
+    expect(await screen.findByText(message)).toBeInTheDocument()
+    view.unmount()
+  }
+)
+
+it.each([
+  ["ready", "awaiting_confirmation", false],
+  ["completed", "finished", false],
+  ["failed", "applying", false],
+] as const)(
+  "hides an indicator for a %s operation that cannot be retried",
+  async (status, stage, canRetry) => {
+    jest.mocked(workflowsListSyncOperations).mockResolvedValue({
+      items: [{ ...operation, status, stage, can_retry: canRetry }],
+    })
+    const view = mountIndicator()
+    const actions = screen.getByRole("group", { name: "Push actions" })
+    await waitFor(() => expect(workflowsListSyncOperations).toHaveBeenCalled())
+    expect(within(actions).queryByRole("button")).not.toBeInTheDocument()
+    view.unmount()
+  }
+)
 
 it("stops polling history when every operation is terminal", async () => {
   jest.useFakeTimers()

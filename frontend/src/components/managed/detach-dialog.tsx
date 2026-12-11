@@ -33,16 +33,26 @@ const UNDERSCORE_NAME_TYPES: ReadonlySet<SyncResourceType> = new Set([
 const MAX_COPY_NAME_LENGTH = 100
 
 /**
- * Suggest a name for the copy, e.g. `triage` -> `triage-copy`. Long names are
- * truncated so the suggestion fits the API's length limit.
+ * Suggest a name for the copy, e.g. `triage` -> `triage-copy`. Strips the
+ * reserved built-in `tc-` / `tc_` prefix so detached copies of content-pack
+ * resources pass customer naming validation, and truncates long names to fit
+ * the API's length limit.
  */
 export function suggestCopyName(
   resourceType: SyncResourceType,
   currentName: string
 ): string {
-  const separator = UNDERSCORE_NAME_TYPES.has(resourceType) ? "_" : "-"
+  const isUnderscore = UNDERSCORE_NAME_TYPES.has(resourceType)
+  const separator = isUnderscore ? "_" : "-"
+  let stripped = currentName
+  if (currentName.startsWith("tc_")) {
+    stripped = currentName.slice("tc_".length)
+  } else if (currentName.startsWith("tc-")) {
+    stripped = currentName.slice("tc-".length)
+  }
+  const stem = stripped.length > 0 ? stripped : currentName
   const suffix = `${separator}copy`
-  const base = currentName.slice(0, MAX_COPY_NAME_LENGTH - suffix.length)
+  const base = stem.slice(0, MAX_COPY_NAME_LENGTH - suffix.length)
   return `${base}${suffix}`
 }
 

@@ -278,3 +278,25 @@ def test_decode_result_envelope_passes_resource_limit_code_through(
     assert outcome is not None
     assert outcome.valid_envelope is True
     assert outcome.result.error_code is SandboxErrorCode.RESOURCE_LIMIT_EXCEEDED
+
+
+def test_decode_result_envelope_passes_platform_gateway_code_for_host_corroboration(
+    tmp_path: Path,
+) -> None:
+    """``platform_gateway_unavailable`` reaches the host for corroboration."""
+    (tmp_path / "result.json").write_bytes(
+        orjson.dumps(
+            {
+                "success": False,
+                "output": None,
+                "error": "Action Gateway request failed",
+                "error_code": "platform_gateway_unavailable",
+            }
+        )
+    )
+
+    outcome = _decode(tmp_path)
+
+    assert outcome is not None
+    assert outcome.valid_envelope is True
+    assert outcome.result.error_code is SandboxErrorCode.PLATFORM_GATEWAY_UNAVAILABLE

@@ -12,18 +12,23 @@ from tracecat import config
 from tracecat.auth.dependencies import WorkspaceActorRouteRole
 from tracecat.authz.controls import require_scope
 from tracecat.db.dependencies import AsyncDBSession, AsyncDBSessionBypass
-from tracecat.exceptions import TracecatNotFoundError
+from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
 from tracecat.pagination import Page, PageParams, PaginationError
 from tracecat.tiers.entitlements import check_entitlement
 from tracecat.tiers.enums import Entitlement
 from tracecat_ee.tunnels.gateways import (
+    NO_GATEWAY_BACKEND,
     TunnelGatewayUnavailableError,
-    kubernetes_enabled,
+    deployment_provider,
+    require_provider,
 )
 from tracecat_ee.tunnels.pangolin import PangolinError
 from tracecat_ee.tunnels.schemas import (
     ManagedTunnelCreate,
     ManagedTunnelCreated,
+    NativeTunnelCreate,
+    NativeTunnelCreated,
+    NativeTunnelEnrollment,
     TunnelAvailabilityRead,
     TunnelCreate,
     TunnelDetailRead,
@@ -101,8 +106,17 @@ async def get_tunnel_availability(
     *,
     role: WorkspaceActorRouteRole,
 ) -> TunnelAvailabilityRead:
-    """Report whether this deployment can run tunnel gateways."""
-    return TunnelAvailabilityRead(available=kubernetes_enabled())
+    """Report whether this deployment can run tunnels, of which provider, and if not, why."""
+    provider = deployment_provider()
+    if provider is None:
+        return TunnelAvailabilityRead(available=False, reason=NO_GATEWAY_BACKEND)
+    try:
+        require_provider(provider)
+    except TunnelGatewayUnavailableError as exc:
+        return TunnelAvailabilityRead(
+            available=False, provider=provider, reason=str(exc)
+        )
+    return TunnelAvailabilityRead(available=True, provider=provider)
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
@@ -155,6 +169,62 @@ async def create_managed_tunnel(
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="Failed to provision the tunnel in Pangolin",
+        ) from exc
+
+
+@router.post("/native", status_code=status.HTTP_201_CREATED)
+@require_scope("tunnel:create")
+async def create_native_tunnel(
+    *,
+    role: WorkspaceActorRouteRole,
+    session: AsyncDBSession,
+    params: NativeTunnelCreate,
+) -> NativeTunnelCreated:
+    """Create a tunnel served by Tracecat's tunnel server.
+
+    The enrollment code and agent install commands are returned only in this response.
+    """
+    service = TunnelsService(session, role=role)
+    try:
+        return await service.create_native_tunnel(params)
+    except IntegrityError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=_TUNNEL_EXISTS
+        ) from exc
+    except TunnelGatewayUnavailableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+        ) from exc
+
+
+@router.post("/{tunnel_id}/enroll-code", status_code=status.HTTP_201_CREATED)
+@require_scope("tunnel:update")
+async def issue_tunnel_enroll_code(
+    *,
+    role: WorkspaceActorRouteRole,
+    session: AsyncDBSession,
+    tunnel_id: uuid.UUID,
+) -> NativeTunnelEnrollment:
+    """Issue a new enrollment code for a native tunnel, to install or reinstall its site agent.
+
+    Replaces any unused code. Enrolling with it revokes the agent's current
+    certificate. The code and install commands are returned only in this response.
+    """
+    service = TunnelsService(session, role=role)
+    try:
+        tunnel = await service.get_tunnel(tunnel_id)
+        return await service.issue_enroll_code(tunnel)
+    except TracecatNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
+    except TunnelGatewayUnavailableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+        ) from exc
+    except TracecatValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
         ) from exc
 
 

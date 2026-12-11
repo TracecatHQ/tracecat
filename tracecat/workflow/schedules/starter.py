@@ -337,7 +337,10 @@ async def _start(
             async with asyncio.timeout(START_TIMEOUT_SECONDS):
                 if isinstance(target, WorkflowTarget):
                     return await _start_workflow(fire, target, key, input)
-                return await _start_agent(fire, target, key, input)
+                if isinstance(target, AgentTarget):
+                    return await _start_agent(fire, target, key, input)
+                # ``_targets`` builds no other: schedules start built-in targets.
+                return "dropped"
         except RETRYABLE_START_ERRORS:
             raise
         except PERMANENT_START_ERRORS as e:

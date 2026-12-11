@@ -34,6 +34,7 @@ services:
       OTEL_TRACES_SAMPLER_ARG: ${OTEL_TRACES_SAMPLER_ARG:-1.0}
       OTEL_EXPORTER_OTLP_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS:-}
       TRACECAT__ALLOW_ORIGINS: ${TRACECAT__ALLOW_ORIGINS}
+      TRACECAT__API_DOCS_ENABLED: ${TRACECAT__API_DOCS_ENABLED:-false}
       TRACECAT__API_ROOT_PATH: ${TRACECAT__API_ROOT_PATH}
       TRACECAT__API_URL: ${TRACECAT__API_URL}
       TRACECAT__APP_ENV: production
@@ -112,6 +113,15 @@ services:
       TRACECAT__LOCAL_REPOSITORY_ENABLED: ${TRACECAT__LOCAL_REPOSITORY_ENABLED:-false}
       # Redis
       REDIS_URL: ${REDIS_URL}
+      # Tunnels (set TRACECAT__TUNNEL_GATEWAY_BACKEND=server with the tunnels profile)
+      TRACECAT__TUNNEL_GATEWAY_BACKEND: ${TRACECAT__TUNNEL_GATEWAY_BACKEND:-none}
+      TRACECAT__TUNNEL_SERVER_KEY: ${TRACECAT__TUNNEL_SERVER_KEY:-} # Sensitive
+      TRACECAT__TUNNEL_GATEWAY_HOST_TEMPLATE: ${TRACECAT__TUNNEL_GATEWAY_HOST_TEMPLATE:-tunnel-server}
+      TRACECAT__TUNNEL_GATEWAY_PORT: ${TRACECAT__TUNNEL_GATEWAY_PORT:-8080}
+      TRACECAT__TUNNEL_PUBLIC_HOST: ${TRACECAT__TUNNEL_PUBLIC_HOST:-}
+      TRACECAT__TUNNEL_PUBLIC_PORT: ${TRACECAT__TUNNEL_PUBLIC_PORT:-443}
+      TRACECAT__TUNNEL_AGENT_IMAGE: ${TRACECAT__TUNNEL_AGENT_IMAGE:-}
+      TRACECAT__TUNNEL_ENROLL_CODE_TTL_SECONDS: ${TRACECAT__TUNNEL_ENROLL_CODE_TTL_SECONDS:-86400}
     volumes:
       - ${TRACECAT__LOCAL_REPOSITORY_PATH}:/app/local_registry
     depends_on:
@@ -405,6 +415,11 @@ services:
       TRACECAT__BLOB_STORAGE_BUCKET_AGENT: ${TRACECAT__BLOB_STORAGE_BUCKET_AGENT:-tracecat-agent}
       MINIO_ROOT_USER: ${MINIO_ROOT_USER}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      # Tunnels (set TRACECAT__TUNNEL_GATEWAY_BACKEND=server with the tunnels profile)
+      TRACECAT__TUNNEL_GATEWAY_BACKEND: ${TRACECAT__TUNNEL_GATEWAY_BACKEND:-none}
+      TRACECAT__TUNNEL_SERVER_KEY: ${TRACECAT__TUNNEL_SERVER_KEY:-} # Sensitive
+      TRACECAT__TUNNEL_GATEWAY_HOST_TEMPLATE: ${TRACECAT__TUNNEL_GATEWAY_HOST_TEMPLATE:-tunnel-server}
+      TRACECAT__TUNNEL_GATEWAY_PORT: ${TRACECAT__TUNNEL_GATEWAY_PORT:-8080}
     volumes:
       - ${TRACECAT__LOCAL_REPOSITORY_PATH}:/app/local_registry
       - sandbox-cache:/var/lib/tracecat/sandbox-cache
@@ -492,6 +507,11 @@ services:
         TRACECAT__BLOB_STORAGE_BUCKET_AGENT: ${TRACECAT__BLOB_STORAGE_BUCKET_AGENT:-tracecat-agent}
         MINIO_ROOT_USER: ${MINIO_ROOT_USER}
         MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+        # Tunnels (set TRACECAT__TUNNEL_GATEWAY_BACKEND=server with the tunnels profile)
+        TRACECAT__TUNNEL_GATEWAY_BACKEND: ${TRACECAT__TUNNEL_GATEWAY_BACKEND:-none}
+        TRACECAT__TUNNEL_SERVER_KEY: ${TRACECAT__TUNNEL_SERVER_KEY:-} # Sensitive
+        TRACECAT__TUNNEL_GATEWAY_HOST_TEMPLATE: ${TRACECAT__TUNNEL_GATEWAY_HOST_TEMPLATE:-tunnel-server}
+        TRACECAT__TUNNEL_GATEWAY_PORT: ${TRACECAT__TUNNEL_GATEWAY_PORT:-8080}
       command: ["python", "-m", "tracecat.agent.worker"]
       depends_on:
         migrations:
@@ -643,6 +663,11 @@ services:
         TRACECAT__BLOB_STORAGE_BUCKET_AGENT: ${TRACECAT__BLOB_STORAGE_BUCKET_AGENT:-tracecat-agent}
         MINIO_ROOT_USER: ${MINIO_ROOT_USER}
         MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+        # Tunnels (set TRACECAT__TUNNEL_GATEWAY_BACKEND=server with the tunnels profile)
+        TRACECAT__TUNNEL_GATEWAY_BACKEND: ${TRACECAT__TUNNEL_GATEWAY_BACKEND:-none}
+        TRACECAT__TUNNEL_SERVER_KEY: ${TRACECAT__TUNNEL_SERVER_KEY:-} # Sensitive
+        TRACECAT__TUNNEL_GATEWAY_HOST_TEMPLATE: ${TRACECAT__TUNNEL_GATEWAY_HOST_TEMPLATE:-tunnel-server}
+        TRACECAT__TUNNEL_GATEWAY_PORT: ${TRACECAT__TUNNEL_GATEWAY_PORT:-8080}
       volumes:
         - ${TRACECAT__LOCAL_REPOSITORY_PATH}:/app/local_registry
         - sandbox-cache:/var/lib/tracecat/sandbox-cache
@@ -684,6 +709,13 @@ services:
       TRACECAT__FEATURE_FLAGS: ${TRACECAT__FEATURE_FLAGS}
       TRACECAT__EE_MULTI_TENANT: ${TRACECAT__EE_MULTI_TENANT:-false}
       REDIS_URL: ${REDIS_URL}
+      # Tunnels: the native tunnel tools create tunnels and enrollment codes
+      TRACECAT__TUNNEL_GATEWAY_BACKEND: ${TRACECAT__TUNNEL_GATEWAY_BACKEND:-none}
+      TRACECAT__TUNNEL_SERVER_KEY: ${TRACECAT__TUNNEL_SERVER_KEY:-} # Sensitive
+      TRACECAT__TUNNEL_PUBLIC_HOST: ${TRACECAT__TUNNEL_PUBLIC_HOST:-}
+      TRACECAT__TUNNEL_PUBLIC_PORT: ${TRACECAT__TUNNEL_PUBLIC_PORT:-443}
+      TRACECAT__TUNNEL_AGENT_IMAGE: ${TRACECAT__TUNNEL_AGENT_IMAGE:-}
+      TRACECAT__TUNNEL_ENROLL_CODE_TTL_SECONDS: ${TRACECAT__TUNNEL_ENROLL_CODE_TTL_SECONDS:-86400}
       # Internal OIDC issuer (on the API server)
       USER_AUTH_SECRET: ${USER_AUTH_SECRET}
       TRACECAT__API_URL: ${TRACECAT__API_URL:-http://api:8000}
@@ -738,9 +770,30 @@ services:
       NEXT_SERVER_API_URL: ${NEXT_SERVER_API_URL}
       NODE_ENV: production
       TRACECAT__CSP_CONNECT_SRC_ORIGINS: ${TRACECAT__CSP_CONNECT_SRC_ORIGINS:-${TRACECAT__BLOB_STORAGE_PRESIGNED_URL_ENDPOINT:-${TRACECAT__PUBLIC_APP_URL}/s3}}
-      TRACECAT__SERVICE_KEY: ${TRACECAT__SERVICE_KEY}
     depends_on:
       - api
+
+  tunnel-server:
+    # Serves native tunnels: site agents dial in on the public port, and
+    # executors reach it on port 8080. Enable with the tunnels profile and set
+    # TRACECAT__TUNNEL_SERVER_IMAGE. Without the image, `docker compose up`
+    # fails because tunnel-server has no image.
+    image: ${TRACECAT__TUNNEL_SERVER_IMAGE:-}
+    profiles: ["tunnels"]
+    restart: unless-stopped
+    networks:
+      - core
+    command: ["server"]
+    ports:
+      - ${TRACECAT__TUNNEL_PUBLIC_PORT:-443}:8443
+    environment:
+      TRACECAT__API_URL: ${TRACECAT__API_URL:-http://api:8000}
+      TRACECAT__TUNNEL_SERVER_KEY: ${TRACECAT__TUNNEL_SERVER_KEY:-} # Sensitive
+      TRACECAT__TUNNEL_PUBLIC_HOST: ${TRACECAT__TUNNEL_PUBLIC_HOST:-}
+      TRACECAT__TUNNEL_PUBLIC_PORT: ${TRACECAT__TUNNEL_PUBLIC_PORT:-443}
+    depends_on:
+      api:
+        condition: service_healthy
 
   postgres_db:
     image: ${TRACECAT__PGVECTOR_IMAGE:-ghcr.io/tracecathq/tracecat-postgres:1}

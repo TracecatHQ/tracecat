@@ -431,6 +431,12 @@ variable "tracecat_service_key_arn" {
   description = "The ARN of the secret containing the Tracecat service key"
 }
 
+variable "ui_legacy_service_key_enabled" {
+  type        = bool
+  description = "Attach TRACECAT__SERVICE_KEY and its Secrets Manager IAM policy to the UI task. Defaults to true while tracecat_image_tag defaults to 1.5.2; set to false once running a Tracecat release where the UI no longer needs the service key."
+  default     = true
+}
+
 variable "tracecat_signing_secret_arn" {
   type        = string
   description = "The ARN of the secret containing the Tracecat signing secret"

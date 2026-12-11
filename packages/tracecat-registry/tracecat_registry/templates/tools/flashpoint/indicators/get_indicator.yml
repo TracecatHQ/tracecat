@@ -1,0 +1,31 @@
+type: action
+definition:
+  title: "Get technical indicator"
+  description: "Retrieve a Flashpoint technical intelligence indicator by ID."
+  display_group: Flashpoint (Ignite)
+  doc_url: https://github.com/splunk-soar-connectors/flashpoint#get-indicator
+  namespace: tools.flashpoint
+  name: get_indicator
+  secrets:
+    - name: flashpoint
+      keys: [FLASHPOINT_API_TOKEN]
+  expects:
+    indicator_id:
+      type: str
+      description: "Flashpoint indicator ID."
+    sighting_count:
+      type: int | None
+      description: "Maximum number of recent sightings to embed. The API accepts 1 to 1000."
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://api.flashpoint.io/technical-intelligence/v2/indicators/${{ FN.url_encode(inputs.indicator_id) }}
+        method: GET
+        headers:
+          Authorization: Bearer ${{ SECRETS.flashpoint.FLASHPOINT_API_TOKEN }}
+          Accept: application/json
+        params:
+          sighting_count: ${{ inputs.sighting_count }}
+  returns: ${{ steps.request.result }}

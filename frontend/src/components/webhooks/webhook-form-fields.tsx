@@ -27,35 +27,23 @@ import { cn } from "@/lib/utils"
 /** Every HTTP method a webhook can accept. */
 export const HTTP_METHODS: readonly WebhookMethod[] = $WebhookMethod.enum
 
-function toCanonicalString(address: ipaddr.IPv4 | ipaddr.IPv6): string {
-  const maybeNormalized =
-    (address as ipaddr.IPv6).toNormalizedString?.() ?? address.toString()
-  return maybeNormalized
-}
-
-/** One allowlist entry as an IPv4 CIDR, or why it isn't one. */
+/** One allowlist entry as an IPv4 or IPv6 CIDR, or why it isn't one. */
 export function validateAndNormalizeCidr(
   value: string
 ): { normalized: string } | { error: string } {
   try {
     const [address, prefixLength] = ipaddr.parseCIDR(value)
-    if (address.kind() !== "ipv4") {
-      throw new Error("Only IPv4 CIDR ranges are supported")
-    }
-    const normalized = `${toCanonicalString(address)}/${prefixLength}`
+    const normalized = `${address.toString()}/${prefixLength}`
     return { normalized }
   } catch {
     try {
       const address = ipaddr.parse(value)
-      if (address.kind() !== "ipv4") {
-        throw new Error("Only IPv4 addresses are supported")
-      }
-      const prefixLength = 32
-      const normalized = `${toCanonicalString(address)}/${prefixLength}`
+      const prefixLength = address.kind() === "ipv6" ? 128 : 32
+      const normalized = `${address.toString()}/${prefixLength}`
       return { normalized }
     } catch {
       return {
-        error: `Invalid IPv4 address or CIDR: "${value}"`,
+        error: `Invalid IP address or CIDR: "${value}"`,
       }
     }
   }
@@ -150,7 +138,7 @@ export const WebhookIncludeHeadersToggle = forwardRef<
   ref
 ) {
   return (
-    <div className="flex items-center justify-between gap-4 rounded-md border p-3">
+    <div className="flex items-center justify-between gap-4">
       <div className="space-y-1">
         <Label className="text-xs font-semibold">Include request headers</Label>
         <p className="text-xs text-muted-foreground">
@@ -165,7 +153,6 @@ export const WebhookIncludeHeadersToggle = forwardRef<
         ref={ref}
         checked={checked}
         onCheckedChange={onCheckedChange}
-        className="data-[state=checked]:bg-emerald-500"
         disabled={disabled}
       />
     </div>

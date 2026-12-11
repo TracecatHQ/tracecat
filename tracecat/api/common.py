@@ -34,6 +34,7 @@ from tracecat.exceptions import TracecatException
 from tracecat.identifiers import OrganizationID
 from tracecat.logger import logger
 from tracecat.logger.redaction import redact_query_string, redact_url_secrets
+from tracecat.middleware.request import build_request_log_context
 from tracecat.observability.sentry import (
     capture_api_exception,
     capture_auth_pool_exhaustion,
@@ -184,6 +185,7 @@ async def http_exception_handler(request: Request, exc: Exception) -> Response:
         path=redact_url_secrets(request.url.path),
         method=request.method,
         role=role,
+        **build_request_log_context(request),
     )
     return await default_http_handler(request, http_exc)
 

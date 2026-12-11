@@ -128,9 +128,13 @@ def legacy_case_filters(
     severity: CaseSeverity | Sequence[CaseSeverity] | None = None,
     assignee_ids: Sequence[UUID] | None = None,
     include_unassigned: bool = False,
+    exclude_assignee_ids: Sequence[UUID] | None = None,
+    exclude_unassigned: bool = False,
     creator_ids: Sequence[UUID] | None = None,
     tag_refs: Sequence[str] | None = None,
+    exclude_tag_refs: Sequence[str] | None = None,
     dropdown_filters: Mapping[str, Sequence[str]] | None = None,
+    exclude_dropdown_filters: Mapping[str, Sequence[str]] | None = None,
     start_time: datetime | None = None,
     end_time: datetime | None = None,
     updated_after: datetime | None = None,
@@ -153,9 +157,13 @@ def legacy_case_filters(
         severity: One severity or severities to match with OR semantics.
         assignee_ids: Resolved user UUIDs to match with OR semantics.
         include_unassigned: Also match an unset assignee.
+        exclude_assignee_ids: Resolved user UUIDs to exclude.
+        exclude_unassigned: Exclude cases with an unset assignee.
         creator_ids: Resolved user UUIDs who created the case, OR semantics.
         tag_refs: Workspace-resolved tag refs; match any selected tag.
+        exclude_tag_refs: Workspace-resolved tag refs; exclude cases with any.
         dropdown_filters: Validated definition refs and their option refs.
+        exclude_dropdown_filters: Definition refs and option refs to exclude.
         start_time: Inclusive lower creation timestamp.
         end_time: Inclusive upper creation timestamp.
         updated_after: Inclusive lower update timestamp.
@@ -189,6 +197,36 @@ def legacy_case_filters(
     elif assignees:
         conditions.append(OrClause.model_validate({"or": assignees}))
 
+    if exclude_assignee_ids and exclude_unassigned:
+        conditions.append(
+            Condition(
+                field="assignee_id",
+                op=FilterOp.NOT_IN,
+                value=list(dict.fromkeys(exclude_assignee_ids)),
+            )
+        )
+    elif exclude_assignee_ids:
+        conditions.append(
+            OrClause.model_validate(
+                {
+                    "or": [
+                        Condition(
+                            field="assignee_id",
+                            op=FilterOp.NOT_IN,
+                            value=list(dict.fromkeys(exclude_assignee_ids)),
+                        ),
+                        Condition(field="assignee_id", op=FilterOp.IS_NULL),
+                    ]
+                }
+            )
+        )
+    elif exclude_unassigned:
+        conditions.append(
+            NotClause.model_validate(
+                {"not": Condition(field="assignee_id", op=FilterOp.IS_NULL)}
+            )
+        )
+
     if creator_ids:
         conditions.append(
             Condition(
@@ -202,6 +240,18 @@ def legacy_case_filters(
         conditions.append(
             Condition(field="tags", op=FilterOp.IN, value=list(dict.fromkeys(tag_refs)))
         )
+    if exclude_tag_refs:
+        conditions.append(
+            NotClause.model_validate(
+                {
+                    "not": Condition(
+                        field="tags",
+                        op=FilterOp.IN,
+                        value=list(dict.fromkeys(exclude_tag_refs)),
+                    )
+                }
+            )
+        )
     for ref, option_refs in (dropdown_filters or {}).items():
         if option_refs:
             conditions.append(
@@ -209,6 +259,22 @@ def legacy_case_filters(
                     field=f"dropdowns.{ref}",
                     op=FilterOp.IN,
                     value=list(dict.fromkeys(option_refs)),
+                )
+            )
+    for ref, option_refs in (exclude_dropdown_filters or {}).items():
+        if option_refs:
+            conditions.append(
+                OrClause.model_validate(
+                    {
+                        "or": [
+                            Condition(
+                                field=f"dropdowns.{ref}",
+                                op=FilterOp.NOT_IN,
+                                value=list(dict.fromkeys(option_refs)),
+                            ),
+                            Condition(field=f"dropdowns.{ref}", op=FilterOp.IS_NULL),
+                        ]
+                    }
                 )
             )
 

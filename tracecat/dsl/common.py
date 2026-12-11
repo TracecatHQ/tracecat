@@ -1530,6 +1530,14 @@ RETRY_POLICIES = {
         maximum_attempts=15,
         non_retryable_error_types=NON_RETRYABLE_ERROR_TYPES,
     ),
+    "activity:platform_retry": RetryPolicy(
+        # Retry transient platform failures (DB/registry outages, rolling-deploy
+        # skew) indefinitely with capped backoff. Non-retryable classification is
+        # owned by explicit typed ApplicationError(non_retryable=True) raises at
+        # activity boundaries rather than non_retryable_error_types.
+        initial_interval=timedelta(seconds=1),
+        maximum_interval=timedelta(seconds=30),
+    ),
     "activity:fail_slow": RetryPolicy(maximum_attempts=6),
     "workflow:fail_fast": RetryPolicy(
         # XXX: Do not set max attempts to 0, it will default to unlimited

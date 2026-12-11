@@ -6,6 +6,7 @@ import re
 import uuid
 from enum import StrEnum
 from ipaddress import IPv4Network, IPv6Network, ip_network
+from pathlib import Path
 from typing import Literal, cast
 from urllib.parse import urlsplit
 
@@ -128,6 +129,22 @@ Used to attribute database connections in `pg_stat_activity` via the PostgreSQL
 
 TRACECAT__API_URL = os.environ.get("TRACECAT__API_URL", "http://localhost:8000")
 TRACECAT__API_ROOT_PATH = os.environ.get("TRACECAT__API_ROOT_PATH", "/api")
+TRACECAT__API_DOCS_ENABLED = env_bool(
+    "TRACECAT__API_DOCS_ENABLED",
+    default=TRACECAT__APP_ENV == "development",
+)
+"""Serve interactive FastAPI docs UIs (/docs, /redoc) and build /openapi.json in-process.
+
+Defaults to enabled in development and disabled in staging/production. When off,
+/docs and /redoc return 404 and /openapi.json is served from the prebuilt file
+at TRACECAT__API_OPENAPI_SPEC_PATH (falling back to in-process generation if
+missing) so pods avoid permanent RSS overhead and event-loop stalls.
+"""
+
+TRACECAT__API_OPENAPI_SPEC_PATH = (
+    os.environ.get("TRACECAT__API_OPENAPI_SPEC_PATH") or ""
+).strip() or "/app/openapi.json"
+"""Path to the prebuilt OpenAPI schema served at /openapi.json when API docs UIs are off."""
 TRACECAT__PUBLIC_API_URL = os.environ.get(
     "TRACECAT__PUBLIC_API_URL", "http://localhost/api"
 )
@@ -295,6 +312,17 @@ Deliberately outside the Python package tree. These are markdown the agent reads
 not code that gets imported, and keeping them out of `packages/` means neither the
 wheel build nor a development bind mount can serve a stale copy."""
 
+TRACECAT__CONTENT_PACK_DIR = os.environ.get("TRACECAT__CONTENT_PACK_DIR") or str(
+    Path(__file__).parents[1] / "content" / "builtin"
+)
+"""Directory holding the built-in content pack (manifest, skills, workflows).
+
+Images copy `content/builtin` here and set the variable, because production
+installs the package without the repository tree. Unset, it falls back to the
+source checkout's `content/builtin` for local runs and tests. The fallback is
+pure path arithmetic: this module is imported inside the Temporal workflow
+sandbox, which rejects filesystem calls such as `Path.resolve()`."""
+
 TRACECAT__AGENT_SKILL_CACHE_MAX_CONCURRENT_DOWNLOADS = int(
     os.environ.get("TRACECAT__AGENT_SKILL_CACHE_MAX_CONCURRENT_DOWNLOADS") or 8
 )
@@ -308,7 +336,6 @@ TRACECAT__SERVICE_ROLES_WHITELIST = [
     "tracecat-runner",
     "tracecat-schedule-runner",
     "tracecat-case-triggers",
-    "tracecat-case-duration-sync",
     "tracecat-triggers",
     "tracecat-ui",
 ]
@@ -755,6 +782,21 @@ TEMPORAL__TASK_TIMEOUT = os.environ.get("TEMPORAL__TASK_TIMEOUT") or "900"
 TEMPORAL__METRICS_PORT = os.environ.get("TEMPORAL__METRICS_PORT")
 """Port for the Temporal metrics server."""
 
+TEMPORAL__BACKLOG_POLL_INTERVAL_SECONDS = bound_env(
+    "TEMPORAL__BACKLOG_POLL_INTERVAL_SECONDS",
+    30,
+    lower=1,
+)
+"""Interval in seconds between Temporal task queue backlog polls."""
+
+TEMPORAL__BACKLOG_POLL_METRICS_PORT = bound_env(
+    "TEMPORAL__BACKLOG_POLL_METRICS_PORT",
+    9000,
+    lower=1,
+    upper=65535,
+)
+"""HTTP port for the Temporal task queue backlog poller Prometheus metrics server."""
+
 
 TEMPORAL__DISABLE_EAGER_ACTIVITY_EXECUTION = env_bool(
     "TEMPORAL__DISABLE_EAGER_ACTIVITY_EXECUTION", default=True
@@ -808,6 +850,28 @@ observed secret-derived values.
 
 # === M2M config === #
 TRACECAT__SERVICE_KEY = os.environ.get("TRACECAT__SERVICE_KEY")
+MAX_SERVICE_PREVIOUS_KEYS = 5
+
+
+def _parse_service_previous_keys(primary_key: str | None) -> tuple[str, ...]:
+    raw = os.environ.get("TRACECAT__SERVICE_PREVIOUS_KEYS") or ""
+    seen: set[str] = {primary_key} if primary_key else set()
+    keys: list[str] = []
+    for part in raw.split(","):
+        if (key := part.strip()) and key not in seen:
+            keys.append(key)
+            seen.add(key)
+    if len(keys) > MAX_SERVICE_PREVIOUS_KEYS:
+        # Never echo any key value in the error message.
+        raise ValueError(
+            f"TRACECAT__SERVICE_PREVIOUS_KEYS supports at most "
+            f"{MAX_SERVICE_PREVIOUS_KEYS} keys (got {len(keys)})"
+        )
+    return tuple(keys)
+
+
+TRACECAT__SERVICE_PREVIOUS_KEYS = _parse_service_previous_keys(TRACECAT__SERVICE_KEY)
+"""Comma-separated previous service keys accepted for verification during rotation."""
 TRACECAT__EXECUTOR_TOKEN_TTL_SECONDS = int(
     os.environ.get("TRACECAT__EXECUTOR_TOKEN_TTL_SECONDS") or 900
 )
@@ -910,6 +974,27 @@ TRACECAT__RESULT_EXTERNALIZATION_THRESHOLD_BYTES = int(
 
 Payloads smaller than this are kept inline in workflow history.
 Default: 128 KB.
+"""
+
+TRACECAT__RESULT_INLINE_PERSIST_FALLBACK_ENABLED = env_bool(
+    "TRACECAT__RESULT_INLINE_PERSIST_FALLBACK_ENABLED", default=False
+)
+"""Allow DSL workflows to rescue action results inline when S3 persistence fails.
+
+When enabled, ``execute_action_activity`` may return a masked result up to
+1 MiB inline (``PendingResultPersistence``) if in-activity storage retries
+exhaust on a transient transport error. The workflow then persists it via a
+dedicated write-only activity retried without re-running the action.
+
+History budget: each deferred result is recorded twice in Temporal workflow
+history (the ``execute_action_activity`` completion and the scheduled
+``persist_action_result_activity`` input), costing roughly 2x its payload size
+in history. A ``for_each`` or fan-out with ~25 deferred 1 MiB results reaches
+Temporal's 50 MiB workflow history size cap.
+
+Defaults to ``False`` for one rolling deploy so all DSL workers, executor
+workers, and history readers understand ``PendingResultPersistence`` before
+it is enabled.
 """
 
 # === Collection Manifests Config === #
@@ -1366,6 +1451,26 @@ TRACECAT__AGENT_EXECUTOR_QUEUE = os.environ.get(
 This queue is reserved for `run_agent_activity` so agent runtime capacity can be
 provisioned independently from agent workflow/control-plane work."""
 
+# Sibling poller settings (TEMPORAL__BACKLOG_POLL_INTERVAL_SECONDS,
+# TEMPORAL__BACKLOG_POLL_METRICS_PORT) live in the Temporal config section above.
+_DEFAULT_TEMPORAL_BACKLOG_POLL_QUEUES = ",".join(
+    (
+        f"{TEMPORAL__CLUSTER_QUEUE}:workflow",
+        f"{TEMPORAL__CLUSTER_QUEUE}:activity",
+        f"{TRACECAT__AGENT_QUEUE}:workflow",
+        f"{TRACECAT__AGENT_QUEUE}:activity",
+        f"{TRACECAT__EXECUTOR_QUEUE}:workflow",
+        f"{TRACECAT__EXECUTOR_QUEUE}:activity",
+        f"{TRACECAT__AGENT_EXECUTOR_QUEUE}:activity",
+        f"{TRACECAT__BACKGROUND_QUEUE}:workflow",
+        f"{TRACECAT__BACKGROUND_QUEUE}:activity",
+    )
+)
+TEMPORAL__BACKLOG_POLL_QUEUES = (
+    os.environ.get("TEMPORAL__BACKLOG_POLL_QUEUES") or ""
+).strip() or _DEFAULT_TEMPORAL_BACKLOG_POLL_QUEUES
+"""Comma-separated ``<task_queue>:<workflow|activity>`` targets polled for backlog metrics."""
+
 TRACECAT__AGENT_SESSION_BACKEND = (
     os.environ.get("TRACECAT__AGENT_SESSION_BACKEND") or "oss"
 )
@@ -1724,6 +1829,16 @@ drops a month once all of it is older than this, so up to a month more than
 this is kept.
 """
 
+TRACECAT__AGENT_USAGE_RETENTION_DAYS = max(
+    1, int(os.environ.get("TRACECAT__AGENT_USAGE_RETENTION_DAYS") or 400)
+)
+"""Days of agent usage (one row per LLM call) to keep. Defaults to 400.
+
+Usage is stored in monthly partitions. The background worker's daily job
+drops a month once all of it is older than this, so up to a month more than
+this is kept. Session totals in ``agent_session_usage`` are not dropped.
+"""
+
 TRACECAT__CASE_TRIGGER_DISPATCH_CONCURRENCY = max(
     1, int(os.environ.get("TRACECAT__CASE_TRIGGER_DISPATCH_CONCURRENCY") or 8)
 )
@@ -1816,36 +1931,6 @@ if TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE < 1:
     raise ValueError(
         "TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE must be at least 1"
     )
-
-TRACECAT__CASE_DURATION_SYNC_STREAM_KEY = os.environ.get(
-    "TRACECAT__CASE_DURATION_SYNC_STREAM_KEY", "case-duration-sync"
-)
-"""Redis stream key for case duration sync jobs."""
-
-TRACECAT__CASE_DURATION_SYNC_GROUP = os.environ.get(
-    "TRACECAT__CASE_DURATION_SYNC_GROUP", "case-duration-sync"
-)
-"""Redis consumer group for case duration sync processing."""
-
-TRACECAT__CASE_DURATION_SYNC_BLOCK_MS = int(
-    os.environ.get("TRACECAT__CASE_DURATION_SYNC_BLOCK_MS") or 2000
-)
-"""XREADGROUP block timeout in milliseconds for duration sync jobs."""
-
-TRACECAT__CASE_DURATION_SYNC_BATCH = int(
-    os.environ.get("TRACECAT__CASE_DURATION_SYNC_BATCH") or 100
-)
-"""Maximum number of duration sync jobs to read per batch."""
-
-TRACECAT__CASE_DURATION_SYNC_CLAIM_IDLE_MS = int(
-    os.environ.get("TRACECAT__CASE_DURATION_SYNC_CLAIM_IDLE_MS") or 300000
-)
-"""Idle time before claiming pending duration sync jobs."""
-
-TRACECAT__CASE_DURATION_SYNC_BACKFILL_BATCH = int(
-    os.environ.get("TRACECAT__CASE_DURATION_SYNC_BACKFILL_BATCH") or 250
-)
-"""Number of cases to enqueue per duration definition backfill job."""
 
 # === File limits === #
 TRACECAT__MAX_ATTACHMENT_SIZE_BYTES = int(
@@ -1960,8 +2045,9 @@ TRACECAT__PANGOLIN_API_KEY__ARN = os.environ.get("TRACECAT__PANGOLIN_API_KEY__AR
 TRACECAT__TUNNEL_GATEWAY_BACKEND = (
     os.environ.get("TRACECAT__TUNNEL_GATEWAY_BACKEND", "none").strip().lower()
 )
-"""Who runs tunnel gateways: ``kubernetes`` (the API creates one per tunnel) or
-``none`` (gateways are run by hand, e.g. Docker Compose and most self-hosted installs)."""
+"""Who runs tunnel gateways: ``kubernetes`` (the API creates one Pangolin gateway
+per tunnel), ``server`` (one tunnel server serves every native tunnel), or
+``none`` (no gateway, so tunnels cannot be used)."""
 
 TRACECAT__TUNNEL_GATEWAY_NAMESPACE = os.environ.get(
     "TRACECAT__TUNNEL_GATEWAY_NAMESPACE", "tracecat-tunnels"
@@ -2001,12 +2087,50 @@ TRACECAT__TUNNEL_GATEWAY_HOST_TEMPLATE = (
     os.environ.get("TRACECAT__TUNNEL_GATEWAY_HOST_TEMPLATE")
     or f"tunnel-{{tunnel_id}}.{TRACECAT__TUNNEL_GATEWAY_NAMESPACE}.svc.cluster.local"
 )
-"""Host executors use to reach a tunnel's gateway. ``{tunnel_id}`` is replaced."""
+"""Host executors use to reach a tunnel's gateway. ``{tunnel_id}`` is replaced.
+
+With the ``server`` backend this is the tunnel server's internal host, with no
+``{tunnel_id}``, e.g. ``tunnel-server`` on Docker Compose."""
 
 TRACECAT__TUNNEL_GATEWAY_PORT = int(
     os.environ.get("TRACECAT__TUNNEL_GATEWAY_PORT") or 8080
 )
 """Port tunnel gateways listen on."""
+
+# === Tunnel server (native tunnels) === #
+TRACECAT__TUNNEL_SERVER_KEY = os.environ.get("TRACECAT__TUNNEL_SERVER_KEY") or ""
+"""Secret shared with the tunnel server, at least 32 characters. The tunnel
+server sends it to the internal tunnel server API, and native tunnel proxy
+tokens are signed with a key derived from it. Required with
+``TRACECAT__TUNNEL_GATEWAY_BACKEND=server``."""
+
+TRACECAT__TUNNEL_PUBLIC_HOST = (
+    os.environ.get("TRACECAT__TUNNEL_PUBLIC_HOST") or ""
+).strip()
+"""Hostname or IP address that site agents dial to reach the tunnel server.
+Required to create native tunnels."""
+
+TRACECAT__TUNNEL_PUBLIC_PORT = int(
+    os.environ.get("TRACECAT__TUNNEL_PUBLIC_PORT") or 443
+)
+"""Port that site agents dial to reach the tunnel server."""
+if not 1 <= TRACECAT__TUNNEL_PUBLIC_PORT <= 65535:
+    raise ValueError(
+        f"TRACECAT__TUNNEL_PUBLIC_PORT is an invalid port: {TRACECAT__TUNNEL_PUBLIC_PORT}"
+    )
+
+TRACECAT__TUNNEL_AGENT_IMAGE = (
+    os.environ.get("TRACECAT__TUNNEL_AGENT_IMAGE") or ""
+).strip()
+"""Container image shown in the Docker install command for site agents. When
+unset, native tunnels are created without a Docker install command."""
+
+TRACECAT__TUNNEL_ENROLL_CODE_TTL_SECONDS = int(
+    os.environ.get("TRACECAT__TUNNEL_ENROLL_CODE_TTL_SECONDS") or 86400
+)
+"""Seconds an enrollment code for a native tunnel stays valid."""
+if TRACECAT__TUNNEL_ENROLL_CODE_TTL_SECONDS <= 0:
+    raise ValueError("TRACECAT__TUNNEL_ENROLL_CODE_TTL_SECONDS must be positive")
 
 # === Feature Flags === #
 TRACECAT__FEATURE_FLAGS: set[FeatureFlag] = set()
@@ -2141,3 +2265,10 @@ TRACECAT__BUILTIN_REGISTRY_SOURCE_PATH = os.environ.get(
 In Docker, packages are copied to /app/packages/tracecat-registry.
 In development with editable install, falls back to checking relative to the installed package.
 """
+
+TRACECAT__CASE_DURATION_SYNC_STREAM_KEY = (
+    os.environ.get("TRACECAT__CASE_DURATION_SYNC_STREAM_KEY") or "case-duration-sync"
+)
+"""Redis stream of the removed case duration sync queue, deleted at API
+startup (``tracecat.cases.durations.legacy_sync_keys``). Remove with the
+``case_duration`` table drop."""

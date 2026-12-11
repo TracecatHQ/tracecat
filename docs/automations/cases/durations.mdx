@@ -1,14 +1,14 @@
 ---
 title: "Case durations"
-description: "Measure elapsed time between case events, such as time to triage or time to resolution, and read the results from workflows."
+description: "Measure elapsed time between case field changes and events, such as time to triage or time to resolution, and read the results from workflows."
 sidebarTitle: "Durations"
 icon: "lock"
 ---
 
 <Badge icon="lock" color="blue" size="lg" shape="pill">Enterprise Edition</Badge>
 
-Durations measure the time between two case events, such as `Time to triage` from case creation until the status changes to `In progress`.
-Tracecat calculates every duration on every case and shows it in the case header.
+Durations measure the time between two moments on a case, such as `Time to triage` from case creation until the status changes to `In progress`.
+Tracecat calculates every duration on every case when you read it, and shows it in the case header.
 
 ![Durations on a case](/img/cases/case-fields-panel.png)
 
@@ -17,44 +17,84 @@ Tracecat calculates every duration on every case and shows it in the case header
 1. Go to `Cases` and open the durations view from the header toolbar.
 2. Select `Add duration`.
 3. Enter a name and an optional description.
-4. Configure the `From event` that starts the clock and the `To event` that stops it.
+4. Configure the `From` moment that starts the clock and the `To` moment that stops it.
 
-![Create a duration](/img/cases/case-duration.png)
-
-The durations view lists each duration with its start and end events.
+The durations view lists each duration with its start and end.
 
 ![Durations list](/img/cases/durations-list.png)
 
-## Configure events
+## Configure each side
 
-Each event has an event type, optional filters, and an occurrence.
+Each side is either a field change or an event, plus an occurrence.
 
-| Event type | Filter |
+### Field change
+
+A field change matches a change to one case field, such as the status going from `New` to `In progress`.
+
+| Setting | What it does |
 | --- | --- |
-| `Case created`, `Case updated`, `Case closed`, `Case reopened`, `Case viewed` | None |
-| `Priority changed`, `Severity changed`, `Status changed` | New value, such as status `In progress` |
-| `Assignee changed` | None |
-| `Tag added`, `Tag removed` | Tag |
-| `Custom field changed` | Custom field |
-| `Dropdown value changed` | Dropdown and option, such as `Escalation tier` → `Tier 2` |
-| `Comment added`, `Comment deleted`, `Comment reply added`, `Comment reply deleted` | None |
+| `Field` | The field to watch: status, priority, severity, verdict, assignee, summary, description, payload, parent, a custom field, a tag, a dropdown, any task's status or other attribute, or any attachment, linked row or sub-case |
+| `From` | Match only changes from these values: the value each change replaced, as recorded with the change. Leave empty for any value. `None` or `No one` matches a field that had no value |
+| `To` | Match only changes to these values. For tags, choose `Added` or `Removed` |
+| `Changed by` | Match only changes by these actors (person, agent, service account or system), made in these ways (directly, through a workflow, or through an MCP client), or only human overrides of an agent's or workflow's value |
+| `Ignore values set at creation` | Skip the values a case or task was created with, so a case created with high priority doesn't match `To` `High` until its priority changes. Available for priority, severity, verdict, assignee, summary, description, custom fields and task attributes other than status and workflow |
 
-Occurrence picks which matching event anchors the duration:
+Changes recorded before actors were tracked have no actor, so they never match a `Changed by` filter.
 
-- `First seen` uses the earliest matching event. Use it for first-response metrics such as time to triage.
-- `Last seen` uses the most recent matching event. Use it when an event can repeat, such as time from the last reopen to close.
+### Event
 
-A duration starts once its `From event` happens and finishes once its `To event` happens.
-Until then, the case header shows the time elapsed so far.
+An event matches something that happens without changing a field: `Case created`, `Case viewed`, `Comment added`, `Comment deleted`, `Comment reply added` or `Comment reply deleted`.
+Until field changes are available after an upgrade (see [Durations from before field changes](#durations-from-before-field-changes)), it also offers `Case closed`, `Case reopened`, `Assignee changed` and `Case updated`.
+
+### Occurrence
+
+Occurrence picks which match anchors the duration:
+
+- `First seen` uses the earliest match. Use it for first-response metrics such as time to triage.
+- `Last seen` uses the most recent match. Use it when a change can repeat, such as time from the last reopen to close.
+
+The `To` side only counts matches at or after the `From` match.
+Until the `To` side matches, the case header shows the time elapsed so far.
+Changing a duration applies right away to every case, including its history.
 
 ## Example durations
 
 | Duration | From | To |
 | --- | --- | --- |
-| Time to triage | `Case created`, first seen | `Status changed` to `In progress`, first seen |
-| Time to assign | `Case created`, first seen | `Assignee changed`, first seen |
-| Time to escalate | `Case created`, first seen | `Dropdown value changed` to `Tier 2`, first seen |
-| Time to resolve | `Case created`, first seen | `Case closed`, last seen |
+| Time to triage | `Case created` event, first seen | Status changes to `In progress`, first seen |
+| Time to first human action | `Case created` event, first seen | Status changes, changed by a person directly, first seen |
+| Time on hold | Status changes to `On hold`, last seen | Status changes from `On hold`, last seen |
+| Time to escalate | `Case created` event, first seen | `Escalation tier` changes to `Tier 2`, first seen |
+| Time to resolve | `Case created` event, first seen | Status changes to `Closed`, last seen |
+
+## Durations from before field changes
+
+Durations defined on event types such as `Status changed` or `Case closed` now use the equivalent field change.
+After an upgrade, the background worker records the field changes of older cases and waits a day.
+It then records field changes again, scanning every case event for ones still without them, such as changes made during the upgrade.
+Then it moves existing durations onto field changes, so they keep their values.
+Until the move, durations keep their event types, including ones you create or edit, and you can't build a duration on a field change: the duration builder offers events only, and the API, MCP and Git sync reject field changes.
+If the worker couldn't read some events of a type, durations on the field that type changes stay event types, so they keep matching those events. Event types on that field that you pick later stay event types too. For example, unread `Case closed` events keep every duration on the case status on event types.
+
+These stay on event types: durations from older versions that use legacy filters, filters on more than one custom field, `Tag added` and `Tag removed`, `Dropdown value changed`, description and payload changes, `Task created`, `Task updated` and `Task deleted`, and occurrences that change no field, such as `Case created`, `Case viewed` and comments.
+If either side of a duration uses legacy filters, both sides stay on event types.
+
+The move keeps each duration's original event type next to its field change.
+The duration builder, the API, MCP and Git export still show a moved duration with its original event type, and saving it unchanged keeps it moved.
+Durations synced from Git with version 1 specs move the same way and still export as version 1.
+Only a duration you build on a field change exports as version 2, which older Tracecat versions pulling the same repository can't read.
+A version 2 spec names each tag and dropdown by the ID its own sync file uses, and dropdown options by option ref, so it imports into any workspace that has them.
+That ID is the tag's or dropdown's ref, unless it was renamed locally since it was last synced or its ref isn't a valid file name.
+Import also accepts a tag's or dropdown's ref.
+
+<Note>
+Rolling back to a version before durations on field changes is safe, before or after the move: older versions keep reading the event type each moved duration keeps.
+If an older version then edits that event type, the edit is what the newer version reads after you upgrade again.
+Durations you build on a field change, rather than moved onto one, show no value in the older version until you upgrade again; nothing else breaks.
+A field change matches only cases with recorded field changes. Older cases match once the background worker's backfill has recorded theirs.
+Editing such a duration's anchors in the older version, including saving it from the duration builder, replaces its field change.
+If an older version's Git pull gives the other side of a built field change legacy filters, the field change shows as `Case created` until you update that other side, and then it returns.
+</Note>
 
 ## Read durations from workflows
 
@@ -70,5 +110,5 @@ Use `core.cases.get_case_metrics` to read durations for one or more cases as tim
 
 ## Related pages
 
-- See [Dropdowns](/automations/cases/dropdowns) to create the classifications you measure with `Dropdown value changed`.
+- See [Dropdowns](/automations/cases/dropdowns) to create the classifications you measure with dropdown changes.
 - See [Cases](/automations/core-actions/case-actions/cases) for the `get_case_metrics` output format.
