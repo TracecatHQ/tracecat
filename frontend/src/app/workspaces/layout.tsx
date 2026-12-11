@@ -337,14 +337,15 @@ function WorkspaceChildrenContent({
     return <>{children}</>
   }
 
-  // Cases, Sessions, Tables and Forms layouts render their own inset and side
-  // panels. The app sidebar stays here, outside the route loading boundary,
+  // Cases, Sessions, Tables, Forms and the inbox render their own inset and
+  // side panels. The app sidebar stays here, outside the route loading boundary,
   // so it is not unmounted while those segments load.
   const routeOwnsInset =
     isCasesPage ||
     isSessionsPage ||
     isTablesPage ||
-    Boolean(pathname?.match(/\/forms(\/|$)/))
+    Boolean(pathname?.match(/\/forms(\/|$)/)) ||
+    Boolean(pathname?.match(/\/inbox(\/|$)/))
 
   return (
     <SidebarProvider>
