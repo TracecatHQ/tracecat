@@ -796,6 +796,19 @@ import type {
   McpPersonalAccessTokensListMcpPersonalAccessTokensResponse,
   McpPersonalAccessTokensRevokeMcpPersonalAccessTokenData,
   McpPersonalAccessTokensRevokeMcpPersonalAccessTokenResponse,
+  NotificationsGetUnreadCountData,
+  NotificationsGetUnreadCountResponse,
+  NotificationsListNotificationPreferencesResponse,
+  NotificationsListNotificationsData,
+  NotificationsListNotificationsResponse,
+  NotificationsMarkAllNotificationsReadData,
+  NotificationsMarkAllNotificationsReadResponse,
+  NotificationsSendMessageData,
+  NotificationsSendMessageResponse,
+  NotificationsSetNotificationPreferenceData,
+  NotificationsSetNotificationPreferenceResponse,
+  NotificationsUpdateNotificationData,
+  NotificationsUpdateNotificationResponse,
   OrganizationChangeOrgMemberEmailData,
   OrganizationChangeOrgMemberEmailResponse,
   OrganizationDeleteOrganizationData,
@@ -1146,6 +1159,12 @@ import type {
   SkillTagsListSkillTagsResponse,
   SkillTagsUpdateSkillTagData,
   SkillTagsUpdateSkillTagResponse,
+  SubscriptionsGetMySubscriptionData,
+  SubscriptionsGetMySubscriptionResponse,
+  SubscriptionsListSubscribersData,
+  SubscriptionsListSubscribersResponse,
+  SubscriptionsSetMySubscriptionData,
+  SubscriptionsSetMySubscriptionResponse,
   TableFoldersCreateFolderData,
   TableFoldersCreateFolderResponse,
   TableFoldersDeleteFolderData,
@@ -12371,6 +12390,177 @@ export const mcpPersonalAccessTokensRevokeMcpPersonalAccessToken = (
 }
 
 /**
+ * Send Message
+ * Send a message to named members, or to every member of the workspace.
+ *
+ * Needs ``workspace:read``; sending to the whole workspace also needs
+ * ``notification:broadcast``.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns MessageQueued Successful Response
+ * @throws ApiError
+ */
+export const notificationsSendMessage = (
+  data: NotificationsSendMessageData
+): CancelablePromise<NotificationsSendMessageResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/notifications",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Notifications
+ * List the requesting user's notifications across workspaces, newest first.
+ * @param data The data for the request.
+ * @param data.workspaceId Only this workspace
+ * @param data.unreadOnly
+ * @param data.archived List archived items instead
+ * @param data.limit
+ * @param data.cursor Continuation cursor
+ * @returns CursorPaginatedResponse_NotificationRead_ Successful Response
+ * @throws ApiError
+ */
+export const notificationsListNotifications = (
+  data: NotificationsListNotificationsData = {}
+): CancelablePromise<NotificationsListNotificationsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/notifications",
+    query: {
+      workspace_id: data.workspaceId,
+      unread_only: data.unreadOnly,
+      archived: data.archived,
+      limit: data.limit,
+      cursor: data.cursor,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Mark All Notifications Read
+ * Mark every unread notification read, optionally in one workspace.
+ * @param data The data for the request.
+ * @param data.requestBody
+ * @returns NotificationBulkReadResult Successful Response
+ * @throws ApiError
+ */
+export const notificationsMarkAllNotificationsRead = (
+  data: NotificationsMarkAllNotificationsReadData
+): CancelablePromise<NotificationsMarkAllNotificationsReadResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/notifications",
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Unread Count
+ * Count the requesting user's unread notifications.
+ * @param data The data for the request.
+ * @param data.workspaceId Only this workspace
+ * @returns UnreadCount Successful Response
+ * @throws ApiError
+ */
+export const notificationsGetUnreadCount = (
+  data: NotificationsGetUnreadCountData = {}
+): CancelablePromise<NotificationsGetUnreadCountResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/notifications/unread-count",
+    query: {
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Update Notification
+ * Mark one notification read or unread, or archive or restore it.
+ * @param data The data for the request.
+ * @param data.notificationId
+ * @param data.requestBody
+ * @returns NotificationRead Successful Response
+ * @throws ApiError
+ */
+export const notificationsUpdateNotification = (
+  data: NotificationsUpdateNotificationData
+): CancelablePromise<NotificationsUpdateNotificationResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/notifications/{notification_id}",
+    path: {
+      notification_id: data.notificationId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Notification Preferences
+ * List every notification type and whether the requesting user receives it.
+ * @returns NotificationPreferenceRead Successful Response
+ * @throws ApiError
+ */
+export const notificationsListNotificationPreferences =
+  (): CancelablePromise<NotificationsListNotificationPreferencesResponse> => {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/notification-preferences",
+    })
+  }
+
+/**
+ * Set Notification Preference
+ * Turn one notification type on or off for the requesting user.
+ * @param data The data for the request.
+ * @param data.typeKey
+ * @param data.requestBody
+ * @returns NotificationPreferenceRead Successful Response
+ * @throws ApiError
+ */
+export const notificationsSetNotificationPreference = (
+  data: NotificationsSetNotificationPreferenceData
+): CancelablePromise<NotificationsSetNotificationPreferenceResponse> => {
+  return __request(OpenAPI, {
+    method: "PUT",
+    url: "/notification-preferences/{type_key}",
+    path: {
+      type_key: data.typeKey,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
  * Get Organization
  * Get the current organization.
  *
@@ -17045,6 +17235,96 @@ export const skillTagsDeleteSkillTag = (
       tag_id: data.tagId,
       workspace_id: data.workspaceId,
     },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Subscribers
+ * List the users subscribed to a resource.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.resourceType
+ * @param data.resourceId
+ * @param data.limit
+ * @param data.cursor Continuation cursor
+ * @returns CursorPaginatedResponse_SubscriberRead_ Successful Response
+ * @throws ApiError
+ */
+export const subscriptionsListSubscribers = (
+  data: SubscriptionsListSubscribersData
+): CancelablePromise<SubscriptionsListSubscribersResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/subscriptions",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      resource_type: data.resourceType,
+      resource_id: data.resourceId,
+      limit: data.limit,
+      cursor: data.cursor,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get My Subscription
+ * Get the requesting user's subscription to a resource.
+ * @param data The data for the request.
+ * @param data.resourceType
+ * @param data.resourceId
+ * @param data.workspaceId
+ * @returns MySubscriptionRead Successful Response
+ * @throws ApiError
+ */
+export const subscriptionsGetMySubscription = (
+  data: SubscriptionsGetMySubscriptionData
+): CancelablePromise<SubscriptionsGetMySubscriptionResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/subscriptions/{resource_type}/{resource_id}/me",
+    path: {
+      resource_type: data.resourceType,
+      resource_id: data.resourceId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Set My Subscription
+ * Subscribe to, or mute, a resource as the requesting user.
+ * @param data The data for the request.
+ * @param data.resourceType
+ * @param data.resourceId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns MySubscriptionRead Successful Response
+ * @throws ApiError
+ */
+export const subscriptionsSetMySubscription = (
+  data: SubscriptionsSetMySubscriptionData
+): CancelablePromise<SubscriptionsSetMySubscriptionResponse> => {
+  return __request(OpenAPI, {
+    method: "PUT",
+    url: "/workspaces/{workspace_id}/subscriptions/{resource_type}/{resource_id}/me",
+    path: {
+      resource_type: data.resourceType,
+      resource_id: data.resourceId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
     errors: {
       422: "Validation Error",
     },

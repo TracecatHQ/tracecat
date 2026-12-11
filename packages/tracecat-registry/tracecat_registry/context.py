@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from tracecat_registry.sdk.client import TracecatClient
     from tracecat_registry.sdk.deduplicate import DeduplicateClient
     from tracecat_registry.sdk.forms import FormsClient
+    from tracecat_registry.sdk.notifications import NotificationsClient
     from tracecat_registry.sdk.tables import TablesClient
     from tracecat_registry.sdk.variables import VariablesClient
     from tracecat_registry.sdk.workflows import WorkflowsClient
@@ -121,6 +122,11 @@ class RegistryContext:
     def cases(self) -> "CasesClient":
         """Get the Cases API client."""
         return self.client.cases
+
+    @property
+    def notifications(self) -> "NotificationsClient":
+        """Get the Notifications API client."""
+        return self.client.notifications
 
     @property
     def agents(self) -> "AgentsClient":

@@ -207,6 +207,12 @@ SYSTEM_SCOPE_DEFINITIONS: list[ScopeDefinition] = [
         "workspace:update", "workspace", "update", "Modify workspace settings"
     ),
     ScopeDefinition("workspace:delete", "workspace", "delete", "Delete workspace"),
+    ScopeDefinition(
+        "notification:broadcast",
+        "notification",
+        "broadcast",
+        "Send a notification to every member of a workspace",
+    ),
     # Workspace member management
     ScopeDefinition(
         "workspace:member:read", "workspace:member", "read", "List workspace members"

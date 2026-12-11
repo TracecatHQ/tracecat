@@ -247,6 +247,14 @@ from tracecat.middleware.disconnect import CancelOnDisconnectMiddleware
 from tracecat.middleware.request import build_request_log_context
 from tracecat.middleware.security import SecurityHeadersMiddleware
 from tracecat.middleware.url_secret_errors import URLSecretErrorMiddleware
+from tracecat.notifications.router import (
+    preferences_router as notification_preferences_router,
+)
+from tracecat.notifications.router import router as notifications_router
+from tracecat.notifications.router import send_router as notification_send_router
+from tracecat.notifications.subscriptions.router import (
+    router as notification_subscriptions_router,
+)
 from tracecat.observability.otel import (
     TRACE_ID_HEADER,
     TRACE_SAMPLED_HEADER,
@@ -1216,6 +1224,10 @@ def create_app(**kwargs) -> FastAPI:
     _include_workspace_scoped_router(app, case_tags_router)
     _include_workspace_scoped_router(app, case_tag_definitions_router)
     _include_workspace_scoped_router(app, case_views_router)
+    _include_workspace_scoped_router(app, notification_subscriptions_router)
+    _include_workspace_scoped_router(app, notification_send_router)
+    app.include_router(notifications_router)
+    app.include_router(notification_preferences_router)
     # Built-in session views register first so `/builtins` is not read as an ID.
     _include_workspace_scoped_router(app, agent_session_builtin_views_router)
     _include_workspace_scoped_router(app, agent_session_views_router)

@@ -195,6 +195,67 @@ async def query_effective_scopes_by_workspace(
     }
 
 
+async def query_effective_scopes_by_user(
+    session: SupportsExecute,
+    user_ids: Sequence[UserID],
+    organization_id: OrganizationID,
+    workspace_id: WorkspaceID,
+) -> dict[UserID, frozenset[str]]:
+    """Read several users' effective scopes in one workspace at once.
+
+    One query, where calling ``query_effective_scopes`` per user runs one
+    each. Each user gets what ``query_effective_scopes`` returns for them;
+    keep the two in step. Uncached.
+    """
+    if not user_ids:
+        return {}
+    user_scopes = (
+        select(UserRoleAssignment.user_id, Scope.name)
+        .join(RoleScope, RoleScope.scope_id == Scope.id)
+        .join(DBRole, DBRole.id == RoleScope.role_id)
+        .join(UserRoleAssignment, UserRoleAssignment.role_id == DBRole.id)
+        .where(
+            UserRoleAssignment.user_id.in_(user_ids),
+            UserRoleAssignment.organization_id == organization_id,
+            or_(
+                UserRoleAssignment.workspace_id.is_(None),
+                UserRoleAssignment.workspace_id == workspace_id,
+            ),
+        )
+    )
+    group_scopes = (
+        select(effective_group_members.c.user_id, Scope.name)
+        .join(RoleScope, RoleScope.scope_id == Scope.id)
+        .join(DBRole, DBRole.id == RoleScope.role_id)
+        .join(GroupRoleAssignment, GroupRoleAssignment.role_id == DBRole.id)
+        .join(
+            effective_group_members,
+            effective_group_members.c.group_id == GroupRoleAssignment.group_id,
+        )
+        .where(
+            effective_group_members.c.user_id.in_(user_ids),
+            GroupRoleAssignment.organization_id == organization_id,
+            or_(
+                GroupRoleAssignment.workspace_id.is_(None),
+                GroupRoleAssignment.workspace_id == workspace_id,
+            ),
+        )
+    )
+    # The membership floor applies to every org member.
+    floor_scopes = select(
+        OrganizationMembership.user_id,
+        func.unnest(pg_array(sorted(ORG_MEMBER_FLOOR_SCOPES))),
+    ).where(
+        OrganizationMembership.user_id.in_(user_ids),
+        OrganizationMembership.organization_id == organization_id,
+    )
+    result = await session.execute(user_scopes.union(group_scopes, floor_scopes))
+    scopes: dict[UserID, set[str]] = {user_id: set() for user_id in user_ids}
+    for user_id, name in result.tuples().all():
+        scopes.setdefault(user_id, set()).add(name)
+    return {user_id: frozenset(names) for user_id, names in scopes.items()}
+
+
 async def resolve_granter_scopes(
     session: AsyncSession, granter: Role
 ) -> frozenset[str]:

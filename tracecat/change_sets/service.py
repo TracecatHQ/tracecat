@@ -23,14 +23,13 @@ from tracecat.agent.session.types import is_session_owner
 from tracecat.auth.schemas import UserRead
 from tracecat.auth.types import Role
 from tracecat.authz.controls import has_scope
+from tracecat.change_sets.actors import current_provenance, resolve_actor_identity
 from tracecat.change_sets.enums import ChangeActorType, ChangeVia
 from tracecat.change_sets.schemas import ChangeSetRead
 from tracecat.change_sets.types import AgentActor, CurrentChangeSet
 from tracecat.contexts import (
     ExecutorProvenance,
     ctx_agent_session_id,
-    ctx_executor_provenance,
-    ctx_run,
     ctx_trigger_chain,
 )
 from tracecat.db.models import (
@@ -65,59 +64,35 @@ def _resolve_actor(
 ) -> ChangeSet:
     """Build the actor fields of a change set from a request's verified identity.
 
-    The actor is always a user, an agent, a service account or Tracecat
-    itself. An agent tool call is the agent, acting for the run's user. A
-    workflow action is whoever the run acts as (the service account that
-    started it, its user, or Tracecat for a run with neither), via the
-    workflow. An external MCP client is an agent with no Tracecat session,
-    via MCP.
+    ``resolve_actor_identity`` decides who the actor is; this adds the run,
+    agent preset and tool call that a change set also records.
     """
+    identity = resolve_actor_identity(
+        role, provenance=provenance, agent_session_id=agent_session_id
+    )
+    change_set = ChangeSet(
+        actor_type=identity.type,
+        actor_id=identity.id,
+        on_behalf_of_user_id=identity.on_behalf_of_user_id,
+        via=identity.via,
+    )
     if agent_session_id is not None:
-        return ChangeSet(
-            actor_type=ChangeActorType.AGENT,
-            actor_id=agent_session_id,
-            on_behalf_of_user_id=role.user_id if role else None,
-            # The tool call's own run is made up per call; record the run
-            # that started the session instead.
-            wf_exec_id=agent_session.source_wf_exec_id if agent_session else None,
-            agent_preset_id=agent_session.agent_preset_id if agent_session else None,
-            agent_preset_version_id=(
-                agent_session.agent_preset_version_id if agent_session else None
-            ),
-            tool_call_id=provenance.tool_call_id if provenance else None,
+        # The tool call's own run is made up per call; record the run
+        # that started the session instead.
+        change_set.wf_exec_id = (
+            agent_session.source_wf_exec_id if agent_session else None
         )
-    if provenance is not None:
-        if provenance.service_account_id is not None:
-            actor_type, actor_id = (
-                ChangeActorType.SERVICE_ACCOUNT,
-                provenance.service_account_id,
-            )
-        elif role is not None and role.user_id is not None:
-            actor_type, actor_id = ChangeActorType.USER, role.user_id
-        else:
-            actor_type, actor_id = ChangeActorType.SYSTEM, None
-        return ChangeSet(
-            actor_type=actor_type,
-            actor_id=actor_id,
-            via=ChangeVia.WORKFLOW,
-            wf_id=_uuid_or_none(provenance.wf_id),
-            wf_exec_id=provenance.wf_exec_id,
+        change_set.agent_preset_id = (
+            agent_session.agent_preset_id if agent_session else None
         )
-    match role:
-        case Role(type="service_account", service_account_id=service_account_id):
-            return ChangeSet(
-                actor_type=ChangeActorType.SERVICE_ACCOUNT, actor_id=service_account_id
-            )
-        case Role(type="user", service_id="tracecat-mcp", user_id=user_id):
-            return ChangeSet(
-                actor_type=ChangeActorType.AGENT,
-                on_behalf_of_user_id=user_id,
-                via=ChangeVia.MCP,
-            )
-        case Role(type="user", user_id=user_id) if user_id is not None:
-            return ChangeSet(actor_type=ChangeActorType.USER, actor_id=user_id)
-        case _:
-            return ChangeSet(actor_type=ChangeActorType.SYSTEM)
+        change_set.agent_preset_version_id = (
+            agent_session.agent_preset_version_id if agent_session else None
+        )
+        change_set.tool_call_id = provenance.tool_call_id if provenance else None
+    elif provenance is not None:
+        change_set.wf_id = _uuid_or_none(provenance.wf_id)
+        change_set.wf_exec_id = provenance.wf_exec_id
+    return change_set
 
 
 def _uuid_or_none(value: str) -> uuid.UUID | None:
@@ -332,15 +307,7 @@ class ChangeSetService(BaseWorkspaceService):
             if agent_session_id is not None
             else None
         )
-        provenance = ctx_executor_provenance.get()
-        if provenance is None and (run := ctx_run.get()) is not None:
-            # Inside a worker or executor process, the run itself vouches.
-            provenance = ExecutorProvenance(
-                wf_id=str(run.wf_id),
-                wf_exec_id=run.wf_exec_id,
-                service_account_id=self.role.service_account_id,
-                tool_call_id=None,
-            )
+        provenance = current_provenance(self.role)
         change_set = _resolve_actor(
             self.role,
             provenance=provenance,

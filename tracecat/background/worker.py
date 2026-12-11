@@ -33,6 +33,12 @@ from tracecat.managed_resources.workflows import (
     managed_rollout_fail,
     managed_rollout_run,
 )
+from tracecat.notifications.dispatcher import (
+    NotificationDispatcher,
+    dispatch_notification_outbox_batch,
+    notification_dispatcher_lifespan,
+    wait_for_notification_outbox,
+)
 from tracecat.observability.otel import (
     initialize_platform_metrics,
     initialize_platform_tracing,
@@ -90,6 +96,7 @@ BACKGROUND_WORKFLOWS: tuple[type, ...] = (
     SearchIndexDispatcher,
     CaseTriggerDispatcher,
     TriggerEventDispatcher,
+    NotificationDispatcher,
     ManagedSnsReconciler,
     ScheduleTriggerWorkflow,
     CaseDurationMoveWorkflow,
@@ -133,6 +140,8 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
                     dispatch_case_trigger_outbox_batch,
                     wait_for_trigger_events,
                     dispatch_trigger_events,
+                    wait_for_notification_outbox,
+                    dispatch_notification_outbox_batch,
                     wait_for_managed_sns_work,
                     reconcile_managed_sns_batch,
                     start_schedule_targets,
@@ -153,6 +162,7 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
             trigger_event_dispatcher_lifespan(
                 client, config.TRACECAT__BACKGROUND_QUEUE
             ),
+            notification_dispatcher_lifespan(client, config.TRACECAT__BACKGROUND_QUEUE),
             managed_sns_reconciler_lifespan(client, config.TRACECAT__BACKGROUND_QUEUE)
             if config.TRACECAT__MANAGED_SNS_ENABLED
             else nullcontext(),

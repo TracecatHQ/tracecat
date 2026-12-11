@@ -22975,6 +22975,69 @@ export const $CursorPaginatedResponse_MCPPersonalAccessTokenRead_ = {
   title: "CursorPaginatedResponse[MCPPersonalAccessTokenRead]",
 } as const
 
+export const $CursorPaginatedResponse_NotificationRead_ = {
+  properties: {
+    items: {
+      items: {
+        $ref: "#/components/schemas/NotificationRead",
+      },
+      type: "array",
+      title: "Items",
+    },
+    next_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Next Cursor",
+      description: "Cursor for next page",
+    },
+    prev_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prev Cursor",
+      description: "Cursor for previous page",
+    },
+    has_more: {
+      type: "boolean",
+      title: "Has More",
+      description: "Whether more items exist",
+      default: false,
+    },
+    has_previous: {
+      type: "boolean",
+      title: "Has Previous",
+      description: "Whether previous items exist",
+      default: false,
+    },
+    total_estimate: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Total Estimate",
+      description: "Estimated total count from table statistics",
+    },
+  },
+  type: "object",
+  required: ["items"],
+  title: "CursorPaginatedResponse[NotificationRead]",
+} as const
+
 export const $CursorPaginatedResponse_ServiceAccountApiKeyRead_ = {
   properties: {
     items: {
@@ -23351,6 +23414,69 @@ export const $CursorPaginatedResponse_SkillVersionReadMinimal_ = {
   type: "object",
   required: ["items"],
   title: "CursorPaginatedResponse[SkillVersionReadMinimal]",
+} as const
+
+export const $CursorPaginatedResponse_SubscriberRead_ = {
+  properties: {
+    items: {
+      items: {
+        $ref: "#/components/schemas/SubscriberRead",
+      },
+      type: "array",
+      title: "Items",
+    },
+    next_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Next Cursor",
+      description: "Cursor for next page",
+    },
+    prev_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prev Cursor",
+      description: "Cursor for previous page",
+    },
+    has_more: {
+      type: "boolean",
+      title: "Has More",
+      description: "Whether more items exist",
+      default: false,
+    },
+    has_previous: {
+      type: "boolean",
+      title: "Has Previous",
+      description: "Whether previous items exist",
+      default: false,
+    },
+    total_estimate: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Total Estimate",
+      description: "Estimated total count from table statistics",
+    },
+  },
+  type: "object",
+  required: ["items"],
+  title: "CursorPaginatedResponse[SubscriberRead]",
 } as const
 
 export const $CursorPaginatedResponse_TableFolderRead_ = {
@@ -34244,6 +34370,65 @@ export const $MessageAuthor = {
   description: "The Tracecat user who sent a message.",
 } as const
 
+export const $MessageCreate = {
+  properties: {
+    title: {
+      type: "string",
+      maxLength: 255,
+      minLength: 1,
+      title: "Title",
+    },
+    body: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 2000,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Body",
+    },
+    link: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 2048,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Link",
+      description:
+        "A path inside Tracecat, such as /workspaces/{id}/cases/{id}.",
+    },
+    user_ids: {
+      items: {
+        type: "string",
+        format: "uuid",
+      },
+      type: "array",
+      maxItems: 1000,
+      title: "User Ids",
+    },
+    to_workspace: {
+      type: "boolean",
+      title: "To Workspace",
+      description: "Send to every member of the workspace.",
+      default: false,
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  required: ["title"],
+  title: "MessageCreate",
+  description: `Send a message to named users, or to every member of the workspace.
+
+Sending to the whole workspace needs the \`\`notification:broadcast\`\` scope.`,
+} as const
+
 export const $MessageKind = {
   type: "string",
   enum: [
@@ -34312,6 +34497,20 @@ export const $MessageOrigin = {
   type: "object",
   required: ["kind"],
   title: "MessageOrigin",
+} as const
+
+export const $MessageQueued = {
+  properties: {
+    status: {
+      type: "string",
+      const: "queued",
+      title: "Status",
+      default: "queued",
+    },
+  },
+  type: "object",
+  title: "MessageQueued",
+  description: "The message is queued; recipients receive it shortly.",
 } as const
 
 export const $MfaPolicyRead = {
@@ -34685,6 +34884,58 @@ Keys match the TypeScript SDK's \`\`ModelUsage\`\` shape (camelCase), since
 the value is passed through verbatim from the CLI's \`\`modelUsage\`\` field.`,
 } as const
 
+export const $MySubscriptionRead = {
+  properties: {
+    resource_type: {
+      $ref: "#/components/schemas/NotificationResourceType",
+    },
+    resource_id: {
+      type: "string",
+      format: "uuid",
+      title: "Resource Id",
+    },
+    state: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/SubscriptionState",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Null when the user has neither subscribed nor muted.",
+    },
+    reason: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/SubscriptionReason",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Why the subscription exists, when it does.",
+    },
+  },
+  type: "object",
+  required: ["resource_type", "resource_id"],
+  title: "MySubscriptionRead",
+  description: "The requesting user's subscription to one resource.",
+} as const
+
+export const $MySubscriptionUpdate = {
+  properties: {
+    state: {
+      $ref: "#/components/schemas/SubscriptionState",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  required: ["state"],
+  title: "MySubscriptionUpdate",
+  description: "Subscribe to, or mute, a resource.",
+} as const
+
 export const $NativeTunnelCreate = {
   properties: {
     name: {
@@ -34846,6 +35097,256 @@ export const $NotClause_Output = {
   required: ["not"],
   title: "NotClause",
   description: "The negation of one filter.",
+} as const
+
+export const $NotificationBulkRead = {
+  properties: {
+    read: {
+      type: "boolean",
+      const: true,
+      title: "Read",
+      default: true,
+    },
+    workspace_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Workspace Id",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  title: "NotificationBulkRead",
+  description: "Mark every unread item read, optionally in one workspace only.",
+} as const
+
+export const $NotificationBulkReadResult = {
+  properties: {
+    updated: {
+      type: "integer",
+      title: "Updated",
+    },
+  },
+  type: "object",
+  required: ["updated"],
+  title: "NotificationBulkReadResult",
+  description: "How many items changed.",
+} as const
+
+export const $NotificationPreferenceRead = {
+  properties: {
+    type: {
+      type: "string",
+      title: "Type",
+    },
+    enabled: {
+      type: "boolean",
+      title: "Enabled",
+    },
+    default_enabled: {
+      type: "boolean",
+      title: "Default Enabled",
+    },
+  },
+  type: "object",
+  required: ["type", "enabled", "default_enabled"],
+  title: "NotificationPreferenceRead",
+  description: "Whether the requesting user receives one notification type.",
+} as const
+
+export const $NotificationPreferenceUpdate = {
+  properties: {
+    enabled: {
+      type: "boolean",
+      title: "Enabled",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  required: ["enabled"],
+  title: "NotificationPreferenceUpdate",
+  description: "Turn one notification type on or off.",
+} as const
+
+export const $NotificationRead = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    workspace_id: {
+      type: "string",
+      format: "uuid",
+      title: "Workspace Id",
+    },
+    type: {
+      type: "string",
+      title: "Type",
+    },
+    resource_type: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/NotificationResourceType",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    resource_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Resource Id",
+    },
+    actor_type: {
+      $ref: "#/components/schemas/ChangeActorType",
+    },
+    actor_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Actor Id",
+    },
+    actor_via: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeVia",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    actor_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Actor Name",
+      description: "The sender's name when it was sent.",
+    },
+    title: {
+      type: "string",
+      title: "Title",
+    },
+    body: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Body",
+    },
+    link: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Link",
+    },
+    read_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Read At",
+    },
+    archived_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Archived At",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+    },
+  },
+  type: "object",
+  required: ["id", "workspace_id", "type", "actor_type", "title", "created_at"],
+  title: "NotificationRead",
+  description: "One item in the requesting user's inbox.",
+} as const
+
+export const $NotificationResourceType = {
+  type: "string",
+  enum: ["case", "workflow", "agent_preset"],
+  title: "NotificationResourceType",
+  description: "A kind of resource that users can subscribe to.",
+} as const
+
+export const $NotificationUpdate = {
+  properties: {
+    read: {
+      anyOf: [
+        {
+          type: "boolean",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Read",
+    },
+    archived: {
+      anyOf: [
+        {
+          type: "boolean",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Archived",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  title: "NotificationUpdate",
+  description: "Mark items read or unread, or archive or restore them.",
 } as const
 
 export const $OAuth2AuthorizeResponse = {
@@ -49432,6 +49933,42 @@ export const $SubCasesRemovedEventRead = {
   description: "Event for when sub-cases are removed from this case.",
 } as const
 
+export const $SubscriberRead = {
+  properties: {
+    user_id: {
+      type: "string",
+      format: "uuid",
+      title: "User Id",
+    },
+    reason: {
+      $ref: "#/components/schemas/SubscriptionReason",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+    },
+  },
+  type: "object",
+  required: ["user_id", "reason", "created_at"],
+  title: "SubscriberRead",
+  description: "A user subscribed to a resource.",
+} as const
+
+export const $SubscriptionReason = {
+  type: "string",
+  enum: ["creator", "assignee", "commenter", "owner", "manual"],
+  title: "SubscriptionReason",
+  description: "Why a subscription row exists.",
+} as const
+
+export const $SubscriptionState = {
+  type: "string",
+  enum: ["subscribed", "muted"],
+  title: "SubscriptionState",
+  description: "Whether a user follows a resource or has muted it.",
+} as const
+
 export const $SubscriptionStatus = {
   type: "string",
   enum: ["pending", "confirmed"],
@@ -55458,6 +55995,19 @@ export const $UIMessage = {
   title: "UIMessage",
   description: `Pydantic model for AI SDK UI Messages, used for validation between
 frontend and backend.`,
+} as const
+
+export const $UnreadCount = {
+  properties: {
+    count: {
+      type: "integer",
+      title: "Count",
+    },
+  },
+  type: "object",
+  required: ["count"],
+  title: "UnreadCount",
+  description: "Unread, unarchived items in the requesting user's inbox.",
 } as const
 
 export const $UnreadableTemporalPayload = {

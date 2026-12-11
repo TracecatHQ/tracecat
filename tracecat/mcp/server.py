@@ -356,6 +356,28 @@ from tracecat.mcp.schemas import (
     WorkflowYamlPayload,
 )
 from tracecat.mcp.workflow_graph import build_workflow_graph
+from tracecat.notifications.enums import NotificationResourceType, SubscriptionState
+from tracecat.notifications.rate_limit import MessageRateLimitError
+from tracecat.notifications.schemas import (
+    MessageCreate,
+    NotificationPreferenceRead,
+    NotificationRead,
+    NotificationUpdate,
+    UnreadCount,
+)
+from tracecat.notifications.service import (
+    NotificationInboxService,
+    NotificationPreferencesService,
+    NotificationSendService,
+)
+from tracecat.notifications.subscriptions.schemas import (
+    MySubscriptionRead,
+    SubscriberRead,
+)
+from tracecat.notifications.subscriptions.service import (
+    NotificationSubscriptionService,
+)
+from tracecat.notifications.types import ResourceRef
 from tracecat.pagination import (
     CursorPaginatedResponse,
     CursorPaginationParams,
@@ -11202,6 +11224,351 @@ async def remove_case_tag(
     except Exception as e:
         logger.error("Failed to remove case tag", error=str(e))
         raise ToolError(f"Failed to remove case tag: {e}") from None
+
+
+def _notification_tool_error(action: str, exc: Exception) -> ToolError:
+    """Map a notification or subscription service error to a ToolError.
+
+    Unexpected errors are logged; only a generic message reaches the client.
+    """
+    match exc:
+        case ScopeDeniedError():
+            return ToolError(f"Missing required scope: {', '.join(exc.missing_scopes)}")
+        case (
+            TracecatNotFoundError()
+            | TracecatAuthorizationError()
+            | TracecatValidationError()
+            | MessageRateLimitError()
+            | ValidationError()
+        ):
+            return ToolError(str(exc))
+        case _:
+            logger.error(
+                f"Failed to {action}", error_type=type(exc).__name__, error=str(exc)
+            )
+            return ToolError(f"Failed to {action}")
+
+
+@mcp.tool()
+async def get_subscription(
+    workspace_id: uuid.UUID,
+    resource_type: NotificationResourceType,
+    resource_id: uuid.UUID,
+) -> MySubscriptionRead:
+    """Get your subscription to a case, workflow or agent preset.
+
+    `state` is `subscribed`, `muted`, or null when you have neither followed
+    nor muted the resource. Needs the resource type's read scope.
+
+    Args:
+        workspace_id: The workspace ID.
+        resource_type: `case`, `workflow` or `agent_preset`.
+        resource_id: The resource's ID.
+    """
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        resource = ResourceRef(
+            resource_type=resource_type,
+            resource_id=_coerce_uuid_arg(resource_id, "resource_id"),
+        )
+        async with NotificationSubscriptionService.with_session(role=role) as svc:
+            return await svc.get_mine(resource)
+    except ToolError:
+        raise
+    except Exception as e:
+        raise _notification_tool_error("get subscription", e) from None
+
+
+@mcp.tool()
+async def set_subscription(
+    workspace_id: uuid.UUID,
+    resource_type: NotificationResourceType,
+    resource_id: uuid.UUID,
+    state: SubscriptionState,
+) -> MySubscriptionRead:
+    """Subscribe to, or mute, a case, workflow or agent preset as yourself.
+
+    `subscribed` follows the resource. `muted` stops notifications sent to its
+    subscribers and keeps automatic subscriptions from turning back on. Either
+    can be changed again later. Needs the resource type's read scope.
+
+    Args:
+        workspace_id: The workspace ID.
+        resource_type: `case`, `workflow` or `agent_preset`.
+        resource_id: The resource's ID.
+        state: `subscribed` or `muted`.
+    """
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        resource = ResourceRef(
+            resource_type=resource_type,
+            resource_id=_coerce_uuid_arg(resource_id, "resource_id"),
+        )
+        async with NotificationSubscriptionService.with_session(role=role) as svc:
+            return await svc.set_mine(resource, state)
+    except ToolError:
+        raise
+    except Exception as e:
+        raise _notification_tool_error("set subscription", e) from None
+
+
+@mcp.tool()
+async def list_subscribers(
+    workspace_id: uuid.UUID,
+    resource_type: NotificationResourceType,
+    resource_id: uuid.UUID,
+    limit: int = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: str | None = None,
+) -> MCPPaginatedResponse[SubscriberRead]:
+    """List the users subscribed to a case, workflow or agent preset.
+
+    Returns `user_id`, `reason` and `created_at` per subscriber, oldest first.
+    Muted users are not listed. Needs the resource type's read scope.
+
+    Args:
+        workspace_id: The workspace ID.
+        resource_type: `case`, `workflow` or `agent_preset`.
+        resource_id: The resource's ID.
+        limit: Maximum subscribers per page.
+        cursor: Continuation cursor from a previous page.
+    """
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        resource = ResourceRef(
+            resource_type=resource_type,
+            resource_id=_coerce_uuid_arg(resource_id, "resource_id"),
+        )
+        limit = _normalize_limit(
+            limit,
+            default=config.TRACECAT__LIMIT_DEFAULT,
+            max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
+        )
+        async with NotificationSubscriptionService.with_session(role=role) as svc:
+            page = await svc.list_subscribers(
+                resource, PageParams(limit=limit, cursor=cursor)
+            )
+        return MCPPaginatedResponse(
+            items=page.items,
+            next_cursor=page.next_cursor,
+            prev_cursor=page.prev_cursor,
+            has_more=page.has_more,
+            has_previous=page.has_previous,
+        )
+    except ToolError:
+        raise
+    except Exception as e:
+        raise _notification_tool_error("list subscribers", e) from None
+
+
+@mcp.tool()
+async def list_notifications(
+    org_id: uuid.UUID | None = None,
+    workspace_id: uuid.UUID | None = None,
+    unread_only: bool = False,
+    archived: bool = False,
+    limit: int = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: str | None = None,
+) -> MCPPaginatedResponse[NotificationRead]:
+    """List your notifications across the organization's workspaces, newest first.
+
+    Args:
+        org_id: The organization. Needed only if you belong to several.
+        workspace_id: Only notifications from this workspace.
+        unread_only: Only notifications you have not read.
+        archived: List archived notifications instead of the inbox.
+        limit: Maximum notifications per page.
+        cursor: Continuation cursor from a previous page.
+    """
+    try:
+        role = await _resolve_org_role(org_id)
+        limit = _normalize_limit(
+            limit,
+            default=config.TRACECAT__LIMIT_DEFAULT,
+            max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
+        )
+        async with NotificationInboxService.with_session(role=role) as svc:
+            page = await svc.list_notifications(
+                PageParams(limit=limit, cursor=cursor),
+                workspace_id=workspace_id,
+                unread_only=unread_only,
+                archived=archived,
+            )
+        return MCPPaginatedResponse(
+            items=page.items,
+            next_cursor=page.next_cursor,
+            prev_cursor=page.prev_cursor,
+            has_more=page.has_more,
+            has_previous=page.has_previous,
+        )
+    except ToolError:
+        raise
+    except Exception as e:
+        raise _notification_tool_error("list notifications", e) from None
+
+
+@mcp.tool()
+async def get_unread_notification_count(
+    org_id: uuid.UUID | None = None,
+    workspace_id: uuid.UUID | None = None,
+) -> UnreadCount:
+    """Count your unread notifications.
+
+    Args:
+        org_id: The organization. Needed only if you belong to several.
+        workspace_id: Only count notifications from this workspace.
+    """
+    try:
+        role = await _resolve_org_role(org_id)
+        async with NotificationInboxService.with_session(role=role) as svc:
+            return UnreadCount(count=await svc.unread_count(workspace_id=workspace_id))
+    except ToolError:
+        raise
+    except Exception as e:
+        raise _notification_tool_error("count notifications", e) from None
+
+
+@mcp.tool()
+async def update_notifications(
+    notification_ids: list[uuid.UUID],
+    read: bool | None = None,
+    archived: bool | None = None,
+    org_id: uuid.UUID | None = None,
+) -> MCPMessageResponse:
+    """Mark notifications read or unread, or archive or restore them.
+
+    Every listed notification gets the given `read` and `archived` values,
+    all or none. Archiving can be undone with `archived=false`.
+
+    Args:
+        notification_ids: The notifications to change.
+        read: Mark read (true) or unread (false).
+        archived: Archive (true) or restore (false).
+        org_id: The organization. Needed only if you belong to several.
+    """
+    try:
+        role = await _resolve_org_role(org_id)
+        params = NotificationUpdate(read=read, archived=archived)
+        ids = [
+            _coerce_uuid_arg(notification_id, "notification_ids")
+            for notification_id in notification_ids
+        ]
+        if not ids:
+            raise ToolError("notification_ids is empty")
+        async with NotificationInboxService.with_session(role=role) as svc:
+            updated = await svc.update_notifications(ids, params)
+        return MCPMessageResponse(message=f"Updated {len(updated)} notifications")
+    except ToolError:
+        raise
+    except Exception as e:
+        raise _notification_tool_error("update notifications", e) from None
+
+
+@mcp.tool()
+async def mark_all_notifications_read(
+    workspace_id: uuid.UUID | None = None,
+    org_id: uuid.UUID | None = None,
+) -> MCPMessageResponse:
+    """Mark every unread notification in your inbox read.
+
+    Args:
+        workspace_id: Only notifications from this workspace.
+        org_id: The organization. Needed only if you belong to several.
+    """
+    try:
+        role = await _resolve_org_role(org_id)
+        async with NotificationInboxService.with_session(role=role) as svc:
+            count = await svc.mark_all_read(workspace_id=workspace_id)
+        return MCPMessageResponse(message=f"Marked {count} notifications read")
+    except ToolError:
+        raise
+    except Exception as e:
+        raise _notification_tool_error("mark notifications read", e) from None
+
+
+@mcp.tool()
+async def get_notification_preferences(
+    org_id: uuid.UUID | None = None,
+) -> list[NotificationPreferenceRead]:
+    """List every notification type and whether you receive it.
+
+    Args:
+        org_id: The organization. Needed only if you belong to several.
+    """
+    try:
+        role = await _resolve_org_role(org_id)
+        async with NotificationPreferencesService.with_session(role=role) as svc:
+            return await svc.list_preferences()
+    except ToolError:
+        raise
+    except Exception as e:
+        raise _notification_tool_error("get notification preferences", e) from None
+
+
+@mcp.tool()
+async def set_notification_preference(
+    type_key: str,
+    enabled: bool,
+    org_id: uuid.UUID | None = None,
+) -> NotificationPreferenceRead:
+    """Turn one notification type on or off for yourself.
+
+    Args:
+        type_key: The notification type, such as `message`. See
+            `get_notification_preferences`.
+        enabled: Whether to receive it.
+        org_id: The organization. Needed only if you belong to several.
+    """
+    try:
+        role = await _resolve_org_role(org_id)
+        async with NotificationPreferencesService.with_session(role=role) as svc:
+            return await svc.set_preference(type_key, enabled)
+    except ToolError:
+        raise
+    except Exception as e:
+        raise _notification_tool_error("set notification preference", e) from None
+
+
+@mcp.tool()
+async def send_notification(
+    workspace_id: uuid.UUID,
+    title: str,
+    body: str | None = None,
+    link: str | None = None,
+    user_ids: list[uuid.UUID] | None = None,
+    to_workspace: bool = False,
+) -> MCPMessageResponse:
+    """Send an in-app notification to workspace members.
+
+    Set either `user_ids` or `to_workspace`. Sending to every member needs the
+    `notification:broadcast` scope; any message needs `workspace:read`. Each
+    sender may send 30 messages per minute in a workspace.
+
+    Args:
+        workspace_id: The workspace ID.
+        title: Short title shown in the inbox, up to 255 characters.
+        body: Optional longer text, up to 2,000 characters.
+        link: Optional path inside Tracecat, such as
+            `/workspaces/{workspace_id}/cases/{case_id}`. Links to other sites
+            are rejected.
+        user_ids: IDs of the workspace members to notify.
+        to_workspace: Notify every member of the workspace instead.
+    """
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        params = MessageCreate(
+            title=title,
+            body=body,
+            link=link,
+            user_ids=user_ids or [],
+            to_workspace=to_workspace,
+        )
+        async with NotificationSendService.with_session(role=role) as svc:
+            await svc.send_message(params)
+        return MCPMessageResponse(message="Notification queued")
+    except ToolError:
+        raise
+    except Exception as e:
+        raise _notification_tool_error("send notification", e) from None
 
 
 @mcp.tool()
