@@ -165,7 +165,7 @@ class ResolveAgentConfigActivityInput(BaseModel):
     source: AgentPresetRef | AgentConfigPayload
     environment: str = DEFAULT_SECRETS_ENVIRONMENT
     # The preset whose bound provider key the run uses; payloads drop it.
-    preset_id: uuid.UUID | None = None
+    preset_id: uuid.UUID | None = Field(default=None)
 
 
 class PrepareAgentRunActivityInput(BaseModel):
@@ -176,7 +176,7 @@ class PrepareAgentRunActivityInput(BaseModel):
     parent_slug: str | None = None
     environment: str = DEFAULT_SECRETS_ENVIRONMENT
     # The preset whose bound provider key the run uses; payloads drop it.
-    preset_id: uuid.UUID | None = None
+    preset_id: uuid.UUID | None = Field(default=None)
 
 
 class PrepareAgentRunResult(BaseModel):

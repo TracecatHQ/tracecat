@@ -346,7 +346,7 @@ class LLMRouteClaim(BaseModel):
     use_workspace_credentials: bool = False
     agent_preset: AgentPresetVersionRef | None = None
     """A subagent route's preset, which its calls' usage is recorded against."""
-    preset_id: uuid.UUID | None = None
+    preset_id: uuid.UUID | None = Field(default=None)
     """Preset whose bound provider key this route resolves first."""
 
 
