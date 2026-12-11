@@ -1,5 +1,0 @@
-{"provider": {"name":"D.Run (China)","api":"https://chat.d.run/v1","has_logo":true}, "models": [
-{"id":"public/deepseek-r1","base_model":"deepseek/deepseek-r1","price":{"input_cost_per_token":5.5e-7,"output_cost_per_token":2.2e-6},"name":"DeepSeek R1","context_window":131072,"output_limit":32000},
-{"id":"public/deepseek-v3","base_model":"deepseek/deepseek-v3","price":{"input_cost_per_token":2.8e-7,"output_cost_per_token":1.1e-6},"name":"DeepSeek V3"},
-{"id":"public/minimax-m25","base_model":"minimax/MiniMax-M2.5","price":{"input_cost_per_token":2.9e-7,"output_cost_per_token":1.16e-6},"name":"MiniMax M2.5"}
-]}

@@ -1,3 +1,0 @@
-{"provider": {"name":"Lynkr","api":"http://127.0.0.1:8081/v1","has_logo":true}, "models": [
-{"id":"lynkr-auto","base_model":null,"price":null,"name":"Lynkr Auto (complexity routing)","type":"chat","context_window":128000,"input_limit":null,"output_limit":8192,"input_modalities":["text"],"output_modalities":["text"],"supports_tools":true,"supports_tool_choice":false,"supports_structured_output":false,"supports_reasoning":false,"reasoning_levels":["off"],"default_reasoning_level":null}
-]}

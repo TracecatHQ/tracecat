@@ -1,3 +1,0 @@
-{"provider": {"name":"SaladCloud AI Gateway","api":null,"has_logo":true}, "models": [
-{"id":"qwen3.6-35b-a3b","base_model":"alibaba/qwen3.6-35b-a3b","price":{"input_cost_per_token":9e-8,"output_cost_per_token":6e-7},"input_limit":262144,"output_limit":262144,"input_modalities":["text","image/bmp","image/jpeg","image/png","image/tiff","image/webp","image/heic"],"supports_structured_output":true,"reasoning_levels":["off","high"]}
-]}

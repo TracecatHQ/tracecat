@@ -1,7 +1,0 @@
-{"provider": {"name":"Atomic Chat","api":"http://127.0.0.1:1337/v1","has_logo":false}, "models": [
-{"id":"Meta-Llama-3_1-8B-Instruct-GGUF","base_model":"meta/llama-3.1-8b-instruct","price":null,"name":"Meta Llama 3.1 8B Instruct (GGUF)","context_window":131072},
-{"id":"Qwen3_5-9B-MLX-4bit","base_model":"alibaba/qwen3.5-9b","price":null,"name":"Qwen 3.5 9B (MLX 4-bit)","context_window":32768,"output_limit":8192,"input_modalities":["text","image/bmp","image/jpeg","image/png","image/tiff","image/webp","image/heic"],"supports_reasoning":false,"reasoning_levels":["off"]},
-{"id":"Qwen3_5-9B-Q4_K_M","base_model":"alibaba/qwen3.5-9b","price":null,"name":"Qwen 3.5 9B (Q4_K_M)","context_window":32768,"output_limit":8192,"input_modalities":["text","image/bmp","image/jpeg","image/png","image/tiff","image/webp","image/heic"],"supports_reasoning":false,"reasoning_levels":["off"]},
-{"id":"gemma-4-E4B-it-IQ4_XS","base_model":"google/gemma-4-E4B-it","price":null,"name":"Gemma 4 E4B Instruct (IQ4_XS)","context_window":32768,"input_modalities":["text"],"supports_tools":false,"supports_reasoning":false,"reasoning_levels":["off"]},
-{"id":"gemma-4-E4B-it-MLX-4bit","base_model":"google/gemma-4-E4B-it","price":null,"name":"Gemma 4 E4B Instruct (MLX 4-bit)","context_window":32768,"input_modalities":["text"],"supports_tools":false,"supports_reasoning":false,"reasoning_levels":["off"]}
-]}

@@ -1,4 +1,0 @@
-{"provider": {"name":"Nova","api":"https://api.nova.amazon.com/v1","has_logo":true}, "models": [
-{"id":"nova-2-lite-v1","base_model":"amazon/nova-2-lite-v1","price":null,"output_limit":64000,"reasoning_levels":["off","low","medium","high"]},
-{"id":"nova-2-pro-v1","base_model":null,"price":null,"name":"Nova 2 Pro","type":"chat","context_window":1000000,"input_limit":null,"output_limit":64000,"input_modalities":["text","image/png","image/jpeg","image/gif","image/webp","video/mp4","video/quicktime","video/x-matroska","video/webm","video/x-flv","video/mpeg","video/x-ms-wmv","video/3gpp","application/pdf"],"output_modalities":["text"],"supports_tools":true,"supports_tool_choice":false,"supports_structured_output":false,"supports_reasoning":true,"reasoning_levels":null,"default_reasoning_level":null}
-]}

@@ -1,4 +1,0 @@
-{"provider": {"name":"Pareto Inference","api":"https://api.paretoinference.com/v1","has_logo":true}, "models": [
-{"id":"deepseek/deepseek-v4.1-flash","base_model":"deepseek/deepseek-v4.1-flash","price":{"input_cost_per_token":1.05e-7,"cache_read_input_token_cost":2.1e-9,"output_cost_per_token":4.2e-7,"schedule":[{"utc_days":["mon","tue","wed","thu","fri"],"utc_hours":[["01:00","04:00"],["06:00","10:00"]],"factor":2.0}]},"output_limit":131072,"reasoning_levels":["off","low","high","max"]},
-{"id":"z-ai/glm-5.3-flash","base_model":"zhipuai/glm-5.3-flash","price":{"input_cost_per_token":6e-8,"cache_read_input_token_cost":1.2e-8,"output_cost_per_token":2e-7},"input_modalities":["text","image/jpeg","image/png","video/mp4","video/x-matroska","video/quicktime"],"supports_structured_output":true,"reasoning_levels":["low","high","max"]}
-]}

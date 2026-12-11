@@ -1,3 +1,0 @@
-{"provider": {"name":"Butler","api":"https://api.butlercompute.com/v1","has_logo":true}, "models": [
-{"id":"cicero","base_model":"butler/cicero","price":{"input_cost_per_token":1e-8,"cache_read_input_token_cost":5e-9}}
-]}

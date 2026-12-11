@@ -1,4 +1,0 @@
-{"provider": {"name":"meraGPT","api":"https://meragpt.com/v1","has_logo":true}, "models": [
-{"id":"decider-1","base_model":"meragpt/decider-1","price":{"input_cost_per_token":4e-8}},
-{"id":"restyler-1","base_model":"meragpt/restyler-1","price":{"input_cost_per_token":4e-8,"output_cost_per_token":1.6e-7}}
-]}

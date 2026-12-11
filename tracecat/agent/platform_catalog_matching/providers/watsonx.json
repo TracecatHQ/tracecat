@@ -1,9 +1,0 @@
-{"provider": {"name":"watsonx.ai","api":null,"has_logo":true}, "models": [
-{"id":"ibm/granite-4-h-small","base_model":"ibm/granite-4-h-small","price":{"input_cost_per_token":6.36e-8,"output_cost_per_token":2.65e-7},"supports_structured_output":true},
-{"id":"ibm/granite-embedding-278m-multilingual","base_model":"ibm/granite-embedding-278m-multilingual","price":null},
-{"id":"intfloat/multilingual-e5-large","base_model":"intfloat/multilingual-e5-large","price":null},
-{"id":"meta-llama/llama-3-3-70b-instruct","base_model":"meta/llama-3.3-70b-instruct","price":{"input_cost_per_token":7.526e-7,"output_cost_per_token":7.526e-7},"context_window":131072},
-{"id":"meta-llama/llama-4-maverick-17b-128e-instruct-fp8","base_model":"meta/llama-4-maverick-17b-instruct","price":{"input_cost_per_token":3.71e-7,"output_cost_per_token":1.484e-6},"name":"Llama 4 Maverick 17B 128E Instruct FP8","context_window":131072,"output_limit":8192},
-{"id":"mistralai/mistral-small-3-1-24b-instruct-2503","base_model":"mistral/mistral-small-3-1-24b-instruct-2503","price":{"input_cost_per_token":1.06e-7,"output_cost_per_token":3.18e-7},"supports_structured_output":true},
-{"id":"openai/gpt-oss-120b","base_model":"openai/gpt-oss-120b","price":{"input_cost_per_token":1.59e-7,"output_cost_per_token":6.36e-7},"supports_structured_output":true,"reasoning_levels":["low","medium","high"]}
-]}

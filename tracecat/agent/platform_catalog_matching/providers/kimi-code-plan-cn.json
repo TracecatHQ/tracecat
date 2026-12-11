@@ -1,8 +1,0 @@
-{"provider": {"name":"Kimi For Coding (kimi.com)","api":"https://api.kimi.com/coding/v1","has_logo":true}, "models": [
-{"id":"k3-256k","base_model":"moonshotai/kimi-k3","price":null,"name":"Kimi K3-256K","context_window":262144,"output_limit":262144,"input_modalities":["text","image/jpeg","image/png","image/gif","image/webp","image/bmp","image/heic","image/heif"],"supports_structured_output":true,"reasoning_levels":["off","low","high","max"],"default_reasoning_level":"high"},
-{"id":"k3.1-pro-highspeed","base_model":"moonshotai/kimi-k3.1-pro-highspeed","price":null,"supports_structured_output":true,"reasoning_levels":["low","high","max"],"default_reasoning_level":"high"},
-{"id":"k3.1-pro","base_model":"moonshotai/kimi-k3.1-pro","price":null,"supports_structured_output":true,"reasoning_levels":["low","high","max"],"default_reasoning_level":"high"},
-{"id":"k3","base_model":"moonshotai/kimi-k3","price":null,"supports_structured_output":true,"reasoning_levels":["off","low","high","max"],"default_reasoning_level":"high"},
-{"id":"kimi-for-coding-highspeed","base_model":"moonshotai/kimi-k2.7-code-highspeed","price":null,"name":"Kimi For Coding HighSpeed","output_limit":32768,"supports_structured_output":true},
-{"id":"kimi-for-coding","base_model":"moonshotai/kimi-k2.8-preview","price":null,"output_limit":32768,"reasoning_levels":["off","low","high","max"],"default_reasoning_level":"max"}
-]}

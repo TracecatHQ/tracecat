@@ -1,3 +1,0 @@
-{"provider": {"name":"Kosmik Compute","api":"https://api.koscompute.com/v1","has_logo":true}, "models": [
-{"id":"qwen/qwen3.8-27b","base_model":"alibaba/qwen3.8-27b","price":{"input_cost_per_token":3.5e-7,"cache_read_input_token_cost":9e-8,"output_cost_per_token":2.2e-6},"input_modalities":["text","image/bmp","image/jpeg","image/png","image/tiff","image/webp","image/heic"],"supports_structured_output":true,"reasoning_levels":["off","low","medium","xhigh"]}
-]}

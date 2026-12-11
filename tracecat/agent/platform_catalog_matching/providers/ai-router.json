@@ -1,7 +1,0 @@
-{"provider": {"name":"AI-ROUTER","api":"https://api.ai-router.dev/v1","has_logo":true}, "models": [
-{"id":"gpt-5.4","base_model":"openai/gpt-5.4","price":{"input_cost_per_token":2.5e-6,"cache_read_input_token_cost":2.5e-7,"output_cost_per_token":0.000015},"supports_structured_output":true,"reasoning_levels":["off","low","medium","high","xhigh"]},
-{"id":"gpt-5.5","base_model":"openai/gpt-5.5","price":{"input_cost_per_token":5e-6,"cache_read_input_token_cost":5e-7,"output_cost_per_token":0.00003},"supports_structured_output":true,"reasoning_levels":["off","low","medium","high","xhigh"]},
-{"id":"gpt-5.6-luna","base_model":"openai/gpt-5.6-luna","price":{"input_cost_per_token":1e-6,"cache_read_input_token_cost":1e-7,"cache_creation_input_token_cost":1.25e-6,"output_cost_per_token":6e-6},"supports_structured_output":true,"reasoning_levels":["off","low","medium","high","xhigh","max"]},
-{"id":"gpt-5.6-sol","base_model":"openai/gpt-5.6-sol","price":{"input_cost_per_token":5e-6,"cache_read_input_token_cost":5e-7,"cache_creation_input_token_cost":6.25e-6,"output_cost_per_token":0.00003},"supports_structured_output":true,"reasoning_levels":["off","low","medium","high","xhigh","max"]},
-{"id":"gpt-5.6-terra","base_model":"openai/gpt-5.6-terra","price":{"input_cost_per_token":2.5e-6,"cache_read_input_token_cost":2.5e-7,"cache_creation_input_token_cost":3.125e-6,"output_cost_per_token":0.000015},"supports_structured_output":true,"reasoning_levels":["off","low","medium","high","xhigh","max"]}
-]}

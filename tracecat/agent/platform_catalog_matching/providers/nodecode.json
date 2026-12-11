@@ -1,3 +1,0 @@
-{"provider": {"name":"Nodecode","api":"https://api.nodecode.ai/v1","has_logo":true}, "models": [
-{"id":"nodecode-cyber-v1","base_model":"deepseek/deepseek-v4.1-flash-1017","price":{"input_cost_per_token":3.3e-7,"cache_read_input_token_cost":9e-9,"output_cost_per_token":1.32e-6,"cache_read_input_token_cost_above_262144_tokens":3.6e-8,"schedule":[{"utc_days":["thu"],"utc_hours":[["23:00","24:00"]],"factor":0.5},{"utc_days":["fri","sat"],"utc_hours":[["00:00","24:00"]],"factor":0.5},{"utc_days":["sun"],"utc_hours":[["00:00","23:00"]],"factor":0.5}]},"name":"Cyber v1","context_window":1048576,"output_limit":131072,"supports_structured_output":true,"reasoning_levels":["off","low","high","max"],"default_reasoning_level":"high"}
-]}

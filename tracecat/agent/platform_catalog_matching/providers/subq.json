@@ -1,4 +1,0 @@
-{"provider": {"name":"SubQ","api":"https://api.subq.ai/v1","has_logo":true}, "models": [
-{"id":"subq-savant-1.4","base_model":"subquadratic/subq-savant-1.4","price":{"input_cost_per_token":1e-7,"cache_read_input_token_cost":1e-8,"output_cost_per_token":5e-7},"supports_tool_choice":true,"supports_structured_output":true,"reasoning_levels":["low","high","max"],"default_reasoning_level":"high"},
-{"id":"subq-snap-1.3","base_model":"subquadratic/subq-snap-1.3","price":{"input_cost_per_token":4e-8}}
-]}

@@ -1,9 +1,0 @@
-{"provider": {"name":"GraphN","api":"https://model.graphn.ai/v1","has_logo":true}, "models": [
-{"id":"deepseek-v4.1-flash","base_model":"deepseek/deepseek-v4.1-flash-1017","price":{"input_cost_per_token":3e-7,"cache_read_input_token_cost":3e-8,"output_cost_per_token":1.2e-6},"name":"DeepSeek V4.1 Flash","context_window":1048576,"reasoning_levels":["off","low","high","max"]},
-{"id":"gemma-4-e4b","base_model":"google/gemma-4-E4B-it","price":{"input_cost_per_token":1.5e-7,"output_cost_per_token":6e-7},"name":"Gemma 4 E4B","context_window":65536,"reasoning_levels":["off","high"]},
-{"id":"glm-5.3","base_model":"zhipuai/glm-5.3","price":{"input_cost_per_token":1.4e-6,"cache_read_input_token_cost":1.4e-7,"output_cost_per_token":4.4e-6},"context_window":250000,"reasoning_levels":["low","high","max"],"default_reasoning_level":"max"},
-{"id":"gpt-oss-120b","base_model":"openai/gpt-oss-120b","price":{"input_cost_per_token":1.5e-7,"output_cost_per_token":6e-7},"reasoning_levels":["low","medium","high"]},
-{"id":"qwen3-80b","base_model":"alibaba/qwen3-next-80b-a3b-instruct","price":{"input_cost_per_token":2e-7,"output_cost_per_token":6e-7},"name":"Qwen3 80B","context_window":131072,"supports_structured_output":true},
-{"id":"qwen3-vl","base_model":"alibaba/qwen3.5-9b","price":{"input_cost_per_token":1e-7,"output_cost_per_token":1.5e-7},"name":"Qwen3 VL","supports_structured_output":true,"reasoning_levels":["off","high"]},
-{"id":"qwen3.8-27b","base_model":"alibaba/qwen3.8-27b","price":{"input_cost_per_token":4.5e-7,"cache_read_input_token_cost":4.5e-8,"output_cost_per_token":3.2e-6},"supports_structured_output":true,"reasoning_levels":["off","low","medium","xhigh"]}
-]}

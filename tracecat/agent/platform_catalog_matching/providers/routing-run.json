@@ -1,5 +1,0 @@
-{"provider": {"name":"routing.run","api":"https://api.routing.run/v1","has_logo":true}, "models": [
-{"id":"deepseek-v4-pro","base_model":"deepseek/deepseek-v4-pro","price":{"input_cost_per_token":3.48e-7,"output_cost_per_token":6.96e-7},"output_limit":64000,"supports_structured_output":true},
-{"id":"kimi-k2.7-code","base_model":"moonshotai/kimi-k2.7-code","price":{"input_cost_per_token":2.75e-7,"output_cost_per_token":1.1e-6},"context_window":200000,"output_limit":32000,"supports_structured_output":true},
-{"id":"nemotron-3-ultra","base_model":"nvidia/nemotron-3-ultra-550b-a55b","price":{"input_cost_per_token":1e-7,"output_cost_per_token":1e-7},"context_window":131072,"output_limit":32000}
-]}

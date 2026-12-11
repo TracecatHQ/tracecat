@@ -1,4 +1,0 @@
-{"provider": {"name":"Fortytwo","api":"https://api.fortytwo.network/v1","has_logo":true}, "models": [
-{"id":"nvidia/nemotron-3.5-super-vl","base_model":"nvidia/nemotron-3.5-super-vl-120b-a12b","price":{"input_cost_per_token":1.5e-7,"cache_read_input_token_cost":1.5e-8,"output_cost_per_token":4.5e-7},"context_window":262144,"output_limit":235929,"input_modalities":["text","image/jpeg","image/png","image/webp"],"supports_structured_output":true,"reasoning_levels":["off","low","xhigh"],"default_reasoning_level":"xhigh"},
-{"id":"qwen/qwen3.8-27b","base_model":"alibaba/qwen3.8-27b","price":{"input_cost_per_token":4.25e-7,"cache_read_input_token_cost":8.5e-8,"output_cost_per_token":2.55e-6},"output_limit":235929,"input_modalities":["text","image/jpeg","image/png","image/webp"],"supports_structured_output":true,"reasoning_levels":["off","low","medium","xhigh"]}
-]}

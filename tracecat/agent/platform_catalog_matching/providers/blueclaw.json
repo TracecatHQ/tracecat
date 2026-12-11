@@ -1,3 +1,0 @@
-{"provider": {"name":"Blue Claw","api":"https://openai.blueclaw.network/v1","has_logo":true}, "models": [
-{"id":"Qwen3.8-27B","base_model":"alibaba/qwen3.8-27b","price":null,"context_window":131072,"input_modalities":["text"],"supports_structured_output":true,"reasoning_levels":["off","low","medium","xhigh"]}
-]}

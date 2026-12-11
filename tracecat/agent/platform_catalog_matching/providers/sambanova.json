@@ -1,6 +1,0 @@
-{"provider": {"name":"SambaNova","api":"https://api.sambanova.ai/v1","has_logo":true}, "models": [
-{"id":"GLM-5.3","base_model":"zhipuai/glm-5.3","price":{"input_cost_per_token":2.8e-6,"cache_read_input_token_cost":1.4e-7,"output_cost_per_token":8.8e-6},"context_window":1048576,"output_limit":1048576,"supports_structured_output":true,"reasoning_levels":["low","high","max"]},
-{"id":"MiniMax-M3.1-Flash","base_model":"minimax/MiniMax-M3.1-Flash","price":{"input_cost_per_token":3e-7,"cache_read_input_token_cost":3e-8,"output_cost_per_token":1.2e-6},"context_window":1048576,"output_limit":1048576,"input_modalities":["text","image/jpeg","image/png","image/gif","image/webp"],"supports_structured_output":true,"reasoning_levels":["low","medium","high","xhigh","max"]},
-{"id":"gemma-4-31B-it","base_model":"google/gemma-4-31b-it","price":{"input_cost_per_token":3.8e-7,"output_cost_per_token":1.15e-6},"context_window":131072,"output_limit":131072,"input_modalities":["text","image/png","image/jpeg","image/webp","image/heic","image/heif","video"],"supports_structured_output":true,"reasoning_levels":["off","high"]},
-{"id":"gpt-oss-120b","base_model":"openai/gpt-oss-120b","price":{"input_cost_per_token":2.2e-7,"output_cost_per_token":5.9e-7},"supports_structured_output":true,"reasoning_levels":["low","medium","high"]}
-]}

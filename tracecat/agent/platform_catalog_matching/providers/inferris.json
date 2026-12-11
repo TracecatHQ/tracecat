@@ -1,6 +1,0 @@
-{"provider": {"name":"Inferris","api":"https://api.inferris.ai/v1","has_logo":true}, "models": [
-{"id":"glm-5.3-flash","base_model":"zhipuai/glm-5.3-flash","price":{"input_cost_per_token":9e-8,"cache_read_input_token_cost":1.8e-8,"output_cost_per_token":3e-7},"input_modalities":["text"],"reasoning_levels":["low","high","max"]},
-{"id":"glm-5.3","base_model":"zhipuai/glm-5.3","price":{"input_cost_per_token":8.4e-7,"cache_read_input_token_cost":1.56e-7,"output_cost_per_token":2.64e-6},"context_window":131072,"reasoning_levels":["low","high","max"]},
-{"id":"kimi-k3.1-pro","base_model":"moonshotai/kimi-k3.1-pro","price":{"input_cost_per_token":1.2e-6,"cache_read_input_token_cost":1.2e-7,"output_cost_per_token":6e-6},"input_modalities":["text"],"reasoning_levels":["low","high","max"]},
-{"id":"kimi-k3","base_model":"moonshotai/kimi-k3","price":{"input_cost_per_token":1.8e-6,"cache_read_input_token_cost":1.8e-7,"output_cost_per_token":9e-6},"context_window":262144,"output_limit":262144,"input_modalities":["text"],"reasoning_levels":["low","high","max"]}
-]}

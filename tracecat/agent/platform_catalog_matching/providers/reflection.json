@@ -1,3 +1,0 @@
-{"provider": {"name":"Reflection","api":"https://api.reflection.ai/openai/v1","has_logo":true}, "models": [
-{"id":"Beam-1.0-501B-A23B","base_model":"reflection/beam-1.0-501b-a23b","price":null,"supports_tool_choice":true,"supports_structured_output":true,"reasoning_levels":["low","medium","high","xhigh","max"]}
-]}

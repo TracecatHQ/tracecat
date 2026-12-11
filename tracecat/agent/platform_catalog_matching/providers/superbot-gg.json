@@ -1,4 +1,0 @@
-{"provider": {"name":"superbot","api":"https://api.superbot.gg/v1","has_logo":true}, "models": [
-{"id":"superbot-fast","base_model":"deepseek/deepseek-v4.1-flash","price":{"input_cost_per_token":1e-6,"cache_read_input_token_cost":5e-8,"cache_creation_input_token_cost":1.25e-6,"output_cost_per_token":5e-6},"name":"superbot-fast","context_window":500000,"output_limit":131072,"reasoning_levels":["off","low"],"default_reasoning_level":"low"},
-{"id":"superbot","base_model":"deepseek/deepseek-v4.1-flash","price":{"input_cost_per_token":1e-6,"cache_read_input_token_cost":5e-8,"cache_creation_input_token_cost":1.25e-6,"output_cost_per_token":5e-6},"name":"superbot","output_limit":131072,"reasoning_levels":["off","low","high","max"],"default_reasoning_level":"high"}
-]}

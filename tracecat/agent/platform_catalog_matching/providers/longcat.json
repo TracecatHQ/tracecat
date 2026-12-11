@@ -1,4 +1,0 @@
-{"provider": {"name":"LongCat","api":"https://api.longcat.chat/openai","has_logo":true}, "models": [
-{"id":"LongCat-2.0","base_model":"meituan/longcat-2.0","price":{"input_cost_per_token":3e-7,"cache_read_input_token_cost":6e-9,"output_cost_per_token":1.2e-6},"context_window":1048576,"reasoning_levels":["off","high"]},
-{"id":"LongCat-2.5","base_model":"meituan/longcat-2.5","price":{"input_cost_per_token":3e-7,"cache_read_input_token_cost":6e-9,"output_cost_per_token":1.2e-6},"context_window":1048576,"input_modalities":["text","image/png","image/jpeg","image/webp","image/gif","video"],"reasoning_levels":["off","high"]}
-]}

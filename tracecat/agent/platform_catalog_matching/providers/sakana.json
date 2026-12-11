@@ -1,6 +1,0 @@
-{"provider": {"name":"Sakana AI","api":"https://api.sakana.ai/v1","has_logo":false}, "models": [
-{"id":"fugu-ultra-20260615","base_model":"sakana/fugu-ultra","price":{"input_cost_per_token":5e-6,"cache_read_input_token_cost":5e-7,"output_cost_per_token":0.00003,"input_cost_per_token_above_272k_tokens":0.00001,"cache_read_input_token_cost_above_272k_tokens":1e-6,"output_cost_per_token_above_272k_tokens":0.000045},"output_limit":1000000,"supports_structured_output":true,"reasoning_levels":["high","xhigh"]},
-{"id":"fugu-ultra","base_model":"sakana/fugu-ultra","price":{"input_cost_per_token":5e-6,"cache_read_input_token_cost":5e-7,"output_cost_per_token":0.00003,"input_cost_per_token_above_272k_tokens":0.00001,"cache_read_input_token_cost_above_272k_tokens":1e-6,"output_cost_per_token_above_272k_tokens":0.000045},"output_limit":1000000,"supports_structured_output":true,"reasoning_levels":["high","xhigh"]},
-{"id":"fugu","base_model":"sakana/fugu","price":null,"output_limit":1000000,"supports_structured_output":true,"reasoning_levels":["high","xhigh"]},
-{"id":"sakana-namazu","base_model":"sakana/sakana-namazu","price":{"input_cost_per_token":9.5e-7,"cache_read_input_token_cost":1.5e-7,"output_cost_per_token":4e-6},"supports_structured_output":true,"reasoning_levels":["off","high"]}
-]}

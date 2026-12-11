@@ -1,9 +1,0 @@
-{"provider": {"name":"AMD Token Lab (Global)","api":"https://api.tokenlab.amd.com/v1","has_logo":false}, "models": [
-{"id":"DeepSeek-V4-Flash","base_model":"deepseek/deepseek-v4-flash-0731","price":null,"context_window":1048576,"supports_structured_output":true,"reasoning_levels":["off","minimal","low","medium","high","xhigh","max"]},
-{"id":"DeepSeek-V4.1-Flash","base_model":"deepseek/deepseek-v4.1-flash-1017","price":null,"name":"DeepSeek V4.1 Flash","context_window":1048576,"supports_structured_output":true,"reasoning_levels":["off","minimal","low","medium","high","xhigh","max"]},
-{"id":"Gemma-4-31B-IT","base_model":"google/gemma-4-31b-it","price":null,"supports_structured_output":true},
-{"id":"MiniCPM-V-4.7-1B","base_model":"openbmb/minicpm-v-4.7-1b","price":null,"context_window":200000,"output_limit":200000,"input_modalities":["text","image"],"supports_structured_output":true},
-{"id":"MiniCPM-V-4.7-35B-A3B","base_model":"openbmb/minicpm-v-4.7-35b-a3b","price":null,"input_modalities":["text","image"],"supports_structured_output":true},
-{"id":"MiniCPM5-2B","base_model":"openbmb/minicpm5-2b","price":null,"supports_structured_output":true},
-{"id":"Qwen3.8-27B","base_model":"alibaba/qwen3.8-27b","price":null,"input_modalities":["text","image/bmp","image/jpeg","image/png","image/tiff","image/webp","image/heic"],"supports_structured_output":true,"reasoning_levels":["off","low","medium","xhigh"],"default_reasoning_level":"xhigh"}
-]}

@@ -1,7 +1,0 @@
-{"provider": {"name":"cheapaimodel","api":"https://api.cheapaimodel.ai/v1","has_logo":true}, "models": [
-{"id":"deepseek-v4-1-flash","base_model":"deepseek/deepseek-v4.1-flash","price":{"input_cost_per_token":1.0500765e-7,"cache_read_input_token_cost":2.100153e-9,"output_cost_per_token":4.200306e-7,"schedule":[{"utc_days":["mon","tue","wed","thu","fri"],"utc_hours":[["01:00","04:00"],["06:00","10:00"]],"factor":2.0}]},"supports_structured_output":true,"reasoning_levels":["off","low","high","max"]},
-{"id":"glm-5.3-flash","base_model":"zhipuai/glm-5.3-flash","price":{"input_cost_per_token":1.0500765e-7,"cache_read_input_token_cost":2.100153e-8,"output_cost_per_token":3.500255e-7},"supports_structured_output":true,"reasoning_levels":["low","high","max"]},
-{"id":"glm-5.3","base_model":"zhipuai/glm-5.3","price":{"input_cost_per_token":9.800714e-7,"cache_read_input_token_cost":1.8201326e-7,"output_cost_per_token":3.0802244e-6},"supports_structured_output":true,"reasoning_levels":["low","high","max"]},
-{"id":"grok-4.7","base_model":"xai/grok-4.7","price":{"input_cost_per_token":1.99588e-7,"cache_read_input_token_cost":4.9897e-8,"output_cost_per_token":5.98764e-7},"supports_structured_output":true,"reasoning_levels":["low","medium","high","xhigh"]},
-{"id":"kimi-k3","base_model":"moonshotai/kimi-k3","price":{"input_cost_per_token":2.100153e-6,"cache_read_input_token_cost":2.100153e-7,"cache_creation_input_token_cost":2.100153e-6,"output_cost_per_token":0.000010500765},"supports_structured_output":true,"reasoning_levels":["low","high","max"]}
-]}

@@ -1,5 +1,0 @@
-{"provider": {"name":"DInference","api":"https://api.dinference.com/v1","has_logo":true}, "models": [
-{"id":"glm-4.7","base_model":"zhipuai/glm-4.7","price":{"input_cost_per_token":4.5e-7,"output_cost_per_token":1.65e-6},"context_window":200000,"output_limit":128000},
-{"id":"glm-5","base_model":"zhipuai/glm-5","price":{"input_cost_per_token":7.5e-7,"output_cost_per_token":2.4e-6},"context_window":200000,"output_limit":128000},
-{"id":"gpt-oss-120b","base_model":"openai/gpt-oss-120b","price":{"input_cost_per_token":6.75e-8,"output_cost_per_token":2.7e-7},"supports_reasoning":false,"reasoning_levels":["off"]}
-]}

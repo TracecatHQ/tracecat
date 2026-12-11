@@ -1,3 +1,0 @@
-{"provider": {"name":"Gnani AI","api":"https://api.vachana.ai/v1","has_logo":true}, "models": [
-{"id":"evon-v3.5","base_model":"gnani/evon-v3.5","price":{"input_cost_per_token":1.5055523e-7,"cache_read_input_token_cost":4.301578e-8,"output_cost_per_token":5.9146698e-7},"context_window":65536,"input_limit":63488,"output_limit":16384,"supports_tool_choice":true,"supports_structured_output":true,"reasoning_levels":["off","low","medium","high"]}
-]}

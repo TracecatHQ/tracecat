@@ -1,7 +1,0 @@
-{"provider": {"name":"Mixlayer","api":"https://models.mixlayer.ai/v1","has_logo":true}, "models": [
-{"id":"qwen/qwen3.5-122b-a10b","base_model":"alibaba/qwen3.5-122b-a10b","price":{"input_cost_per_token":4e-7,"output_cost_per_token":3.2e-6},"name":"Qwen3.5 122B A10B","output_limit":262144,"input_modalities":["text"],"reasoning_levels":["off","high"]},
-{"id":"qwen/qwen3.5-27b","base_model":"alibaba/qwen3.5-27b","price":{"input_cost_per_token":3e-7,"output_cost_per_token":2.4e-6},"output_limit":262144,"input_modalities":["text"],"reasoning_levels":["off","high"]},
-{"id":"qwen/qwen3.5-35b-a3b","base_model":"alibaba/qwen3.5-35b-a3b","price":{"input_cost_per_token":2.5e-7,"output_cost_per_token":1.3e-6},"name":"Qwen3.5 35B A3B","output_limit":262144,"input_modalities":["text"],"reasoning_levels":["off","high"]},
-{"id":"qwen/qwen3.5-397b-a17b","base_model":"alibaba/qwen3.5-397b-a17b","price":{"input_cost_per_token":6e-7,"output_cost_per_token":3.6e-6},"name":"Qwen3.5 397B A17B","output_limit":262144,"input_modalities":["text"],"reasoning_levels":["off","high"]},
-{"id":"qwen/qwen3.5-9b","base_model":"alibaba/qwen3.5-9b","price":{"input_cost_per_token":1e-7,"output_cost_per_token":4e-7},"output_limit":262144,"input_modalities":["text"],"reasoning_levels":["off","high"]}
-]}

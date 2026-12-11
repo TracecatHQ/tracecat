@@ -1,6 +1,0 @@
-{"provider": {"name":"SOKKAN Router","api":"https://router.sokkan.ch/v1","has_logo":true}, "models": [
-{"id":"openai/gpt-oss-120b","base_model":"openai/gpt-oss-120b","price":{"input_cost_per_token":1e-7,"cache_read_input_token_cost":1e-7,"output_cost_per_token":5e-7},"reasoning_levels":["low","medium","high"]},
-{"id":"qwen/qwen3.5-397b-a17b","base_model":"alibaba/qwen3.5-397b-a17b","price":{"input_cost_per_token":1e-6,"cache_read_input_token_cost":1e-6,"output_cost_per_token":6e-6},"output_limit":32768,"reasoning_levels":["off","high"]},
-{"id":"qwen/qwen3.6-35b-a3b-eu","base_model":"alibaba/qwen3.6-35b-a3b","price":{"input_cost_per_token":2e-7,"cache_read_input_token_cost":5e-8,"output_cost_per_token":1.4e-6},"name":"Qwen3.6 35B-A3B (EU)","output_limit":32768,"supports_structured_output":true,"reasoning_levels":["off","high"]},
-{"id":"qwen/qwen3.8-27b","base_model":"alibaba/qwen3.8-27b","price":{"input_cost_per_token":2e-7,"cache_read_input_token_cost":5e-8,"output_cost_per_token":2.5e-6},"context_window":131072,"supports_structured_output":true,"reasoning_levels":["off","low","medium","xhigh"]}
-]}

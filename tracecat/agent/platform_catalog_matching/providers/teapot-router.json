@@ -1,9 +1,0 @@
-{"provider": {"name":"Teapot Router","api":"https://api.teapotrouter.com/v1","has_logo":true}, "models": [
-{"id":"claude-haiku-4-5","base_model":"anthropic/claude-haiku-4-5","price":{"input_cost_per_token":3.5e-7,"output_cost_per_token":1.75e-6},"reasoning_levels":["off","low","medium","high"]},
-{"id":"claude-opus-5-5","base_model":"anthropic/claude-opus-5-5","price":{"input_cost_per_token":1.4e-6,"output_cost_per_token":7e-6},"reasoning_levels":["low","medium","high","xhigh","max"]},
-{"id":"claude-opus-5","base_model":"anthropic/claude-opus-5","price":{"input_cost_per_token":1.75e-6,"output_cost_per_token":8.75e-6},"reasoning_levels":["low","medium","high","xhigh","max"]},
-{"id":"claude-sonnet-5-5","base_model":"anthropic/claude-sonnet-5-5","price":{"input_cost_per_token":7e-7,"output_cost_per_token":3.5e-6},"reasoning_levels":["low","medium","high","xhigh","max"]},
-{"id":"claude-sonnet-5","base_model":"anthropic/claude-sonnet-5","price":{"input_cost_per_token":7e-7,"output_cost_per_token":3.5e-6},"reasoning_levels":["off","low","medium","high","xhigh","max"]},
-{"id":"gpt-6-astra","base_model":"openai/gpt-6-astra","price":{"input_cost_per_token":3.5e-6,"output_cost_per_token":0.0000175},"reasoning_levels":["low","medium","high","xhigh","max"]},
-{"id":"gpt-6.1-sol","base_model":"openai/gpt-6.1-sol","price":{"input_cost_per_token":7e-7,"output_cost_per_token":3.5e-6},"reasoning_levels":["low","medium","high","xhigh","max"]}
-]}

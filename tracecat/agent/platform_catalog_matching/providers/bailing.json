@@ -1,9 +1,0 @@
-{"provider": {"name":"Bailing","api":"https://api.ant-ling.com/v1","has_logo":true}, "models": [
-{"id":"Ling-3.0-flash-VL","base_model":"inclusionai/ling-3.0-flash-vl","price":{"input_cost_per_token":7.5e-8,"cache_read_input_token_cost":1.5e-8,"output_cost_per_token":2.24e-7},"supports_structured_output":true,"reasoning_levels":["off","high"]},
-{"id":"Ling-3.0-flash","base_model":"inclusionai/ling-3.0-flash","price":{"input_cost_per_token":7.5e-8,"cache_read_input_token_cost":1.5e-8,"output_cost_per_token":2.24e-7},"supports_structured_output":true,"reasoning_levels":["off","high"]},
-{"id":"Ling-3.0-tiny","base_model":"inclusionai/ling-3.0-tiny","price":null,"supports_structured_output":true,"reasoning_levels":["off","high"]},
-{"id":"Ling-3.1-flash","base_model":"inclusionai/ling-3.1-flash","price":{"input_cost_per_token":3e-7,"cache_read_input_token_cost":6e-8,"output_cost_per_token":9e-7},"context_window":1000000,"supports_structured_output":true,"reasoning_levels":["off","high"]},
-{"id":"Ling-3.2-flash","base_model":"inclusionai/ling-3.2-flash","price":null,"supports_structured_output":true,"reasoning_levels":["off","high"]},
-{"id":"Ming-Image-0.1-Design-Layer","base_model":"inclusionai/ming-image-0.1-design-layer","price":null},
-{"id":"Ming-Image-0.1-Design","base_model":"inclusionai/ming-image-0.1-design","price":null}
-]}

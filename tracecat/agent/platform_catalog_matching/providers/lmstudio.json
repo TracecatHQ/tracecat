@@ -1,5 +1,0 @@
-{"provider": {"name":"LMStudio","api":"http://127.0.0.1:1234/v1","has_logo":true}, "models": [
-{"id":"openai/gpt-oss-20b","base_model":"openai/gpt-oss-20b","price":null,"reasoning_levels":["low","medium","high"]},
-{"id":"qwen/qwen3-30b-a3b-2507","base_model":"alibaba/qwen3-30b-a3b-instruct-2507","price":null,"name":"Qwen3 30B A3B 2507"},
-{"id":"qwen/qwen3-coder-30b","base_model":"alibaba/qwen3-coder-30b-a3b-instruct","price":null,"name":"Qwen3 Coder 30B"}
-]}

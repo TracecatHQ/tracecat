@@ -1,3 +1,0 @@
-{"provider": {"name":"KUAE Cloud Coding Plan","api":"https://coding-plan-endpoint.kuaecloud.net/v1","has_logo":true}, "models": [
-{"id":"GLM-4.7","base_model":"zhipuai/glm-4.7","price":null,"reasoning_levels":["off","high"]}
-]}

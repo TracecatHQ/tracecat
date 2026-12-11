@@ -1,5 +1,0 @@
-{"provider": {"name":"APIKO","api":"https://api.apiko.app/v1","has_logo":true}, "models": [
-{"id":"claude-opus-5-5","base_model":"anthropic/claude-opus-5-5","price":{"input_cost_per_token":8.999e-7,"cache_read_input_token_cost":4.5e-8,"output_cost_per_token":4.4996e-6},"output_limit":32000,"reasoning_levels":["low","medium","high","xhigh","max"]},
-{"id":"claude-sonnet-5-5","base_model":"anthropic/claude-sonnet-5-5","price":{"input_cost_per_token":8.543e-7,"cache_read_input_token_cost":8.54e-8,"output_cost_per_token":4.2713e-6},"output_limit":32000,"reasoning_levels":["low","medium","high","xhigh","max"]},
-{"id":"deepseek-v4-pro","base_model":"deepseek/deepseek-v4-pro","price":{"input_cost_per_token":4.05e-7,"cache_read_input_token_cost":1.35e-8,"output_cost_per_token":1.2149e-6},"output_limit":32000,"reasoning_levels":["off","low","high","max"]}
-]}

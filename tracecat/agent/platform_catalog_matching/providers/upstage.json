@@ -1,5 +1,0 @@
-{"provider": {"name":"Upstage","api":"https://api.upstage.ai/v1/solar","has_logo":false}, "models": [
-{"id":"solar-mini-4-5","base_model":"upstage/solar-mini-4-5","price":{"input_cost_per_token":1e-7,"cache_read_input_token_cost":1e-8,"output_cost_per_token":4e-7},"supports_structured_output":true,"reasoning_levels":["off","minimal","low","medium","high","xhigh","max"]},
-{"id":"solar-mini4","base_model":"upstage/solar-mini4","price":{"input_cost_per_token":1e-7,"cache_read_input_token_cost":1e-8,"output_cost_per_token":4e-7},"supports_structured_output":true,"reasoning_levels":["off","minimal","low","medium","high","xhigh","max"]},
-{"id":"solar-pro4","base_model":"upstage/solar-pro4","price":{"input_cost_per_token":3e-7,"cache_read_input_token_cost":6e-8,"output_cost_per_token":1.2e-6},"supports_structured_output":true,"reasoning_levels":["off","minimal","low","medium","high","xhigh","max"]}
-]}
