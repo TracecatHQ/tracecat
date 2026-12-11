@@ -1026,3 +1026,12 @@ async def test_transport_non_retryable_decouples_from_retry_disposition_and_mark
     parsed_first = parse_classified_action_error_payload(decoded.details[0])
     assert isinstance(parsed_first, ActionErrorTransportDetail)
     assert parsed_first.diagnostic == diagnostic
+
+    # Unrelated payloads without the required schema discriminator must not match.
+    assert extract_workflow_user_retry_marker(ApplicationError("x", {})) is None
+    assert (
+        extract_workflow_user_retry_marker(
+            ApplicationError("x", {"retry_delay_seconds": 1.0})
+        )
+        is None
+    )

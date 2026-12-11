@@ -2172,6 +2172,8 @@ async def test_invoke_once_mask_node_limit_fails_fast_non_retryable(
     assert classification.owner is RuntimeErrorOwner.USER
     assert classification.kind is RuntimeErrorKind.SANDBOX_RESOURCE_LIMIT_EXCEEDED
     assert classification.retry_disposition is RetryDisposition.NON_RETRYABLE
+    assert exc_info.value.__context__ is None
+    assert exc_info.value.__cause__ is None
 
 
 @pytest.mark.anyio

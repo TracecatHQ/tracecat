@@ -1341,6 +1341,7 @@ async def invoke_once(
         # key is not persisted verbatim.
         if mask_values:
             max_mask_nodes = config.TRACECAT__EXECUTOR_MAX_MASK_WALK_NODES
+            mask_limit_error: ExecutionError | None = None
             try:
                 action_result = await asyncio.to_thread(
                     apply_masks_object,
@@ -1356,10 +1357,14 @@ async def invoke_once(
                 )
                 _attach_loop_context(exec_result, iteration)
                 exec_result = _sanitize_error_info(exec_result, classification)
-                raise ExecutionError(
+                mask_limit_error = ExecutionError(
                     info=exec_result,
                     classification=classification,
-                ) from None
+                )
+            if mask_limit_error is not None:
+                # Raise outside the except block so MaskTraversalLimitError is
+                # not attached as __context__ (retaining frame locals).
+                raise mask_limit_error
         return action_result
     finally:
         ctx_secret_masks.reset(masks_token)

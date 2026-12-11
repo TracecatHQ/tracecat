@@ -50,9 +50,7 @@ class WorkflowUserRetryMarker(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True, serialize_by_alias=True)
 
-    schema_: Literal["tracecat.workflow_user_retry.v1"] = Field(
-        default=WORKFLOW_USER_RETRY_MARKER_SCHEMA, alias="schema"
-    )
+    schema_: Literal["tracecat.workflow_user_retry.v1"] = Field(alias="schema")
     retry_delay_seconds: float | None = Field(default=None)
 
 
@@ -60,7 +58,12 @@ def build_workflow_user_retry_marker(
     *, retry_delay_seconds: float | None = None
 ) -> WorkflowUserRetryMarker:
     """Build a transport marker signaling workflow-owned user retry handling."""
-    return WorkflowUserRetryMarker(retry_delay_seconds=retry_delay_seconds)
+    return WorkflowUserRetryMarker.model_validate(
+        {
+            "schema": WORKFLOW_USER_RETRY_MARKER_SCHEMA,
+            "retry_delay_seconds": retry_delay_seconds,
+        }
+    )
 
 
 def _parse_workflow_user_retry_marker(
