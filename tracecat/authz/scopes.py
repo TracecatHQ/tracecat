@@ -198,6 +198,8 @@ ORG_OWNER_SCOPES: frozenset[str] = frozenset(
         "workspace:delete",
         "workspace:member:read",
         "workspace:member:remove",
+        # Send a notification to every workspace member
+        "notification:broadcast",
         # Workspace RBAC visibility
         "workspace:rbac:read",
         "workspace:service_account:read",
@@ -320,6 +322,8 @@ ORG_ADMIN_SCOPES: frozenset[str] = frozenset(
         "workspace:delete",
         "workspace:member:read",
         "workspace:member:remove",
+        # Send a notification to every workspace member
+        "notification:broadcast",
         # Workspace RBAC visibility
         "workspace:rbac:read",
         "workspace:service_account:read",
