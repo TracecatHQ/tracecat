@@ -4424,7 +4424,6 @@ async def _recorded_direct_call(
     monkeypatch: pytest.MonkeyPatch,
     authorization: str | None,
     *,
-    extra_headers: dict[str, str] | None = None,
     upstream_headers: list[httpx.Headers] | None = None,
 ) -> tuple[LLMUsageAttribution, LLMCallTarget]:
     recorded: list[tuple[LLMUsageAttribution, LLMCallTarget]] = []
@@ -4444,7 +4443,7 @@ async def _recorded_direct_call(
     monkeypatch.setattr(
         "tracecat.agent.sandbox.llm_usage_meter.record_llm_usage", record
     )
-    headers = {"Content-Type": "application/json", **(extra_headers or {})}
+    headers = {"Content-Type": "application/json"}
     if authorization is not None:
         headers["Authorization"] = authorization
     await _forward(
@@ -4464,8 +4463,15 @@ async def _recorded_direct_call(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(
+    "header_format",
+    [
+        pytest.param("Bearer {token}", id="standard"),
+        pytest.param("Bearer   {token}  ", id="extra-whitespace"),
+    ],
+)
 async def test_direct_call_records_against_calling_child_session(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, header_format: str
 ) -> None:
     child_session_id = uuid.uuid4()
     seen_upstream_headers: list[httpx.Headers] = []
@@ -4473,7 +4479,7 @@ async def test_direct_call_records_against_calling_child_session(
     attribution, target = await _recorded_direct_call(
         tmp_path,
         monkeypatch,
-        f"Bearer {_caller_token(session_id=child_session_id)}",
+        header_format.format(token=_caller_token(session_id=child_session_id)),
         upstream_headers=seen_upstream_headers,
     )
 
@@ -4489,19 +4495,14 @@ async def test_direct_call_records_against_calling_child_session(
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
-    ("authorization", "expected_warning_reason"),
+    "authorization",
     [
-        pytest.param(lambda: None, None, id="missing"),
-        pytest.param(lambda: "Bearer not-a-jwt", "invalid_or_expired", id="invalid"),
-        pytest.param(lambda: "Bearer   ", "invalid_or_expired", id="blank-bearer"),
-        pytest.param(
-            lambda: "Basic dXNlcjpwYXNz",
-            "invalid_or_expired",
-            id="non-bearer",
-        ),
+        pytest.param(lambda: None, id="missing"),
+        pytest.param(lambda: "Bearer not-a-jwt", id="invalid"),
+        pytest.param(lambda: "Bearer   ", id="blank-bearer"),
+        pytest.param(lambda: "Basic dXNlcjpwYXNz", id="non-bearer"),
         pytest.param(
             lambda: f"Bearer {_caller_token(session_id=uuid.uuid4(), ttl_seconds=-60)}",
-            "invalid_or_expired",
             id="expired",
         ),
         pytest.param(
@@ -4509,7 +4510,6 @@ async def test_direct_call_records_against_calling_child_session(
                 "Bearer "
                 + _caller_token(session_id=uuid.uuid4(), workspace_id=uuid.uuid4())
             ),
-            "tenant_mismatch",
             id="other-workspace",
         ),
         pytest.param(
@@ -4517,12 +4517,10 @@ async def test_direct_call_records_against_calling_child_session(
                 "Bearer "
                 + _caller_token(session_id=uuid.uuid4(), organization_id=uuid.uuid4())
             ),
-            "tenant_mismatch",
             id="other-organization",
         ),
         pytest.param(
             lambda: f"Bearer {_caller_token(session_id=_ROOT_ATTRIBUTION.session_id)}",
-            None,
             id="root-token",
         ),
     ],
@@ -4531,162 +4529,41 @@ async def test_direct_call_falls_back_to_root_attribution(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     authorization: Callable[[], str | None],
-    expected_warning_reason: str | None,
 ) -> None:
-    log = Mock()
-    monkeypatch.setattr("tracecat.agent.sandbox.llm_usage_meter.logger", log)
-    header = authorization()
-
-    attribution, target = await _recorded_direct_call(tmp_path, monkeypatch, header)
+    attribution, target = await _recorded_direct_call(
+        tmp_path, monkeypatch, authorization()
+    )
 
     assert attribution == _ROOT_ATTRIBUTION
     # Shared-token subagents keep their model-keyed preset.
     assert target.subagent_preset == _SUBAGENT_PRESET
-    if expected_warning_reason is None:
-        log.warning.assert_not_called()
-    else:
-        log.warning.assert_called_once_with(
-            "Direct LLM call token fell back to root attribution",
-            reason=expected_warning_reason,
-            root_session_id=str(_ROOT_ATTRIBUTION.session_id),
-        )
-        raw_token = (header or "").strip().partition(" ")[2].strip()
-        if raw_token:
-            assert raw_token not in str(log.warning.call_args_list)
 
 
 @pytest.mark.anyio
-async def test_direct_call_handles_bearer_whitespace_and_duplicate_auth_headers(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    "header_names",
+    [
+        pytest.param(("Authorization", "Authorization"), id="same-case"),
+        pytest.param(("authorization", "Authorization"), id="mixed-case"),
+    ],
+)
+async def test_proxy_rejects_duplicate_authorization_headers(
+    header_names: tuple[str, str],
 ) -> None:
-    child_session_id = uuid.uuid4()
-    child_token = _caller_token(session_id=child_session_id)
-    other_child_token = _caller_token(session_id=uuid.uuid4())
-    log = Mock()
-    monkeypatch.setattr("tracecat.agent.sandbox.llm_usage_meter.logger", log)
+    upstream_called = False
 
-    attribution, target = await _recorded_direct_call(
-        tmp_path,
-        monkeypatch,
-        f"Bearer   {child_token}  ",
-    )
+    def fail_if_called(_: httpx.Request) -> httpx.Response:
+        nonlocal upstream_called
+        upstream_called = True
+        return httpx.Response(200)
 
-    assert attribution == _CHILD_USAGE.attribution(
-        session_id=child_session_id,
-        workspace_id=_ROOT_ATTRIBUTION.workspace_id,
-        organization_id=_ROOT_ATTRIBUTION.organization_id,
-    )
-    assert target.subagent_preset is None
-    log.warning.assert_not_called()
-
-    fallback_attribution, fallback_target = await _recorded_direct_call(
-        tmp_path,
-        monkeypatch,
-        f"Bearer {child_token}",
-        extra_headers={"authorization": f"Bearer {other_child_token}"},
-    )
-
-    assert fallback_attribution == _ROOT_ATTRIBUTION
-    assert fallback_target.subagent_preset == _SUBAGENT_PRESET
-    log.warning.assert_called_once_with(
-        "Direct LLM call token fell back to root attribution",
-        reason="duplicate_authorization",
-        root_session_id=str(_ROOT_ATTRIBUTION.session_id),
-    )
-    assert child_token not in str(log.warning.call_args_list)
-    assert other_child_token not in str(log.warning.call_args_list)
-
-
-@pytest.mark.anyio
-async def test_direct_child_call_records_once_across_retry_and_skips_dropped_stream(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    recorded: list[tuple[LLMUsageAttribution, LLMCallTarget]] = []
-
-    async def record(
-        attribution: LLMUsageAttribution, *, target: LLMCallTarget, **_: object
-    ) -> None:
-        recorded.append((attribution, target))
-
-    monkeypatch.setattr(
-        "tracecat.agent.sandbox.llm_usage_meter.record_llm_usage", record
-    )
-    child_session_id = uuid.uuid4()
-    child_headers = {
-        "Content-Type": "application/json",
-        "Authorization": f"Bearer {_caller_token(session_id=child_session_id)}",
-    }
-    plan = _direct_plan(
-        "https://provider.example",
-        alias="direct-model",
-        authorization="Bearer byo-direct-key",
-    )
-    attempts = 0
-
-    def throttled_then_ok(_: httpx.Request) -> httpx.Response:
-        nonlocal attempts
-        attempts += 1
-        if attempts == 1:
-            return httpx.Response(429, headers={"Retry-After": "0"}, json={})
-        return httpx.Response(
-            200, headers={"Content-Type": "text/event-stream"}, content=_USAGE_STREAM
-        )
-
-    await _forward(
-        tmp_path,
-        throttled_then_ok,
-        _request({"model": "direct-model", "stream": True}, headers=child_headers),
-        routing_plan=plan,
-        usage_attribution=_ROOT_ATTRIBUTION,
-        subagent_presets={"direct-model": _SUBAGENT_PRESET},
-    )
-
-    assert attempts == 2
-    assert len(recorded) == 1
-    assert recorded[0][0].session_id == child_session_id
-    assert recorded[0][1].subagent_preset is None
-
-    truncated_stream = _USAGE_STREAM.rsplit(b"event: message_stop", 1)[0]
-    await _forward(
-        tmp_path,
-        lambda _: httpx.Response(
-            200, headers={"Content-Type": "text/event-stream"}, content=truncated_stream
-        ),
-        _request({"model": "direct-model", "stream": True}, headers=child_headers),
-        routing_plan=plan,
-        usage_attribution=_ROOT_ATTRIBUTION,
-        subagent_presets={"direct-model": _SUBAGENT_PRESET},
-    )
-
-    assert len(recorded) == 1
-
-
-@pytest.mark.anyio
-async def test_direct_call_rejects_same_case_duplicate_authorization_headers_over_socket(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    recorded: list[tuple[LLMUsageAttribution, LLMCallTarget]] = []
-
-    async def record(
-        attribution: LLMUsageAttribution, *, target: LLMCallTarget, **_: object
-    ) -> None:
-        recorded.append((attribution, target))
-
-    monkeypatch.setattr(
-        "tracecat.agent.sandbox.llm_usage_meter.record_llm_usage", record
-    )
-    log = Mock()
-    monkeypatch.setattr("tracecat.agent.sandbox.llm_usage_meter.logger", log)
-
-    child_a = _caller_token(session_id=uuid.uuid4())
-    child_b = _caller_token(session_id=uuid.uuid4())
     body = orjson.dumps({"model": "direct-model", "stream": True})
     raw_http = (
         b"POST /v1/messages HTTP/1.1\r\n"
         b"Host: localhost\r\n"
         b"Content-Type: application/json\r\n"
-        + f"Authorization: Bearer {child_a}\r\n".encode("ascii")
-        + f"Authorization: Bearer {child_b}\r\n".encode("ascii")
+        + f"{header_names[0]}: Bearer tok-a\r\n".encode("ascii")
+        + f"{header_names[1]}: Bearer tok-b\r\n".encode("ascii")
         + f"Content-Length: {len(body)}\r\n".encode("ascii")
         + b"Connection: close\r\n\r\n"
         + body
@@ -4696,26 +4573,13 @@ async def test_direct_call_rejects_same_case_duplicate_authorization_headers_ove
         socket_path = Path(socket_dir) / "llm.sock"
         proxy = LLMSocketProxy(
             socket_path=socket_path,
-            routing_plan=_direct_plan(
-                "https://provider.example",
-                alias="direct-model",
-                authorization="Bearer byo-direct-key",
-            ),
-            usage_recorder=LLMUsageRecorder(
-                _ROOT_ATTRIBUTION,
-                subagent_presets={"direct-model": _SUBAGENT_PRESET},
-            ),
+            routing_plan=_direct_plan("https://provider.example", alias="direct-model"),
+            usage_recorder=LLMUsageRecorder(_ROOT_ATTRIBUTION, {}),
         )
         await proxy.start()
         try:
             async with httpx.AsyncClient(
-                transport=httpx.MockTransport(
-                    lambda _: httpx.Response(
-                        200,
-                        headers={"Content-Type": "text/event-stream"},
-                        content=_USAGE_STREAM,
-                    )
-                )
+                transport=httpx.MockTransport(fail_if_called)
             ) as upstream_client:
                 proxy._client = upstream_client
                 proxy._direct_client = upstream_client
@@ -4725,17 +4589,9 @@ async def test_direct_call_rejects_same_case_duplicate_authorization_headers_ove
                 response = await reader.read()
                 writer.close()
                 await writer.wait_closed()
-                assert response.startswith(b"HTTP/1.1 200 OK")
         finally:
             await proxy.stop()
 
-    [(attribution, target)] = recorded
-    assert attribution == _ROOT_ATTRIBUTION
-    assert target.subagent_preset == _SUBAGENT_PRESET
-    log.warning.assert_called_once_with(
-        "Direct LLM call token fell back to root attribution",
-        reason="duplicate_authorization",
-        root_session_id=str(_ROOT_ATTRIBUTION.session_id),
-    )
-    assert child_a not in str(log.warning.call_args_list)
-    assert child_b not in str(log.warning.call_args_list)
+    assert response.startswith(b"HTTP/1.1 400 ")
+    assert b"Duplicate Authorization header" in response
+    assert not upstream_called

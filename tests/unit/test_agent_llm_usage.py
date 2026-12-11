@@ -8,8 +8,7 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from decimal import Decimal
 from pathlib import Path
-from tempfile import TemporaryDirectory
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 import httpx
 import orjson
@@ -18,15 +17,9 @@ from litellm.caching.dual_cache import DualCache
 from litellm.proxy._types import UserAPIKeyAuth
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import InMemoryMetricReader, NumberDataPoint
-from sqlalchemy import delete, select
-from sqlalchemy.ext.asyncio import (
-    AsyncSession,
-    async_sessionmaker,
-    create_async_engine,
-)
-from sqlalchemy.pool import NullPool
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from tests.database import TEST_DB_CONFIG
 from tests.unit.test_agent_gateway import _make_request
 from tests.unit.test_agent_llm_proxy import (
     _direct_plan,
@@ -38,11 +31,9 @@ from tracecat.agent import llm as llm_module
 from tracecat.agent import metrics as agent_metrics
 from tracecat.agent.gateway import TracecatCallbackHandler, user_api_key_auth
 from tracecat.agent.preset.types import AgentPresetVersionRef
-from tracecat.agent.sandbox import llm_proxy
-from tracecat.agent.sandbox.llm_proxy import LLMRoute, LLMSocketProxy
+from tracecat.agent.sandbox.llm_proxy import LLMRoute
 from tracecat.agent.sandbox.llm_usage_meter import (
     LLMUsageMeter,
-    LLMUsageRecorder,
     prepare_metered_request,
 )
 from tracecat.agent.session.auto_title import AUTO_TITLE_SERVICE_ID
@@ -930,17 +921,23 @@ async def test_gateway_ledger_row_carries_token_attribution(
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("subagent", [False, True], ids=["root", "subagent"])
+@pytest.mark.parametrize(
+    "mode",
+    ["root", "subagent", "child-token", "preset-less-child"],
+)
 async def test_proxy_ledger_row_carries_attribution_and_subagent_preset(
     tmp_path: Path,
     session: AsyncSession,
     svc_workspace: Workspace,
     recorder_uses_test_session: None,
     mock_agent_session: AgentSession,
-    subagent: bool,
+    mode: Literal["root", "subagent", "child-token", "preset-less-child"],
 ) -> None:
     catalog = await _catalog(session, _LIST)
     subagent_preset = AgentPresetVersionRef(
+        preset_id=uuid.uuid4(), preset_version_id=uuid.uuid4()
+    )
+    child_preset = AgentPresetVersionRef(
         preset_id=uuid.uuid4(), preset_version_id=uuid.uuid4()
     )
     attribution = LLMUsageAttribution(
@@ -954,13 +951,55 @@ async def test_proxy_ledger_row_carries_attribution_and_subagent_preset(
         entity_type="workflow",
         entity_id=uuid.uuid4(),
     )
+    headers = {"Content-Type": "application/json"}
+    expected_session_id = mock_agent_session.id
+    expected_run_id = attribution.run_id
+    expected_preset_id = attribution.agent_preset_id
+    expected_preset_version_id = attribution.agent_preset_version_id
+
+    if mode == "subagent":
+        expected_preset_id = subagent_preset.preset_id
+        expected_preset_version_id = subagent_preset.preset_version_id
+    elif mode in {"child-token", "preset-less-child"}:
+        child_session = AgentSession(
+            title="Child direct session",
+            workspace_id=svc_workspace.id,
+            entity_type="workflow",
+            entity_id=attribution.entity_id,
+            spawned_by_session_id=mock_agent_session.id,
+        )
+        session.add(child_session)
+        await session.commit()
+        expected_session_id = child_session.id
+        expected_run_id = uuid.uuid4()
+        expected_preset_id = child_preset.preset_id if mode == "child-token" else None
+        expected_preset_version_id = (
+            child_preset.preset_version_id if mode == "child-token" else None
+        )
+        token = mint_llm_token(
+            workspace_id=svc_workspace.id,
+            organization_id=svc_workspace.organization_id,
+            session_id=child_session.id,
+            model="direct-model",
+            provider="openai",
+            usage=LLMUsageClaim(
+                run_id=expected_run_id,
+                user_id=attribution.user_id,
+                agent_preset_id=expected_preset_id,
+                agent_preset_version_id=expected_preset_version_id,
+                entity_type="workflow",
+                entity_id=attribution.entity_id,
+            ),
+        )
+        headers["Authorization"] = f"Bearer {token}"
+
     plan = _routing_plan(
         direct_routes={
             "direct-model": LLMRoute(
                 base_url="https://provider.example",
                 model_provider="openai",
                 catalog_id=catalog.id,
-                upstream_model_name="subagent-model" if subagent else None,
+                upstream_model_name="subagent-model" if mode == "subagent" else None,
             )
         }
     )
@@ -970,31 +1009,49 @@ async def test_proxy_ledger_row_carries_attribution_and_subagent_preset(
         lambda _: httpx.Response(
             200, headers={"Content-Type": "text/event-stream"}, content=_MESSAGES_STREAM
         ),
-        _request({"model": "direct-model", "stream": True}),
+        _request({"model": "direct-model", "stream": True}, headers=headers),
         routing_plan=plan,
         usage_attribution=attribution,
-        subagent_presets={"direct-model": subagent_preset} if subagent else {},
+        subagent_presets={"direct-model": subagent_preset} if mode != "root" else {},
     )
 
-    [row] = await _ledger(session, mock_agent_session.id)
+    [row] = await _ledger(session, expected_session_id)
     assert _identifiers(row) == {
         "organization_id": svc_workspace.organization_id,
         "workspace_id": svc_workspace.id,
-        "run_id": attribution.run_id,
+        "run_id": expected_run_id,
         "user_id": attribution.user_id,
-        "agent_preset_id": subagent_preset.preset_id
-        if subagent
-        else attribution.agent_preset_id,
-        "agent_preset_version_id": subagent_preset.preset_version_id
-        if subagent
-        else attribution.agent_preset_version_id,
+        "agent_preset_id": expected_preset_id,
+        "agent_preset_version_id": expected_preset_version_id,
         "entity_type": "workflow",
         "entity_id": attribution.entity_id,
         "model_provider": "openai",
-        "model_name": "subagent-model" if subagent else "direct-model",
+        "model_name": "subagent-model" if mode == "subagent" else "direct-model",
         "catalog_id": catalog.id,
         "service_id": "tracecat-agent-executor",
     }
+    session_totals = (
+        await session.execute(
+            select(
+                AgentSessionUsage.input_tokens,
+                AgentSessionUsage.output_tokens,
+                AgentSessionUsage.cache_read_tokens,
+                AgentSessionUsage.cache_write_tokens,
+                AgentSessionUsage.cost_usd,
+            ).where(AgentSessionUsage.session_id == expected_session_id)
+        )
+    ).one()
+    assert tuple(session_totals) == (50, 30, 20, 10, Decimal("0.00014"))
+    if expected_session_id != mock_agent_session.id:
+        assert await _ledger(session, mock_agent_session.id) == []
+        assert (
+            await session.scalar(
+                select(AgentSessionUsage.session_id).where(
+                    AgentSessionUsage.session_id == mock_agent_session.id
+                )
+            )
+            is None
+        )
 
 
 def _auto_title_role(workspace: Workspace, user_id: uuid.UUID) -> Role:
@@ -1149,460 +1206,3 @@ async def test_gateway_routes_managed_completion_and_records_catalog_model(
     assert data["model"] == "anthropic/claude-test"
     [row] = await _ledger(session, mock_agent_session.id)
     assert (row.model_name, row.user_id) == ("claude-test", user_id)
-
-
-@pytest.mark.anyio
-async def test_proxy_direct_child_token_writes_child_ledger_and_session_totals(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Concurrent root and child calls on one direct route write separate ledger rows and totals."""
-    engine = create_async_engine(TEST_DB_CONFIG.test_url, poolclass=NullPool)
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
-    monkeypatch.setattr(
-        "tracecat.service.get_async_session_context_manager", lambda: sessions()
-    )
-    monkeypatch.setattr(llm_proxy, "_RATE_LIMIT_BASE_DELAY_SECONDS", 0.0)
-    monkeypatch.setattr(llm_proxy, "_RATE_LIMIT_MAX_DELAY_SECONDS", 0.0)
-    organization_id = uuid.uuid4()
-    workspace_id = uuid.uuid4()
-    root_preset = AgentPresetVersionRef(
-        preset_id=uuid.uuid4(), preset_version_id=uuid.uuid4()
-    )
-    child_preset = AgentPresetVersionRef(
-        preset_id=uuid.uuid4(), preset_version_id=uuid.uuid4()
-    )
-    fallback_subagent_preset = AgentPresetVersionRef(
-        preset_id=uuid.uuid4(), preset_version_id=uuid.uuid4()
-    )
-    root_run_id = uuid.uuid4()
-    child_run_id = uuid.uuid4()
-    plain_child_run_id = uuid.uuid4()
-    user_id = uuid.uuid4()
-    entity_id = uuid.uuid4()
-
-    try:
-        async with sessions() as db_session:
-            db_session.add(
-                Organization(
-                    id=organization_id,
-                    name="Direct child usage test org",
-                    slug=f"direct-child-{organization_id.hex[:8]}",
-                )
-            )
-            await db_session.flush()
-            db_session.add(
-                Workspace(
-                    id=workspace_id,
-                    name="direct-child-usage",
-                    organization_id=organization_id,
-                )
-            )
-            await db_session.flush()
-            catalog = AgentCatalog(
-                organization_id=organization_id,
-                model_provider="openai",
-                model_name=f"shared-direct-{uuid.uuid4().hex[:8]}",
-                model_metadata=_LIST,
-            )
-            db_session.add(catalog)
-            root_session = AgentSession(
-                title="Root direct session",
-                workspace_id=workspace_id,
-                entity_type="workflow",
-                entity_id=entity_id,
-            )
-            db_session.add(root_session)
-            await db_session.flush()
-            child_session = AgentSession(
-                title="Preset child direct session",
-                workspace_id=workspace_id,
-                entity_type="workflow",
-                entity_id=entity_id,
-                spawned_by_session_id=root_session.id,
-            )
-            plain_child_session = AgentSession(
-                title="Preset-less child direct session",
-                workspace_id=workspace_id,
-                entity_type="workflow",
-                entity_id=entity_id,
-                spawned_by_session_id=root_session.id,
-            )
-            db_session.add_all([child_session, plain_child_session])
-            await db_session.commit()
-
-        root_attribution = LLMUsageAttribution(
-            session_id=root_session.id,
-            workspace_id=workspace_id,
-            organization_id=organization_id,
-            run_id=root_run_id,
-            user_id=user_id,
-            agent_preset_id=root_preset.preset_id,
-            agent_preset_version_id=root_preset.preset_version_id,
-            entity_type="workflow",
-            entity_id=entity_id,
-        )
-
-        def token_for(
-            session_id: uuid.UUID,
-            *,
-            run_id: uuid.UUID,
-            preset: AgentPresetVersionRef | None,
-        ) -> str:
-            return mint_llm_token(
-                workspace_id=workspace_id,
-                organization_id=organization_id,
-                session_id=session_id,
-                model="direct-model",
-                provider="openai",
-                usage=LLMUsageClaim(
-                    run_id=run_id,
-                    user_id=user_id,
-                    agent_preset_id=preset.preset_id if preset else None,
-                    agent_preset_version_id=(
-                        preset.preset_version_id if preset else None
-                    ),
-                    entity_type="workflow",
-                    entity_id=entity_id,
-                ),
-            )
-
-        root_token = token_for(root_session.id, run_id=root_run_id, preset=root_preset)
-        child_token = token_for(
-            child_session.id, run_id=child_run_id, preset=child_preset
-        )
-        plain_child_token = token_for(
-            plain_child_session.id, run_id=plain_child_run_id, preset=None
-        )
-
-        plan = _routing_plan(
-            direct_routes={
-                "direct-model": LLMRoute(
-                    base_url="https://provider.example",
-                    model_provider="openai",
-                    catalog_id=catalog.id,
-                ),
-                "subagent-fallback-model": LLMRoute(
-                    base_url="https://provider.example",
-                    model_provider="openai",
-                    catalog_id=catalog.id,
-                ),
-            },
-            direct_authorizations={
-                "direct-model": "Bearer byo-direct-key",
-                "subagent-fallback-model": "Bearer byo-direct-key",
-            },
-        )
-
-        class _MidStreamDrop(httpx.AsyncByteStream):
-            def __init__(self, request: httpx.Request) -> None:
-                self._request = request
-
-            async def __aiter__(self) -> AsyncIterator[bytes]:
-                yield _sse(
-                    {
-                        "type": "message_start",
-                        "message": {
-                            "usage": {"input_tokens": 999, "output_tokens": 99}
-                        },
-                    }
-                )
-                raise httpx.ReadError("provider disconnected", request=self._request)
-
-        overlap_gate = asyncio.Barrier(3)
-        child_retry_attempts = 0
-        upstream_auths: list[str] = []
-
-        async def handle_upstream(request: httpx.Request) -> httpx.Response:
-            nonlocal child_retry_attempts
-            upstream_auths.append(request.headers.get("authorization", ""))
-            payload = orjson.loads(request.content)
-            caller = payload["messages"][0]["content"]
-            if caller in {"root-stream", "plain-child-stream"} or (
-                caller == "child-stream" and child_retry_attempts == 0
-            ):
-                await overlap_gate.wait()
-            if caller == "child-stream":
-                child_retry_attempts += 1
-                if child_retry_attempts == 1:
-                    return httpx.Response(429, headers={"Retry-After": "0"}, json={})
-                return httpx.Response(
-                    200,
-                    headers={"Content-Type": "text/event-stream"},
-                    content=_sse(
-                        {
-                            "type": "message_start",
-                            "message": {
-                                "usage": {"input_tokens": 100, "output_tokens": 1}
-                            },
-                        },
-                        {"type": "message_delta", "usage": {"output_tokens": 40}},
-                        {"type": "message_stop"},
-                    ),
-                )
-            if caller == "child-dropped":
-                return httpx.Response(
-                    200,
-                    headers={"Content-Type": "text/event-stream"},
-                    stream=_MidStreamDrop(request),
-                )
-            if caller == "root-stream":
-                return httpx.Response(
-                    200,
-                    headers={"Content-Type": "text/event-stream"},
-                    content=_sse(
-                        {
-                            "type": "message_start",
-                            "message": {
-                                "usage": {"input_tokens": 20, "output_tokens": 1}
-                            },
-                        },
-                        {"type": "message_delta", "usage": {"output_tokens": 10}},
-                        {"type": "message_stop"},
-                    ),
-                )
-            if caller == "plain-child-stream":
-                return httpx.Response(
-                    200,
-                    headers={"Content-Type": "text/event-stream"},
-                    content=_sse(
-                        {
-                            "type": "message_start",
-                            "message": {
-                                "usage": {"input_tokens": 15, "output_tokens": 1}
-                            },
-                        },
-                        {"type": "message_delta", "usage": {"output_tokens": 5}},
-                        {"type": "message_stop"},
-                    ),
-                )
-            if caller == "root-json":
-                return httpx.Response(
-                    200,
-                    headers={"Content-Type": "application/json"},
-                    content=orjson.dumps(
-                        {
-                            "choices": [],
-                            "usage": {"prompt_tokens": 30, "completion_tokens": 15},
-                        }
-                    ),
-                )
-            if caller == "child-json":
-                return httpx.Response(
-                    200,
-                    headers={"Content-Type": "application/json"},
-                    content=orjson.dumps(
-                        {
-                            "choices": [],
-                            "usage": {"prompt_tokens": 60, "completion_tokens": 25},
-                        }
-                    ),
-                )
-            raise AssertionError(f"Unexpected caller: {caller}")
-
-        # pytest's per-test directory can exceed macOS's Unix socket path limit.
-        with TemporaryDirectory() as socket_dir:
-            socket_path = Path(socket_dir) / "llm.sock"
-            proxy = LLMSocketProxy(
-                socket_path=socket_path,
-                routing_plan=plan,
-                usage_recorder=LLMUsageRecorder(
-                    root_attribution,
-                    subagent_presets={
-                        "subagent-fallback-model": fallback_subagent_preset
-                    },
-                ),
-            )
-            await proxy.start()
-            try:
-                async with httpx.AsyncClient(
-                    transport=httpx.MockTransport(handle_upstream)
-                ) as upstream_client:
-                    proxy._client = upstream_client
-                    proxy._direct_client = upstream_client
-                    async with httpx.AsyncClient(
-                        transport=httpx.AsyncHTTPTransport(uds=str(socket_path))
-                    ) as runtime_client:
-
-                        async def call(
-                            path: str,
-                            token: str,
-                            caller: str,
-                            *,
-                            stream: bool,
-                            model: str = "direct-model",
-                        ) -> httpx.Response:
-                            return await runtime_client.post(
-                                f"http://localhost{path}",
-                                headers={"Authorization": f"Bearer {token}"},
-                                json={
-                                    "model": model,
-                                    "stream": stream,
-                                    "messages": [{"role": "user", "content": caller}],
-                                },
-                            )
-
-                        async def call_dropped() -> bool:
-                            resp = await call(
-                                "/v1/messages",
-                                child_token,
-                                "child-dropped",
-                                stream=True,
-                            )
-                            # Proxy converts a mid-stream ReadError into an SSE error event without message_stop.
-                            return (
-                                resp.status_code == 200
-                                and b"event: error" in resp.content
-                                and b"message_stop" not in resp.content
-                            )
-
-                        (
-                            root_stream_resp,
-                            root_json_resp,
-                            child_stream_resp,
-                            child_json_resp,
-                            child_dropped_aborted,
-                            plain_child_resp,
-                        ) = await asyncio.gather(
-                            call(
-                                "/v1/messages", root_token, "root-stream", stream=True
-                            ),
-                            call(
-                                "/v1/chat/completions",
-                                root_token,
-                                "root-json",
-                                stream=False,
-                            ),
-                            call(
-                                "/v1/messages",
-                                child_token,
-                                "child-stream",
-                                stream=True,
-                            ),
-                            call(
-                                "/v1/chat/completions",
-                                child_token,
-                                "child-json",
-                                stream=False,
-                            ),
-                            call_dropped(),
-                            call(
-                                "/v1/messages",
-                                plain_child_token,
-                                "plain-child-stream",
-                                stream=True,
-                                model="subagent-fallback-model",
-                            ),
-                        )
-                        assert all(
-                            resp.status_code == 200
-                            for resp in (
-                                root_stream_resp,
-                                root_json_resp,
-                                child_stream_resp,
-                                child_json_resp,
-                                plain_child_resp,
-                            )
-                        )
-                        assert child_dropped_aborted
-            finally:
-                await proxy.stop()
-
-        assert child_retry_attempts == 2
-        assert upstream_auths and all(
-            auth == "Bearer byo-direct-key" for auth in upstream_auths
-        )
-
-        async with sessions() as db_session:
-
-            async def session_usage(
-                session_id: uuid.UUID,
-            ) -> tuple[int, int, int, int, Decimal | None]:
-                row = (
-                    await db_session.execute(
-                        select(
-                            AgentSessionUsage.input_tokens,
-                            AgentSessionUsage.output_tokens,
-                            AgentSessionUsage.cache_read_tokens,
-                            AgentSessionUsage.cache_write_tokens,
-                            AgentSessionUsage.cost_usd,
-                        ).where(AgentSessionUsage.session_id == session_id)
-                    )
-                ).one()
-                return (row[0], row[1], row[2], row[3], row[4])
-
-            root_rows = await _ledger(db_session, root_session.id)
-            child_rows = await _ledger(db_session, child_session.id)
-            plain_child_rows = await _ledger(db_session, plain_child_session.id)
-
-            assert len(root_rows) == 2
-            assert all(
-                (
-                    row.run_id,
-                    row.agent_preset_id,
-                    row.agent_preset_version_id,
-                    row.service_id,
-                )
-                == (
-                    root_run_id,
-                    root_preset.preset_id,
-                    root_preset.preset_version_id,
-                    "tracecat-agent-executor",
-                )
-                for row in root_rows
-            )
-            assert await session_usage(root_session.id) == (
-                50,
-                25,
-                0,
-                0,
-                Decimal("0.0001"),
-            )
-
-            assert len(child_rows) == 2
-            assert all(
-                (
-                    row.run_id,
-                    row.agent_preset_id,
-                    row.agent_preset_version_id,
-                    row.service_id,
-                )
-                == (
-                    child_run_id,
-                    child_preset.preset_id,
-                    child_preset.preset_version_id,
-                    "tracecat-agent-executor",
-                )
-                for row in child_rows
-            )
-            assert await session_usage(child_session.id) == (
-                160,
-                65,
-                0,
-                0,
-                Decimal("0.00029"),
-            )
-
-            [plain_row] = plain_child_rows
-            assert (
-                plain_row.run_id,
-                plain_row.agent_preset_id,
-                plain_row.agent_preset_version_id,
-                plain_row.service_id,
-            ) == (plain_child_run_id, None, None, "tracecat-agent-executor")
-            assert await session_usage(plain_child_session.id) == (
-                15,
-                5,
-                0,
-                0,
-                Decimal("0.000025"),
-            )
-    finally:
-        async with sessions() as db_session:
-            await db_session.execute(
-                delete(Workspace).where(Workspace.id == workspace_id)
-            )
-            await db_session.execute(
-                delete(Organization).where(Organization.id == organization_id)
-            )
-            await db_session.commit()
-        await engine.dispose()

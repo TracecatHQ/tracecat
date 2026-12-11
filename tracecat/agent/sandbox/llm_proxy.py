@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from functools import cache, partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, NotRequired, TypedDict
+from typing import TYPE_CHECKING, Any, Literal, TypedDict
 from uuid import uuid4
 
 import httpcore
@@ -76,6 +76,7 @@ from tracecat.agent.metrics import UNKNOWN_LABEL, record_llm_ttft
 from tracecat.agent.observability import get_load_tracker
 from tracecat.agent.sandbox.llm_usage_meter import (
     LLMUsageRecorder,
+    parse_bearer_token,
     prepare_metered_request,
 )
 from tracecat.agent.sandbox.shim_entrypoint import HTTPRequestError, read_http_request
@@ -277,8 +278,6 @@ class ParsedRequest(TypedDict):
     # ``path`` without its query string, for route matching.
     route_path: str
     headers: dict[str, str]
-    # Preserves repeated Authorization headers even when their casing matches.
-    authorization_headers: NotRequired[tuple[str, ...]]
     body: bytes
 
 
@@ -859,12 +858,8 @@ class LLMRoutingPlan:
         route = self.resolve(request_model)
         if route.is_direct:
             return route.error_diagnostics
-        authorization = next(
-            (value for key, value in headers.items() if key.lower() == "authorization"),
-            "",
-        )
-        scheme, _, token = authorization.partition(" ")
-        if scheme.lower() != "bearer":
+        token, _ = parse_bearer_token(headers)
+        if token is None:
             return LLMErrorDiagnostics(route="managed")
         try:
             claims = verify_llm_token(token)
@@ -1883,21 +1878,21 @@ class LLMSocketProxy:
         if version not in {"HTTP/1.0", "HTTP/1.1"}:
             raise HTTPRequestError("Unsupported HTTP version")
         headers: dict[str, str] = {}
-        authorization_headers: list[str] = []
+        seen_authorization = False
         for line in header_lines:
             if line:
                 key, value = line.decode("latin-1").split(":", 1)
-                stripped = value.strip()
-                headers[key] = stripped
                 if key.lower() == "authorization":
-                    authorization_headers.append(stripped)
+                    if seen_authorization:
+                        raise HTTPRequestError("Duplicate Authorization header")
+                    seen_authorization = True
+                headers[key] = value.strip()
 
         return {
             "method": method,
             "path": path,
             "route_path": path.split("?", 1)[0],
             "headers": headers,
-            "authorization_headers": tuple(authorization_headers),
             "body": body,
         }
 
@@ -2038,13 +2033,9 @@ class LLMSocketProxy:
         request_model = data.get("model") if data is not None else None
         route = self.routing_plan.resolve(request_model)
         # The gateway records managed calls; the proxy meters direct ones.
-        recorder = self._usage_recorder if route.is_direct else None
-        caller_attribution = (
-            recorder.caller_attribution(
-                headers,
-                authorization_headers=request.get("authorization_headers"),
-            )
-            if recorder is not None
+        recorder = (
+            self._usage_recorder.for_request(headers, request_model)
+            if self._usage_recorder is not None and route.is_direct
             else None
         )
         if recorder is not None and data is not None:
@@ -2241,14 +2232,7 @@ class LLMSocketProxy:
                                             model_name=route.upstream_model_name
                                             or str(request_model),
                                             catalog_id=route.catalog_id,
-                                            # A child session's token names its preset; a shared token maps by model.
-                                            subagent_preset=None
-                                            if caller_attribution
-                                            else recorder.subagent_presets.get(
-                                                str(request_model)
-                                            ),
                                         ),
-                                        attribution=caller_attribution,
                                     )
 
                             await self._write_response(
