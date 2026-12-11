@@ -303,7 +303,6 @@
               "tools/first_epss",
               "tools/flashpoint",
               "tools/fleetdm",
-              "tools/fortisiem",
               "tools/freshservice",
               "tools/gitguardian",
               "tools/github",
@@ -407,7 +406,6 @@
               "tools/threatfox",
               "tools/threatstream",
               "tools/trend_vision_one",
-              "tools/typesafe",
               "tools/urlhaus",
               "tools/urlscan",
               "tools/vercel_security",
@@ -551,9 +549,7 @@
             "group": "Endpoints",
             "openapi": {
               "source": "https://platform.tracecat.com/api/openapi.json",
-              "overlays": [
-                "api-reference/agent-endpoints.overlay.yaml"
-              ]
+              "overlays": ["api-reference/agent-endpoints.overlay.yaml"]
             }
           }
         ]
