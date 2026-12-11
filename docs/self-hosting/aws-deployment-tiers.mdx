@@ -1,0 +1,182 @@
+---
+title: AWS deployment tiers
+description: "Size Tracecat on Amazon EKS with five workload profiles, KEDA queue autoscaling, replicated data services, and itemized AWS infrastructure estimates."
+---
+
+Use these reference tiers to size a Tracecat deployment on Amazon EKS. Each tier includes the workflow engine, case management, agents, the model gateway, the MCP server, and the background worker. Use the workload profile to choose a starting point, then test it with your workflows and data.
+
+## Workload profiles
+
+Count workflow starts, action attempts, and agent sessions separately. One alert can start several workflows, and several alerts can correlate to one case. Include retries, subflows, loop fan-out, and backfills when you estimate action demand. Record agent concurrency, tool calls per turn, prompt size, and provider rate limits separately.
+
+| Tier | Intended use | Workflow starts per day | Actions per start | Actions per day | Burst factor | Peak actions per second |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | Evaluation | 10,000 | 6 | 60,000 | 5× | 3.5 |
+| 2 | Small production | 50,000 | 6 | 300,000 | 8× | 27.8 |
+| 3 | Enterprise production | 100,000 | 8 | 800,000 | 10× | 92.6 |
+| 4 | High throughput | 300,000 | 10 | 3,000,000 | 10× | 347.2 |
+| 5 | Large scale | 1,000,000 | 10 | 10,000,000 | 10× | 1,157.4 |
+
+The peak rate is actions per day divided by 86,400, multiplied by the burst factor. The figures are example arrival rates for test planning. Achievable throughput depends on action duration and CPU time, payload sizes, connector rate limits, Temporal persistence, and the model provider. Size sustained peaks and replay traffic separately. For example, 92.6 eligible actions per second with an average active execution time of 2 seconds require about 185 in-flight activities before headroom. Size each queue using its own action mix.
+
+## EKS nodes and application replicas
+
+Use Linux EC2 nodes. Place production nodes in private subnets across three Availability Zones. Keep a baseline in each zone with EKS managed node groups. Use Cluster Autoscaler or Karpenter to provision burst capacity. Spread replicated services across zones and use disruption budgets that allow rolling upgrades and node drains.
+
+| Tier | EC2 instance | vCPU and GiB per node | Minimum / modeled average / maximum nodes | App and Temporal floor requests | CPU after one zone loss at the floor |
+| --- | --- | --- | --- | --- | --- |
+| 1 | m7i.2xlarge | 8 / 32 | 3 / 3 / 5 | 20 vCPU / 34.5 GiB | Evaluation topology |
+| 2 | m7i.4xlarge | 16 / 64 | 6 / 6 / 9 | 44 vCPU / 77 GiB | 58 vCPU |
+| 3 | m7i.4xlarge | 16 / 64 | 6 / 8 / 12 | 56 vCPU / 97 GiB | 58 vCPU |
+| 4 | m7i.4xlarge | 16 / 64 | 9 / 12 / 18 | 81.5 vCPU / 140.5 GiB | 87 vCPU |
+| 5 | m7i.4xlarge | 16 / 64 | 15 / 20 / 30 | 123 vCPU / 216.5 GiB | 145 vCPU |
+
+The floor uses the [Helm chart component requests](/self-hosting/kubernetes#minimum-resources) and a separate Temporal budget. The zone-loss calculation reserves 1.5 vCPU and 8 GiB per production node for Kubernetes and node services and removes one-third of the minimum nodes. For evaluation, reserve 1 vCPU and 4 GiB per node. Check actual allocatable capacity, pod IP quotas, scheduling constraints, termination grace periods, and agent memory at runtime. Increase the floor if you need spare capacity for bursts while a zone is offline.
+
+| Tier | Workflow worker min–max | Action executor min–max | Agent executor min–max | UI / API / background worker | Agent worker / model gateway / MCP | Temporal CPU / memory budget |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 1–2 | 1–2 | 1–2 | 1 / 1 / 1 | 1 / 1 / 1 | 2 vCPU / 4 GiB |
+| 2 | 2–6 | 2–10 | 2–6 | 2 / 2 / 2 | 2 / 2 / 2 | 8 vCPU / 16 GiB |
+| 3 | 4–10 | 4–16 | 2–8 | 2 / 2 / 2 | 2 / 2 / 2 | 8 vCPU / 16 GiB |
+| 4 | 6–18 | 6–26 | 4–12 | 3 / 3 / 2 | 3 / 2 / 3 | 12 vCPU / 24 GiB |
+| 5 | 8–28 | 10–46 | 6–22 | 3 / 4 / 3 | 4 / 3 / 4 | 20 vCPU / 40 GiB |
+
+Set the fixed replicas explicitly. The Temporal budget covers frontend, history, matching, and internal worker services. For production, distribute Temporal replicas across zones and size each service separately. Keep the background worker enabled for case triggers, Git sync, and semantic search. Apply the documented Kubernetes security context to executor nodes and pods that use nsjail. See [Kubernetes security](/self-hosting/kubernetes#security) and [Amazon EKS node scaling](https://docs.aws.amazon.com/eks/latest/userguide/autoscaling.html).
+
+## Queue autoscaling with KEDA
+
+Tracecat supports horizontal pod autoscaling with KEDA. The chart creates a ScaledObject for each enabled Temporal queue. KEDA uses the queue backlog to scale workflow workers, action executors, and agent executors independently within their limits. Cluster Autoscaler or Karpenter adds EC2 nodes when new pods cannot fit.
+
+Set values for each queue. This example enables KEDA for tier 3 and uses the chart's starting queue target of five tasks per replica. Set `metricsserver.enabled: false` if your cluster already runs metrics-server. Set `keda.enabled: false` if you supply an existing KEDA installation and its CRDs.
+
+```yaml
+keda:
+  enabled: true
+metricsserver:
+  enabled: true
+worker:
+  autoscaling:
+    enabled: true
+    minReplicas: 4
+    maxReplicas: 10
+    targetQueueSize: 5
+executor:
+  autoscaling:
+    enabled: true
+    minReplicas: 4
+    maxReplicas: 16
+    targetQueueSize: 5
+agentExecutor:
+  autoscaling:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 8
+    targetQueueSize: 5
+```
+
+Run `kubectl get scaledobject,hpa -n tracecat` to check the generated resources. For external Temporal, configure the endpoint, namespace, and authentication. Set `externalTemporal.auth.existingSecret: tracecat-temporal-credentials` to reference a Secret containing `apiKey`. Tune queue targets from backlog age and schedule-to-start latency. Keep a warm replica floor and cap concurrency for downstream services.
+
+See [Helm autoscaling](/self-hosting/kubernetes#autoscaling) and the [KEDA Temporal scaler](https://keda.sh/docs/2.19/scalers/temporal/).
+
+## Validate sizing with your workloads
+
+1. Replay a representative mix of short API actions, Python transforms, large payloads, case updates, and agent runs. Include your busiest integrations and how they throttle.
+2. Run expected traffic, a peak burst, and a sustained backlog replay. Track queue backlog and age, p95 schedule-to-start and end-to-end latency, retry rate, and backlog drain time.
+3. Check node resource use, pending pods, agent memory, RDS connections and IOPS, Redis memory and evictions, and downstream rate limits. Adjust concurrency, the KEDA queue target, and min and max replicas independently.
+4. Exercise API and worker upgrades, node drains, a zonal interruption, and database failover. If you require regional recovery, rehearse cutover and return. Measure elapsed recovery time and replication lag against your objectives.
+5. Compare measured node hours, database and object storage, logs, traffic, and provider tokens with the cost model before choosing the production tier.
+
+## PostgreSQL Redis and object storage
+
+| Tier | RDS PostgreSQL for Tracecat | RDS PostgreSQL for Temporal | RDS gp3 storage | ElastiCache for Redis OSS |
+| --- | --- | --- | --- | --- |
+| 1 | db.m7g.large Single-AZ | Shared instance with separate databases | 100 GB total | 1 × cache.t4g.small |
+| 2 | db.r7g.large Multi-AZ | db.m7g.large Multi-AZ | 200 / 200 GB | 2 × cache.r7g.large |
+| 3 | db.r7g.xlarge Multi-AZ | db.r7g.large Multi-AZ | 500 / 400 GB | 2 × cache.r7g.xlarge |
+| 4 | db.r7g.2xlarge Multi-AZ | db.r7g.xlarge Multi-AZ | 1,000 / 800 GB | 2 × cache.r7g.2xlarge |
+| 5 | db.r7g.4xlarge Multi-AZ | db.r7g.2xlarge Multi-AZ | 2,000 / 1,500 GB | 3 × cache.r7g.2xlarge |
+
+For tiers 2–5, use a Multi-AZ RDS DB instance with one standby for each PostgreSQL service. Use a Redis OSS replication group with cluster mode disabled, Multi-AZ automatic failover, and at least one replica. Track connections across all replicas, including Temporal persistence and visibility pools. Use connection pooling where needed. Check RDS storage autoscaling, write IOPS, and backup windows against the case volume and Temporal retention. Keep durable attachments and externalized payloads in encrypted S3 with lifecycle rules. Use separate effective retention policies for case evidence, workflow histories, and telemetry.
+
+### Usage assumptions by tier
+
+| Monthly input | Tier 1 | Tier 2 | Tier 3 | Tier 4 | Tier 5 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| NAT gateways and public IPv4 addresses | 1 / 1 | 3 / 3 | 3 / 3 | 3 / 3 | 3 / 3 |
+| NAT-processed data, GB | 50 | 250 | 750 | 1,800 | 4,500 |
+| ALB average LCUs | 1 | 2 | 4 | 10 | 25 |
+| Metered cross-AZ data, GB across billed sides | 0 | 500 | 1,500 | 4,000 | 10,000 |
+| Billable RDS backup storage, GB-month | 0 | 0 | 100 | 500 | 1,500 |
+| S3 Standard footprint, GB-month | 100 | 300 | 1,000 | 2,500 | 6,000 |
+| S3 PUT-class / GET-class requests, thousands | 50 / 100 | 200 / 500 | 1,000 / 2,000 | 3,000 / 6,000 | 9,000 / 18,000 |
+| CloudWatch ingested GB / stored GB-month | 25 / 10 | 100 / 30 | 300 / 90 | 900 / 270 | 2,000 / 600 |
+| Secrets Manager secrets / API calls in thousands | 10 / 10 | 20 / 20 | 30 / 50 | 40 / 100 | 60 / 250 |
+
+Every tier uses one internal Application Load Balancer and an 80 GB gp3 root volume per worker node. Traffic to same-Region S3 uses a gateway endpoint. For tier 3, eight EC2 nodes at $0.8064 per hour for 730 hours cost $4,709.38. The two RDS Multi-AZ instances cost $1,046.82 for compute before storage.
+
+## AWS monthly cost estimates
+
+Estimates use US East (N. Virginia, `us-east-1`) public On-Demand rates, USD, and 730 hours per month. Rates were checked December 10, 2026. Each estimate covers one regional EKS deployment. The minimum and maximum columns hold non-node usage at the modeled average and show sensitivity to node count. Use your measured pod hours, traffic, and retention to replace the example quantities.
+
+| Tier | Minimum nodes | Modeled average | Maximum nodes |
+| --- | ---: | ---: | ---: |
+| 1 · Evaluation | $1,213 | $1,213 | $1,815 |
+| 2 · Small production | $4,871 | $4,871 | $6,656 |
+| 3 · Enterprise production | $5,937 | $7,127 | $9,507 |
+| 4 · High throughput | $10,114 | $11,899 | $15,470 |
+| 5 · Large scale | $17,855 | $20,830 | $26,781 |
+
+### Monthly cost by service
+
+Amounts are in USD at the modeled average node count. Individual lines and totals are rounded independently.
+
+| AWS cost item | Tier 1 | Tier 2 | Tier 3 | Tier 4 | Tier 5 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| EKS control plane | 73 | 73 | 73 | 73 | 73 |
+| EC2 worker nodes | 883 | 3,532 | 4,709 | 7,064 | 11,773 |
+| EC2 gp3 root volumes | 19 | 38 | 51 | 77 | 128 |
+| RDS PostgreSQL compute | 123 | 595 | 1,047 | 2,094 | 4,189 |
+| RDS gp3 and billable backup storage | 12 | 92 | 217 | 462 | 948 |
+| ElastiCache Redis OSS | 23 | 320 | 638 | 1,275 | 1,912 |
+| Application Load Balancer | 22 | 28 | 40 | 75 | 162 |
+| NAT, public IPv4, and NAT processing | 39 | 121 | 143 | 191 | 312 |
+| Metered cross-AZ transfer | 0 | 5 | 15 | 40 | 100 |
+| S3 Standard storage and requests | 3 | 8 | 29 | 75 | 190 |
+| CloudWatch Logs | 13 | 51 | 153 | 458 | 1,018 |
+| Secrets Manager | 4 | 8 | 12 | 17 | 25 |
+| Total | 1,213 | 4,871 | 7,127 | 11,899 | 20,830 |
+
+### Unit rates and scope
+
+| AWS item | Modeled unit rate |
+| --- | --- |
+| EKS standard support | $0.10 per cluster-hour |
+| EC2 Linux m7i.2xlarge / m7i.4xlarge | $0.4032 / $0.8064 per node-hour |
+| EBS gp3 | $0.08 per GB-month |
+| RDS PostgreSQL Single-AZ | db.m7g.large $0.168, db.r7g.large $0.239, db.r7g.xlarge $0.478 per hour |
+| RDS PostgreSQL Multi-AZ | db.m7g.large $0.337, db.r7g.large $0.478, db.r7g.xlarge $0.956, db.r7g.2xlarge $1.913, db.r7g.4xlarge $3.825 per hour |
+| RDS gp3 and billable backup | $0.115 Single-AZ and $0.230 Multi-AZ per GB-month of provisioned database storage, plus $0.095 per billable backup GB-month |
+| ElastiCache Redis OSS | cache.t4g.small $0.032, cache.r7g.large $0.219, cache.r7g.xlarge $0.437, cache.r7g.2xlarge $0.873 per node-hour |
+| Application Load Balancer | $0.0225 per hour and $0.008 per LCU-hour |
+| NAT and public IPv4 | $0.045 per NAT gateway-hour, $0.045 per GB processed, and $0.005 per public IPv4-hour |
+| Cross-AZ transfer | $0.01 per metered GB per charged side where applicable |
+| S3 Standard | $0.023 per GB-month, $0.005 per 1,000 PUT-class requests, and $0.0004 per 1,000 GET-class requests |
+| CloudWatch Logs Standard | $0.50 per ingested GB and $0.03 per stored GB-month |
+| Secrets Manager | $0.40 per secret-month and $0.05 per 10,000 API calls |
+
+Budget separately for the Tracecat subscription, taxes, AWS Support, optional AWS services, internet or cross-Region transfer, additional IOPS and throughput, extended support charges, and model inference. The example uses no credits, reservations, Savings Plans, or Spot discounts. Estimate inference by provider and model using input, output, and any billed cached or reasoning tokens. Use token budgets, approval gates, and agent telemetry to manage consumption. See [agent token budgets](/security/architecture#token-budget) and [organization agent logs](/audit-logs/agents).
+
+Rates come from the [AWS Price List](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/price-changes.html) and the AWS service pricing pages. Check [EKS](https://aws.amazon.com/eks/pricing/), [EC2](https://aws.amazon.com/ec2/pricing/on-demand/), [EBS](https://aws.amazon.com/ebs/pricing/), [RDS PostgreSQL](https://aws.amazon.com/rds/postgresql/pricing/), [ElastiCache](https://aws.amazon.com/elasticache/pricing/), [VPC](https://aws.amazon.com/vpc/pricing/), [Elastic Load Balancing](https://aws.amazon.com/elasticloadbalancing/pricing/), [S3](https://aws.amazon.com/s3/pricing/), [CloudWatch](https://aws.amazon.com/cloudwatch/pricing/), and [Secrets Manager](https://aws.amazon.com/secrets-manager/pricing/). Use the [AWS Pricing Calculator](https://calculator.aws/) to build an estimate for your Region.
+
+## Regional recovery
+
+A second Availability Zone protects against a zonal failure. For regional recovery, provision a secondary Region, synchronize approved configuration through Git, and replicate or restore PostgreSQL, Temporal persistence, and S3 data. Provision network routes and credential access ahead of time. Check replication lag, validate decryption and restore access, fence the old endpoints, and scale the recovery node group before cutover. Test that effectful actions run once across replay and failover.
+
+A tier 3 warm standby would cost about $2,772 per month at the same illustrative `us-east-1` unit rates. This adds a standard EKS control plane, three m7i.4xlarge nodes with 80 GB gp3 roots, smaller Single-AZ RDS replicas (db.r7g.xlarge and db.r7g.large with 900 GB total gp3 and 100 GB billed backup), one cache.r7g.large, one ALB averaging one LCU, and one NAT gateway with a public IPv4 and 100 GB processed. It also includes 500 GB of S3 and 1 million PUT-class and 2 million GET-class requests, 50 GB log ingestion and 15 GB-month retained, 15 secrets and 20,000 Secrets Manager calls, and 500 GB of metered cross-AZ data. Price actual secondary-Region rates, cross-Region replication and transfer, and expanded compute during failover separately. A second live deployment needs its own production budget.
+
+## Related pages
+
+- See [Kubernetes](/self-hosting/kubernetes) to configure and install the Helm chart.
+- See [Scaling action throughput](/self-hosting/scaling) for the reference action benchmark and a sizing method for CPU-heavy actions.
+- See [Temporal retention and history cleanup](/self-hosting/temporal-retention) to size and operate the persistence databases.
+- See [Security architecture](/security/architecture) for tenant isolation, agent and MCP controls, encryption, and audit logging.
