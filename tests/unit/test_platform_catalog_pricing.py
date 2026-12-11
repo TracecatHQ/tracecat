@@ -378,6 +378,30 @@ price = 2
     assert price == {"input_cost_per_token": 4e-07, "output_cost_per_token": 2e-06}
 
 
+def test_later_output_override_without_reasoning_resets_the_tier_reasoning() -> None:
+    price = _matching_price(
+        """
+[[cost.text.output.overrides]]
+when = { context = { gt = 256_000 } }
+price = 20
+reasoning = 25
+
+[[cost.text.output.overrides]]
+when = { context = { gt = 256_000 } }
+price = 30
+""",
+        base=_QWEN_PLUS_LIKE,
+    )
+
+    assert price == {
+        "input_cost_per_token": 4e-07,
+        "output_cost_per_token": 1.2e-06,
+        "output_cost_per_reasoning_token": 4e-06,
+        "output_cost_per_token_above_256k_tokens": 3e-05,
+        "output_cost_per_reasoning_token_above_256k_tokens": 3e-05,
+    }
+
+
 def test_cache_write_price_is_the_first_ttl_listed() -> None:
     price = _matching_price(
         """
@@ -518,6 +542,17 @@ factor = 0.9
             "\n[[cost.text.input.overrides]]\nwhen = { thinking = { equals = true } }\ncache = { write = {} }\n",
             "Cache write prices without a TTL",
             id="empty-cache-write",
+        ),
+        pytest.param(
+            '\n[cost.text.input.cache]\nwrite = { "default" = 3.75, "5m" = 3 }\n',
+            "Unsupported cache TTL default",
+            id="cache-write-key-not-a-ttl",
+        ),
+        pytest.param(
+            '\n[[cost.multipliers]]\nwhen = { date = { gte = "2026-12-01" } }\n'
+            'factor = { text = { input = { price = { "5m" = 2 } } } }\n',
+            "Unsupported price multiplier factor",
+            id="ttl-keyed-factor-off-the-cache-write-path",
         ),
         pytest.param(
             '\n[[cost.multipliers]]\nwhen = { utc_hours = { lt = "08:00" } }\nfactor = 0\n',

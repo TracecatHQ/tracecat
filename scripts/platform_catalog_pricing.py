@@ -10,7 +10,7 @@ import functools
 import operator
 import re
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -338,11 +338,19 @@ def _per_token(price_per_million_tokens: float, factor: Decimal) -> float:
     return float(Decimal(str(price_per_million_tokens)) * factor / 1_000_000)
 
 
+def _first_ttl_value[T](values_by_ttl: Mapping[str, T]) -> T:
+    """As in models.dev v1, the value at the first TTL listed (the provider's default)."""
+    for ttl in values_by_ttl:
+        if re.fullmatch(r"\d+(ms|s|m|h|d)", ttl) is None:
+            raise UnsupportedPriceError(f"Unsupported cache TTL {ttl}")
+    return next(iter(values_by_ttl.values()))
+
+
 def _cache_write_price(cache: CachePrices | None) -> float | None:
-    """The cache write price; as in models.dev v1, the first TTL listed (the provider's default)."""
+    """The cache write price, at the first TTL listed when prices differ by TTL."""
     match cache.write if cache else None:
         case dict() as prices_by_ttl if prices_by_ttl:
-            return next(iter(prices_by_ttl.values()))
+            return _first_ttl_value(prices_by_ttl)
         case dict():
             raise UnsupportedPriceError("Cache write prices without a TTL")
         case price:
@@ -367,7 +375,7 @@ def _output_prices(price: float | None, reasoning: float | None) -> dict[str, fl
     return _stated({_OUTPUT_RATE: price, _REASONING_RATE: reasoning})
 
 
-def _factor_at(factor: float | Mapping[str, Any], path: Iterable[str]) -> Decimal:
+def _factor_at(factor: float | Mapping[str, Any], path: tuple[str, ...]) -> Decimal:
     """The factor a multiplier gives the price at ``path``; 1 where it names none."""
     node: object = factor
     for key in path:
@@ -375,9 +383,10 @@ def _factor_at(factor: float | Mapping[str, Any], path: Iterable[str]) -> Decima
             break
         # isinstance(Mapping) leaves keys unknown; TOML keys are strings.
         node = cast(Mapping[str, object], node).get(key, 1)
-    if isinstance(node, Mapping) and node:
-        # A cache write factor keyed by TTL; models.dev v1 keeps the first one.
-        node = next(iter(cast(Mapping[str, object], node).values()))
+    cache_write = path == _RATE_COST_PATHS["cache_creation_input_token_cost"]
+    if cache_write and isinstance(node, Mapping) and node:
+        # Only cache write factors may be keyed by TTL.
+        node = _first_ttl_value(cast(Mapping[str, object], node))
     match node:
         case int() | float():
             return Decimal(str(node))
@@ -415,6 +424,13 @@ def _rate_factors(
                     f"Unsupported price multiplier condition {dict(multiplier.when)}"
                 )
     return factors, scheduled
+
+
+def _merge_override(rates: dict[str, float], prices: Mapping[str, float]) -> None:
+    """Merge a later override's prices; as in override_rates, output alone resets reasoning."""
+    if _OUTPUT_RATE in prices and _REASONING_RATE not in prices:
+        rates.pop(_REASONING_RATE, None)
+    rates |= prices
 
 
 def resolve_text_prices(cost: Cost | None, as_of: date) -> TextPrices | None:
@@ -455,16 +471,13 @@ def resolve_text_prices(cost: Cost | None, as_of: date) -> TextPrices | None:
         applied.append((condition, set(prices)))
         match condition:
             case DefaultRequest.ALWAYS:
-                # As in override_rates, output without reasoning bills reasoning as output.
-                if _OUTPUT_RATE in prices and _REASONING_RATE not in prices:
-                    default.pop(_REASONING_RATE, None)
-                default |= prices
+                _merge_override(default, prices)
             case int(threshold):
-                tiers.setdefault(threshold, {}).update(prices)
+                _merge_override(tiers.setdefault(threshold, {}), prices)
             case RequestFeature() as feature:
-                feature_prices.setdefault(feature, {}).update(prices)
+                _merge_override(feature_prices.setdefault(feature, {}), prices)
             case tuple() as windows:
-                scheduled_prices.setdefault(windows, {}).update(prices)
+                _merge_override(scheduled_prices.setdefault(windows, {}), prices)
     for first, second in combinations(scheduled_prices, 2):
         if _windows_overlap(first, second):
             raise UnsupportedPriceError("Overlapping time-of-day price overrides")

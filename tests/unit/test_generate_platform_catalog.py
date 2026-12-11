@@ -5,6 +5,7 @@ from typing import Any
 
 import orjson
 import pytest
+from pydantic import ValidationError
 
 from scripts.generate_platform_catalog import (
     CatalogOverrides,
@@ -210,11 +211,20 @@ def test_patch_reaches_listed_and_matching_rows(models_dev: Path) -> None:
 def test_display_name_and_release_date_follow_the_models_dev_merge(
     models_dev: Path,
 ) -> None:
-    # Provider file beats lab, patch beats both, alias copies its source.
+    # Provider file beats lab, patch beats provider file, alias copies its source.
     _write(
         models_dev,
         "providers/openai/models/omega-1.toml",
         replaced(PROVIDER_OMEGA, "schema = 2\n", 'schema = 2\nname = "Omega One"\n'),
+    )
+    _write(
+        models_dev,
+        "providers/anthropic/models/plain-1.toml",
+        replaced(
+            NO_REASONING,
+            "schema = 2\n",
+            'schema = 2\nname = "Plain One"\nrelease_date = "2025-06-01"\n',
+        ),
     )
     patch = {
         "model_provider": "anthropic",
@@ -236,6 +246,22 @@ def test_display_name_and_release_date_follow_the_models_dev_merge(
         "toggle-1": (None, None),
         "budget-1": (None, None),
     }
+
+
+@pytest.mark.parametrize("release_date", ["2026-1-1", "2026", "2026-13", "Jan 2026"])
+def test_patched_release_date_must_be_a_month_or_day(
+    models_dev: Path, release_date: str
+) -> None:
+    patch = {
+        "model_provider": "anthropic",
+        "model_name": "plain-1",
+        "reason": "Date from the provider's docs",
+        "patch": {"release_date": release_date},
+    }
+    overrides = _overrides(patch=[*OVERRIDES["patch"], patch])
+
+    with pytest.raises(ValidationError, match="release_date"):
+        load_snapshot(models_dev, overrides)
 
 
 @pytest.mark.parametrize(
