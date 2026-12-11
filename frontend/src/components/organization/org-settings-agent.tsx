@@ -740,6 +740,35 @@ function getModelLabel(model: Pick<ModelCatalogEntry, "model_name">): string {
   return model.model_name
 }
 
+/** Row labels keyed by selection key: a display name shared by several rows stays on the shortest ID. */
+function getModelRowLabels(
+  models: readonly BuiltInCatalogEntry[]
+): Map<string, string> {
+  const ownerByName = new Map<string, string>()
+  for (const model of models) {
+    const name = model.metadata_display_name?.trim()
+    const owner = name ? ownerByName.get(name) : undefined
+    if (
+      name &&
+      (owner === undefined ||
+        model.model_name.length < owner.length ||
+        (model.model_name.length === owner.length && model.model_name < owner))
+    ) {
+      ownerByName.set(name, model.model_name)
+    }
+  }
+  return new Map(
+    models.map((model) => {
+      const name = model.metadata_display_name?.trim()
+      const label =
+        name && ownerByName.get(name) === model.model_name
+          ? name
+          : model.model_name
+      return [getModelSelectionKey(toModelSelection(model)), label]
+    })
+  )
+}
+
 function getCustomSourceModelTitle(
   model: Pick<ModelCatalogEntry, "model_name" | "metadata">
 ): string {
@@ -1305,6 +1334,7 @@ function CustomSourceModelRow({
 function ProviderAllowlistModelRow({
   canManageModels,
   disabled,
+  label,
   model,
   showCapabilityColumns,
   onToggle,
@@ -1314,6 +1344,7 @@ function ProviderAllowlistModelRow({
 }: {
   canManageModels: boolean
   disabled: boolean
+  label: string
   model: BuiltInCatalogEntry
   showCapabilityColumns: boolean
   onToggle: (model: ModelCatalogEntry) => Promise<void>
@@ -1336,7 +1367,6 @@ function ProviderAllowlistModelRow({
   const isOrgScoped = model.organization_id != null
   const showOverflowMenu =
     isOrgScoped && isCloudCatalogModel && (onEdit || onDelete)
-  const displayName = model.metadata_display_name?.trim()
 
   return (
     <div className="border-b border-border/40 py-3 last:border-b-0">
@@ -1356,9 +1386,9 @@ function ProviderAllowlistModelRow({
           <div className="flex min-w-0 items-center gap-2">
             <p
               className="min-w-0 truncate text-sm font-medium"
-              title={displayName || getModelLabel(model)}
+              title={model.model_name}
             >
-              {displayName || getModelLabel(model)}
+              {label}
             </p>
             {subscriptionStatus ? (
               <BedrockSubscriptionBadge status={subscriptionStatus} />
@@ -1385,14 +1415,6 @@ function ProviderAllowlistModelRow({
               </Button>
             ) : null}
           </div>
-          {displayName ? (
-            <p
-              className="truncate text-xs text-muted-foreground"
-              title={model.model_name}
-            >
-              {model.model_name}
-            </p>
-          ) : null}
           {showCapabilityColumns ? (
             <p className="text-xs text-muted-foreground sm:hidden">
               {getModelContextLabel(model)} ctx {"·"}{" "}
@@ -1523,6 +1545,11 @@ function ProviderConnectionItem({
       )
     })
   }, [allProviderModels, catalogQuery])
+  // Labels come from the unfiltered list so a search never changes them.
+  const rowLabels = useMemo(
+    () => getModelRowLabels(allProviderModels),
+    [allProviderModels]
+  )
 
   useEffect(() => {
     setCatalogQueryInput("")
@@ -1761,6 +1788,11 @@ function ProviderConnectionItem({
                       canManageModels={canManageModels}
                       disabled={disabled}
                       key={getModelSelectionKey(toModelSelection(model))}
+                      label={
+                        rowLabels.get(
+                          getModelSelectionKey(toModelSelection(model))
+                        ) ?? model.model_name
+                      }
                       model={model}
                       onDelete={onDeleteCatalogModel}
                       onEdit={onEditCatalogModel}
