@@ -1,0 +1,36 @@
+type: action
+definition:
+  title: Get Shodan Database enrichment
+  description: >-
+    Get Shodan Database enrichment data for an IP address through the Integration Package API.
+    Data is only returned if your organization subscribes to the service. Calls GET
+    /api/v1/integration_package/direct/ip/{ip}/?name=Shodan+Database directly.
+  display_group: Anomali ThreatStream
+  doc_url: https://docs.anomali.com/Content/ThreatStream%20API/intelligence_enrichments_api.htm
+  namespace: tools.threatstream
+  name: get_shodan_enrichment
+  secrets:
+    - name: threatstream
+      keys: ["ANOMALI_USERNAME", "ANOMALI_API_KEY"]
+  expects:
+    ip:
+      type: str
+      description: IP address to enrich.
+    base_url:
+      type: str | None
+      description: >-
+        ThreatStream API base URL. Defaults to https://api.threatstream.com (US Cloud). Use
+        https://api-eu.threatstream.com for EU Cloud or your ThreatStream OnPrem URL.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.threatstream.base_url || "https://api.threatstream.com" }}/api/v1/integration_package/direct/ip/${{ FN.url_encode(inputs.ip) }}/
+        method: GET
+        headers:
+          Accept: application/json
+          Authorization: apikey ${{ SECRETS.threatstream.ANOMALI_USERNAME }}:${{ SECRETS.threatstream.ANOMALI_API_KEY }}
+        params:
+          name: Shodan Database
+  returns: ${{ steps.request.result }}

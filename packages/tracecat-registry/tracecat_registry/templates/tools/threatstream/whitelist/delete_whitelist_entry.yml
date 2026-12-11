@@ -1,0 +1,33 @@
+type: action
+definition:
+  title: Delete whitelist entry
+  description: >-
+    Remove an entry from your import whitelist. Calls DELETE /api/v1/orgwhitelist/{entry_id}/
+    directly.
+  display_group: Anomali ThreatStream
+  doc_url: https://docs.anomali.com/Content/ThreatStream%20API/whitelist_api.htm
+  namespace: tools.threatstream
+  name: delete_whitelist_entry
+  secrets:
+    - name: threatstream
+      keys: ["ANOMALI_USERNAME", "ANOMALI_API_KEY"]
+  expects:
+    entry_id:
+      type: str
+      description: ID associated with the whitelist entry you want to delete.
+    base_url:
+      type: str | None
+      description: >-
+        ThreatStream API base URL. Defaults to https://api.threatstream.com (US Cloud). Use
+        https://api-eu.threatstream.com for EU Cloud or your ThreatStream OnPrem URL.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.threatstream.base_url || "https://api.threatstream.com" }}/api/v1/orgwhitelist/${{ FN.url_encode(inputs.entry_id) }}/
+        method: DELETE
+        headers:
+          Accept: application/json
+          Authorization: apikey ${{ SECRETS.threatstream.ANOMALI_USERNAME }}:${{ SECRETS.threatstream.ANOMALI_API_KEY }}
+  returns: ${{ steps.request.result }}

@@ -1,0 +1,54 @@
+type: action
+definition:
+  title: List threat model associations
+  description: >-
+    List entities of a given type, or observables, associated with a threat model entity. Calls
+    GET /api/v1/{entity_type}/{entity_id}/{associated_entity_type}/ directly.
+  display_group: Anomali ThreatStream
+  doc_url: https://docs.anomali.com/Content/ThreatStream%20API/tm_search_api.htm
+  namespace: tools.threatstream
+  name: list_threat_model_associations
+  secrets:
+    - name: threatstream
+      keys: ["ANOMALI_USERNAME", "ANOMALI_API_KEY"]
+  expects:
+    entity_type:
+      type: str
+      description: >-
+        Type of threat model entity: actor, attackpattern, campaign, incident, malware, signature,
+        tipreport (Threat Bulletin), ttp, or vulnerability.
+    entity_id:
+      type: str
+      description: ID of the threat model entity.
+    associated_entity_type:
+      type: str
+      description: >-
+        Type of associated entity to list. Use intelligence for observables, or a threat model
+        type such as actor, campaign, malware, or ttp.
+    limit:
+      type: int | None
+      description: Number of results returned. Defaults to 20. limit=0 returns up to a maximum of 1000 results.
+      default: null
+    offset:
+      type: int | None
+      description: The result row number to start from.
+      default: null
+    base_url:
+      type: str | None
+      description: >-
+        ThreatStream API base URL. Defaults to https://api.threatstream.com (US Cloud). Use
+        https://api-eu.threatstream.com for EU Cloud or your ThreatStream OnPrem URL.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.threatstream.base_url || "https://api.threatstream.com" }}/api/v1/${{ FN.url_encode(inputs.entity_type) }}/${{ FN.url_encode(inputs.entity_id) }}/${{ FN.url_encode(inputs.associated_entity_type) }}/
+        method: GET
+        headers:
+          Accept: application/json
+          Authorization: apikey ${{ SECRETS.threatstream.ANOMALI_USERNAME }}:${{ SECRETS.threatstream.ANOMALI_API_KEY }}
+        params:
+          limit: ${{ inputs.limit }}
+          offset: ${{ inputs.offset }}
+  returns: ${{ steps.request.result }}

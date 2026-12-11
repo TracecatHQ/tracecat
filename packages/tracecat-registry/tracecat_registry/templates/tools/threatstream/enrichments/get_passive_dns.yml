@@ -1,0 +1,36 @@
+type: action
+definition:
+  title: Get passive DNS
+  description: >-
+    Get Passive DNS enrichment data for a domain or IP observable. Requests are limited to 20 per
+    minute per user. Calls GET /api/v1/pdns/{type}/{value}/ directly.
+  display_group: Anomali ThreatStream
+  doc_url: https://docs.anomali.com/Content/ThreatStream%20API/intelligence_enrichments_api.htm#Passive
+  namespace: tools.threatstream
+  name: get_passive_dns
+  secrets:
+    - name: threatstream
+      keys: ["ANOMALI_USERNAME", "ANOMALI_API_KEY"]
+  expects:
+    type:
+      type: str
+      description: Observable type in the request path—domain or ip.
+    value:
+      type: str
+      description: Observable value. For example, example.com or 1.2.3.4.
+    base_url:
+      type: str | None
+      description: >-
+        ThreatStream API base URL. Defaults to https://api.threatstream.com (US Cloud). Use
+        https://api-eu.threatstream.com for EU Cloud or your ThreatStream OnPrem URL.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.threatstream.base_url || "https://api.threatstream.com" }}/api/v1/pdns/${{ FN.url_encode(inputs.type) }}/${{ FN.url_encode(inputs.value) }}/
+        method: GET
+        headers:
+          Accept: application/json
+          Authorization: apikey ${{ SECRETS.threatstream.ANOMALI_USERNAME }}:${{ SECRETS.threatstream.ANOMALI_API_KEY }}
+  returns: ${{ steps.request.result }}

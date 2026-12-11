@@ -1,0 +1,52 @@
+type: action
+definition:
+  title: List rules
+  description: >-
+    List rules. Calls GET /api/v1/rule/ directly.
+  display_group: Anomali ThreatStream
+  doc_url: https://docs.anomali.com/Content/ThreatStream%20API/rules_api.htm
+  namespace: tools.threatstream
+  name: list_rules
+  secrets:
+    - name: threatstream
+      keys: ["ANOMALI_USERNAME", "ANOMALI_API_KEY"]
+  expects:
+    order_by:
+      type: str | None
+      description: Attribute to sort by. Prefix with - for descending order. For example, -created_ts.
+      default: null
+    limit:
+      type: int | None
+      description: Number of results returned. Defaults to 20. limit=0 returns up to a maximum of 1000 results.
+      default: null
+    offset:
+      type: int | None
+      description: The result row number to start from.
+      default: null
+    remote_api:
+      type: bool | None
+      description: >-
+        ThreatStream OnPrem only. Set to true to retrieve remote rules from ThreatStream Cloud. Do
+        not set to false.
+      default: null
+    base_url:
+      type: str | None
+      description: >-
+        ThreatStream API base URL. Defaults to https://api.threatstream.com (US Cloud). Use
+        https://api-eu.threatstream.com for EU Cloud or your ThreatStream OnPrem URL.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.threatstream.base_url || "https://api.threatstream.com" }}/api/v1/rule/
+        method: GET
+        headers:
+          Accept: application/json
+          Authorization: apikey ${{ SECRETS.threatstream.ANOMALI_USERNAME }}:${{ SECRETS.threatstream.ANOMALI_API_KEY }}
+        params:
+          order_by: ${{ inputs.order_by }}
+          limit: ${{ inputs.limit }}
+          offset: ${{ inputs.offset }}
+          remote_api: ${{ inputs.remote_api }}
+  returns: ${{ steps.request.result }}

@@ -1,0 +1,33 @@
+type: action
+definition:
+  title: Get sandbox report
+  description: >-
+    Get the detonation report of a sandbox submission, as linked by the detail endpoint in the
+    submit response. Calls GET /api/v1/submit/{id}/report/ directly.
+  display_group: Anomali ThreatStream
+  doc_url: https://docs.anomali.com/Content/ThreatStream%20API/sandbox_api.htm
+  namespace: tools.threatstream
+  name: get_sandbox_report
+  secrets:
+    - name: threatstream
+      keys: ["ANOMALI_USERNAME", "ANOMALI_API_KEY"]
+  expects:
+    id:
+      type: str
+      description: ID of the sandbox submission (report ID).
+    base_url:
+      type: str | None
+      description: >-
+        ThreatStream API base URL. Defaults to https://api.threatstream.com (US Cloud). Use
+        https://api-eu.threatstream.com for EU Cloud or your ThreatStream OnPrem URL.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.threatstream.base_url || "https://api.threatstream.com" }}/api/v1/submit/${{ FN.url_encode(inputs.id) }}/report/
+        method: GET
+        headers:
+          Accept: application/json
+          Authorization: apikey ${{ SECRETS.threatstream.ANOMALI_USERNAME }}:${{ SECRETS.threatstream.ANOMALI_API_KEY }}
+  returns: ${{ steps.request.result }}

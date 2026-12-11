@@ -1,0 +1,52 @@
+type: action
+definition:
+  title: Import intelligence with approval
+  description: >-
+    Import observables from text, a file, or a URL into an import session. Calls POST
+    /api/v2/intelligence/import/ directly.
+  display_group: Anomali ThreatStream
+  doc_url: https://docs.anomali.com/Content/ThreatStream%20API/import_withapproval_api.htm
+  namespace: tools.threatstream
+  name: import_with_approval
+  secrets:
+    - name: threatstream
+      keys: ["ANOMALI_USERNAME", "ANOMALI_API_KEY"]
+  expects:
+    form_data:
+      # Generic: this is a form-encoded body, which core.http_request does not null-prune, so
+      # unset optional fields would be sent as empty strings.
+      type: dict[str, Any]
+      description: >-
+        Form fields for POST /api/v2/intelligence/import/. Provide one of datatext (text
+        containing the observables) or url (plain text intelligence stream), unless uploading a
+        file. Documented fields: datatext, url, classification, confidence, threat_type,
+        default_state, expiration_ts, severity, source_confidence_weight, tags (JSON string,
+        e.g. '[{"name": "my_tag", "tlp": "red"}]'), tlp, trustedcircles, intelligence_source,
+        is_anonymous, reject_benign, source_locations, target_industry, target_locations,
+        actors, campaigns, incidents, malware, tipreports, ttps, domain_mapping, email_mapping,
+        ip_mapping, md5_mapping, url_mapping, remote_api. Set default_state to active to approve
+        the import automatically.
+    files:
+      type: dict[str, Any] | None
+      description: >-
+        Optional file to import, keyed by the form field name file. The value is a base64
+        string or an object with filename, content_base64, and optional content_type.
+      default: null
+    base_url:
+      type: str | None
+      description: >-
+        ThreatStream API base URL. Defaults to https://api.threatstream.com (US Cloud). Use
+        https://api-eu.threatstream.com for EU Cloud or your ThreatStream OnPrem URL.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.threatstream.base_url || "https://api.threatstream.com" }}/api/v2/intelligence/import/
+        method: POST
+        headers:
+          Accept: application/json
+          Authorization: apikey ${{ SECRETS.threatstream.ANOMALI_USERNAME }}:${{ SECRETS.threatstream.ANOMALI_API_KEY }}
+        form_data: ${{ inputs.form_data }}
+        files: ${{ inputs.files }}
+  returns: ${{ steps.request.result }}

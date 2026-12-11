@@ -1,0 +1,42 @@
+type: action
+definition:
+  title: Create rule
+  description: >-
+    Create a rule. Organizations can configure up to 300 rules. Calls POST /api/v1/rule/ directly.
+  display_group: Anomali ThreatStream
+  doc_url: https://docs.anomali.com/Content/ThreatStream%20API/rules_api.htm
+  namespace: tools.threatstream
+  name: create_rule
+  secrets:
+    - name: threatstream
+      keys: ["ANOMALI_USERNAME", "ANOMALI_API_KEY"]
+  expects:
+    payload:
+      # Generic: the documented create body is sparse (few fields are required), and a literal
+      # payload map cannot omit an unset optional, so it would send explicit nulls.
+      type: dict[str, Any]
+      description: >-
+        API-native request body. name, keywords, and at least one match_* parameter are
+        required. Documented fields: name, keywords (at least three characters each),
+        match_observables, match_reportedfiles, match_signatures, match_tips,
+        match_vulnerabilities, match_impacts, exclude_impacts, exclude_notify_org_whitelisted,
+        exclude_notify_owner_org, create_investigation, tags (e.g. [{"name": "my_tag", "tlp":
+        "red"}]), actors, campaigns, incidents, malware, signatures, tips, ttps, vulnerabilities
+        (IDs to associate with matched entities).
+    base_url:
+      type: str | None
+      description: >-
+        ThreatStream API base URL. Defaults to https://api.threatstream.com (US Cloud). Use
+        https://api-eu.threatstream.com for EU Cloud or your ThreatStream OnPrem URL.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.threatstream.base_url || "https://api.threatstream.com" }}/api/v1/rule/
+        method: POST
+        headers:
+          Accept: application/json
+          Authorization: apikey ${{ SECRETS.threatstream.ANOMALI_USERNAME }}:${{ SECRETS.threatstream.ANOMALI_API_KEY }}
+        payload: ${{ inputs.payload }}
+  returns: ${{ steps.request.result }}

@@ -1,0 +1,49 @@
+type: action
+definition:
+  title: Submit to sandbox
+  description: >-
+    Submit a URL or file to the ThreatStream hosted Sandbox for detonation. The response contains
+    status and report endpoints per platform. Calls POST /api/v1/submit/new/ directly.
+  display_group: Anomali ThreatStream
+  doc_url: https://docs.anomali.com/Content/ThreatStream%20API/sandbox_api.htm
+  namespace: tools.threatstream
+  name: submit_sandbox
+  secrets:
+    - name: threatstream
+      keys: ["ANOMALI_USERNAME", "ANOMALI_API_KEY"]
+  expects:
+    form_data:
+      # Generic: this is a form-encoded body, which core.http_request does not null-prune, so
+      # unset optional fields would be sent as empty strings.
+      type: dict[str, Any]
+      description: >-
+        Form fields for POST /api/v1/submit/new/. Provide url (up to 2,000 characters) unless
+        uploading a file. Documented fields: url, classification (public or private), platform
+        (required for Joe Sandbox; list via get_sandbox_parameters), use_anomali_sandbox,
+        use_premium_sandbox, use_polyswarm_sandbox, use_vmray_sandbox, vmray_max_jobs,
+        import_indicators, notes, circles, file_has_password, file_password, is_qrcode,
+        polyswarm_scan.
+    files:
+      type: dict[str, Any] | None
+      description: >-
+        Optional file to detonate, keyed by the form field name file. The value is a base64
+        string or an object with filename, content_base64, and optional content_type.
+      default: null
+    base_url:
+      type: str | None
+      description: >-
+        ThreatStream API base URL. Defaults to https://api.threatstream.com (US Cloud). Use
+        https://api-eu.threatstream.com for EU Cloud or your ThreatStream OnPrem URL.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.threatstream.base_url || "https://api.threatstream.com" }}/api/v1/submit/new/
+        method: POST
+        headers:
+          Accept: application/json
+          Authorization: apikey ${{ SECRETS.threatstream.ANOMALI_USERNAME }}:${{ SECRETS.threatstream.ANOMALI_API_KEY }}
+        form_data: ${{ inputs.form_data }}
+        files: ${{ inputs.files }}
+  returns: ${{ steps.request.result }}

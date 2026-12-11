@@ -1,0 +1,36 @@
+type: action
+definition:
+  title: Add whitelist entries
+  description: >-
+    Add entries to your import whitelist. Calls POST /api/v1/orgwhitelist/bulk/ directly.
+  display_group: Anomali ThreatStream
+  doc_url: https://docs.anomali.com/Content/ThreatStream%20API/whitelist_api.htm
+  namespace: tools.threatstream
+  name: add_whitelist_entries
+  secrets:
+    - name: threatstream
+      keys: ["ANOMALI_USERNAME", "ANOMALI_API_KEY"]
+  expects:
+    whitelist:
+      type: list[dict[str, Any]]
+      description: >-
+        Whitelist entries. For example, [{"value_type": "domain", "value": "example.com",
+        "notes": "example domain"}]. value_type: cidr, domain, email, ip, md5, url, user-agent.
+    base_url:
+      type: str | None
+      description: >-
+        ThreatStream API base URL. Defaults to https://api.threatstream.com (US Cloud). Use
+        https://api-eu.threatstream.com for EU Cloud or your ThreatStream OnPrem URL.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.threatstream.base_url || "https://api.threatstream.com" }}/api/v1/orgwhitelist/bulk/
+        method: POST
+        headers:
+          Accept: application/json
+          Authorization: apikey ${{ SECRETS.threatstream.ANOMALI_USERNAME }}:${{ SECRETS.threatstream.ANOMALI_API_KEY }}
+        payload:
+          whitelist: ${{ inputs.whitelist }}
+  returns: ${{ steps.request.result }}
