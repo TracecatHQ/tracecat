@@ -19,11 +19,21 @@ from sqlalchemy.orm import load_only, selectinload
 from tracecat import config
 from tracecat.agent.access.service import AgentModelAccessService
 from tracecat.agent.backends.registry import subagent_approvals_available
+from tracecat.agent.catalog.enums import ReasoningLevel
+from tracecat.agent.catalog.matching import resolve_catalog_row_facts
+from tracecat.agent.catalog.model_lookup import (
+    MIN_AGENT_CONTEXT_WINDOW_TOKENS,
+    query_selected_model_facts,
+    require_context_window,
+    visible_to_organization,
+)
 from tracecat.agent.catalog.service import AgentCatalogService
+from tracecat.agent.catalog.types import ModelSelection
 from tracecat.agent.channels.bots.platform_app import is_live_platform_install
 from tracecat.agent.channels.legacy.service import AgentChannelService
 from tracecat.agent.common.config import AGENT_RUNTIME_PROTECTED_ENV_VARS
 from tracecat.agent.common.types import (
+    ENABLE_THINKING_ON_LEVEL,
     MCPHttpServerConfig,
     MCPServerConfig,
     MCPServerToolSummary,
@@ -189,6 +199,22 @@ def ensure_model_inheritance_enabled() -> None:
         )
 
 
+def resolve_legacy_enable_thinking(
+    params: AgentPresetUpdate, current: ReasoningLevel | None
+) -> AgentPresetUpdate:
+    """Apply a legacy ``enable_thinking: true``, which turns only an off preset on."""
+    if not params.enable_thinking:
+        return params
+    values = {
+        # Dynamic field lookup from model_fields_set preserves nested models.
+        field: getattr(params, field)
+        for field in params.model_fields_set - {"enable_thinking"}
+    }
+    if current == ReasoningLevel.OFF:
+        values["reasoning_effort"] = ENABLE_THINKING_ON_LEVEL
+    return AgentPresetUpdate.model_construct(_fields_set=set(values), **values)
+
+
 def _preset_values(preset: AgentPreset, fields: Iterable[str]) -> dict[str, object]:
     """Return the preset's stored value for each update field it has a column for.
 
@@ -233,7 +259,7 @@ class AgentPresetService(BaseWorkspaceService):
         "mcp_integrations",
         "agents",
         "retries",
-        "enable_thinking",
+        "reasoning_effort",
         "enable_internet_access",
     }
 
@@ -633,7 +659,7 @@ class AgentPresetService(BaseWorkspaceService):
             mcp_integrations=preset.mcp_integrations,
             agents=agents,
             retries=preset.retries,
-            enable_thinking=preset.enable_thinking,
+            reasoning_effort=preset.reasoning_effort,
             enable_internet_access=preset.enable_internet_access
             or policy.requires_internet_access,
             tool_policy=self._tool_policy_read(policy, resources.tool_count),
@@ -676,7 +702,7 @@ class AgentPresetService(BaseWorkspaceService):
             mcp_integrations=version.mcp_integrations,
             agents=agents,
             retries=version.retries,
-            enable_thinking=version.enable_thinking,
+            reasoning_effort=version.reasoning_effort,
             enable_internet_access=version.enable_internet_access
             or policy.requires_internet_access,
             tool_policy=self._tool_policy_read(policy, resources.tool_count),
@@ -739,6 +765,19 @@ class AgentPresetService(BaseWorkspaceService):
         catalog_entry: AgentCatalog | None = None
         if not params.inherit_default_model and params.catalog_id is not None:
             catalog_entry = await self._get_enabled_catalog_entry(params.catalog_id)
+        if params.inherit_default_model:
+            model_name = model_provider = INHERITED_MODEL_SENTINEL
+        elif catalog_entry is not None:
+            model_name = catalog_entry.model_name
+            model_provider = catalog_entry.model_provider
+        else:
+            model_name = params.model_name or INHERITED_MODEL_SENTINEL
+            model_provider = params.model_provider or INHERITED_MODEL_SENTINEL
+        # An inherited model is checked when a run resolves the default.
+        if INHERITED_MODEL_SENTINEL not in (model_name, model_provider):
+            await self._require_model_context_window(
+                catalog_entry, model_provider=model_provider, model_name=model_name
+            )
         preset = AgentPreset(
             workspace_id=self.workspace_id,
             slug=slug,
@@ -746,24 +785,8 @@ class AgentPresetService(BaseWorkspaceService):
             description=params.description,
             use_in_chat=params.use_in_chat,
             instructions=params.instructions,
-            model_name=(
-                INHERITED_MODEL_SENTINEL
-                if params.inherit_default_model
-                else (
-                    catalog_entry.model_name
-                    if catalog_entry is not None
-                    else (params.model_name or INHERITED_MODEL_SENTINEL)
-                )
-            ),
-            model_provider=(
-                INHERITED_MODEL_SENTINEL
-                if params.inherit_default_model
-                else (
-                    catalog_entry.model_provider
-                    if catalog_entry is not None
-                    else (params.model_provider or INHERITED_MODEL_SENTINEL)
-                )
-            ),
+            model_name=model_name,
+            model_provider=model_provider,
             catalog_id=None if params.inherit_default_model else params.catalog_id,
             base_url=None if params.inherit_default_model else params.base_url,
             output_type=params.output_type,
@@ -773,7 +796,7 @@ class AgentPresetService(BaseWorkspaceService):
             tool_tunnels=params.tool_tunnels,
             mcp_integrations=params.mcp_integrations,
             agents=AgentSubagentsConfig().model_dump(mode="json"),
-            enable_thinking=params.enable_thinking,
+            reasoning_effort=params.reasoning_effort,
             enable_internet_access=params.enable_internet_access,
             retries=params.retries,
         )
@@ -874,6 +897,34 @@ class AgentPresetService(BaseWorkspaceService):
                 f"{len(missing_actions)} actions were not found in the registry: {sorted(missing_actions)}"
             )
 
+    async def _require_model_context_window(
+        self,
+        catalog_entry: AgentCatalog | None,
+        *,
+        model_provider: str,
+        model_name: str,
+    ) -> None:
+        """Reject a model whose catalog window is below the agent minimum.
+
+        ``catalog_entry`` is the selected row; without one, the platform row for
+        the model is read.
+        """
+        if catalog_entry is not None:
+            facts = resolve_catalog_row_facts(
+                catalog_entry.model_provider,
+                catalog_entry.model_metadata,
+                matched_base_model=catalog_entry.matched_base_model,
+            )
+        else:
+            [facts] = await query_selected_model_facts(
+                self.session,
+                org_id=self.organization_id,
+                selections=[ModelSelection(None, model_provider, model_name)],
+            )
+        require_context_window(
+            model_name, facts, min_tokens=MIN_AGENT_CONTEXT_WINDOW_TOKENS
+        )
+
     async def _get_enabled_catalog_entry(self, catalog_id: uuid.UUID) -> AgentCatalog:
         """Return an org-visible catalog row after validating workspace access."""
         access_service = AgentModelAccessService(session=self.session, role=self.role)
@@ -886,10 +937,7 @@ class AgentPresetService(BaseWorkspaceService):
             )
         stmt = select(AgentCatalog).where(
             AgentCatalog.id == catalog_id,
-            sa.or_(
-                AgentCatalog.organization_id.is_(None),
-                AgentCatalog.organization_id == self.organization_id,
-            ),
+            visible_to_organization(self.organization_id),
         )
         catalog_entry = (await self.session.execute(stmt)).scalar_one_or_none()
         if catalog_entry is None:
@@ -919,13 +967,15 @@ class AgentPresetService(BaseWorkspaceService):
                 local_id=preset.id,
             )
         )
-        fields_set = set(params.model_fields_set)
         if managed:
             # Compare against the preset as it is now, not as the caller
             # loaded it. The shared ownership lock is held, so no rollout is
             # writing it; a plain re-read is enough, and taking no row lock
             # here keeps the service's skill-then-preset lock order.
             await self.session.refresh(preset)
+        params = resolve_legacy_enable_thinking(params, preset.reasoning_effort)
+        fields_set = set(params.model_fields_set)
+        if managed:
             # The agent builder sends the whole form back on save, so only
             # fields whose value changed count against a managed preset.
             fields_set = changed_fields(
@@ -1097,6 +1147,7 @@ class AgentPresetService(BaseWorkspaceService):
             set_fields["base_url"] = None
         else:
             effective_catalog_id = None
+            catalog_entry: AgentCatalog | None = None
             if "catalog_id" in set_fields:
                 effective_catalog_id = set_fields["catalog_id"]
             elif "model_name" in set_fields or "model_provider" in set_fields:
@@ -1127,6 +1178,21 @@ class AgentPresetService(BaseWorkspaceService):
                     "model_name and model_provider (or catalog_id) are required "
                     "when inherit_default_model is false",
                     detail={"code": "preset_model_required"},
+                )
+            current_model = ModelSelection(
+                preset.catalog_id, preset.model_provider, preset.model_name
+            )
+            next_model = ModelSelection(
+                set_fields.get("catalog_id", preset.catalog_id),
+                final_model_provider,
+                final_model_name,
+            )
+            # Presets saved before the minimum keep accepting edits that leave the model as is.
+            if next_model != current_model:
+                await self._require_model_context_window(
+                    catalog_entry,
+                    model_provider=next_model.model_provider,
+                    model_name=next_model.model_name,
                 )
 
         if set_fields.get("tool_tunnels") or (
@@ -3008,7 +3074,7 @@ class AgentPresetService(BaseWorkspaceService):
             "base_url",
             "output_type",
             "retries",
-            "enable_thinking",
+            "reasoning_effort",
             "enable_internet_access",
             "agents",
         ):
@@ -3296,7 +3362,7 @@ class AgentPresetService(BaseWorkspaceService):
             agents=agents,
             retries=version.retries,
             model_settings=model_settings,
-            enable_thinking=version.enable_thinking,
+            reasoning_effort=version.reasoning_effort,
             enable_internet_access=version.enable_internet_access
             or policy.requires_internet_access,
             resolved_skills=resolved_skills,
@@ -3497,7 +3563,7 @@ class AgentPresetService(BaseWorkspaceService):
             mcp_integrations=preset.mcp_integrations,
             agents=preset.agents,
             retries=preset.retries,
-            enable_thinking=preset.enable_thinking,
+            reasoning_effort=preset.reasoning_effort,
             enable_internet_access=preset.enable_internet_access,
         )
         self.session.add(version)
@@ -3532,5 +3598,5 @@ class AgentPresetService(BaseWorkspaceService):
         preset.mcp_integrations = version.mcp_integrations
         preset.agents = agents
         preset.retries = version.retries
-        preset.enable_thinking = version.enable_thinking
+        preset.reasoning_effort = version.reasoning_effort
         preset.enable_internet_access = version.enable_internet_access

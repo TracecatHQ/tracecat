@@ -1,11 +1,18 @@
 """Domain types for the agent model catalog."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
-from typing import Literal, NamedTuple, NotRequired, TypedDict
+from typing import Any, Literal, NamedTuple, NotRequired, Self, TypedDict
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from tracecat.agent.catalog.enums import ReasoningLevel
+from tracecat.agent.catalog.reasoning import (
+    read_default_reasoning_level,
+    read_reasoning_levels,
+)
 
 
 class ModelKey(NamedTuple):
@@ -15,6 +22,15 @@ class ModelKey(NamedTuple):
     identifier used to correlate an imported model with a local catalog row.
     """
 
+    model_provider: str
+    model_name: str
+
+
+@dataclass(frozen=True, slots=True)
+class ModelSelection:
+    """An agent's model: its catalog row, or provider and name on legacy configs."""
+
+    catalog_id: UUID | None
     model_provider: str
     model_name: str
 
@@ -89,3 +105,53 @@ class PlatformCatalogDocument(TypedDict):
 
     models: NotRequired[object]
     retired: NotRequired[object]
+
+
+# Metadata keys naming the provider model behind a cloud row, by provider.
+MODEL_REFERENCE_METADATA_KEYS: dict[str, tuple[str, ...]] = {
+    "bedrock": ("inference_profile_id", "model_id"),
+    "azure_ai": ("azure_ai_model_name",),
+    "vertex_ai": ("vertex_model",),
+}
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class CatalogModelFacts:
+    """What a model's catalog row says of it: its limits, whether it reasons and
+    reads images, the reasoning levels it accepts, and the one it runs by default.
+
+    It reads any row: each fact is None when the row does not state it.
+    """
+
+    max_input_tokens: int | None = None
+    max_output_tokens: int | None = None
+    supports_reasoning: bool | None = None
+    supports_vision: bool | None = None
+    reasoning_levels: tuple[ReasoningLevel, ...] | None = None
+    default_reasoning_level: ReasoningLevel | None = None
+    target_model_name: str | None = None
+    """Provider model a cloud row's requests reach, when its metadata names one."""
+
+    @classmethod
+    def from_metadata(cls, metadata: Mapping[str, Any] | None) -> Self:
+        row = metadata or {}
+
+        def positive_int(key: str) -> int | None:
+            match row.get(key):
+                case int(value) if not isinstance(value, bool) and value > 0:
+                    return value
+                case _:
+                    return None
+
+        def flag(key: str) -> bool | None:
+            value = row.get(key)
+            return value if isinstance(value, bool) else None
+
+        return cls(
+            max_input_tokens=positive_int("max_input_tokens"),
+            max_output_tokens=positive_int("max_output_tokens"),
+            supports_reasoning=flag("supports_reasoning"),
+            supports_vision=flag("supports_vision"),
+            reasoning_levels=read_reasoning_levels(metadata),
+            default_reasoning_level=read_default_reasoning_level(metadata),
+        )

@@ -1,7 +1,9 @@
-import type {
-  AgentPresetCreate,
-  AgentPresetRead,
-  AgentPresetUpdate,
+import {
+  $ReasoningLevel,
+  type AgentPresetCreate,
+  type AgentPresetRead,
+  type AgentPresetUpdate,
+  type ReasoningLevel,
 } from "@/client"
 import type { EnabledModelOption } from "@/components/agents/agent-model-combobox"
 import { getApiErrorDetail } from "@/lib/errors"
@@ -59,7 +61,7 @@ export const AGENT_PRESET_PUBLISHING_FIELDS: ReadonlySet<string> = new Set([
   "mcp_integrations",
   "agents",
   "retries",
-  "enable_thinking",
+  "reasoning_effort",
   "enable_internet_access",
 ])
 
@@ -170,7 +172,7 @@ export function buildDuplicateAgentPresetPayload(
     mcp_integrations: preset.mcp_integrations ?? null,
     agents: preset.agents,
     retries: preset.retries,
-    enable_thinking: preset.enable_thinking,
+    reasoning_effort: preset.reasoning_effort,
     enable_internet_access: preset.enable_internet_access,
   }
 }
@@ -211,4 +213,39 @@ export function canSubmitAgentPresetForm({
   }
 
   return hasRequiredFields
+}
+
+/** Reasoning efforts in order, from none to most. */
+export const REASONING_LEVELS = $ReasoningLevel.enum
+
+export const REASONING_LEVEL_LABELS: Record<ReasoningLevel, string> = {
+  off: "Off",
+  minimal: "Minimal",
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+  xhigh: "Extra high",
+  max: "Max",
+}
+
+/** Label of a null reasoning effort, which runs the model's default level. */
+export const MODEL_DEFAULT_REASONING_LABEL = "Model default"
+
+/** Narrow a string to a ReasoningLevel, or null if it is not a valid level. */
+export function parseReasoningLevel(value: string): ReasoningLevel | null {
+  return REASONING_LEVELS.find((level) => level === value) ?? null
+}
+
+/**
+ * Levels the editor offers: the model's own when known, plus the saved level
+ * so it stays visible. Runs round an unsupported level down.
+ */
+export function selectableReasoningLevels(
+  modelLevels: readonly ReasoningLevel[] | null,
+  current: ReasoningLevel | null
+): ReasoningLevel[] {
+  if (modelLevels === null) return [...REASONING_LEVELS]
+  return REASONING_LEVELS.filter(
+    (level) => level === current || modelLevels.includes(level)
+  )
 }

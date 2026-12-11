@@ -467,10 +467,16 @@ export type AgentCatalogRead = {
   model_metadata: {
     [key: string]: unknown
   } | null
+  matched_base_model?: string | null
+  matched_base_model_source?: ModelMatchSource | null
   /**
    * Deprecation of a platform model; ``None`` while it is current.
    */
   readonly lifecycle: ModelLifecycleRead | null
+  /**
+   * Reasoning efforts the model accepts; ``None`` when unknown.
+   */
+  readonly reasoning_levels: Array<ReasoningLevel> | null
 }
 
 /**
@@ -1077,7 +1083,7 @@ export type AgentPresetCreate = {
   mcp_integrations?: Array<string> | null
   agents?: AgentSubagentsConfig_Input
   retries?: number
-  enable_thinking?: boolean
+  reasoning_effort?: ReasoningLevel | null
   enable_internet_access?: boolean
   description?: string | null
   use_in_chat?: boolean
@@ -1136,7 +1142,7 @@ export type AgentPresetRead = {
   mcp_integrations?: Array<string> | null
   agents?: AgentSubagentsConfig_Output
   retries?: number
-  enable_thinking?: boolean
+  reasoning_effort?: ReasoningLevel | null
   enable_internet_access?: boolean
   tool_policy?: AgentPresetToolPolicyRead
   id: string
@@ -1155,6 +1161,11 @@ export type AgentPresetRead = {
   skill_resource_bindings?: Array<AgentPresetSkillResourceBindingRead>
   created_at: string
   updated_at: string
+  /**
+   * Deprecated: API readers written before ``reasoning_effort`` read this.
+   * @deprecated
+   */
+  readonly enable_thinking: boolean
 }
 
 /**
@@ -1362,10 +1373,14 @@ export type AgentPresetUpdate = {
   mcp_integrations?: Array<string> | null
   agents?: AgentSubagentsConfig_Input | null
   retries?: number | null
-  enable_thinking?: boolean | null
+  reasoning_effort?: ReasoningLevel | null
   enable_internet_access?: boolean | null
   skills?: Array<AgentPresetSkillBindingBase> | null
   resource_bindings?: Array<ResourceBinding> | null
+  /**
+   * Deprecated: use reasoning_effort. True turns a preset at off on.
+   */
+  enable_thinking?: true | null
 }
 
 /**
@@ -1437,7 +1452,7 @@ export type AgentPresetVersionRead = {
   mcp_integrations?: Array<string> | null
   agents?: AgentSubagentsConfig_Output
   retries?: number
-  enable_thinking?: boolean
+  reasoning_effort?: ReasoningLevel | null
   enable_internet_access?: boolean
   tool_policy?: AgentPresetToolPolicyRead
   id: string
@@ -1455,6 +1470,11 @@ export type AgentPresetVersionRead = {
   skill_resource_bindings?: Array<AgentPresetSkillResourceBindingRead>
   created_at: string
   updated_at: string
+  /**
+   * Deprecated: API readers written before ``reasoning_effort`` read this.
+   * @deprecated
+   */
+  readonly enable_thinking: boolean
 }
 
 /**
@@ -5429,6 +5449,25 @@ export type CatalogMappingRequirementReason = "ambiguous" | "invalid_selection"
 export type CatalogMappingSelection = {
   source_catalog_id: string
   target_catalog_id: string
+}
+
+/**
+ * Current models.dev link and ranked suggestions for one custom-provider catalog row.
+ */
+export type CatalogModelMatchRead = {
+  catalog_id: string
+  model_provider: string
+  model_name: string
+  matched_base_model?: string | null
+  matched_base_model_source?: ModelMatchSource | null
+  suggestions?: Array<ModelMatchCandidateRead>
+}
+
+/**
+ * Confirm or change a custom-provider catalog row's canonical models.dev link.
+ */
+export type CatalogModelMatchUpdate = {
+  base_model: string
 }
 
 export type CategoryRead = {
@@ -10965,6 +11004,20 @@ export type ModelLifecycleRead = {
 
 export type ModelLifecycleStatus = "deprecated" | "retired"
 
+/**
+ * One ranked models.dev base-model suggestion for a custom-provider catalog row.
+ */
+export type ModelMatchCandidateRead = {
+  base_model: string
+  name?: string | null
+  score: number
+}
+
+/**
+ * How a custom-provider catalog row's canonical models.dev link was set.
+ */
+export type ModelMatchSource = "auto" | "manual" | "cleared"
+
 export type ModelSecretConfig = {
   required?: Array<string>
   optional?: Array<string>
@@ -12298,6 +12351,18 @@ export type RateLimitInfo = {
 }
 
 export type status8 = "allowed" | "allowed_warning" | "rejected"
+
+/**
+ * Reasoning effort a model accepts; member order (none to most) ranks levels.
+ */
+export type ReasoningLevel =
+  | "off"
+  | "minimal"
+  | "low"
+  | "medium"
+  | "high"
+  | "xhigh"
+  | "max"
 
 /**
  * A reasoning part of a message.
@@ -13711,6 +13776,7 @@ export type RuntimeErrorKind =
   | "agent.llm.gateway_auth_failed"
   | "agent.llm.provider_auth_failed"
   | "agent.llm.budget_exceeded"
+  | "agent.llm.context_window_exceeded"
   | "agent.llm.rate_limited"
   | "agent.llm.read_timeout"
   | "agent.llm.stream_interrupted"
@@ -19650,11 +19716,17 @@ export type WorkspaceAgentModelCandidate = {
   model_metadata: {
     [key: string]: unknown
   } | null
+  matched_base_model?: string | null
+  matched_base_model_source?: ModelMatchSource | null
   custom_provider_name?: string | null
   /**
    * Deprecation of a platform model; ``None`` while it is current.
    */
   readonly lifecycle: ModelLifecycleRead | null
+  /**
+   * Reasoning efforts the model accepts; ``None`` when unknown.
+   */
+  readonly reasoning_levels: Array<ReasoningLevel> | null
 }
 
 /**
@@ -19688,12 +19760,18 @@ export type WorkspaceAgentModelRead = {
   model_metadata: {
     [key: string]: unknown
   } | null
+  matched_base_model?: string | null
+  matched_base_model_source?: ModelMatchSource | null
   custom_provider_name?: string | null
   custom_provider_base_url?: string | null
   /**
    * Deprecation of a platform model; ``None`` while it is current.
    */
   readonly lifecycle: ModelLifecycleRead | null
+  /**
+   * Reasoning efforts the model accepts; ``None`` when unknown.
+   */
+  readonly reasoning_levels: Array<ReasoningLevel> | null
 }
 
 export type WorkspaceCreate = {
@@ -20851,6 +20929,26 @@ export type DeleteCatalogEntryData = {
 }
 
 export type DeleteCatalogEntryResponse = void
+
+export type GetCatalogModelMatchData = {
+  catalogId: string
+  limit?: number
+}
+
+export type GetCatalogModelMatchResponse = CatalogModelMatchRead
+
+export type SetCatalogModelMatchData = {
+  catalogId: string
+  requestBody: CatalogModelMatchUpdate
+}
+
+export type SetCatalogModelMatchResponse = AgentCatalogRead
+
+export type ClearCatalogModelMatchData = {
+  catalogId: string
+}
+
+export type ClearCatalogModelMatchResponse = AgentCatalogRead
 
 export type AgentChannelBotsListBotsData = {
   agentPresetId?: string | null
@@ -27858,6 +27956,47 @@ export type $OpenApiTs = {
          * Successful Response
          */
         204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/organization/agent-catalog/{catalog_id}/model-match": {
+    get: {
+      req: GetCatalogModelMatchData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CatalogModelMatchRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    put: {
+      req: SetCatalogModelMatchData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentCatalogRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      req: ClearCatalogModelMatchData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentCatalogRead
         /**
          * Validation Error
          */

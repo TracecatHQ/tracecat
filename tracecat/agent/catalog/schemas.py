@@ -5,7 +5,9 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
 
+from tracecat.agent.catalog.enums import ModelMatchSource, ReasoningLevel
 from tracecat.agent.catalog.lifecycle import read_platform_model_lifecycle
+from tracecat.agent.catalog.matching import resolve_catalog_row_facts
 from tracecat.agent.catalog.types import (
     ModelKey,
     ModelLifecycle,
@@ -30,6 +32,8 @@ class AgentCatalogRead(BaseModel):
     model_provider: str
     model_name: str
     model_metadata: dict[str, Any] | None
+    matched_base_model: str | None = Field(default=None)
+    matched_base_model_source: ModelMatchSource | None = Field(default=None)
 
     @computed_field
     @property
@@ -45,6 +49,46 @@ class AgentCatalogRead(BaseModel):
         return ModelLifecycleRead(
             **lifecycle.model_dump(), status=lifecycle.status_on()
         )
+
+    @computed_field
+    @property
+    def reasoning_levels(self) -> list[ReasoningLevel] | None:
+        """Reasoning efforts the model accepts; ``None`` when unknown."""
+        facts = resolve_catalog_row_facts(
+            self.model_provider,
+            self.model_metadata,
+            matched_base_model=self.matched_base_model,
+        )
+        return (
+            list(facts.reasoning_levels) if facts.reasoning_levels is not None else None
+        )
+
+
+class ModelMatchCandidateRead(BaseModel):
+    """One ranked models.dev base-model suggestion for a custom-provider catalog row."""
+
+    base_model: str
+    name: str | None = Field(default=None)
+    score: float
+
+
+class CatalogModelMatchRead(BaseModel):
+    """Current models.dev link and ranked suggestions for one custom-provider catalog row."""
+
+    catalog_id: UUID
+    model_provider: str
+    model_name: str
+    matched_base_model: str | None = Field(default=None)
+    matched_base_model_source: ModelMatchSource | None = Field(default=None)
+    suggestions: list[ModelMatchCandidateRead] = Field(default_factory=list)
+
+
+class CatalogModelMatchUpdate(BaseModel):
+    """Confirm or change a custom-provider catalog row's canonical models.dev link."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    base_model: str = Field(min_length=1, max_length=255)
 
 
 class AgentCatalogListResponse(BaseModel):

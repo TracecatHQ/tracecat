@@ -95,6 +95,9 @@ from tracecat.agent.authoring_context import (
 from tracecat.agent.authoring_context import (
     WorkflowAuthoringContextResponse as SharedWorkflowAuthoringContextResponse,
 )
+from tracecat.agent.catalog.enums import ReasoningLevel
+from tracecat.agent.catalog.schemas import AgentCatalogRead, CatalogModelMatchRead
+from tracecat.agent.catalog.service import AgentCatalogService
 from tracecat.agent.common.stream_types import StreamEventType, UnifiedStreamEvent
 from tracecat.agent.folders.service import AgentFolderService
 from tracecat.agent.peers.constants import (
@@ -259,6 +262,7 @@ from tracecat.content_pack.service import (
     ContentPackDisabledError,
     ContentPackService,
 )
+from tracecat.contexts import ctx_role
 from tracecat.db.engine import get_async_session_context_manager
 from tracecat.db.models import (
     Action,
@@ -565,6 +569,19 @@ type MCPWorkflowUUID = Annotated[
 ]
 
 
+_PRESET_REASONING_EFFORT_DESCRIPTION = (
+    "Reasoning effort agent runs request, from off to max. A level the model "
+    "does not support runs as the nearest lower supported level. Omit it on "
+    "create to run the model's default level."
+)
+_PRESET_ENABLE_THINKING_DESCRIPTION = (
+    "Deprecated: use reasoning_effort. true sets high, false sets off; "
+    "reasoning_effort wins when both are given."
+)
+_PRESET_UPDATE_ENABLE_THINKING_DESCRIPTION = (
+    "Deprecated: use reasoning_effort. true keeps a level above off and turns "
+    "off into high; false sets off. reasoning_effort wins when both are given."
+)
 _PRESET_USE_IN_CHAT_DESCRIPTION = (
     "Make this preset selectable in workspace chat. Only set this when the user "
     "explicitly asks to enable or disable the preset in chat; otherwise omit it."
@@ -14044,7 +14061,14 @@ async def create_agent_preset(
     ] = None,
     mcp_integration_ids: list[str] | None = None,
     retries: int | None = None,
-    enable_thinking: bool | None = None,
+    reasoning_effort: Annotated[
+        ReasoningLevel | None,
+        Field(description=_PRESET_REASONING_EFFORT_DESCRIPTION),
+    ] = None,
+    enable_thinking: Annotated[
+        bool | None,
+        Field(description=_PRESET_ENABLE_THINKING_DESCRIPTION),
+    ] = None,
     enable_internet_access: bool | None = None,
     skills: list[AgentPresetSkillBindingBase] | None = None,
     subagents: list[AttachedSubagentRef] | None = None,
@@ -14124,6 +14148,7 @@ async def create_agent_preset(
             "tool_tunnels": tool_tunnels,
             "mcp_integrations": mcp_integration_ids,
             "retries": retries,
+            "reasoning_effort": reasoning_effort,
             "enable_thinking": enable_thinking,
             "enable_internet_access": enable_internet_access,
             "skills": skills,
@@ -14196,7 +14221,15 @@ async def update_agent_preset(
     ] = None,
     mcp_integration_ids: list[str] | None = None,
     retries: int | None = None,
-    enable_thinking: bool | None = None,
+    reasoning_effort: Annotated[
+        ReasoningLevel | None,
+        Field(description=_PRESET_REASONING_EFFORT_DESCRIPTION),
+    ] = None,
+    clear_reasoning_effort: bool = False,
+    enable_thinking: Annotated[
+        bool | None,
+        Field(description=_PRESET_UPDATE_ENABLE_THINKING_DESCRIPTION),
+    ] = None,
     enable_internet_access: bool | None = None,
     skills: list[AgentPresetSkillBindingBase] | None = None,
     subagents: list[AttachedSubagentRef] | None = None,
@@ -14237,6 +14270,9 @@ async def update_agent_preset(
     Set `clear_output_type=true` to remove an existing `output_type` (agent
     returns plain text). Omitting `output_type` leaves it unchanged.
 
+    Set `clear_reasoning_effort=true` to run the model's default reasoning
+    level. Omitting `reasoning_effort` leaves it unchanged.
+
     Set `use_in_chat` only when the user explicitly asks to enable or disable
     the preset in chat. Omit it to leave chat availability unchanged.
     """
@@ -14258,6 +14294,7 @@ async def update_agent_preset(
             "tool_tunnels": tool_tunnels,
             "mcp_integrations": mcp_integration_ids,
             "retries": retries,
+            "reasoning_effort": reasoning_effort,
             "enable_thinking": enable_thinking,
             "enable_internet_access": enable_internet_access,
             "skills": skills,
@@ -14279,6 +14316,16 @@ async def update_agent_preset(
             raise ToolError("Pass either output_type or clear_output_type, not both")
         if clear_output_type:
             update_data["output_type"] = None
+        if clear_reasoning_effort and reasoning_effort is not None:
+            raise ToolError(
+                "Pass either reasoning_effort or clear_reasoning_effort, not both"
+            )
+        if clear_reasoning_effort and enable_thinking is not None:
+            raise ToolError(
+                "Pass either enable_thinking or clear_reasoning_effort, not both"
+            )
+        if clear_reasoning_effort:
+            update_data["reasoning_effort"] = None
         if inherit_default_model is True:
             if (
                 model_name is not None
@@ -16040,6 +16087,146 @@ async def run_agent_preset(
     except Exception as e:
         logger.error("Failed to run agent preset", error=str(e))
         raise ToolError(f"Failed to run agent preset: {e}") from None
+
+
+# ---------------------------------------------------------------------------
+# Agent catalog model matching
+# ---------------------------------------------------------------------------
+
+
+def _catalog_match_tool_error(exc: Exception, action: str) -> ToolError:
+    """Map an agent catalog model-match failure to a clear MCP tool error."""
+    match exc:
+        case ToolError():
+            return exc
+        case ScopeDeniedError():
+            return ToolError(
+                f"Missing required scope: {', '.join(exc.required_scopes)}"
+            )
+        case TracecatNotFoundError() | TracecatValidationError() | ValueError():
+            return ToolError(str(exc))
+    logger.error(f"Failed to {action}", error=str(exc))
+    return ToolError(f"Failed to {action}")
+
+
+@mcp.tool()
+async def suggest_agent_catalog_model_match(
+    catalog_id: uuid.UUID,
+    org_id: uuid.UUID | None = None,
+    limit: int = 5,
+) -> CatalogModelMatchRead:
+    """Inspect a custom-provider model's models.dev link and ranked suggestions.
+
+    Applies to org-owned custom-provider catalog entries (OpenRouter, LiteLLM,
+    vLLM, Ollama, and generic custom providers). Requires the ``agent:read``
+    scope.
+
+    Args:
+        catalog_id: Catalog entry ID.
+        org_id: Organization ID. Required when the connection covers more than
+            one organization; may be omitted for single-org connections.
+        limit: Maximum number of ranked suggestions to return (1-20, default 5).
+    """
+    try:
+        if not 1 <= limit <= 20:
+            raise ToolError("limit must be between 1 and 20")
+        role = await _resolve_org_role(org_id)
+        resolved_org_id = _role_organization_id(role)
+        check_scopes(role, "agent:read")
+        resolved_catalog_id = _coerce_uuid_arg(catalog_id, "catalog_id")
+        token = ctx_role.set(role)
+        try:
+            async with get_async_session_context_manager() as session:
+                service = AgentCatalogService(session=session)
+                return await service.suggest_catalog_model_match(
+                    org_id=resolved_org_id,
+                    catalog_id=resolved_catalog_id,
+                    limit=limit,
+                )
+        finally:
+            ctx_role.reset(token)
+    except Exception as e:
+        raise _catalog_match_tool_error(e, "suggest agent catalog model match") from e
+
+
+@mcp.tool()
+async def set_agent_catalog_model_match(
+    catalog_id: uuid.UUID,
+    base_model: str,
+    org_id: uuid.UUID | None = None,
+) -> AgentCatalogRead:
+    """Link a custom-provider catalog row to a canonical models.dev base model.
+
+    Marks the link as manually confirmed so future provider refreshes update
+    ``model_metadata`` without overwriting or replacing the selection.
+    Requires the ``agent:update`` scope.
+
+    Args:
+        catalog_id: Catalog entry ID.
+        base_model: Canonical models.dev base model ID (e.g.
+            ``anthropic/claude-sonnet-4-6`` or ``alibaba/qwen3-32b``), as
+            returned by ``suggest_agent_catalog_model_match``.
+        org_id: Organization ID. Required when the connection covers more than
+            one organization; may be omitted for single-org connections.
+    """
+    try:
+        role = await _resolve_org_role(org_id)
+        resolved_org_id = _role_organization_id(role)
+        check_scopes(role, "agent:update")
+        resolved_catalog_id = _coerce_uuid_arg(catalog_id, "catalog_id")
+        token = ctx_role.set(role)
+        try:
+            async with get_async_session_context_manager() as session:
+                service = AgentCatalogService(session=session)
+                updated = await service.set_catalog_model_match(
+                    org_id=resolved_org_id,
+                    catalog_id=resolved_catalog_id,
+                    base_model=base_model,
+                )
+                await session.commit()
+                return AgentCatalogRead.model_validate(updated)
+        finally:
+            ctx_role.reset(token)
+    except Exception as e:
+        raise _catalog_match_tool_error(e, "set agent catalog model match") from e
+
+
+@mcp.tool()
+async def clear_agent_catalog_model_match(
+    catalog_id: uuid.UUID,
+    org_id: uuid.UUID | None = None,
+) -> AgentCatalogRead:
+    """Clear a custom-provider catalog row's models.dev link.
+
+    Marks the row as explicitly cleared so future provider refreshes do not
+    re-suggest a base model; limits and capabilities fall back to any
+    server-reported values and then runtime defaults. Easily reversible via
+    ``set_agent_catalog_model_match``. Requires the ``agent:update`` scope.
+
+    Args:
+        catalog_id: Catalog entry ID.
+        org_id: Organization ID. Required when the connection covers more than
+            one organization; may be omitted for single-org connections.
+    """
+    try:
+        role = await _resolve_org_role(org_id)
+        resolved_org_id = _role_organization_id(role)
+        check_scopes(role, "agent:update")
+        resolved_catalog_id = _coerce_uuid_arg(catalog_id, "catalog_id")
+        token = ctx_role.set(role)
+        try:
+            async with get_async_session_context_manager() as session:
+                service = AgentCatalogService(session=session)
+                updated = await service.clear_catalog_model_match(
+                    org_id=resolved_org_id,
+                    catalog_id=resolved_catalog_id,
+                )
+                await session.commit()
+                return AgentCatalogRead.model_validate(updated)
+        finally:
+            ctx_role.reset(token)
+    except Exception as e:
+        raise _catalog_match_tool_error(e, "clear agent catalog model match") from e
 
 
 # ---------------------------------------------------------------------------

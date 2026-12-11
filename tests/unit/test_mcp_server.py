@@ -47,6 +47,7 @@ import tracecat.response_actions.check_runs as check_runs
 from tracecat import __version__ as APP_VERSION
 from tracecat import config as tracecat_config
 from tracecat.agent import authoring_context
+from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.common.stream_types import (
     StreamEventType,
     ToolCallContent,
@@ -62,6 +63,7 @@ from tracecat.agent.preset.schemas import (
     AgentPresetChannelToolsRead,
     AgentPresetRead,
 )
+from tracecat.agent.preset.service import resolve_legacy_enable_thinking
 from tracecat.agent.resources.enums import ResourceAccess, ResourceKind
 from tracecat.agent.resources.types import ResourceBinding
 from tracecat.agent.session.search_schemas import (
@@ -9198,7 +9200,7 @@ async def test_create_agent_preset_uses_default_model_and_passes_optional_fields
                 tool_approvals=params.tool_approvals,
                 mcp_integrations=params.mcp_integrations,
                 retries=params.retries,
-                enable_thinking=params.enable_thinking,
+                reasoning_effort=params.reasoning_effort,
                 enable_internet_access=params.enable_internet_access,
                 current_version_id=None,
                 created_at=now,
@@ -9233,7 +9235,7 @@ async def test_create_agent_preset_uses_default_model_and_passes_optional_fields
         tool_approvals={"tools.slack.post_message": False},
         mcp_integration_ids=[str(uuid.uuid4())],
         retries=5,
-        enable_thinking=False,
+        reasoning_effort=ReasoningLevel.OFF,
         enable_internet_access=True,
         use_in_chat=True,
     )
@@ -9245,11 +9247,11 @@ async def test_create_agent_preset_uses_default_model_and_passes_optional_fields
     assert params.model_provider == "openai"
     assert params.catalog_id == catalog_id
     assert params.mcp_integrations is not None
-    assert params.enable_thinking is False
+    assert params.reasoning_effort == ReasoningLevel.OFF
     assert params.enable_internet_access is True
     assert payload["model_name"] == "gpt-4o-mini"
     assert payload["output_type"]["type"] == "object"
-    assert payload["enable_thinking"] is False
+    assert payload["reasoning_effort"] == "off"
 
 
 @pytest.mark.anyio
@@ -9278,7 +9280,7 @@ async def test_update_agent_preset_clear_output_type_sets_explicit_none(
         mcp_integrations=None,
         agents={},
         retries=3,
-        enable_thinking=True,
+        reasoning_effort="low",
         enable_internet_access=False,
         current_version_id=None,
         created_at=now,
@@ -9342,6 +9344,103 @@ async def test_update_agent_preset_rejects_output_type_with_clear(
 
 
 @pytest.mark.anyio
+async def test_update_agent_preset_clear_reasoning_effort_sets_explicit_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = uuid.uuid4()
+    role = SimpleNamespace(workspace_id=workspace_id)
+    captured: dict[str, Any] = {}
+    now = datetime.now(UTC)
+    preset = SimpleNamespace(
+        id=uuid.uuid4(),
+        workspace_id=workspace_id,
+        name="Security triage",
+        slug="security-triage",
+        description=None,
+        instructions="Original prompt",
+        model_name="gpt-4o-mini",
+        model_provider="openai",
+        catalog_id=None,
+        base_url=None,
+        output_type={"type": "object"},
+        actions=None,
+        namespaces=None,
+        tool_approvals=None,
+        mcp_integrations=None,
+        agents={},
+        retries=3,
+        reasoning_effort="low",
+        enable_internet_access=False,
+        current_version_id=None,
+        created_at=now,
+        updated_at=now,
+    )
+
+    async def _resolve(_workspace_id: str) -> tuple[uuid.UUID, SimpleNamespace]:
+        return workspace_id, role
+
+    class _PresetService(_PresetReadBuilder):
+        async def get_preset_by_slug(self, preset_slug: str) -> SimpleNamespace:
+            assert preset_slug == "security-triage"
+            return preset
+
+        async def update_preset(
+            self, current_preset: Any, params: Any
+        ) -> SimpleNamespace:
+            assert current_preset is preset
+            captured["params"] = params
+            return SimpleNamespace(**{**preset.__dict__, "updated_at": now})
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.AgentPresetService,
+        "with_session",
+        lambda role: _AsyncContext(_PresetService()),
+    )
+
+    await _tool(mcp_server.update_agent_preset)(
+        workspace_id=str(workspace_id),
+        preset_slug="security-triage",
+        clear_reasoning_effort=True,
+    )
+
+    params = captured["params"]
+    assert "reasoning_effort" in params.model_fields_set
+    assert params.reasoning_effort is None
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("reasoning_effort", "high"),
+        ("enable_thinking", True),
+        ("enable_thinking", False),
+    ],
+)
+async def test_update_agent_preset_rejects_a_level_with_clear(
+    monkeypatch: pytest.MonkeyPatch, field: str, value: object
+) -> None:
+    workspace_id = uuid.uuid4()
+    role = SimpleNamespace(workspace_id=workspace_id)
+
+    async def _resolve(_workspace_id: str) -> tuple[uuid.UUID, SimpleNamespace]:
+        return workspace_id, role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+
+    with pytest.raises(
+        ToolError, match=f"Pass either {field} or clear_reasoning_effort, not both"
+    ):
+        await _tool(mcp_server.update_agent_preset)(
+            workspace_id=str(workspace_id),
+            preset_slug="security-triage",
+            clear_reasoning_effort=True,
+            **{field: value},
+        )
+
+
+@pytest.mark.anyio
 async def test_update_agent_preset_resolves_explicit_model(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -9364,7 +9463,7 @@ async def test_update_agent_preset_resolves_explicit_model(
         tool_approvals=None,
         mcp_integrations=None,
         retries=3,
-        enable_thinking=True,
+        reasoning_effort="low",
         enable_internet_access=False,
         current_version_id=None,
         created_at=now,
@@ -9417,14 +9516,134 @@ async def test_update_agent_preset_resolves_explicit_model(
         preset_slug="security-triage",
         model_name="gpt-5-mini",
         model_provider="openai",
+        reasoning_effort=ReasoningLevel.HIGH,
     )
 
     payload = _payload(result)
     params = captured["params"]
     assert params.model_name == "gpt-5-mini"
     assert params.model_provider == "openai"
+    assert params.reasoning_effort == ReasoningLevel.HIGH
     assert payload["model_name"] == "gpt-5-mini"
     assert payload["model_provider"] == "openai"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("thinking_args", "expected"),
+    [
+        ({"enable_thinking": True}, ReasoningLevel.HIGH),
+        ({"enable_thinking": False}, ReasoningLevel.OFF),
+        (
+            {"enable_thinking": False, "reasoning_effort": ReasoningLevel.MEDIUM},
+            ReasoningLevel.MEDIUM,
+        ),
+    ],
+    ids=["legacy-on", "legacy-off", "explicit-level-wins"],
+)
+async def test_create_agent_preset_maps_legacy_enable_thinking(
+    monkeypatch: pytest.MonkeyPatch,
+    thinking_args: dict[str, Any],
+    expected: ReasoningLevel,
+) -> None:
+    workspace_id = uuid.uuid4()
+    role = SimpleNamespace(workspace_id=workspace_id)
+    created: dict[str, Any] = {}
+
+    async def _resolve(_workspace_id: str) -> tuple[uuid.UUID, SimpleNamespace]:
+        return workspace_id, role
+
+    async def _resolve_model(
+        _role: Any, *, model_name: str | None, model_provider: str | None
+    ) -> tuple[str, str, uuid.UUID | None]:
+        return "gpt-5-mini", "openai", None
+
+    class _PresetService(_PresetReadBuilder):
+        async def create_preset(self, params: Any) -> SimpleNamespace:
+            created["params"] = params
+            now = datetime.now(UTC)
+            return SimpleNamespace(
+                **params.model_dump(exclude={"skills", "resource_bindings"}),
+                id=uuid.uuid4(),
+                workspace_id=workspace_id,
+                current_version_id=None,
+                created_at=now,
+                updated_at=now,
+            )
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(mcp_server, "_resolve_agent_preset_model", _resolve_model)
+    monkeypatch.setattr(
+        mcp_server.AgentPresetService,
+        "with_session",
+        lambda role: _AsyncContext(_PresetService()),
+    )
+
+    result = await _tool(mcp_server.create_agent_preset)(
+        workspace_id=str(workspace_id), name="Triage", slug="triage", **thinking_args
+    )
+
+    payload = _payload(result)
+    assert created["params"].reasoning_effort == expected
+    assert payload["reasoning_effort"] == expected.value
+    assert payload["enable_thinking"] is (expected != ReasoningLevel.OFF)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("thinking_args", "current", "expected"),
+    [
+        # Legacy true keeps a level above off and turns off up to high.
+        ({"enable_thinking": True}, ReasoningLevel.MEDIUM, ReasoningLevel.MEDIUM),
+        ({"enable_thinking": True}, ReasoningLevel.OFF, ReasoningLevel.HIGH),
+        ({"enable_thinking": False}, ReasoningLevel.MAX, ReasoningLevel.OFF),
+        (
+            {"enable_thinking": True, "reasoning_effort": ReasoningLevel.LOW},
+            ReasoningLevel.OFF,
+            ReasoningLevel.LOW,
+        ),
+    ],
+    ids=["legacy-on-keeps", "legacy-on-from-off", "legacy-off", "explicit-wins"],
+)
+async def test_update_agent_preset_maps_legacy_enable_thinking(
+    monkeypatch: pytest.MonkeyPatch,
+    thinking_args: dict[str, Any],
+    current: ReasoningLevel,
+    expected: ReasoningLevel,
+) -> None:
+    workspace_id = uuid.uuid4()
+    role = SimpleNamespace(workspace_id=workspace_id)
+    captured: dict[str, Any] = {}
+
+    async def _resolve(_workspace_id: str) -> tuple[uuid.UUID, SimpleNamespace]:
+        return workspace_id, role
+
+    class _PresetService:
+        async def get_preset_by_slug(self, preset_slug: str) -> SimpleNamespace:
+            return SimpleNamespace(reasoning_effort=current)
+
+        async def update_preset(self, _preset: Any, params: Any) -> SimpleNamespace:
+            captured["params"] = params
+            return SimpleNamespace()
+
+        async def build_preset_read(self, _preset: Any) -> SimpleNamespace:
+            return SimpleNamespace()
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.AgentPresetService,
+        "with_session",
+        lambda role: _AsyncContext(_PresetService()),
+    )
+
+    await _tool(mcp_server.update_agent_preset)(
+        workspace_id=str(workspace_id), preset_slug="triage", **thinking_args
+    )
+
+    params = captured["params"]
+    resolved = resolve_legacy_enable_thinking(params, current)
+    applied = resolved.reasoning_effort or current
+    assert applied == expected
 
 
 @pytest.mark.anyio
@@ -9843,7 +10062,7 @@ async def test_create_agent_preset_resolves_catalog_id_for_custom_provider(
                 tool_approvals=params.tool_approvals,
                 mcp_integrations=params.mcp_integrations,
                 retries=params.retries,
-                enable_thinking=params.enable_thinking,
+                reasoning_effort=params.reasoning_effort,
                 enable_internet_access=params.enable_internet_access,
                 current_version_id=None,
                 created_at=now,
@@ -9903,7 +10122,7 @@ async def test_update_agent_preset_can_clear_skill_bindings(
         mcp_integrations=None,
         agents={},
         retries=3,
-        enable_thinking=True,
+        reasoning_effort="low",
         enable_internet_access=False,
         current_version_id=None,
         created_at=now,
@@ -14196,7 +14415,7 @@ async def test_update_agent_preset_passes_resource_bindings(
         mcp_integrations=None,
         agents={},
         retries=3,
-        enable_thinking=True,
+        reasoning_effort="low",
         enable_internet_access=False,
         current_version_id=None,
         created_at=now,
@@ -15069,7 +15288,7 @@ async def test_create_agent_preset_with_inherit_default_model_skips_default_look
                 tool_approvals=params.tool_approvals,
                 mcp_integrations=params.mcp_integrations,
                 retries=params.retries,
-                enable_thinking=params.enable_thinking,
+                reasoning_effort=params.reasoning_effort,
                 enable_internet_access=params.enable_internet_access,
                 current_version_id=None,
                 created_at=now,
@@ -15987,3 +16206,130 @@ async def test_issue_tunnel_enroll_code_reports_missing_tunnel(
             workspace_id=workspace_id, tunnel_id=uuid.uuid4()
         )
     service.issue_enroll_code.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_agent_catalog_model_match_mcp_tools(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from contextlib import asynccontextmanager
+
+    from tracecat.agent.catalog.enums import ModelMatchSource
+    from tracecat.agent.catalog.schemas import (
+        CatalogModelMatchRead,
+        ModelMatchCandidateRead,
+    )
+    from tracecat.exceptions import TracecatValidationError
+
+    org_id = uuid.uuid4()
+    catalog_id = uuid.uuid4()
+    role = Role(
+        type="user",
+        user_id=uuid.uuid4(),
+        service_id="tracecat-mcp",
+        organization_id=org_id,
+        scopes=frozenset({"agent:read", "agent:update"}),
+    )
+    session = SimpleNamespace(commit=AsyncMock())
+
+    @asynccontextmanager
+    async def _fake_session():
+        yield session
+
+    suggestion = CatalogModelMatchRead(
+        catalog_id=catalog_id,
+        model_provider="vllm",
+        model_name="prod-qwen",
+        matched_base_model="alibaba/qwen3-32b",
+        matched_base_model_source=ModelMatchSource.AUTO,
+        suggestions=[
+            ModelMatchCandidateRead(
+                base_model="alibaba/qwen3-32b", name="Qwen3 32B", score=0.95
+            )
+        ],
+    )
+    now = datetime.now(UTC)
+    updated_manual = SimpleNamespace(
+        id=catalog_id,
+        organization_id=org_id,
+        custom_provider_id=None,
+        model_provider="vllm",
+        model_name="prod-qwen",
+        model_metadata={"max_model_len": 65_536},
+        matched_base_model="alibaba/qwen3-32b",
+        matched_base_model_source=ModelMatchSource.MANUAL.value,
+        last_refreshed_at=now,
+        created_at=now,
+        updated_at=now,
+    )
+    updated_cleared = SimpleNamespace(
+        id=catalog_id,
+        organization_id=org_id,
+        custom_provider_id=None,
+        model_provider="vllm",
+        model_name="prod-qwen",
+        model_metadata={"max_model_len": 65_536},
+        matched_base_model=None,
+        matched_base_model_source=ModelMatchSource.CLEARED.value,
+        last_refreshed_at=now,
+        created_at=now,
+        updated_at=now,
+    )
+
+    fake_service = SimpleNamespace(
+        suggest_catalog_model_match=AsyncMock(return_value=suggestion),
+        set_catalog_model_match=AsyncMock(return_value=updated_manual),
+        clear_catalog_model_match=AsyncMock(return_value=updated_cleared),
+    )
+    monkeypatch.setattr(mcp_server, "_resolve_org_role", AsyncMock(return_value=role))
+    monkeypatch.setattr(mcp_server, "get_async_session_context_manager", _fake_session)
+    monkeypatch.setattr(
+        mcp_server, "AgentCatalogService", lambda *, session: fake_service
+    )
+
+    got = await _tool(mcp_server.suggest_agent_catalog_model_match)(
+        catalog_id=catalog_id, org_id=org_id, limit=5
+    )
+    assert got == suggestion
+    fake_service.suggest_catalog_model_match.assert_awaited_once_with(
+        org_id=org_id, catalog_id=catalog_id, limit=5
+    )
+
+    set_result = await _tool(mcp_server.set_agent_catalog_model_match)(
+        catalog_id=catalog_id, base_model="alibaba/qwen3-32b", org_id=org_id
+    )
+    assert set_result.matched_base_model == "alibaba/qwen3-32b"
+    assert set_result.matched_base_model_source == ModelMatchSource.MANUAL
+    assert session.commit.await_count == 1
+
+    cleared_result = await _tool(mcp_server.clear_agent_catalog_model_match)(
+        catalog_id=catalog_id, org_id=org_id
+    )
+    assert cleared_result.matched_base_model is None
+    assert cleared_result.matched_base_model_source == ModelMatchSource.CLEARED
+    assert session.commit.await_count == 2
+
+    # Unknown base model surfaces as ToolError.
+    fake_service.set_catalog_model_match.side_effect = TracecatValidationError(
+        "Unknown canonical models.dev base model: 'bad/model'"
+    )
+    with pytest.raises(ToolError, match="Unknown canonical"):
+        await _tool(mcp_server.set_agent_catalog_model_match)(
+            catalog_id=catalog_id, base_model="bad/model", org_id=org_id
+        )
+
+    # Missing agent:update scope is rejected before calling service.
+    read_only_role = Role(
+        type="user",
+        user_id=uuid.uuid4(),
+        service_id="tracecat-mcp",
+        organization_id=org_id,
+        scopes=frozenset({"agent:read"}),
+    )
+    monkeypatch.setattr(
+        mcp_server, "_resolve_org_role", AsyncMock(return_value=read_only_role)
+    )
+    with pytest.raises(ToolError, match="Missing required scope: agent:update"):
+        await _tool(mcp_server.clear_agent_catalog_model_match)(
+            catalog_id=catalog_id, org_id=org_id
+        )

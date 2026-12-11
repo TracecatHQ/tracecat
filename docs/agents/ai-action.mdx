@@ -43,11 +43,11 @@ User prompt to the agent.
 
 </ParamField>
 
-<ParamField path="enable_thinking" type="boolean">
+<ParamField path="enable_thinking" type="boolean | null">
 
-Whether to enable high thinking for agent runs.
+Deprecated. Use `reasoning_effort` instead: true is high, false is off.
 
-Default: `true`.
+Default: `null`.
 
 </ParamField>
 
@@ -102,6 +102,14 @@ Default: `null`.
 <ParamField path="output_type" type="string | object | null">
 
 Output type for agent responses. Select from a list of supported types or provide a JSONSchema.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="reasoning_effort" type="string | null">
+
+Reasoning effort for the run. A level the model does not support runs as the nearest lower supported level. On Claude models without effort levels, the level sets the thinking budget. Omit it to run the model's default level.
 
 Default: `null`.
 

@@ -703,6 +703,7 @@ function ConfigurationTestForm({
           slug: "example",
           model_name: "example-model",
           model_provider: "openai",
+          enable_thinking: true,
           created_at: "2026-01-01T00:00:00Z",
           updated_at: "2026-01-01T00:00:00Z",
           namespaces: savedNamespaces,

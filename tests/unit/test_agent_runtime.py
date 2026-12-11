@@ -32,6 +32,8 @@ from claude_agent_sdk.types import (
 )
 
 import tracecat.agent.runtime.claude_code.runtime as runtime_module
+from tracecat.agent.catalog.enums import ReasoningLevel
+from tracecat.agent.catalog.model_lookup import MIN_AGENT_CONTEXT_WINDOW_TOKENS
 from tracecat.agent.common.exceptions import (
     AgentPreparationError,
     AgentSandboxProcessExitError,
@@ -49,6 +51,7 @@ from tracecat.agent.common.types import (
 )
 from tracecat.agent.error_policy import agent_runtime_failure
 from tracecat.agent.llm_routing import (
+    get_agent_request_model,
     get_litellm_route_model,
 )
 from tracecat.agent.mcp.metadata import (
@@ -66,6 +69,7 @@ from tracecat.agent.runtime.claude_code.session_lines import (
     MODEL_CONTEXT_PROMPT_PREFIX,
 )
 from tracecat.agent.runtime.claude_code.transport import SandboxedCLITransport
+from tracecat.agent.sandbox.llm_proxy import build_llm_routing_plan
 from tracecat.agent.subagents import AgentSubagentsConfig
 from tracecat.agent.types import AgentConfig
 from tracecat.executor.enums import ExecutorBackendType
@@ -1060,17 +1064,57 @@ class TestClaudeAgentRuntimeRun:
         [
             pytest.param(
                 {},
+                # No level passes no thinking flags, so the CLI's default applies.
                 {
                     "max_buffer_size": CLAUDE_SDK_MAX_BUFFER_SIZE_BYTES,
                     "effort": None,
-                    "thinking": {"type": "enabled", "budget_tokens": 1024},
+                    "thinking": None,
                 },
                 id="defaults",
             ),
             pytest.param(
-                {"enable_thinking": False},
+                {"reasoning_effort": ReasoningLevel.HIGH},
+                {
+                    "effort": "high",
+                    "thinking": {"type": "enabled", "budget_tokens": 1024},
+                },
+                id="thinking-high",
+            ),
+            pytest.param(
+                {"reasoning_effort": ReasoningLevel.OFF},
                 {"effort": None, "thinking": {"type": "disabled"}},
                 id="thinking-disabled",
+            ),
+            pytest.param(
+                {
+                    "model_provider": "openai",
+                    "model_name": "gpt-5",
+                    "reasoning_effort": ReasoningLevel.MINIMAL,
+                },
+                # The CLI has no minimal effort; the host LLM proxy sends it.
+                {"thinking": {"type": "adaptive"}, "effort": None},
+                id="gateway-reasoning-effort",
+            ),
+            pytest.param(
+                {
+                    "model_provider": "bedrock",
+                    "model_name": "prod-assistant",
+                    "target_model_name": "anthropic.claude-sonnet-4-5-20250929-v1:0",
+                    "reasoning_effort": ReasoningLevel.HIGH,
+                },
+                # A cloud row's target, not its display name, says it is Claude.
+                {"thinking": {"type": "enabled", "budget_tokens": 1024}},
+                id="cloud-row-named-otherwise-targets-claude",
+            ),
+            pytest.param(
+                {
+                    "model_provider": "vertex_ai",
+                    "model_name": "claude-alt",
+                    "target_model_name": "gemini-2.5-pro",
+                    "reasoning_effort": ReasoningLevel.HIGH,
+                },
+                {"thinking": {"type": "adaptive"}},
+                id="cloud-row-named-claude-targets-gemini",
             ),
             pytest.param(
                 {"model_provider": "custom-model-provider"},
@@ -1105,6 +1149,138 @@ class TestClaudeAgentRuntimeRun:
                 assert options.env[key.removeprefix("env.")] == value
             else:
                 assert getattr(options, key) == value
+
+    @pytest.mark.anyio
+    async def test_root_at_off_keeps_thinking_on_for_a_thinking_subagent(
+        self,
+        mock_socket_writer: MagicMock,
+        captured_options: list[Any],
+        sample_init_payload: RuntimeInitPayload,
+    ) -> None:
+        # Subagents inherit the root's thinking; the host proxy turns the root's off.
+        child = SandboxSubagentConfig(
+            alias="analyst",
+            description="Use for enrichment analysis.",
+            prompt="Analyze enrichment data.",
+            config=sample_init_payload.config.model_copy(
+                update={"reasoning_effort": ReasoningLevel.LOW}
+            ),
+            mcp_auth_token="child-mcp-token",
+        )
+        payload = replace(
+            sample_init_payload,
+            config=sample_init_payload.config.model_copy(
+                update={"reasoning_effort": ReasoningLevel.OFF}
+            ),
+            subagents=[child],
+        )
+
+        runtime = ClaudeAgentRuntime(
+            mock_socket_writer, transport_factory=lambda _: MagicMock()
+        )
+        await runtime.run(payload)
+
+        [options, *_] = captured_options
+        assert options.thinking == {"type": "enabled", "budget_tokens": 1024}
+        assert options.effort == "low"
+        assert options.agents["analyst"].effort == "low"
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize(
+        ("root_level", "child_level", "thinking", "effort"),
+        [
+            # A subagent's level still needs the thinking flag, but the root sends no
+            # effort; the host proxy restates high for a Claude agent without a level.
+            (None, ReasoningLevel.LOW, {"type": "enabled", "budget_tokens": 1024}, None),
+            (ReasoningLevel.HIGH, None, {"type": "enabled", "budget_tokens": 1024}, "high"),
+            # An off agent beside a model-default one leaves the CLI default on;
+            # the host proxy turns the off agent's requests off.
+            (ReasoningLevel.OFF, None, None, None),
+            (None, None, None, None),
+        ],
+    )  # fmt: skip
+    async def test_thinking_flag_follows_any_level_and_effort_follows_the_root(
+        self,
+        mock_socket_writer: MagicMock,
+        captured_options: list[Any],
+        sample_init_payload: RuntimeInitPayload,
+        root_level: ReasoningLevel | None,
+        child_level: ReasoningLevel | None,
+        thinking: dict[str, Any] | None,
+        effort: str | None,
+    ) -> None:
+        child = SandboxSubagentConfig(
+            alias="analyst",
+            description="Use for enrichment analysis.",
+            prompt="Analyze enrichment data.",
+            config=sample_init_payload.config.model_copy(
+                update={"reasoning_effort": child_level}
+            ),
+            mcp_auth_token="child-mcp-token",
+        )
+        payload = replace(
+            sample_init_payload,
+            config=sample_init_payload.config.model_copy(
+                update={"reasoning_effort": root_level}
+            ),
+            subagents=[child],
+        )
+
+        runtime = ClaudeAgentRuntime(
+            mock_socket_writer, transport_factory=lambda _: MagicMock()
+        )
+        await runtime.run(payload)
+
+        [options, *_] = captured_options
+        assert options.thinking == thinking
+        assert options.effort == effort
+        assert options.agents["analyst"].effort == (
+            None if child_level is None else child_level.value
+        )
+
+    @pytest.mark.anyio
+    async def test_model_default_root_sends_no_effort_beside_two_levels_on_its_model(
+        self,
+        mock_socket_writer: MagicMock,
+        captured_options: list[Any],
+        sample_init_payload: RuntimeInitPayload,
+    ) -> None:
+        def child(alias: str, level: ReasoningLevel) -> SandboxSubagentConfig:
+            return SandboxSubagentConfig(
+                alias=alias,
+                description="Use for enrichment analysis.",
+                prompt="Analyze enrichment data.",
+                config=sample_init_payload.config.model_copy(
+                    update={"reasoning_effort": level}
+                ),
+                mcp_auth_token="child-mcp-token",
+            )
+
+        payload = replace(
+            sample_init_payload,
+            config=sample_init_payload.config.model_copy(
+                update={"reasoning_effort": None}
+            ),
+            subagents=[
+                child("low", ReasoningLevel.LOW),
+                child("high", ReasoningLevel.HIGH),
+            ],
+        )
+        # The proxy cannot tell the three agents' requests apart, so it restates none.
+        plan = build_llm_routing_plan(payload.config, payload.subagents)
+        assert plan.reasoning_for(get_agent_request_model(payload.config)) is None
+
+        runtime = ClaudeAgentRuntime(
+            mock_socket_writer, transport_factory=lambda _: MagicMock()
+        )
+        await runtime.run(payload)
+
+        [options, *_] = captured_options
+        assert options.thinking == {"type": "enabled", "budget_tokens": 1024}
+        # The root runs the CLI's default effort, not its first subagent's low.
+        assert options.effort is None
+        assert options.agents["low"].effort == "low"
+        assert options.agents["high"].effort == "high"
 
     @pytest.mark.parametrize(
         ("config_update", "present", "absent"),
@@ -1154,6 +1330,67 @@ class TestClaudeAgentRuntimeRun:
                 {},
                 {"CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS"},
                 id="passthrough-keeps-betas",
+            ),
+            pytest.param(
+                {"model_provider": "openai", "max_input_tokens": 272_000},
+                {
+                    "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "272000",
+                    "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "272000",
+                },
+                set(),
+                id="first-party-window-from-catalog",
+            ),
+            pytest.param(
+                {"model_provider": "openai"},
+                {},
+                {
+                    "CLAUDE_CODE_MAX_CONTEXT_TOKENS",
+                    "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
+                    "CLAUDE_CODE_MAX_OUTPUT_TOKENS",
+                },
+                id="first-party-without-catalog-limits",
+            ),
+            pytest.param(
+                {
+                    "model_provider": "custom-model-provider",
+                    "max_input_tokens": 262_144,
+                },
+                {
+                    "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "262144",
+                    "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "262144",
+                },
+                set(),
+                id="gateway-window-from-catalog-replaces-fallback",
+            ),
+            pytest.param(
+                {
+                    "model_provider": "mistral",
+                    "max_input_tokens": MIN_AGENT_CONTEXT_WINDOW_TOKENS,
+                },
+                {
+                    "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "64000",
+                    "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "64000",
+                },
+                set(),
+                id="small-window-is-not-rounded-up",
+            ),
+            pytest.param(
+                {"model_provider": "custom-model-provider"},
+                {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "128000"},
+                {"CLAUDE_CODE_MAX_CONTEXT_TOKENS"},
+                id="gateway-without-catalog-window-keeps-fallback",
+            ),
+            pytest.param(
+                {"max_output_tokens": 8_192},
+                {"CLAUDE_CODE_MAX_OUTPUT_TOKENS": "8192"},
+                set(),
+                id="small-output-cap-lowers-max-tokens",
+            ),
+            pytest.param(
+                {"max_output_tokens": 128_000},
+                {},
+                {"CLAUDE_CODE_MAX_OUTPUT_TOKENS"},
+                id="large-output-cap-keeps-cli-default",
             ),
         ],
     )
@@ -1258,6 +1495,84 @@ class TestClaudeAgentRuntimeRun:
         assert env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] == "1"
         assert env["CLAUDE_CODE_ENABLE_TELEMETRY"] == "1"
         assert env["OTEL_TRACES_EXPORTER"] == "otlp"
+
+    @pytest.mark.parametrize(
+        ("root_update", "subagent_update", "expected"),
+        [
+            pytest.param(
+                {"model_provider": "openai", "max_input_tokens": 1_000_000},
+                {"model_provider": "openai", "max_input_tokens": 128_000},
+                {
+                    "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "128000",
+                    "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "128000",
+                },
+                id="smaller-subagent-window-wins",
+            ),
+            pytest.param(
+                {"model_provider": "openai", "max_input_tokens": 400_000},
+                {"model_provider": "custom-model-provider"},
+                {
+                    "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "128000",
+                    "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "128000",
+                },
+                id="unsized-gateway-subagent-counts-at-fallback",
+            ),
+            pytest.param(
+                {"model_provider": "openai", "max_input_tokens": 1_000_000},
+                {"model_provider": "openai"},
+                {
+                    "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "200000",
+                    "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "200000",
+                },
+                id="unsized-subagent-counts-at-cli-default",
+            ),
+            pytest.param(
+                {"model_provider": "openai"},
+                {"model_provider": "custom-model-provider"},
+                {
+                    "CLAUDE_CODE_MAX_CONTEXT_TOKENS": None,
+                    "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "128000",
+                },
+                id="unsized-gateway-subagent-sets-fallback-compact-window",
+            ),
+            pytest.param(
+                {"max_output_tokens": 64_000},
+                {"max_output_tokens": 16_384},
+                {"CLAUDE_CODE_MAX_OUTPUT_TOKENS": "16384"},
+                id="smaller-subagent-output-cap-wins",
+            ),
+        ],
+    )
+    def test_sdk_env_sizes_for_the_smallest_agent(
+        self,
+        sample_init_payload: RuntimeInitPayload,
+        root_update: dict[str, Any],
+        subagent_update: dict[str, Any],
+        expected: dict[str, str | None],
+    ) -> None:
+        payload = replace(
+            sample_init_payload,
+            config=sample_init_payload.config.model_copy(update=root_update),
+            subagents=[
+                SandboxSubagentConfig(
+                    alias="analyst",
+                    description="Analyze.",
+                    prompt="Analyze.",
+                    config=SandboxAgentConfig.model_validate(
+                        {
+                            "model_name": "synthetic-child",
+                            "model_provider": "openai",
+                            **subagent_update,
+                        }
+                    ),
+                    mcp_auth_token="synthetic-token",
+                )
+            ],
+        )
+
+        env = ClaudeAgentRuntime._sdk_env(payload)
+
+        assert {key: env.get(key) for key in expected} == expected
 
     @pytest.mark.anyio
     async def test_general_purpose_agent_tool_is_always_available(

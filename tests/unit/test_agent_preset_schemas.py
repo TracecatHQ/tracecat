@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from sqlalchemy.orm import DeclarativeBase
 from sqlalchemy.sql.schema import CallableColumnDefault
 
+from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.preset.internal_router import (
     PresetCreateRequest,
     PresetUpdateRequest,
@@ -28,6 +29,7 @@ from tracecat.agent.preset.schemas import (
     build_subagent_eligibility,
     is_inherited_model,
 )
+from tracecat.agent.preset.service import resolve_legacy_enable_thinking
 from tracecat.agent.preset.types import EffectivePresetTools
 from tracecat.agent.subagents import (
     AgentSubagentsConfig,
@@ -89,7 +91,7 @@ def test_agent_preset_create_trims_required_fields() -> None:
         tool_approvals=None,
         mcp_integrations=None,
         retries=3,
-        enable_thinking=True,
+        reasoning_effort=ReasoningLevel.MEDIUM,
     )
 
     assert payload.name == "Triage preset"
@@ -181,7 +183,19 @@ def test_internal_agent_preset_request_schemas_reject_invalid_catalog_id(
         )
 
 
-def test_agent_preset_read_schema_accepts_legacy_whitespace_model_fields() -> None:
+@pytest.mark.parametrize(
+    ("thinking_fields", "expected"),
+    [
+        ({"reasoning_effort": "xhigh"}, ReasoningLevel.XHIGH),
+        # Rows written before reasoning_effort carry only the legacy flag.
+        ({"enable_thinking": True}, ReasoningLevel.HIGH),
+        ({"enable_thinking": False}, ReasoningLevel.OFF),
+    ],
+    ids=["current", "legacy-on", "legacy-off"],
+)
+def test_agent_preset_read_schema_accepts_legacy_whitespace_model_fields(
+    thinking_fields: dict[str, object], expected: ReasoningLevel
+) -> None:
     payload = AgentPresetRead.model_validate(
         {
             "id": "522b4d28-ae2b-4705-bb53-c3aa9071fe16",
@@ -199,7 +213,7 @@ def test_agent_preset_read_schema_accepts_legacy_whitespace_model_fields() -> No
             "tool_approvals": None,
             "mcp_integrations": None,
             "retries": 3,
-            "enable_thinking": True,
+            **thinking_fields,
             "enable_internet_access": False,
             "current_version_id": None,
             "created_at": "2026-03-09T00:00:00Z",
@@ -209,7 +223,8 @@ def test_agent_preset_read_schema_accepts_legacy_whitespace_model_fields() -> No
 
     assert payload.model_name == "   "
     assert payload.model_provider == "   "
-    assert payload.enable_thinking is True
+    assert payload.reasoning_effort == expected
+    assert payload.enable_thinking is (expected != ReasoningLevel.OFF)
 
 
 def test_agent_preset_read_minimal_exposes_capabilities_and_eligibility() -> None:
@@ -401,13 +416,7 @@ def test_agents_config_rejects_misspelled_subagents_field(
 
 @pytest.mark.parametrize(
     "field_name",
-    [
-        "inherit_default_model",
-        "retries",
-        "enable_thinking",
-        "enable_internet_access",
-        "use_in_chat",
-    ],
+    ["inherit_default_model", "retries", "enable_internet_access", "use_in_chat"],
 )
 def test_agent_preset_update_rejects_null_for_non_nullable_fields(
     field_name: str,
@@ -539,6 +548,42 @@ def test_agent_preset_write_schemas_reject_inherited_model_sentinel() -> None:
     }
 
 
+def test_agent_preset_update_sets_model_default_reasoning_with_null() -> None:
+    explicit_null = AgentPresetUpdate.model_validate({"reasoning_effort": None})
+    omitted = AgentPresetUpdate.model_validate({})
+
+    assert explicit_null.model_dump(exclude_unset=True) == {"reasoning_effort": None}
+    assert omitted.model_dump(exclude_unset=True) == {}
+    # A legacy enable_thinking echo leaves a model-default preset unchanged.
+    assert (
+        resolve_legacy_enable_thinking(
+            AgentPresetUpdate.model_validate({"enable_thinking": True}), None
+        ).model_dump(exclude_unset=True)
+        == {}
+    )
+
+
+def test_new_presets_default_to_the_model_reasoning_level() -> None:
+    create = AgentPresetCreate(
+        name="Triage", model_name="gpt-5", model_provider="openai"
+    )
+    request = PresetCreateRequest(name="Triage")
+
+    assert create.reasoning_effort is None
+    assert request.reasoning_effort is None
+    assert (
+        AgentPresetCreate.model_validate(
+            {
+                "name": "Triage",
+                "model_name": "gpt-5",
+                "model_provider": "openai",
+                "reasoning_effort": "low",
+            }
+        ).reasoning_effort
+        == ReasoningLevel.LOW
+    )
+
+
 @pytest.mark.parametrize(
     "actions, namespaces",
     [
@@ -566,3 +611,67 @@ def test_build_agent_preset_tool_summary(
     assert build_agent_preset_tool_summary(policy) == AgentPresetToolSummary(
         tool_count=len(actions), namespaces=namespaces
     )
+
+
+@pytest.mark.parametrize(
+    ("data", "expected"),
+    [
+        ({"enable_thinking": False}, ReasoningLevel.OFF),
+        ({"enable_thinking": "false"}, ReasoningLevel.OFF),
+        ({"enable_thinking": False, "reasoning_effort": "high"}, ReasoningLevel.HIGH),
+        ({"enable_thinking": True, "reasoning_effort": "max"}, ReasoningLevel.MAX),
+    ],
+    ids=["legacy-off", "legacy-string", "explicit-level-wins", "explicit-max-wins"],
+)
+def test_agent_preset_update_reads_legacy_enable_thinking(
+    data: dict[str, object], expected: ReasoningLevel
+) -> None:
+    update = AgentPresetUpdate.model_validate(data)
+
+    assert update.model_dump(exclude_unset=True) == {"reasoning_effort": expected}
+
+
+@pytest.mark.parametrize("enable_thinking", [True, 1, "true"])
+def test_agent_preset_update_legacy_thinking_on_only_turns_off_presets_on(
+    enable_thinking: object,
+) -> None:
+    update = AgentPresetUpdate.model_validate({"enable_thinking": enable_thinking})
+
+    assert update.model_dump(exclude_unset=True) == {"enable_thinking": True}
+    assert resolve_legacy_enable_thinking(update, ReasoningLevel.OFF).model_dump(
+        exclude_unset=True
+    ) == {"reasoning_effort": ReasoningLevel.HIGH}
+    assert (
+        resolve_legacy_enable_thinking(update, ReasoningLevel.LOW).model_dump(
+            exclude_unset=True
+        )
+        == {}
+    )
+
+
+def test_agent_preset_update_treats_null_enable_thinking_as_unset() -> None:
+    update = AgentPresetUpdate.model_validate({"enable_thinking": None})
+
+    assert update.model_dump(exclude_unset=True) == {}
+
+
+def test_agent_preset_update_rejects_invalid_enable_thinking() -> None:
+    with pytest.raises(ValidationError):
+        AgentPresetUpdate.model_validate({"enable_thinking": "sometimes"})
+
+
+@pytest.mark.parametrize(
+    ("enable_thinking", "dumped"),
+    [
+        (True, {"enable_thinking": True}),
+        (False, {"reasoning_effort": ReasoningLevel.OFF}),
+    ],
+)
+def test_internal_update_request_forwards_legacy_enable_thinking(
+    enable_thinking: bool, dumped: dict[str, object]
+) -> None:
+    # Registry callers reach AgentPresetUpdate through the internal router.
+    request = PresetUpdateRequest(enable_thinking=enable_thinking)
+    update = AgentPresetUpdate(**request.model_dump(exclude_unset=True))
+
+    assert update.model_dump(exclude_unset=True) == dumped

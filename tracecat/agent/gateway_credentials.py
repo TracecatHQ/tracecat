@@ -23,6 +23,8 @@ from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.agent.access.effective import effective_catalog_ids
+from tracecat.agent.bedrock import BEDROCK_FOUNDATION_MODEL_METADATA_KEY
+from tracecat.agent.catalog.matching import AZURE_MODEL_ID_METADATA_KEY
 from tracecat.auth.secrets import get_db_encryption_key
 from tracecat.auth.types import Role
 from tracecat.authz.controls import check_scopes
@@ -68,10 +70,16 @@ class _CloudTargetKey:
 _CLOUD_PROVIDER_TARGET_KEYS: dict[CloudProviderSlug, tuple[_CloudTargetKey, ...]] = {
     "bedrock": (
         _CloudTargetKey("inference_profile_id", "AWS_INFERENCE_PROFILE_ID"),
+        _CloudTargetKey(
+            BEDROCK_FOUNDATION_MODEL_METADATA_KEY, "AWS_FOUNDATION_MODEL_ID"
+        ),
         _CloudTargetKey("model_id", "AWS_MODEL_ID"),
         _CloudTargetKey("use_converse", "AWS_BEDROCK_USE_CONVERSE"),
     ),
-    "azure_openai": (_CloudTargetKey("deployment_name", "AZURE_DEPLOYMENT_NAME"),),
+    "azure_openai": (
+        _CloudTargetKey("deployment_name", "AZURE_DEPLOYMENT_NAME"),
+        _CloudTargetKey(AZURE_MODEL_ID_METADATA_KEY, "AZURE_MODEL_ID"),
+    ),
     "azure_ai": (_CloudTargetKey("azure_ai_model_name", "AZURE_AI_MODEL_NAME"),),
     "vertex_ai": (_CloudTargetKey("vertex_model", "VERTEX_AI_MODEL"),),
 }

@@ -19,6 +19,7 @@ from litellm.exceptions import (
     APIConnectionError,
     AuthenticationError,
     BadGatewayError,
+    ContextWindowExceededError,
     InternalServerError,
     MidStreamFallbackError,
     PermissionDeniedError,
@@ -60,9 +61,11 @@ from tracecat.agent.gateway_providers import (
     resolve_gateway_provider_config,
     strip_openai_version_suffix,
 )
+from tracecat.agent.gateway_reasoning import send_reasoning_level_as_provider_parameter
 from tracecat.agent.litellm_compat import apply_patch
 from tracecat.agent.llm_routing import get_litellm_route_model
 from tracecat.agent.preset.types import AgentPresetVersionRef
+from tracecat.agent.sandbox.llm_reasoning import keep_only_output_config_effort
 from tracecat.agent.tokens import verify_llm_token
 from tracecat.agent.usage.parsers import usage_from_chat_completions
 from tracecat.agent.usage.service import record_llm_usage
@@ -159,12 +162,21 @@ def _strip_non_anthropic_beta_request_metadata(request: Request) -> None:
         request.__dict__.pop("_url", None)
 
 
-def _strip_non_anthropic_beta_payload_fields(data: dict) -> None:
-    """Remove Anthropic/Claude SDK-only request fields for non-Anthropic providers."""
+def _strip_non_anthropic_beta_payload_fields(
+    data: dict, call_type: CallTypesLiteral
+) -> None:
+    """Remove Anthropic/Claude SDK-only request fields for non-Anthropic providers.
+
+    A Messages request keeps ``output_config.effort``, which LiteLLM sends to
+    Claude on other clouds.
+    """
     data.pop("anthropic_beta", None)
     data.pop("context_management", None)
-    data.pop("output_config", None)
     data.pop("output_format", None)
+    if call_type == "anthropic_messages":
+        keep_only_output_config_effort(data)
+    else:
+        data.pop("output_config", None)
 
 
 async def _request_model(request: Request) -> str | None:
@@ -522,6 +534,12 @@ class _GatewayUnavailableHTTPException(HTTPException):
     type = "tracecat_llm_deployment_unavailable"
 
 
+class _ContextWindowExceededHTTPException(HTTPException):
+    """Type a prompt the provider rejected as larger than the model's context window."""
+
+    type = "tracecat_llm_context_window_exceeded"
+
+
 class _ProviderUnavailableHTTPException(HTTPException):
     """Attribute an upstream provider 5xx or connection failure to the provider."""
 
@@ -723,6 +741,12 @@ class TracecatCallbackHandler(CustomLogger):
                 ),
                 detail="The LLM provider is temporarily unavailable; retry later",
             )
+        elif isinstance(original_exception, ContextWindowExceededError):
+            replacement = _ContextWindowExceededHTTPException(
+                status_code=400,
+                # Runtimes detect overflow by these phrases; keep both.
+                detail="Prompt is too long: the request exceeds the model's context window",
+            )
         else:
             return None
 
@@ -747,7 +771,7 @@ class TracecatCallbackHandler(CustomLogger):
         data: dict,
         call_type: CallTypesLiteral,
     ):
-        del cache, call_type
+        del cache
         metadata = cast(LLMTokenAuthMetadata, user_api_key_dict.metadata)
 
         workspace_id = WorkspaceID(metadata["workspace_id"])
@@ -818,13 +842,20 @@ class TracecatCallbackHandler(CustomLogger):
             data["api_base"] = base_url
 
         if provider != "anthropic":
-            _strip_non_anthropic_beta_payload_fields(data)
+            _strip_non_anthropic_beta_payload_fields(data, call_type)
 
         model_settings = _filter_allowed_model_settings(
             model_settings_source,
             provider=provider,
         )
         data.update(model_settings)
+        if call_type == "anthropic_messages":
+            target_model = creds.get("AWS_FOUNDATION_MODEL_ID") or creds.get(
+                "AZURE_MODEL_ID"
+            )
+            send_reasoning_level_as_provider_parameter(
+                data, provider, target_model=target_model
+            )
 
         if provider == CUSTOM_MODEL_PROVIDER_SLUG:
             # Custom providers expose the OpenAI-compatible protocol. Make the
@@ -849,8 +880,9 @@ class TracecatCallbackHandler(CustomLogger):
                 self._outbound_http_handler = OutboundLLMHTTPHandler()
             data["client"] = self._outbound_http_handler.azure_cloudflare_client(data)
 
-        # Strip after model_settings merge so they can't be re-added
-        if provider == "bedrock":
+        # Strip after model_settings merge so they can't be re-added. Messages
+        # requests keep the agent's thinking level, which Bedrock Claude reads.
+        if provider == "bedrock" and call_type != "anthropic_messages":
             _strip_bedrock_unsupported_params(data)
 
         _attach_usage_route(
@@ -1181,6 +1213,8 @@ def _inject_provider_credentials(
             )
             if inference_profile_id := creds.get("AWS_INFERENCE_PROFILE_ID"):
                 data["model"] = f"{bedrock_prefix}/{inference_profile_id}"
+                if foundation_id := creds.get("AWS_FOUNDATION_MODEL_ID"):
+                    data["base_model"] = foundation_id
             elif model_id := creds.get("AWS_MODEL_ID"):
                 data["model"] = f"{bedrock_prefix}/{model_id}"
             else:
@@ -1224,6 +1258,10 @@ def _inject_provider_credentials(
             data["api_base"] = base
             data["api_version"] = version
             data["model"] = f"azure/{deployment}"
+            if (azure_model_id := creds.get("AZURE_MODEL_ID")) and (
+                azure_model_id != deployment
+            ):
+                data["base_model"] = f"azure/{azure_model_id}"
 
         case "azure_ai":
             base = creds.get("AZURE_API_BASE")

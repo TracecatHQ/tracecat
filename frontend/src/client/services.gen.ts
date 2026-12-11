@@ -631,6 +631,8 @@ import type {
   CaseViewsUnpinCaseViewResponse,
   CaseViewsUpdateCaseViewData,
   CaseViewsUpdateCaseViewResponse,
+  ClearCatalogModelMatchData,
+  ClearCatalogModelMatchResponse,
   ContentPackGetContentPackData,
   ContentPackGetContentPackResponse,
   ContentPackInstallContentPackData,
@@ -708,6 +710,8 @@ import type {
   FormsValidateFormResponse,
   GetCatalogEntryData,
   GetCatalogEntryResponse,
+  GetCatalogModelMatchData,
+  GetCatalogModelMatchResponse,
   GetCustomProviderData,
   GetCustomProviderResponse,
   GetWorkspaceModelAccessData,
@@ -1091,6 +1095,8 @@ import type {
   ServiceAccountsUpdateOrganizationServiceAccountResponse,
   ServiceAccountsUpdateWorkspaceServiceAccountData,
   ServiceAccountsUpdateWorkspaceServiceAccountResponse,
+  SetCatalogModelMatchData,
+  SetCatalogModelMatchResponse,
   SettingsCheckIpAllowlistData,
   SettingsCheckIpAllowlistResponse,
   SettingsGetAgentOtelSettingsResponse,
@@ -3823,6 +3829,82 @@ export const deleteCatalogEntry = (
   return __request(OpenAPI, {
     method: "DELETE",
     url: "/organization/agent-catalog/{catalog_id}",
+    path: {
+      catalog_id: data.catalogId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Catalog Model Match
+ * Return a custom-provider catalog row's current models.dev link and suggestions.
+ * @param data The data for the request.
+ * @param data.catalogId
+ * @param data.limit
+ * @returns CatalogModelMatchRead Successful Response
+ * @throws ApiError
+ */
+export const getCatalogModelMatch = (
+  data: GetCatalogModelMatchData
+): CancelablePromise<GetCatalogModelMatchResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/organization/agent-catalog/{catalog_id}/model-match",
+    path: {
+      catalog_id: data.catalogId,
+    },
+    query: {
+      limit: data.limit,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Set Catalog Model Match
+ * Confirm or change a custom-provider catalog row's models.dev base model link.
+ * @param data The data for the request.
+ * @param data.catalogId
+ * @param data.requestBody
+ * @returns AgentCatalogRead Successful Response
+ * @throws ApiError
+ */
+export const setCatalogModelMatch = (
+  data: SetCatalogModelMatchData
+): CancelablePromise<SetCatalogModelMatchResponse> => {
+  return __request(OpenAPI, {
+    method: "PUT",
+    url: "/organization/agent-catalog/{catalog_id}/model-match",
+    path: {
+      catalog_id: data.catalogId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Clear Catalog Model Match
+ * Clear a custom-provider catalog row's models.dev link.
+ * @param data The data for the request.
+ * @param data.catalogId
+ * @returns AgentCatalogRead Successful Response
+ * @throws ApiError
+ */
+export const clearCatalogModelMatch = (
+  data: ClearCatalogModelMatchData
+): CancelablePromise<ClearCatalogModelMatchResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/organization/agent-catalog/{catalog_id}/model-match",
     path: {
       catalog_id: data.catalogId,
     },

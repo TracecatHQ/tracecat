@@ -627,8 +627,8 @@ secrets, OAuth integrations and variables in the `default` environment.
 - `prepare_skill_upload(workspace_id, files, skill_id=None, name=None, description=None)`
 - `complete_skill_upload(workspace_id, skill_id, base_revision, files)`
 - `publish_skill(workspace_id, skill_id)`
-- `create_agent_preset(workspace_id, name, slug=None, description=None, instructions=None, inherit_default_model=None, model_name=None, model_provider=None, base_url=None, output_type=None, actions=None, namespaces=None, tool_approvals=None, tool_tunnels=None, mcp_integration_ids=None, retries=None, enable_thinking=None, enable_internet_access=None, skills=None, subagents=None, resource_bindings=None)`
-- `update_agent_preset(workspace_id, preset_slug, name=None, slug=None, description=None, instructions=None, inherit_default_model=None, model_name=None, model_provider=None, base_url=None, output_type=None, clear_output_type=False, actions=None, namespaces=None, tool_approvals=None, tool_tunnels=None, mcp_integration_ids=None, retries=None, enable_thinking=None, enable_internet_access=None, skills=None, subagents=None, resource_bindings=None)`
+- `create_agent_preset(workspace_id, name, slug=None, description=None, instructions=None, inherit_default_model=None, model_name=None, model_provider=None, base_url=None, output_type=None, actions=None, namespaces=None, tool_approvals=None, tool_tunnels=None, mcp_integration_ids=None, retries=None, reasoning_effort=None, enable_thinking=None, enable_internet_access=None, skills=None, subagents=None, resource_bindings=None)`
+- `update_agent_preset(workspace_id, preset_slug, name=None, slug=None, description=None, instructions=None, inherit_default_model=None, model_name=None, model_provider=None, base_url=None, output_type=None, clear_output_type=False, actions=None, namespaces=None, tool_approvals=None, tool_tunnels=None, mcp_integration_ids=None, retries=None, reasoning_effort=None, clear_reasoning_effort=False, enable_thinking=None, enable_internet_access=None, skills=None, subagents=None, resource_bindings=None)`
 - `list_agent_presets(workspace_id, limit=20, cursor=None)`
 - `get_agent_preset(workspace_id, preset_slug)`
 - `list_agent_preset_approver_options(workspace_id, search=None, limit=20, cursor=None)`
@@ -670,3 +670,14 @@ has its `action` and that action's registry `requires_approval` default.
 `tool_approvals` uses the first rule found: the exact `tools[].name`, then the
 tool's older names after a resource rename (`tools[].rule_names`, in order),
 then the action, then the registry default.
+
+### Agent catalog model matching
+
+Custom-provider catalog rows (OpenRouter, LiteLLM, vLLM, Ollama, and generic
+custom providers) are matched against the bundled `models.dev` snapshot at
+discovery time, with the link stored separately from `model_metadata` so
+refreshes never overwrite an admin's confirmed or cleared choice.
+
+- `suggest_agent_catalog_model_match(catalog_id, org_id=None, limit=5)` returns the row's current `matched_base_model`, `matched_base_model_source` (`auto`, `manual`, `cleared`, or null), and ranked `models.dev` base-model suggestions; needs `agent:read`
+- `set_agent_catalog_model_match(catalog_id, base_model, org_id=None)` confirms or changes the row's canonical `models.dev` base model (`matched_base_model_source="manual"`); needs `agent:update`
+- `clear_agent_catalog_model_match(catalog_id, org_id=None)` clears the link (`matched_base_model=None`, `matched_base_model_source="cleared"`) so future refreshes do not re-suggest it and facts fall back to server-reported metadata and defaults; needs `agent:update`

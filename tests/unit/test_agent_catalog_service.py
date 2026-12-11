@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from datetime import date
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import orjson
@@ -18,11 +19,20 @@ from tracecat.agent.bedrock import (
     BedrockSubscription,
     BedrockSubscriptionStatus,
 )
+from tracecat.agent.catalog import model_lookup
+from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.catalog.schemas import (
     BedrockCatalogUpdate,
 )
 from tracecat.agent.catalog.service import AgentCatalogService
-from tracecat.agent.catalog.types import ModelKey, ModelLifecycle, ModelReplacement
+from tracecat.agent.catalog.types import (
+    CatalogModelFacts,
+    ModelKey,
+    ModelLifecycle,
+    ModelReplacement,
+    ModelSelection,
+)
+from tracecat.agent.common.types import SandboxAgentConfig
 from tracecat.auth.types import Role
 from tracecat.contexts import ctx_role
 from tracecat.db.models import (
@@ -315,6 +325,168 @@ async def test_get_catalog_entry_rejects_other_org(
 
 
 @pytest.mark.anyio
+async def test_query_selected_model_facts_resolves_the_selected_row(
+    session: AsyncSession,
+    svc_organization: Organization,
+) -> None:
+    other_org = await _other_org(session)
+    provider = await _custom_provider(session, svc_organization.id)
+    platform_row = _catalog(
+        None,
+        "openai",
+        "synthetic-platform-model",
+        metadata={"max_input_tokens": 400_000},
+    )
+    org_row = _catalog(
+        svc_organization.id,
+        "openai",
+        "synthetic-platform-model",
+        custom_provider_id=provider.id,
+        metadata={"max_input_tokens": 32_768},
+    )
+    other_row = _catalog(other_org.id, "bedrock", "synthetic-other-model")
+    session.add_all([platform_row, org_row, other_row])
+    await session.commit()
+
+    async def window(
+        catalog_id: uuid.UUID | None, model_name: str = "synthetic-platform-model"
+    ) -> int | None:
+        [facts] = await model_lookup.query_selected_model_facts(
+            session,
+            org_id=svc_organization.id,
+            selections=[ModelSelection(catalog_id, "openai", model_name)],
+        )
+        return facts.max_input_tokens
+
+    assert await window(org_row.id) == 32_768
+    assert await window(platform_row.id) == 400_000
+    # Without a catalog ID only the platform row matches, never an org's row.
+    assert await window(None) == 400_000
+    assert await window(None, "synthetic-unknown-model") is None
+    assert await window(other_row.id) is None
+
+
+@pytest.mark.anyio
+async def test_load_selected_model_facts_keeps_selection_order(
+    session: AsyncSession,
+    svc_organization: Organization,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    @asynccontextmanager
+    async def use_test_session(**_: object) -> AsyncIterator[AsyncSession]:
+        yield session
+
+    monkeypatch.setattr(
+        model_lookup, "get_async_session_tenant_context_manager", use_test_session
+    )
+    small = _catalog(
+        None, "openai", "synthetic-small-model", metadata={"max_input_tokens": 8_000}
+    )
+    large = _catalog(
+        None,
+        "openai",
+        "synthetic-large-model",
+        metadata={
+            "max_input_tokens": 400_000,
+            "max_output_tokens": 64_000,
+            "supports_reasoning": True,
+        },
+    )
+    session.add_all([small, large])
+    await session.commit()
+
+    lookups: list[int] = []
+    lookup = model_lookup.query_selected_model_facts
+
+    async def counted_lookup(
+        session: AsyncSession, **kwargs: Any
+    ) -> list[CatalogModelFacts]:
+        lookups.append(len(kwargs["selections"]))
+        return await lookup(session, **kwargs)
+
+    monkeypatch.setattr(model_lookup, "query_selected_model_facts", counted_lookup)
+    large_selection = SandboxAgentConfig(
+        model_name="synthetic-large-model",
+        model_provider="openai",
+        catalog_id=large.id,
+    )
+
+    facts = await model_lookup.load_selected_model_facts(
+        svc_organization.id,
+        [
+            large_selection,
+            SandboxAgentConfig(model_name="synthetic-unknown", model_provider="openai"),
+            SandboxAgentConfig(
+                model_name="synthetic-small-model", model_provider="openai"
+            ),
+            large_selection,
+        ],
+    )
+
+    assert facts == [
+        CatalogModelFacts(
+            max_input_tokens=400_000, max_output_tokens=64_000, supports_reasoning=True
+        ),
+        CatalogModelFacts(),
+        CatalogModelFacts(max_input_tokens=8_000),
+        CatalogModelFacts(
+            max_input_tokens=400_000, max_output_tokens=64_000, supports_reasoning=True
+        ),
+    ]
+    # Every agent's model comes from one lookup.
+    assert lookups == [4]
+
+
+@pytest.mark.parametrize(
+    ("metadata", "expected"),
+    [
+        pytest.param(
+            {
+                "max_input_tokens": 200_000,
+                "max_output_tokens": 64_000,
+                "supports_reasoning": True,
+                "supports_vision": False,
+                "reasoning_levels": ["off", "high"],
+            },
+            CatalogModelFacts(
+                max_input_tokens=200_000,
+                max_output_tokens=64_000,
+                supports_reasoning=True,
+                supports_vision=False,
+                reasoning_levels=(ReasoningLevel.OFF, ReasoningLevel.HIGH),
+            ),
+            id="all",
+        ),
+        pytest.param(
+            {"max_input_tokens": 128_000},
+            CatalogModelFacts(max_input_tokens=128_000),
+            id="window-only",
+        ),
+        pytest.param(
+            {
+                "max_input_tokens": "128000",
+                "max_output_tokens": True,
+                "supports_reasoning": "yes",
+                "reasoning_levels": ["bogus"],
+            },
+            CatalogModelFacts(),
+            id="wrong-types",
+        ),
+        pytest.param(
+            {"max_input_tokens": 0, "max_output_tokens": -1},
+            CatalogModelFacts(),
+            id="non-positive",
+        ),
+        pytest.param(None, CatalogModelFacts(), id="no-row"),
+    ],
+)
+def test_catalog_model_facts_from_metadata(
+    metadata: dict[str, object] | None, expected: CatalogModelFacts
+) -> None:
+    assert CatalogModelFacts.from_metadata(metadata) == expected
+
+
+@pytest.mark.anyio
 async def test_org_catalog_entry_crud_lifecycle(
     session: AsyncSession,
     svc_organization: Organization,
@@ -329,10 +501,12 @@ async def test_org_catalog_entry_crud_lifecycle(
             metadata={
                 "deployment_name": "gpt-4o",
                 "display_name": "Customer GPT-4o",
-                "max_input_tokens": 128_000,
             },
         )
         assert row.organization_id == org_id and row.custom_provider_id is None
+        assert row.model_metadata is not None
+        assert row.model_metadata["base_model"] == "openai/gpt-4o"
+        assert row.model_metadata["max_input_tokens"] > 0
 
         # Duplicate creation rejected
         with pytest.raises(TracecatValidationError):
@@ -344,7 +518,7 @@ async def test_org_catalog_entry_crud_lifecycle(
             )
         await session.refresh(row)
 
-        # Partial update merges while preserving unspecified metadata keys
+        # Partial update preserves user metadata while clearing stale derived facts on retarget
         updated = await service.update_catalog_entry(
             row,
             org_id=org_id,
@@ -354,7 +528,6 @@ async def test_org_catalog_entry_crud_lifecycle(
         assert updated.model_metadata == {
             "deployment_name": "gpt-4o-updated",
             "display_name": "Customer GPT-4o",
-            "max_input_tokens": 128_000,
         }
 
         # Provider mismatch rejected
@@ -1209,3 +1382,218 @@ async def test_resolve_model_replacement_reads_only_what_the_status_needs(
 
     assert read_setting.called is reads_setting
     assert lookup.called is looks_up_replacement
+
+
+@pytest.mark.anyio
+async def test_cloud_catalog_create_and_retarget_enrich_and_clear_facts(
+    session: AsyncSession,
+    svc_organization: Organization,
+) -> None:
+    with _acting_as(svc_organization.id):
+        service = AgentCatalogService(session=session)
+        created = await service.create_catalog_entry(
+            org_id=svc_organization.id,
+            model_provider="vertex_ai",
+            model_name="prod-claude",
+            metadata={"vertex_model": "claude-sonnet-4-6"},
+        )
+        assert created.model_metadata is not None
+        assert created.model_metadata["base_model"] == "anthropic/claude-sonnet-4-6"
+        assert created.model_metadata["max_input_tokens"] > 0
+        assert created.model_metadata["max_output_tokens"] > 0
+        assert created.model_metadata["input_cost_per_token"] > 0
+        assert "high" in created.model_metadata["reasoning_levels"]
+
+        # Retargeting to an unknown Vertex model clears stale derived facts and prices.
+        retargeted = await service.update_catalog_entry(
+            created,
+            org_id=svc_organization.id,
+            expected_provider="vertex_ai",
+            metadata={"vertex_model": "unknown-custom-vertex-model"},
+        )
+        assert retargeted.model_metadata is not None
+        assert (
+            retargeted.model_metadata["vertex_model"] == "unknown-custom-vertex-model"
+        )
+        assert "max_input_tokens" not in retargeted.model_metadata
+        assert "input_cost_per_token" not in retargeted.model_metadata
+        assert "reasoning_levels" not in retargeted.model_metadata
+        assert "base_model" not in retargeted.model_metadata
+
+
+@pytest.mark.anyio
+async def test_custom_model_match_lifecycle_and_refresh_preservation(
+    session: AsyncSession,
+    svc_organization: Organization,
+) -> None:
+    from tracecat.agent.catalog.enums import ModelMatchSource, ReasoningLevel
+    from tracecat.agent.catalog.model_lookup import query_selected_model_facts
+    from tracecat.agent.catalog.types import ModelSelection
+    from tracecat.exceptions import TracecatValidationError
+
+    service = AgentCatalogService(session=session)
+
+    # Initial discovery auto-suggests base models for OpenRouter and vLLM.
+    await service.upsert_discovered_models(
+        org_id=svc_organization.id,
+        custom_provider_id=None,
+        model_provider="openrouter",
+        models=[
+            {
+                "id": "anthropic/claude-sonnet-4.6",
+                "context_length": 100_000,
+            }
+        ],
+    )
+    await service.upsert_discovered_models(
+        org_id=svc_organization.id,
+        custom_provider_id=None,
+        model_provider="vllm",
+        models=[
+            {
+                "id": "prod-qwen",
+                "root": "Qwen/Qwen3-32B",
+                "max_model_len": 65_536,
+            }
+        ],
+    )
+    await session.commit()
+
+    or_row = (
+        await session.execute(
+            select(AgentCatalog).where(
+                AgentCatalog.organization_id == svc_organization.id,
+                AgentCatalog.model_provider == "openrouter",
+                AgentCatalog.model_name == "anthropic/claude-sonnet-4.6",
+            )
+        )
+    ).scalar_one()
+    vllm_row = (
+        await session.execute(
+            select(AgentCatalog).where(
+                AgentCatalog.organization_id == svc_organization.id,
+                AgentCatalog.model_provider == "vllm",
+                AgentCatalog.model_name == "prod-qwen",
+            )
+        )
+    ).scalar_one()
+
+    assert or_row.matched_base_model == "anthropic/claude-sonnet-4-6"
+    assert or_row.matched_base_model_source == ModelMatchSource.AUTO.value
+    assert vllm_row.matched_base_model == "alibaba/qwen3-32b"
+    assert vllm_row.matched_base_model_source == ModelMatchSource.AUTO.value
+
+    # Linked models.dev facts win over server-reported metadata.
+    (vllm_facts,) = await query_selected_model_facts(
+        session,
+        org_id=svc_organization.id,
+        selections=[ModelSelection(vllm_row.id, "vllm", "prod-qwen")],
+    )
+    assert vllm_facts.max_input_tokens is not None
+    assert vllm_facts.max_input_tokens != 65_536
+
+    with _acting_as(svc_organization.id):
+        # Suggest returns current state + ranked candidates.
+        suggested = await service.suggest_catalog_model_match(
+            org_id=svc_organization.id,
+            catalog_id=vllm_row.id,
+            limit=5,
+        )
+        assert suggested.matched_base_model == "alibaba/qwen3-32b"
+        assert suggested.matched_base_model_source == ModelMatchSource.AUTO
+        assert len(suggested.suggestions) >= 1
+
+        # Admin confirms a different canonical model on the OpenRouter row.
+        confirmed = await service.set_catalog_model_match(
+            org_id=svc_organization.id,
+            catalog_id=or_row.id,
+            base_model="anthropic/claude-opus-4-6",
+        )
+        assert confirmed.matched_base_model == "anthropic/claude-opus-4-6"
+        assert confirmed.matched_base_model_source == ModelMatchSource.MANUAL.value
+
+        # Admin clears the vLLM link.
+        cleared = await service.clear_catalog_model_match(
+            org_id=svc_organization.id,
+            catalog_id=vllm_row.id,
+        )
+        assert cleared.matched_base_model is None
+        assert cleared.matched_base_model_source == ModelMatchSource.CLEARED.value
+        await session.commit()
+
+        # Unknown base_model is rejected.
+        with pytest.raises(TracecatValidationError, match="Unknown canonical"):
+            await service.set_catalog_model_match(
+                org_id=svc_organization.id,
+                catalog_id=vllm_row.id,
+                base_model="not-a-lab/nonexistent-model",
+            )
+
+        # Platform and cloud rows are rejected.
+        cloud_row = await service.create_catalog_entry(
+            org_id=svc_organization.id,
+            model_provider="vertex_ai",
+            model_name="cloud-claude",
+            metadata={"vertex_model": "claude-sonnet-4-6"},
+        )
+        with pytest.raises(TracecatValidationError, match="matched automatically"):
+            await service.set_catalog_model_match(
+                org_id=svc_organization.id,
+                catalog_id=cloud_row.id,
+                base_model="anthropic/claude-sonnet-4-6",
+            )
+
+    # Refresh updates model_metadata but preserves manual and cleared links.
+    await service.upsert_discovered_models(
+        org_id=svc_organization.id,
+        custom_provider_id=None,
+        model_provider="openrouter",
+        models=[
+            {
+                "id": "anthropic/claude-sonnet-4.6",
+                "context_length": 250_000,
+                "refreshed": True,
+            }
+        ],
+    )
+    await service.upsert_discovered_models(
+        org_id=svc_organization.id,
+        custom_provider_id=None,
+        model_provider="vllm",
+        models=[
+            {
+                "id": "prod-qwen",
+                "root": "Qwen/Qwen3-32B",
+                "max_model_len": 98_304,
+            }
+        ],
+    )
+    await session.commit()
+    await session.refresh(or_row)
+    await session.refresh(vllm_row)
+
+    assert or_row.model_metadata is not None
+    assert or_row.model_metadata["refreshed"] is True
+    assert or_row.matched_base_model == "anthropic/claude-opus-4-6"
+    assert or_row.matched_base_model_source == ModelMatchSource.MANUAL.value
+
+    assert vllm_row.model_metadata is not None
+    assert vllm_row.model_metadata["max_model_len"] == 98_304
+    assert vllm_row.matched_base_model is None
+    assert vllm_row.matched_base_model_source == ModelMatchSource.CLEARED.value
+
+    # Cleared row falls back to server-reported max_model_len.
+    (cleared_facts, manual_facts) = await query_selected_model_facts(
+        session,
+        org_id=svc_organization.id,
+        selections=[
+            ModelSelection(vllm_row.id, "vllm", "prod-qwen"),
+            ModelSelection(or_row.id, "openrouter", "anthropic/claude-sonnet-4.6"),
+        ],
+    )
+    assert cleared_facts.max_input_tokens == 98_304
+    assert cleared_facts.max_output_tokens is None
+
+    # Confirmed manual row inherits linked models.dev reasoning levels.
+    assert manual_facts.reasoning_levels is not None
+    assert ReasoningLevel.HIGH in manual_facts.reasoning_levels

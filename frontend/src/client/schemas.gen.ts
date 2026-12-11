@@ -1514,6 +1514,27 @@ export const $AgentCatalogRead = {
       ],
       title: "Model Metadata",
     },
+    matched_base_model: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Matched Base Model",
+    },
+    matched_base_model_source: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ModelMatchSource",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
     lifecycle: {
       anyOf: [
         {
@@ -1527,6 +1548,23 @@ export const $AgentCatalogRead = {
         "Deprecation of a platform model; ``None`` while it is current.",
       readOnly: true,
     },
+    reasoning_levels: {
+      anyOf: [
+        {
+          items: {
+            $ref: "#/components/schemas/ReasoningLevel",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Reasoning Levels",
+      description:
+        "Reasoning efforts the model accepts; ``None`` when unknown.",
+      readOnly: true,
+    },
   },
   type: "object",
   required: [
@@ -1537,6 +1575,7 @@ export const $AgentCatalogRead = {
     "model_name",
     "model_metadata",
     "lifecycle",
+    "reasoning_levels",
   ],
   title: "AgentCatalogRead",
   description: "Single catalog model entry.",
@@ -3481,10 +3520,15 @@ export const $AgentPresetCreate = {
       title: "Retries",
       default: 3,
     },
-    enable_thinking: {
-      type: "boolean",
-      title: "Enable Thinking",
-      default: true,
+    reasoning_effort: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ReasoningLevel",
+        },
+        {
+          type: "null",
+        },
+      ],
     },
     enable_internet_access: {
       type: "boolean",
@@ -3849,10 +3893,15 @@ export const $AgentPresetRead = {
       title: "Retries",
       default: 3,
     },
-    enable_thinking: {
-      type: "boolean",
-      title: "Enable Thinking",
-      default: true,
+    reasoning_effort: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ReasoningLevel",
+        },
+        {
+          type: "null",
+        },
+      ],
     },
     enable_internet_access: {
       type: "boolean",
@@ -3953,9 +4002,25 @@ export const $AgentPresetRead = {
       format: "date-time",
       title: "Updated At",
     },
+    enable_thinking: {
+      type: "boolean",
+      title: "Enable Thinking",
+      description:
+        "Deprecated: API readers written before ``reasoning_effort`` read this.",
+      deprecated: true,
+      readOnly: true,
+    },
   },
   type: "object",
-  required: ["id", "workspace_id", "name", "slug", "created_at", "updated_at"],
+  required: [
+    "id",
+    "workspace_id",
+    "name",
+    "slug",
+    "created_at",
+    "updated_at",
+    "enable_thinking",
+  ],
   title: "AgentPresetRead",
   description: "API model for reading agent presets.",
 } as const
@@ -4779,16 +4844,15 @@ export const $AgentPresetUpdate = {
       ],
       title: "Retries",
     },
-    enable_thinking: {
+    reasoning_effort: {
       anyOf: [
         {
-          type: "boolean",
+          $ref: "#/components/schemas/ReasoningLevel",
         },
         {
           type: "null",
         },
       ],
-      title: "Enable Thinking",
     },
     enable_internet_access: {
       anyOf: [
@@ -4829,6 +4893,20 @@ export const $AgentPresetUpdate = {
         },
       ],
       title: "Resource Bindings",
+    },
+    enable_thinking: {
+      anyOf: [
+        {
+          type: "boolean",
+          const: true,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Enable Thinking",
+      description:
+        "Deprecated: use reasoning_effort. True turns a preset at off on.",
     },
   },
   type: "object",
@@ -5295,10 +5373,15 @@ export const $AgentPresetVersionRead = {
       title: "Retries",
       default: 3,
     },
-    enable_thinking: {
-      type: "boolean",
-      title: "Enable Thinking",
-      default: true,
+    reasoning_effort: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ReasoningLevel",
+        },
+        {
+          type: "null",
+        },
+      ],
     },
     enable_internet_access: {
       type: "boolean",
@@ -5376,6 +5459,14 @@ export const $AgentPresetVersionRead = {
       format: "date-time",
       title: "Updated At",
     },
+    enable_thinking: {
+      type: "boolean",
+      title: "Enable Thinking",
+      description:
+        "Deprecated: API readers written before ``reasoning_effort`` read this.",
+      deprecated: true,
+      readOnly: true,
+    },
   },
   type: "object",
   required: [
@@ -5386,6 +5477,7 @@ export const $AgentPresetVersionRead = {
     "restore_skills",
     "created_at",
     "updated_at",
+    "enable_thinking",
   ],
   title: "AgentPresetVersionRead",
   description: "Full response model for an immutable preset version.",
@@ -18808,6 +18900,74 @@ export const $CatalogMappingSelection = {
   title: "CatalogMappingSelection",
   description:
     "User-selected target catalog row for one source catalog reference.",
+} as const
+
+export const $CatalogModelMatchRead = {
+  properties: {
+    catalog_id: {
+      type: "string",
+      format: "uuid",
+      title: "Catalog Id",
+    },
+    model_provider: {
+      type: "string",
+      title: "Model Provider",
+    },
+    model_name: {
+      type: "string",
+      title: "Model Name",
+    },
+    matched_base_model: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Matched Base Model",
+    },
+    matched_base_model_source: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ModelMatchSource",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    suggestions: {
+      items: {
+        $ref: "#/components/schemas/ModelMatchCandidateRead",
+      },
+      type: "array",
+      title: "Suggestions",
+    },
+  },
+  type: "object",
+  required: ["catalog_id", "model_provider", "model_name"],
+  title: "CatalogModelMatchRead",
+  description:
+    "Current models.dev link and ranked suggestions for one custom-provider catalog row.",
+} as const
+
+export const $CatalogModelMatchUpdate = {
+  properties: {
+    base_model: {
+      type: "string",
+      maxLength: 255,
+      minLength: 1,
+      title: "Base Model",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  required: ["base_model"],
+  title: "CatalogModelMatchUpdate",
+  description:
+    "Confirm or change a custom-provider catalog row's canonical models.dev link.",
 } as const
 
 export const $CategoryRead = {
@@ -34550,6 +34710,43 @@ export const $ModelLifecycleStatus = {
   enum: ["deprecated", "retired"],
 } as const
 
+export const $ModelMatchCandidateRead = {
+  properties: {
+    base_model: {
+      type: "string",
+      title: "Base Model",
+    },
+    name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Name",
+    },
+    score: {
+      type: "number",
+      title: "Score",
+    },
+  },
+  type: "object",
+  required: ["base_model", "score"],
+  title: "ModelMatchCandidateRead",
+  description:
+    "One ranked models.dev base-model suggestion for a custom-provider catalog row.",
+} as const
+
+export const $ModelMatchSource = {
+  type: "string",
+  enum: ["auto", "manual", "cleared"],
+  title: "ModelMatchSource",
+  description:
+    "How a custom-provider catalog row's canonical models.dev link was set.",
+} as const
+
 export const $ModelSecretConfig = {
   properties: {
     required: {
@@ -38928,6 +39125,14 @@ export const $RateLimitInfo = {
   title: "RateLimitInfo",
 } as const
 
+export const $ReasoningLevel = {
+  type: "string",
+  enum: ["off", "minimal", "low", "medium", "high", "xhigh", "max"],
+  title: "ReasoningLevel",
+  description:
+    "Reasoning effort a model accepts; member order (none to most) ranks levels.",
+} as const
+
 export const $ReasoningUIPart = {
   properties: {
     type: {
@@ -43108,6 +43313,7 @@ export const $RuntimeErrorKind = {
     "agent.llm.gateway_auth_failed",
     "agent.llm.provider_auth_failed",
     "agent.llm.budget_exceeded",
+    "agent.llm.context_window_exceeded",
     "agent.llm.rate_limited",
     "agent.llm.read_timeout",
     "agent.llm.stream_interrupted",
@@ -62433,6 +62639,27 @@ export const $WorkspaceAgentModelCandidate = {
       ],
       title: "Model Metadata",
     },
+    matched_base_model: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Matched Base Model",
+    },
+    matched_base_model_source: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ModelMatchSource",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
     custom_provider_name: {
       anyOf: [
         {
@@ -62457,6 +62684,23 @@ export const $WorkspaceAgentModelCandidate = {
         "Deprecation of a platform model; ``None`` while it is current.",
       readOnly: true,
     },
+    reasoning_levels: {
+      anyOf: [
+        {
+          items: {
+            $ref: "#/components/schemas/ReasoningLevel",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Reasoning Levels",
+      description:
+        "Reasoning efforts the model accepts; ``None`` when unknown.",
+      readOnly: true,
+    },
   },
   type: "object",
   required: [
@@ -62467,6 +62711,7 @@ export const $WorkspaceAgentModelCandidate = {
     "model_name",
     "model_metadata",
     "lifecycle",
+    "reasoning_levels",
   ],
   title: "WorkspaceAgentModelCandidate",
   description:
@@ -62568,6 +62813,27 @@ export const $WorkspaceAgentModelRead = {
       ],
       title: "Model Metadata",
     },
+    matched_base_model: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Matched Base Model",
+    },
+    matched_base_model_source: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ModelMatchSource",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
     custom_provider_name: {
       anyOf: [
         {
@@ -62603,6 +62869,23 @@ export const $WorkspaceAgentModelRead = {
         "Deprecation of a platform model; ``None`` while it is current.",
       readOnly: true,
     },
+    reasoning_levels: {
+      anyOf: [
+        {
+          items: {
+            $ref: "#/components/schemas/ReasoningLevel",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Reasoning Levels",
+      description:
+        "Reasoning efforts the model accepts; ``None`` when unknown.",
+      readOnly: true,
+    },
   },
   type: "object",
   required: [
@@ -62613,6 +62896,7 @@ export const $WorkspaceAgentModelRead = {
     "model_name",
     "model_metadata",
     "lifecycle",
+    "reasoning_levels",
   ],
   title: "WorkspaceAgentModelRead",
   description:

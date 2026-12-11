@@ -68,6 +68,9 @@ from sqlalchemy.orm import (
 from tracecat import config
 from tracecat.agent.approvals.enums import ApprovalStatus
 from tracecat.agent.approvals.types import PersistedApprovalDecision
+from tracecat.agent.catalog.enums import (
+    ReasoningLevel,
+)
 from tracecat.agent.channels.enums import ChannelAccessPolicy
 from tracecat.agent.control.enums import CommandState, CommandType
 from tracecat.agent.resources.enums import ResourceAccess
@@ -5753,6 +5756,16 @@ class AgentCatalog(Base, TimestampMixin):
     model_provider: Mapped[str] = mapped_column(String(120), nullable=False)
     model_name: Mapped[str] = mapped_column(String(500), nullable=False)
     model_metadata: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    matched_base_model: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True,
+        doc="Canonical models.dev base model ID linked to a custom-provider row",
+    )
+    matched_base_model_source: Mapped[str | None] = mapped_column(
+        String(16),
+        nullable=True,
+        doc="How matched_base_model was set: auto, manual, or cleared",
+    )
     encrypted_config: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     last_refreshed_at: Mapped[datetime | None] = mapped_column(
         TIMESTAMP(timezone=True), nullable=True
@@ -6965,8 +6978,14 @@ class AgentPreset(SoftDeleteMixin, WorkspaceModel):
         default=True,
         server_default=text("true"),
         nullable=False,
-        doc="Whether to enable high thinking for agent runs",
+        doc="Deprecated: kept in sync with reasoning_effort for older app versions",
     )
+    reasoning_effort: Mapped[ReasoningLevel | None] = mapped_column(
+        String(16),
+        nullable=True,
+        doc="Reasoning effort agent runs request; NULL runs the model's default",
+    )
+
     enable_internet_access: Mapped[bool] = mapped_column(
         Boolean,
         default=False,
@@ -7128,8 +7147,14 @@ class AgentPresetVersion(WorkspaceModel):
         default=True,
         server_default=text("true"),
         nullable=False,
-        doc="Whether to enable high thinking for agent runs",
+        doc="Deprecated: kept in sync with reasoning_effort for older app versions",
     )
+    reasoning_effort: Mapped[ReasoningLevel | None] = mapped_column(
+        String(16),
+        nullable=True,
+        doc="Reasoning effort agent runs request; NULL runs the model's default",
+    )
+
     enable_internet_access: Mapped[bool] = mapped_column(
         Boolean,
         default=False,

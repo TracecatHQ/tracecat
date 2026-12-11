@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
@@ -472,6 +473,34 @@ class AgentCustomProviderService(BaseOrgService):
         )
 
 
+_OLLAMA_SHOW_CONCURRENCY = 5
+_OLLAMA_SHOW_MAX_MODELS = 50
+
+
+def _build_gateway_auth_headers(
+    *,
+    api_key: str | None,
+    api_key_header: str | None = None,
+    custom_headers: dict[str, str] | None = None,
+) -> dict[str, str]:
+    """Build outbound auth/custom headers for an OpenAI-compatible gateway request."""
+    headers = custom_headers.copy() if custom_headers else {}
+    if api_key:
+        if not api_key_header:
+            headers["Authorization"] = f"Bearer {api_key}"
+        else:
+            headers[api_key_header] = api_key
+    return headers
+
+
+def _provider_root_url(base_url: str) -> str:
+    """Strip a trailing ``/v1`` segment so native gateway endpoints resolve cleanly."""
+    stripped = base_url.rstrip("/")
+    if stripped.lower().endswith("/v1"):
+        return stripped[:-3]
+    return stripped
+
+
 async def fetch_openai_compatible_models(
     *,
     base_url: str,
@@ -481,12 +510,11 @@ async def fetch_openai_compatible_models(
     timeout: float,
 ) -> httpx.Response:
     """Make a GET /models request against an OpenAI-compatible base URL."""
-    headers = custom_headers.copy() if custom_headers else {}
-    if api_key:
-        if not api_key_header:
-            headers["Authorization"] = f"Bearer {api_key}"
-        else:
-            headers[api_key_header] = api_key
+    headers = _build_gateway_auth_headers(
+        api_key=api_key,
+        api_key_header=api_key_header,
+        custom_headers=custom_headers,
+    )
     async with create_outbound_http_client(
         origin_url=base_url, timeout=timeout
     ) as client:
@@ -494,6 +522,187 @@ async def fetch_openai_compatible_models(
             f"{base_url.rstrip('/')}/models",
             headers=headers,
         )
+
+
+async def enrich_discovered_gateway_models(
+    provider: str,
+    base_url: str,
+    models: list[dict[str, object]],
+    *,
+    api_key: str | None = None,
+    api_key_header: str | None = None,
+    custom_headers: dict[str, str] | None = None,
+) -> list[dict[str, object]]:
+    """Best-effort fetch of server-reported limits/capabilities for gateway models.
+
+    OpenRouter and vLLM return server-reported fields directly in ``/models``.
+    LiteLLM exposes them on ``GET /model/info`` and Ollama exposes them per
+    model on ``POST /api/show``; failures are logged and swallowed so discovery
+    never breaks on older or restricted proxies.
+    """
+    if not models:
+        return models
+    if provider == "litellm":
+        return await _enrich_litellm_models(
+            base_url=base_url,
+            models=models,
+            api_key=api_key,
+            api_key_header=api_key_header,
+            custom_headers=custom_headers,
+        )
+    if provider == "ollama":
+        return await _enrich_ollama_models(
+            base_url=base_url,
+            models=models,
+            api_key=api_key,
+            api_key_header=api_key_header,
+            custom_headers=custom_headers,
+        )
+    return models
+
+
+async def _enrich_litellm_models(
+    *,
+    base_url: str,
+    models: list[dict[str, object]],
+    api_key: str | None,
+    api_key_header: str | None,
+    custom_headers: dict[str, str] | None,
+) -> list[dict[str, object]]:
+    root_url = _provider_root_url(base_url)
+    headers = _build_gateway_auth_headers(
+        api_key=api_key,
+        api_key_header=api_key_header,
+        custom_headers=custom_headers,
+    )
+    try:
+        async with create_outbound_http_client(
+            origin_url=root_url, timeout=10.0
+        ) as client:
+            response = await client.get(f"{root_url}/model/info", headers=headers)
+        if not response.is_success:
+            return models
+        payload = response.json()
+    except (DisallowedUrlError, httpx.HTTPError, ValueError) as exc:
+        logger.debug(
+            "Best-effort LiteLLM /model/info enrichment skipped",
+            error_type=type(exc).__name__,
+        )
+        return models
+
+    entries = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(entries, list):
+        return models
+
+    info_by_id: dict[str, dict[str, object]] = {}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        model_info = entry.get("model_info")
+        if not isinstance(model_info, dict):
+            continue
+        for key in (entry.get("model_name"), entry.get("id")):
+            if isinstance(key, str) and key.strip():
+                info_by_id.setdefault(key.strip(), model_info)
+
+    if not info_by_id:
+        return models
+
+    enriched: list[dict[str, object]] = []
+    for item in models:
+        model_id = item.get("id")
+        if (
+            isinstance(model_id, str)
+            and not isinstance(item.get("model_info"), dict)
+            and (info := info_by_id.get(model_id.strip())) is not None
+        ):
+            enriched.append({**item, "model_info": info})
+        else:
+            enriched.append(item)
+    return enriched
+
+
+async def _enrich_ollama_models(
+    *,
+    base_url: str,
+    models: list[dict[str, object]],
+    api_key: str | None,
+    api_key_header: str | None,
+    custom_headers: dict[str, str] | None,
+) -> list[dict[str, object]]:
+    root_url = _provider_root_url(base_url)
+    headers = _build_gateway_auth_headers(
+        api_key=api_key,
+        api_key_header=api_key_header,
+        custom_headers=custom_headers,
+    )
+    semaphore = asyncio.Semaphore(_OLLAMA_SHOW_CONCURRENCY)
+
+    async def _fetch_show(
+        client: httpx.AsyncClient, model_id: str
+    ) -> dict[str, object] | None:
+        async with semaphore:
+            try:
+                response = await client.post(
+                    f"{root_url}/api/show",
+                    json={"name": model_id},
+                    headers=headers,
+                )
+                if not response.is_success:
+                    return None
+                payload = response.json()
+            except (DisallowedUrlError, httpx.HTTPError, ValueError):
+                return None
+            if not isinstance(payload, dict):
+                return None
+            trimmed: dict[str, object] = {}
+            if isinstance(payload.get("capabilities"), list):
+                trimmed["capabilities"] = payload["capabilities"]
+            if isinstance(payload.get("model_info"), dict):
+                trimmed["model_info"] = payload["model_info"]
+            return trimmed or None
+
+    target_ids: list[str] = []
+    for item in models[:_OLLAMA_SHOW_MAX_MODELS]:
+        model_id = item.get("id")
+        if isinstance(model_id, str) and model_id.strip():
+            target_ids.append(model_id.strip())
+    if not target_ids:
+        return models
+
+    try:
+        async with create_outbound_http_client(
+            origin_url=root_url, timeout=5.0
+        ) as client:
+            results = await asyncio.gather(
+                *(_fetch_show(client, model_id) for model_id in target_ids)
+            )
+    except (DisallowedUrlError, httpx.HTTPError, ValueError) as exc:
+        logger.debug(
+            "Best-effort Ollama /api/show enrichment skipped",
+            error_type=type(exc).__name__,
+        )
+        return models
+
+    show_by_id = {
+        model_id: show
+        for model_id, show in zip(target_ids, results, strict=True)
+        if show is not None
+    }
+    if not show_by_id:
+        return models
+
+    enriched: list[dict[str, object]] = []
+    for item in models:
+        model_id = item.get("id")
+        if (
+            isinstance(model_id, str)
+            and (show := show_by_id.get(model_id.strip())) is not None
+        ):
+            enriched.append({**item, "ollama_show": show})
+        else:
+            enriched.append(item)
+    return enriched
 
 
 async def discover_openai_compatible_models(

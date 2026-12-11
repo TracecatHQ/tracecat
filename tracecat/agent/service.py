@@ -67,6 +67,7 @@ from tracecat.agent.preset.service import AgentPresetService
 from tracecat.agent.provider.service import (
     check_provider_key,
     discover_openai_compatible_models,
+    enrich_discovered_gateway_models,
 )
 from tracecat.agent.schemas import (
     DefaultModelSelection,
@@ -329,6 +330,12 @@ class AgentManagementService(BaseOrgService):
 
         models = await discover_openai_compatible_models(
             runtime.base_url,
+            api_key=runtime.api_key,
+        )
+        models = await enrich_discovered_gateway_models(
+            provider,
+            runtime.base_url,
+            models,
             api_key=runtime.api_key,
         )
         catalog_service = AgentCatalogService(session=self.session)

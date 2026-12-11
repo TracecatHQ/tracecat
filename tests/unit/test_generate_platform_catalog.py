@@ -33,6 +33,7 @@ from tests.support.models_dev_tree import (
     UNPRICED,
     replaced,
 )
+from tracecat.agent.catalog import enums as catalog_enums
 from tracecat.agent.catalog.types import ModelKey
 
 _PLAIN_METADATA = {
@@ -768,3 +769,7 @@ def test_models_dev_folder_must_be_a_git_checkout(tmp_path: Path) -> None:
 
 def test_committed_overrides_parse() -> None:
     assert load_overrides().models_dev.commit
+
+
+def test_generator_reuses_runtime_reasoning_level_enum() -> None:
+    assert ReasoningLevel is catalog_enums.ReasoningLevel

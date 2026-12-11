@@ -27,6 +27,7 @@ from opentelemetry.trace import SpanKind, StatusCode
 from tenacity import AsyncRetrying, RetryCallState
 
 from tracecat import config as app_config
+from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.common.types import SandboxAgentConfig, SandboxSubagentConfig
 from tracecat.agent.diagnostics import (
     MAX_LLM_ERROR_BODY_BYTES,
@@ -53,6 +54,7 @@ from tracecat.agent.sandbox.llm_proxy import (
     create_disabled_cookie_jar,
     create_managed_llm_http_client,
 )
+from tracecat.agent.sandbox.llm_reasoning import StripReasoning
 from tracecat.agent.sandbox.llm_routing import materialize_routing_plan
 from tracecat.agent.sandbox.llm_usage_meter import LLMUsageRecorder
 from tracecat.agent.tokens import LLMRouteClaim, mint_llm_token
@@ -3294,6 +3296,153 @@ async def test_routing_plan_invalid_diagnostic_token_does_not_block_forwarding(
     assert len(errors) == 1
 
 
+def test_routing_plan_keys_context_windows_by_request_model() -> None:
+    plan = build_llm_routing_plan(
+        SandboxAgentConfig(
+            model_name="synthetic-root", model_provider="openai", max_input_tokens=1000
+        ),
+        [
+            SandboxSubagentConfig(
+                alias="scoped",
+                description="Scoped.",
+                prompt="Scoped.",
+                config=SandboxAgentConfig(
+                    model_name="synthetic-child",
+                    model_provider="openai",
+                    max_input_tokens=2000,
+                ),
+                mcp_auth_token="synthetic-token",
+                model_route="synthetic-child-route",
+            ),
+            SandboxSubagentConfig(
+                alias="unsized",
+                description="Unsized.",
+                prompt="Unsized.",
+                config=SandboxAgentConfig(
+                    model_name="synthetic-unsized", model_provider="openai"
+                ),
+                mcp_auth_token="synthetic-token",
+            ),
+        ],
+    )
+
+    assert plan.max_input_tokens_by_model == {
+        get_litellm_route_model(
+            model_provider="openai", model_name="synthetic-root"
+        ): 1000,
+        "synthetic-child-route": 2000,
+    }
+
+
+def test_routing_plan_keeps_the_smallest_window_of_agents_sharing_a_route() -> None:
+    def subagent(alias: str, max_input_tokens: int | None) -> SandboxSubagentConfig:
+        return SandboxSubagentConfig(
+            alias=alias,
+            description="Shared.",
+            prompt="Shared.",
+            config=SandboxAgentConfig(
+                model_name="synthetic-shared",
+                model_provider="openai",
+                max_input_tokens=max_input_tokens,
+            ),
+            mcp_auth_token="synthetic-token",
+        )
+
+    plan = build_llm_routing_plan(
+        SandboxAgentConfig(
+            model_name="synthetic-shared",
+            model_provider="openai",
+            max_input_tokens=5000,
+        ),
+        [subagent("small", 1000), subagent("unsized", None), subagent("large", 9000)],
+    )
+
+    assert plan.max_input_tokens_by_model == {
+        get_litellm_route_model(
+            model_provider="openai", model_name="synthetic-shared"
+        ): 1000,
+    }
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("max_input_tokens", "message"),
+    [
+        pytest.param(
+            200_000,
+            "The prompt exceeds the context window of 200,000 tokens for model "
+            "synthetic-model; start a new session or reduce the input",
+            id="catalog-window",
+        ),
+        pytest.param(
+            None,
+            "The prompt exceeds the context window for model synthetic-model; "
+            "start a new session or reduce the input",
+            id="no-catalog-window",
+        ),
+    ],
+)
+async def test_context_window_overflow_names_the_model_limit(
+    tmp_path: Path, max_input_tokens: int | None, message: str
+) -> None:
+    plan = await materialize_routing_plan(
+        build_llm_routing_plan(
+            SandboxAgentConfig(
+                model_name="synthetic-model",
+                # No LiteLLM route prefix, so the request model is the route key.
+                model_provider="synthetic-provider",
+                max_input_tokens=max_input_tokens,
+            )
+        ),
+        None,
+    )
+
+    response_text, errors = await _forward(
+        tmp_path,
+        lambda request: httpx.Response(
+            400, json={"error": {"type": "tracecat_llm_context_window_exceeded"}}
+        ),
+        _request(b'{"model":"synthetic-model"}'),
+        routing_plan=plan,
+    )
+
+    assert response_text.startswith("HTTP/1.1 400")
+    assert len(errors) == 1
+    classification = errors[0].classification
+    assert classification.kind is RuntimeErrorKind.AGENT_LLM_CONTEXT_WINDOW_EXCEEDED
+    assert classification.owner is RuntimeErrorOwner.USER
+    assert classification.retry_disposition is RetryDisposition.NON_RETRYABLE
+    assert classification.message == message
+
+
+@pytest.mark.parametrize(
+    ("direct", "error"),
+    [
+        pytest.param(
+            False, {"type": "tracecat_llm_context_window_exceeded"}, id="managed"
+        ),
+        pytest.param(
+            True,
+            {"type": "invalid_request_error", "code": "context_length_exceeded"},
+            id="direct-openai-code",
+        ),
+    ],
+)
+def test_context_window_overflow_classification(
+    direct: bool, error: dict[str, str]
+) -> None:
+    classification = _http_error_classification(
+        400,
+        route_is_direct=direct,
+        body=orjson.dumps({"error": error}),
+        model="synthetic-model",
+        max_input_tokens=32_768,
+    )
+
+    assert classification.kind is RuntimeErrorKind.AGENT_LLM_CONTEXT_WINDOW_EXCEEDED
+    assert "32,768 tokens" in classification.message
+
+
 @pytest.fixture
 def span_exporter(monkeypatch: pytest.MonkeyPatch) -> Iterator[InMemorySpanExporter]:
     # Initialization replaces the process-global propagator; restore it after.
@@ -4372,3 +4521,123 @@ async def test_shared_proxy_enforces_per_proxy_concurrency_cap() -> None:
                 await proxy_b.stop()
     finally:
         await shared.aclose()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("path", "expected_effort"),
+    [("/v1/messages", "minimal"), ("/v1/messages/count_tokens", "high")],
+)
+async def test_forward_request_restates_agent_reasoning_level_on_messages(
+    tmp_path: Path, path: str, expected_effort: str
+) -> None:
+    received: list[dict[str, Any]] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        received.append(orjson.loads(request.content))
+        return _ok(request)
+
+    plan = replace(
+        _routing_plan(managed_local_provider_cleanup=False),
+        reasoning_by_model={"gpt-5": ReasoningLevel.MINIMAL},
+    )
+    await _forward(
+        tmp_path,
+        handler,
+        _request(
+            {
+                "model": "gpt-5",
+                "messages": _HELLO,
+                "thinking": {"type": "adaptive"},
+                # The CLI's default effort, since it has no minimal effort.
+                "output_config": {"effort": "high"},
+            },
+            path=path,
+            headers=_LLM_HEADERS,
+        ),
+        routing_plan=plan,
+    )
+
+    [payload] = received
+    assert payload["thinking"] == {"type": "adaptive"}
+    assert payload["output_config"] == {"effort": expected_effort}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("path", "expected_thinking", "expected_output_config"),
+    [
+        ("/v1/messages", None, None),
+        ("/v1/messages/count_tokens", {"type": "adaptive"}, {"effort": "high"}),
+    ],
+)
+async def test_forward_request_drops_cli_default_thinking_for_provider_default_agents(
+    tmp_path: Path,
+    path: str,
+    expected_thinking: dict[str, str] | None,
+    expected_output_config: dict[str, str] | None,
+) -> None:
+    received: list[dict[str, Any]] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        received.append(orjson.loads(request.content))
+        return _ok(request)
+
+    plan = replace(
+        _routing_plan(managed_local_provider_cleanup=False),
+        reasoning_by_model={"gpt-5": StripReasoning.FIELDS},
+    )
+    await _forward(
+        tmp_path,
+        handler,
+        _request(
+            {
+                "model": "gpt-5",
+                "messages": _HELLO,
+                # The CLI's default, which the gateway would send as high.
+                "thinking": {"type": "adaptive"},
+                "output_config": {"effort": "high"},
+            },
+            path=path,
+            headers=_LLM_HEADERS,
+        ),
+        routing_plan=plan,
+    )
+
+    [payload] = received
+    assert payload.get("thinking") == expected_thinking
+    assert payload.get("output_config") == expected_output_config
+
+
+@pytest.mark.anyio
+async def test_forward_request_keeps_thinking_off_on_side_requests(
+    tmp_path: Path,
+) -> None:
+    received: list[dict[str, Any]] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        received.append(orjson.loads(request.content))
+        return _ok(request)
+
+    plan = replace(
+        _routing_plan(managed_local_provider_cleanup=False),
+        reasoning_by_model={"gpt-5": ReasoningLevel.HIGH},
+    )
+    # The CLI's web search request forces its tool, which thinking would reject.
+    web_search: dict[str, object] = {
+        "model": "gpt-5",
+        "messages": _HELLO,
+        "thinking": {"type": "disabled"},
+        "tool_choice": {"type": "tool", "name": "web_search"},
+    }
+    await _forward(
+        tmp_path,
+        handler,
+        _request(web_search, path="/v1/messages", headers=_LLM_HEADERS),
+        routing_plan=plan,
+    )
+
+    [payload] = received
+    assert payload["thinking"] == {"type": "disabled"}
+    assert payload["tool_choice"] == {"type": "tool", "name": "web_search"}
+    assert "output_config" not in payload
