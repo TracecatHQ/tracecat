@@ -1,0 +1,32 @@
+type: action
+definition:
+  title: Invalidate user session
+  description: "Revoke a single session for a user. The user will be forced to login to Slack; their other sessions are unaffected. Requires a Slack user token with the `admin.users:write` scope; add it to the Slack integration scopes before connecting."
+  display_group: Slack
+  doc_url: https://docs.slack.dev/reference/methods/admin.users.session.invalidate/
+  namespace: tools.slack
+  name: invalidate_user_session
+  secrets:
+    - type: oauth
+      provider_id: slack
+      grant_type: authorization_code
+  expects:
+    user_id:
+      type: str
+      description: "ID of the user that the session belongs to."
+    session_id:
+      type: int
+      description: "ID of the session to invalidate."
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://slack.com/api/admin.users.session.invalidate
+        method: POST
+        headers:
+          Authorization: Bearer ${{ SECRETS.slack_oauth.SLACK_USER_TOKEN }}
+          Content-Type: application/json; charset=utf-8
+        payload:
+          user_id: ${{ inputs.user_id }}
+          session_id: ${{ inputs.session_id }}
+  returns: ${{ steps.request.result }}

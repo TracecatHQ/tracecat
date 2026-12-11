@@ -1,0 +1,54 @@
+type: action
+definition:
+  title: Approve app
+  description: "Approve an app for installation on a workspace or across an Enterprise organization. Either app_id or request_id is required. Requires a Slack user token with the `admin.apps:write` scope; add it to the Slack integration scopes before connecting."
+  display_group: Slack
+  doc_url: https://docs.slack.dev/reference/methods/admin.apps.approve/
+  namespace: tools.slack
+  name: approve_app
+  secrets:
+    - type: oauth
+      provider_id: slack
+      grant_type: authorization_code
+  expects:
+    app_id:
+      type: str | None
+      description: "The id of the app."
+      default: null
+    request_id:
+      type: str | None
+      description: "The id of the app install request."
+      default: null
+    team_id:
+      type: str | None
+      description: "The ID of the workspace. One of team_id or enterprise_id is required, not both."
+      default: null
+    enterprise_id:
+      type: str | None
+      description: "The ID of the enterprise. One of team_id or enterprise_id is required, not both."
+      default: null
+    user_scopes:
+      type: str | None
+      description: "User scopes to approve for the app. Example: emoji:read,pins:read"
+      default: null
+    bot_scopes:
+      type: str | None
+      description: "Bot scopes to approve for the app. Example: emoji:read,pins:read"
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://slack.com/api/admin.apps.approve
+        method: POST
+        headers:
+          Authorization: Bearer ${{ SECRETS.slack_oauth.SLACK_USER_TOKEN }}
+          Content-Type: application/json; charset=utf-8
+        payload:
+          app_id: ${{ inputs.app_id }}
+          request_id: ${{ inputs.request_id }}
+          team_id: ${{ inputs.team_id }}
+          enterprise_id: ${{ inputs.enterprise_id }}
+          user_scopes: ${{ inputs.user_scopes }}
+          bot_scopes: ${{ inputs.bot_scopes }}
+  returns: ${{ steps.request.result }}
