@@ -1,0 +1,6 @@
+{"provider": {"name":"TypeSafe","api":null,"has_logo":true}, "models": [
+{"id":"jev-1.13.0","base_model":"typesafe/jev-1.13.0","price":{"input_cost_per_token":4.2e-8},"supports_structured_output":true},
+{"id":"jev-1.14.0","base_model":"typesafe/jev-1.14.0","price":{"input_cost_per_token":4.2e-8},"supports_structured_output":true},
+{"id":"jev-latest","base_model":"typesafe/jev-latest","price":{"input_cost_per_token":4.2e-8},"name":"Jev Latest","supports_structured_output":true},
+{"id":"jev-preview","base_model":"typesafe/jev-1.14.0","price":{"input_cost_per_token":4.2e-8},"name":"Jev Preview","supports_structured_output":true}
+]}

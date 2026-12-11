@@ -8,203 +8,38 @@ import pytest
 
 from scripts.generate_platform_catalog import (
     CatalogOverrides,
-    Limit,
     PlatformCatalog,
     build_platform_catalog,
     load_overrides,
+    load_snapshot,
     max_input_tokens,
     unlisted_models,
     verify_checkout_commit,
 )
+from scripts.platform_catalog_matching import CatalogCheckError, build_matching_data
+from scripts.platform_catalog_models_dev import (
+    ModelFacts,
+    ReasoningLevel,
+    ReasoningSupport,
+    reasoning_levels,
+)
+from tests.support.models_dev_tree import (
+    AS_OF,
+    NO_REASONING,
+    NO_REASONING_PRICE,
+    OVERRIDES,
+    PROVIDER_OMEGA,
+    TOGGLE_ONLY,
+    UNPRICED,
+    replaced,
+)
 from tracecat.agent.catalog.types import ModelKey
 
-# A lab file and a provider file that inherits it through base_model.
-_LAB_OMEGA = """
-schema = 2
-name = "Omega 1"
-
-[modalities]
-input = ["text", "image/png", "application/pdf"]
-output = ["text"]
-
-[capabilities]
-tools = { supported = true }
-reasoning = { supported = true }
-
-[limit]
-context = 400_000
-input = 272_000
-output = 128_000
-"""
-
-# Effort model with a long-context tier; region and batch prices are ignored.
-_PROVIDER_OMEGA = """
-schema = 2
-base_model = "openai/omega-1"
-base_model_omit = ["limit.input"]
-
-[capabilities]
-tools = { supported = true, choice = ["auto", "none"] }
-reasoning = { supported = true, default = { type = "effort", value = "none" }, effort = ["none", "low", "high"] }
-structured_output = true
-
-[limit]
-output = 64_000
-
-[cost.text.input]
-price = 2.5
-cache = { read = 0.25, write = { "5m" = 3.125, "1h" = 5 } }
-
-[[cost.text.input.overrides]]
-when = { context = { gt = 200_000 } }
-price = 5
-cache = { read = 0.5 }
-
-[[cost.text.input.overrides]]
-when = { region = { equals = "eu" } }
-price = 9
-
-[cost.text.output]
-price = 15
-
-[[cost.text.output.overrides]]
-when = { context = { gt = 200_000 } }
-price = 22.5
-
-[[cost.multipliers]]
-when = { batch = { equals = true } }
-factor = { text = 0.5 }
-"""
-
-_TOGGLE_ONLY = """
-schema = 2
-[modalities]
-input = ["text"]
-output = ["text"]
-
-[capabilities]
-tools = { supported = true }
-reasoning = { supported = true, toggle = true, default = { type = "toggle", value = false } }
-
-[limit]
-context = 131_072
-output = 8_192
-
-[cost.text.input]
-price = 0.1
-
-[cost.text.output]
-price = 0.4
-"""
-
-_BUDGET_ONLY = """
-schema = 2
-[modalities]
-input = ["text", "image/jpeg"]
-output = ["text"]
-
-[capabilities]
-tools = { supported = true, choice = ["auto"] }
-reasoning = { supported = true, budget = { min = 128, max = 32_768 } }
-
-[limit]
-context = 1_048_576
-output = 16_384
-
-[cost.text.input]
-price = 1.25
-
-[cost.text.output]
-price = 10
-"""
-
-_NO_REASONING = """
-schema = 2
-[modalities]
-input = ["text"]
-output = ["text"]
-
-[capabilities]
-tools = { supported = true }
-reasoning = { supported = false }
-
-[limit]
-context = 200_000
-output = 64_000
-
-[cost.text.input]
-price = 3
-
-[cost.text.output]
-price = 15
-"""
-
-_EMBEDDING = """
-schema = 2
-type = "embedding"
-[modalities]
-input = ["text"]
-output = ["embedding"]
-
-[capabilities]
-tools = { supported = false }
-reasoning = { supported = false }
-
-[limit]
-context = 8_192
-output = 0
-"""
-
-_SMALL_WINDOW = _NO_REASONING.replace("200_000", "32_000")
-
-_GUEST_LAB = _NO_REASONING
-_GUEST_PROVIDER = 'schema = 2\nbase_model = "otherlab/guest-1"\n'
-
-_OVERRIDES: dict[str, Any] = {
-    "models_dev": {"commit": "0" * 40, "as_of": "2026-12-09"},
-    "patch": [
-        {
-            "model_provider": "mistral",
-            "model_name": "budget-1",
-            "reason": "Docs give a larger output cap",
-            "patch": {"limit": {"output": 32_768}},
-        }
-    ],
-    "alias": [
-        {
-            "model_provider": "anthropic",
-            "model_name": "plain-1-20260101",
-            "source": "plain-1",
-            "reason": "Dated snapshot",
-        }
-    ],
-    "lifecycle": [
-        {
-            "model_provider": "anthropic",
-            "model_name": "plain-1-20260101",
-            "deprecated_on": "2026-01-02",
-            "retires_on": "2026-02-01",
-            "replacement": "plain-1",
-            "reason": "Snapshot deprecation",
-        }
-    ],
-    "retired": [
-        {
-            "model_provider": "gemini",
-            "model_name": "retired-1",
-            "retires_on": "2026-01-01",
-            "replacement": "toggle-1",
-            "reason": "Provider retired it",
-        }
-    ],
-}
-
 _PLAIN_METADATA = {
-    "input_cost_per_token": 3e-06,
+    **NO_REASONING_PRICE,
     "max_input_tokens": 200_000,
     "max_output_tokens": 64_000,
     "max_tokens": 64_000,
-    "output_cost_per_token": 1.5e-05,
     "provider": "anthropic",
     "reasoning_levels": ["off"],
     "supports_function_calling": True,
@@ -214,35 +49,56 @@ _PLAIN_METADATA = {
     "supports_tool_choice": False,
     "supports_vision": False,
 }
+_DEPRECATED = replaced(
+    NO_REASONING, "schema = 2\n", 'schema = 2\nstatus = "deprecated"\n'
+)
+_OLD_LIFECYCLE = {
+    "model_provider": "anthropic",
+    "model_name": "old-1",
+    "deprecated_on": "2026-01-02",
+    "retires_on": "2026-03-01",
+    "replacement": "plain-1",
+    "reason": "Provider deprecation",
+}
+# PROVIDER_OMEGA's input tier, cache read price included.
+_OMEGA_INPUT_TIER = (
+    "[[cost.text.input.overrides]]\n"
+    "when = { context = { gt = 200_000 } }\n"
+    "price = 5\n"
+    "cache = { read = 0.5 }\n\n"
+)
+# Tiers follow models.dev's order: a higher threshold comes later.
+_OUTPUT_TIER_300K = """
+[[cost.text.output.overrides]]
+when = { context = { gt = 300_000 } }
+price = 30
+"""
+_LIMIT_200K = "context = 200_000\noutput = 64_000"
+
+pytest_plugins = ["tests.support.models_dev_tree"]
 
 
-def _write_models_dev(root: Path) -> None:
-    files = {
-        "models/openai/omega-1.toml": _LAB_OMEGA,
-        "models/otherlab/guest-1.toml": _GUEST_LAB,
-        "providers/openai/models/omega-1.toml": _PROVIDER_OMEGA,
-        "providers/openai/models/embed-1.toml": _EMBEDDING,
-        "providers/google/models/toggle-1.toml": _TOGGLE_ONLY,
-        "providers/google/models/retired-1.toml": _TOGGLE_ONLY,
-        "providers/mistral/models/budget-1.toml": _BUDGET_ONLY,
-        "providers/mistral/models/guest-1.toml": _GUEST_PROVIDER,
-        "providers/anthropic/models/plain-1.toml": _NO_REASONING,
-        "providers/anthropic/models/small-1.toml": _SMALL_WINDOW,
-    }
-    for relative_path, content in files.items():
-        path = root / relative_path
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content)
+def _overrides(**sections: list[dict[str, Any]]) -> CatalogOverrides:
+    return CatalogOverrides.model_validate({**OVERRIDES, **sections})
 
 
-def test_synthetic_models_dev_tree_builds_expected_catalog(tmp_path: Path) -> None:
-    _write_models_dev(tmp_path)
+def _build(
+    models_dev_dir: Path, overrides: CatalogOverrides | None = None
+) -> PlatformCatalog:
+    overrides = overrides or _overrides()
+    return build_platform_catalog(load_snapshot(models_dev_dir, overrides), overrides)
 
-    catalog = build_platform_catalog(
-        tmp_path, CatalogOverrides.model_validate(_OVERRIDES)
-    )
 
-    assert catalog.document() == {
+def _listed(catalog: PlatformCatalog) -> dict[str, dict[str, Any]]:
+    return {entry.model_name: entry.metadata for entry in catalog.models}
+
+
+def _write(models_dev_dir: Path, relative_path: str, content: str) -> None:
+    (models_dev_dir / relative_path).write_text(content)
+
+
+def test_synthetic_models_dev_tree_builds_expected_catalog(models_dev: Path) -> None:
+    assert _build(models_dev).document() == {
         "models": [
             {
                 "model_provider": "anthropic",
@@ -335,78 +191,132 @@ def test_synthetic_models_dev_tree_builds_expected_catalog(tmp_path: Path) -> No
     }
 
 
-_DEPRECATED = _NO_REASONING.replace(
-    "schema = 2\n", 'schema = 2\nstatus = "deprecated"\n', 1
-)
-_OLD_LIFECYCLE = {
-    "model_provider": "anthropic",
-    "model_name": "old-1",
-    "deprecated_on": "2026-01-02",
-    "retires_on": "2026-03-01",
-    "replacement": "plain-1",
-    "reason": "Provider deprecation",
-}
+def test_patch_reaches_listed_and_matching_rows(models_dev: Path) -> None:
+    overrides = _overrides()
+    snapshot = load_snapshot(models_dev, overrides)
 
+    catalog = build_platform_catalog(snapshot, overrides)
+    matching = build_matching_data(snapshot, (), (), AS_OF)
 
-def _overrides(**sections: list[dict[str, Any]]) -> CatalogOverrides:
-    return CatalogOverrides.model_validate({**_OVERRIDES, **sections})
-
-
-def _listed(catalog: PlatformCatalog) -> dict[str, dict[str, Any]]:
-    return {entry.model_name: entry.metadata for entry in catalog.models}
+    assert _listed(catalog)["budget-1"]["max_output_tokens"] == 32_768
+    [budget] = [
+        row for row in matching.providers["mistral"].rows if row.id == "budget-1"
+    ]
+    assert budget.facts.output_limit == 32_768
 
 
 @pytest.mark.parametrize(
-    ("limit", "expected"),
+    ("limits", "expected"),
     [
         pytest.param(
-            Limit(context=400_000, input=272_000, output=272_000),
+            {"context": 400_000, "input": 272_000, "output": 272_000},
             128_000,
             id="input-plus-output-overflows",
         ),
         pytest.param(
-            Limit(context=1_050_000, input=922_000, output=128_000),
+            {"context": 1_050_000, "input": 922_000, "output": 128_000},
             922_000,
             id="input-plus-output-fits",
         ),
         pytest.param(
-            Limit(context=262_144, output=262_144), 262_144, id="shared-window"
+            {"context": 262_144, "input": None, "output": 262_144},
+            262_144,
+            id="shared-window",
+        ),
+        pytest.param(
+            {"context": 262_144, "input": 200_000, "output": 262_144},
+            200_000,
+            id="shared-window-with-input-cap",
         ),
     ],
 )
-def test_max_input_tokens_leaves_room_for_output(limit: Limit, expected: int) -> None:
-    assert max_input_tokens(limit) == expected
+def test_max_input_tokens_leaves_room_for_output(
+    limits: dict[str, int | None], expected: int
+) -> None:
+    facts = ModelFacts(
+        name=None,
+        type="chat",
+        context_window=limits["context"],
+        input_limit=limits["input"],
+        output_limit=limits["output"],
+        input_modalities=("text",),
+        output_modalities=("text",),
+        supports_tools=True,
+        supports_tool_choice=False,
+        supports_structured_output=False,
+        supports_reasoning=False,
+        reasoning_levels=(ReasoningLevel.OFF,),
+        default_reasoning_level=None,
+    )
+
+    assert max_input_tokens(facts) == expected
 
 
-def test_deprecated_model_without_a_lifecycle_is_not_listed(tmp_path: Path) -> None:
-    _write_models_dev(tmp_path)
-    (tmp_path / "providers/anthropic/models/old-1.toml").write_text(_DEPRECATED)
+def test_default_effort_alone_falls_back_to_the_toggle() -> None:
+    reasoning = ReasoningSupport(supported=True, toggle=True, effort=("default",))
 
-    catalog = build_platform_catalog(tmp_path, _overrides())
-
-    assert "old-1" not in _listed(catalog)
+    assert reasoning_levels(reasoning) == [ReasoningLevel.OFF, ReasoningLevel.HIGH]
 
 
-def test_dropping_a_listed_model_is_reported(tmp_path: Path) -> None:
-    _write_models_dev(tmp_path)
-    (tmp_path / "providers/anthropic/models/old-1.toml").write_text(_DEPRECATED)
+def test_row_below_the_agent_context_window_fails_unless_excluded(
+    models_dev: Path,
+) -> None:
+    with pytest.raises(
+        CatalogCheckError, match=r"Rows below the agent context window: .*small-1"
+    ):
+        _build(models_dev, _overrides(exclude=[]))
+
+
+def test_listed_row_takes_a_separate_reasoning_rate(models_dev: Path) -> None:
+    _write(
+        models_dev,
+        "providers/anthropic/models/plain-1.toml",
+        replaced(NO_REASONING, "price = 15", "price = 15\nreasoning = 20"),
+    )
+
+    metadata = _listed(_build(models_dev))["plain-1"]
+
+    assert metadata["output_cost_per_token"] == 1.5e-05
+    assert metadata["output_cost_per_reasoning_token"] == 2e-05
+
+
+def test_listed_row_priced_per_character_fails(models_dev: Path) -> None:
+    _write(
+        models_dev,
+        "providers/anthropic/models/plain-1.toml",
+        replaced(NO_REASONING, "price = 3\n", 'unit = "character"\nprice = 3\n'),
+    )
+
+    with pytest.raises(
+        CatalogCheckError, match=r"Unsupported prices \(Unsupported text price units"
+    ):
+        _build(models_dev)
+
+
+def test_deprecated_model_without_a_lifecycle_is_not_listed(models_dev: Path) -> None:
+    _write(models_dev, "providers/anthropic/models/old-1.toml", _DEPRECATED)
+
+    assert "old-1" not in _listed(_build(models_dev))
+
+
+def test_dropping_a_listed_model_is_reported(models_dev: Path) -> None:
+    _write(models_dev, "providers/anthropic/models/old-1.toml", _DEPRECATED)
     previous = orjson.dumps(
         {"models": [{"model_provider": "anthropic", "model_name": "old-1"}]}
     )
 
-    catalog = build_platform_catalog(tmp_path, _overrides())
-
-    assert unlisted_models(previous, catalog) == [ModelKey("anthropic", "old-1")]
+    assert unlisted_models(previous, _build(models_dev)) == [
+        ModelKey("anthropic", "old-1")
+    ]
 
 
 def test_listed_deprecated_model_keeps_its_lifecycle_and_alias(
-    tmp_path: Path,
+    models_dev: Path,
 ) -> None:
-    _write_models_dev(tmp_path)
-    (tmp_path / "providers/anthropic/models/old-1.toml").write_text(_DEPRECATED)
+    _write(models_dev, "providers/anthropic/models/old-1.toml", _DEPRECATED)
     overrides = _overrides(
         alias=[
-            *_OVERRIDES["alias"],
+            *OVERRIDES["alias"],
             {
                 "model_provider": "anthropic",
                 "model_name": "old-1-20260101",
@@ -414,10 +324,10 @@ def test_listed_deprecated_model_keeps_its_lifecycle_and_alias(
                 "reason": "Dated snapshot",
             },
         ],
-        lifecycle=[*_OVERRIDES["lifecycle"], _OLD_LIFECYCLE],
+        lifecycle=[*OVERRIDES["lifecycle"], _OLD_LIFECYCLE],
     )
 
-    listed = _listed(build_platform_catalog(tmp_path, overrides))
+    listed = _listed(_build(models_dev, overrides))
 
     expected = {
         "deprecated_on": "2026-01-02",
@@ -428,24 +338,26 @@ def test_listed_deprecated_model_keeps_its_lifecycle_and_alias(
     assert listed["old-1-20260101"]["lifecycle"] == expected
 
 
-def test_excluded_models_and_families_are_not_listed(tmp_path: Path) -> None:
-    _write_models_dev(tmp_path)
-    (tmp_path / "providers/openai/models/research-1.toml").write_text(
-        _NO_REASONING.replace("schema = 2\n", 'schema = 2\nfamily = "research"\n', 1)
+def test_excluded_models_and_families_are_not_listed(models_dev: Path) -> None:
+    _write(
+        models_dev,
+        "providers/openai/models/research-1.toml",
+        replaced(NO_REASONING, "schema = 2\n", 'schema = 2\nfamily = "research"\n'),
     )
     overrides = _overrides(
         exclude=[
+            *OVERRIDES["exclude"],
             {
                 "model_provider": "gemini",
                 "model_name": "toggle-1",
                 "reason": "Not an agent model",
-            }
+            },
         ],
         exclude_family=[{"family": "research", "reason": "Not an agent model"}],
         retired=[],
     )
 
-    listed = _listed(build_platform_catalog(tmp_path, overrides))
+    listed = _listed(_build(models_dev, overrides))
 
     assert "toggle-1" not in listed
     assert "research-1" not in listed
@@ -455,21 +367,21 @@ def test_excluded_models_and_families_are_not_listed(tmp_path: Path) -> None:
     ("sections", "match"),
     [
         pytest.param(
-            {"retired": [{**_OVERRIDES["retired"][0], "replacement": "retired-1"}]},
+            {"retired": [{**OVERRIDES["retired"][0], "replacement": "retired-1"}]},
             "Replacements must be listed models without a lifecycle",
             id="retired-replacement",
         ),
         pytest.param(
             {
                 "retired": [
-                    {**_OVERRIDES["retired"][0], "replacement": "plain-1-20260101"}
+                    {**OVERRIDES["retired"][0], "replacement": "plain-1-20260101"}
                 ]
             },
             "Replacements must be listed models without a lifecycle",
             id="deprecated-replacement",
         ),
         pytest.param(
-            {"lifecycle": [{**_OVERRIDES["lifecycle"][0], "replacement": "missing-1"}]},
+            {"lifecycle": [{**OVERRIDES["lifecycle"][0], "replacement": "missing-1"}]},
             "Replacements must be listed models without a lifecycle",
             id="lifecycle-replacement",
         ),
@@ -483,8 +395,27 @@ def test_excluded_models_and_families_are_not_listed(tmp_path: Path) -> None:
                     }
                 ]
             },
-            "Exclusions name models models.dev does not have",
+            "Exclusions name no model the catalog could list",
             id="unknown-exclusion",
+        ),
+        pytest.param(
+            {
+                "exclude": [
+                    *OVERRIDES["exclude"],
+                    {
+                        "model_provider": "openai",
+                        "model_name": "embed-1",
+                        "reason": "Not an agent model",
+                    },
+                ]
+            },
+            r"Exclusions name no model the catalog could list: \[ModelKey\(model_provider='openai', model_name='embed-1'\)\]",
+            id="no-op-exclusion",
+        ),
+        pytest.param(
+            {"exclude_family": [{"family": "gemini-reserch", "reason": "Typo"}]},
+            "Family exclusions name no model the catalog could list",
+            id="unknown-family-exclusion",
         ),
         pytest.param(
             {
@@ -546,125 +477,117 @@ def test_excluded_models_and_families_are_not_listed(tmp_path: Path) -> None:
         ),
     ],
 )
-def test_overrides_must_name_listed_models(
-    tmp_path: Path, sections: dict[str, list[dict[str, Any]]], match: str
+def test_overrides_must_name_what_they_expect(
+    models_dev: Path, sections: dict[str, list[dict[str, Any]]], match: str
 ) -> None:
-    _write_models_dev(tmp_path)
+    with pytest.raises(CatalogCheckError, match=match):
+        _build(models_dev, _overrides(**sections))
 
-    with pytest.raises(ValueError, match=match):
-        build_platform_catalog(tmp_path, _overrides(**sections))
+
+def test_override_problems_share_one_error(models_dev: Path) -> None:
+    overrides = _overrides(
+        exclude_family=[{"family": "gemini-reserch", "reason": "Typo"}],
+        retired=[{**OVERRIDES["retired"][0], "replacement": "retired-1"}],
+    )
+
+    with pytest.raises(CatalogCheckError) as error:
+        _build(models_dev, overrides)
+
+    assert "Family exclusions name no model" in str(error.value)
+    assert "Replacements must be listed models" in str(error.value)
 
 
 @pytest.mark.parametrize(
-    ("start", "expected_input_cost"),
+    ("date_condition", "expected_input_cost"),
     [
-        pytest.param("2026-12-09", 2e-07, id="in-effect-on-as-of"),
-        pytest.param("2026-12-10", 1e-07, id="after-as-of"),
+        pytest.param('{ gte = "2026-12-09" }', 2e-07, id="starts-on-as-of"),
+        pytest.param('{ gte = "2026-12-10" }', 1e-07, id="starts-after-as-of"),
+        pytest.param('{ lt = "2026-12-10" }', 2e-07, id="ends-after-as-of"),
+        pytest.param('{ lt = "2026-12-09" }', 1e-07, id="ended-on-as-of"),
+        pytest.param(
+            '{ gte = "2026-12-01", lt = "2027-01-01" }', 2e-07, id="window-holds-as-of"
+        ),
+        pytest.param(
+            '{ gte = "2026-01-01", lt = "2026-02-01" }', 1e-07, id="window-before-as-of"
+        ),
     ],
 )
-def test_date_multipliers_apply_from_as_of(
-    tmp_path: Path, start: str, expected_input_cost: float
+def test_date_multipliers_apply_on_as_of(
+    models_dev: Path, date_condition: str, expected_input_cost: float
 ) -> None:
-    _write_models_dev(tmp_path)
-    (tmp_path / "providers/google/models/toggle-1.toml").write_text(
-        _TOGGLE_ONLY
+    _write(
+        models_dev,
+        "providers/google/models/toggle-1.toml",
+        TOGGLE_ONLY
         + f"""
 [[cost.multipliers]]
-when = {{ date = {{ gte = "{start}" }} }}
+when = {{ date = {date_condition} }}
 factor = {{ text = 2, audio = 3 }}
-"""
+""",
     )
 
-    metadata = _listed(build_platform_catalog(tmp_path, _overrides()))["toggle-1"]
+    metadata = _listed(_build(models_dev))["toggle-1"]
 
     assert metadata["input_cost_per_token"] == expected_input_cost
 
 
-@pytest.mark.parametrize(
-    ("when", "factor", "raises"),
-    [
-        pytest.param(
-            '{ utc_hours = { gte = "22:00" } }', "0.5", True, id="scales-token-rates"
-        ),
-        pytest.param(
-            '{ utc_hours = { gte = "22:00" } }',
-            "{ audio = 0.5 }",
-            False,
-            id="scales-audio-only",
-        ),
-        pytest.param(
-            '{ date = { gte = "2026-01-01", lt = "2026-02-01" } }',
-            "0.5",
-            True,
-            id="date-window",
-        ),
-    ],
-)
-def test_unsupported_multiplier_conditions_fail_only_on_token_rates(
-    tmp_path: Path, when: str, factor: str, raises: bool
-) -> None:
-    _write_models_dev(tmp_path)
-    (tmp_path / "providers/google/models/toggle-1.toml").write_text(
-        _TOGGLE_ONLY
-        + f"""
-[[cost.multipliers]]
-when = {when}
-factor = {factor}
-"""
+def _with_multiplier(when: str, factor: str) -> str:
+    return TOGGLE_ONLY + f"\n[[cost.multipliers]]\nwhen = {when}\nfactor = {factor}\n"
+
+
+def test_unread_multiplier_on_token_rates_fails_a_listed_row(models_dev: Path) -> None:
+    _write(
+        models_dev,
+        "providers/google/models/toggle-1.toml",
+        _with_multiplier('{ resolution = { equals = "1080p" } }', "0.5"),
     )
 
-    if raises:
-        with pytest.raises(ValueError, match="Unsupported price multiplier condition"):
-            build_platform_catalog(tmp_path, _overrides())
-    else:
-        assert "toggle-1" in _listed(build_platform_catalog(tmp_path, _overrides()))
+    with pytest.raises(
+        CatalogCheckError,
+        match=r"Unsupported prices \(Unsupported price condition .*gemini.*toggle-1",
+    ):
+        _build(models_dev)
 
 
-_INPUT_TIER_200K = (
-    "[[cost.text.input.overrides]]\n"
-    "when = { context = { gt = 200_000 } }\n"
-    "price = 5\n"
-    "cache = { read = 0.5 }\n\n"
-)
-_OUTPUT_TIER_128K = """
-[[cost.text.output.overrides]]
-when = { context = { gt = 128_000 } }
-price = 30
-"""
+def test_unread_multiplier_on_other_modalities_is_ignored(models_dev: Path) -> None:
+    _write(
+        models_dev,
+        "providers/google/models/toggle-1.toml",
+        _with_multiplier('{ resolution = { equals = "1080p" } }', "{ audio = 0.5 }"),
+    )
+
+    assert "toggle-1" in _listed(_build(models_dev))
+
+
+def test_non_global_region_negation_is_opt_in(models_dev: Path) -> None:
+    _write(
+        models_dev,
+        "providers/google/models/toggle-1.toml",
+        _with_multiplier('{ not = { region = { equals = "global" } } }', "1.1"),
+    )
+
+    metadata = _listed(_build(models_dev))["toggle-1"]
+
+    assert metadata["input_cost_per_token"] == 1e-07
 
 
 @pytest.mark.parametrize(
-    ("when", "raises"),
+    "negated",
     [
-        pytest.param('{ region = { equals = "global" } }', False, id="regional"),
         # Non-batch requests include the default request.
-        pytest.param("{ batch = { equals = true } }", True, id="non-batch"),
-        pytest.param('{ region = { equals = "eu" } }', True, id="non-eu-region"),
+        pytest.param("{ batch = { equals = true } }", id="non-batch"),
+        pytest.param('{ region = { equals = "eu" } }', id="non-eu-region"),
     ],
 )
-def test_only_a_non_global_region_negation_is_opt_in(
-    tmp_path: Path, when: str, raises: bool
-) -> None:
-    _write_models_dev(tmp_path)
-    (tmp_path / "providers/google/models/toggle-1.toml").write_text(
-        _TOGGLE_ONLY
-        + f"""
-[[cost.multipliers]]
-when = {{ not = {when} }}
-factor = {{ text = 1.1 }}
-"""
+def test_other_negations_fail_a_listed_row(models_dev: Path, negated: str) -> None:
+    _write(
+        models_dev,
+        "providers/google/models/toggle-1.toml",
+        _with_multiplier(f"{{ not = {negated} }}", "1.1"),
     )
 
-    if raises:
-        with pytest.raises(ValueError, match="Unsupported price multiplier condition"):
-            build_platform_catalog(tmp_path, _overrides())
-    else:
-        metadata = _listed(build_platform_catalog(tmp_path, _overrides()))["toggle-1"]
-        assert metadata["input_cost_per_token"] == 1e-07
-
-
-_UNPRICED = _NO_REASONING.split("[cost.text.input]")[0]
-_LIMIT_200K = "context = 200_000\noutput = 64_000"
+    with pytest.raises(CatalogCheckError, match=r"Unsupported prices .*toggle-1"):
+        _build(models_dev)
 
 
 @pytest.mark.parametrize(
@@ -672,65 +595,77 @@ _LIMIT_200K = "context = 200_000\noutput = 64_000"
     [
         pytest.param(
             "providers/openai/models/omega-1.toml",
-            _PROVIDER_OMEGA
-            + _OUTPUT_TIER_128K
-            + _INPUT_TIER_200K.replace("200_000", "128_000"),
+            PROVIDER_OMEGA
+            + _OUTPUT_TIER_300K
+            + replaced(_OMEGA_INPUT_TIER, "200_000", "300_000"),
             "More than one long-context tier",
             id="two-tiers",
         ),
         pytest.param(
             "providers/anthropic/models/plain-1.toml",
-            _NO_REASONING.replace(_LIMIT_200K, "context = 200_000\noutput = 300_000"),
+            replaced(NO_REASONING, _LIMIT_200K, "context = 200_000\noutput = 300_000"),
             "Output caps above the context window",
             id="output-above-context",
         ),
         pytest.param(
             "providers/anthropic/models/plain-1.toml",
-            _NO_REASONING.replace(
-                _LIMIT_200K, "context = 400_000\ninput = 272_000\noutput = 340_000"
+            replaced(
+                NO_REASONING,
+                _LIMIT_200K,
+                "context = 400_000\ninput = 272_000\noutput = 340_000",
             ),
             "Rows below the agent context window",
             id="input-squeezed-below-window",
         ),
         pytest.param(
             "providers/anthropic/models/plain-1.toml",
-            _UNPRICED,
+            UNPRICED,
             "Rows without input and output prices",
             id="unpriced",
         ),
         pytest.param(
             "providers/openai/models/omega-1.toml",
-            _PROVIDER_OMEGA.replace(_INPUT_TIER_200K, ""),
+            replaced(PROVIDER_OMEGA, _OMEGA_INPUT_TIER, ""),
             "Long-context tiers without an input price",
             id="tier-output-only",
         ),
         pytest.param(
             "providers/openai/models/omega-1.toml",
-            _PROVIDER_OMEGA + _OUTPUT_TIER_128K,
+            PROVIDER_OMEGA + _OUTPUT_TIER_300K,
             "Long-context tiers without an input price",
             id="tier-mixed",
         ),
         pytest.param(
             "providers/openai/models/omega-1.toml",
-            _PROVIDER_OMEGA.replace(
+            replaced(
+                PROVIDER_OMEGA,
                 "context = { gt = 200_000 }",
                 "context = { gt = 200_000, lte = 400_000 }",
             ),
-            "Unsupported context price condition",
+            "Unsupported price condition",
             id="bounded-context-tier",
         ),
         pytest.param(
             "providers/openai/models/omega-1.toml",
-            _PROVIDER_OMEGA.replace(
+            replaced(
+                PROVIDER_OMEGA,
                 'when = { region = { equals = "eu" } }',
-                'when = { date = { gte = "2026-01-01" } }',
+                'when = { mode = { equals = "pro" } }',
             ),
-            "Unsupported price override condition",
-            id="dated-price-override",
+            "Unsupported price condition",
+            id="unknown-price-override",
+        ),
+        pytest.param(
+            "providers/google/models/toggle-1.toml",
+            TOGGLE_ONLY
+            + '\n[[cost.text.input.overrides]]\nwhen = { utc_hours = { gte = "18:00" } }\nprice = 1\n',
+            "Listed rows take no time-of-day or request-feature prices",
+            id="time-of-day-price",
         ),
         pytest.param(
             "providers/anthropic/models/plain-1.toml",
-            _NO_REASONING.replace(
+            replaced(
+                NO_REASONING,
                 "reasoning = { supported = false }",
                 'reasoning = { supported = true, effort = ["none"] }',
             ),
@@ -739,7 +674,8 @@ _LIMIT_200K = "context = 200_000\noutput = 64_000"
         ),
         pytest.param(
             "providers/anthropic/models/reason-1.toml",
-            _TOGGLE_ONLY.replace(
+            replaced(
+                TOGGLE_ONLY,
                 'default = { type = "toggle", value = false }',
                 'effort = ["low", "high"]',
             ),
@@ -748,7 +684,8 @@ _LIMIT_200K = "context = 200_000\noutput = 64_000"
         ),
         pytest.param(
             "providers/google/models/toggle-1.toml",
-            _TOGGLE_ONLY.replace(
+            replaced(
+                TOGGLE_ONLY,
                 'default = { type = "toggle", value = false }',
                 'default = { type = "effort", value = "low" }',
             ),
@@ -758,14 +695,12 @@ _LIMIT_200K = "context = 200_000\noutput = 64_000"
     ],
 )
 def test_build_rejects_rows_that_fail_a_check(
-    tmp_path: Path, relative_path: str, content: str, match: str
+    models_dev: Path, relative_path: str, content: str, match: str
 ) -> None:
-    assert _LIMIT_200K in _NO_REASONING and _INPUT_TIER_200K in _PROVIDER_OMEGA
-    _write_models_dev(tmp_path)
-    (tmp_path / relative_path).write_text(content)
+    _write(models_dev, relative_path, content)
 
-    with pytest.raises(ValueError, match=match):
-        build_platform_catalog(tmp_path, _overrides())
+    with pytest.raises(CatalogCheckError, match=match):
+        _build(models_dev)
 
 
 def test_models_dev_folder_must_be_a_git_checkout(tmp_path: Path) -> None:

@@ -1,0 +1,5 @@
+{"provider": {"name":"Hetzner","api":"https://inference.hetzner.com/v1","has_logo":true}, "models": [
+{"id":"Aleph-Alpha/Kolibri-1","base_model":"aleph-alpha/kolibri-1","price":{"input_cost_per_token":8e-8,"cache_read_input_token_cost":2.1e-8,"output_cost_per_token":3.3e-7},"context_window":262144,"output_limit":262144,"supports_structured_output":true,"reasoning_levels":["off","low","medium","high"]},
+{"id":"zai-org/GLM-5.3-Flash","base_model":"zhipuai/glm-5.3-flash","price":{"input_cost_per_token":1.2e-7,"cache_read_input_token_cost":3e-8,"output_cost_per_token":4.7e-7},"context_window":1048576,"input_modalities":["text","image/jpeg","image/png"],"supports_structured_output":true,"reasoning_levels":["low","high","max"]},
+{"id":"zai-org/GLM-5.3","base_model":"zhipuai/glm-5.3","price":{"input_cost_per_token":7.4e-7,"cache_read_input_token_cost":1.86e-7,"output_cost_per_token":2.97e-6},"context_window":1048576,"supports_structured_output":true,"reasoning_levels":["low","high","max"]}
+]}

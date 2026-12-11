@@ -10,10 +10,6 @@ as_of = 2026-12-09
 # Families and models that pass the agent model rule but are not agent models.
 # The generator also never adds a model models.dev marks deprecated, unless it has a [[lifecycle]].
 [[exclude_family]]
-family = "gemini-deep-research"
-reason = "Deep-research agents run their own long research loop, not caller-driven tool turns"
-
-[[exclude_family]]
 family = "gemini-robotics-er"
 reason = "Embodied-reasoning models for robot control, not general agent models"
 
@@ -21,6 +17,52 @@ reason = "Embodied-reasoning models for robot control, not general agent models"
 model_provider = "openai"
 model_name = "chat-latest"
 reason = "ChatGPT Instant alias that accepts only medium effort; not an agent model"
+
+[[exclude]]
+model_provider = "mistral"
+model_name = "voxtral-small-2507"
+reason = "Speech-understanding model with a 32k context, below the agent context window"
+
+[[exclude]]
+model_provider = "mistral"
+model_name = "voxtral-small-latest"
+reason = "Speech-understanding model with a 32k context, below the agent context window"
+
+# Provider logos that fail the generator's SVG checks; matching data shows these providers without one.
+[[exclude_logo]]
+provider = "amd-tokenlab"
+reason = "Embeds a raster image through <image href=\"data:...\">"
+
+[[exclude_logo]]
+provider = "atomic-chat"
+reason = "Embeds a raster image through <image href=\"data:...\">"
+
+[[exclude_logo]]
+provider = "hpc-ai"
+reason = "Declares a DTD and embeds a raster image through <image href=\"data:...\">"
+
+[[exclude_logo]]
+provider = "orcarouter"
+reason = "Embeds a raster image through <image href=\"data:...\">"
+
+[[exclude_logo]]
+provider = "regolo-ai"
+reason = "Keeps an Inkscape <sodipodi:namedview> element outside the SVG namespace"
+
+[[exclude_logo]]
+provider = "wafer.ai"
+reason = "Embeds a raster image through <image href=\"data:...\">"
+
+# Matching rows whose price the generator knowingly leaves unmapped; any other unmapped row fails CI.
+[[unsupported_price]]
+provider = "google-vertex"
+model = "text-embedding-005"
+reason = "Deprecated embedding model priced per character"
+
+[[unsupported_price]]
+provider = "google-vertex"
+model = "text-multilingual-embedding-002"
+reason = "Deprecated embedding model priced per character"
 
 # A patch is a models.dev-shaped table merged into the provider model before mapping.
 

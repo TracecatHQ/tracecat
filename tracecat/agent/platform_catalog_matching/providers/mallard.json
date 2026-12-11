@@ -1,0 +1,3 @@
+{"provider": {"name":"Mallard AI","api":"https://api.mallardai.co.uk/v1","has_logo":true}, "models": [
+{"id":"qwen/qwen3.6-35b-a3b","base_model":"alibaba/qwen3.6-35b-a3b","price":{"input_cost_per_token":1.06944e-7,"cache_read_input_token_cost":8.0208e-8,"output_cost_per_token":1.0026e-6},"output_limit":235929,"input_modalities":["text","image/png","image/jpeg","image/webp"],"supports_structured_output":true,"reasoning_levels":["off","high"]}
+]}

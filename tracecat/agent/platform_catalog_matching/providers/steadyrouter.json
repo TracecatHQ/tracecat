@@ -1,0 +1,22 @@
+{"provider": {"name":"SteadyRouter","api":"https://api.steadyrouter.com/v1","has_logo":true}, "models": [
+{"id":"MiniMax-M3","base_model":"minimax/MiniMax-M3","price":null,"reasoning_levels":["off","high"]},
+{"id":"claude-fable-5-1","base_model":"anthropic/claude-fable-5-1","price":null,"reasoning_levels":["low","medium","high","xhigh","max"]},
+{"id":"claude-haiku-5-5","base_model":"anthropic/claude-haiku-5-5","price":null,"reasoning_levels":["low","medium","high","xhigh","max"]},
+{"id":"claude-opus-5-5","base_model":"anthropic/claude-opus-5-5","price":null,"reasoning_levels":["low","medium","high","xhigh","max"]},
+{"id":"claude-sonnet-5-5","base_model":"anthropic/claude-sonnet-5-5","price":null,"reasoning_levels":["low","medium","high","xhigh","max"]},
+{"id":"deepseek-v4-flash","base_model":"deepseek/deepseek-v4-flash","price":null,"reasoning_levels":["off","low","high","max"]},
+{"id":"deepseek-v4.1-flash","base_model":"deepseek/deepseek-v4.1-flash","price":null,"reasoning_levels":["off","low","high","max"]},
+{"id":"gemini-3.8-flash","base_model":"google/gemini-3.8-flash","price":null,"reasoning_levels":["low","medium","high"]},
+{"id":"gemini-4-argon","base_model":"google/gemini-4-argon","price":null,"reasoning_levels":["low","medium","high"]},
+{"id":"glm-5.3-flash","base_model":"zhipuai/glm-5.3-flash","price":null,"reasoning_levels":["low","high","max"]},
+{"id":"gpt-5.4-mini","base_model":"openai/gpt-5.4-mini","price":null,"reasoning_levels":["off","low","medium","high","xhigh"]},
+{"id":"gpt-5.4","base_model":"openai/gpt-5.4","price":null,"reasoning_levels":["off","low","medium","high","xhigh"]},
+{"id":"gpt-6-astra","base_model":"openai/gpt-6-astra","price":null,"reasoning_levels":["low","medium","high","xhigh","max"]},
+{"id":"gpt-6.1-sol","base_model":"openai/gpt-6.1-sol","price":null,"reasoning_levels":["low","medium","high","xhigh","max"]},
+{"id":"gpt-image-2-c","base_model":"openai/gpt-image-2","price":null},
+{"id":"grok-4.7","base_model":"xai/grok-4.7","price":null,"reasoning_levels":["low","medium","high","xhigh"]},
+{"id":"kimi-k2.6","base_model":"moonshotai/kimi-k2.6","price":null,"reasoning_levels":["off","high"]},
+{"id":"kimi-k3","base_model":"moonshotai/kimi-k3","price":null,"reasoning_levels":["low","high","max"]},
+{"id":"qwen3.8-flash","base_model":"alibaba/qwen3.8-flash","price":null,"reasoning_levels":["off","low","medium","xhigh"]},
+{"id":"qwen3.8-max","base_model":"alibaba/qwen3.8-max","price":null,"reasoning_levels":["off","low","medium","xhigh"]}
+]}

@@ -1,0 +1,11 @@
+{"provider": {"name":"submodel","api":"https://llm.submodel.ai/v1","has_logo":true}, "models": [
+{"id":"Qwen/Qwen3-235B-A22B-Instruct-2507","base_model":"alibaba/qwen3-235b-a22b-instruct-2507","price":{"input_cost_per_token":2e-7,"output_cost_per_token":3e-7},"name":"Qwen3 235B A22B Instruct 2507","output_limit":131072},
+{"id":"Qwen/Qwen3-235B-A22B-Thinking-2507","base_model":"alibaba/qwen3-235b-a22b-thinking-2507","price":{"input_cost_per_token":2e-7,"output_cost_per_token":6e-7},"name":"Qwen3 235B A22B Thinking 2507","output_limit":131072},
+{"id":"Qwen/Qwen3-Coder-480B-A35B-Instruct-FP8","base_model":"alibaba/qwen3-coder-480b-a35b-instruct","price":{"input_cost_per_token":2e-7,"output_cost_per_token":8e-7},"name":"Qwen3 Coder 480B A35B Instruct","output_limit":262144},
+{"id":"deepseek-ai/DeepSeek-R1-0528","base_model":"deepseek/deepseek-r1-0528","price":{"input_cost_per_token":2e-7,"output_cost_per_token":8e-7},"context_window":75000,"output_limit":75000},
+{"id":"deepseek-ai/DeepSeek-V3-0324","base_model":"deepseek/deepseek-v3-0324","price":{"input_cost_per_token":2e-7,"output_cost_per_token":8e-7},"context_window":75000,"output_limit":75000},
+{"id":"deepseek-ai/DeepSeek-V3.1","base_model":"deepseek/deepseek-v3.1","price":{"input_cost_per_token":2e-7,"output_cost_per_token":8e-7},"name":"DeepSeek V3.1","context_window":75000,"output_limit":75000},
+{"id":"openai/gpt-oss-120b","base_model":"openai/gpt-oss-120b","price":{"input_cost_per_token":1e-7,"output_cost_per_token":5e-7}},
+{"id":"zai-org/GLM-4.5-Air","base_model":"zhipuai/glm-4.5-air","price":{"input_cost_per_token":1e-7,"output_cost_per_token":5e-7},"name":"GLM 4.5 Air","output_limit":131072,"supports_reasoning":false,"reasoning_levels":["off"]},
+{"id":"zai-org/GLM-4.5-FP8","base_model":"zhipuai/glm-4.5","price":{"input_cost_per_token":2e-7,"output_cost_per_token":8e-7},"name":"GLM 4.5 FP8","output_limit":131072}
+]}

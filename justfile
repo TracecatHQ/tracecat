@@ -93,7 +93,7 @@ gen-defend-catalog:
 	uv run python scripts/generate_defend_catalog.py
 
 gen-platform-catalog *args:
-	uv run python scripts/generate_platform_catalog.py {{args}}
+	uv run python -m scripts.generate_platform_catalog {{args}}
 
 gen-tool-docs:
 	uv run python scripts/generate_tool_docs.py

@@ -1,0 +1,7 @@
+{"provider": {"name":"Ezkielyna","api":"https://api.ezkielyna.store/v1","has_logo":true}, "models": [
+{"id":"deepseek-v4-pro","base_model":"deepseek/deepseek-v4-pro","price":{"input_cost_per_token":6.6e-7,"cache_read_input_token_cost":2.186e-8,"output_cost_per_token":1.976e-6},"supports_structured_output":true,"reasoning_levels":["off","low","high","max"]},
+{"id":"deepseek-v4.1-flash","base_model":"deepseek/deepseek-v4.1-flash","price":{"input_cost_per_token":4e-8,"cache_read_input_token_cost":5.4e-9,"output_cost_per_token":1.6e-7},"supports_structured_output":true,"reasoning_levels":["off","low","high","max"]},
+{"id":"glm-5.3-flash","base_model":"zhipuai/glm-5.3-flash","price":{"input_cost_per_token":1.5e-7,"cache_read_input_token_cost":3e-8,"output_cost_per_token":5e-7},"supports_structured_output":true,"reasoning_levels":["low","high","max"]},
+{"id":"glm-5.3","base_model":"zhipuai/glm-5.3","price":{"input_cost_per_token":2.244e-7,"cache_read_input_token_cost":4.208e-8,"output_cost_per_token":7.013e-7},"supports_structured_output":true,"reasoning_levels":["low","high","max"]},
+{"id":"step-5-preview","base_model":"stepfun/step-5-preview","price":{"input_cost_per_token":4.579e-7,"cache_read_input_token_cost":4.579e-8,"output_cost_per_token":1.236e-6},"supports_structured_output":true,"reasoning_levels":["low","medium","high"]}
+]}

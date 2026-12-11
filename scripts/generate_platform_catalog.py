@@ -1,32 +1,50 @@
 """Generate the bundled platform catalog from a pinned models.dev snapshot.
 
-Run with `just gen-platform-catalog`. The pinned commit and Tracecat's
-corrections live in ``tracecat/agent/platform_catalog_overrides.toml``.
-Tracecat reads the committed JSON at runtime and never fetches models.dev.
+Run with `just gen-platform-catalog` (`python -m scripts.generate_platform_catalog`
+from the repository root). The pinned commit and Tracecat's corrections live in
+``tracecat/agent/platform_catalog_overrides.toml``. Tracecat reads the committed
+JSON at runtime and never fetches models.dev.
 """
 
 from __future__ import annotations
 
 import argparse
-import copy
 import io
-import re
 import subprocess
+import sys
 import tarfile
 import tempfile
 import tomllib
 from collections import defaultdict
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Mapping, Set
 from dataclasses import dataclass
 from datetime import date
-from decimal import Decimal
-from enum import StrEnum
+from functools import cached_property
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Any
 
 import httpx
 import orjson
 from pydantic import BaseModel, ConfigDict, Field
+
+from scripts.platform_catalog_matching import (
+    MATCHING_DIR,
+    build_matching_data,
+    raise_catalog_problems,
+    render_matching_data,
+)
+from scripts.platform_catalog_models_dev import (
+    ModelFacts,
+    ModelsDevModel,
+    ModelsDevSnapshot,
+    ReasoningLevel,
+    load_models_dev,
+)
+from scripts.platform_catalog_pricing import (
+    TextPrices,
+    UnsupportedPriceError,
+    resolve_text_prices,
+)
 
 # Light runtime modules only: the generator never imports the DB engine.
 from tracecat.agent.catalog.bundled import parse_retired_models
@@ -46,6 +64,7 @@ MODELS_DEV_ARCHIVE_URL = (
 )
 
 # models.dev provider directory to Tracecat provider; each provider is also its own lab.
+# Only their own labs' models are listed; every other provider model is matching-only.
 FIRST_PARTY_PROVIDERS = {
     "anthropic": "anthropic",
     "openai": "openai",
@@ -54,156 +73,17 @@ FIRST_PARTY_PROVIDERS = {
 }
 # Smallest context window an agent runs in: its prompt, tools and compaction headroom.
 MIN_AGENT_CONTEXT_WINDOW_TOKENS = 64_000
-_TTL_UNIT_SECONDS = {"ms": 0.001, "s": 1, "m": 60, "h": 3600, "d": 86400}
-# Each token rate, in LiteLLM's spelling, and where it sits in a models.dev cost.
-_RATE_COST_PATHS = {
-    "input_cost_per_token": ("text", "input", "price"),
-    "output_cost_per_token": ("text", "output", "price"),
-    "cache_read_input_token_cost": ("text", "input", "cache", "read"),
-    "cache_creation_input_token_cost": ("text", "input", "cache", "write"),
-}
-# Region, batch and service-tier prices apply only to requests that opt into
-# them; the catalog lists the default request's price, so it ignores them.
-_REQUEST_OPTION_CONDITIONS = frozenset({"region", "batch", "service_tier"})
-
-# Raw TOML tables: models.dev merges files before its schema applies, and so does this.
-type TomlTable = dict[str, Any]
 
 
-class ReasoningLevel(StrEnum):
-    """Reasoning effort a model accepts; member order (none to most) ranks levels."""
-
-    OFF = "off"
-    MINIMAL = "minimal"
-    LOW = "low"
-    MEDIUM = "medium"
-    HIGH = "high"
-    XHIGH = "xhigh"
-    MAX = "max"
-
-
-class _ModelsDevFields(BaseModel):
-    """The models.dev fields the catalog reads; the rest are ignored."""
-
-    model_config = ConfigDict(extra="ignore", frozen=True)
-
-
-class ToolSupport(_ModelsDevFields):
-    supported: bool
-    choice: tuple[str, ...] = ()
-
-
-class ReasoningDefault(_ModelsDevFields):
-    type: Literal["toggle", "effort", "budget"]
-    value: bool | str | float
-
-
-class ReasoningSupport(_ModelsDevFields):
-    supported: bool
-    toggle: bool = False
-    effort: tuple[str, ...] = ()
-    # Only its presence matters: a budget maps to low, medium and high.
-    budget: dict[str, object] | None = None
-    default: ReasoningDefault | None = None
-
-
-class Capabilities(_ModelsDevFields):
-    tools: ToolSupport
-    reasoning: ReasoningSupport
-    structured_output: bool = False
-
-
-class Modalities(_ModelsDevFields):
-    input: tuple[str, ...]
-    output: tuple[str, ...]
-
-
-class Limit(_ModelsDevFields):
-    context: int | None = None
-    input: int | None = None
-    output: int | None = None
-
-
-class CachePrices(_ModelsDevFields):
-    read: float | None = None
-    write: float | dict[str, float] | None = None
-
-
-class InputPriceOverride(_ModelsDevFields):
-    when: dict[str, object]
-    price: float | None = None
-    cache: CachePrices | None = None
-
-
-class InputCost(_ModelsDevFields):
-    price: float
-    cache: CachePrices | None = None
-    overrides: tuple[InputPriceOverride, ...] = ()
-
-
-class OutputPriceOverride(_ModelsDevFields):
-    when: dict[str, object]
-    price: float | None = None
-
-
-class OutputCost(_ModelsDevFields):
-    price: float
-    overrides: tuple[OutputPriceOverride, ...] = ()
-
-
-class TextCost(_ModelsDevFields):
-    input: InputCost | None = None
-    output: OutputCost | None = None
-
-
-class CostMultiplier(_ModelsDevFields):
-    when: dict[str, object]
-    # A number scales every price; a table scales the prices it names.
-    factor: float | dict[str, Any]
-
-
-class Cost(_ModelsDevFields):
-    text: TextCost | None = None
-    multipliers: tuple[CostMultiplier, ...] = ()
-
-    def text_prices(self) -> tuple[InputCost, OutputCost] | None:
-        """The text input and output costs, when both are stated."""
-        text = self.text
-        if text is None or text.input is None or text.output is None:
-            return None
-        return text.input, text.output
-
-
-class ModelsDevModel(_ModelsDevFields):
-    """A provider model after the models.dev ``base_model`` merge."""
-
-    type: str = "chat"
-    family: str | None = None
-    status: Literal["alpha", "beta", "deprecated"] | None = None
-    modalities: Modalities
-    capabilities: Capabilities
-    limit: Limit = Limit()
-    cost: Cost | None = None
-    # Read only for tool choice modes, which an API can add.
-    api: dict[str, object] = Field(default_factory=dict)
-
-    def supports_tool_choice(self) -> bool:
-        """Whether the model or any of its APIs states tool choice modes."""
-        if self.capabilities.tools.choice:
-            return True
-        for entry in self.api.values():
-            match entry:
-                case {"capabilities": {"tools": {"choice": [_, *_]}}}:
-                    return True
-        return False
-
-
-class _OverrideEntry(BaseModel):
+class _Entry(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, protected_namespaces=())
 
+    reason: str = Field(min_length=1)
+
+
+class _OverrideEntry(_Entry):
     model_provider: str = Field(min_length=1)
     model_name: str = Field(min_length=1)
-    reason: str = Field(min_length=1)
 
     @property
     def key(self) -> ModelKey:
@@ -220,13 +100,23 @@ class ExcludeEntry(_OverrideEntry):
     """A model the catalog never lists, though it passes the agent model rule."""
 
 
-class ExcludeFamilyEntry(BaseModel):
+class ExcludeFamilyEntry(_Entry):
     """A models.dev family the catalog never lists."""
 
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
     family: str = Field(min_length=1)
-    reason: str = Field(min_length=1)
+
+
+class ExcludeLogoEntry(_Entry):
+    """A provider logo that fails validation and is not bundled."""
+
+    provider: str = Field(min_length=1)
+
+
+class UnsupportedPriceEntry(_Entry):
+    """A matching row whose models.dev price is knowingly left unmapped."""
+
+    provider: str = Field(min_length=1)
+    model: str = Field(min_length=1)
 
 
 class AliasEntry(_OverrideEntry):
@@ -235,16 +125,13 @@ class AliasEntry(_OverrideEntry):
     source: str = Field(min_length=1)
 
 
-class LifecycleEntry(_OverrideEntry):
-    deprecated_on: date | None = None
-    retires_on: date
-    replacement: str | None = None
+class LifecycleEntry(_OverrideEntry, ModelLifecycle):
+    # ModelLifecycle ignores unknown keys; override entries reject them.
+    model_config = _Entry.model_config
 
     def lifecycle(self) -> ModelLifecycle:
-        return ModelLifecycle(
-            deprecated_on=self.deprecated_on,
-            retires_on=self.retires_on,
-            replacement=self.replacement,
+        return ModelLifecycle.model_validate(
+            self.model_dump(include=set(ModelLifecycle.model_fields))
         )
 
 
@@ -264,19 +151,46 @@ class CatalogOverrides(BaseModel):
     models_dev: ModelsDevPin
     exclude_family: tuple[ExcludeFamilyEntry, ...] = ()
     exclude: tuple[ExcludeEntry, ...] = ()
+    exclude_logo: tuple[ExcludeLogoEntry, ...] = ()
+    unsupported_price: tuple[UnsupportedPriceEntry, ...] = ()
     patch: tuple[PatchEntry, ...] = ()
     alias: tuple[AliasEntry, ...] = ()
     lifecycle: tuple[LifecycleEntry, ...] = ()
     retired: tuple[LifecycleEntry, ...] = ()
 
+    @cached_property
+    def retired_keys(self) -> frozenset[ModelKey]:
+        return frozenset(entry.key for entry in self.retired)
+
+    @cached_property
+    def excluded_families(self) -> frozenset[str]:
+        return frozenset(entry.family for entry in self.exclude_family)
+
+    @cached_property
+    def alias_sources(self) -> dict[ModelKey, ModelKey]:
+        """Each alias's key and the key of the row it copies."""
+        return {
+            alias.key: ModelKey(alias.model_provider, alias.source)
+            for alias in self.alias
+        }
+
+    @cached_property
+    def excluded_logos(self) -> frozenset[str]:
+        return frozenset(entry.provider for entry in self.exclude_logo)
+
+    @cached_property
+    def known_unsupported_prices(self) -> frozenset[str]:
+        """Each ``provider/model`` whose price is knowingly left unmapped."""
+        return frozenset(
+            f"{entry.provider}/{entry.model}" for entry in self.unsupported_price
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class ProviderModel:
-    """One models.dev provider model under its Tracecat identity."""
+    """One first-class provider model under its Tracecat identity."""
 
     key: ModelKey
-    # The provider's own lab made the model.
-    first_party: bool
     model: ModelsDevModel
 
 
@@ -314,381 +228,167 @@ class PlatformCatalog:
         }
 
 
-def _read_toml(path: Path) -> TomlTable:
-    return tomllib.loads(path.read_text(encoding="utf-8"))
+def load_snapshot(
+    models_dev_dir: Path, overrides: CatalogOverrides
+) -> ModelsDevSnapshot:
+    """Load a models.dev checkout once, with the overrides' patches merged in.
 
-
-def _merge(base: TomlTable, override: Mapping[str, Any]) -> TomlTable:
-    """Merge as models.dev does: tables merge key by key; arrays and values replace."""
-    merged = copy.deepcopy(base)
-    for key, value in override.items():
-        current = merged.get(key)
-        if isinstance(value, dict) and isinstance(current, dict):
-            merged[key] = _merge(current, value)
-        else:
-            merged[key] = copy.deepcopy(value)
-    return merged
-
-
-def _omit(table: TomlTable, dotted_paths: Iterable[str]) -> None:
-    """Drop ``base_model_omit`` paths, pruning tables they leave empty."""
-    for dotted_path in dotted_paths:
-        *parents, leaf = dotted_path.split(".")
-        trail: list[tuple[TomlTable, str]] = []
-        current = table
-        for part in parents:
-            child = current.get(part)
-            if not isinstance(child, dict):
-                break
-            trail.append((current, part))
-            current = child
-        else:
-            current.pop(leaf, None)
-            for parent, part in reversed(trail):
-                if parent[part]:
-                    break
-                del parent[part]
-
-
-def _resolve_provider_file(
-    models_dev_dir: Path, path: Path
-) -> tuple[str | None, TomlTable]:
-    """Return a provider model file's lab, if it names one, and its merged table."""
-    raw = _read_toml(path)
-    base_model = raw.pop("base_model", None)
-    omit = raw.pop("base_model_omit", [])
-    if base_model is None:
-        return None, raw
-    lab_file = models_dev_dir / "models" / f"{base_model}.toml"
-    merged = _merge(_read_toml(lab_file), raw)
-    _omit(merged, omit)
-    return base_model.split("/", 1)[0], merged
-
-
-def load_provider_models(
-    models_dev_dir: Path, patches: Iterable[PatchEntry]
-) -> list[ProviderModel]:
-    """Load every first-party provider model, with Tracecat patches merged in."""
-    patches_by_key = {entry.key: entry for entry in patches}
-    models: list[ProviderModel] = []
-    for directory, model_provider in FIRST_PARTY_PROVIDERS.items():
-        provider_dir = models_dev_dir / "providers" / directory / "models"
-        for path in sorted(provider_dir.rglob("*.toml")):
-            model_name = path.relative_to(provider_dir).with_suffix("").as_posix()
-            key = ModelKey(model_provider, model_name)
-            lab, table = _resolve_provider_file(models_dev_dir, path)
-            if (entry := patches_by_key.get(key)) is not None:
-                table = _merge(table, entry.patch)
-            models.append(
-                ProviderModel(
-                    key=key,
-                    first_party=lab in (None, directory),
-                    model=ModelsDevModel.model_validate(table),
-                )
-            )
-    return models
-
-
-def is_agent_model(
-    provider_model: ProviderModel, excluded_families: Collection[str]
-) -> bool:
-    """Whether a model is a first-party model an agent can run on.
-
-    The provider's own lab made it; it is a chat model outside the excluded
-    families that reads text, answers only in text, calls tools, states an
-    output cap and has at least the agent context window. This leaves out live
-    and realtime, TTS, transcription, embedding and image models (by type) and
-    audio-output chat models (by output).
+    Both the listed catalog and matching data read the patched rows.
     """
-    model = provider_model.model
+    directories = {
+        provider: directory for directory, provider in FIRST_PARTY_PROVIDERS.items()
+    }
+    return load_models_dev(
+        models_dev_dir,
+        {
+            (directories[entry.model_provider], entry.model_name): entry.patch
+            for entry in overrides.patch
+            if entry.model_provider in directories
+        },
+    )
+
+
+def first_class_models(snapshot: ModelsDevSnapshot) -> list[ProviderModel]:
+    """Every model a first-class provider's own lab made, under its Tracecat identity."""
+    return [
+        ProviderModel(key=ModelKey(model_provider, row.model_name), model=row.model)
+        for directory, model_provider in FIRST_PARTY_PROVIDERS.items()
+        for row in snapshot.providers[directory].models
+        if row.base_model is None or row.base_model.split("/", 1)[0] == directory
+    ]
+
+
+def is_agent_model(model: ModelsDevModel) -> bool:
+    """Whether a model has the shape an agent runs on.
+
+    It is a chat model that reads text, answers only in text, calls tools and
+    states an output cap. This leaves out live and realtime, TTS, transcription,
+    embedding and image models (by type) and audio-output chat models (by output).
+    """
     return (
-        provider_model.first_party
-        and model.type == "chat"
-        and model.family not in excluded_families
+        model.type == "chat"
         and "text" in model.modalities.input
         and model.modalities.output == ("text",)
         and model.capabilities.tools.supported
         and model.limit.output is not None
-        and (model.limit.input or model.limit.context or 0)
-        >= MIN_AGENT_CONTEXT_WINDOW_TOKENS
     )
 
 
-def _effort_level(effort: str) -> ReasoningLevel:
-    return ReasoningLevel.OFF if effort == "none" else ReasoningLevel(effort)
-
-
-def reasoning_levels(reasoning: ReasoningSupport) -> list[ReasoningLevel] | None:
-    """Map models.dev reasoning controls to levels, or None when always on.
-
-    Effort lists map as-is with ``none`` as off; without one, a budget gives low
-    to high and a toggle alone gives high. A toggle adds off. A model without
-    reasoning accepts only off.
-    """
-    if not reasoning.supported:
-        return [ReasoningLevel.OFF]
-    if reasoning.effort:
-        levels = {
-            _effort_level(effort) for effort in reasoning.effort if effort != "default"
-        }
-    elif reasoning.budget is not None:
-        levels = {ReasoningLevel.LOW, ReasoningLevel.MEDIUM, ReasoningLevel.HIGH}
-    elif reasoning.toggle:
-        levels = {ReasoningLevel.HIGH}
-    else:
-        return None
-    if reasoning.toggle:
-        levels.add(ReasoningLevel.OFF)
-    return [level for level in ReasoningLevel if level in levels]
-
-
-def default_reasoning_level(reasoning: ReasoningSupport) -> ReasoningLevel | None:
-    if not reasoning.supported:
-        return None
-    match reasoning.default:
-        case ReasoningDefault(type="effort", value=str(effort)) if effort != "default":
-            return _effort_level(effort)
-        case _:
-            return None
-
-
-def long_context_rate_key(rate: str, threshold: int) -> str:
-    """LiteLLM's key for ``rate`` above ``threshold`` input tokens, e.g. ``..._above_200k_tokens``."""
-    size = f"{threshold // 1000}k" if threshold % 1000 == 0 else str(threshold)
-    return f"{rate}_above_{size}_tokens"
-
-
-def _per_token(price_per_million_tokens: float, factor: Decimal) -> float:
-    return float(Decimal(str(price_per_million_tokens)) * factor / 1_000_000)
-
-
-def _ttl_seconds(ttl: str) -> float:
-    match = re.fullmatch(r"(\d+)(ms|s|m|h|d)", ttl)
-    if match is None:
-        raise ValueError(f"Unsupported cache TTL {ttl}")
-    return int(match[1]) * _TTL_UNIT_SECONDS[match[2]]
-
-
-def _cache_write_price(cache: CachePrices | None) -> float | None:
-    """The cache write price, at the shortest TTL (5m on Anthropic) when prices differ by TTL."""
-    match cache.write if cache else None:
-        case dict() as prices_by_ttl:
-            return prices_by_ttl[min(prices_by_ttl, key=_ttl_seconds)]
-        case price:
-            return price
-
-
-def _context_threshold(when: Mapping[str, object]) -> int | None:
-    """The input size a price override applies above; None for opt-in request options."""
-    if when.keys() <= _REQUEST_OPTION_CONDITIONS:
-        return None
-    if when.keys() != {"context"}:
-        raise ValueError(f"Unsupported price override condition {dict(when)}")
-    match when["context"]:
-        case {"gt": int(threshold)} as condition if len(condition) == 1:
-            return threshold
-        case condition:
-            raise ValueError(f"Unsupported context price condition {condition}")
-
-
-def _factor_at(factor: float | Mapping[str, Any], path: Iterable[str]) -> Decimal:
-    """The factor a multiplier gives the price at ``path``; 1 where it names none."""
-    node: object = factor
-    for key in path:
-        if not isinstance(node, Mapping):
-            break
-        node = cast(Mapping[str, object], node).get(key, 1)
-    match node:
-        case int() | float():
-            return Decimal(str(node))
-        case _:
-            raise ValueError(f"Unsupported price multiplier factor {factor}")
-
-
-def _applies_by_default(when: Mapping[str, object], as_of: date) -> bool:
-    """Whether a multiplier applies to a default request on ``as_of``."""
-    match when:
-        case {"date": {"gte": str(start)} as window} if (
-            len(when) == 1 and len(window) == 1
-        ):
-            return date.fromisoformat(start) <= as_of
-        # A non-global region is opt-in; other negations can cover default requests.
-        case {"not": {"region": {"equals": "global"}} as negated} if (
-            len(when) == 1 and len(negated) == 1
-        ):
-            return False
-        case _ if when.keys() & _REQUEST_OPTION_CONDITIONS:
-            return False
-        case _:
-            raise ValueError(f"Unsupported price multiplier condition {dict(when)}")
-
-
-def _rate_factors(cost: Cost, as_of: date) -> dict[str, Decimal]:
-    """The factor each token rate takes from the multipliers in effect on ``as_of``."""
-    factors = dict.fromkeys(_RATE_COST_PATHS, Decimal(1))
-    for multiplier in cost.multipliers:
-        scaled = {
-            field: _factor_at(multiplier.factor, path)
-            for field, path in _RATE_COST_PATHS.items()
-        }
-        # Multipliers of other modalities, such as audio, leave token rates alone.
-        if set(scaled.values()) != {1} and _applies_by_default(multiplier.when, as_of):
-            factors = {field: factors[field] * scaled[field] for field in factors}
-    return factors
-
-
-def _input_prices(
-    price: float | None, cache: CachePrices | None
-) -> dict[str, float | None]:
-    return {
-        "input_cost_per_token": price,
-        "cache_read_input_token_cost": cache.read if cache else None,
-        "cache_creation_input_token_cost": _cache_write_price(cache),
-    }
-
-
-def _long_context_tiers(
-    input_cost: InputCost, output_cost: OutputCost
-) -> dict[int, dict[str, float | None]]:
-    """Prices above each context threshold, keyed by threshold."""
-    tiers: dict[int, dict[str, float | None]] = {}
-    for override in input_cost.overrides:
-        if (threshold := _context_threshold(override.when)) is not None:
-            tiers.setdefault(threshold, {}).update(
-                _input_prices(override.price, override.cache)
-            )
-    for override in output_cost.overrides:
-        if (threshold := _context_threshold(override.when)) is not None:
-            tiers.setdefault(threshold, {})["output_cost_per_token"] = override.price
-    return tiers
-
-
-def token_rates(cost: Cost, as_of: date) -> dict[str, float]:
-    """Per-token rates on ``as_of`` in LiteLLM's spelling, long-context tiers included."""
-    if (text_prices := cost.text_prices()) is None:
-        return {}
-    input_cost, output_cost = text_prices
-    prices = _input_prices(input_cost.price, input_cost.cache) | {
-        "output_cost_per_token": output_cost.price
-    }
-    factors = _rate_factors(cost, as_of)
-    rates = {
-        name: _per_token(price, factors[name])
-        for name, price in prices.items()
-        if price is not None
-    }
-    for threshold, tier in _long_context_tiers(input_cost, output_cost).items():
-        rates |= {
-            long_context_rate_key(name, threshold): _per_token(price, factors[name])
-            for name, price in tier.items()
-            if price is not None
-        }
-    return rates
-
-
-def max_input_tokens(limit: Limit) -> int | None:
+def max_input_tokens(facts: ModelFacts) -> int | None:
     """The input cap, lowered so a stated input cap leaves room for a full answer.
 
-    Only a separate ``limit.input`` is lowered: models.dev gives some models an
+    Only a separate input cap is lowered: models.dev gives some models an
     output cap equal to the whole context, which shares the window instead.
     """
-    if limit.input is None or limit.context is None or limit.output is None:
-        return limit.input or limit.context
-    return min(limit.input, limit.context - limit.output)
+    context, input_limit, output = (
+        facts.context_window,
+        facts.input_limit,
+        facts.output_limit,
+    )
+    if input_limit is None or context is None or output is None or output >= context:
+        return input_limit or context
+    return min(input_limit, context - output)
 
 
 def catalog_metadata(
-    model_provider: str, model: ModelsDevModel, as_of: date
+    model_provider: str, facts: ModelFacts, prices: TextPrices | None
 ) -> dict[str, object]:
-    """Return a row's metadata in the keys the runtime reads."""
-    reasoning = model.capabilities.reasoning
+    """A row's facts and rates in the LiteLLM keys the runtime reads."""
     metadata: dict[str, object] = {
-        "max_input_tokens": max_input_tokens(model.limit),
-        "max_output_tokens": model.limit.output,
-        "max_tokens": model.limit.output,
+        "max_input_tokens": max_input_tokens(facts),
+        "max_output_tokens": facts.output_limit,
+        "max_tokens": facts.output_limit,
         "provider": model_provider,
-        "supports_function_calling": model.capabilities.tools.supported,
-        "supports_pdf_input": "application/pdf" in model.modalities.input,
-        "supports_reasoning": reasoning.supported,
-        "supports_response_schema": model.capabilities.structured_output,
-        "supports_tool_choice": model.supports_tool_choice(),
+        "supports_function_calling": facts.supports_tools,
+        "supports_pdf_input": "application/pdf" in facts.input_modalities,
+        "supports_reasoning": facts.supports_reasoning,
+        "supports_response_schema": facts.supports_structured_output,
+        "supports_tool_choice": facts.supports_tool_choice,
         "supports_vision": any(
             modality == "image" or modality.startswith("image/")
-            for modality in model.modalities.input
+            for modality in facts.input_modalities
         ),
     }
-    if (levels := reasoning_levels(reasoning)) is not None:
-        metadata["reasoning_levels"] = [level.value for level in levels]
-    if (default_level := default_reasoning_level(reasoning)) is not None:
-        metadata["default_reasoning_level"] = default_level.value
-    if model.cost is not None:
-        metadata |= token_rates(model.cost, as_of)
+    if facts.reasoning_levels is not None:
+        metadata["reasoning_levels"] = [level.value for level in facts.reasoning_levels]
+    if facts.default_reasoning_level is not None:
+        metadata["default_reasoning_level"] = facts.default_reasoning_level.value
+    if prices is not None:
+        metadata |= prices.flat_rates()
     return metadata
 
 
 def _with_lifecycle(
-    metadata: Mapping[str, object], lifecycle: ModelLifecycle | None
+    metadata: dict[str, object], lifecycle: ModelLifecycle | None
 ) -> dict[str, object]:
-    """Copy ``metadata``, replacing its lifecycle when ``lifecycle`` is given."""
+    """``metadata`` with its lifecycle replaced when ``lifecycle`` is given."""
     if lifecycle is None:
-        return dict(metadata)
+        return metadata
     return {
         **metadata,
         LIFECYCLE_METADATA_KEY: lifecycle.model_dump(mode="json", exclude_none=True),
     }
 
 
-def _row_problems(key: ModelKey, model: ModelsDevModel) -> list[str]:
+def _row_problems(
+    key: ModelKey, facts: ModelFacts, prices: TextPrices | None
+) -> list[str]:
     """The checks a listed models.dev row fails; aliases copy these rows."""
-    limit = model.limit
-    reasoning = model.capabilities.reasoning
-    levels = reasoning_levels(reasoning) or []
-    default = default_reasoning_level(reasoning)
-    text_prices = model.cost.text_prices() if model.cost else None
-    tiers = _long_context_tiers(*text_prices) if text_prices else {}
+    levels = facts.reasoning_levels or ()
+    default = facts.default_reasoning_level
+    tiers = prices.long_context_tiers if prices else {}
     checks = {
-        "Rows without input and output prices": text_prices is None,
+        "Rows without input and output prices": prices is None,
+        # The runtime prices listed rows with LiteLLM keys, which hold no other condition.
+        "Listed rows take no time-of-day or request-feature prices": prices is not None
+        and prices.has_conditional_rates(),
         # LiteLLM drops a tier without an input rate and prices only one tier.
         "Long-context tiers without an input price": any(
-            tier.get("input_cost_per_token") is None for tier in tiers.values()
+            "input_cost_per_token" not in tier for tier in tiers.values()
         ),
         "More than one long-context tier": len(tiers) > 1,
-        "Rows below the agent context window": (max_input_tokens(limit) or 0)
+        # The agent model rule ignores the window, so a small row fails here; exclude it.
+        "Rows below the agent context window": (max_input_tokens(facts) or 0)
         < MIN_AGENT_CONTEXT_WINDOW_TOKENS,
-        "Output caps above the context window": (limit.output or 0)
-        > (limit.context or limit.input or 0),
+        "Output caps above the context window": (facts.output_limit or 0)
+        > (facts.context_window or facts.input_limit or 0),
         # models.dev omits Claude defaults; the overrides state the level Claude Code runs.
         "Reasoning Claude rows need a default level": key.model_provider == "anthropic"
         and bool(set(levels) - {ReasoningLevel.OFF})
         and default is None,
         "Default levels the row does not accept": default is not None
         and default not in levels,
-        "Reasoning rows without a level above off": reasoning.supported
-        and levels == [ReasoningLevel.OFF],
+        "Reasoning rows without a level above off": facts.supports_reasoning
+        and tuple(levels) == (ReasoningLevel.OFF,),
     }
     return [problem for problem, failed in checks.items() if failed]
 
 
 def _override_problems(
     overrides: CatalogOverrides,
-    models_dev_keys: set[ModelKey],
+    agent_models: list[ProviderModel],
     models_dev_rows: Mapping[ModelKey, Mapping[str, object]],
     rows: Mapping[ModelKey, Mapping[str, object]],
-) -> dict[str, set[ModelKey]]:
-    """Override entries that name models the catalog does not list as they expect."""
-    retired = {entry.key for entry in overrides.retired}
-    aliases = {
-        alias.key: ModelKey(alias.model_provider, alias.source)
-        for alias in overrides.alias
+) -> dict[str, Set[ModelKey] | Set[str]]:
+    """Override entries that name models the catalog does not have as they expect."""
+    aliases = overrides.alias_sources
+    # An alias copies its source's lifecycle unless it has its own.
+    with_lifecycle = {entry.key for entry in overrides.lifecycle}
+    with_lifecycle |= {
+        alias for alias, source in aliases.items() if source in with_lifecycle
     }
-    current = {
-        key for key, metadata in rows.items() if LIFECYCLE_METADATA_KEY not in metadata
-    }
+    current = rows.keys() - with_lifecycle
     return {
-        "Exclusions name models models.dev does not have": {
+        "Family exclusions name no model the catalog could list": overrides.excluded_families
+        - {model.model.family for model in agent_models},
+        "Exclusions name no model the catalog could list": {
             entry.key for entry in overrides.exclude
         }
-        - models_dev_keys,
+        - {
+            model.key
+            for model in agent_models
+            if model.model.family not in overrides.excluded_families
+        },
         "Patches name models the catalog does not list from models.dev": {
             entry.key for entry in overrides.patch
         }
@@ -700,21 +400,20 @@ def _override_problems(
             entry.key for entry in overrides.lifecycle
         }
         - rows.keys(),
-        "Retired models are still listed": rows.keys() & retired,
+        "Retired models are still listed": rows.keys() & overrides.retired_keys,
         "Replacements must be listed models without a lifecycle": {
             entry.key
             for entry in (*overrides.lifecycle, *overrides.retired)
-            if (replacement := entry.lifecycle().replacement_key(entry.model_provider))
-            is not None
+            if (replacement := entry.replacement_key(entry.model_provider)) is not None
             and replacement not in current
         },
     }
 
 
 def build_platform_catalog(
-    models_dev_dir: Path, overrides: CatalogOverrides
+    snapshot: ModelsDevSnapshot, overrides: CatalogOverrides
 ) -> PlatformCatalog:
-    """Build the catalog from a models.dev checkout and Tracecat's overrides.
+    """Build the listed catalog from a patched models.dev snapshot and Tracecat's overrides.
 
     A retired or excluded model never appears in ``models``, even while
     models.dev lists it. A model models.dev marks deprecated stays listed only
@@ -722,44 +421,46 @@ def build_platform_catalog(
     lifecycle included, and its own lifecycle replaces the source's.
     """
     as_of = overrides.models_dev.as_of
-    retired = {entry.key for entry in overrides.retired}
     lifecycles = {entry.key: entry.lifecycle() for entry in overrides.lifecycle}
     excluded = {entry.key for entry in overrides.exclude}
-    excluded_families = {entry.family for entry in overrides.exclude_family}
-    provider_models = load_provider_models(models_dev_dir, overrides.patch)
+    agent_models = [
+        provider_model
+        for provider_model in first_class_models(snapshot)
+        if is_agent_model(provider_model.model)
+    ]
     models_dev_rows: dict[ModelKey, dict[str, object]] = {}
     problems: defaultdict[str, set[ModelKey]] = defaultdict(set)
-    for provider_model in provider_models:
-        key = provider_model.key
+    for provider_model in agent_models:
+        key, model = provider_model.key, provider_model.model
         if (
-            key in retired
+            key in overrides.retired_keys
             or key in excluded
-            or not is_agent_model(provider_model, excluded_families)
-            or (provider_model.model.status == "deprecated" and key not in lifecycles)
+            or model.family in overrides.excluded_families
+            or (model.status == "deprecated" and key not in lifecycles)
         ):
             continue
-        for problem in _row_problems(key, provider_model.model):
+        try:
+            prices = resolve_text_prices(model.cost, as_of)
+        except UnsupportedPriceError as error:
+            problems[f"Unsupported prices ({error})"].add(key)
+            continue
+        facts = ModelFacts.from_model(model)
+        for problem in _row_problems(key, facts, prices):
             problems[problem].add(key)
         models_dev_rows[key] = _with_lifecycle(
-            catalog_metadata(key.model_provider, provider_model.model, as_of),
-            lifecycles.get(key),
+            catalog_metadata(key.model_provider, facts, prices), lifecycles.get(key)
         )
     rows = models_dev_rows | {
-        alias.key: _with_lifecycle(source, lifecycles.get(alias.key))
-        for alias in overrides.alias
-        if (source := models_dev_rows.get(ModelKey(alias.model_provider, alias.source)))
-        is not None
+        alias: _with_lifecycle(row, lifecycles.get(alias))
+        for alias, source in overrides.alias_sources.items()
+        if (row := models_dev_rows.get(source)) is not None
     }
-    problems |= _override_problems(
-        overrides,
-        {provider_model.key for provider_model in provider_models},
-        models_dev_rows,
-        rows,
+    raise_catalog_problems(
+        {
+            **problems,
+            **_override_problems(overrides, agent_models, models_dev_rows, rows),
+        }
     )
-    if failures := [
-        f"{problem}: {sorted(keys)}" for problem, keys in problems.items() if keys
-    ]:
-        raise ValueError("; ".join(failures))
     return PlatformCatalog(
         models=[
             CatalogRow(
@@ -780,12 +481,17 @@ def build_platform_catalog(
     )
 
 
-def render_catalog(catalog: PlatformCatalog) -> bytes:
-    return orjson.dumps(catalog.document(), option=orjson.OPT_INDENT_2) + b"\n"
+def render_catalog(catalog: PlatformCatalog) -> dict[Path, bytes]:
+    return {
+        CATALOG_PATH: orjson.dumps(catalog.document(), option=orjson.OPT_INDENT_2)
+        + b"\n"
+    }
 
 
 def load_overrides(path: Path = OVERRIDES_PATH) -> CatalogOverrides:
-    return CatalogOverrides.model_validate(_read_toml(path))
+    return CatalogOverrides.model_validate(
+        tomllib.loads(path.read_text(encoding="utf-8"))
+    )
 
 
 def unlisted_models(previous: bytes, catalog: PlatformCatalog) -> list[ModelKey]:
@@ -803,10 +509,7 @@ def download_models_dev(commit: str, destination: Path) -> Path:
     response = httpx.get(
         MODELS_DEV_ARCHIVE_URL.format(commit=commit), follow_redirects=True, timeout=120
     ).raise_for_status()
-    wanted = (
-        "models",
-        *(f"providers/{directory}" for directory in FIRST_PARTY_PROVIDERS),
-    )
+    wanted = ("models/", "providers/")
     with tarfile.open(fileobj=io.BytesIO(response.content), mode="r:gz") as archive:
         members = [
             member
@@ -861,26 +564,60 @@ def main() -> None:
     if args.models_dev is not None:
         verify_checkout_commit(args.models_dev, overrides.models_dev.commit)
     with tempfile.TemporaryDirectory() as download_dir:
-        models_dev_dir = args.models_dev or download_models_dev(
-            overrides.models_dev.commit, Path(download_dir)
+        snapshot = load_snapshot(
+            args.models_dev
+            or download_models_dev(overrides.models_dev.commit, Path(download_dir)),
+            overrides,
         )
-        catalog = build_platform_catalog(models_dev_dir, overrides)
-    rendered = render_catalog(catalog)
+    catalog = build_platform_catalog(snapshot, overrides)
+    matching = build_matching_data(
+        snapshot,
+        overrides.excluded_logos,
+        overrides.known_unsupported_prices,
+        overrides.models_dev.as_of,
+    )
+    if unsupported := {
+        row: reason
+        for row, reason in matching.unsupported_price_rows().items()
+        if row not in overrides.known_unsupported_prices
+    }:
+        print(
+            f"Warning: {len(unsupported)} matching rows have prices the generator"
+            f" cannot read, stored as null: {unsupported}",
+            file=sys.stderr,
+        )
+    rendered = render_catalog(catalog) | render_matching_data(matching)
+    stale_files = {
+        path for pattern in ("*.json", "*.svg") for path in MATCHING_DIR.rglob(pattern)
+    } - rendered.keys()
     if args.check:
-        if rendered != previous:
-            raise SystemExit(
-                f"{CATALOG_PATH} is stale; run `just gen-platform-catalog`"
-            )
+        for path in sorted(stale_files | rendered.keys()):
+            if (
+                path in stale_files
+                or not path.exists()
+                or path.read_bytes() != rendered[path]
+            ):
+                raise SystemExit(f"{path} is stale; run `just gen-platform-catalog`")
         print("Platform catalog is up to date")
         return
     if previous is not None and (dropped := unlisted_models(previous, catalog)):
         raise SystemExit(
             f"Retire or alias these models in {OVERRIDES_PATH.name} first: {dropped}"
         )
-    CATALOG_PATH.write_bytes(rendered)
+    for path in stale_files:
+        path.unlink()
+    for path, content in rendered.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+    matching_bytes = sum(
+        len(content) for path, content in rendered.items() if path != CATALOG_PATH
+    )
     print(
-        f"Wrote {len(catalog.models)} models and {len(catalog.retired)} retired"
-        f" from models.dev {overrides.models_dev.commit}"
+        f"Wrote {len(catalog.models)} models and {len(catalog.retired)} retired from"
+        f" models.dev {overrides.models_dev.commit}, plus matching data for"
+        f" {len(matching.base_models)} base models and"
+        f" {sum(len(provider.rows) for provider in matching.providers.values())}"
+        f" rows of {len(matching.providers)} providers ({matching_bytes:,} bytes)"
     )
 
 

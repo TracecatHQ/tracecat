@@ -1,0 +1,11 @@
+{"provider": {"name":"Vultr","api":"https://api.vultrinference.com/v1","has_logo":true}, "models": [
+{"id":"deepseek-v4.1-flash","base_model":"deepseek/deepseek-v4.1-flash","price":{"input_cost_per_token":1.5e-7,"output_cost_per_token":6e-7},"context_window":1048576,"supports_structured_output":true,"reasoning_levels":["off","low","high","max"]},
+{"id":"glm-5.3-flash","base_model":"zhipuai/glm-5.3-flash","price":{"input_cost_per_token":1e-7,"output_cost_per_token":3.5e-7},"context_window":1048576,"input_modalities":["text","image/png","image/jpeg","image/webp","image/gif","video/mp4","video/webm"],"supports_structured_output":true,"reasoning_levels":["low","high","max"]},
+{"id":"glm-5.3","base_model":"zhipuai/glm-5.3","price":{"input_cost_per_token":7.5e-7,"output_cost_per_token":3e-6},"context_window":1048576,"supports_structured_output":true,"reasoning_levels":["low","high","max"]},
+{"id":"mimo-v2.6-flash-rl","base_model":"xiaomi/mimo-v2.6-flash","price":{"input_cost_per_token":1e-7,"output_cost_per_token":2.5e-7},"reasoning_levels":["off","high"]},
+{"id":"mimo-v2.6-pro-rl","base_model":"xiaomi/mimo-v2.6-pro","price":{"input_cost_per_token":4e-7,"output_cost_per_token":8e-7},"reasoning_levels":["off","high"]},
+{"id":"nemotron-3-nano-omni-30b-a3b-reasoning","base_model":"nvidia/nemotron-3-nano-omni-30b-a3b-reasoning","price":{"input_cost_per_token":1e-7,"output_cost_per_token":2.5e-7},"context_window":262144,"reasoning_levels":["off","high"]},
+{"id":"nemotron-3.5-content-safety","base_model":"nvidia/nemotron-3.5-content-safety","price":{"input_cost_per_token":5e-8,"output_cost_per_token":1.5e-7},"context_window":131072,"reasoning_levels":["off","high"]},
+{"id":"qwen3.8-27b","base_model":"alibaba/qwen3.8-27b","price":{"input_cost_per_token":1.5e-7,"output_cost_per_token":1e-6},"supports_structured_output":true,"reasoning_levels":["off","low","medium","xhigh"]},
+{"id":"qwen3.8-flash-next","base_model":"alibaba/qwen3.8-flash-next","price":{"input_cost_per_token":1e-7,"output_cost_per_token":2e-7},"supports_structured_output":true,"reasoning_levels":["low","medium","xhigh"]}
+]}

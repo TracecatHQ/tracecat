@@ -1,5 +1,6 @@
-platform_catalog.json is generated from models.dev data
+platform_catalog.json and platform_catalog_matching/ are generated from models.dev data
 (https://github.com/anomalyco/models.dev), used under the MIT License below.
+Provider logos in platform_catalog_matching/logos/ are trademarks of their respective owners, sourced from models.dev.
 
 MIT License
 

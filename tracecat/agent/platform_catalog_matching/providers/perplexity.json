@@ -1,0 +1,6 @@
+{"provider": {"name":"Perplexity","api":null,"has_logo":true}, "models": [
+{"id":"sonar-deep-research","base_model":"perplexity/sonar-deep-research","price":{"input_cost_per_token":2e-6,"output_cost_per_token":8e-6,"output_cost_per_reasoning_token":3e-6},"name":"Perplexity Sonar Deep Research","reasoning_levels":["minimal","low","medium","high"]},
+{"id":"sonar-pro","base_model":"perplexity/sonar-pro","price":{"input_cost_per_token":3e-6,"output_cost_per_token":0.000015}},
+{"id":"sonar-reasoning-pro","base_model":"perplexity/sonar-reasoning-pro","price":{"input_cost_per_token":2e-6,"output_cost_per_token":8e-6},"reasoning_levels":["minimal","low","medium","high"]},
+{"id":"sonar","base_model":"perplexity/sonar","price":{"input_cost_per_token":1e-6,"output_cost_per_token":1e-6}}
+]}

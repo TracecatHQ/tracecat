@@ -1,0 +1,13 @@
+{"provider": {"name":"ElevenLabs","api":null,"has_logo":true}, "models": [
+{"id":"eleven_flash_v2","base_model":"elevenlabs/eleven_flash_v2","price":null},
+{"id":"eleven_flash_v2_5","base_model":"elevenlabs/eleven_flash_v2_5","price":null},
+{"id":"eleven_multilingual_v2","base_model":"elevenlabs/eleven_multilingual_v2","price":null},
+{"id":"eleven_turbo_v2","base_model":"elevenlabs/eleven_turbo_v2","price":null},
+{"id":"eleven_turbo_v2_5","base_model":"elevenlabs/eleven_turbo_v2_5","price":null},
+{"id":"eleven_v3","base_model":"elevenlabs/eleven_v3","price":null},
+{"id":"eleven_v3_conversational","base_model":"elevenlabs/eleven_v3_conversational","price":null},
+{"id":"eleven_v4","base_model":"elevenlabs/eleven_v4","price":null},
+{"id":"eleven_v4_turbo","base_model":"elevenlabs/eleven_v4_turbo","price":null},
+{"id":"scribe_v2","base_model":"elevenlabs/scribe_v2","price":null},
+{"id":"scribe_v2_medical","base_model":"elevenlabs/scribe_v2_medical","price":null}
+]}
