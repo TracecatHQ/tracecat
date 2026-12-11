@@ -14,6 +14,7 @@ import temporalio.api.common.v1
 from pydantic import BaseModel
 from temporalio.api.common.v1 import Payload
 
+from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.types import AgentConfig as TracecatAgentConfig
 from tracecat.agent.workflow_schemas import AgentConfigPayload
 from tracecat.dsl._converter import PydanticORJSONPayloadConverter
@@ -206,7 +207,7 @@ def _build_tracecat_agent_config_payload() -> Payload:
             ],
             model_settings={"parallel_tool_calls": False},
             retries=3,
-            enable_thinking=False,
+            reasoning_effort=ReasoningLevel.OFF,
             enable_internet_access=True,
         )
     )
@@ -232,7 +233,7 @@ def test_converter_decodes_legacy_tracecat_agent_config_as_agent_config_payload(
     assert decoded.tool_approvals == {"tools.datadog.change_signal_state": True}
     assert decoded.model_settings == {"parallel_tool_calls": False}
     assert decoded.retries == 3
-    assert decoded.enable_thinking is False
+    assert decoded.reasoning_effort == ReasoningLevel.OFF
     assert decoded.enable_internet_access is True
     assert decoded.mcp_servers is not None
     assert len(decoded.mcp_servers) == 1

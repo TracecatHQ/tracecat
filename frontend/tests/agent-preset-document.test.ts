@@ -68,7 +68,7 @@ const SHARED_EXECUTION = {
   },
   mcp_integrations: ["mcp-beta", "mcp-alpha"],
   retries: 5,
-  enable_thinking: true,
+  reasoning_effort: "high" as const,
   enable_internet_access: false,
 }
 
@@ -121,6 +121,7 @@ function buildVersion(
     version: 3,
     created_at: "2026-01-01T00:00:00Z",
     updated_at: "2026-01-01T00:00:00Z",
+    enable_thinking: true,
     ...overrides,
   }
 }
@@ -381,7 +382,7 @@ describe("buildAgentPresetVirtualFiles normalization", () => {
         "skills: []",
         "runtime:",
         "  retries: 3",
-        "  enable_thinking: false",
+        "  reasoning_effort: null",
         "  enable_internet_access: false",
         "",
       ].join("\n")

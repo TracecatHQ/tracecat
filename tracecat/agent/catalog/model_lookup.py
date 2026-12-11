@@ -1,14 +1,21 @@
 """Catalog facts of the models agents select, and the context-window minimum they must meet."""
 
-from collections.abc import Sequence
-from typing import Protocol
+from collections.abc import Mapping, Sequence
+from dataclasses import replace
+from typing import Any, Protocol
 from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tracecat.agent.catalog.types import CatalogModelFacts, ModelKey, ModelSelection
+from tracecat.agent.bedrock import BEDROCK_FOUNDATION_MODEL_METADATA_KEY
+from tracecat.agent.catalog.types import (
+    MODEL_REFERENCE_METADATA_KEYS,
+    CatalogModelFacts,
+    ModelKey,
+    ModelSelection,
+)
 from tracecat.db.engine import get_async_session_tenant_context_manager
 from tracecat.db.models import AgentCatalog
 from tracecat.exceptions import TracecatValidationError
@@ -63,6 +70,24 @@ def require_context_window(
         )
 
 
+def catalog_target_model_name(
+    model_provider: str, metadata: Mapping[str, Any] | None
+) -> str | None:
+    """Return the provider model a cloud row's requests reach, if its metadata names one.
+
+    A Bedrock row's foundation model comes first, since an application inference
+    profile ARN does not name its model.
+    """
+    keys = MODEL_REFERENCE_METADATA_KEYS.get(model_provider, ())
+    if model_provider == "bedrock":
+        keys = (BEDROCK_FOUNDATION_MODEL_METADATA_KEY, *keys)
+    for key in keys:
+        match (metadata or {}).get(key):
+            case str(value) if value:
+                return value
+    return None
+
+
 def visible_to_organization(org_id: UUID) -> sa.ColumnElement[bool]:
     """Match platform rows and rows owned by ``org_id``."""
     return sa.or_(
@@ -112,7 +137,10 @@ async def query_selected_model_facts(
     facts_by_id: dict[UUID, CatalogModelFacts] = {}
     platform_facts_by_model: dict[ModelKey, CatalogModelFacts] = {}
     for row_id, organization_id, provider, name, metadata in rows.tuples().all():
-        facts = CatalogModelFacts.from_metadata(metadata)
+        facts = replace(
+            CatalogModelFacts.from_metadata(metadata),
+            target_model_name=catalog_target_model_name(provider, metadata),
+        )
         facts_by_id[row_id] = facts
         if organization_id is None:
             platform_facts_by_model[ModelKey(provider, name)] = facts

@@ -68,6 +68,11 @@ def get_agent_request_model(config: SandboxAgentConfig) -> str:
     )
 
 
+def get_agent_target_model_name(config: SandboxAgentConfig) -> str:
+    """Return the model an agent's requests reach: its cloud row's target, else its name."""
+    return config.target_model_name or config.model_name
+
+
 def get_subagent_request_model(subagent: SandboxSubagentConfig) -> str:
     """Return the model string a subagent's requests send."""
     return subagent.model_route or get_agent_request_model(subagent.config)

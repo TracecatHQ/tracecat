@@ -68,6 +68,9 @@ from sqlalchemy.orm import (
 from tracecat import config
 from tracecat.agent.approvals.enums import ApprovalStatus
 from tracecat.agent.approvals.types import PersistedApprovalDecision
+from tracecat.agent.catalog.enums import (
+    ReasoningLevel,
+)
 from tracecat.agent.channels.enums import ChannelAccessPolicy
 from tracecat.agent.control.enums import CommandState, CommandType
 from tracecat.agent.resources.enums import ResourceAccess
@@ -6965,8 +6968,14 @@ class AgentPreset(SoftDeleteMixin, WorkspaceModel):
         default=True,
         server_default=text("true"),
         nullable=False,
-        doc="Whether to enable high thinking for agent runs",
+        doc="Deprecated: kept in sync with reasoning_effort for older app versions",
     )
+    reasoning_effort: Mapped[ReasoningLevel | None] = mapped_column(
+        String(16),
+        nullable=True,
+        doc="Reasoning effort agent runs request; NULL runs the model's default",
+    )
+
     enable_internet_access: Mapped[bool] = mapped_column(
         Boolean,
         default=False,
@@ -7128,8 +7137,14 @@ class AgentPresetVersion(WorkspaceModel):
         default=True,
         server_default=text("true"),
         nullable=False,
-        doc="Whether to enable high thinking for agent runs",
+        doc="Deprecated: kept in sync with reasoning_effort for older app versions",
     )
+    reasoning_effort: Mapped[ReasoningLevel | None] = mapped_column(
+        String(16),
+        nullable=True,
+        doc="Reasoning effort agent runs request; NULL runs the model's default",
+    )
+
     enable_internet_access: Mapped[bool] = mapped_column(
         Boolean,
         default=False,

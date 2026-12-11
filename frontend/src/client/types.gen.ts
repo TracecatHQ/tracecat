@@ -471,6 +471,10 @@ export type AgentCatalogRead = {
    * Deprecation of a platform model; ``None`` while it is current.
    */
   readonly lifecycle: ModelLifecycleRead | null
+  /**
+   * Reasoning efforts the model accepts; ``None`` when unknown.
+   */
+  readonly reasoning_levels: Array<ReasoningLevel> | null
 }
 
 /**
@@ -1077,7 +1081,7 @@ export type AgentPresetCreate = {
   mcp_integrations?: Array<string> | null
   agents?: AgentSubagentsConfig_Input
   retries?: number
-  enable_thinking?: boolean
+  reasoning_effort?: ReasoningLevel | null
   enable_internet_access?: boolean
   description?: string | null
   use_in_chat?: boolean
@@ -1136,7 +1140,7 @@ export type AgentPresetRead = {
   mcp_integrations?: Array<string> | null
   agents?: AgentSubagentsConfig_Output
   retries?: number
-  enable_thinking?: boolean
+  reasoning_effort?: ReasoningLevel | null
   enable_internet_access?: boolean
   tool_policy?: AgentPresetToolPolicyRead
   id: string
@@ -1155,6 +1159,11 @@ export type AgentPresetRead = {
   skill_resource_bindings?: Array<AgentPresetSkillResourceBindingRead>
   created_at: string
   updated_at: string
+  /**
+   * Deprecated: API readers written before ``reasoning_effort`` read this.
+   * @deprecated
+   */
+  readonly enable_thinking: boolean
 }
 
 /**
@@ -1362,10 +1371,14 @@ export type AgentPresetUpdate = {
   mcp_integrations?: Array<string> | null
   agents?: AgentSubagentsConfig_Input | null
   retries?: number | null
-  enable_thinking?: boolean | null
+  reasoning_effort?: ReasoningLevel | null
   enable_internet_access?: boolean | null
   skills?: Array<AgentPresetSkillBindingBase> | null
   resource_bindings?: Array<ResourceBinding> | null
+  /**
+   * Deprecated: use reasoning_effort. True turns a preset at off on.
+   */
+  enable_thinking?: true | null
 }
 
 /**
@@ -1437,7 +1450,7 @@ export type AgentPresetVersionRead = {
   mcp_integrations?: Array<string> | null
   agents?: AgentSubagentsConfig_Output
   retries?: number
-  enable_thinking?: boolean
+  reasoning_effort?: ReasoningLevel | null
   enable_internet_access?: boolean
   tool_policy?: AgentPresetToolPolicyRead
   id: string
@@ -1455,6 +1468,11 @@ export type AgentPresetVersionRead = {
   skill_resource_bindings?: Array<AgentPresetSkillResourceBindingRead>
   created_at: string
   updated_at: string
+  /**
+   * Deprecated: API readers written before ``reasoning_effort`` read this.
+   * @deprecated
+   */
+  readonly enable_thinking: boolean
 }
 
 /**
@@ -12300,6 +12318,18 @@ export type RateLimitInfo = {
 export type status8 = "allowed" | "allowed_warning" | "rejected"
 
 /**
+ * Reasoning effort a model accepts; member order (none to most) ranks levels.
+ */
+export type ReasoningLevel =
+  | "off"
+  | "minimal"
+  | "low"
+  | "medium"
+  | "high"
+  | "xhigh"
+  | "max"
+
+/**
  * A reasoning part of a message.
  */
 export type ReasoningUIPart = {
@@ -19656,6 +19686,10 @@ export type WorkspaceAgentModelCandidate = {
    * Deprecation of a platform model; ``None`` while it is current.
    */
   readonly lifecycle: ModelLifecycleRead | null
+  /**
+   * Reasoning efforts the model accepts; ``None`` when unknown.
+   */
+  readonly reasoning_levels: Array<ReasoningLevel> | null
 }
 
 /**
@@ -19695,6 +19729,10 @@ export type WorkspaceAgentModelRead = {
    * Deprecation of a platform model; ``None`` while it is current.
    */
   readonly lifecycle: ModelLifecycleRead | null
+  /**
+   * Reasoning efforts the model accepts; ``None`` when unknown.
+   */
+  readonly reasoning_levels: Array<ReasoningLevel> | null
 }
 
 export type WorkspaceCreate = {

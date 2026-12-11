@@ -20,6 +20,7 @@ import respx
 from github.GithubException import GithubException, RateLimitExceededException
 
 from tests.support.fake_vcs import FakeVcsServer
+from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
 from tracecat.cases.enums import CaseEventType
@@ -70,7 +71,7 @@ from tracecat.workspace_sync.schemas import (
     WorkspaceSyncExportPreviewRequest,
     WorkspaceSyncExportRequest,
 )
-from tracecat.workspace_sync.serialization import canonical_json_text
+from tracecat.workspace_sync.serialization import canonical_data, canonical_json_text
 from tracecat.workspace_sync.service import (
     WorkspaceSyncService,
     _table_names,
@@ -3861,3 +3862,58 @@ async def test_pull_preview_shows_a_changed_script_file_as_modified(
         ("workflows/Triage/scripts/score.py", "modified")
     ]
     assert "x = 1" in diffs[0].diff
+
+
+@pytest.mark.parametrize(
+    ("level", "enable_thinking"),
+    [(ReasoningLevel.OFF, False), (ReasoningLevel.LOW, True)],
+)
+def test_agent_preset_spec_also_writes_the_legacy_thinking_flag(
+    level: ReasoningLevel, enable_thinking: bool
+) -> None:
+    # Instances that read only the flag keep an off preset off.
+    spec = AgentPresetResourceSpec(
+        id="preset-1", slug="triage", name="Triage", reasoning_effort=level
+    )
+
+    exported = spec.model_dump(mode="json")
+
+    assert exported["enable_thinking"] is enable_thinking
+    assert AgentPresetResourceSpec.model_validate(exported) == spec
+
+
+def test_agent_preset_spec_round_trips_the_model_default_level() -> None:
+    spec = AgentPresetResourceSpec(id="preset-1", slug="triage", name="Triage")
+
+    exported = canonical_data(spec)
+
+    # Neither key is written, so the import does not read the flag back as high.
+    assert "reasoning_effort" not in exported
+    assert "enable_thinking" not in exported
+    assert spec.reasoning_effort is None
+    assert AgentPresetResourceSpec.model_validate(exported) == spec
+
+
+def test_agent_preset_spec_imports_older_exports_with_a_level() -> None:
+    older = {"id": "preset-1", "slug": "triage", "name": "Triage"}
+
+    assert (
+        AgentPresetResourceSpec.model_validate(
+            {**older, "reasoning_effort": "high", "enable_thinking": True}
+        ).reasoning_effort
+        == ReasoningLevel.HIGH
+    )
+    assert (
+        AgentPresetResourceSpec.model_validate(
+            {**older, "enable_thinking": False}
+        ).reasoning_effort
+        == ReasoningLevel.OFF
+    )
+
+
+def test_agent_preset_spec_reads_a_null_level_as_the_model_default() -> None:
+    spec = AgentPresetResourceSpec.model_validate(
+        {"id": "preset-1", "slug": "triage", "name": "Triage", "reasoning_effort": None}
+    )
+
+    assert spec.reasoning_effort is None

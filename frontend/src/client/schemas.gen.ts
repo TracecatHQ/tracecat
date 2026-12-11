@@ -1527,6 +1527,23 @@ export const $AgentCatalogRead = {
         "Deprecation of a platform model; ``None`` while it is current.",
       readOnly: true,
     },
+    reasoning_levels: {
+      anyOf: [
+        {
+          items: {
+            $ref: "#/components/schemas/ReasoningLevel",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Reasoning Levels",
+      description:
+        "Reasoning efforts the model accepts; ``None`` when unknown.",
+      readOnly: true,
+    },
   },
   type: "object",
   required: [
@@ -1537,6 +1554,7 @@ export const $AgentCatalogRead = {
     "model_name",
     "model_metadata",
     "lifecycle",
+    "reasoning_levels",
   ],
   title: "AgentCatalogRead",
   description: "Single catalog model entry.",
@@ -3481,10 +3499,15 @@ export const $AgentPresetCreate = {
       title: "Retries",
       default: 3,
     },
-    enable_thinking: {
-      type: "boolean",
-      title: "Enable Thinking",
-      default: true,
+    reasoning_effort: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ReasoningLevel",
+        },
+        {
+          type: "null",
+        },
+      ],
     },
     enable_internet_access: {
       type: "boolean",
@@ -3849,10 +3872,15 @@ export const $AgentPresetRead = {
       title: "Retries",
       default: 3,
     },
-    enable_thinking: {
-      type: "boolean",
-      title: "Enable Thinking",
-      default: true,
+    reasoning_effort: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ReasoningLevel",
+        },
+        {
+          type: "null",
+        },
+      ],
     },
     enable_internet_access: {
       type: "boolean",
@@ -3953,9 +3981,25 @@ export const $AgentPresetRead = {
       format: "date-time",
       title: "Updated At",
     },
+    enable_thinking: {
+      type: "boolean",
+      title: "Enable Thinking",
+      description:
+        "Deprecated: API readers written before ``reasoning_effort`` read this.",
+      deprecated: true,
+      readOnly: true,
+    },
   },
   type: "object",
-  required: ["id", "workspace_id", "name", "slug", "created_at", "updated_at"],
+  required: [
+    "id",
+    "workspace_id",
+    "name",
+    "slug",
+    "created_at",
+    "updated_at",
+    "enable_thinking",
+  ],
   title: "AgentPresetRead",
   description: "API model for reading agent presets.",
 } as const
@@ -4779,16 +4823,15 @@ export const $AgentPresetUpdate = {
       ],
       title: "Retries",
     },
-    enable_thinking: {
+    reasoning_effort: {
       anyOf: [
         {
-          type: "boolean",
+          $ref: "#/components/schemas/ReasoningLevel",
         },
         {
           type: "null",
         },
       ],
-      title: "Enable Thinking",
     },
     enable_internet_access: {
       anyOf: [
@@ -4829,6 +4872,20 @@ export const $AgentPresetUpdate = {
         },
       ],
       title: "Resource Bindings",
+    },
+    enable_thinking: {
+      anyOf: [
+        {
+          type: "boolean",
+          const: true,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Enable Thinking",
+      description:
+        "Deprecated: use reasoning_effort. True turns a preset at off on.",
     },
   },
   type: "object",
@@ -5295,10 +5352,15 @@ export const $AgentPresetVersionRead = {
       title: "Retries",
       default: 3,
     },
-    enable_thinking: {
-      type: "boolean",
-      title: "Enable Thinking",
-      default: true,
+    reasoning_effort: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ReasoningLevel",
+        },
+        {
+          type: "null",
+        },
+      ],
     },
     enable_internet_access: {
       type: "boolean",
@@ -5376,6 +5438,14 @@ export const $AgentPresetVersionRead = {
       format: "date-time",
       title: "Updated At",
     },
+    enable_thinking: {
+      type: "boolean",
+      title: "Enable Thinking",
+      description:
+        "Deprecated: API readers written before ``reasoning_effort`` read this.",
+      deprecated: true,
+      readOnly: true,
+    },
   },
   type: "object",
   required: [
@@ -5386,6 +5456,7 @@ export const $AgentPresetVersionRead = {
     "restore_skills",
     "created_at",
     "updated_at",
+    "enable_thinking",
   ],
   title: "AgentPresetVersionRead",
   description: "Full response model for an immutable preset version.",
@@ -38928,6 +38999,14 @@ export const $RateLimitInfo = {
   title: "RateLimitInfo",
 } as const
 
+export const $ReasoningLevel = {
+  type: "string",
+  enum: ["off", "minimal", "low", "medium", "high", "xhigh", "max"],
+  title: "ReasoningLevel",
+  description:
+    "Reasoning effort a model accepts; member order (none to most) ranks levels.",
+} as const
+
 export const $ReasoningUIPart = {
   properties: {
     type: {
@@ -62458,6 +62537,23 @@ export const $WorkspaceAgentModelCandidate = {
         "Deprecation of a platform model; ``None`` while it is current.",
       readOnly: true,
     },
+    reasoning_levels: {
+      anyOf: [
+        {
+          items: {
+            $ref: "#/components/schemas/ReasoningLevel",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Reasoning Levels",
+      description:
+        "Reasoning efforts the model accepts; ``None`` when unknown.",
+      readOnly: true,
+    },
   },
   type: "object",
   required: [
@@ -62468,6 +62564,7 @@ export const $WorkspaceAgentModelCandidate = {
     "model_name",
     "model_metadata",
     "lifecycle",
+    "reasoning_levels",
   ],
   title: "WorkspaceAgentModelCandidate",
   description:
@@ -62604,6 +62701,23 @@ export const $WorkspaceAgentModelRead = {
         "Deprecation of a platform model; ``None`` while it is current.",
       readOnly: true,
     },
+    reasoning_levels: {
+      anyOf: [
+        {
+          items: {
+            $ref: "#/components/schemas/ReasoningLevel",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Reasoning Levels",
+      description:
+        "Reasoning efforts the model accepts; ``None`` when unknown.",
+      readOnly: true,
+    },
   },
   type: "object",
   required: [
@@ -62614,6 +62728,7 @@ export const $WorkspaceAgentModelRead = {
     "model_name",
     "model_metadata",
     "lifecycle",
+    "reasoning_levels",
   ],
   title: "WorkspaceAgentModelRead",
   description:

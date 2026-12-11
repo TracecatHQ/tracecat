@@ -14,10 +14,13 @@ from pydantic import (
     Field,
     StringConstraints,
     Tag,
+    computed_field,
     field_validator,
     model_validator,
 )
 
+from tracecat.agent.catalog.enums import ReasoningLevel
+from tracecat.agent.common.types import read_enable_thinking_as_reasoning_effort
 from tracecat.agent.preset.schemas import INHERITED_MODEL_SENTINEL
 from tracecat.case_types.schemas import (
     CaseTypeDefinition,
@@ -442,9 +445,10 @@ class AgentPresetResourceSpec(BaseModel):
         ge=0,
         description="Maximum agent run retries.",
     )
-    enable_thinking: bool = Field(
-        default=True,
-        description="Whether extended thinking is enabled.",
+    reasoning_effort: ReasoningLevel | None = Field(
+        default=None,
+        description="Reasoning effort agent runs request; null runs the "
+        "model's default.",
     )
     enable_internet_access: bool = Field(
         default=False,
@@ -458,6 +462,24 @@ class AgentPresetResourceSpec(BaseModel):
         if isinstance(data, dict) and "library_skills" in data:
             return {k: v for k, v in data.items() if k != "library_skills"}
         return data
+
+    @model_validator(mode="before")
+    @classmethod
+    def read_enable_thinking(cls, data: object) -> object:
+        """Import specs written before ``reasoning_effort`` replaced the flag."""
+        return read_enable_thinking_as_reasoning_effort(data)
+
+    @computed_field(
+        description="Deprecated: whether reasoning_effort is above off, for "
+        "instances that read only this flag. Null, and so omitted from specs, "
+        "when reasoning_effort is null."
+    )
+    @property
+    def enable_thinking(self) -> bool | None:
+        # A true flag would import back as high instead of the model's default.
+        if self.reasoning_effort is None:
+            return None
+        return self.reasoning_effort != ReasoningLevel.OFF
 
     @model_validator(mode="after")
     def validate_model_inheritance(self) -> AgentPresetResourceSpec:
