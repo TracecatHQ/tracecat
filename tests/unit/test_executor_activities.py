@@ -52,6 +52,7 @@ from tracecat.dsl.error_transport import (
     parse_classified_action_error_payload,
 )
 from tracecat.dsl.schemas import (
+    ActionRetryPolicy,
     ActionStatement,
     RunActionInput,
     RunContext,
@@ -83,6 +84,11 @@ from tracecat.runtime.errors import (
     RuntimeErrorKind,
     RuntimeErrorOwner,
 )
+from tracecat.sandbox.exceptions import (
+    SandboxInfrastructureError,
+    SandboxWorkloadError,
+)
+from tracecat.sandbox.types import SandboxErrorCode
 from tracecat.storage.backends import s3 as s3_storage_module
 from tracecat.storage.backends.s3 import S3ObjectStorage
 from tracecat.storage.blob import StorageUploadError
@@ -90,7 +96,9 @@ from tracecat.storage.object import ExternalObject, InlineObject
 from tracecat.temporal.errors import (
     build_error_transport_detail,
     extract_error_classification,
+    extract_workflow_user_retry_marker,
 )
+from tracecat.temporal.exceptions import UserError
 
 
 @pytest.fixture(autouse=True)
@@ -498,7 +506,8 @@ class TestExecuteActionActivity:
             classification.kind
             is RuntimeErrorKind.EXECUTOR_BACKEND_INITIALIZATION_FAILED
         )
-        assert classification.retry_disposition is RetryDisposition.NON_RETRYABLE
+        assert classification.retry_disposition is RetryDisposition.RETRYABLE
+        assert exc_info.value.non_retryable is False
         assert exc_info.value.type == classification.kind.value
         assert "backend diagnostic" not in exc_info.value.message
         activity_mocks.dispatch.assert_not_awaited()
@@ -1723,3 +1732,256 @@ class TestProbeStdioMCPConnectionActivity:
 
         assert result.success is False
         assert result.message == "MCP integration probe result could not be persisted"
+
+
+class TestWorkflowOwnedUserRetriesProtocol:
+    """Dual-protocol executor tests for X1 workflow-owned user retries."""
+
+    @staticmethod
+    def _x1_input(
+        mock_run_action_input: RunActionInput,
+        *,
+        max_attempts: int = 3,
+        user_attempt: int | None = 2,
+    ) -> RunActionInput:
+        task = mock_run_action_input.task.model_copy(
+            update={"retry_policy": ActionRetryPolicy(max_attempts=max_attempts)}
+        )
+        return mock_run_action_input.model_copy(
+            update={
+                "task": task,
+                "workflow_owned_user_retries": True,
+                "user_attempt": user_attempt,
+            }
+        )
+
+    @pytest.mark.anyio
+    async def test_retryable_user_error_raises_non_retryable_with_marker_and_logical_attempt(
+        self,
+        mock_run_action_input: RunActionInput,
+        mock_role: Role,
+        activity_mocks: SimpleNamespace,
+    ) -> None:
+        activity_mocks.activity.info.return_value = MagicMock(
+            attempt=5,
+            task_queue="shared-action-queue",
+            workflow_id="wf_1/exec_1",
+            activity_id="act-1",
+            start_to_close_timeout=None,
+            schedule_to_close_timeout=None,
+        )
+        activity_mocks.dispatch.side_effect = ExecutionError(
+            info=_error_info("Upstream 502")
+        )
+
+        with pytest.raises(ApplicationError) as exc_info:
+            await ExecutorActivities.execute_action_activity(
+                self._x1_input(mock_run_action_input, max_attempts=3, user_attempt=2),
+                mock_role,
+            )
+
+        app_err = exc_info.value
+        assert app_err.non_retryable is True
+        assert app_err.next_retry_delay is None
+        classification = extract_error_classification(app_err)
+        assert classification is not None
+        assert classification.owner is RuntimeErrorOwner.USER
+        assert classification.retry_disposition is RetryDisposition.RETRYABLE
+        marker = extract_workflow_user_retry_marker(app_err)
+        assert marker is not None
+        assert marker.retry_delay_seconds is None
+        transport = parse_classified_action_error_payload(app_err.details[0])
+        assert isinstance(transport, ActionErrorTransportDetail)
+        assert transport.diagnostic is not None
+        assert transport.diagnostic.attempt == 2
+
+    @pytest.mark.anyio
+    async def test_retryable_user_error_forwards_requested_delay_in_marker(
+        self,
+        mock_run_action_input: RunActionInput,
+        mock_role: Role,
+        activity_mocks: SimpleNamespace,
+    ) -> None:
+        activity_mocks.dispatch.side_effect = ApplicationError(
+            "Retry after rate limit",
+            type=UserError.ERROR_TYPE,
+            non_retryable=False,
+            next_retry_delay=timedelta(seconds=7.5),
+        )
+
+        with pytest.raises(ApplicationError) as exc_info:
+            await ExecutorActivities.execute_action_activity(
+                self._x1_input(mock_run_action_input, max_attempts=3, user_attempt=1),
+                mock_role,
+            )
+
+        app_err = exc_info.value
+        assert app_err.non_retryable is True
+        assert app_err.next_retry_delay is None
+        marker = extract_workflow_user_retry_marker(app_err)
+        assert marker is not None
+        assert marker.retry_delay_seconds == 7.5
+
+    @pytest.mark.anyio
+    async def test_unlimited_user_retries_uses_plain_temporal_retry_without_marker(
+        self,
+        mock_run_action_input: RunActionInput,
+        mock_role: Role,
+        activity_mocks: SimpleNamespace,
+    ) -> None:
+        """Fable's amendment: max_attempts == 0 delegates retries to Temporal."""
+        activity_mocks.dispatch.side_effect = ExecutionError(
+            info=_error_info("Retry forever")
+        )
+
+        with pytest.raises(ApplicationError) as exc_info:
+            await ExecutorActivities.execute_action_activity(
+                self._x1_input(mock_run_action_input, max_attempts=0, user_attempt=1),
+                mock_role,
+            )
+
+        app_err = exc_info.value
+        assert app_err.non_retryable is False
+        assert extract_workflow_user_retry_marker(app_err) is None
+
+    @pytest.mark.anyio
+    async def test_pure_platform_retryable_error_uses_temporal_retry_without_marker(
+        self,
+        mock_run_action_input: RunActionInput,
+        mock_role: Role,
+        activity_mocks: SimpleNamespace,
+    ) -> None:
+        activity_mocks.dispatch.side_effect = SandboxInfrastructureError(
+            "sandbox cgroup unavailable"
+        )
+
+        with pytest.raises(ApplicationError) as exc_info:
+            await ExecutorActivities.execute_action_activity(
+                self._x1_input(mock_run_action_input, max_attempts=3, user_attempt=1),
+                mock_role,
+            )
+
+        app_err = exc_info.value
+        assert app_err.non_retryable is False
+        assert extract_workflow_user_retry_marker(app_err) is None
+        classification = extract_error_classification(app_err)
+        assert classification is not None
+        assert classification.owner is RuntimeErrorOwner.PLATFORM
+        assert classification.retry_disposition is RetryDisposition.RETRYABLE
+
+    @pytest.mark.anyio
+    async def test_mixed_retryable_for_each_charges_user_budget_with_platform_owner(
+        self,
+        mock_run_action_input: RunActionInput,
+        mock_role: Role,
+        activity_mocks: SimpleNamespace,
+    ) -> None:
+        platform_err = ExecutionError(
+            info=_error_info("sandbox crashed", loop_iteration=0),
+            classification=RuntimeErrorClassification.platform(
+                kind=RuntimeErrorKind.EXECUTOR_SANDBOX_INFRASTRUCTURE_FAILED,
+                message="Tracecat could not run the action sandbox",
+                retry_disposition=RetryDisposition.RETRYABLE,
+            ),
+        )
+        user_err = ExecutionError(info=_error_info("bad api status", loop_iteration=1))
+        activity_mocks.dispatch.side_effect = LoopExecutionError(
+            [platform_err, user_err]
+        )
+
+        with pytest.raises(ApplicationError) as exc_info:
+            await ExecutorActivities.execute_action_activity(
+                self._x1_input(mock_run_action_input, max_attempts=3, user_attempt=2),
+                mock_role,
+            )
+
+        app_err = exc_info.value
+        assert app_err.non_retryable is True
+        classification = extract_error_classification(app_err)
+        assert classification is not None
+        assert classification.owner is RuntimeErrorOwner.PLATFORM
+        assert classification.retry_disposition is RetryDisposition.RETRYABLE
+        assert extract_workflow_user_retry_marker(app_err) is not None
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize(
+        "error_factory",
+        [
+            pytest.param(
+                lambda: EntitlementRequired("entitlement"),
+                id="entitlement-required",
+            ),
+            pytest.param(
+                lambda: SandboxWorkloadError(
+                    "oom", error_code=SandboxErrorCode.RESOURCE_LIMIT_EXCEEDED
+                ),
+                id="sandbox-resource-limit",
+            ),
+            pytest.param(
+                lambda: ApplicationError("unclassified", type="CustomPlatformError"),
+                id="unclassified-platform-application-error",
+            ),
+        ],
+    )
+    async def test_non_retryable_and_unclassified_platform_errors_fail_fast_without_marker(
+        self,
+        mock_run_action_input: RunActionInput,
+        mock_role: Role,
+        activity_mocks: SimpleNamespace,
+        error_factory: Callable[[], Exception],
+    ) -> None:
+        activity_mocks.dispatch.side_effect = error_factory()
+
+        with pytest.raises(ApplicationError) as exc_info:
+            await ExecutorActivities.execute_action_activity(
+                self._x1_input(mock_run_action_input, max_attempts=3, user_attempt=1),
+                mock_role,
+            )
+
+        app_err = exc_info.value
+        assert app_err.non_retryable is True
+        assert extract_workflow_user_retry_marker(app_err) is None
+
+    @pytest.mark.anyio
+    async def test_high_platform_attempt_milestone_emits_counter(
+        self,
+        mock_run_action_input: RunActionInput,
+        mock_role: Role,
+        activity_mocks: SimpleNamespace,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        reader = InMemoryMetricReader()
+        provider = MeterProvider(metric_readers=[reader])
+        counter = provider.get_meter("test.executor").create_counter(
+            "executor.actions.high_platform_attempts"
+        )
+        monkeypatch.setattr(executor_activities, "_HIGH_PLATFORM_ATTEMPTS", counter)
+        activity_mocks.activity.info.return_value = MagicMock(
+            attempt=10,
+            task_queue="shared-action-queue",
+            workflow_id="wf_1/exec_1",
+            activity_id="act-1",
+            start_to_close_timeout=None,
+            schedule_to_close_timeout=None,
+        )
+        activity_mocks.dispatch.return_value = {"ok": True}
+
+        await ExecutorActivities.execute_action_activity(
+            self._x1_input(mock_run_action_input, max_attempts=3, user_attempt=1),
+            mock_role,
+        )
+
+        metrics_data = reader.get_metrics_data()
+        assert metrics_data is not None
+        points = [
+            point
+            for resource_metrics in metrics_data.resource_metrics
+            for scope_metrics in resource_metrics.scope_metrics
+            for metric in scope_metrics.metrics
+            if metric.name == "executor.actions.high_platform_attempts"
+            for point in metric.data.data_points
+            if isinstance(point, NumberDataPoint)
+        ]
+        assert len(points) == 1
+        assert points[0].value == 1
+        assert (points[0].attributes or {}).get("milestone") == "10"

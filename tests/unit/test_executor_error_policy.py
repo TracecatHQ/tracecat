@@ -536,3 +536,45 @@ def test_backend_initialization_error_is_retryable_platform_error() -> None:
         classification.kind is RuntimeErrorKind.EXECUTOR_BACKEND_INITIALIZATION_FAILED
     )
     assert classification.retry_disposition is RetryDisposition.RETRYABLE
+
+
+def test_unclassified_platform_application_error_is_gated_by_flag() -> None:
+    """Legacy capped retries preserve incoming non_retryable; X1 forces fail-fast."""
+    error = ApplicationError("Unclassified platform failure", type="CustomError")
+
+    legacy_decision = classify_execute_action_decision(
+        error,
+        action_name="core.http_request",
+        allow_unclassified_platform_retry=True,
+    )
+    assert legacy_decision.classification.owner is RuntimeErrorOwner.PLATFORM
+    assert (
+        legacy_decision.classification.retry_disposition is RetryDisposition.RETRYABLE
+    )
+    assert legacy_decision.charges_user_retry_budget is False
+
+    x1_decision = classify_execute_action_decision(
+        error,
+        action_name="core.http_request",
+        allow_unclassified_platform_retry=False,
+    )
+    assert x1_decision.classification.owner is RuntimeErrorOwner.PLATFORM
+    assert (
+        x1_decision.classification.retry_disposition is RetryDisposition.NON_RETRYABLE
+    )
+    assert x1_decision.charges_user_retry_budget is False
+
+
+def test_mask_traversal_limit_error_is_non_retryable_user_resource_limit() -> None:
+    from tracecat.secrets.common import MaskTraversalLimitError
+
+    decision = classify_execute_action_decision(
+        MaskTraversalLimitError("mask node budget exceeded"),
+        action_name="core.http_request",
+    )
+    assert decision.classification.owner is RuntimeErrorOwner.USER
+    assert (
+        decision.classification.kind is RuntimeErrorKind.SANDBOX_RESOURCE_LIMIT_EXCEEDED
+    )
+    assert decision.classification.retry_disposition is RetryDisposition.NON_RETRYABLE
+    assert decision.charges_user_retry_budget is False

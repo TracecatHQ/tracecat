@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import itertools
 import math
-from collections.abc import Iterator, Mapping, MutableMapping
+from collections.abc import Iterator, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
@@ -99,6 +99,7 @@ from tracecat.registry.actions.schemas import TemplateActionDefinition
 from tracecat.registry.constants import DEFAULT_REGISTRY_ORIGIN
 from tracecat.registry.lock.types import RegistryLock
 from tracecat.runtime.errors import (
+    RetryDisposition,
     RuntimeErrorClassification,
     RuntimeErrorKind,
     RuntimeErrorOwner,
@@ -106,6 +107,7 @@ from tracecat.runtime.errors import (
 )
 from tracecat.secrets import secrets_manager
 from tracecat.secrets.common import (
+    MaskTraversalLimitError,
     apply_masks_object,
     call_with_masked_errors,
     mask_exception,
@@ -1336,12 +1338,26 @@ async def invoke_once(
         # the worker. Keys are masked too, so a secret returned as a mapping
         # key is not persisted verbatim.
         if mask_values:
-            action_result = await asyncio.to_thread(
-                apply_masks_object,
-                action_result,
-                masks=mask_values,
-                mask_keys=True,
-            )
+            max_mask_nodes = config.TRACECAT__EXECUTOR_MAX_MASK_WALK_NODES
+            try:
+                action_result = await asyncio.to_thread(
+                    apply_masks_object,
+                    action_result,
+                    masks=mask_values,
+                    mask_keys=True,
+                    max_nodes=max_mask_nodes if max_mask_nodes > 0 else None,
+                )
+            except MaskTraversalLimitError as e:
+                classification = chained_error_classification(e)
+                exec_result = ExecutorActionErrorInfo.from_exc(
+                    e, action_name=action_name
+                )
+                _attach_loop_context(exec_result, iteration)
+                exec_result = _sanitize_error_info(exec_result, classification)
+                raise ExecutionError(
+                    info=exec_result,
+                    classification=classification,
+                ) from None
         return action_result
     finally:
         ctx_secret_masks.reset(masks_token)
@@ -1419,9 +1435,16 @@ async def dispatch_action(
     loop_errors: dict[int, ExecutionError] = {}
     iteration_count = 0
     prepare_aborted = False
+    max_for_each_bytes = config.TRACECAT__EXECUTOR_MAX_FOR_EACH_RESULT_BYTES
+    accumulated_result_bytes = 0
+    result_limit_error: TracecatRuntimeError | None = None
 
     async def worker() -> None:
-        nonlocal iteration_count, prepare_aborted
+        nonlocal \
+            iteration_count, \
+            prepare_aborted, \
+            accumulated_result_bytes, \
+            result_limit_error
 
         while not prepare_aborted and not loop_context.prepare_failed:
             try:
@@ -1441,7 +1464,7 @@ async def dispatch_action(
             # Create a new task with the patched context
             new_input = input.model_copy(update={"exec_context": new_context})
             try:
-                results[i] = await invoke_once(
+                item_result = await invoke_once(
                     backend, new_input, ctx, iteration=i, loop_context=loop_context
                 )
             except _LoopPrepareAborted:
@@ -1456,6 +1479,28 @@ async def dispatch_action(
                 ):
                     prepare_aborted = True
                     return
+            else:
+                if max_for_each_bytes > 0:
+                    remaining_budget = max_for_each_bytes - accumulated_result_bytes
+                    item_bytes = _estimate_result_bytes(
+                        item_result, max_bytes=max(0, remaining_budget)
+                    )
+                    accumulated_result_bytes += item_bytes
+                    if accumulated_result_bytes > max_for_each_bytes:
+                        prepare_aborted = True
+                        results.clear()
+                        result_limit_error = TracecatRuntimeError(
+                            RuntimeErrorClassification.user(
+                                kind=RuntimeErrorKind.SANDBOX_RESOURCE_LIMIT_EXCEEDED,
+                                message=(
+                                    "for_each accumulated results exceeded the maximum "
+                                    f"allowed size ({max_for_each_bytes} bytes)"
+                                ),
+                                retry_disposition=RetryDisposition.NON_RETRYABLE,
+                            )
+                        )
+                        return
+                results[i] = item_result
 
     try:
         async with asyncio.TaskGroup() as tg:
@@ -1476,9 +1521,41 @@ async def dispatch_action(
             ),
             detail={"errors": errors},
         ) from eg
+    if result_limit_error is not None:
+        raise result_limit_error
     if loop_errors:
         raise LoopExecutionError([loop_errors[i] for i in sorted(loop_errors)])
     return [results[i] for i in range(iteration_count)]
+
+
+def _estimate_result_bytes(value: Any, *, max_bytes: int) -> int:
+    """Estimate serialized byte footprint of a for_each item without allocating JSON."""
+    total = 0
+    stack: list[Any] = [value]
+    while stack:
+        item = stack.pop()
+        if item is None or isinstance(item, bool):
+            total += 5
+        elif isinstance(item, (int, float)):
+            total += 16
+        elif isinstance(item, str):
+            total += len(item) + 2
+        elif isinstance(item, (bytes, bytearray)):
+            total += len(item)
+        elif isinstance(item, Mapping):
+            total += 2
+            for k, v in item.items():
+                total += 2
+                stack.append(v)
+                stack.append(k)
+        elif isinstance(item, Sequence):
+            total += 2
+            stack.extend(item)
+        else:
+            total += len(str(item))
+        if total > max_bytes:
+            return total
+    return total
 
 
 """Utilities"""

@@ -417,3 +417,20 @@ class TestSecurityFeatures:
         # Verify structure is preserved
         assert len(result) == 20
         assert len(result["key_0"]) == 50
+
+    def test_apply_masks_object_enforces_max_nodes_and_max_depth(self):
+        """Host-OOM guardrail: excessive nodes or nesting raises MaskTraversalLimitError."""
+        from tracecat.secrets.common import MaskTraversalLimitError
+
+        with pytest.raises(MaskTraversalLimitError, match="node budget"):
+            apply_masks_object(
+                {"a": ["secret_data"] * 10},
+                ["secret_data"],
+                max_nodes=5,
+            )
+
+        deep: object = "secret_data"
+        for _ in range(10):
+            deep = [deep]
+        with pytest.raises(MaskTraversalLimitError, match="depth"):
+            apply_masks_object(deep, ["secret_data"], max_depth=5)

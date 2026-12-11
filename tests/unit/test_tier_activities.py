@@ -146,6 +146,45 @@ async def test_resolve_run_limits_activity_returns_the_budget_and_action_limit()
 
 
 @pytest.mark.anyio
+async def test_resolve_run_limits_activity_snapshots_workflow_owned_user_retries_when_limits_off(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(config, "TRACECAT__FEATURE_FLAGS", set())
+    monkeypatch.setattr(config, "TRACECAT__WORKFLOW_OWNED_USER_RETRIES", True)
+    lookup = AsyncMock()
+    with patch.object(init_activities, "get_effective_limits", new=lookup):
+        snapshot = await resolve_run_limits_activity(ORG_ID)
+
+    assert snapshot == RunLimitsSnapshot(workflow_owned_user_retries=True)
+    lookup.assert_not_awaited()
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("limits_flag_on")
+async def test_resolve_run_limits_activity_snapshots_workflow_owned_user_retries_when_limits_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(config, "TRACECAT__WORKFLOW_OWNED_USER_RETRIES", True)
+    limits = EffectiveLimits(
+        api_rate_limit=None,
+        api_burst_capacity=None,
+        max_concurrent_workflows=None,
+        max_action_executions_per_workflow=12,
+        max_concurrent_actions=3,
+    )
+    with patch.object(
+        init_activities, "get_effective_limits", new=AsyncMock(return_value=limits)
+    ):
+        snapshot = await resolve_run_limits_activity(ORG_ID)
+
+    assert snapshot == RunLimitsSnapshot(
+        max_action_executions_per_workflow=12,
+        max_concurrent_actions=3,
+        workflow_owned_user_retries=True,
+    )
+
+
+@pytest.mark.anyio
 @pytest.mark.usefixtures("limits_flag_on")
 @pytest.mark.parametrize(
     ("error", "kind", "disposition", "expected_non_retryable"),

@@ -596,6 +596,10 @@ class RunActionInput(BaseModel):
     """If not admitted, queue the run to be woken when units free (actions only)."""
     allow_inline_persist_fallback: bool = Field(default=False)
     """Return ``PendingResultPersistence`` if in-activity result storage fails transiently and payload fits inline."""
+    workflow_owned_user_retries: bool = Field(default=False)
+    """When True, the workflow owns bounded user retries and Temporal owns platform retries."""
+    user_attempt: int | None = Field(default=None)
+    """Logical 1-based user retry attempt supplied by the workflow when ``workflow_owned_user_retries`` is True."""
     registry_lock: RegistryLock
     """Registry version lock from workflow definition. Required and must be non-empty."""
 

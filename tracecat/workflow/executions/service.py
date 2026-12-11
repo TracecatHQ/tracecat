@@ -953,9 +953,10 @@ class WorkflowExecutionsService:
                     else:
                         raw_result = await get_result(event)
                     if isinstance(raw_result, NotAdmitted):
-                        if raw_result.attempt == 1:
+                        if raw_result.ran_nothing_for_user:
                             # The executor was at the org's limit and this
-                            # activity ran nothing; the workflow dispatches again.
+                            # activity ran nothing for the user; the workflow
+                            # dispatches again.
                             del id2event[source_id]
                             continue
                         # Earlier attempts of this activity ran and failed; the
@@ -1284,7 +1285,7 @@ class WorkflowExecutionsService:
                     # before it still decides the outcome. A later attempt
                     # means earlier attempts of this activity ran and failed:
                     # keep it as the latest, with nothing to reuse.
-                    if not_admitted.attempt == 1 and (
+                    if not_admitted.ran_nothing_for_user and (
                         previous := superseded.get(source_id)
                     ):
                         latest[source.action_ref] = previous
@@ -1824,10 +1825,11 @@ class WorkflowExecutionsService:
                     if (
                         gparent_event_id in executor_scheduled
                         and (not_admitted := parse_not_admitted(raw_result))
-                        and not_admitted.attempt == 1
+                        and not_admitted.ran_nothing_for_user
                     ):
-                        # The executor ran nothing in this activity; hide it.
-                        # Later attempts keep their events: earlier ones ran.
+                        # The executor ran nothing for the user in this
+                        # activity; hide it. Legacy later attempts keep their
+                        # events because earlier user attempts ran.
                         not_admitted_event_ids.add(gparent_event_id)
                         not_admitted_event_ids.add(
                             event.activity_task_completed_event_attributes.started_event_id

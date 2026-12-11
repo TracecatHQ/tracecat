@@ -364,6 +364,7 @@ def _probe_input() -> RunActionInput:
 async def test_admitted_probe_signals_the_run(
     role: Role, mocks: SimpleNamespace
 ) -> None:
+    mocks.activity.info.return_value = _info(attempt=1)
     mocks.acquire.return_value = _lease()
     handle = MagicMock()
     handle.signal = AsyncMock(return_value=None)
@@ -375,6 +376,43 @@ async def test_admitted_probe_signals_the_run(
         "wf_x/exec_y", run_id="run-1"
     )
     handle.signal.assert_awaited_once_with(ADMISSION_ACK_SIGNAL, "7")
+
+
+@pytest.mark.anyio
+async def test_retry_attempt_probe_does_not_signal_the_run(
+    role: Role, mocks: SimpleNamespace
+) -> None:
+    """Platform retries of an admitted probe must not spam WorkflowExecutionSignaled."""
+    mocks.activity.info.return_value = _info(attempt=2)
+    mocks.acquire.return_value = _lease()
+    handle = MagicMock()
+    handle.signal = AsyncMock(return_value=None)
+    mocks.activity.client.return_value.get_workflow_handle.return_value = handle
+
+    await ExecutorActivities.execute_action_activity(_probe_input(), role)
+
+    handle.signal.assert_not_awaited()
+    mocks.activity.client.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_not_admitted_carries_workflow_owned_user_retries_flag(
+    role: Role, mocks: SimpleNamespace
+) -> None:
+    mocks.activity.info.return_value = _info(attempt=3)
+    mocks.acquire.side_effect = NotAdmittedError(
+        resource=ConcurrencyResource.ACTIONS, in_use=4, limit=4
+    )
+    run_input = _run_input().model_copy(
+        update={"workflow_owned_user_retries": True, "user_attempt": 1}
+    )
+
+    result = await ExecutorActivities.execute_action_activity(run_input, role)
+
+    assert isinstance(result, NotAdmitted)
+    assert result.attempt == 3
+    assert result.workflow_owned_user_retries is True
+    assert result.ran_nothing_for_user is True
 
 
 @pytest.mark.anyio
@@ -396,6 +434,7 @@ async def test_not_admitted_probe_and_plain_dispatch_send_no_signal(
 async def test_failed_admission_signal_does_not_fail_the_action(
     role: Role, mocks: SimpleNamespace
 ) -> None:
+    mocks.activity.info.return_value = _info(attempt=1)
     mocks.acquire.return_value = _lease()
     handle = MagicMock()
     handle.signal = AsyncMock(side_effect=RuntimeError("temporal unreachable"))
@@ -411,6 +450,7 @@ async def test_failed_admission_signal_does_not_fail_the_action(
 async def test_cancellation_during_admission_signal_releases_the_lease(
     role: Role, mocks: SimpleNamespace
 ) -> None:
+    mocks.activity.info.return_value = _info(attempt=1)
     lease = _lease()
     mocks.acquire.return_value = lease
     handle = MagicMock()

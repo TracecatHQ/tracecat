@@ -49,6 +49,7 @@ from tracecat.sandbox.exceptions import (
     sandbox_resource_limit_message,
 )
 from tracecat.sandbox.types import SandboxErrorCode
+from tracecat.secrets.common import MaskTraversalLimitError
 from tracecat.secrets.enums import is_transient_action_secret_resolution_error
 from tracecat.storage.utils import is_retryable_storage_transport_error
 from tracecat.temporal.errors import (
@@ -130,6 +131,13 @@ def chained_error_classification(
                 kind=RuntimeErrorKind.EXECUTOR_SANDBOX_INFRASTRUCTURE_FAILED,
                 message="Tracecat could not run the action sandbox",
                 retry_disposition=RetryDisposition.RETRYABLE,
+                cause=cause,
+            )
+        if isinstance(cause, MaskTraversalLimitError):
+            return RuntimeErrorClassification.user(
+                kind=RuntimeErrorKind.SANDBOX_RESOURCE_LIMIT_EXCEEDED,
+                message=str(cause),
+                retry_disposition=RetryDisposition.NON_RETRYABLE,
                 cause=cause,
             )
         if isinstance(cause, SandboxWorkloadError):
@@ -226,6 +234,8 @@ def _loop_error_classification(
 
 def _application_error_classification(
     error: ApplicationError,
+    *,
+    allow_unclassified_platform_retry: bool = False,
 ) -> RuntimeErrorClassification:
     """Preserve explicit Temporal classification or adapt its stable flags."""
     if classification := extract_error_classification(error):
@@ -243,13 +253,18 @@ def _application_error_classification(
             retry_disposition=retry_disposition,
             cause=error,
         )
-    # Never retry unclassified platform ApplicationErrors indefinitely under
-    # uncapped platform retry; callers with retryable platform failures must
-    # attach an explicit RuntimeErrorClassification.
+    # Under uncapped platform retry (X1), never retry unclassified platform
+    # ApplicationErrors indefinitely; callers with retryable platform failures
+    # must attach an explicit RuntimeErrorClassification. Under legacy capped
+    # activity retries, preserve the incoming non_retryable flag.
     return RuntimeErrorClassification.platform(
         kind=RuntimeErrorKind.RUNTIME_UNCLASSIFIED,
         message="Tracecat could not execute the action",
-        retry_disposition=RetryDisposition.NON_RETRYABLE,
+        retry_disposition=(
+            retry_disposition
+            if allow_unclassified_platform_retry
+            else RetryDisposition.NON_RETRYABLE
+        ),
         cause=error,
     )
 
@@ -258,11 +273,16 @@ def classify_execute_action_decision(
     error: Exception,
     *,
     action_name: str,
+    allow_unclassified_platform_retry: bool = False,
 ) -> ActionErrorDecision:
     """Classify an action error and determine whether retries charge user budget."""
     if isinstance(error, LoopExecutionError):
         return _loop_error_decision(error)
-    classification = classify_execute_action_error(error, action_name=action_name)
+    classification = classify_execute_action_error(
+        error,
+        action_name=action_name,
+        allow_unclassified_platform_retry=allow_unclassified_platform_retry,
+    )
     return ActionErrorDecision(
         classification=classification,
         charges_user_retry_budget=(
@@ -276,6 +296,7 @@ def classify_execute_action_error(
     error: Exception,
     *,
     action_name: str,
+    allow_unclassified_platform_retry: bool = False,
 ) -> RuntimeErrorClassification:
     """Classify an action error without logging or other side effects."""
     if isinstance(error, ScopeDeniedError):
@@ -307,7 +328,10 @@ def classify_execute_action_error(
     if isinstance(error, LoopExecutionError):
         return _loop_error_classification(error)
     if isinstance(error, ApplicationError):
-        return _application_error_classification(error)
+        return _application_error_classification(
+            error,
+            allow_unclassified_platform_retry=allow_unclassified_platform_retry,
+        )
     return chained_error_classification(error) or RuntimeErrorClassification.platform(
         kind=RuntimeErrorKind.RUNTIME_UNCLASSIFIED,
         message="Tracecat could not execute the action",

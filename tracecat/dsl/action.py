@@ -730,10 +730,21 @@ async def _materialize_task_result(task_result: TaskResult) -> MaterializedTaskR
     )
 
 
+class MaterializedContextLimitError(TracecatException):
+    """Raised when an action's externalized input context exceeds the host byte cap."""
+
+
 def _materialization_error_classification(
     error: Exception,
 ) -> RuntimeErrorClassification:
     """Classify one StoredObject materialization failure."""
+    if isinstance(error, MaterializedContextLimitError):
+        return RuntimeErrorClassification.user(
+            kind=RuntimeErrorKind.SANDBOX_RESOURCE_LIMIT_EXCEEDED,
+            message=str(error),
+            retry_disposition=RetryDisposition.NON_RETRYABLE,
+            cause=error,
+        )
     retryable = is_retryable_storage_transport_error(error)
     return RuntimeErrorClassification.platform(
         kind=(
@@ -850,6 +861,17 @@ def _agent_preparation_compute_error_classification(
     return _agent_preparation_error_classification(error, retryable=False)
 
 
+def _external_stored_object_bytes(stored: StoredObject) -> int:
+    """Return known externalized payload size in bytes for OOM budgeting."""
+    match stored:
+        case ExternalObject(ref=ref):
+            return max(0, ref.size_bytes)
+        case CollectionObject(manifest_ref=ref):
+            return max(0, ref.size_bytes)
+        case _:
+            return 0
+
+
 async def materialize_context(ctx: ExecutionContext) -> MaterializedExecutionContext:
     """Retrieve StoredObjects and replace with raw values in context copy.
 
@@ -890,6 +912,20 @@ async def materialize_context(ctx: ExecutionContext) -> MaterializedExecutionCon
         validated_trigger: StoredObject | None = None
         if trigger := ctx.get("TRIGGER"):
             validated_trigger = StoredObjectValidator.validate_python(trigger)
+
+        max_context_bytes = config.TRACECAT__EXECUTOR_MAX_MATERIALIZED_CONTEXT_BYTES
+        if max_context_bytes > 0:
+            total_external_bytes = sum(
+                _external_stored_object_bytes(task_result.result)
+                for _, task_result in validated_actions
+            )
+            if validated_trigger is not None:
+                total_external_bytes += _external_stored_object_bytes(validated_trigger)
+            if total_external_bytes > max_context_bytes:
+                raise MaterializedContextLimitError(
+                    "Action input context exceeds maximum materialized size "
+                    f"({total_external_bytes} bytes > {max_context_bytes} bytes)"
+                )
 
         action_refs.extend(ref for ref, _ in validated_actions)
         coros = [

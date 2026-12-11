@@ -1531,6 +1531,38 @@ externalized to blob storage with a single PUT, so the object store's
 single-upload cap is the effective ceiling on an action's result.
 """
 
+TRACECAT__WORKFLOW_OWNED_USER_RETRIES = env_bool(
+    "TRACECAT__WORKFLOW_OWNED_USER_RETRIES", default=False
+)
+"""Whether DSLWorkflow owns bounded user retries while Temporal owns platform retries.
+
+When enabled, ``execute_action_activity`` runs with uncapped Temporal platform
+retries (``maximum_attempts=0``) and returns a transport marker for retryable
+user failures so ``DSLWorkflow`` owns user retry attempts and backoff.
+Deploy 1 keeps this off by default until all workers support the protocol.
+"""
+
+TRACECAT__EXECUTOR_MAX_MATERIALIZED_CONTEXT_BYTES = int(
+    os.environ.get("TRACECAT__EXECUTOR_MAX_MATERIALIZED_CONTEXT_BYTES")
+    or 256 * 1024 * 1024
+)
+"""Maximum aggregate externalized bytes materialized into an action context (0 disables)."""
+
+TRACECAT__EXECUTOR_MAX_STDOUT_BYTES = int(
+    os.environ.get("TRACECAT__EXECUTOR_MAX_STDOUT_BYTES") or 256 * 1024 * 1024
+)
+"""Maximum direct-subprocess stdout bytes parsed by the executor host (0 disables)."""
+
+TRACECAT__EXECUTOR_MAX_FOR_EACH_RESULT_BYTES = int(
+    os.environ.get("TRACECAT__EXECUTOR_MAX_FOR_EACH_RESULT_BYTES") or 256 * 1024 * 1024
+)
+"""Maximum cumulative estimated result bytes across for_each items (0 disables)."""
+
+TRACECAT__EXECUTOR_MAX_MASK_WALK_NODES = int(
+    os.environ.get("TRACECAT__EXECUTOR_MAX_MASK_WALK_NODES") or 2_000_000
+)
+"""Maximum object nodes traversed during executor secret masking (0 disables)."""
+
 TRACECAT__SANDBOX_PACKAGE_CACHE_MAX_BYTES = int(
     os.environ.get("TRACECAT__SANDBOX_PACKAGE_CACHE_MAX_BYTES") or 5 * 1024**3
 )
