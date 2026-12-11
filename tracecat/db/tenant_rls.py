@@ -141,6 +141,7 @@ POST_RLS_WORKSPACE_SCOPED_TABLES = (
     "trigger_emission_receipt",
     "trigger_dispatch_outcome",
     "notification_subscription",
+    "notification_outbox",
 )
 
 POST_RLS_ORG_SCOPED_TABLES = (
@@ -199,8 +200,10 @@ READ_ONLY_WORKSPACE_POLICY_TABLES = frozenset(
 )
 # group_member.organization_id is a nullable denormalization for the membership
 # foreign key; the table is governed by its parent group's policy.
+# notification is read across workspaces by the user it belongs to, so its
+# policy is keyed on the user; only the fan-out worker (RLS bypass) inserts.
 SPECIAL_WORKSPACE_POLICY_TABLES = (
-    frozenset({"oauth_state"})
+    frozenset({"oauth_state", "notification"})
     | SEARCH_POLICY_TABLES
     | READ_ONLY_WORKSPACE_POLICY_TABLES
 )
@@ -373,6 +376,36 @@ def disable_oauth_state_special_rls() -> str:
     return f"""
         DROP POLICY IF EXISTS {policy_name("oauth_state")} ON "oauth_state";
         ALTER TABLE "oauth_state" DISABLE ROW LEVEL SECURITY;
+    """
+
+
+def enable_notification_special_rls() -> str:
+    """Let each user read and update only their own inbox rows.
+
+    The inbox lists a user's notifications from every workspace at once, so
+    the policy matches ``app.current_user_id`` rather than the workspace.
+    Inserts come only from the fan-out worker's RLS-bypass session.
+    """
+    return f"""
+        ALTER TABLE "notification" ENABLE ROW LEVEL SECURITY;
+
+        CREATE POLICY {policy_name("notification")} ON "notification"
+            FOR ALL
+            USING (
+                current_setting('{RLS_BYPASS_VAR}', true) = '{RLS_BYPASS_ON}'
+                OR user_id = NULLIF(current_setting('app.current_user_id', true), '')::uuid
+            )
+            WITH CHECK (
+                current_setting('{RLS_BYPASS_VAR}', true) = '{RLS_BYPASS_ON}'
+                OR user_id = NULLIF(current_setting('app.current_user_id', true), '')::uuid
+            );
+    """
+
+
+def disable_notification_special_rls() -> str:
+    return f"""
+        DROP POLICY IF EXISTS {policy_name("notification")} ON "notification";
+        ALTER TABLE "notification" DISABLE ROW LEVEL SECURITY;
     """
 
 

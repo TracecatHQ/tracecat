@@ -39,6 +39,7 @@ with workflow.unsafe.imports_passed_through():
     )
     from tracecat.dsl.workflow import DSLWorkflow
     from tracecat.logger import logger
+    from tracecat.notifications.activities import enqueue_notification_activity
     from tracecat.observability.otel import (
         initialize_platform_tracing,
         shutdown_platform_tracing,
@@ -113,6 +114,7 @@ def get_activities() -> list[Callable]:
         resolve_run_limits_activity,
         *WorkflowsManagementService.get_activities(),
         *TierActivities.get_activities(),
+        enqueue_notification_activity,
     ]
     return activities
 

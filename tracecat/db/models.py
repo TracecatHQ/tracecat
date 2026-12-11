@@ -3967,6 +3967,119 @@ class NotificationSubscription(WorkspaceModel):
     )
 
 
+class NotificationOutbox(Base):
+    """One notification event waiting for fan-out.
+
+    The producer writes the row in the transaction of its own change, so a
+    notification exists exactly when the change committed. The dispatcher
+    claims a row by moving ``next_attempt_at`` ahead (a lease), writes one
+    ``notification`` row per recipient and deletes this row in one
+    transaction. ``next_attempt_at`` NULL means the row stopped retrying and
+    waits for inspection with its ``attempts`` and ``last_error``.
+    """
+
+    __tablename__ = "notification_outbox"
+    __table_args__ = (
+        # Ready rows, oldest first; parked rows (NULL) drop out.
+        Index(
+            "ix_notification_outbox_ready",
+            "next_attempt_at",
+            "id",
+            postgresql_where=text("next_attempt_at IS NOT NULL"),
+        ),
+        # A workspace delete cascades to its rows.
+        Index("ix_notification_outbox_workspace_id", "workspace_id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    workspace_id: Mapped[WorkspaceID] = mapped_column(
+        UUID, ForeignKey("workspace.id", ondelete="CASCADE"), nullable=False
+    )
+    type: Mapped[str] = mapped_column(
+        String(64), nullable=False, doc="Registered notification type key."
+    )
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    actor_type: Mapped[ChangeActorType] = mapped_column(String(32), nullable=False)
+    actor_id: Mapped[uuid.UUID | None] = mapped_column(UUID, nullable=True)
+    actor_via: Mapped[ChangeVia | None] = mapped_column(String(16), nullable=True)
+    audience: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, doc="Serialized audiences, resolved at fan-out."
+    )
+    next_attempt_at: Mapped[datetime | None] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=func.now(), nullable=True
+    )
+    attempts: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0", nullable=False
+    )
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class Notification(WorkspaceModel):
+    """One inbox item for one user.
+
+    Holds a snapshot of the rendered text, so the inbox never joins another
+    workspace table and reads across workspaces under a user-keyed RLS policy.
+    Every copy of one event shares ``event_id``.
+    """
+
+    __tablename__ = "notification"
+    __table_args__ = (
+        UniqueConstraint("event_id", "user_id", name="uq_notification_event_user"),
+        # The inbox list, newest first.
+        Index(
+            "ix_notification_user_created_at_id",
+            "user_id",
+            desc("created_at"),
+            desc("id"),
+        ),
+        # The unread count.
+        Index(
+            "ix_notification_user_unread",
+            "user_id",
+            postgresql_where=text("read_at IS NULL AND archived_at IS NULL"),
+        ),
+        # A workspace delete cascades to its rows.
+        Index("ix_notification_workspace_id", "workspace_id"),
+    )
+
+    # One row per recipient per event and no retention: 32 bits could run out.
+    surrogate_id: Mapped[int] = mapped_column(
+        BigInteger, primary_key=True, nullable=False
+    )
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID, default=uuid.uuid4, nullable=False, unique=True
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID, ForeignKey("user.id", ondelete="CASCADE"), nullable=False
+    )
+    event_id: Mapped[uuid.UUID] = mapped_column(UUID, nullable=False)
+    type: Mapped[str] = mapped_column(String(64), nullable=False)
+    resource_type: Mapped[NotificationResourceType | None] = mapped_column(
+        NOTIFICATION_RESOURCE_TYPE_ENUM, nullable=True
+    )
+    resource_id: Mapped[uuid.UUID | None] = mapped_column(UUID, nullable=True)
+    actor_type: Mapped[ChangeActorType] = mapped_column(String(32), nullable=False)
+    actor_id: Mapped[uuid.UUID | None] = mapped_column(UUID, nullable=True)
+    actor_via: Mapped[ChangeVia | None] = mapped_column(String(16), nullable=True)
+    actor_name: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True,
+        doc="The sender's name at fan-out, so the inbox shows who sent it.",
+    )
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    body: Mapped[str | None] = mapped_column(Text, nullable=True)
+    link: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+    read_at: Mapped[datetime | None] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=True
+    )
+    archived_at: Mapped[datetime | None] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=True
+    )
+
+
 class CaseDropdownDefinition(WorkspaceModel):
     """A workspace-scoped custom dropdown definition for cases."""
 
