@@ -55,11 +55,13 @@ class AgentRuntimeFailure:
 
 def invalid_agent_configuration(
     error: BaseException | None = None,
+    *,
+    message: str = "Agent configuration is invalid",
 ) -> RuntimeErrorClassification:
     """Classify deterministic caller-owned agent configuration failures."""
     return RuntimeErrorClassification.user(
         kind=RuntimeErrorKind.AGENT_CONFIGURATION_INVALID,
-        message="Agent configuration is invalid",
+        message=message,
         retry_disposition=RetryDisposition.NON_RETRYABLE,
         cause=error,
     )
@@ -524,6 +526,26 @@ def agent_llm_budget_exceeded() -> RuntimeErrorClassification:
     return RuntimeErrorClassification.user(
         kind=RuntimeErrorKind.AGENT_LLM_BUDGET_EXCEEDED,
         message="LLM budget exhausted; check the configured budget or billing limits",
+        retry_disposition=RetryDisposition.NON_RETRYABLE,
+    )
+
+
+def agent_llm_context_window_exceeded(
+    *, model: str | None, max_input_tokens: int | None
+) -> RuntimeErrorClassification:
+    """Classify a request whose prompt exceeds the model's context window.
+
+    The conversation, not the provider, decides the size, so a retry fails the
+    same way. The message names the model's window when its catalog row has one.
+    """
+    target = f"model {model}" if model is not None else "the model"
+    limit = f" of {max_input_tokens:,} tokens" if max_input_tokens is not None else ""
+    return RuntimeErrorClassification.user(
+        kind=RuntimeErrorKind.AGENT_LLM_CONTEXT_WINDOW_EXCEEDED,
+        message=(
+            f"The prompt exceeds the context window{limit} for {target}; "
+            "start a new session or reduce the input"
+        ),
         retry_disposition=RetryDisposition.NON_RETRYABLE,
     )
 

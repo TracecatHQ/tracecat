@@ -15,6 +15,7 @@ from tracecat.agent import metrics as agent_metrics
 from tracecat.agent.error_policy import (
     agent_executor_timed_out,
     agent_executor_unclassified,
+    agent_llm_context_window_exceeded,
     agent_llm_rate_limited,
 )
 from tracecat.agent.executor.activity import (
@@ -164,6 +165,15 @@ def test_record_llm_ttft_labels_backend_and_route(
             AgentExecutorResult(
                 success=False,
                 classification=agent_llm_rate_limited(user_owned=False),
+            ),
+            TurnOutcome.MODEL_ERROR,
+        ),
+        (
+            AgentExecutorResult(
+                success=False,
+                classification=agent_llm_context_window_exceeded(
+                    model="synthetic-model", max_input_tokens=64_000
+                ),
             ),
             TurnOutcome.MODEL_ERROR,
         ),

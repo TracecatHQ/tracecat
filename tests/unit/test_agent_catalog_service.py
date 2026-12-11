@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from datetime import date
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import orjson
@@ -18,11 +19,19 @@ from tracecat.agent.bedrock import (
     BedrockSubscription,
     BedrockSubscriptionStatus,
 )
+from tracecat.agent.catalog import model_lookup
 from tracecat.agent.catalog.schemas import (
     BedrockCatalogUpdate,
 )
 from tracecat.agent.catalog.service import AgentCatalogService
-from tracecat.agent.catalog.types import ModelKey, ModelLifecycle, ModelReplacement
+from tracecat.agent.catalog.types import (
+    CatalogModelFacts,
+    ModelKey,
+    ModelLifecycle,
+    ModelReplacement,
+    ModelSelection,
+)
+from tracecat.agent.common.types import SandboxAgentConfig
 from tracecat.auth.types import Role
 from tracecat.contexts import ctx_role
 from tracecat.db.models import (
@@ -312,6 +321,165 @@ async def test_get_catalog_entry_rejects_other_org(
             org_id=svc_organization.id,
             catalog_id=other_row.id,
         )
+
+
+@pytest.mark.anyio
+async def test_query_selected_model_facts_resolves_the_selected_row(
+    session: AsyncSession,
+    svc_organization: Organization,
+) -> None:
+    other_org = await _other_org(session)
+    provider = await _custom_provider(session, svc_organization.id)
+    platform_row = _catalog(
+        None,
+        "openai",
+        "synthetic-platform-model",
+        metadata={"max_input_tokens": 400_000},
+    )
+    org_row = _catalog(
+        svc_organization.id,
+        "openai",
+        "synthetic-platform-model",
+        custom_provider_id=provider.id,
+        metadata={"max_input_tokens": 32_768},
+    )
+    other_row = _catalog(other_org.id, "bedrock", "synthetic-other-model")
+    session.add_all([platform_row, org_row, other_row])
+    await session.commit()
+
+    async def window(
+        catalog_id: uuid.UUID | None, model_name: str = "synthetic-platform-model"
+    ) -> int | None:
+        [facts] = await model_lookup.query_selected_model_facts(
+            session,
+            org_id=svc_organization.id,
+            selections=[ModelSelection(catalog_id, "openai", model_name)],
+        )
+        return facts.max_input_tokens
+
+    assert await window(org_row.id) == 32_768
+    assert await window(platform_row.id) == 400_000
+    # Without a catalog ID only the platform row matches, never an org's row.
+    assert await window(None) == 400_000
+    assert await window(None, "synthetic-unknown-model") is None
+    assert await window(other_row.id) is None
+
+
+@pytest.mark.anyio
+async def test_load_selected_model_facts_keeps_selection_order(
+    session: AsyncSession,
+    svc_organization: Organization,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    @asynccontextmanager
+    async def use_test_session(**_: object) -> AsyncIterator[AsyncSession]:
+        yield session
+
+    monkeypatch.setattr(
+        model_lookup, "get_async_session_tenant_context_manager", use_test_session
+    )
+    small = _catalog(
+        None, "openai", "synthetic-small-model", metadata={"max_input_tokens": 8_000}
+    )
+    large = _catalog(
+        None,
+        "openai",
+        "synthetic-large-model",
+        metadata={
+            "max_input_tokens": 400_000,
+            "max_output_tokens": 64_000,
+            "supports_reasoning": True,
+        },
+    )
+    session.add_all([small, large])
+    await session.commit()
+
+    lookups: list[int] = []
+    lookup = model_lookup.query_selected_model_facts
+
+    async def counted_lookup(
+        session: AsyncSession, **kwargs: Any
+    ) -> list[CatalogModelFacts]:
+        lookups.append(len(kwargs["selections"]))
+        return await lookup(session, **kwargs)
+
+    monkeypatch.setattr(model_lookup, "query_selected_model_facts", counted_lookup)
+    large_selection = SandboxAgentConfig(
+        model_name="synthetic-large-model",
+        model_provider="openai",
+        catalog_id=large.id,
+    )
+
+    facts = await model_lookup.load_selected_model_facts(
+        svc_organization.id,
+        [
+            large_selection,
+            SandboxAgentConfig(model_name="synthetic-unknown", model_provider="openai"),
+            SandboxAgentConfig(
+                model_name="synthetic-small-model", model_provider="openai"
+            ),
+            large_selection,
+        ],
+    )
+
+    assert facts == [
+        CatalogModelFacts(
+            max_input_tokens=400_000, max_output_tokens=64_000, supports_reasoning=True
+        ),
+        CatalogModelFacts(),
+        CatalogModelFacts(max_input_tokens=8_000),
+        CatalogModelFacts(
+            max_input_tokens=400_000, max_output_tokens=64_000, supports_reasoning=True
+        ),
+    ]
+    # Every agent's model comes from one lookup.
+    assert lookups == [4]
+
+
+@pytest.mark.parametrize(
+    ("metadata", "expected"),
+    [
+        pytest.param(
+            {
+                "max_input_tokens": 200_000,
+                "max_output_tokens": 64_000,
+                "supports_reasoning": True,
+                "supports_vision": False,
+            },
+            CatalogModelFacts(
+                max_input_tokens=200_000,
+                max_output_tokens=64_000,
+                supports_reasoning=True,
+                supports_vision=False,
+            ),
+            id="all",
+        ),
+        pytest.param(
+            {"max_input_tokens": 128_000},
+            CatalogModelFacts(max_input_tokens=128_000),
+            id="window-only",
+        ),
+        pytest.param(
+            {
+                "max_input_tokens": "128000",
+                "max_output_tokens": True,
+                "supports_reasoning": "yes",
+            },
+            CatalogModelFacts(),
+            id="wrong-types",
+        ),
+        pytest.param(
+            {"max_input_tokens": 0, "max_output_tokens": -1},
+            CatalogModelFacts(),
+            id="non-positive",
+        ),
+        pytest.param(None, CatalogModelFacts(), id="no-row"),
+    ],
+)
+def test_catalog_model_facts_from_metadata(
+    metadata: dict[str, object] | None, expected: CatalogModelFacts
+) -> None:
+    assert CatalogModelFacts.from_metadata(metadata) == expected
 
 
 @pytest.mark.anyio

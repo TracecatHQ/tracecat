@@ -95,6 +95,7 @@ class RuntimeErrorKind(StrEnum):
     AGENT_LLM_GATEWAY_AUTH_FAILED = "agent.llm.gateway_auth_failed"
     AGENT_LLM_PROVIDER_AUTH_FAILED = "agent.llm.provider_auth_failed"
     AGENT_LLM_BUDGET_EXCEEDED = "agent.llm.budget_exceeded"
+    AGENT_LLM_CONTEXT_WINDOW_EXCEEDED = "agent.llm.context_window_exceeded"
     AGENT_LLM_RATE_LIMITED = "agent.llm.rate_limited"
     AGENT_LLM_READ_TIMEOUT = "agent.llm.read_timeout"
     AGENT_LLM_STREAM_INTERRUPTED = "agent.llm.stream_interrupted"
