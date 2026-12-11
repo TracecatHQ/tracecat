@@ -1292,6 +1292,22 @@ async def test_proxy_direct_child_token_writes_child_ledger_and_session_totals(
                 "subagent-fallback-model": "Bearer byo-direct-key",
             },
         )
+
+        class _MidStreamDrop(httpx.AsyncByteStream):
+            def __init__(self, request: httpx.Request) -> None:
+                self._request = request
+
+            async def __aiter__(self) -> AsyncIterator[bytes]:
+                yield _sse(
+                    {
+                        "type": "message_start",
+                        "message": {
+                            "usage": {"input_tokens": 999, "output_tokens": 99}
+                        },
+                    }
+                )
+                raise httpx.ReadError("provider disconnected", request=self._request)
+
         overlap_gate = asyncio.Barrier(3)
         child_retry_attempts = 0
         upstream_auths: list[str] = []
@@ -1327,14 +1343,7 @@ async def test_proxy_direct_child_token_writes_child_ledger_and_session_totals(
                 return httpx.Response(
                     200,
                     headers={"Content-Type": "text/event-stream"},
-                    content=_sse(
-                        {
-                            "type": "message_start",
-                            "message": {
-                                "usage": {"input_tokens": 999, "output_tokens": 99}
-                            },
-                        }
-                    ),
+                    stream=_MidStreamDrop(request),
                 )
             if caller == "root-stream":
                 return httpx.Response(
@@ -1432,7 +1441,30 @@ async def test_proxy_direct_child_token_writes_child_ledger_and_session_totals(
                                 },
                             )
 
-                        responses = await asyncio.gather(
+                        async def call_dropped() -> bool:
+                            try:
+                                resp = await call(
+                                    "/v1/messages",
+                                    child_token,
+                                    "child-dropped",
+                                    stream=True,
+                                )
+                            except httpx.HTTPError:
+                                return True
+                            # Proxy ends an aborted SSE stream with an error event and no message_stop.
+                            return (
+                                resp.status_code == 200
+                                and b"message_stop" not in resp.content
+                            )
+
+                        (
+                            root_stream_resp,
+                            root_json_resp,
+                            child_stream_resp,
+                            child_json_resp,
+                            child_dropped_aborted,
+                            plain_child_resp,
+                        ) = await asyncio.gather(
                             call(
                                 "/v1/messages", root_token, "root-stream", stream=True
                             ),
@@ -1454,12 +1486,7 @@ async def test_proxy_direct_child_token_writes_child_ledger_and_session_totals(
                                 "child-json",
                                 stream=False,
                             ),
-                            call(
-                                "/v1/messages",
-                                child_token,
-                                "child-dropped",
-                                stream=True,
-                            ),
+                            call_dropped(),
                             call(
                                 "/v1/messages",
                                 plain_child_token,
@@ -1468,7 +1495,17 @@ async def test_proxy_direct_child_token_writes_child_ledger_and_session_totals(
                                 model="subagent-fallback-model",
                             ),
                         )
-                        assert all(resp.status_code == 200 for resp in responses)
+                        assert all(
+                            resp.status_code == 200
+                            for resp in (
+                                root_stream_resp,
+                                root_json_resp,
+                                child_stream_resp,
+                                child_json_resp,
+                                plain_child_resp,
+                            )
+                        )
+                        assert child_dropped_aborted
             finally:
                 await proxy.stop()
 

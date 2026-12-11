@@ -4495,6 +4495,11 @@ async def test_direct_call_records_against_calling_child_session(
         pytest.param(lambda: "Bearer not-a-jwt", "invalid_or_expired", id="invalid"),
         pytest.param(lambda: "Bearer   ", "invalid_or_expired", id="blank-bearer"),
         pytest.param(
+            lambda: "Basic dXNlcjpwYXNz",
+            "invalid_or_expired",
+            id="non-bearer",
+        ),
+        pytest.param(
             lambda: f"Bearer {_caller_token(session_id=uuid.uuid4(), ttl_seconds=-60)}",
             "invalid_or_expired",
             id="expired",
@@ -4545,7 +4550,7 @@ async def test_direct_call_falls_back_to_root_attribution(
             reason=expected_warning_reason,
             root_session_id=str(_ROOT_ATTRIBUTION.session_id),
         )
-        raw_token = (header or "").removeprefix("Bearer").strip()
+        raw_token = (header or "").strip().partition(" ")[2].strip()
         if raw_token:
             assert raw_token not in str(log.warning.call_args_list)
 
@@ -4654,3 +4659,83 @@ async def test_direct_child_call_records_once_across_retry_and_skips_dropped_str
     )
 
     assert len(recorded) == 1
+
+
+@pytest.mark.anyio
+async def test_direct_call_rejects_same_case_duplicate_authorization_headers_over_socket(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    recorded: list[tuple[LLMUsageAttribution, LLMCallTarget]] = []
+
+    async def record(
+        attribution: LLMUsageAttribution, *, target: LLMCallTarget, **_: object
+    ) -> None:
+        recorded.append((attribution, target))
+
+    monkeypatch.setattr(
+        "tracecat.agent.sandbox.llm_usage_meter.record_llm_usage", record
+    )
+    log = Mock()
+    monkeypatch.setattr("tracecat.agent.sandbox.llm_usage_meter.logger", log)
+
+    child_a = _caller_token(session_id=uuid.uuid4())
+    child_b = _caller_token(session_id=uuid.uuid4())
+    body = orjson.dumps({"model": "direct-model", "stream": True})
+    raw_http = (
+        b"POST /v1/messages HTTP/1.1\r\n"
+        b"Host: localhost\r\n"
+        b"Content-Type: application/json\r\n"
+        + f"Authorization: Bearer {child_a}\r\n".encode("ascii")
+        + f"Authorization: Bearer {child_b}\r\n".encode("ascii")
+        + f"Content-Length: {len(body)}\r\n".encode("ascii")
+        + b"Connection: close\r\n\r\n"
+        + body
+    )
+
+    with TemporaryDirectory() as socket_dir:
+        socket_path = Path(socket_dir) / "llm.sock"
+        proxy = LLMSocketProxy(
+            socket_path=socket_path,
+            routing_plan=_direct_plan(
+                "https://provider.example",
+                alias="direct-model",
+                authorization="Bearer byo-direct-key",
+            ),
+            usage_recorder=LLMUsageRecorder(
+                _ROOT_ATTRIBUTION,
+                subagent_presets={"direct-model": _SUBAGENT_PRESET},
+            ),
+        )
+        await proxy.start()
+        try:
+            async with httpx.AsyncClient(
+                transport=httpx.MockTransport(
+                    lambda _: httpx.Response(
+                        200,
+                        headers={"Content-Type": "text/event-stream"},
+                        content=_USAGE_STREAM,
+                    )
+                )
+            ) as upstream_client:
+                proxy._client = upstream_client
+                proxy._direct_client = upstream_client
+                reader, writer = await asyncio.open_unix_connection(str(socket_path))
+                writer.write(raw_http)
+                await writer.drain()
+                response = await reader.read()
+                writer.close()
+                await writer.wait_closed()
+                assert response.startswith(b"HTTP/1.1 200 OK")
+        finally:
+            await proxy.stop()
+
+    [(attribution, target)] = recorded
+    assert attribution == _ROOT_ATTRIBUTION
+    assert target.subagent_preset == _SUBAGENT_PRESET
+    log.warning.assert_called_once_with(
+        "Direct LLM call token fell back to root attribution",
+        reason="duplicate_authorization",
+        root_session_id=str(_ROOT_ATTRIBUTION.session_id),
+    )
+    assert child_a not in str(log.warning.call_args_list)
+    assert child_b not in str(log.warning.call_args_list)

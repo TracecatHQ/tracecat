@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import AsyncIterable, AsyncIterator, Callable, Mapping
+from collections.abc import AsyncIterable, AsyncIterator, Callable, Mapping, Sequence
 from typing import Any
 
 import httpx
@@ -196,16 +196,25 @@ class LLMUsageRecorder:
         return self._attribution
 
     def caller_attribution(
-        self, headers: Mapping[str, str]
+        self,
+        headers: Mapping[str, str],
+        *,
+        authorization_headers: Sequence[str] | None = None,
     ) -> LLMUsageAttribution | None:
         """Return the attribution of a child session whose token signed a request.
 
         None means the call counts against the root attribution: the token is
         the root session's own, or missing, invalid, expired or another tenant's.
         """
-        auth_values = [
-            value for key, value in headers.items() if key.lower() == "authorization"
-        ]
+        auth_values = (
+            list(authorization_headers)
+            if authorization_headers is not None
+            else [
+                value
+                for key, value in headers.items()
+                if key.lower() == "authorization"
+            ]
+        )
         if not auth_values:
             return None
         root = self._attribution
@@ -217,10 +226,8 @@ class LLMUsageRecorder:
             )
             return None
         scheme, _, raw_token = auth_values[0].strip().partition(" ")
-        if scheme.lower() != "bearer":
-            return None
         token = raw_token.strip()
-        if not token:
+        if scheme.lower() != "bearer" or not token:
             logger.warning(
                 "Direct LLM call token fell back to root attribution",
                 reason="invalid_or_expired",
