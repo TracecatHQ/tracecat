@@ -6,5 +6,6 @@
 {"id":"gpt-6.1-sol","base_model":"openai/gpt-6.1-sol","price":null,"supports_tool_choice":true,"supports_structured_output":true,"reasoning_levels":["low","medium","high","xhigh","max"]},
 {"id":"gpt-6.1-terra","base_model":"openai/gpt-6.1-terra","price":null,"supports_tool_choice":true,"supports_structured_output":true,"reasoning_levels":["off","low","medium","high","xhigh","max"]},
 {"id":"gpt-6.2-astra","base_model":"openai/gpt-6.2-astra","price":null,"supports_tool_choice":true,"supports_structured_output":true,"reasoning_levels":["low","medium","high","xhigh","max"]},
-{"id":"gpt-6.2-sol","base_model":"openai/gpt-6.2-sol","price":null,"supports_tool_choice":true,"supports_structured_output":true,"reasoning_levels":["low","medium","high","xhigh","max"]}
+{"id":"gpt-6.2-sol","base_model":"openai/gpt-6.2-sol","price":null,"supports_tool_choice":true,"supports_structured_output":true,"reasoning_levels":["low","medium","high","xhigh","max"]},
+{"id":"gpt-6.3-astra","base_model":"openai/gpt-6.3-astra","price":null,"supports_tool_choice":true,"supports_structured_output":true,"reasoning_levels":["low","medium","high","xhigh","max"]}
 ]}

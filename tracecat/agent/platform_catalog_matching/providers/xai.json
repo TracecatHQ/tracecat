@@ -10,7 +10,7 @@
 {"id":"grok-imagine-image","base_model":"xai/grok-imagine-image","price":null},
 {"id":"grok-imagine-video-1.5-lite","base_model":"xai/grok-imagine-video-1.5-lite","price":null},
 {"id":"grok-imagine-video-1.5","base_model":"xai/grok-imagine-video-1.5","price":null},
-{"id":"grok-imagine-video","base_model":null,"price":null,"name":"Grok Imagine Video","type":"video","context_window":1024,"input_limit":null,"output_limit":0,"input_modalities":["text","image/jpeg","image/png","image/webp","video/mp4"],"output_modalities":["video/mp4"],"supports_tools":false,"supports_tool_choice":false,"supports_structured_output":false,"supports_reasoning":false,"reasoning_levels":["off"],"default_reasoning_level":null},
+{"id":"grok-imagine-video","base_model":"xai/grok-imagine-video","price":null},
 {"id":"grok-tts","base_model":"xai/grok-tts","price":null},
 {"id":"grok-voice-3.0","base_model":"xai/grok-voice-3.0","price":null,"reasoning_levels":["off","high"],"default_reasoning_level":"high"},
 {"id":"grok-voice-transcribe-2.0","base_model":"xai/grok-voice-transcribe-2.0","price":null}

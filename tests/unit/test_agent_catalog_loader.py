@@ -246,8 +246,9 @@ def test_platform_catalog_mistral_latest_aliases_track_current_models() -> None:
         if entry.model_provider == "mistral"
     }
 
-    small = entries["mistral-small-latest"]
-    assert small == entries["mistral-small-2603"]
+    # models.dev names the alias row itself; every other fact tracks the snapshot.
+    small = entries["mistral-small-latest"] | {"display_name": None}
+    assert small == entries["mistral-small-2603"] | {"display_name": None}
     medium = entries["mistral-medium-latest"]
     assert medium["input_cost_per_token"] == 1.5e-06
     assert medium["max_input_tokens"] == 262144

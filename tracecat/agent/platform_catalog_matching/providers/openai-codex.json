@@ -7,5 +7,6 @@
 {"id":"gpt-6.1-terra","base_model":"openai/gpt-6.1-terra","price":null,"supports_structured_output":true,"reasoning_levels":["low","medium","high","xhigh","max"]},
 {"id":"gpt-6.2-astra","base_model":"openai/gpt-6.2-astra","price":null,"supports_structured_output":true,"reasoning_levels":["low","medium","high","xhigh","max"]},
 {"id":"gpt-6.2-sol","base_model":"openai/gpt-6.2-sol","price":null,"supports_structured_output":true,"reasoning_levels":["low","medium","high","xhigh","max"]},
+{"id":"gpt-6.3-astra","base_model":"openai/gpt-6.3-astra","price":null,"supports_structured_output":true,"reasoning_levels":["low","medium","high","xhigh","max"]},
 {"id":"gpt-image-2","base_model":"openai/gpt-image-2","price":null}
 ]}

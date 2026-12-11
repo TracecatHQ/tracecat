@@ -2318,37 +2318,6 @@
     },
     {
       "model_provider": "openai",
-      "model_name": "gpt-6-astra-healthcare",
-      "metadata": {
-        "cache_read_input_token_cost": 1e-6,
-        "cache_read_input_token_cost_above_272k_tokens": 2e-6,
-        "display_name": "GPT-6 Astra Healthcare",
-        "input_cost_per_token": 0.00001,
-        "input_cost_per_token_above_272k_tokens": 0.00002,
-        "max_input_tokens": 922000,
-        "max_output_tokens": 128000,
-        "max_tokens": 128000,
-        "output_cost_per_token": 0.00005,
-        "output_cost_per_token_above_272k_tokens": 0.000075,
-        "provider": "openai",
-        "reasoning_levels": [
-          "low",
-          "medium",
-          "high",
-          "xhigh",
-          "max"
-        ],
-        "release_date": "2026-11-24",
-        "supports_function_calling": true,
-        "supports_pdf_input": true,
-        "supports_reasoning": true,
-        "supports_response_schema": true,
-        "supports_tool_choice": true,
-        "supports_vision": true
-      }
-    },
-    {
-      "model_provider": "openai",
       "model_name": "gpt-6-cyber",
       "metadata": {
         "cache_creation_input_token_cost": 0.000025,
@@ -2483,37 +2452,6 @@
     },
     {
       "model_provider": "openai",
-      "model_name": "gpt-6.1-sol-healthcare",
-      "metadata": {
-        "cache_read_input_token_cost": 1e-7,
-        "cache_read_input_token_cost_above_272k_tokens": 2e-7,
-        "display_name": "GPT-6.1 Sol Healthcare",
-        "input_cost_per_token": 2e-6,
-        "input_cost_per_token_above_272k_tokens": 4e-6,
-        "max_input_tokens": 922000,
-        "max_output_tokens": 128000,
-        "max_tokens": 128000,
-        "output_cost_per_token": 0.00001,
-        "output_cost_per_token_above_272k_tokens": 0.000015,
-        "provider": "openai",
-        "reasoning_levels": [
-          "low",
-          "medium",
-          "high",
-          "xhigh",
-          "max"
-        ],
-        "release_date": "2026-11-24",
-        "supports_function_calling": true,
-        "supports_pdf_input": true,
-        "supports_reasoning": true,
-        "supports_response_schema": true,
-        "supports_tool_choice": true,
-        "supports_vision": true
-      }
-    },
-    {
-      "model_provider": "openai",
       "model_name": "gpt-6.1-terra",
       "metadata": {
         "cache_creation_input_token_cost": 1.25e-6,
@@ -2581,39 +2519,6 @@
     },
     {
       "model_provider": "openai",
-      "model_name": "gpt-6.2-astra-healthcare",
-      "metadata": {
-        "cache_creation_input_token_cost": 0.00001,
-        "cache_creation_input_token_cost_above_272k_tokens": 0.00002,
-        "cache_read_input_token_cost": 4e-7,
-        "cache_read_input_token_cost_above_272k_tokens": 8e-7,
-        "display_name": "GPT-6.2 Astra Healthcare",
-        "input_cost_per_token": 8e-6,
-        "input_cost_per_token_above_272k_tokens": 0.000016,
-        "max_input_tokens": 922000,
-        "max_output_tokens": 128000,
-        "max_tokens": 128000,
-        "output_cost_per_token": 0.00004,
-        "output_cost_per_token_above_272k_tokens": 0.00006,
-        "provider": "openai",
-        "reasoning_levels": [
-          "low",
-          "medium",
-          "high",
-          "xhigh",
-          "max"
-        ],
-        "release_date": "2026-11-24",
-        "supports_function_calling": true,
-        "supports_pdf_input": true,
-        "supports_reasoning": true,
-        "supports_response_schema": true,
-        "supports_tool_choice": true,
-        "supports_vision": true
-      }
-    },
-    {
-      "model_provider": "openai",
       "model_name": "gpt-6.2-sol",
       "metadata": {
         "cache_creation_input_token_cost": 2.5e-6,
@@ -2647,20 +2552,20 @@
     },
     {
       "model_provider": "openai",
-      "model_name": "gpt-6.2-sol-healthcare",
+      "model_name": "gpt-6.3-astra",
       "metadata": {
-        "cache_creation_input_token_cost": 2.5e-6,
-        "cache_creation_input_token_cost_above_272k_tokens": 5e-6,
-        "cache_read_input_token_cost": 1e-7,
-        "cache_read_input_token_cost_above_272k_tokens": 2e-7,
-        "display_name": "GPT-6.2 Sol Healthcare",
-        "input_cost_per_token": 2e-6,
-        "input_cost_per_token_above_272k_tokens": 4e-6,
+        "cache_creation_input_token_cost": 0.00001,
+        "cache_creation_input_token_cost_above_272k_tokens": 0.00002,
+        "cache_read_input_token_cost": 4e-7,
+        "cache_read_input_token_cost_above_272k_tokens": 8e-7,
+        "display_name": "GPT-6.3 Astra",
+        "input_cost_per_token": 8e-6,
+        "input_cost_per_token_above_272k_tokens": 0.000016,
         "max_input_tokens": 922000,
         "max_output_tokens": 128000,
         "max_tokens": 128000,
-        "output_cost_per_token": 0.00001,
-        "output_cost_per_token_above_272k_tokens": 0.000015,
+        "output_cost_per_token": 0.00004,
+        "output_cost_per_token_above_272k_tokens": 0.00006,
         "provider": "openai",
         "reasoning_levels": [
           "low",
@@ -2669,7 +2574,7 @@
           "xhigh",
           "max"
         ],
-        "release_date": "2026-11-24",
+        "release_date": "2026-12-11",
         "supports_function_calling": true,
         "supports_pdf_input": true,
         "supports_reasoning": true,
