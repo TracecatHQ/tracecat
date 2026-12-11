@@ -365,6 +365,33 @@ price = 30
     }
 
 
+def test_override_in_effect_without_reasoning_bills_reasoning_as_output() -> None:
+    price = _matching_price(
+        """
+[[cost.text.output.overrides]]
+when = { date = { gte = "2026-12-01" } }
+price = 2
+""",
+        base=_QWEN_PLUS_LIKE,
+    )
+
+    assert price == {"input_cost_per_token": 4e-07, "output_cost_per_token": 2e-06}
+
+
+def test_cache_write_price_is_the_first_ttl_listed() -> None:
+    price = _matching_price(
+        """
+[cost.text.input.cache]
+write = { "1h" = 6, "5m" = 3.75 }
+[[cost.multipliers]]
+when = { date = { gte = "2026-12-01" } }
+factor = { text = { input = { cache = { write = { "1h" = 2, "5m" = 3 } } } } }
+"""
+    )
+
+    assert price == {**NO_REASONING_PRICE, "cache_creation_input_token_cost": 1.2e-05}
+
+
 def test_reasoning_price_equal_to_output_adds_no_rate() -> None:
     price = _matching_price(
         """

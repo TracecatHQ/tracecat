@@ -440,6 +440,11 @@ def test_matching_override_problems_share_one_error(models_dev: Path) -> None:
             id="data-attribute",
         ),
         pytest.param(
+            f'{SVG_OPEN}<g xml:base="https://example.com/"><use href="#mark"/></g></svg>',
+            "changes where references resolve",
+            id="xml-base",
+        ),
+        pytest.param(
             f'{SVG_OPEN}<img {_XHTML} src="https://example.com/t.gif"/></svg>',
             "xhtml}img> element outside the SVG namespace",
             id="xhtml-img",

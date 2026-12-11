@@ -22,7 +22,6 @@ import orjson
 
 from scripts.platform_catalog_models_dev import CachePrices, Cost
 
-_TTL_UNIT_SECONDS = {"ms": 0.001, "s": 1, "m": 60, "h": 3600, "d": 86400}
 _OUTPUT_RATE = "output_cost_per_token"
 _REASONING_RATE = "output_cost_per_reasoning_token"
 # Each token rate, in LiteLLM's spelling, and where it sits in a models.dev cost.
@@ -339,18 +338,11 @@ def _per_token(price_per_million_tokens: float, factor: Decimal) -> float:
     return float(Decimal(str(price_per_million_tokens)) * factor / 1_000_000)
 
 
-def _ttl_seconds(ttl: str) -> float:
-    match = re.fullmatch(r"(\d+)(ms|s|m|h|d)", ttl)
-    if match is None:
-        raise UnsupportedPriceError(f"Unsupported cache TTL {ttl}")
-    return int(match[1]) * _TTL_UNIT_SECONDS[match[2]]
-
-
 def _cache_write_price(cache: CachePrices | None) -> float | None:
-    """The cache write price, at the shortest TTL (5m on Anthropic) when prices differ by TTL."""
+    """The cache write price; as in models.dev v1, the first TTL listed (the provider's default)."""
     match cache.write if cache else None:
         case dict() as prices_by_ttl if prices_by_ttl:
-            return prices_by_ttl[min(prices_by_ttl, key=_ttl_seconds)]
+            return next(iter(prices_by_ttl.values()))
         case dict():
             raise UnsupportedPriceError("Cache write prices without a TTL")
         case price:
@@ -383,6 +375,9 @@ def _factor_at(factor: float | Mapping[str, Any], path: Iterable[str]) -> Decima
             break
         # isinstance(Mapping) leaves keys unknown; TOML keys are strings.
         node = cast(Mapping[str, object], node).get(key, 1)
+    if isinstance(node, Mapping) and node:
+        # A cache write factor keyed by TTL; models.dev v1 keeps the first one.
+        node = next(iter(cast(Mapping[str, object], node).values()))
     match node:
         case int() | float():
             return Decimal(str(node))
@@ -460,6 +455,9 @@ def resolve_text_prices(cost: Cost | None, as_of: date) -> TextPrices | None:
         applied.append((condition, set(prices)))
         match condition:
             case DefaultRequest.ALWAYS:
+                # As in override_rates, output without reasoning bills reasoning as output.
+                if _OUTPUT_RATE in prices and _REASONING_RATE not in prices:
+                    default.pop(_REASONING_RATE, None)
                 default |= prices
             case int(threshold):
                 tiers.setdefault(threshold, {}).update(prices)

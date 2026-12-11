@@ -53,7 +53,8 @@ reason = "Keeps an Inkscape <sodipodi:namedview> element outside the SVG namespa
 provider = "wafer.ai"
 reason = "Embeds a raster image through <image href=\"data:...\">"
 
-# Matching rows whose price the generator knowingly leaves unmapped; any other unmapped row fails CI.
+# Matching rows whose price the generator knowingly leaves unmapped; the generator warns on any other,
+# and a unit test on the committed matching data fails on it.
 [[unsupported_price]]
 provider = "google-vertex"
 model = "text-embedding-005"

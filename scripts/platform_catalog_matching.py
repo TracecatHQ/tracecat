@@ -198,6 +198,9 @@ def _unsafe_attribute_reason(tag: str, attribute: str, value: str) -> str | None
         return f"{attribute} attribute on <{tag}>"
     if name in _RESOURCE_ATTRIBUTES:
         return f"{attribute} attribute on <{tag}> loads a resource"
+    # xml:base can resolve a fragment href against an outside document.
+    if name == "base":
+        return f"{attribute} attribute on <{tag}> changes where references resolve"
     if name == "href" and not value.startswith("#"):
         return f"{attribute} on <{tag}> points outside the document"
     # A CSS escape can spell url( so the check below would miss it.
