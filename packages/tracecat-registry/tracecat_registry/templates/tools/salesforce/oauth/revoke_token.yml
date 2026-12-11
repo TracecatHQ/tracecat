@@ -1,0 +1,25 @@
+type: action
+definition:
+  title: Revoke token
+  description: "Revokes a connected app's OAuth token. Pass the `DeleteToken` of an OauthToken record (query `SELECT Id, AppName, UserId, DeleteToken FROM OauthToken`), or an access or refresh token."
+  display_group: Salesforce
+  doc_url: https://developer.salesforce.com/docs/atlas.en-us.object_reference.meta/object_reference/sforce_api_objects_oauthtoken.htm
+  namespace: tools.salesforce
+  name: revoke_token
+  expects:
+    token:
+      type: str
+      description: "The token to revoke, such as an OauthToken record's DeleteToken."
+    base_url:
+      type: str | None
+      description: "Salesforce My Domain URL, for example https://MyDomainName.my.salesforce.com. Defaults to the `salesforce.base_url` workspace variable."
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.salesforce.base_url }}/services/oauth2/revoke
+        method: POST
+        form_data:
+          token: ${{ inputs.token }}
+  returns: ${{ steps.request.result }}

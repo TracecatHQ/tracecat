@@ -13,6 +13,7 @@ import {
   MicrosoftOutlookIcon,
   OnePasswordIcon,
   providerIcons,
+  SalesforceIcon,
   SecretIcon,
   SnowflakeIcon,
   secretIcons,
@@ -188,6 +189,23 @@ describe("Databricks and Snowflake brand marks", () => {
     const svg = snowflake.querySelector("svg")
     expect(svg?.getAttribute("viewBox")).toBe("0 0 54.26 51.02")
     expect(svg?.querySelectorAll("path")).toHaveLength(2)
+  })
+})
+
+describe("Salesforce brand mark", () => {
+  it("renders the official Salesforce cloud logo", () => {
+    const salesforce = renderIcon(<SalesforceIcon />)
+    expect(salesforce.querySelector("svg > title")?.textContent).toBe(
+      "Salesforce"
+    )
+    expect(salesforce.querySelector('[fill="#00A1E0"]')).not.toBeNull()
+  })
+
+  it.each([
+    ["OAuth provider", providerIcons.salesforce],
+    ["credential", secretIcons.salesforce],
+  ])("maps the %s to the Salesforce mark", (_label, Icon) => {
+    expect(svgTitle(<Icon />)).toBe("Salesforce")
   })
 })
 

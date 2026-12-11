@@ -7,8 +7,17 @@ definition:
   namespace: tools.salesforce
   name: get_deleted_records
   secrets:
+    - type: oauth
+      provider_id: salesforce
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: salesforce
+      grant_type: client_credentials
+      optional: true
     - name: salesforce
       keys: [SALESFORCE_ACCESS_TOKEN]
+      optional: true
   expects:
     base_url:
       type: str | None
@@ -33,7 +42,7 @@ definition:
         url: ${{ inputs.base_url || VARS.salesforce.base_url }}/services/data/v${{ FN.url_encode(inputs.apiVersion) }}/sobjects/${{ FN.url_encode(inputs.sObject) }}/deleted/
         method: GET
         headers:
-          Authorization: Bearer ${{ SECRETS.salesforce.SALESFORCE_ACCESS_TOKEN }}
+          Authorization: Bearer ${{ SECRETS.salesforce_oauth.SALESFORCE_USER_TOKEN || SECRETS.salesforce_oauth.SALESFORCE_SERVICE_TOKEN || SECRETS.salesforce.SALESFORCE_ACCESS_TOKEN }}
         params:
           start: ${{ inputs.start }}
           end: ${{ inputs.end }}
