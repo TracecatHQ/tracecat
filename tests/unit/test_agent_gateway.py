@@ -1626,6 +1626,7 @@ async def test_concurrent_federated_cache_miss_coalesces_exchange(
         (60, 300, 50),
         (3600, 60, 60),
         (8, 60, None),
+        (0, 60, None),
     ],
 )
 async def test_federated_cache_ttl_is_bounded_by_token_expires_in(

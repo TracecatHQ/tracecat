@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import httpx
 
@@ -35,7 +36,7 @@ _EXCHANGE_TIMEOUT_SECONDS = 10.0
 class ExchangedToken:
     """Short-lived provider access token and its reported lifetime in seconds."""
 
-    token: str
+    token: str = field(repr=False)
     expires_in: int | None = None
 
 
@@ -43,7 +44,7 @@ class ExchangedToken:
 class FederatedCredentialsResult:
     """Exchanged token fields and reported lifetime returned to the gateway."""
 
-    credentials: dict[str, str]
+    credentials: dict[str, str] = field(repr=False)
     expires_in: int | None = None
 
 
@@ -188,7 +189,7 @@ async def resolve_federated_credentials(
 def _parse_expires_in(raw: object) -> int | None:
     if isinstance(raw, bool):
         return None
-    if isinstance(raw, int | float) and raw > 0:
+    if isinstance(raw, int | float) and math.isfinite(raw) and raw >= 0:
         return int(raw)
     return None
 

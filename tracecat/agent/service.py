@@ -318,11 +318,12 @@ class AgentManagementService(BaseOrgService):
             raise TracecatNotFoundError(f"Provider {provider} not found")
         _require_federation_fields(provider)
         algorithm = get_federation_signing_algorithm(provider)
+        signing_key = await asyncio.to_thread(get_signing_key, algorithm)
         return WorkloadIdentitySetupRead(
             issuer_url=get_issuer_url(),
             subject=build_subject(self.organization_id),
             audience=get_federation_audience(provider),
-            jwks_keys=[get_signing_key(algorithm).public_jwk],
+            jwks_keys=[signing_key.public_jwk],
         )
 
     @require_scope("agent:update")

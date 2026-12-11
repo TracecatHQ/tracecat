@@ -32,6 +32,6 @@ async def openid_configuration() -> dict[str, Any]:
 
 
 @router.get("/.well-known/jwks.json")
-async def jwks() -> dict[str, list[dict[str, str]]]:
+def jwks() -> dict[str, list[dict[str, str]]]:
     """Public key set providers use to verify Tracecat assertions."""
     return {"keys": [key.public_jwk for key in get_signing_keys()]}

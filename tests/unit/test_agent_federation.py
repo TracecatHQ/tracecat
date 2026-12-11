@@ -1338,3 +1338,25 @@ async def test_azure_federation_signs_assertion_with_rs256(
         issuer=issuer.get_issuer_url(),
     )
     assert claims["sub"] == f"organization:{ORG_ID}"
+
+
+@pytest.mark.anyio
+async def test_exchange_preserves_zero_expires_in_and_omits_secrets_from_repr(
+    token_endpoint: _TokenEndpoint,
+) -> None:
+    token_endpoint.response = httpx.Response(
+        200, json={"access_token": "secret-tok-value", "expires_in": 0}
+    )
+
+    exchanged = await exchange_module.exchange_openai(_OPENAI_SETTINGS, "jwt")
+    resolved = await exchange_module.resolve_federated_credentials(
+        "openai",
+        dict(_OPENAI_FEDERATED),
+        organization_id=ORG_ID,
+        workspace_id=None,
+    )
+
+    assert exchanged.expires_in == 0
+    assert resolved.expires_in == 0
+    assert "secret-tok-value" not in repr(exchanged)
+    assert "secret-tok-value" not in repr(resolved)

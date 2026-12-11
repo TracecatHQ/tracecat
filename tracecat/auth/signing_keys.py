@@ -40,6 +40,8 @@ _P256_ORDER = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
 _RSA_PUBLIC_EXPONENT = 65537
 _RSA_PRIME_BITS = 1024
 _RSA_PRIME_BYTES = _RSA_PRIME_BITS // 8
+# Full candidate width plus 64 extra bits keeps modulo bias below 2^-64.
+_RSA_WITNESS_BYTES = _RSA_PRIME_BYTES + 8
 # FIPS 186-4 minimum distance |p - q| > 2^(nlen/2 - 100) for 2048-bit RSA.
 _RSA_MIN_PRIME_DIFF = 1 << (_RSA_PRIME_BITS - 100)
 _SMALL_ODD_PRIMES: tuple[int, ...] = tuple(
@@ -83,10 +85,11 @@ def _is_probable_prime(candidate: int, seed: bytes, *, rounds: int = 40) -> bool
             return False
     witness_bytes = hashlib.shake_256(
         seed + candidate.to_bytes(_RSA_PRIME_BYTES, "big")
-    ).digest(rounds * 16)
+    ).digest(rounds * _RSA_WITNESS_BYTES)
     for idx in range(rounds):
+        start = idx * _RSA_WITNESS_BYTES
         base = 2 + (
-            int.from_bytes(witness_bytes[idx * 16 : (idx + 1) * 16], "big")
+            int.from_bytes(witness_bytes[start : start + _RSA_WITNESS_BYTES], "big")
             % (candidate - 3)
         )
         x = pow(base, d, candidate)
