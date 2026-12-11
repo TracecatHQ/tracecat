@@ -69,6 +69,11 @@ router_settings:
   # single-deployment group with nothing to fail over to. A cooldown would only
   # replace that caller's real provider error (e.g. a 401) with a gateway 503.
   disable_cooldowns: true
+  # The LLM socket proxy (or the Pi runtime's durable retry loop) owns rate-limit
+  # retries; gateway 429 retries multiply upstream calls and outlast proxy budgets.
+  # Non-rate-limit errors keep LiteLLM's default retries.
+  retry_policy:
+    RateLimitErrorRetries: 0
 
 litellm_settings:
   callbacks:

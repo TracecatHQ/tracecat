@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-import math
 import uuid
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, TypedDict, cast
 from urllib.parse import parse_qsl, urlencode
 
@@ -63,6 +63,10 @@ from tracecat.agent.gateway_providers import (
 from tracecat.agent.litellm_compat import apply_patch
 from tracecat.agent.llm_routing import get_litellm_route_model
 from tracecat.agent.preset.types import AgentPresetVersionRef
+from tracecat.agent.retry_after import (
+    clamp_retry_after_seconds,
+    parse_retry_after_headers,
+)
 from tracecat.agent.tokens import verify_llm_token
 from tracecat.agent.usage.parsers import usage_from_chat_completions
 from tracecat.agent.usage.service import record_llm_usage
@@ -603,34 +607,17 @@ def _trace_request_id(data: dict[str, Any]) -> str | None:
             return None
 
 
-# Bounds a provider-supplied wait hint; the LLM socket proxy applies its own cap.
-_MAX_RETRY_AFTER_SECONDS = 300
-
-
-def _numeric_seconds(value: object) -> float | None:
-    if not isinstance(value, str):
-        return None
-    try:
-        seconds = float(value.strip())
-    except ValueError:
-        return None
-    return seconds if math.isfinite(seconds) else None
-
-
 def _retry_after_seconds(rate_limit: Exception) -> int | None:
-    """Whole seconds from the provider's numeric wait headers; never other text."""
-    # LiteLLM exception types share no typed response interface, and some
-    # (e.g. a wrapped stream APIError) carry no response at all.
-    headers = getattr(getattr(rate_limit, "response", None), "headers", None)
-    if headers is None:
-        return None
-    if (millis := _numeric_seconds(headers.get("retry-after-ms"))) is not None:
-        seconds = millis / 1000
-    else:
-        seconds = _numeric_seconds(headers.get("retry-after"))
-    if seconds is None or seconds <= 0:
-        return None
-    return min(math.ceil(seconds), _MAX_RETRY_AFTER_SECONDS)
+    """Whole seconds from the provider's wait headers; never other text."""
+    for current in iter_error_chain(rate_limit):
+        # LiteLLM exception types share no typed response interface, and some
+        # (e.g. a wrapped stream APIError) carry no response at all.
+        headers = getattr(getattr(current, "response", None), "headers", None)
+        if isinstance(headers, Mapping) and (
+            seconds := clamp_retry_after_seconds(parse_retry_after_headers(headers))
+        ):
+            return seconds
+    return None
 
 
 class TracecatCallbackHandler(CustomLogger):
@@ -695,11 +682,16 @@ class TracecatCallbackHandler(CustomLogger):
                     detail="LLM provider quota exhausted; check billing or usage limits",
                 )
             else:
+                retry_after = _retry_after_seconds(rate_limit)
                 replacement = _ProviderRateLimitHTTPException(
                     status_code=429,
                     detail="LLM provider rate limit exceeded; retry later",
+                    headers=(
+                        {"Retry-After": str(retry_after)}
+                        if retry_after is not None
+                        else None
+                    ),
                 )
-                retry_after = _retry_after_seconds(rate_limit)
         elif isinstance(
             original_exception,
             APIConnectionError

@@ -1,5 +1,9 @@
 """Failure classification through the managed gateway's actual endpoint."""
 
+import asyncio
+from datetime import UTC, datetime, timedelta
+from email.utils import format_datetime
+from pathlib import Path
 from typing import Literal
 from unittest.mock import AsyncMock
 
@@ -7,6 +11,7 @@ import httpx
 import litellm
 import orjson
 import pytest
+import yaml
 from fastapi import Response
 from litellm.exceptions import (
     APIConnectionError,
@@ -19,6 +24,7 @@ from litellm.exceptions import (
     ServiceUnavailableError,
     Timeout,
 )
+from litellm.llms.custom_httpx.http_handler import AsyncHTTPHandler
 from litellm.proxy._types import ProxyException, UserAPIKeyAuth
 from litellm.proxy.anthropic_endpoints.endpoints import anthropic_response
 from litellm.proxy.common_request_processing import ProxyBaseLLMRequestProcessing
@@ -26,6 +32,7 @@ from litellm.proxy.common_utils.user_api_key_cache import UserApiKeyCache
 from litellm.proxy.utils import ProxyLogging
 from litellm.router import Router
 from litellm.types.router import RouterRateLimitError
+from openai import APIError as OpenAIAPIError
 from openai import AsyncOpenAI
 from starlette.requests import Request
 from starlette.responses import JSONResponse
@@ -99,6 +106,7 @@ async def _gateway_failure(
     return JSONResponse(
         status_code=int(failure.value.code),
         content={"error": failure.value.to_dict()},
+        headers=failure.value.headers or None,
     )
 
 
@@ -785,3 +793,258 @@ async def test_provider_timeout_is_not_relabelled_as_outage(
 
     body = bytes(failure.body)
     assert b"tracecat_llm_provider_unavailable" not in body
+
+
+_LITELLM_CONFIG_PATH = (
+    Path(__file__).resolve().parents[2] / "tracecat" / "agent" / "litellm_config.yaml"
+)
+
+
+def _router_from_gateway_config() -> Router:
+    config = yaml.safe_load(_LITELLM_CONFIG_PATH.read_text(encoding="utf-8"))
+    return Router(
+        model_list=config["model_list"],
+        **(config.get("router_settings") or {}),
+    )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("model", "case", "expected_calls"),
+    [
+        pytest.param("anthropic/claude-sonnet-4-5", 429, 1, id="anthropic-429"),
+        pytest.param("anthropic/claude-sonnet-4-5", 500, 3, id="anthropic-500"),
+        pytest.param("anthropic/claude-sonnet-4-5", 503, 3, id="anthropic-503"),
+        pytest.param("anthropic/claude-sonnet-4-5", 529, 3, id="anthropic-529"),
+        pytest.param(
+            "anthropic/claude-sonnet-4-5", "connect", 6, id="anthropic-connect"
+        ),
+        pytest.param("openai/gpt-4o-mini", 429, 1, id="openai-429"),
+        pytest.param("openai/gpt-4o-mini", 500, 3, id="openai-500"),
+        pytest.param("openai/gpt-4o-mini", 503, 3, id="openai-503"),
+        pytest.param("openai/gpt-4o-mini", 529, 3, id="openai-529"),
+        pytest.param("openai/gpt-4o-mini", "connect", 3, id="openai-connect"),
+    ],
+)
+async def test_litellm_config_disables_only_rate_limit_retries(
+    model: str,
+    case: int | Literal["connect"],
+    expected_calls: int,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    router = _router_from_gateway_config()
+    calls = 0
+    sleeps: list[float] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if case == "connect":
+            raise httpx.ConnectError("connection failed", request=request)
+        headers = {"retry-after": "3"} if case == 429 else {}
+        return httpx.Response(
+            case,
+            request=request,
+            headers=headers,
+            json={"error": {"type": "api_error", "message": f"status {case}"}},
+        )
+
+    mock_transport = httpx.MockTransport(respond)
+    monkeypatch.setattr(
+        AsyncHTTPHandler,
+        "create_async_transport",
+        staticmethod(lambda *a, **kw: mock_transport),
+    )
+    monkeypatch.setattr(
+        AsyncHTTPHandler,
+        "_create_async_transport",
+        staticmethod(lambda *a, **kw: mock_transport),
+    )
+    monkeypatch.setattr(
+        AsyncHTTPHandler,
+        "create_client",
+        lambda self, *a, **kw: httpx.AsyncClient(transport=mock_transport),
+    )
+    real_sleep = asyncio.sleep
+
+    async def record_sleep(delay: float, *args: object, **kwargs: object) -> None:
+        if delay > 0:
+            sleeps.append(delay)
+        await real_sleep(0)
+
+    monkeypatch.setattr(asyncio, "sleep", record_sleep)
+
+    litellm.in_memory_llm_clients_cache.flush_cache()
+    handler = AsyncHTTPHandler()
+    monkeypatch.setattr(litellm, "module_level_aclient", handler)
+    try:
+        with pytest.raises(OpenAIAPIError):
+            await router.acompletion(
+                model=model,
+                messages=[{"role": "user", "content": "synthetic prompt"}],
+                api_key="synthetic-key",
+            )
+    finally:
+        await handler.close()
+        litellm.in_memory_llm_clients_cache.flush_cache()
+
+    assert calls == expected_calls
+    if case == 429:
+        assert sleeps == []
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("route_type", ["acompletion", "aresponses"])
+@pytest.mark.parametrize(
+    ("provider_headers", "expected_header"),
+    [
+        ({"retry-after": "37"}, "37"),
+        ({"retry-after": "1.2"}, "2"),
+        ({"retry-after-ms": "1500", "retry-after": "60"}, "2"),
+        ({"retry-after": "86400"}, "300"),
+        ({"retry-after": "0"}, None),
+        ({"retry-after": "-5"}, None),
+        ({"retry-after": "nan"}, None),
+        ({"retry-after": "inf"}, None),
+        ({"retry-after": "synthetic-junk-value"}, None),
+        ({}, None),
+    ],
+)
+async def test_openai_and_responses_rate_limit_preserves_retry_after_header(
+    route_type: str,
+    provider_headers: dict[str, str],
+    expected_header: str | None,
+    gateway_callbacks: ProxyLogging,
+) -> None:
+    response = httpx.Response(
+        429,
+        request=httpx.Request("POST", "https://provider.invalid/v1/responses"),
+        headers={**provider_headers, "set-cookie": "synthetic-sensitive-cookie"},
+    )
+    error = RateLimitError(
+        message="synthetic-sensitive-detail",
+        llm_provider="openai",
+        model="synthetic-model",
+        response=response,
+    )
+    processor = ProxyBaseLLMRequestProcessing(data={"model": "synthetic-model"})
+    processor.route_type = route_type
+
+    with pytest.raises(ProxyException) as failure:
+        await processor.handle_llm_api_exception(
+            e=error,
+            user_api_key_dict=UserAPIKeyAuth(),
+            proxy_logging_obj=gateway_callbacks,
+        )
+
+    assert int(failure.value.code) == 429
+    headers = {k.lower(): v for k, v in (failure.value.headers or {}).items()}
+    assert "set-cookie" not in headers
+    assert "synthetic-sensitive" not in str(failure.value.message)
+    assert "synthetic-junk-value" not in str(failure.value.message)
+    assert headers.get("retry-after") == expected_header
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("endpoint", ["anthropic", "openai"])
+async def test_provider_rate_limit_parses_future_http_date_and_chained_response(
+    endpoint: Literal["anthropic", "openai"],
+    gateway_callbacks: ProxyLogging,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    future_date = format_datetime(
+        datetime.now(UTC) + timedelta(seconds=42), usegmt=True
+    )
+    chained_response = httpx.Response(
+        429,
+        request=httpx.Request("POST", "https://provider.invalid/v1/messages"),
+        headers={"retry-after": future_date},
+    )
+    chained_error = RateLimitError(
+        message="synthetic-sensitive-detail",
+        llm_provider="openai",
+        model="synthetic-model",
+    )
+    chained_error.__cause__ = httpx.HTTPStatusError(
+        "synthetic-sensitive-detail",
+        request=chained_response.request,
+        response=chained_response,
+    )
+
+    failure = await _gateway_failure(
+        chained_error,
+        endpoint=endpoint,
+        proxy_logging=gateway_callbacks,
+        monkeypatch=monkeypatch,
+    )
+
+    assert failure.status_code == 429
+    raw_value = (
+        _error_object_retry_after(bytes(failure.body))
+        if endpoint == "anthropic"
+        else failure.headers.get("retry-after")
+    )
+    assert raw_value is not None
+    assert 39 <= int(raw_value) <= 43
+
+    far_future = format_datetime(datetime.now(UTC) + timedelta(days=2), usegmt=True)
+    far_response = httpx.Response(
+        429,
+        request=httpx.Request("POST", "https://provider.invalid/v1/messages"),
+        headers={"retry-after": far_future},
+    )
+    far_error = RateLimitError(
+        message="synthetic-sensitive-detail",
+        llm_provider="openai",
+        model="synthetic-model",
+        response=far_response,
+    )
+    far_failure = await _gateway_failure(
+        far_error,
+        endpoint=endpoint,
+        proxy_logging=gateway_callbacks,
+        monkeypatch=monkeypatch,
+    )
+    far_value = (
+        _error_object_retry_after(bytes(far_failure.body))
+        if endpoint == "anthropic"
+        else far_failure.headers.get("retry-after")
+    )
+    assert far_value == "300"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("endpoint", ["anthropic", "openai"])
+async def test_provider_quota_and_budget_429_never_carry_retry_after(
+    endpoint: Literal["anthropic", "openai"],
+    gateway_callbacks: ProxyLogging,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    quota_response = httpx.Response(
+        429,
+        request=httpx.Request("POST", "https://provider.invalid/v1/chat"),
+        headers={"retry-after": "45", "retry-after-ms": "45000"},
+        json={"error": {"code": "insufficient_quota"}},
+    )
+    quota_error = RateLimitError(
+        message="synthetic-sensitive-detail",
+        llm_provider="openai",
+        model="synthetic-model",
+        response=quota_response,
+    )
+    quota_error.__cause__ = httpx.HTTPStatusError(
+        "synthetic-sensitive-detail",
+        request=quota_response.request,
+        response=quota_response,
+    )
+
+    quota_failure = await _gateway_failure(
+        quota_error,
+        endpoint=endpoint,
+        proxy_logging=gateway_callbacks,
+        monkeypatch=monkeypatch,
+    )
+    assert quota_failure.status_code == 429
+    assert "retry-after" not in quota_failure.headers
+    assert "retry-after-ms" not in quota_failure.headers
+    assert _error_object_retry_after(bytes(quota_failure.body)) is None
