@@ -7177,6 +7177,30 @@ export type CursorPaginatedResponse_SkillVersionReadMinimal_ = {
   total_estimate?: number | null
 }
 
+export type CursorPaginatedResponse_SubscriberRead_ = {
+  items: Array<SubscriberRead>
+  /**
+   * Cursor for next page
+   */
+  next_cursor?: string | null
+  /**
+   * Cursor for previous page
+   */
+  prev_cursor?: string | null
+  /**
+   * Whether more items exist
+   */
+  has_more?: boolean
+  /**
+   * Whether previous items exist
+   */
+  has_previous?: boolean
+  /**
+   * Estimated total count from table statistics
+   */
+  total_estimate?: number | null
+}
+
 export type CursorPaginatedResponse_TableFolderRead_ = {
   items: Array<TableFolderRead>
   /**
@@ -11008,6 +11032,29 @@ export type ModelUsage = {
 }
 
 /**
+ * The requesting user's subscription to one resource.
+ */
+export type MySubscriptionRead = {
+  resource_type: NotificationResourceType
+  resource_id: string
+  /**
+   * Null when the user has neither subscribed nor muted.
+   */
+  state?: SubscriptionState | null
+  /**
+   * Why the subscription exists, when it does.
+   */
+  reason?: SubscriptionReason | null
+}
+
+/**
+ * Subscribe to, or mute, a resource.
+ */
+export type MySubscriptionUpdate = {
+  state: SubscriptionState
+}
+
+/**
  * Create a native tunnel. A site agent connects it to Tracecat's tunnel server.
  */
 export type NativeTunnelCreate = {
@@ -11068,6 +11115,11 @@ export type NotClause_Input = {
 export type NotClause_Output = {
   not: Filter_Output
 }
+
+/**
+ * A kind of resource that users can subscribe to.
+ */
+export type NotificationResourceType = "case" | "workflow" | "agent_preset"
 
 export type OAuth2AuthorizeResponse = {
   authorization_url: string
@@ -15579,6 +15631,30 @@ export type SubCasesRemovedEventRead = {
    */
   is_override?: boolean
 }
+
+/**
+ * A user subscribed to a resource.
+ */
+export type SubscriberRead = {
+  user_id: string
+  reason: SubscriptionReason
+  created_at: string
+}
+
+/**
+ * Why a subscription row exists.
+ */
+export type SubscriptionReason =
+  | "creator"
+  | "assignee"
+  | "commenter"
+  | "owner"
+  | "manual"
+
+/**
+ * Whether a user follows a resource or has muted it.
+ */
+export type SubscriptionState = "subscribed" | "muted"
 
 /**
  * State of the provider subscription that feeds an event source.
@@ -25040,6 +25116,37 @@ export type SkillTagsDeleteSkillTagData = {
 }
 
 export type SkillTagsDeleteSkillTagResponse = void
+
+export type SubscriptionsListSubscribersData = {
+  /**
+   * Continuation cursor
+   */
+  cursor?: string | null
+  limit?: number
+  resourceId: string
+  resourceType: NotificationResourceType
+  workspaceId: string
+}
+
+export type SubscriptionsListSubscribersResponse =
+  CursorPaginatedResponse_SubscriberRead_
+
+export type SubscriptionsGetMySubscriptionData = {
+  resourceId: string
+  resourceType: NotificationResourceType
+  workspaceId: string
+}
+
+export type SubscriptionsGetMySubscriptionResponse = MySubscriptionRead
+
+export type SubscriptionsSetMySubscriptionData = {
+  requestBody: MySubscriptionUpdate
+  resourceId: string
+  resourceType: NotificationResourceType
+  workspaceId: string
+}
+
+export type SubscriptionsSetMySubscriptionResponse = MySubscriptionRead
 
 export type TableFoldersGetDirectoryData = {
   /**
@@ -35257,6 +35364,49 @@ export type $OpenApiTs = {
          * Successful Response
          */
         204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/subscriptions": {
+    get: {
+      req: SubscriptionsListSubscribersData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CursorPaginatedResponse_SubscriberRead_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/subscriptions/{resource_type}/{resource_id}/me": {
+    get: {
+      req: SubscriptionsGetMySubscriptionData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: MySubscriptionRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    put: {
+      req: SubscriptionsSetMySubscriptionData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: MySubscriptionRead
         /**
          * Validation Error
          */

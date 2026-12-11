@@ -356,6 +356,15 @@ from tracecat.mcp.schemas import (
     WorkflowYamlPayload,
 )
 from tracecat.mcp.workflow_graph import build_workflow_graph
+from tracecat.notifications.enums import NotificationResourceType, SubscriptionState
+from tracecat.notifications.subscriptions.schemas import (
+    MySubscriptionRead,
+    SubscriberRead,
+)
+from tracecat.notifications.subscriptions.service import (
+    NotificationSubscriptionService,
+)
+from tracecat.notifications.types import ResourceRef
 from tracecat.pagination import (
     CursorPaginatedResponse,
     CursorPaginationParams,
@@ -11202,6 +11211,136 @@ async def remove_case_tag(
     except Exception as e:
         logger.error("Failed to remove case tag", error=str(e))
         raise ToolError(f"Failed to remove case tag: {e}") from None
+
+
+def _notification_tool_error(action: str, exc: Exception) -> ToolError:
+    """Map a notification or subscription service error to a ToolError.
+
+    Unexpected errors are logged; only a generic message reaches the client.
+    """
+    match exc:
+        case ScopeDeniedError():
+            return ToolError(
+                f"Missing required scope: {', '.join(exc.required_scopes)}"
+            )
+        case TracecatNotFoundError() | TracecatAuthorizationError() | ValueError():
+            return ToolError(str(exc))
+        case _:
+            logger.error(
+                f"Failed to {action}", error_type=type(exc).__name__, error=str(exc)
+            )
+            return ToolError(f"Failed to {action}")
+
+
+@mcp.tool()
+async def get_subscription(
+    workspace_id: uuid.UUID,
+    resource_type: NotificationResourceType,
+    resource_id: uuid.UUID,
+) -> MySubscriptionRead:
+    """Get your subscription to a case, workflow or agent preset.
+
+    `state` is `subscribed`, `muted`, or null when you have neither followed
+    nor muted the resource. Needs the resource type's read scope.
+
+    Args:
+        workspace_id: The workspace ID.
+        resource_type: `case`, `workflow` or `agent_preset`.
+        resource_id: The resource's ID.
+    """
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        resource = ResourceRef(
+            resource_type=resource_type,
+            resource_id=_coerce_uuid_arg(resource_id, "resource_id"),
+        )
+        async with NotificationSubscriptionService.with_session(role=role) as svc:
+            return await svc.get_mine(resource)
+    except ToolError:
+        raise
+    except Exception as e:
+        raise _notification_tool_error("get subscription", e) from None
+
+
+@mcp.tool()
+async def set_subscription(
+    workspace_id: uuid.UUID,
+    resource_type: NotificationResourceType,
+    resource_id: uuid.UUID,
+    state: SubscriptionState,
+) -> MySubscriptionRead:
+    """Subscribe to, or mute, a case, workflow or agent preset as yourself.
+
+    `subscribed` follows the resource. `muted` stops notifications sent to its
+    subscribers and keeps automatic subscriptions from turning back on. Either
+    can be changed again later. Needs the resource type's read scope.
+
+    Args:
+        workspace_id: The workspace ID.
+        resource_type: `case`, `workflow` or `agent_preset`.
+        resource_id: The resource's ID.
+        state: `subscribed` or `muted`.
+    """
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        resource = ResourceRef(
+            resource_type=resource_type,
+            resource_id=_coerce_uuid_arg(resource_id, "resource_id"),
+        )
+        async with NotificationSubscriptionService.with_session(role=role) as svc:
+            return await svc.set_mine(resource, state)
+    except ToolError:
+        raise
+    except Exception as e:
+        raise _notification_tool_error("set subscription", e) from None
+
+
+@mcp.tool()
+async def list_subscribers(
+    workspace_id: uuid.UUID,
+    resource_type: NotificationResourceType,
+    resource_id: uuid.UUID,
+    limit: int = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: str | None = None,
+) -> MCPPaginatedResponse[SubscriberRead]:
+    """List the users subscribed to a case, workflow or agent preset.
+
+    Returns `user_id`, `reason` and `created_at` per subscriber, oldest first.
+    Muted users are not listed. Needs the resource type's read scope.
+
+    Args:
+        workspace_id: The workspace ID.
+        resource_type: `case`, `workflow` or `agent_preset`.
+        resource_id: The resource's ID.
+        limit: Maximum subscribers per page.
+        cursor: Continuation cursor from a previous page.
+    """
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        resource = ResourceRef(
+            resource_type=resource_type,
+            resource_id=_coerce_uuid_arg(resource_id, "resource_id"),
+        )
+        limit = _normalize_limit(
+            limit,
+            default=config.TRACECAT__LIMIT_DEFAULT,
+            max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
+        )
+        async with NotificationSubscriptionService.with_session(role=role) as svc:
+            page = await svc.list_subscribers(
+                resource, PageParams(limit=limit, cursor=cursor)
+            )
+        return MCPPaginatedResponse(
+            items=page.items,
+            next_cursor=page.next_cursor,
+            prev_cursor=page.prev_cursor,
+            has_more=page.has_more,
+            has_previous=page.has_previous,
+        )
+    except ToolError:
+        raise
+    except Exception as e:
+        raise _notification_tool_error("list subscribers", e) from None
 
 
 @mcp.tool()

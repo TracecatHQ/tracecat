@@ -659,6 +659,24 @@
   Remove a case tag association from a case.
 </ResponseField>
 
+<ResponseField name="get_subscription" type="tool">
+  Get your subscription to a case, workflow or agent preset.
+
+  `state` is `subscribed`, `muted`, or null when you have neither followed nor muted the resource. Needs the resource type's read scope.
+</ResponseField>
+
+<ResponseField name="set_subscription" type="tool">
+  Subscribe to, or mute, a case, workflow or agent preset as yourself.
+
+  `subscribed` follows the resource. `muted` stops notifications sent to its subscribers and keeps automatic subscriptions from turning back on. Either can be changed again later. Needs the resource type's read scope.
+</ResponseField>
+
+<ResponseField name="list_subscribers" type="tool">
+  List the users subscribed to a case, workflow or agent preset.
+
+  Returns `user_id`, `reason` and `created_at` per subscriber, oldest first. Muted users are not listed. Needs the resource type's read scope.
+</ResponseField>
+
 <ResponseField name="list_case_fields" type="tool">
   List case field definitions in a workspace.
 

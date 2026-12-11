@@ -1146,6 +1146,12 @@ import type {
   SkillTagsListSkillTagsResponse,
   SkillTagsUpdateSkillTagData,
   SkillTagsUpdateSkillTagResponse,
+  SubscriptionsGetMySubscriptionData,
+  SubscriptionsGetMySubscriptionResponse,
+  SubscriptionsListSubscribersData,
+  SubscriptionsListSubscribersResponse,
+  SubscriptionsSetMySubscriptionData,
+  SubscriptionsSetMySubscriptionResponse,
   TableFoldersCreateFolderData,
   TableFoldersCreateFolderResponse,
   TableFoldersDeleteFolderData,
@@ -17045,6 +17051,96 @@ export const skillTagsDeleteSkillTag = (
       tag_id: data.tagId,
       workspace_id: data.workspaceId,
     },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Subscribers
+ * List the users subscribed to a resource.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.resourceType
+ * @param data.resourceId
+ * @param data.limit
+ * @param data.cursor Continuation cursor
+ * @returns CursorPaginatedResponse_SubscriberRead_ Successful Response
+ * @throws ApiError
+ */
+export const subscriptionsListSubscribers = (
+  data: SubscriptionsListSubscribersData
+): CancelablePromise<SubscriptionsListSubscribersResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/subscriptions",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      resource_type: data.resourceType,
+      resource_id: data.resourceId,
+      limit: data.limit,
+      cursor: data.cursor,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get My Subscription
+ * Get the requesting user's subscription to a resource.
+ * @param data The data for the request.
+ * @param data.resourceType
+ * @param data.resourceId
+ * @param data.workspaceId
+ * @returns MySubscriptionRead Successful Response
+ * @throws ApiError
+ */
+export const subscriptionsGetMySubscription = (
+  data: SubscriptionsGetMySubscriptionData
+): CancelablePromise<SubscriptionsGetMySubscriptionResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/subscriptions/{resource_type}/{resource_id}/me",
+    path: {
+      resource_type: data.resourceType,
+      resource_id: data.resourceId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Set My Subscription
+ * Subscribe to, or mute, a resource as the requesting user.
+ * @param data The data for the request.
+ * @param data.resourceType
+ * @param data.resourceId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns MySubscriptionRead Successful Response
+ * @throws ApiError
+ */
+export const subscriptionsSetMySubscription = (
+  data: SubscriptionsSetMySubscriptionData
+): CancelablePromise<SubscriptionsSetMySubscriptionResponse> => {
+  return __request(OpenAPI, {
+    method: "PUT",
+    url: "/workspaces/{workspace_id}/subscriptions/{resource_type}/{resource_id}/me",
+    path: {
+      resource_type: data.resourceType,
+      resource_id: data.resourceId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
     errors: {
       422: "Validation Error",
     },

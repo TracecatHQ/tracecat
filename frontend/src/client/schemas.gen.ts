@@ -23353,6 +23353,69 @@ export const $CursorPaginatedResponse_SkillVersionReadMinimal_ = {
   title: "CursorPaginatedResponse[SkillVersionReadMinimal]",
 } as const
 
+export const $CursorPaginatedResponse_SubscriberRead_ = {
+  properties: {
+    items: {
+      items: {
+        $ref: "#/components/schemas/SubscriberRead",
+      },
+      type: "array",
+      title: "Items",
+    },
+    next_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Next Cursor",
+      description: "Cursor for next page",
+    },
+    prev_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prev Cursor",
+      description: "Cursor for previous page",
+    },
+    has_more: {
+      type: "boolean",
+      title: "Has More",
+      description: "Whether more items exist",
+      default: false,
+    },
+    has_previous: {
+      type: "boolean",
+      title: "Has Previous",
+      description: "Whether previous items exist",
+      default: false,
+    },
+    total_estimate: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Total Estimate",
+      description: "Estimated total count from table statistics",
+    },
+  },
+  type: "object",
+  required: ["items"],
+  title: "CursorPaginatedResponse[SubscriberRead]",
+} as const
+
 export const $CursorPaginatedResponse_TableFolderRead_ = {
   properties: {
     items: {
@@ -34685,6 +34748,58 @@ Keys match the TypeScript SDK's \`\`ModelUsage\`\` shape (camelCase), since
 the value is passed through verbatim from the CLI's \`\`modelUsage\`\` field.`,
 } as const
 
+export const $MySubscriptionRead = {
+  properties: {
+    resource_type: {
+      $ref: "#/components/schemas/NotificationResourceType",
+    },
+    resource_id: {
+      type: "string",
+      format: "uuid",
+      title: "Resource Id",
+    },
+    state: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/SubscriptionState",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Null when the user has neither subscribed nor muted.",
+    },
+    reason: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/SubscriptionReason",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Why the subscription exists, when it does.",
+    },
+  },
+  type: "object",
+  required: ["resource_type", "resource_id"],
+  title: "MySubscriptionRead",
+  description: "The requesting user's subscription to one resource.",
+} as const
+
+export const $MySubscriptionUpdate = {
+  properties: {
+    state: {
+      $ref: "#/components/schemas/SubscriptionState",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  required: ["state"],
+  title: "MySubscriptionUpdate",
+  description: "Subscribe to, or mute, a resource.",
+} as const
+
 export const $NativeTunnelCreate = {
   properties: {
     name: {
@@ -34846,6 +34961,13 @@ export const $NotClause_Output = {
   required: ["not"],
   title: "NotClause",
   description: "The negation of one filter.",
+} as const
+
+export const $NotificationResourceType = {
+  type: "string",
+  enum: ["case", "workflow", "agent_preset"],
+  title: "NotificationResourceType",
+  description: "A kind of resource that users can subscribe to.",
 } as const
 
 export const $OAuth2AuthorizeResponse = {
@@ -49430,6 +49552,42 @@ export const $SubCasesRemovedEventRead = {
   required: ["sub_cases", "created_at", "actor"],
   title: "SubCasesRemovedEventRead",
   description: "Event for when sub-cases are removed from this case.",
+} as const
+
+export const $SubscriberRead = {
+  properties: {
+    user_id: {
+      type: "string",
+      format: "uuid",
+      title: "User Id",
+    },
+    reason: {
+      $ref: "#/components/schemas/SubscriptionReason",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+    },
+  },
+  type: "object",
+  required: ["user_id", "reason", "created_at"],
+  title: "SubscriberRead",
+  description: "A user subscribed to a resource.",
+} as const
+
+export const $SubscriptionReason = {
+  type: "string",
+  enum: ["creator", "assignee", "commenter", "owner", "manual"],
+  title: "SubscriptionReason",
+  description: "Why a subscription row exists.",
+} as const
+
+export const $SubscriptionState = {
+  type: "string",
+  enum: ["subscribed", "muted"],
+  title: "SubscriptionState",
+  description: "Whether a user follows a resource or has muted it.",
 } as const
 
 export const $SubscriptionStatus = {

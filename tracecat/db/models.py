@@ -107,6 +107,11 @@ from tracecat.managed_resources.enums import (
     ManagedRolloutStatus,
     ManagedTargetStatus,
 )
+from tracecat.notifications.enums import (
+    NotificationResourceType,
+    SubscriptionReason,
+    SubscriptionState,
+)
 from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
 from tracecat.tables.enums import RowChangeOperation, TableSchemaEventType
 from tracecat.tiers.types import EntitlementsDict
@@ -196,6 +201,30 @@ CASE_VIEW_VISIBILITY_ENUM = Enum(
     name="caseviewvisibility",
     native_enum=False,
     length=32,
+    values_callable=lambda enum: [member.value for member in enum],
+    validate_strings=True,
+)
+NOTIFICATION_RESOURCE_TYPE_ENUM = Enum(
+    NotificationResourceType,
+    name="notificationresourcetype",
+    native_enum=False,
+    length=32,
+    values_callable=lambda enum: [member.value for member in enum],
+    validate_strings=True,
+)
+SUBSCRIPTION_STATE_ENUM = Enum(
+    SubscriptionState,
+    name="subscriptionstate",
+    native_enum=False,
+    length=16,
+    values_callable=lambda enum: [member.value for member in enum],
+    validate_strings=True,
+)
+SUBSCRIPTION_REASON_ENUM = Enum(
+    SubscriptionReason,
+    name="subscriptionreason",
+    native_enum=False,
+    length=16,
     values_callable=lambda enum: [member.value for member in enum],
     validate_strings=True,
 )
@@ -3888,6 +3917,54 @@ class WorkflowRunViewPin(WorkspaceModel):
     )
     builtin_view_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     position: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
+class NotificationSubscription(WorkspaceModel):
+    """One user's subscription to, or mute of, one resource.
+
+    ``resource_type`` + ``resource_id`` is a polymorphic reference with no
+    foreign key, so rows outlive a deleted resource until the features that
+    auto-subscribe users also remove them on delete. A ``muted`` row records
+    an opt-out, so auto-join cannot subscribe the user again.
+    """
+
+    __tablename__ = "notification_subscription"
+    __table_args__ = (
+        UniqueConstraint(
+            "workspace_id",
+            "resource_type",
+            "resource_id",
+            "user_id",
+            name="uq_notification_subscription_resource_user",
+        ),
+        # Fan-out reads a resource's subscribers.
+        Index(
+            "ix_notification_subscription_subscribed",
+            "workspace_id",
+            "resource_type",
+            "resource_id",
+            postgresql_where=text("state = 'subscribed'"),
+        ),
+        # Deleting a user cascades to their rows.
+        Index("ix_notification_subscription_user_id", "user_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID, default=uuid.uuid4, nullable=False, unique=True, index=True
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID, ForeignKey("user.id", ondelete="CASCADE"), nullable=False
+    )
+    resource_type: Mapped[NotificationResourceType] = mapped_column(
+        NOTIFICATION_RESOURCE_TYPE_ENUM, nullable=False
+    )
+    resource_id: Mapped[uuid.UUID] = mapped_column(UUID, nullable=False)
+    state: Mapped[SubscriptionState] = mapped_column(
+        SUBSCRIPTION_STATE_ENUM, nullable=False
+    )
+    reason: Mapped[SubscriptionReason] = mapped_column(
+        SUBSCRIPTION_REASON_ENUM, nullable=False
+    )
 
 
 class CaseDropdownDefinition(WorkspaceModel):

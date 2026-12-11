@@ -462,6 +462,18 @@ Response actions are the workflows, registry actions and agents that case tasks 
 
 There is no tool to remove a response action; use the Response actions page.
 
+## Subscription tools
+
+Subscriptions record who follows a case, workflow or agent preset. Each tool
+needs the resource type's read scope (`case:read`, `workflow:read` or
+`agent:read`).
+
+- `get_subscription(workspace_id, resource_type, resource_id)`
+- `set_subscription(workspace_id, resource_type, resource_id, state)`
+- `list_subscribers(workspace_id, resource_type, resource_id, limit=20, cursor=None)`
+
+There is no tool to delete a subscription; set `state` to `muted` instead.
+
 ## Case tag tools
 
 - `list_case_tags(workspace_id, limit=20, cursor=None)`
