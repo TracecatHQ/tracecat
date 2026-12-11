@@ -1,0 +1,36 @@
+type: action
+definition:
+  title: Upsert user risk
+  description: "Upserts (creates or updates) the user risk object for a user ID. Requires Identity Threat Protection with Okta AI."
+  display_group: Okta
+  doc_url: https://developer.okta.com/docs/api/openapi/okta-management/management/tags/userrisk/#tag/UserRisk/operation/upsertUserRisk
+  namespace: tools.okta
+  name: upsert_user_risk
+  secrets:
+    - name: okta
+      keys: ["OKTA_API_TOKEN"]
+  expects:
+    userId:
+      type: str
+      description: "ID of an existing Okta user"
+    payload:
+      # Generic: Okta validates `riskReason` against a pattern and treats omission as
+      # `override.by.admin`; a literal payload map cannot omit an unset optional.
+      type: dict[str, Any]
+      description: "API-native UserRiskRequest body. Documented fields: `riskLevel` (required; `HIGH`, `MEDIUM` or `LOW`) and `riskReason` (optional; the reason for the risk change, defaults to `override.by.admin`; only alphanumeric characters, spaces, hyphens, commas, and periods; maximum 500 characters). Example: `{riskLevel: HIGH, riskReason: Impossible travel}`."
+    base_url:
+      type: str | None
+      description: "Okta organization URL, for example https://example.okta.com. Used only when the `okta.base_url` workspace variable is not set."
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ VARS.okta.base_url || inputs.base_url }}/api/v1/users/${{ FN.url_encode(inputs.userId) }}/risk
+        method: PUT
+        headers:
+          Authorization: "SSWS ${{ SECRETS.okta.OKTA_API_TOKEN }}"
+          Accept: application/json
+          Content-Type: application/json
+        payload: ${{ inputs.payload }}
+  returns: ${{ steps.request.result }}

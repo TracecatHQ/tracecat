@@ -1,0 +1,29 @@
+type: action
+definition:
+  title: Unsuspend device
+  description: "Unsuspends a device by returning its `status` to `ACTIVE`. Only devices with a `SUSPENDED` status can be unsuspended."
+  display_group: Okta
+  doc_url: https://developer.okta.com/docs/api/openapi/okta-management/management/tags/device/#tag/Device/operation/unsuspendDevice
+  namespace: tools.okta
+  name: unsuspend_device
+  secrets:
+    - name: okta
+      keys: ["OKTA_API_TOKEN"]
+  expects:
+    deviceId:
+      type: str
+      description: "`id` of the device"
+    base_url:
+      type: str | None
+      description: "Okta organization URL, for example https://example.okta.com. Used only when the `okta.base_url` workspace variable is not set."
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ VARS.okta.base_url || inputs.base_url }}/api/v1/devices/${{ FN.url_encode(inputs.deviceId) }}/lifecycle/unsuspend
+        method: POST
+        headers:
+          Authorization: "SSWS ${{ SECRETS.okta.OKTA_API_TOKEN }}"
+          Accept: application/json
+  returns: ${{ steps.request.result }}
