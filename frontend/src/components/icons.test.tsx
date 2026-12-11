@@ -160,6 +160,23 @@ describe("Databricks and Snowflake brand marks", () => {
   })
 })
 
+describe("Salesforce brand mark", () => {
+  it("renders the official Salesforce cloud logo", () => {
+    const salesforce = renderIcon(<SalesforceIcon />)
+    expect(salesforce.querySelector("svg > title")?.textContent).toBe(
+      "Salesforce"
+    )
+    expect(salesforce.querySelector('[fill="#00A1E0"]')).not.toBeNull()
+  })
+
+  it.each([
+    ["OAuth provider", providerIcons.salesforce],
+    ["credential", secretIcons.salesforce],
+  ])("maps the %s to the Salesforce mark", (_label, Icon) => {
+    expect(svgTitle(<Icon />)).toBe("Salesforce")
+  })
+})
+
 describe("1Password brand mark", () => {
   it("renders the official vector mark in its primary blue", () => {
     const onepassword = renderIcon(<OnePasswordIcon />)
@@ -558,22 +575,5 @@ describe("SecretIcon integration fallbacks", () => {
     expect(svgMarkup(<SecretIcon secretName="slack" />)).toBe(
       svgMarkup(secretIcons.slack({}))
     )
-  })
-})
-
-describe("Salesforce brand mark", () => {
-  it("renders the official Salesforce cloud logo", () => {
-    const salesforce = renderIcon(<SalesforceIcon />)
-    expect(salesforce.querySelector("svg > title")?.textContent).toBe(
-      "Salesforce"
-    )
-    expect(salesforce.querySelector('[fill="#00A1E0"]')).not.toBeNull()
-  })
-
-  it.each([
-    ["OAuth provider", providerIcons.salesforce],
-    ["credential", secretIcons.salesforce],
-  ])("maps the %s to the Salesforce mark", (_label, Icon) => {
-    expect(svgTitle(<Icon />)).toBe("Salesforce")
   })
 })
