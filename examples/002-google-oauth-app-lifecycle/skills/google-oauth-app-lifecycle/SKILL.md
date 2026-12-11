@@ -89,28 +89,28 @@ The first line is `OAuth app lifecycle <primary_user>|<client_id>`. The JSON tha
 | `client_id` | the only identifier Google issues and the developer cannot choose |
 | `app_name` | the developer's own claim, not verified by Google |
 | `primary_user` | the person this card's revoke button acts on |
-| `users` | every address that connected the app in this window |
-| `scopes` | every scope seen across those events |
+| `users` | addresses seen on request or authorization events in this window |
+| `scopes` | app-wide scope union for the case risk floor and saved review row |
 | `scope_count` | the number of scopes |
 | `authorized_users`, `requested_users` | who completed a grant, and who asked for one |
 | `stages` | `authorize`, `request`, or both |
-| `event_time` | the latest consent time |
+| `event_time` | the latest event time for the app in this window |
+| `scope_events` | observations from this poll, each with its own `actor`, `stage`, `event_time` and `scopes` |
+| `scope_events_complete` | true when the list covers all matching events in this poll. Identical observations appear once. Missing details or the per-app cap can make it false. |
 
 Split `client_id` at the first `-` to get the project number. Apps that share a project number share a publisher.
 
 ### The event type
 
-Google emits two different events, and they mean different things to a reader. Work the event type out from `stages`, and check `requested_users` and `authorized_users` to see which applies to `primary_user`.
+Google emits two different events, and they mean different things to a reader. Apply the table to the person under review using their membership in `requested_users` and `authorized_users`. Another person's authorization does not change a requester's event type.
 
-| `stages` holds | Event type | What it means | Is there a token? |
+| Stages for this person in this poll | Event type | What the audit records show | Show a revoke button? |
 |---|---|---|---|
-| `request` only | **Access requested** | The person hit the blocked screen and asked for approval. They never connected the app. | No |
-| `authorize` only | **Connected** | The person connected the app, and it holds a live token. | Yes |
+| `request` only | **Access requested** | The person asked for approval. | No |
+| `authorize` only | **Connected** | The person authorized the app at the time of the event. | Yes |
 | both | **Requested and connected** | The person asked for approval and also connected the app. | Yes |
 
-This is the first thing a reader needs, because it changes what they are deciding. An **Access requested** app holds nothing yet, so the decision is whether to allow it. A **Connected** app already holds the access, so the decision is whether to let it stay.
-
-It also decides a button. **There is nothing to revoke when no token exists.** On an **Access requested** app, post no revoke button, and say in the thread that the person has not connected the app yet.
+On **Access requested**, the manager reviews a request. Omit the revoke button and describe what the person requested. On **Connected**, the manager reviews an observed grant.
 
 Carry the event type into the card, the case and the thread, every time. Never write only "connected" for an app that was requested.
 
@@ -129,7 +129,7 @@ A repeat costs one lookup and one run line. Stopping here is the normal outcome,
 
 ## 3. Read the scope policy
 
-Call `core.table.lookup` **once per scope**, with `table` `oauth_scope_risk`, `column` `scope` and `value` that one scope. A grant carries a handful of scopes, so this is a handful of cheap calls.
+Call `core.table.lookup` **once per scope** in the app-wide `scopes`, with `table` `oauth_scope_risk`, `column` `scope` and `value` that one scope.
 
 Do not use `core.table.lookup_many` here. On 12 Oct 2026 it returned `[]` for scopes that each had a row, which reads as "no policy exists" and pushes a sign-in-only grant from `low` to `medium`.
 
@@ -157,7 +157,9 @@ An empty `app_name`, or a name equal to the client ID, also cannot be `low`.
 
 ## 5. Assess the grant
 
-Load `oauth-grant-review` and follow it. Produce every field it defines. The prompt holds the grant; stage 3 holds the policy rows; stage 4 holds the research.
+Load `oauth-grant-review` and produce its assessment fields. For a claim about a person, use the `scope_events` entry for that actor, stage and time. A request records what they asked for. An authorization records what they granted in that event. Keep separate events distinct. Use the matching scopes for the person's assessment and the stage 3 app-wide floor for the case.
+
+When `scope_events_complete` is false or absent (including on older prompts), cite the events you have and mark the rest unverified. The app-wide scope list cannot fill a gap in a person's evidence. A current token lookup answers a question about access now.
 
 Prevalence is the row's saved `users` plus every address in this run's `users`. That is the whole measure. Do not call Google per person to count holders.
 
@@ -233,7 +235,7 @@ Call `core.cases.update_case` with the assessed `severity` and `priority`, the a
 <the six labelled answers from `third-party-vendor-research`, in its order, each with its source and confidence.>
 
 *Scope policy*
-Floor <floor> from `<highest_scope>`. <the unclassified scopes, or `Every scope has a policy row.`>
+App-wide floor <floor> from `<scope setting the app floor>`. <the unclassified scopes, or `Every scope has a policy row.`>
 
 *What is unverified*
 <unverified>
@@ -248,11 +250,11 @@ Floor <floor> from `<highest_scope>`. <the unclassified scopes, or `Every scope 
 Removing the token removes one person's access. It does not block the app. That person can authorise it again until an administrator blocks the app in the Admin console.
 ```
 
-Also set these case fields, which already exist on the case schema: `oauth_app_name`, `oauth_client_id` (the full client ID), `oauth_scopes`, `oauth_publisher_verified`, `oauth_highest_scope` and `oauth_grant_key` (`<primary_user>|<client_id>`).
+Also set these case fields, which already exist on the case schema: `oauth_app_name`, `oauth_client_id` (the full client ID), `oauth_scopes` (the app-wide list), `oauth_publisher_verified`, `oauth_highest_scope` (the scope setting the app floor) and `oauth_grant_key` (`<primary_user>|<client_id>`).
 
 Add both tags with `core.cases.add_case_tag` and `create_if_missing` **true**: `oauth-app`, and the short name. Without that flag the first tag for a new app fails, and the next run cannot find this case. When a tag call fails, say so in the run line and name the error; never leave the failure unreported, because the next run then creates a duplicate case.
 
-When you reused a case rather than creating it, add one comment with `core.cases.create_comment` saying what this run changed, for example:
+When you reuse a case, add one comment with `core.cases.create_comment` saying what this run changed. Name the person's event type. Include a time only if their event supplies it. For example:
 
 `New holder <address> connected <app_name> at <event time, reader format>. The grant was re-assessed because the manager is per person. Risk <risk>, unchanged from the last review. Holders: <number>.`
 
@@ -342,7 +344,7 @@ Use everything you hold. A question about the thread's app is answered from the 
 
 - **Scopes and policy.** Read `oauth_scope_risk` and say what the scope permits and what rating it carries. Works for any scope, not only the ones on this app.
 - **A vendor.** Use `third-party-vendor-research` on whatever identifier or name the person gave, even for an app nobody has connected.
-- **Judgement on a grant.** Use `oauth-grant-review`. Keep the policy floor; research may raise concern and never lowers it.
+- **Judgement on a grant.** Use `oauth-grant-review`. A person's scopes need evidence for that person. The saved `users` and `scopes` lists are app-wide. If the case lacks the matching event, use an authorized audit read when available or say that the person's grant is unverified. Keep the policy floor; research may raise concern and never lowers it.
 - **History.** `core.cases.search_cases` answers whether this app, this person or this vendor has come up before.
 - **Process.** Explain the buttons, who may press them and what each one changes. You know this from the decision click section and from `slack-delivery.md`.
 

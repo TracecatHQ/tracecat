@@ -75,7 +75,11 @@ Seed `oauth_scope_risk` yourself. A missing row changes the verdict, so do not l
 
 Runs when there is no Slack payload and no Slack event. Queries Workspace `token` `request` and `authorize` events over `lookback_minutes`, groups them to one row per app, and skips service accounts (numeric client IDs). Caps at 200 rows. The query below is written for a ClickHouse-style log store. Rewrite the endpoint, the secret and `<workspace-token-logs>` for yours.
 
-Each row is a prompt of the form `OAuth app lifecycle <user>|<client_id>` plus JSON, which is what makes Socky load `google-oauth-app-lifecycle`.
+Each row is a prompt of the form `OAuth app lifecycle <user>|<client_id>` plus JSON, which is what makes Socky load `google-oauth-app-lifecycle`. The app-wide summary covers the poll window. For personal reviews the same row carries up to 20 distinct observations with the actor, event type, time and scope list from a single event. An extra observation detects overflow.
+
+Personal observations require a valid date and clock time (seconds `00`–`59`) with a `Z` or `±HH:MM` offset. They keep the source timestamp, including any fractional seconds. A missing or invalid time leaves the record in the app-wide summary, omits it from `scope_events`, and sets `scope_events_complete` to false.
+
+From this example directory, run `uv run check_poll_events.py` to test the query against local ClickHouse with synthetic audit records.
 
 ```yaml
 - action: core.http_request
@@ -87,25 +91,55 @@ Each row is a prompt of the form `OAuth app lifecycle <user>|<client_id>` plus J
     payload:
       limit: 201
       parameters: {}
-      query: SELECT concat('OAuth app lifecycle ', primary_user, '|', client_id, '\n', toJSONString(map('client_id',
-        client_id, 'app_name', app_name, 'primary_user', primary_user, 'users', arrayStringConcat(users,
-        ','), 'scopes', arrayStringConcat(scopes, ','), 'scope_count', toString(length(scopes)), 'authorized_users',
-        arrayStringConcat(authorized_users, ','), 'requested_users', arrayStringConcat(requested_users,
-        ','), 'stages', arrayStringConcat(stages, ','), 'event_time', event_time))) AS review_prompt FROM
-        (SELECT client_id, app_name, if(length(users) > 0, users[1], '') AS primary_user, users, scopes,
-        authorized_users, requested_users, stages, event_time FROM (SELECT JSONExtractString(arrayFirst(p
-        -> JSONExtractString(p,'name')='client_id', JSONExtractArrayRaw(ev,'parameters')),'value') AS
-        client_id, argMax(JSONExtractString(arrayFirst(p -> JSONExtractString(p,'name')='app_name', JSONExtractArrayRaw(ev,'parameters')),'value'),
-        JSONExtractString(rawLog,'id','time')) AS app_name, arrayDistinct(arrayFlatten(groupArray(JSONExtract(arrayFirst(p
-        -> JSONExtractString(p,'name')='scope', JSONExtractArrayRaw(ev,'parameters')),'multiValue','Array(String)'))))
-        AS scopes, groupUniqArray(lower(trim(JSONExtractString(rawLog,'actor','email')))) AS users, groupUniqArrayIf(lower(trim(JSONExtractString(rawLog,'actor','email'))),
-        JSONExtractString(ev,'name')='authorize') AS authorized_users, groupUniqArrayIf(lower(trim(JSONExtractString(rawLog,'actor','email'))),
-        JSONExtractString(ev,'name')='request') AS requested_users, groupUniqArray(JSONExtractString(ev,'name'))
-        AS stages, max(JSONExtractString(rawLog,'id','time')) AS event_time FROM <workspace-token-logs>
-        ARRAY JOIN JSONExtractArrayRaw(rawLog,'events') AS ev WHERE receivedAt >= now() - INTERVAL ${{
-        TRIGGER.lookback_minutes }} MINUTE AND JSONExtractString(rawLog,'id','applicationName')='token'
-        AND JSONExtractString(ev,'name') IN ('request','authorize') AND endsWith(client_id,'.apps.googleusercontent.com')
-        GROUP BY client_id ORDER BY event_time DESC LIMIT 201))
+      query: |-
+        WITH 20 AS event_limit
+        SELECT concat('OAuth app lifecycle ', primary_user, '|', client_id, '\n',
+          formatRowNoNewline('JSONEachRow',
+            client_id, app_name, primary_user, arrayStringConcat(actors, ',') AS users,
+            arrayStringConcat(app_scopes, ',') AS scopes, toString(length(app_scopes)) AS scope_count,
+            arrayStringConcat(authorizers, ',') AS authorized_users, arrayStringConcat(requesters, ',') AS requested_users,
+            arrayStringConcat(event_stages, ',') AS stages, event_time,
+            arraySort(arraySlice(observations, 1, event_limit)) AS scope_events,
+            toBool(all_attributable AND length(observations) <= event_limit) AS scope_events_complete
+          )) AS review_prompt
+        FROM (
+          WITH
+            JSONExtractArrayRaw(ev, 'parameters') AS params,
+            arrayFilter(p -> JSONExtractString(p, 'name') = 'scope', params) AS scope_params,
+            JSONExtract(scope_params[1], 'multiValue', 'Array(String)') AS event_scopes,
+            lower(trim(JSONExtractString(rawLog, 'actor', 'email'))) AS actor,
+            JSONExtractString(rawLog, 'id', 'time') AS occurred_at,
+            JSONExtractString(ev, 'name') AS stage,
+            JSONType(rawLog, 'actor', 'email') = 'String' AND notEmpty(actor)
+              -- Validate the calendar and clock, then the optional fraction and required zone.
+              AND parseDateTime64OrNull(upper(left(occurred_at, 19)), '%FT%T', 'UTC') IS NOT NULL
+              AND match(substring(occurred_at, 20), '^([.][0-9]+)?([Zz]|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$')
+              AND arrayCount(p -> JSONExtractString(p, 'name') = 'client_id', params) = 1
+              AND length(scope_params) = 1
+              AND JSONType(scope_params[1], 'multiValue') = 'Array'
+              AND arrayAll(s -> JSONType(s) = 'String' AND notEmpty(trim(JSONExtractString(s))),
+                           JSONExtractArrayRaw(scope_params[1], 'multiValue')) AS attributable
+          SELECT
+            JSONExtractString(arrayFirst(p -> JSONExtractString(p, 'name') = 'client_id', params), 'value') AS client_id,
+            argMax(JSONExtractString(arrayFirst(p -> JSONExtractString(p, 'name') = 'app_name', params), 'value'), occurred_at) AS app_name,
+            groupUniqArray(actor) AS actors, actors[1] AS primary_user,
+            arrayDistinct(arrayFlatten(groupArray(event_scopes))) AS app_scopes,
+            groupUniqArrayIf(actor, stage = 'authorize') AS authorizers,
+            groupUniqArrayIf(actor, stage = 'request') AS requesters,
+            groupUniqArray(stage) AS event_stages, max(occurred_at) AS event_time,
+            groupUniqArrayIf(event_limit + 1)(
+              CAST((actor, stage, occurred_at, arraySort(arrayDistinct(event_scopes))),
+                   'Tuple(actor String, stage String, event_time String, scopes Array(String))'),
+              attributable) AS observations,
+            min(attributable) AS all_attributable
+          FROM <workspace-token-logs>
+          ARRAY JOIN JSONExtractArrayRaw(rawLog, 'events') AS ev
+          WHERE receivedAt >= now() - INTERVAL ${{ TRIGGER.lookback_minutes }} MINUTE
+            AND JSONExtractString(rawLog, 'id', 'applicationName') = 'token'
+            AND stage IN ('request', 'authorize') AND endsWith(client_id, '.apps.googleusercontent.com')
+          GROUP BY client_id ORDER BY event_time DESC LIMIT 201
+        )
+        SETTINGS output_format_json_named_tuples_as_objects = 1
       source: google-oauth-app-lifecycle
     timeout: 60
     url: <siem-query-url>
