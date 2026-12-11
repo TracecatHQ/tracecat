@@ -1,0 +1,38 @@
+type: action
+definition:
+  title: Get IOCs
+  description: "Get a list of IOCs. You can return all IOCs or filter results. You can also return extended results with all details included. - The response is concatenated using AND condition (OR is not supported). - The maximum result set size is >100. Calls POST /public_api/v1/indicators/get."
+  display_group: Palo Alto Networks (Cortex XSIAM)
+  doc_url: https://cortex-docs.paloaltonetworks.com/xsiam-api/cortex-platform/iocs#post-public_api-v1-indicators-get
+  namespace: tools.pan_xsiam
+  name: get_iocs
+  secrets:
+    - name: pan_xsiam
+      keys:
+        - PAN_XSIAM_API_KEY
+        - PAN_XSIAM_API_KEY_ID
+  expects:
+    request_data:
+      # Generic: Cortex XSIAM validates optional body fields strictly and rejects
+      # explicit null, and a literal payload map cannot omit an unset optional.
+      type: dict[str, Any]
+      description: "API-native request_data object for POST /public_api/v1/indicators/get. Documented fields: extended_view (boolean), filters (array), search_from (integer), search_to (integer)."
+      default: {}
+    base_url:
+      type: str | None
+      description: "Cortex XSIAM API base URL (FQDN) for your tenant, e.g. https://api-yourtenant.xdr.us.paloaltonetworks.com. Falls back to the workspace variable pan_xsiam.base_url."
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.pan_xsiam.base_url }}/public_api/v1/indicators/get
+        method: POST
+        headers:
+          Authorization: ${{ SECRETS.pan_xsiam.PAN_XSIAM_API_KEY }}
+          x-xdr-auth-id: ${{ SECRETS.pan_xsiam.PAN_XSIAM_API_KEY_ID }}
+          Accept: application/json
+          Content-Type: application/json
+        payload:
+          request_data: ${{ inputs.request_data }}
+  returns: ${{ steps.request.result }}

@@ -1,0 +1,37 @@
+type: action
+definition:
+  title: Initiate forensics triage
+  description: "Initiate forensics triage for the specified agents. - Maximum of 10 concurrent triage actions at a time. - Specified agents must have Forensics License enabled. - Specified agents must be the same OS, Windows or macOS, but not a mixture of both. Calls POST /public_api/v1/triage_endpoint."
+  display_group: Palo Alto Networks (Cortex XSIAM)
+  doc_url: https://cortex-docs.paloaltonetworks.com/xsiam-api/cortex-platform/endpoint-management#post-public_api-v1-triage_endpoint
+  namespace: tools.pan_xsiam
+  name: initiate_forensics_triage
+  secrets:
+    - name: pan_xsiam
+      keys:
+        - PAN_XSIAM_API_KEY
+        - PAN_XSIAM_API_KEY_ID
+  expects:
+    request_data:
+      # Generic: Cortex XSIAM validates optional body fields strictly and rejects
+      # explicit null, and a literal payload map cannot omit an unset optional.
+      type: dict[str, Any]
+      description: "API-native request_data object for POST /public_api/v1/triage_endpoint. Documented fields: agent_ids (array, required), collector_uuid (string)."
+    base_url:
+      type: str | None
+      description: "Cortex XSIAM API base URL (FQDN) for your tenant, e.g. https://api-yourtenant.xdr.us.paloaltonetworks.com. Falls back to the workspace variable pan_xsiam.base_url."
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.pan_xsiam.base_url }}/public_api/v1/triage_endpoint
+        method: POST
+        headers:
+          Authorization: ${{ SECRETS.pan_xsiam.PAN_XSIAM_API_KEY }}
+          x-xdr-auth-id: ${{ SECRETS.pan_xsiam.PAN_XSIAM_API_KEY_ID }}
+          Accept: application/json
+          Content-Type: application/json
+        payload:
+          request_data: ${{ inputs.request_data }}
+  returns: ${{ steps.request.result }}
