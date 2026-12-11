@@ -1,0 +1,74 @@
+type: action
+definition:
+  title: Get the audit log for an enterprise
+  description: "Gets the audit log for an enterprise. This endpoint has a rate limit of 1,750 queries per hour per user and IP address. If your integration receives a rate limit error (typically a 403 or 429 response), it should wait before making another request to the GitHub API. For more information, see 'Rate limits for the REST API' and 'Best practices for integrators.' Requires GitHub Enterprise Cloud and an enterprise owner token with the `read:audit_log` scope. GitHub App tokens are not accepted, so the GitHub OAuth user token is used first."
+  display_group: GitHub
+  doc_url: https://docs.github.com/en/enterprise-cloud@latest/rest/enterprise-admin/audit-log#get-the-audit-log-for-an-enterprise
+  namespace: tools.github
+  name: get_enterprise_audit_log
+  secrets:
+    - type: oauth
+      provider_id: github_app
+      grant_type: client_credentials
+      optional: true
+    - type: oauth
+      provider_id: github_app
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: github
+      grant_type: authorization_code
+      optional: true
+  expects:
+    enterprise:
+      type: str
+      description: "The slug version of the enterprise name."
+    phrase:
+      type: str | None
+      description: "A search phrase. For more information, see Searching the audit log."
+      default: null
+    include:
+      type: str | None
+      description: "The event types to include: - `web` - returns web (non-Git) events. - `git` - returns Git events. - `all` - returns both web and Git events. The default is `web`."
+      default: null
+    after:
+      type: str | None
+      description: "A cursor, as given in the Link header. If specified, the query only searches for events after this cursor."
+      default: null
+    before:
+      type: str | None
+      description: "A cursor, as given in the Link header. If specified, the query only searches for events before this cursor."
+      default: null
+    order:
+      type: str | None
+      description: "The order of audit log events. To list newest events first, specify `desc`. To list oldest events first, specify `asc`. The default is `desc`."
+      default: null
+    per_page:
+      type: int | None
+      description: "The number of results per page (max 100). For more information, see 'Using pagination in the REST API.'"
+      default: null
+    base_url:
+      type: str | None
+      description: >-
+        GitHub REST API base URL, e.g. https://github.example.com/api/v3 for GitHub Enterprise
+        Server. If omitted, uses the workspace variable `github.base_url`, then
+        https://api.github.com.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.github.base_url || "https://api.github.com" }}/enterprises/${{ FN.url_encode(inputs.enterprise) }}/audit-log
+        method: GET
+        headers:
+          Authorization: Bearer ${{ SECRETS.github_oauth.GITHUB_USER_TOKEN || SECRETS.github_app_oauth.GITHUB_APP_USER_TOKEN || SECRETS.github_app_oauth.GITHUB_APP_SERVICE_TOKEN }}
+          Accept: application/vnd.github+json
+          X-GitHub-Api-Version: '2022-11-28'
+        params:
+          phrase: ${{ inputs.phrase }}
+          include: ${{ inputs.include }}
+          after: ${{ inputs.after }}
+          before: ${{ inputs.before }}
+          order: ${{ inputs.order }}
+          per_page: ${{ inputs.per_page }}
+  returns: ${{ steps.request.result }}
