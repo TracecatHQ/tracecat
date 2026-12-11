@@ -1549,18 +1549,6 @@
       }
     },
     {
-      "slug": "palo-alto-mcp",
-      "docs": "https://docs-cortex.paloaltonetworks.com/r/Cortex-XSIAM/Cortex-XSIAM-Enterprise-Documentation/Cortex-MCP-server",
-      "_research": {
-        "notes": "Coming soon. QA (2026-07-15): Palo Alto's official Cortex MCP server is obtainable only by downloading a tenant-specific archive from the Cortex console. The archive supports local Poetry/Python or Docker execution and stdio or streamable HTTP, but Palo Alto does not publish the Cortex server as public source, an npx package, or a PyPI package that Tracecat can install. The public PaloAltoNetworks/pan-mcp-relay project is a Prisma AIRS security proxy and is not the Cortex XSIAM/XDR operations server represented by this catalog entry.",
-        "sources": [
-          "https://docs-cortex.paloaltonetworks.com/r/Cortex/Cortex-MCP-server/Install-the-Cortex-MCP-server",
-          "https://docs-cortex.paloaltonetworks.com/r/Cortex/Cortex-MCP-server/Configure-the-MCP-client",
-          "https://github.com/PaloAltoNetworks/pan-mcp-relay"
-        ]
-      }
-    },
-    {
       "slug": "hubspot-mcp",
       "docs": "https://developers.hubspot.com/docs/apps/developer-platform/build-apps/integrate-with-the-remote-hubspot-mcp-server",
       "connection_spec": {

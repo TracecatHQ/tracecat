@@ -213,14 +213,6 @@
       "icon": "https://www.google.com/s2/favicons?domain=zscaler.com&sz=128"
     },
     {
-      "slug": "palo-alto-mcp",
-      "name": "Palo Alto Networks",
-      "description": "Investigate incidents and assets on Cortex XSIAM and XDR",
-      "category": "Network",
-      "status": "coming_soon",
-      "icon": "https://cdn.simpleicons.org/paloaltonetworks"
-    },
-    {
       "slug": "hubspot-mcp",
       "name": "HubSpot",
       "description": "Search, read, and update HubSpot CRM records",

@@ -90,6 +90,7 @@ RETIRED_STDIO_LAUNCHERS = (
 # stdio recipe.
 RETIRED_CATALOG_SLUGS = (
     "google-security-command-center-mcp",
+    "palo-alto-mcp",
     "virustotal-mcp",
 )
 
@@ -161,7 +162,6 @@ def test_unavailable_qa_integrations_are_coming_soon_without_specs() -> None:
 
     for slug in (
         "hashicorp-vault-mcp",
-        "palo-alto-mcp",
         "terraform-mcp",
     ):
         assert public_servers[slug]["status"] == "coming_soon"
