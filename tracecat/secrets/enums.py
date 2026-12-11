@@ -137,6 +137,18 @@ _UNAVAILABLE_BOUNDED_TRANSIENT_VENDOR_CODES: frozenset[str] = frozenset(
 )
 
 
+# Error codes that mix permanent credential/trust-policy mistakes with transient
+# upstream auth/STS blips: retry briefly, then stop instead of looping forever.
+_BOUNDED_TRANSIENT_SECRET_RESOLUTION_ERROR_CODES: frozenset[
+    SecretResolutionErrorCode
+] = frozenset(
+    {
+        SecretResolutionErrorCode.AUTH_FAILED,
+        SecretResolutionErrorCode.ASSUME_ROLE_FAILED,
+    }
+)
+
+
 def classify_secret_resolution_retry(
     code: SecretResolutionErrorCode,
     vendor_code: str | None = None,
@@ -144,6 +156,8 @@ def classify_secret_resolution_retry(
     """Classify an external secret resolution error for platform-retry callers."""
     if code in PERMANENT_SECRET_RESOLUTION_ERROR_CODES:
         return SecretResolutionRetryClass.USER_PERMANENT
+    if code in _BOUNDED_TRANSIENT_SECRET_RESOLUTION_ERROR_CODES:
+        return SecretResolutionRetryClass.BOUNDED_TRANSIENT
     if code is SecretResolutionErrorCode.UNAVAILABLE and vendor_code is not None:
         if vendor_code in _UNAVAILABLE_USER_PERMANENT_VENDOR_CODES:
             return SecretResolutionRetryClass.USER_PERMANENT

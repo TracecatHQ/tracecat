@@ -2651,3 +2651,65 @@ async def test_prep_keeps_provider_5xx_unavailable_uncapped_past_bounded_limit(
     classification = extract_error_classification(exc_info.value)
     assert classification is not None
     assert classification.retry_disposition is RetryDisposition.RETRYABLE
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "code",
+    [
+        SecretResolutionErrorCode.AUTH_FAILED,
+        SecretResolutionErrorCode.ASSUME_ROLE_FAILED,
+    ],
+)
+@pytest.mark.parametrize(
+    ("attempt", "expected_non_retryable"),
+    [
+        (1, False),
+        (MAX_BOUNDED_SECRET_RESOLUTION_ATTEMPTS - 1, False),
+        (MAX_BOUNDED_SECRET_RESOLUTION_ATTEMPTS, True),
+    ],
+)
+async def test_prep_caps_auth_and_assume_role_secret_resolution_errors(
+    monkeypatch: pytest.MonkeyPatch,
+    code: SecretResolutionErrorCode,
+    attempt: int,
+    expected_non_retryable: bool,
+) -> None:
+    error = SecretResolutionError(
+        code,
+        alias="agent-openai-credentials",
+        environment="default",
+        provider_label="External Store",
+    )
+    mgmt_service = SimpleNamespace(
+        session=object(),
+        with_preset_config=Mock(side_effect=error),
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.preset.activities.AgentManagementService.with_session",
+        lambda **_: _AsyncContext(mgmt_service),
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.preset.activities._current_activity_attempt",
+        lambda: attempt,
+    )
+
+    with pytest.raises(ApplicationError) as exc_info:
+        await prepare_agent_run_activity(
+            PrepareAgentRunActivityInput(
+                role=_role(),
+                source=AgentPresetRef(preset_slug="triage-agent"),
+                session_id=uuid.uuid4(),
+            )
+        )
+
+    assert exc_info.value.non_retryable is expected_non_retryable
+    classification = extract_error_classification(exc_info.value)
+    assert classification is not None
+    assert classification.owner is RuntimeErrorOwner.PLATFORM
+    assert classification.kind is RuntimeErrorKind.AGENT_PREPARATION_FAILED
+    assert classification.retry_disposition is (
+        RetryDisposition.NON_RETRYABLE
+        if expected_non_retryable
+        else RetryDisposition.RETRYABLE
+    )

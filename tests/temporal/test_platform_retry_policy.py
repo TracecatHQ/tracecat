@@ -37,7 +37,11 @@ from aiohttp.client_exceptions import (
     ClientConnectorError,
 )
 from aiohttp.client_reqrep import ConnectionKey
-from azure.core.exceptions import HttpResponseError, ServiceRequestError
+from azure.core.exceptions import (
+    ClientAuthenticationError,
+    HttpResponseError,
+    ServiceRequestError,
+)
 from cryptography.fernet import Fernet
 from temporalio import activity
 from temporalio import workflow as temporal_workflow
@@ -1597,6 +1601,14 @@ def _install_secret_store_failure(
                 ),
             ),
         )
+    if case == "azure_auth_failed":
+
+        def _make_auth_error(_n: int) -> Exception:
+            err = ClientAuthenticationError(message="invalid client secret")
+            err.status_code = 401
+            return err
+
+        return _install_azure_vault_error(monkeypatch, _make_auth_error)
     if case == "azure_aad_dns_failed":
         return _install_azure_vault_error(
             monkeypatch,
@@ -1776,6 +1788,12 @@ def _patch_prepare_to_resolve_external_secret(
         ),
         (
             "azure_dns_eai_again",
+            MAX_BOUNDED_SECRET_RESOLUTION_ATTEMPTS,
+            RuntimeErrorOwner.PLATFORM,
+            RuntimeErrorKind.AGENT_PREPARATION_FAILED,
+        ),
+        (
+            "azure_auth_failed",
             MAX_BOUNDED_SECRET_RESOLUTION_ATTEMPTS,
             RuntimeErrorOwner.PLATFORM,
             RuntimeErrorKind.AGENT_PREPARATION_FAILED,
