@@ -13564,6 +13564,8 @@ export type RunActionInput = {
   ack_admission?: boolean
   wake_on_release?: boolean
   allow_inline_persist_fallback?: boolean
+  workflow_owned_user_retries?: boolean
+  user_attempt?: number | null
   registry_lock: RegistryLock
 }
 

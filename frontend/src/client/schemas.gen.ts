@@ -42797,6 +42797,22 @@ export const $RunActionInput = {
       title: "Allow Inline Persist Fallback",
       default: false,
     },
+    workflow_owned_user_retries: {
+      type: "boolean",
+      title: "Workflow Owned User Retries",
+      default: false,
+    },
+    user_attempt: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "User Attempt",
+    },
     registry_lock: {
       $ref: "#/components/schemas/RegistryLock",
     },

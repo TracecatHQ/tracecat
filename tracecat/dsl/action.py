@@ -93,6 +93,7 @@ from tracecat.storage.backends.s3 import S3ObjectStorage
 from tracecat.storage.collection import (
     COLLECTION_IO_MAX_CONCURRENCY,
     COLLECTION_IO_YIELD_EVERY,
+    get_collection_item,
     materialize_collection_values,
     store_collection,
 )
@@ -685,7 +686,11 @@ async def _store_list_result(key: str, items: list[Any]) -> StoredObject:
     return InlineObject(data=items, typename="list")
 
 
-async def _materialize_task_result(task_result: TaskResult) -> MaterializedTaskResult:
+async def _materialize_task_result(
+    task_result: TaskResult,
+    *,
+    on_bytes: Callable[[int], None] | None = None,
+) -> MaterializedTaskResult:
     """Materialize a TaskResult's StoredObject result to raw value.
 
     Handles collection_index for scatter items. When set:
@@ -694,7 +699,7 @@ async def _materialize_task_result(task_result: TaskResult) -> MaterializedTaskR
 
     Args:
         task_result: A TaskResult
-        cache: Shared cache for ExternalObject retrievals
+        on_bytes: Optional byte-budget callback charged across collection chunks/items.
 
     Returns:
         MaterializedTaskResult with raw result value
@@ -711,11 +716,18 @@ async def _materialize_task_result(task_result: TaskResult) -> MaterializedTaskR
             raw_result = await storage.retrieve(task_result.result)
         case CollectionObject() as collection:
             if task_result.collection_index is not None:
-                raw_result = await storage.retrieve(
-                    collection.at(task_result.collection_index)
-                )
+                if on_bytes is not None:
+                    raw_result = await get_collection_item(
+                        collection, task_result.collection_index, on_bytes=on_bytes
+                    )
+                else:
+                    raw_result = await storage.retrieve(
+                        collection.at(task_result.collection_index)
+                    )
             else:
-                raw_result = await materialize_collection_values(collection)
+                raw_result = await materialize_collection_values(
+                    collection, on_bytes=on_bytes
+                )
         case _:
             raise TypeError(
                 "Expected TaskResult.result to be a StoredObject, "
@@ -730,10 +742,41 @@ async def _materialize_task_result(task_result: TaskResult) -> MaterializedTaskR
     )
 
 
+class _MaterializationByteBudget:
+    """Shared cumulative byte budget for one materialize_context() call."""
+
+    __slots__ = ("max_bytes", "used_bytes")
+
+    def __init__(self, max_bytes: int) -> None:
+        self.max_bytes = max_bytes
+        self.used_bytes = 0
+
+    def consume(self, size_bytes: int) -> None:
+        if size_bytes <= 0:
+            return
+        self.used_bytes += size_bytes
+        if self.used_bytes > self.max_bytes:
+            raise MaterializedContextLimitError(
+                "Action input context exceeds maximum materialized size "
+                f"({self.used_bytes} bytes > {self.max_bytes} bytes)"
+            )
+
+
+class MaterializedContextLimitError(TracecatException):
+    """Raised when an action's externalized input context exceeds the host byte cap."""
+
+
 def _materialization_error_classification(
     error: Exception,
 ) -> RuntimeErrorClassification:
     """Classify one StoredObject materialization failure."""
+    if isinstance(error, MaterializedContextLimitError):
+        return RuntimeErrorClassification.user(
+            kind=RuntimeErrorKind.SANDBOX_RESOURCE_LIMIT_EXCEEDED,
+            message=str(error),
+            retry_disposition=RetryDisposition.NON_RETRYABLE,
+            cause=error,
+        )
     retryable = is_retryable_storage_transport_error(error)
     return RuntimeErrorClassification.platform(
         kind=(
@@ -850,6 +893,17 @@ def _agent_preparation_compute_error_classification(
     return _agent_preparation_error_classification(error, retryable=False)
 
 
+def _external_stored_object_bytes(stored: StoredObject) -> int:
+    """Return known externalized payload size in bytes for OOM budgeting."""
+    match stored:
+        case ExternalObject(ref=ref):
+            return max(0, ref.size_bytes)
+        case CollectionObject(manifest_ref=ref):
+            return max(0, ref.size_bytes)
+        case _:
+            return 0
+
+
 async def materialize_context(ctx: ExecutionContext) -> MaterializedExecutionContext:
     """Retrieve StoredObjects and replace with raw values in context copy.
 
@@ -891,14 +945,43 @@ async def materialize_context(ctx: ExecutionContext) -> MaterializedExecutionCon
         if trigger := ctx.get("TRIGGER"):
             validated_trigger = StoredObjectValidator.validate_python(trigger)
 
+        max_context_bytes = config.TRACECAT__EXECUTOR_MAX_MATERIALIZED_CONTEXT_BYTES
+        budget = (
+            _MaterializationByteBudget(max_context_bytes)
+            if max_context_bytes > 0
+            else None
+        )
+        on_bytes = budget.consume if budget is not None else None
+        if budget is not None:
+            for _, task_result in validated_actions:
+                budget.consume(_external_stored_object_bytes(task_result.result))
+            if validated_trigger is not None:
+                budget.consume(_external_stored_object_bytes(validated_trigger))
+
         action_refs.extend(ref for ref, _ in validated_actions)
-        coros = [
-            _materialize_task_result(task_result)
+        coros: list[Coroutine[Any, Any, Any]] = [
+            _materialize_task_result(task_result, on_bytes=on_bytes)
             for _, task_result in validated_actions
         ]
         if validated_trigger is not None:
             trigger_task_idx = len(action_refs)
-            coros.append(retrieve_stored_object(validated_trigger))
+            if isinstance(validated_trigger, CollectionObject) and on_bytes is not None:
+                if validated_trigger.index is not None:
+                    coros.append(
+                        get_collection_item(
+                            validated_trigger,
+                            validated_trigger.index,
+                            on_bytes=on_bytes,
+                        )
+                    )
+                else:
+                    coros.append(
+                        materialize_collection_values(
+                            validated_trigger, on_bytes=on_bytes
+                        )
+                    )
+            else:
+                coros.append(retrieve_stored_object(validated_trigger))
 
         materialized_results = await asyncio.gather(*coros)
 

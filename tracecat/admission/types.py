@@ -115,6 +115,26 @@ class NotAdmitted(BaseModel):
             "histories recorded before this field."
         ),
     )
+    workflow_owned_user_retries: bool = Field(
+        default=False,
+        description=(
+            "Whether the activity ran under workflow-owned user retries, where "
+            "Temporal attempt numbers count platform retries rather than user "
+            "attempts. Histories recorded before this field decode it as False."
+        ),
+    )
+
+    @property
+    def ran_nothing_for_user(self) -> bool:
+        """Whether history readers should hide this not-admitted activity.
+
+        Under legacy retries, Temporal attempt > 1 means an earlier user attempt
+        ran and failed. Under workflow-owned user retries, each user attempt is
+        its own activity execution and Temporal retries only platform failures,
+        so a NotAdmitted bounce on any attempt is hidden while the workflow
+        re-dispatches the same logical user attempt.
+        """
+        return self.attempt == 1 or self.workflow_owned_user_retries
 
     @model_validator(mode="before")
     @classmethod

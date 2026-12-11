@@ -417,3 +417,44 @@ class TestSecurityFeatures:
         # Verify structure is preserved
         assert len(result) == 20
         assert len(result["key_0"]) == 50
+
+    def test_apply_masks_object_enforces_max_nodes_and_max_depth(self):
+        """Host-OOM guardrail: excessive nodes or nesting raises MaskTraversalLimitError."""
+        from tracecat.secrets.common import MaskTraversalLimitError
+
+        with pytest.raises(MaskTraversalLimitError, match="node budget"):
+            apply_masks_object(
+                {"a": ["secret_data"] * 10},
+                ["secret_data"],
+                max_nodes=5,
+            )
+
+        deep: object = "secret_data"
+        for _ in range(10):
+            deep = [deep]
+        with pytest.raises(MaskTraversalLimitError, match="depth"):
+            apply_masks_object(deep, ["secret_data"], max_depth=5)
+
+    def test_mask_exception_drops_oversized_depth_detail_without_raising(self):
+        """mask_exception omits deeply nested detail instead of raising inside except handlers."""
+        from tracecat.exceptions import TracecatException
+        from tracecat.secrets.common import (
+            DEFAULT_MASK_MAX_DEPTH,
+            MaskedSecretError,
+            mask_exception,
+        )
+        from tracecat.secrets.constants import MASK_VALUE
+        from tracecat.secrets.masking import SecretMaskCollector
+
+        deep: object = "secret_data"
+        for _ in range(DEFAULT_MASK_MAX_DEPTH + 10):
+            deep = [deep]
+        exc = TracecatException("boom secret_data", detail=deep)
+        masked = mask_exception(exc, ["secret_data"])
+        assert isinstance(masked, MaskedSecretError)
+        assert "secret_data" not in str(masked)
+        assert masked.detail is None
+
+        collector = SecretMaskCollector()
+        collector.observe("secret_data")
+        assert collector.redact(deep) == MASK_VALUE

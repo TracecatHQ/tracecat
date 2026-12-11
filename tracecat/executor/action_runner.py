@@ -64,6 +64,12 @@ from tracecat.executor.secret_preprocessors import (
 from tracecat.logger import logger
 from tracecat.observability.otel import platform_span, record_platform_span
 from tracecat.outbound import TUNNEL_PROXY_ENV
+from tracecat.runtime.errors import (
+    RetryDisposition,
+    RuntimeErrorClassification,
+    RuntimeErrorKind,
+    TracecatRuntimeError,
+)
 from tracecat.sandbox.cgroup import sandbox_cgroup
 from tracecat.sandbox.exceptions import (
     SandboxInfrastructureError,
@@ -459,8 +465,11 @@ class ActionRunner:
 
             # Handle error from sandbox
             if result.error:
+                max_mask_nodes = config.TRACECAT__EXECUTOR_MAX_MASK_WALK_NODES
                 masked_error = apply_masks_object(
-                    result.error, masks=secret_projection.mask_values
+                    result.error,
+                    masks=secret_projection.mask_values,
+                    max_nodes=max_mask_nodes if max_mask_nodes > 0 else None,
                 )
                 # Try to parse as ExecutorActionErrorInfo
                 if isinstance(masked_error, dict):
@@ -661,6 +670,26 @@ class ActionRunner:
                 function="execute_action",
             )
 
+        # Guard executor host RAM before parsing subprocess stdout.
+        max_stdout_bytes = config.TRACECAT__EXECUTOR_MAX_STDOUT_BYTES
+        if max_stdout_bytes > 0 and len(stdout) > max_stdout_bytes:
+            logger.error(
+                "Subprocess output exceeded maximum allowed size",
+                action=input.task.action,
+                stdout_bytes=len(stdout),
+                max_stdout_bytes=max_stdout_bytes,
+            )
+            raise TracecatRuntimeError(
+                RuntimeErrorClassification.user(
+                    kind=RuntimeErrorKind.SANDBOX_RESOURCE_LIMIT_EXCEEDED,
+                    message=(
+                        "Action output exceeded the maximum allowed size "
+                        f"({len(stdout)} bytes > {max_stdout_bytes} bytes)"
+                    ),
+                    retry_disposition=RetryDisposition.NON_RETRYABLE,
+                )
+            )
+
         # Parse result from stdout. Child-controlled bytes are never logged.
         try:
             result_data = await run_blocking_rejoin_on_cancel(
@@ -700,8 +729,13 @@ class ActionRunner:
         # Reconstruct error info
         error_data = result_data.get("error")
         if error_data:
+            max_mask_nodes = config.TRACECAT__EXECUTOR_MAX_MASK_WALK_NODES
             return ExecutorActionErrorInfo.model_validate(
-                apply_masks_object(error_data, masks=secret_projection.mask_values)
+                apply_masks_object(
+                    error_data,
+                    masks=secret_projection.mask_values,
+                    max_nodes=max_mask_nodes if max_mask_nodes > 0 else None,
+                )
             )
 
         return ExecutorActionErrorInfo(

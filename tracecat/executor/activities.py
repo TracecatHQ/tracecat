@@ -47,6 +47,7 @@ from tracecat.dsl.types import ActionErrorInfo
 from tracecat.exceptions import ExecutionError, LoopExecutionError, RateLimitExceeded
 from tracecat.executor.backends import get_executor_backend
 from tracecat.executor.error_policy import (
+    classify_execute_action_decision,
     classify_execute_action_error,
     deferred_result_persistence_error_classification,
     executor_backend_initialization_error_classification,
@@ -81,6 +82,7 @@ from tracecat.storage.utils import (
 from tracecat.temporal.errors import (
     activity_error_boundary,
     build_error_transport_detail,
+    build_workflow_user_retry_marker,
     extract_error_capture,
     extract_error_classification,
     raise_application_error_from_classification,
@@ -104,7 +106,23 @@ _INLINE_PERSIST_FALLBACK_SKIPPED = _METER.create_counter(
         "could not be used (for example, payload exceeded the inline cap)."
     ),
 )
+_HIGH_PLATFORM_ATTEMPTS = _METER.create_counter(
+    "executor.actions.high_platform_attempts",
+    description=(
+        "Action activity attempts crossing a high Temporal platform-retry "
+        "milestone under workflow-owned user retries."
+    ),
+)
+HIGH_PLATFORM_ATTEMPT_MILESTONES: Final[frozenset[int]] = frozenset({10, 20, 50, 100})
 _PAYLOAD_CONVERTER = PydanticORJSONPayloadConverter()
+
+
+def _is_high_platform_attempt_milestone(attempt: int) -> bool:
+    """Return True on log/metric milestones for high Temporal platform-retry counts."""
+    return attempt in HIGH_PLATFORM_ATTEMPT_MILESTONES or (
+        attempt > 100 and attempt % 100 == 0
+    )
+
 
 LEASE_RENEW_INTERVAL_SECONDS: Final = 30
 """Longest gap between lease renewals; well under the 90 s lease expiry."""
@@ -591,33 +609,61 @@ class ExecutorActivities:
         environment = input.run_context.environment
         action_name = task.action
 
+        act_info = activity.info()
+        act_attempt = act_info.attempt
+        logical_attempt = (
+            input.user_attempt
+            if input.workflow_owned_user_retries and input.user_attempt is not None
+            else act_attempt
+        )
+
         log = logger.bind(
             task_ref=task.ref,
             action_name=action_name,
             wf_id=input.run_context.wf_id,
             role=role,
             environment=environment,
+            user_attempt=logical_attempt,
+            platform_attempt=act_attempt,
         )
         ctx_logger.set(log)
 
-        act_info = activity.info()
-        act_attempt = act_info.attempt
-        set_current_span_attributes(
-            {
-                "tracecat.organization.id": role.organization_id,
-                "tracecat.workspace.id": role.workspace_id,
-                "tracecat.workflow.id": input.run_context.wf_id,
-                "tracecat.workflow.execution.id": input.run_context.wf_exec_id,
-                "tracecat.action.ref": task.ref,
-                "tracecat.action.name": action_name,
-                "temporal.activity.attempt": act_attempt,
-                "temporal.task_queue": act_info.task_queue,
-            }
-        )
+        span_attrs: dict[str, Any] = {
+            "tracecat.organization.id": role.organization_id,
+            "tracecat.workspace.id": role.workspace_id,
+            "tracecat.workflow.id": input.run_context.wf_id,
+            "tracecat.workflow.execution.id": input.run_context.wf_exec_id,
+            "tracecat.action.ref": task.ref,
+            "tracecat.action.name": action_name,
+            "tracecat.action.user_attempt": logical_attempt,
+            "tracecat.action.workflow_owned_user_retries": (
+                input.workflow_owned_user_retries
+            ),
+            "temporal.activity.attempt": act_attempt,
+            "temporal.task_queue": act_info.task_queue,
+        }
+        if input.workflow_owned_user_retries and act_attempt >= 10:
+            span_attrs["tracecat.action.high_platform_attempt"] = True
+        set_current_span_attributes(span_attrs)
+        if input.workflow_owned_user_retries and _is_high_platform_attempt_milestone(
+            act_attempt
+        ):
+            milestone_label = (
+                str(act_attempt)
+                if act_attempt in HIGH_PLATFORM_ATTEMPT_MILESTONES
+                else "100+"
+            )
+            _HIGH_PLATFORM_ATTEMPTS.add(1, {"milestone": milestone_label})
+            log.warning(
+                "Action activity reached high Temporal platform retry attempt",
+                workflow_id=act_info.workflow_id,
+                activity_id=act_info.activity_id,
+            )
         log.debug(
             "Execute action activity details",
             task=task,
-            attempt=act_attempt,
+            attempt=logical_attempt,
+            platform_attempt=act_attempt,
             retry_policy=task.retry_policy,
             input=input,
         )
@@ -672,6 +718,7 @@ class ExecutorActivities:
                     queued=(
                         waiter is not None and e.reason is NotAdmittedReason.AT_LIMIT
                     ),
+                    workflow_owned_user_retries=input.workflow_owned_user_retries,
                 )
 
         heartbeat_interval = config.TRACECAT__ACTIVITY_HEARTBEAT_INTERVAL
@@ -701,7 +748,11 @@ class ExecutorActivities:
             )
 
         try:
-            if input.ack_admission:
+            # Only signal admission on the first Temporal attempt: RunAdmission
+            # falls back to probe completion if the attempt-1 ack is lost, and
+            # signaling on later platform-retry attempts would spam workflow
+            # history with WorkflowExecutionSignaled events.
+            if input.ack_admission and act_attempt == 1:
                 await _ack_admission(act_info)
             with platform_span("tracecat.action.materialize_inputs"):
                 materialized_input = input.model_copy(
@@ -796,7 +847,14 @@ class ExecutorActivities:
             if is_cancelled_exception(e):
                 raise
             _ACTIONS.add(1, {"outcome": "failed"})
-            classification = classify_execute_action_error(e, action_name=action_name)
+            decision = classify_execute_action_decision(
+                e,
+                action_name=action_name,
+                allow_unclassified_platform_retry=(
+                    not input.workflow_owned_user_retries
+                ),
+            )
+            classification = decision.classification
             log.bind(
                 error_owner=classification.owner,
                 error_kind=classification.kind,
@@ -822,22 +880,45 @@ class ExecutorActivities:
                 ref=task.ref,
                 message=classification.message,
                 type=detail_type,
-                attempt=act_attempt,
+                attempt=logical_attempt,
                 stream_id=input.stream_id,
             )
+            use_workflow_user_retry = (
+                input.workflow_owned_user_retries
+                and decision.charges_user_retry_budget
+                and task.retry_policy.max_attempts != 0
+            )
+            transport_details: list[Any] = [
+                build_error_transport_detail(classification, err_info),
+            ]
+            if use_workflow_user_retry:
+                transport_details.append(
+                    build_workflow_user_retry_marker(
+                        retry_delay_seconds=(
+                            next_retry_delay.total_seconds()
+                            if next_retry_delay is not None
+                            else None
+                        ),
+                    )
+                )
+            transport_details.extend(details)
             raise_application_error_from_classification(
                 classification,
-                build_error_transport_detail(classification, err_info),
-                *details,
+                *transport_details,
                 capture=(
                     _source_capture(e, classification, action_name=action_name)
                     or capture_activity_failure(e, classification)
                 ),
                 next_retry_delay=(
                     next_retry_delay
-                    if classification.retry_disposition is RetryDisposition.RETRYABLE
+                    if (
+                        not use_workflow_user_retry
+                        and classification.retry_disposition
+                        is RetryDisposition.RETRYABLE
+                    )
                     else None
                 ),
+                transport_non_retryable=True if use_workflow_user_retry else None,
             )
         finally:
             await _stop_heartbeat_and_release(heartbeat_task, lease)
