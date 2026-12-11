@@ -465,7 +465,6 @@ async def test_litellm_config_does_not_cool_down_per_request_credentials() -> No
     router = Router(
         model_list=config["model_list"],
         **config["router_settings"],
-        num_retries=0,
         retry_after=0,
     )
     calls = 0

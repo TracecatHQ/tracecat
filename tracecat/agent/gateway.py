@@ -5,6 +5,9 @@ from __future__ import annotations
 import asyncio
 import math
 import uuid
+from collections.abc import Mapping
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from typing import TYPE_CHECKING, Any, TypedDict, cast
 from urllib.parse import parse_qsl, urlencode
 
@@ -617,20 +620,46 @@ def _numeric_seconds(value: object) -> float | None:
     return seconds if math.isfinite(seconds) else None
 
 
-def _retry_after_seconds(rate_limit: Exception) -> int | None:
-    """Whole seconds from the provider's numeric wait headers; never other text."""
-    # LiteLLM exception types share no typed response interface, and some
-    # (e.g. a wrapped stream APIError) carry no response at all.
-    headers = getattr(getattr(rate_limit, "response", None), "headers", None)
-    if headers is None:
+def _http_date_seconds(value: object) -> float | None:
+    if not isinstance(value, str):
         return None
+    stripped = value.strip()
+    if not stripped:
+        return None
+    try:
+        target = parsedate_to_datetime(stripped)
+    except (TypeError, ValueError, IndexError, OverflowError):
+        return None
+    if target.tzinfo is None:
+        target = target.replace(tzinfo=UTC)
+    seconds = (target - datetime.now(UTC)).total_seconds()
+    return seconds if math.isfinite(seconds) else None
+
+
+def _retry_after_from_headers(headers: Mapping[str, str]) -> int | None:
     if (millis := _numeric_seconds(headers.get("retry-after-ms"))) is not None:
-        seconds = millis / 1000
+        seconds: float | None = millis / 1000
     else:
-        seconds = _numeric_seconds(headers.get("retry-after"))
+        raw = headers.get("retry-after")
+        seconds = _numeric_seconds(raw)
+        if seconds is None:
+            seconds = _http_date_seconds(raw)
     if seconds is None or seconds <= 0:
         return None
     return min(math.ceil(seconds), _MAX_RETRY_AFTER_SECONDS)
+
+
+def _retry_after_seconds(rate_limit: Exception) -> int | None:
+    """Whole seconds from the provider's wait headers; never other text."""
+    for current in iter_error_chain(rate_limit):
+        # LiteLLM exception types share no typed response interface, and some
+        # (e.g. a wrapped stream APIError) carry no response at all.
+        headers = getattr(getattr(current, "response", None), "headers", None)
+        if isinstance(headers, Mapping) and (
+            seconds := _retry_after_from_headers(headers)
+        ):
+            return seconds
+    return None
 
 
 class TracecatCallbackHandler(CustomLogger):
@@ -661,6 +690,15 @@ class TracecatCallbackHandler(CustomLogger):
                 original_exception.message = _anthropic_error_message(
                     original_exception.type, original_exception.message
                 )
+            if (
+                original_exception.type == "budget_exceeded"
+                and original_exception.headers
+            ):
+                original_exception.headers = {
+                    k: v
+                    for k, v in original_exception.headers.items()
+                    if k.lower() not in {"retry-after", "retry-after-ms"}
+                }
             return None
         retry_after: int | None = None
         if isinstance(original_exception, RouterRateLimitError):
@@ -695,11 +733,16 @@ class TracecatCallbackHandler(CustomLogger):
                     detail="LLM provider quota exhausted; check billing or usage limits",
                 )
             else:
+                retry_after = _retry_after_seconds(rate_limit)
                 replacement = _ProviderRateLimitHTTPException(
                     status_code=429,
                     detail="LLM provider rate limit exceeded; retry later",
+                    headers=(
+                        {"Retry-After": str(retry_after)}
+                        if retry_after is not None
+                        else None
+                    ),
                 )
-                retry_after = _retry_after_seconds(rate_limit)
         elif isinstance(
             original_exception,
             APIConnectionError

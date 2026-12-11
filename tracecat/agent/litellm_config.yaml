@@ -69,6 +69,9 @@ router_settings:
   # single-deployment group with nothing to fail over to. A cooldown would only
   # replace that caller's real provider error (e.g. a 401) with a gateway 503.
   disable_cooldowns: true
+  # The LLM socket proxy owns rate-limit retries; gateway retries would multiply
+  # upstream calls and sleep past the proxy's retry budget.
+  num_retries: 0
 
 litellm_settings:
   callbacks:

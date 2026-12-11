@@ -8,6 +8,8 @@ import sys
 import uuid
 from collections.abc import AsyncIterator, Callable, Coroutine, Iterator, Mapping
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from email.utils import format_datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -204,17 +206,21 @@ async def _forward(
     rewrite_tool_use: bool = True,
     usage_attribution: LLMUsageAttribution | None = None,
     subagent_presets: Mapping[str, AgentPresetVersionRef] | None = None,
+    max_rate_limit_wait_seconds: float | None = None,
 ) -> tuple[str, list[LLMProxyError]]:
     errors: list[LLMProxyError] = []
-    socket_proxy = LLMSocketProxy(
-        socket_path=tmp_path / "llm.sock",
-        routing_plan=routing_plan or _routing_plan(),
-        on_error=errors.append,
-        rewrite_tool_use=rewrite_tool_use,
-        usage_recorder=LLMUsageRecorder(usage_attribution, subagent_presets or {})
+    proxy_kwargs: dict[str, Any] = {
+        "socket_path": tmp_path / "llm.sock",
+        "routing_plan": routing_plan or _routing_plan(),
+        "on_error": errors.append,
+        "rewrite_tool_use": rewrite_tool_use,
+        "usage_recorder": LLMUsageRecorder(usage_attribution, subagent_presets or {})
         if usage_attribution
         else None,
-    )
+    }
+    if max_rate_limit_wait_seconds is not None:
+        proxy_kwargs["max_rate_limit_wait_seconds"] = max_rate_limit_wait_seconds
+    socket_proxy = LLMSocketProxy(**proxy_kwargs)
     writer = _FakeWriter()
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         socket_proxy._client = client
@@ -2441,7 +2447,6 @@ async def test_forward_request_keeps_direct_rate_limit_budget(
 async def test_forward_request_bounds_managed_rate_limit_wait(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(llm_proxy, "_RATE_LIMIT_MAX_DELAY_SECONDS", 0.01)
     monkeypatch.setattr(llm_proxy, "_MANAGED_RATE_LIMIT_MAX_WAIT_SECONDS", 0.025)
     attempts = 0
 
@@ -2451,14 +2456,18 @@ async def test_forward_request_bounds_managed_rate_limit_wait(
         return httpx.Response(
             429,
             json={
-                "error": {"type": "throttling_error", "message": "x", "retry_after": 1}
+                "error": {
+                    "type": "throttling_error",
+                    "message": "x",
+                    "retry_after": 0.01,
+                }
             },
         )
 
     _, errors = await _forward(tmp_path, handler)
 
-    # Each wait is capped at 10ms, so the 25ms budget stops after three waits.
-    assert attempts == 4
+    # Two 10ms sleeps leave 5ms remaining, so the 25ms budget stops before a 3rd wait.
+    assert attempts == 3
     assert len(errors) == 1
     assert errors[0].classification.kind is RuntimeErrorKind.AGENT_LLM_RATE_LIMITED
 
@@ -2467,32 +2476,31 @@ async def test_forward_request_bounds_managed_rate_limit_wait(
 async def test_forward_request_retries_connection_drop_after_rate_limit_wait(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(llm_proxy, "_RATE_LIMIT_MAX_DELAY_SECONDS", 0.01)
     monkeypatch.setattr(llm_proxy, "_MANAGED_RATE_LIMIT_MAX_WAIT_SECONDS", 0.025)
     attempts = 0
 
     async def handler(request: httpx.Request) -> httpx.Response:
         nonlocal attempts
         attempts += 1
-        if attempts <= 3:
+        if attempts <= 2:
             return httpx.Response(
                 429,
                 json={
                     "error": {
                         "type": "throttling_error",
                         "message": "x",
-                        "retry_after": 1,
+                        "retry_after": 0.01,
                     }
                 },
             )
-        if attempts == 4:
-            # The rate-limit wait budget is spent; the drop has its own retry.
+        if attempts == 3:
+            # The rate-limit wait budget is spent (20ms of 25ms); the drop has its own retry.
             raise httpx.ConnectError("connection refused", request=request)
         return _ok(request)
 
     response_text, errors = await _forward(tmp_path, handler)
 
-    assert attempts == 5
+    assert attempts == 4
     assert response_text.startswith("HTTP/1.1 200 OK")
     assert errors == []
 
@@ -2625,11 +2633,12 @@ def _rate_limited_retry_state(
     [
         ("3", 3.0),
         ("0.5", 0.5),
-        ("600", 20.0),
+        ("45", 45.0),
+        ("600", 600.0),
         ("0", 0.0),
     ],
 )
-def test_rate_limit_wait_honors_capped_retry_after(
+def test_rate_limit_wait_honors_retry_after(
     monkeypatch: pytest.MonkeyPatch,
     retry_after: str,
     expected: float,
@@ -2654,6 +2663,350 @@ def test_rate_limit_wait_falls_back_to_jittered_backoff(
     assert 1.0 <= _rate_limit_wait(_rate_limited_retry_state(1, retry_after)) <= 1.5
     assert 4.0 <= _rate_limit_wait(_rate_limited_retry_state(3, retry_after)) <= 4.5
     assert _rate_limit_wait(_rate_limited_retry_state(10, retry_after)) == 20.0
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("headers", "body_retry_after", "expected_header"),
+    [
+        ({}, 90, "Retry-After: 90\r\n"),
+        ({}, 900, "Retry-After: 300\r\n"),
+        ({}, 1.2, "Retry-After: 2\r\n"),
+        ({"Retry-After": "37"}, 90, "Retry-After: 37\r\n"),
+    ],
+)
+async def test_forward_request_synthesizes_retry_after_header_on_exhausted_managed_429(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    headers: dict[str, str],
+    body_retry_after: float,
+    expected_header: str,
+) -> None:
+    monkeypatch.setattr(llm_proxy, "_MANAGED_RATE_LIMIT_MAX_ATTEMPTS", 1)
+
+    async def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            429,
+            headers=headers,
+            json={
+                "error": {
+                    "type": "throttling_error",
+                    "message": "rate limited",
+                    "retry_after": body_retry_after,
+                }
+            },
+        )
+
+    response_text, errors = await _forward(tmp_path, handler)
+
+    assert response_text.startswith("HTTP/1.1 429 Too Many Requests")
+    assert response_text.count("HTTP/1.1") == 1
+    assert expected_header.lower() in response_text.lower()
+    assert response_text.lower().count("retry-after:") == 1
+    assert len(errors) == 1
+    assert errors[0].classification.kind is RuntimeErrorKind.AGENT_LLM_RATE_LIMITED
+
+
+@pytest.mark.anyio
+async def test_forward_request_reads_direct_retry_after_ms_and_future_http_date(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sleeps: list[float] = []
+    real_sleep = asyncio.sleep
+
+    async def record_sleep(delay: float) -> None:
+        sleeps.append(delay)
+        await real_sleep(0)
+
+    monkeypatch.setattr(asyncio, "sleep", record_sleep)
+    direct_request = _request(
+        {"model": "customer-alias", "messages": _HELLO}, headers=_LLM_HEADERS
+    )
+
+    calls = 0
+
+    async def ms_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return httpx.Response(
+                429,
+                headers={"retry-after-ms": "1500", "Retry-After": "60"},
+                json={"error": {"type": "rate_limit_error"}},
+            )
+        return _ok(request)
+
+    response_text, errors = await _forward(
+        tmp_path, ms_handler, direct_request, routing_plan=_direct_plan()
+    )
+    assert response_text.startswith("HTTP/1.1 200 OK")
+    assert errors == []
+    assert sleeps == [1.5]
+
+    sleeps.clear()
+    calls = 0
+    future_date = format_datetime(
+        datetime.now(UTC) + timedelta(seconds=12), usegmt=True
+    )
+
+    async def date_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return httpx.Response(
+                429,
+                headers={"Retry-After": future_date},
+                json={"error": {"type": "rate_limit_error"}},
+            )
+        return _ok(request)
+
+    response_text, errors = await _forward(
+        tmp_path, date_handler, direct_request, routing_plan=_direct_plan()
+    )
+    assert response_text.startswith("HTTP/1.1 200 OK")
+    assert errors == []
+    assert len(sleeps) == 1
+    assert 9.0 <= sleeps[0] <= 13.0
+
+
+@pytest.mark.anyio
+async def test_forward_request_honors_retry_after_within_budget_and_stops_when_hint_exceeds_remaining_wait(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(llm_proxy, "_RATE_LIMIT_BASE_DELAY_SECONDS", 1.0)
+    monkeypatch.setattr(llm_proxy, "_RATE_LIMIT_MAX_DELAY_SECONDS", 20.0)
+    sleeps: list[float] = []
+    real_sleep = asyncio.sleep
+
+    async def record_sleep(delay: float) -> None:
+        sleeps.append(delay)
+        await real_sleep(0)
+
+    monkeypatch.setattr(asyncio, "sleep", record_sleep)
+
+    # 1. Explicit Retry-After: 45 fits inside the 60s managed budget (not clamped to 20s).
+    calls = 0
+
+    async def handler_45_then_ok(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return httpx.Response(
+                429,
+                json={
+                    "error": {
+                        "type": "throttling_error",
+                        "message": "rate limited",
+                        "retry_after": 45,
+                    }
+                },
+            )
+        return _ok(request)
+
+    response_text, errors = await _forward(tmp_path, handler_45_then_ok)
+    assert response_text.startswith("HTTP/1.1 200 OK")
+    assert errors == []
+    assert calls == 2
+    assert sleeps == [45.0]
+
+    # 2. Second Retry-After: 20 exceeds the remaining 15s -> stop instead of retrying early.
+    sleeps.clear()
+    calls = 0
+
+    async def handler_45_then_20(_request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        hint = 45 if calls == 1 else 20
+        return httpx.Response(
+            429,
+            json={
+                "error": {
+                    "type": "throttling_error",
+                    "message": "rate limited",
+                    "retry_after": hint,
+                }
+            },
+        )
+
+    response_text, errors = await _forward(tmp_path, handler_45_then_20)
+    assert response_text.startswith("HTTP/1.1 429 Too Many Requests")
+    assert response_text.count("HTTP/1.1") == 1
+    assert "Retry-After: 20\r\n" in response_text
+    assert calls == 2
+    assert sleeps == [45.0]
+    assert len(errors) == 1
+
+    # 3. Retry-After: 25 exceeds a 20s proxy cap -> 0 retries, immediate handoff.
+    sleeps.clear()
+    calls = 0
+
+    async def handler_25(_request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(
+            429,
+            json={
+                "error": {
+                    "type": "throttling_error",
+                    "message": "rate limited",
+                    "retry_after": 25,
+                }
+            },
+        )
+
+    response_text, errors = await _forward(
+        tmp_path, handler_25, max_rate_limit_wait_seconds=20.0
+    )
+    assert response_text.startswith("HTTP/1.1 429 Too Many Requests")
+    assert "Retry-After: 25\r\n" in response_text
+    assert calls == 1
+    assert sleeps == []
+    assert len(errors) == 1
+
+    # 4. Backoff without Retry-After never overshoots max_rate_limit_wait_seconds.
+    sleeps.clear()
+    calls = 0
+
+    async def handler_no_hint(_request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(
+            429,
+            json={"error": {"type": "throttling_error", "message": "rate limited"}},
+        )
+
+    response_text, errors = await _forward(
+        tmp_path, handler_no_hint, max_rate_limit_wait_seconds=20.0
+    )
+    assert response_text.startswith("HTTP/1.1 429 Too Many Requests")
+    assert sum(sleeps) <= 20.0
+    assert len(errors) == 1
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("is_direct", [False, True], ids=["managed", "direct"])
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"error": {"code": "insufficient_quota"}},
+        {"error": {"type": "budget_exceeded"}},
+    ],
+    ids=["insufficient_quota", "budget_exceeded"],
+)
+async def test_forward_request_strips_retry_after_from_quota_and_budget_429(
+    tmp_path: Path,
+    is_direct: bool,
+    body: dict[str, object],
+) -> None:
+    attempts = 0
+
+    async def handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        return httpx.Response(
+            429,
+            headers={"Retry-After": "45", "Retry-After-Ms": "45000"},
+            json=body,
+        )
+
+    request = (
+        _request({"model": "customer-alias", "messages": _HELLO}, headers=_LLM_HEADERS)
+        if is_direct
+        else _RATE_LIMIT_REQUEST
+    )
+    response_text, errors = await _forward(
+        tmp_path,
+        handler,
+        request,
+        routing_plan=_direct_plan() if is_direct else None,
+    )
+
+    assert attempts == 1
+    assert response_text.startswith("HTTP/1.1 429 Too Many Requests")
+    headers_block = response_text.split("\r\n\r\n", 1)[0].lower()
+    assert "retry-after:" not in headers_block
+    assert "retry-after-ms:" not in headers_block
+    assert len(errors) == 1
+    assert errors[0].classification.kind is RuntimeErrorKind.AGENT_LLM_BUDGET_EXCEEDED
+
+
+@pytest.mark.anyio
+async def test_forward_request_retry_sleep_cancels_cleanly_on_cancel_and_proxy_stop(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sleep_started = asyncio.Event()
+    real_sleep = asyncio.sleep
+
+    async def blocking_sleep(delay: float) -> None:
+        if delay >= 10.0:
+            sleep_started.set()
+            await asyncio.Future()
+        await real_sleep(delay)
+
+    monkeypatch.setattr(asyncio, "sleep", blocking_sleep)
+
+    attempts = 0
+
+    async def handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        return httpx.Response(
+            429,
+            headers={"Retry-After": "30"},
+            json={"error": {"type": "throttling_error", "message": "rate limited"}},
+        )
+
+    errors: list[LLMProxyError] = []
+    proxy = LLMSocketProxy(
+        socket_path=tmp_path / "llm.sock",
+        routing_plan=_routing_plan(),
+        on_error=errors.append,
+    )
+    writer = _FakeWriter()
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        proxy._client = client
+        task = asyncio.create_task(
+            proxy._forward_request(
+                _RATE_LIMIT_REQUEST, cast(asyncio.StreamWriter, writer)
+            )
+        )
+        await asyncio.wait_for(sleep_started.wait(), timeout=2.0)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    assert attempts == 1
+    assert writer.buffer == b""
+    assert errors == []
+
+    # Stopping the proxy while a connection task is sleeping also unwinds cleanly.
+    sleep_started.clear()
+    attempts = 0
+    errors.clear()
+    writer = _FakeWriter()
+    proxy = LLMSocketProxy(
+        socket_path=tmp_path / "llm-stop.sock",
+        routing_plan=_routing_plan(),
+        on_error=errors.append,
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        proxy._client = client
+        task = asyncio.create_task(
+            proxy._forward_request(
+                _RATE_LIMIT_REQUEST, cast(asyncio.StreamWriter, writer)
+            )
+        )
+        proxy._connection_tasks.add(task)
+        task.add_done_callback(proxy._connection_tasks.discard)
+        await asyncio.wait_for(sleep_started.wait(), timeout=2.0)
+        await asyncio.wait_for(proxy.stop(), timeout=2.0)
+
+    assert attempts == 1
+    assert writer.buffer == b""
+    assert errors == []
 
 
 _SSE_MESSAGE_START = b'event: message_start\ndata: {"type":"message_start"}\n\n'
