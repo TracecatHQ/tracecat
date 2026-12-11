@@ -13,7 +13,7 @@ definition:
         - PAN_XSIAM_API_KEY_ID
   expects:
     case_id:
-      type: str
+      type: int | str
       description: "Numeric ID of the case to update."
     update_data:
       type: dict[str, Any]
