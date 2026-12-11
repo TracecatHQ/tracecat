@@ -1895,7 +1895,7 @@ Default: `null`.
 
 Action ID: `tools.github.get_enterprise_audit_log`
 
-Gets the audit log for an enterprise. This endpoint has a rate limit of 1,750 queries per hour per user and IP address. If your integration receives a rate limit error (typically a 403 or 429 response), it should wait before making another request to the GitHub API. For more information, see 'Rate limits for the REST API' and 'Best practices for integrators.' Requires GitHub Enterprise Cloud and an enterprise owner token with the `read:audit_log` scope.
+Gets the audit log for an enterprise. This endpoint has a rate limit of 1,750 queries per hour per user and IP address. If your integration receives a rate limit error (typically a 403 or 429 response), it should wait before making another request to the GitHub API. For more information, see 'Rate limits for the REST API' and 'Best practices for integrators.' Requires GitHub Enterprise Cloud and an enterprise owner token with the `read:audit_log` scope. GitHub App tokens are not accepted, so the GitHub OAuth user token is used first.
 
 Reference: [https://docs.github.com/en/enterprise-cloud@latest/rest/enterprise-admin/audit-log#get-the-audit-log-for-an-enterprise](https://docs.github.com/en/enterprise-cloud@latest/rest/enterprise-admin/audit-log#get-the-audit-log-for-an-enterprise)
 
@@ -3860,7 +3860,7 @@ Default: `null`.
 
 Action ID: `tools.github.list_repository_collaborators`
 
-For organization-owned repositories, the list of collaborators includes outside collaborators, organization members that are direct collaborators, organization members with access through team memberships, organization members with access through default organization permissions, and organization owners. The `permissions` hash returned in the response contains the base role permissions of the collaborator. The `role_name` is the highest role assigned to the collaborator after considering all sources of grants, including: repo, teams, organization, and enterprise. There is presently not a way t
+For organization-owned repositories, the list of collaborators includes outside collaborators, organization members that are direct collaborators, organization members with access through team memberships, organization members with access through default organization permissions, and organization owners. The `permissions` hash returned in the response contains the base role permissions of the collaborator. The `role_name` is the highest role assigned to the collaborator after considering all sources of grants, including: repo, teams, organization, and enterprise.
 
 Reference: [https://docs.github.com/en/rest/collaborators/collaborators#list-repository-collaborators](https://docs.github.com/en/rest/collaborators/collaborators#list-repository-collaborators)
 
