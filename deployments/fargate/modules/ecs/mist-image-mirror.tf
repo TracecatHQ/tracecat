@@ -52,26 +52,36 @@ resource "aws_iam_role_policy" "mist_image_mirror" {
   role  = aws_iam_role.mist_image_mirror[0].id
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
-      {
-        Effect = "Allow"
-        Action = [
-          "ecr:BatchCheckLayerAvailability",
-          "ecr:BatchGetImage",
-          "ecr:CompleteLayerUpload",
-          "ecr:GetDownloadUrlForLayer",
-          "ecr:InitiateLayerUpload",
-          "ecr:PutImage",
-          "ecr:UploadLayerPart",
-        ]
-        Resource = local.mist_image_mirror_repository_arns
-      },
-      {
-        Effect   = "Allow"
-        Action   = ["secretsmanager:GetSecretValue"]
-        Resource = [var.mist.source_credentials_secret_arn]
-      }
-    ]
+    Statement = concat(
+      [
+        {
+          Effect = "Allow"
+          Action = [
+            "ecr:BatchCheckLayerAvailability",
+            "ecr:BatchGetImage",
+            "ecr:CompleteLayerUpload",
+            "ecr:GetDownloadUrlForLayer",
+            "ecr:InitiateLayerUpload",
+            "ecr:PutImage",
+            "ecr:UploadLayerPart",
+          ]
+          Resource = local.mist_image_mirror_repository_arns
+        },
+        {
+          Effect   = "Allow"
+          Action   = ["secretsmanager:GetSecretValue"]
+          Resource = [var.mist.source_credentials_secret_arn]
+        },
+      ],
+      # Only a customer-managed key needs an IAM grant; aws/secretsmanager does not.
+      var.mist.source_credentials_kms_key_arn == null ? [] : [
+        {
+          Effect   = "Allow"
+          Action   = ["kms:Decrypt"]
+          Resource = [var.mist.source_credentials_kms_key_arn]
+        },
+      ],
+    )
   })
 }
 
