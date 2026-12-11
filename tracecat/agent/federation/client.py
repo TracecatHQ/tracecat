@@ -30,8 +30,8 @@ _TIMEOUT_SECONDS = 20.0
 
 async def fetch_federated_credentials(
     *, role: Role, provider: str, catalog_id: uuid.UUID
-) -> dict[str, str]:
-    """Return the exchanged token fields to merge over the stored credentials.
+) -> FederatedCredentialsResponse:
+    """Return exchanged token fields and lifetime to merge over stored credentials.
 
     Raises:
         ProviderFederationSettingsError: The stored settings are invalid.
@@ -59,7 +59,7 @@ async def fetch_federated_credentials(
             case httpx.codes.OK:
                 return FederatedCredentialsResponse.model_validate_json(
                     response.content
-                ).credentials
+                )
             case httpx.codes.BAD_GATEWAY:
                 exchange = FederatedExchangeErrorDetail.model_validate(detail)
                 raise ProviderTokenExchangeError(

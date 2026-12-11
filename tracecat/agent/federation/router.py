@@ -9,7 +9,7 @@ from fastapi import APIRouter
 from tracecat.agent.federation.issuer import (
     ISSUER_PATH_PREFIX,
     get_issuer_url,
-    get_signing_key,
+    get_signing_keys,
 )
 
 router = APIRouter(
@@ -26,7 +26,7 @@ async def openid_configuration() -> dict[str, Any]:
         "jwks_uri": f"{issuer}/.well-known/jwks.json",
         "response_types_supported": ["id_token"],
         "subject_types_supported": ["public"],
-        "id_token_signing_alg_values_supported": ["ES256"],
+        "id_token_signing_alg_values_supported": ["ES256", "RS256"],
         "claims_supported": ["sub", "aud", "organization_id", "workspace_id"],
     }
 
@@ -34,4 +34,4 @@ async def openid_configuration() -> dict[str, Any]:
 @router.get("/.well-known/jwks.json")
 async def jwks() -> dict[str, list[dict[str, str]]]:
     """Public key set providers use to verify Tracecat assertions."""
-    return {"keys": [get_signing_key().public_jwk]}
+    return {"keys": [key.public_jwk for key in get_signing_keys()]}

@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 FEDERATED_CREDENTIALS_PATH = "/internal/llm-federation/credentials"
 
@@ -18,6 +18,8 @@ class FederatedCredentialsRequest(BaseModel):
 class FederatedCredentialsResponse(BaseModel):
     credentials: dict[str, str]
     """Exchanged token fields to merge over the stored credentials."""
+    expires_in: int | None = Field(default=None)
+    """Token lifetime in seconds reported by the provider, when available."""
 
 
 class FederatedSettingsErrorDetail(BaseModel):

@@ -80,4 +80,6 @@ async def exchange_federated_credentials(
             provider=exc.provider, reason=exc.reason, retryable=exc.retryable
         )
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, detail.model_dump()) from exc
-    return FederatedCredentialsResponse(credentials=resolved)
+    return FederatedCredentialsResponse(
+        credentials=resolved.credentials, expires_in=resolved.expires_in
+    )

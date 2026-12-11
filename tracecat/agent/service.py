@@ -54,7 +54,10 @@ from tracecat.agent.federation.credentials import (
     supports_workload_identity,
     validate_credential_settings,
 )
-from tracecat.agent.federation.exchange import get_federation_audience
+from tracecat.agent.federation.exchange import (
+    get_federation_audience,
+    get_federation_signing_algorithm,
+)
 from tracecat.agent.federation.issuer import (
     build_subject,
     get_issuer_url,
@@ -314,11 +317,12 @@ class AgentManagementService(BaseOrgService):
         if provider not in PROVIDER_CREDENTIAL_CONFIGS:
             raise TracecatNotFoundError(f"Provider {provider} not found")
         _require_federation_fields(provider)
+        algorithm = get_federation_signing_algorithm(provider)
         return WorkloadIdentitySetupRead(
             issuer_url=get_issuer_url(),
             subject=build_subject(self.organization_id),
             audience=get_federation_audience(provider),
-            jwks_keys=[get_signing_key().public_jwk],
+            jwks_keys=[get_signing_key(algorithm).public_jwk],
         )
 
     @require_scope("agent:update")

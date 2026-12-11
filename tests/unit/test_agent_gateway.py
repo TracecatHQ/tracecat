@@ -34,6 +34,7 @@ from tracecat.agent.exceptions import (
     FederatedCredentialRouteError,
     ProviderTokenExchangeError,
 )
+from tracecat.agent.federation.schemas import FederatedCredentialsResponse
 from tracecat.agent.gateway import (
     TracecatCallbackHandler,
     _filter_allowed_model_settings,
@@ -1419,7 +1420,7 @@ _OPENAI_FEDERATED = {
 
 def _patch_federated_exchange(
     monkeypatch: pytest.MonkeyPatch,
-    fetch: Callable[..., Awaitable[dict[str, str]]],
+    fetch: Callable[..., Awaitable[FederatedCredentialsResponse]],
 ) -> None:
     @asynccontextmanager
     async def _session() -> AsyncIterator[object]:
@@ -1446,7 +1447,7 @@ def _patch_federated_exchange(
 def _patch_federated_exchange_error(
     monkeypatch: pytest.MonkeyPatch, error: Exception
 ) -> None:
-    async def fetch(**_: object) -> dict[str, str]:
+    async def fetch(**_: object) -> FederatedCredentialsResponse:
         raise error
 
     _patch_federated_exchange(monkeypatch, fetch)
@@ -1506,9 +1507,11 @@ async def test_federated_catalog_credentials_are_exchanged_by_the_api(
     catalog_id = uuid.uuid4()
     calls: list[dict[str, Any]] = []
 
-    async def fetch(**kwargs: Any) -> dict[str, str]:
+    async def fetch(**kwargs: Any) -> FederatedCredentialsResponse:
         calls.append(kwargs)
-        return {"OPENAI_API_KEY": "exchanged"}
+        return FederatedCredentialsResponse(
+            credentials={"OPENAI_API_KEY": "exchanged"}, expires_in=600
+        )
 
     _patch_federated_exchange(monkeypatch, fetch)
 
@@ -1572,12 +1575,14 @@ async def test_concurrent_federated_cache_miss_coalesces_exchange(
         del session, role, catalog_id
         return dict(_OPENAI_FEDERATED)
 
-    async def _fetch(**_: object) -> dict[str, str]:
+    async def _fetch(**_: object) -> FederatedCredentialsResponse:
         nonlocal exchange_calls
         exchange_calls += 1
         started.set()
         await release.wait()
-        return {"OPENAI_API_KEY": "exchanged-once"}
+        return FederatedCredentialsResponse(
+            credentials={"OPENAI_API_KEY": "exchanged-once"}, expires_in=600
+        )
 
     monkeypatch.setattr(
         "tracecat.agent.gateway.get_async_session_context_manager", _session
@@ -1611,3 +1616,61 @@ async def test_concurrent_federated_cache_miss_coalesces_exchange(
     assert first == {**_OPENAI_FEDERATED, "OPENAI_API_KEY": "exchanged-once"}
     assert second == first
     assert exchange_calls == 1
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("expires_in", "configured_ttl", "expected_cached_ttl"),
+    [
+        (60, 60, 50),
+        (60, 300, 50),
+        (3600, 60, 60),
+        (8, 60, None),
+    ],
+)
+async def test_federated_cache_ttl_is_bounded_by_token_expires_in(
+    monkeypatch: pytest.MonkeyPatch,
+    expires_in: int,
+    configured_ttl: int,
+    expected_cached_ttl: int | None,
+) -> None:
+    """Federated credentials never outlive the provider token minus a safety margin."""
+    recorded_ttls: list[float | None] = []
+
+    class _RecordingCache:
+        async def get(self, *, key: str) -> None:
+            del key
+            return None
+
+        async def set(
+            self, *, key: str, value: object, ttl: float | None = None
+        ) -> None:
+            del key, value
+            recorded_ttls.append(ttl)
+
+    async def _fetch(**_: object) -> FederatedCredentialsResponse:
+        return FederatedCredentialsResponse(
+            credentials={"OPENAI_API_KEY": "exchanged"}, expires_in=expires_in
+        )
+
+    _patch_federated_exchange(monkeypatch, _fetch)
+    monkeypatch.setattr("tracecat.agent.gateway._credential_cache", _RecordingCache())
+    monkeypatch.setattr(
+        "tracecat.agent.gateway.app_config.TRACECAT__LLM_GATEWAY_CREDENTIAL_CACHE_TTL_SECONDS",
+        configured_ttl,
+    )
+
+    creds = await get_provider_credentials(
+        workspace_id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        provider="openai",
+        catalog_id=uuid.uuid4(),
+    )
+
+    assert creds == {**_OPENAI_FEDERATED, "OPENAI_API_KEY": "exchanged"}
+    if expected_cached_ttl is None:
+        assert recorded_ttls == []
+    else:
+        assert len(recorded_ttls) == 1
+        assert recorded_ttls[0] is not None
+        assert 0 < recorded_ttls[0] <= expected_cached_ttl

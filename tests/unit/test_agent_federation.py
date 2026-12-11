@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 import uuid
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
@@ -14,8 +15,10 @@ import jwt
 import orjson
 import pytest
 from azure.core.exceptions import ClientAuthenticationError, ServiceRequestError
+from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.testclient import TestClient
+from jwt.algorithms import RSAAlgorithm
 from pydantic import SecretStr
 
 from tracecat.agent.config import PROVIDER_CREDENTIAL_CONFIGS
@@ -32,7 +35,7 @@ from tracecat.agent.federation.router import router
 from tracecat.agent.schemas import ProviderAuthMethod
 from tracecat.agent.service import AgentManagementService
 from tracecat.auth.secrets import get_db_encryption_key
-from tracecat.auth.signing_keys import load_signing_key
+from tracecat.auth.signing_keys import SigningAlgorithm, load_signing_key
 from tracecat.auth.types import InternalServiceID, Role
 from tracecat.exceptions import (
     AgentModelNotEnabledError,
@@ -77,19 +80,24 @@ def _stable_secret(monkeypatch: pytest.MonkeyPatch):
     load_signing_key.cache_clear()
 
 
-def _decode(token: str, audience: str) -> dict[str, Any]:
+def _decode(
+    token: str, audience: str, algorithm: SigningAlgorithm = "ES256"
+) -> dict[str, Any]:
     return jwt.decode(
         token,
-        key=issuer.get_signing_key().private_key.public_key(),
-        algorithms=["ES256"],
+        key=issuer.get_signing_key(algorithm).private_key.public_key(),
+        algorithms=[algorithm],
         audience=audience,
         issuer=issuer.get_issuer_url(),
     )
 
 
-def _assertion(audience: str = "aud-1") -> str:
+def _assertion(audience: str = "aud-1", algorithm: SigningAlgorithm = "ES256") -> str:
     return issuer.mint_assertion(
-        organization_id=ORG_ID, workspace_id=WORKSPACE_ID, audience=audience
+        organization_id=ORG_ID,
+        workspace_id=WORKSPACE_ID,
+        audience=audience,
+        algorithm=algorithm,
     )
 
 
@@ -137,7 +145,13 @@ def test_discovery_and_jwks_routes() -> None:
     assert discovery.json()["jwks_uri"] == (
         f"{issuer.get_issuer_url()}/.well-known/jwks.json"
     )
-    assert jwks.json() == {"keys": [issuer.get_signing_key().public_jwk]}
+    assert discovery.json()["id_token_signing_alg_values_supported"] == [
+        "ES256",
+        "RS256",
+    ]
+    assert jwks.json() == {
+        "keys": [key.public_jwk for key in issuer.get_signing_keys()]
+    }
 
 
 class _TokenEndpoint:
@@ -173,7 +187,7 @@ async def test_openai_exchange_posts_rfc8693_request(
 ) -> None:
     resolved = await exchange_module.exchange_openai(_OPENAI_SETTINGS, "jwt")
 
-    assert resolved == "exchanged"
+    assert resolved == exchange_module.ExchangedToken(token="exchanged", expires_in=600)
     [request] = token_endpoint.requests
     assert str(request.url) == exchange_module.OPENAI_TOKEN_URL
     assert token_endpoint.payload == {
@@ -203,7 +217,7 @@ async def test_anthropic_exchange_posts_jwt_bearer_request(
     )
     resolved = await exchange_module.exchange_anthropic(settings, "jwt")
 
-    assert resolved == "exchanged"
+    assert resolved == exchange_module.ExchangedToken(token="exchanged", expires_in=600)
     [request] = token_endpoint.requests
     assert str(request.url) == exchange_module.ANTHROPIC_TOKEN_URL
     payload = token_endpoint.payload
@@ -437,7 +451,9 @@ async def test_openai_federation_replaces_api_key(
         workspace_id=WORKSPACE_ID,
     )
 
-    assert resolved == {"OPENAI_API_KEY": "exchanged"}
+    assert resolved == exchange_module.FederatedCredentialsResult(
+        credentials={"OPENAI_API_KEY": "exchanged"}, expires_in=600
+    )
     claims = _decode(
         token_endpoint.payload["subject_token"], exchange_module.OPENAI_AUDIENCE
     )
@@ -456,7 +472,9 @@ async def test_anthropic_federation_replaces_api_key(
         workspace_id=None,
     )
 
-    assert resolved == {"ANTHROPIC_API_KEY": "exchanged"}
+    assert resolved == exchange_module.FederatedCredentialsResult(
+        credentials={"ANTHROPIC_API_KEY": "exchanged"}, expires_in=600
+    )
     claims = _decode(
         token_endpoint.payload["assertion"], exchange_module.ANTHROPIC_AUDIENCE
     )
@@ -465,6 +483,11 @@ async def test_anthropic_federation_replaces_api_key(
 
 class _EntraToken:
     token = "entra-token"
+
+    def __init__(self, expires_on: int | None = None) -> None:
+        self.expires_on = (
+            expires_on if expires_on is not None else int(time.time()) + 3600
+        )
 
 
 class _FakeEntraCredential:
@@ -501,10 +524,13 @@ async def test_azure_federation_sets_entra_token(
         "azure_ai", dict(_AZURE_FEDERATED), organization_id=ORG_ID, workspace_id=None
     )
 
-    assert resolved == {"AZURE_AD_TOKEN": "entra-token"}
+    assert resolved.credentials == {"AZURE_AD_TOKEN": "entra-token"}
+    assert resolved.expires_in is not None and 3590 <= resolved.expires_in <= 3600
     [kwargs] = built
     assert (kwargs["tenant_id"], kwargs["client_id"]) == ("tenant", "client")
-    claims = _decode(kwargs["func"](), exchange_module.AZURE_AUDIENCE)
+    claims = _decode(
+        kwargs["func"](), exchange_module.AZURE_AUDIENCE, algorithm="RS256"
+    )
     assert claims["sub"] == f"organization:{ORG_ID}"
     assert fake.closed
 
@@ -629,6 +655,7 @@ async def test_internal_exchange_returns_only_token_fields(
     )
 
     assert response.credentials == {"OPENAI_API_KEY": "exchanged"}
+    assert response.expires_in == 600
     claims = _decode(
         token_endpoint.payload["subject_token"], exchange_module.OPENAI_AUDIENCE
     )
@@ -747,15 +774,17 @@ async def test_gateway_client_returns_exchanged_fields(
     requests = _patch_api(
         monkeypatch,
         lambda _: httpx.Response(
-            200, json={"credentials": {"OPENAI_API_KEY": "exchanged"}}
+            200,
+            json={"credentials": {"OPENAI_API_KEY": "exchanged"}, "expires_in": 600},
         ),
     )
 
-    credentials = await client_module.fetch_federated_credentials(
+    exchanged = await client_module.fetch_federated_credentials(
         role=_gateway_role(), provider="openai", catalog_id=catalog_id
     )
 
-    assert credentials == {"OPENAI_API_KEY": "exchanged"}
+    assert exchanged.credentials == {"OPENAI_API_KEY": "exchanged"}
+    assert exchanged.expires_in == 600
     [request] = requests
     assert request.url.path == internal_router.FEDERATED_CREDENTIALS_PATH
     assert orjson.loads(request.content) == {
@@ -866,6 +895,7 @@ async def test_every_federated_provider_has_an_exchange(
 ) -> None:
     providers = set(credentials_module._FEDERATION_FIELDS)
     assert set(exchange_module._AUDIENCES) == providers
+    assert set(exchange_module._SIGNING_ALGORITHMS) == providers
     assert set(exchange_module._TOKEN_FIELDS) == providers
 
     sample_credentials: dict[str, dict[str, str]] = {
@@ -879,17 +909,29 @@ async def test_every_federated_provider_has_an_exchange(
     monkeypatch.setattr(
         exchange_module,
         "exchange_openai",
-        AsyncMock(return_value="tok-openai"),
+        AsyncMock(
+            return_value=exchange_module.ExchangedToken(
+                token="tok-openai", expires_in=600
+            )
+        ),
     )
     monkeypatch.setattr(
         exchange_module,
         "exchange_anthropic",
-        AsyncMock(return_value="tok-anthropic"),
+        AsyncMock(
+            return_value=exchange_module.ExchangedToken(
+                token="tok-anthropic", expires_in=60
+            )
+        ),
     )
     monkeypatch.setattr(
         exchange_module,
         "exchange_azure",
-        AsyncMock(return_value="tok-azure"),
+        AsyncMock(
+            return_value=exchange_module.ExchangedToken(
+                token="tok-azure", expires_in=3600
+            )
+        ),
     )
 
     for provider in providers:
@@ -899,7 +941,7 @@ async def test_every_federated_provider_has_an_exchange(
             organization_id=ORG_ID,
             workspace_id=WORKSPACE_ID,
         )
-        assert list(resolved) == [exchange_module._TOKEN_FIELDS[provider]]
+        assert list(resolved.credentials) == [exchange_module._TOKEN_FIELDS[provider]]
 
 
 @pytest.mark.anyio
@@ -1052,24 +1094,24 @@ def _setup_service(organization_id: uuid.UUID = ORG_ID) -> AgentManagementServic
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
-    ("provider", "audience"),
+    ("provider", "audience", "algorithm"),
     [
-        ("openai", exchange_module.OPENAI_AUDIENCE),
-        ("anthropic", exchange_module.ANTHROPIC_AUDIENCE),
-        ("azure_openai", exchange_module.AZURE_AUDIENCE),
-        ("azure_ai", exchange_module.AZURE_AUDIENCE),
+        ("openai", exchange_module.OPENAI_AUDIENCE, "ES256"),
+        ("anthropic", exchange_module.ANTHROPIC_AUDIENCE, "ES256"),
+        ("azure_openai", exchange_module.AZURE_AUDIENCE, "RS256"),
+        ("azure_ai", exchange_module.AZURE_AUDIENCE, "RS256"),
     ],
 )
 async def test_workload_identity_setup_matches_minted_assertions(
-    provider: str, audience: str
+    provider: str, audience: str, algorithm: SigningAlgorithm
 ) -> None:
     setup = await _setup_service().get_workload_identity_setup(provider)
-    claims = _decode(_assertion(audience), audience)
+    claims = _decode(_assertion(audience, algorithm), audience, algorithm)
 
     assert setup.issuer_url == claims["iss"]
     assert setup.subject == claims["sub"]
     assert setup.audience == audience
-    assert setup.jwks_keys == [issuer.get_signing_key().public_jwk]
+    assert setup.jwks_keys == [issuer.get_signing_key(algorithm).public_jwk]
 
 
 @pytest.mark.anyio
@@ -1248,3 +1290,51 @@ async def test_internal_exchange_passes_expected_provider_and_rejects_mismatch(
         "message": "Catalog row is for azure_openai, not azure_ai",
         "field": "",
     }
+
+
+@pytest.mark.anyio
+async def test_azure_federation_signs_assertion_with_rs256(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = _FakeEntraCredential()
+    built: list[dict[str, Any]] = []
+
+    def fake_credential(**kwargs: Any) -> _FakeEntraCredential:
+        built.append(kwargs)
+        return fake
+
+    monkeypatch.setattr("azure.identity.aio.ClientAssertionCredential", fake_credential)
+
+    await exchange_module.resolve_federated_credentials(
+        "azure_openai",
+        dict(_AZURE_FEDERATED),
+        organization_id=ORG_ID,
+        workspace_id=None,
+    )
+
+    [kwargs] = built
+    assertion = kwargs["func"]()
+    header = jwt.get_unverified_header(assertion)
+    assert header["alg"] == "RS256"
+
+    app = FastAPI()
+    app.include_router(router)
+    client = TestClient(app)
+    discovery = client.get(
+        "/oauth/llm-federation/.well-known/openid-configuration"
+    ).json()
+    assert "RS256" in discovery["id_token_signing_alg_values_supported"]
+    jwks_keys = client.get("/oauth/llm-federation/.well-known/jwks.json").json()["keys"]
+    rsa_keys = [key for key in jwks_keys if key["alg"] == "RS256"]
+    assert len(rsa_keys) == 1
+    assert header["kid"] == rsa_keys[0]["kid"]
+    public_key = RSAAlgorithm.from_jwk(orjson.dumps(rsa_keys[0]).decode())
+    assert isinstance(public_key, RSAPublicKey)
+    claims = jwt.decode(
+        assertion,
+        key=public_key,
+        algorithms=["RS256"],
+        audience=exchange_module.AZURE_AUDIENCE,
+        issuer=issuer.get_issuer_url(),
+    )
+    assert claims["sub"] == f"organization:{ORG_ID}"

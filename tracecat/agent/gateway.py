@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import math
+import time
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -195,7 +196,23 @@ _credential_cache: Any = Cache(
     Cache.MEMORY,
     ttl=app_config.TRACECAT__LLM_GATEWAY_CREDENTIAL_CACHE_TTL_SECONDS,
 )
+_FEDERATED_CACHE_EXPIRY_MARGIN_SECONDS = 10
 _credential_fetch_locks: dict[str, tuple[asyncio.Lock, int]] = {}
+
+
+def _credential_cache_ttl(
+    expires_in: int | None, elapsed_seconds: float
+) -> float | None:
+    """Bound cache TTL by the provider token's remaining lifetime minus a margin."""
+    configured_ttl = app_config.TRACECAT__LLM_GATEWAY_CREDENTIAL_CACHE_TTL_SECONDS
+    if expires_in is None:
+        return configured_ttl
+    remaining = math.floor(
+        expires_in - elapsed_seconds - _FEDERATED_CACHE_EXPIRY_MARGIN_SECONDS
+    )
+    if remaining <= 0:
+        return None
+    return min(configured_ttl, float(remaining))
 
 
 @asynccontextmanager
@@ -421,6 +438,9 @@ async def get_provider_credentials(
             organization_id=organization_id,
             scopes=SERVICE_PRINCIPAL_SCOPES["tracecat-llm-gateway"],
         )
+        cache_ttl: float | None = (
+            app_config.TRACECAT__LLM_GATEWAY_CREDENTIAL_CACHE_TTL_SECONDS
+        )
         # Bind ctx_role before opening the session so RLS ENFORCE mode initializes
         # PostgreSQL tenant variables from this role (matching BaseOrgService.with_session).
         try:
@@ -447,8 +467,13 @@ async def get_provider_credentials(
                 and catalog_id is not None
                 and uses_workload_identity(provider, creds)
             ):
-                creds = creds | await fetch_federated_credentials(
+                exchange_started = time.monotonic()
+                exchanged = await fetch_federated_credentials(
                     role=role, provider=provider, catalog_id=catalog_id
+                )
+                creds = creds | exchanged.credentials
+                cache_ttl = _credential_cache_ttl(
+                    exchanged.expires_in, time.monotonic() - exchange_started
                 )
         except AgentModelNotEnabledError as exc:
             raise ProxyException(
@@ -484,8 +509,8 @@ async def get_provider_credentials(
         if creds is not None and provider == "bedrock":
             creds = await _resolve_bedrock_runtime_credentials(creds)
 
-        if creds is not None:
-            await _credential_cache.set(key=cache_key, value=creds)
+        if creds is not None and cache_ttl is not None and cache_ttl > 0:
+            await _credential_cache.set(key=cache_key, value=creds, ttl=cache_ttl)
 
         return creds
 
