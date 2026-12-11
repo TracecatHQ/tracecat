@@ -3,9 +3,9 @@
 # Every entry states its reason in one line.
 
 [models_dev]
-commit = "88b9bcc200d4dbc4753e4c8e7f5910977af06213"
+commit = "19c7dd93b12bdaf974602186cb42d0ee0912dae6"
 # models.dev prices scheduled by date (`[[cost.multipliers]]`) apply from this day on.
-as_of = 2026-12-09
+as_of = 2026-12-11
 
 # Families and models that pass the agent model rule but are not agent models.
 # The generator also never adds a model models.dev marks deprecated, unless it has a [[lifecycle]].
