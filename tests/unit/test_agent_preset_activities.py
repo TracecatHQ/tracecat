@@ -2373,13 +2373,10 @@ async def test_prep_fails_fast_on_deterministic_unavailable_vendor_codes(
         provider_label="External Store",
         vendor_code=vendor_code,
     )
-    mgmt_service = SimpleNamespace(
+    _patch_preset_service(
+        monkeypatch,
         session=object(),
-        with_preset_config=Mock(side_effect=error),
-    )
-    monkeypatch.setattr(
-        "tracecat.agent.preset.activities.AgentManagementService.with_session",
-        lambda **_: _AsyncContext(mgmt_service),
+        resolve_agent_preset_config=AsyncMock(side_effect=error),
     )
 
     with pytest.raises(ApplicationError) as exc_info:
@@ -2424,13 +2421,10 @@ async def test_prep_caps_bounded_transient_secret_resolution_errors(
         provider_label="External Store",
         vendor_code=vendor_code,
     )
-    mgmt_service = SimpleNamespace(
+    _patch_preset_service(
+        monkeypatch,
         session=object(),
-        with_preset_config=Mock(side_effect=error),
-    )
-    monkeypatch.setattr(
-        "tracecat.agent.preset.activities.AgentManagementService.with_session",
-        lambda **_: _AsyncContext(mgmt_service),
+        resolve_agent_preset_config=AsyncMock(side_effect=error),
     )
     monkeypatch.setattr(
         "tracecat.agent.preset.activities._current_activity_attempt",
@@ -2469,13 +2463,10 @@ async def test_prep_keeps_provider_5xx_unavailable_uncapped_past_bounded_limit(
         provider_label="Azure Key Vault",
         vendor_code="http_503",
     )
-    mgmt_service = SimpleNamespace(
+    _patch_preset_service(
+        monkeypatch,
         session=object(),
-        with_preset_config=Mock(side_effect=error),
-    )
-    monkeypatch.setattr(
-        "tracecat.agent.preset.activities.AgentManagementService.with_session",
-        lambda **_: _AsyncContext(mgmt_service),
+        resolve_agent_preset_config=AsyncMock(side_effect=error),
     )
     monkeypatch.setattr(
         "tracecat.agent.preset.activities._current_activity_attempt",
@@ -2525,13 +2516,10 @@ async def test_prep_caps_auth_and_assume_role_secret_resolution_errors(
         environment="default",
         provider_label="External Store",
     )
-    mgmt_service = SimpleNamespace(
+    _patch_preset_service(
+        monkeypatch,
         session=object(),
-        with_preset_config=Mock(side_effect=error),
-    )
-    monkeypatch.setattr(
-        "tracecat.agent.preset.activities.AgentManagementService.with_session",
-        lambda **_: _AsyncContext(mgmt_service),
+        resolve_agent_preset_config=AsyncMock(side_effect=error),
     )
     monkeypatch.setattr(
         "tracecat.agent.preset.activities._current_activity_attempt",
