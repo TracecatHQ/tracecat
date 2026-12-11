@@ -148,10 +148,10 @@ _PROVIDER_CLASSES: list[type[BaseOAuthProvider]] = [
     SnowflakeACProvider,
     SnowflakeCCProvider,
     ServiceNowOAuthProvider,
+    ZoomServerToServerOAuthProvider,
     ZendeskOAuthProvider,
     WorkdayOAuthProvider,
     HubSpotOAuthProvider,
-    ZoomServerToServerOAuthProvider,
 ]
 
 
