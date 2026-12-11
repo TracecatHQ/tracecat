@@ -84,7 +84,7 @@ The Kubernetes command pipes a manifest to `kubectl apply` and creates three obj
 - A PersistentVolumeClaim of 64 MiB that keeps the agent's key and certificate across restarts. Once the agent has enrolled, it ignores the spent code in the Secret.
 - A Deployment with one replica and the `Recreate` strategy, so two agents never run with the same identity. The pod runs as a non-root user with a read-only root filesystem and no Kubernetes API token.
 
-The command applies to the current namespace. Add `-n <namespace>` after `kubectl apply` to choose another. Before you run it:
+The command applies to the current namespace. Add `-n <namespace>` after `kubectl apply` to choose another. The `kubectl` commands later on this page take the same `-n <namespace>`: use the namespace the agent runs in. Before you run it:
 
 - The cluster needs a default StorageClass for the PersistentVolumeClaim.
 - If the agent image is in a private registry, add `imagePullSecrets` to the Deployment's pod spec.
@@ -100,13 +100,13 @@ An agent keeps the certificate it saved, so restarting it or running its install
 - **Expired or damaged:** the agent enrolls with the code it was given.
 - **Revoked**, for example because the site enrolled on another host and then moved back: the agent tries the code once after the server refuses its certificate.
 
-So to bring back an agent that stopped connecting, issue a new code and run the new command in the same place. For Docker, first remove the old container and keep its volume: `docker rm -f tracecat-tunnel-<id>`. The Linux command restarts the `tracecat-tunnel-<id>` service itself. For Kubernetes, apply the new command, which replaces the Secret, then restart the agent so it reads the new code: `kubectl rollout restart deployment/tracecat-tunnel-<id>`.
+So to bring back an agent that stopped connecting, issue a new code and run the new command in the same place. For Docker, first remove the old container and keep its volume: `docker rm -f tracecat-tunnel-<id>`. The Linux command restarts the `tracecat-tunnel-<id>` service itself. For Kubernetes, apply the new command, which replaces the Secret, then restart the agent so it reads the new code: `kubectl rollout restart -n <namespace> deployment/tracecat-tunnel-<id>`.
 
 To start over with a fresh identity instead, also remove the stored certificate:
 
-- Docker: `docker volume rm tracecat-tunnel-<id>`
+- Docker: `docker rm -f tracecat-tunnel-<id> && docker volume rm tracecat-tunnel-<id>`. Docker won't remove a volume while a container still uses it.
 - Linux: stop and disable `tracecat-tunnel-<id>.service`, then delete `/var/lib/tracecat-tunnel-<id>`.
-- Kubernetes: `kubectl delete deployment,pvc -l app.kubernetes.io/instance=tracecat-tunnel-<id>`
+- Kubernetes: `kubectl delete -n <namespace> deployment,pvc -l app.kubernetes.io/instance=tracecat-tunnel-<id>`
 
 Agent certificates last 90 days. The agent renews its certificate before it expires, so you don't rotate anything by hand. Disabling or deleting the tunnel stops the agent from connecting and renewing.
 
@@ -115,12 +115,12 @@ Agent certificates last 90 days. The agent renews its certificate before it expi
 The agent keeps its certificate across upgrades, so you never need a new code to upgrade:
 
 - **Docker:** pull the new agent image, remove the container with `docker rm -f tracecat-tunnel-<id>`, and run the original install command with the new image. The volume keeps the certificate, and the spent code is ignored.
-- **Linux:** run the Linux install command again. It downloads the agent build the tunnel server carries, checks its SHA-256, and restarts the service.
-- **Kubernetes:** set the Deployment's image, for example `kubectl set image deployment/tracecat-tunnel-<id> agent=<new-image>`.
+- **Linux:** open the tunnel's menu, click **Install site agent**, and run the new Linux command. Use the new command, not an older copy: it pins the install script's SHA-256, which changes when the tunnel server is upgraded, so an older command fails its check. The script downloads the agent build the tunnel server carries and restarts the service. The agent keeps its certificate, so the new code goes unused and nothing is revoked.
+- **Kubernetes:** set the Deployment's image, for example `kubectl set image -n <namespace> deployment/tracecat-tunnel-<id> agent=<new-image>`.
 
 ### Troubleshoot native tunnels
 
-An action that a native tunnel refuses fails with an HTTP status, and the tunnel server names the reason in the `X-Tracecat-Tunnel-Error` response header. Read the agent's logs with `docker logs tracecat-tunnel-<id>`, `journalctl -u tracecat-tunnel-<id>`, or `kubectl logs deployment/tracecat-tunnel-<id>`.
+An action that a native tunnel refuses fails with an HTTP status, and the tunnel server names the reason in the `X-Tracecat-Tunnel-Error` response header. Read the agent's logs with `docker logs tracecat-tunnel-<id>`, `journalctl -u tracecat-tunnel-<id>`, or `kubectl logs -n <namespace> deployment/tracecat-tunnel-<id>`.
 
 | Symptom | Fix |
 | :------ | :-- |
