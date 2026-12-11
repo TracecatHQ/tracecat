@@ -149,14 +149,14 @@ class CatalogOverrides(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     models_dev: ModelsDevPin
-    exclude_family: tuple[ExcludeFamilyEntry, ...] = ()
-    exclude: tuple[ExcludeEntry, ...] = ()
-    exclude_logo: tuple[ExcludeLogoEntry, ...] = ()
-    unsupported_price: tuple[UnsupportedPriceEntry, ...] = ()
-    patch: tuple[PatchEntry, ...] = ()
-    alias: tuple[AliasEntry, ...] = ()
-    lifecycle: tuple[LifecycleEntry, ...] = ()
-    retired: tuple[LifecycleEntry, ...] = ()
+    exclude_family: tuple[ExcludeFamilyEntry, ...] = Field(default=())
+    exclude: tuple[ExcludeEntry, ...] = Field(default=())
+    exclude_logo: tuple[ExcludeLogoEntry, ...] = Field(default=())
+    unsupported_price: tuple[UnsupportedPriceEntry, ...] = Field(default=())
+    patch: tuple[PatchEntry, ...] = Field(default=())
+    alias: tuple[AliasEntry, ...] = Field(default=())
+    lifecycle: tuple[LifecycleEntry, ...] = Field(default=())
+    retired: tuple[LifecycleEntry, ...] = Field(default=())
 
     @cached_property
     def retired_keys(self) -> frozenset[ModelKey]:

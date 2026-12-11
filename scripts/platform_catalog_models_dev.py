@@ -38,7 +38,7 @@ class _ModelsDevFields(BaseModel):
 
 class ToolSupport(_ModelsDevFields):
     supported: bool
-    choice: tuple[str, ...] = ()
+    choice: tuple[str, ...] = Field(default=())
 
 
 class ReasoningDefault(_ModelsDevFields):
@@ -48,17 +48,17 @@ class ReasoningDefault(_ModelsDevFields):
 
 class ReasoningSupport(_ModelsDevFields):
     supported: bool
-    toggle: bool = False
-    effort: tuple[str, ...] = ()
+    toggle: bool = Field(default=False)
+    effort: tuple[str, ...] = Field(default=())
     # Only its presence matters: a budget maps to low, medium and high.
-    budget: dict[str, object] | None = None
-    default: ReasoningDefault | None = None
+    budget: dict[str, object] | None = Field(default=None)
+    default: ReasoningDefault | None = Field(default=None)
 
 
 class Capabilities(_ModelsDevFields):
     tools: ToolSupport
     reasoning: ReasoningSupport
-    structured_output: bool = False
+    structured_output: bool = Field(default=False)
 
 
 class Modalities(_ModelsDevFields):
@@ -67,47 +67,47 @@ class Modalities(_ModelsDevFields):
 
 
 class Limit(_ModelsDevFields):
-    context: int | None = None
-    input: int | None = None
-    output: int | None = None
+    context: int | None = Field(default=None)
+    input: int | None = Field(default=None)
+    output: int | None = Field(default=None)
 
 
 class CachePrices(_ModelsDevFields):
-    read: float | None = None
-    write: float | dict[str, float] | None = None
+    read: float | None = Field(default=None)
+    write: float | dict[str, float] | None = Field(default=None)
 
 
 class InputPriceOverride(_ModelsDevFields):
     when: dict[str, object]
-    price: float | None = None
-    cache: CachePrices | None = None
+    price: float | None = Field(default=None)
+    cache: CachePrices | None = Field(default=None)
 
 
 class InputCost(_ModelsDevFields):
     # Prices are per million of this unit.
-    unit: str = "token"
+    unit: str = Field(default="token")
     price: float
-    cache: CachePrices | None = None
-    overrides: tuple[InputPriceOverride, ...] = ()
+    cache: CachePrices | None = Field(default=None)
+    overrides: tuple[InputPriceOverride, ...] = Field(default=())
 
 
 class OutputPriceOverride(_ModelsDevFields):
     when: dict[str, object]
-    price: float | None = None
-    reasoning: float | None = None
+    price: float | None = Field(default=None)
+    reasoning: float | None = Field(default=None)
 
 
 class OutputCost(_ModelsDevFields):
-    unit: str = "token"
+    unit: str = Field(default="token")
     price: float
     # Reasoning tokens bill at the output price when unset.
-    reasoning: float | None = None
-    overrides: tuple[OutputPriceOverride, ...] = ()
+    reasoning: float | None = Field(default=None)
+    overrides: tuple[OutputPriceOverride, ...] = Field(default=())
 
 
 class TextCost(_ModelsDevFields):
-    input: InputCost | None = None
-    output: OutputCost | None = None
+    input: InputCost | None = Field(default=None)
+    output: OutputCost | None = Field(default=None)
 
 
 class CostMultiplier(_ModelsDevFields):
@@ -117,8 +117,8 @@ class CostMultiplier(_ModelsDevFields):
 
 
 class Cost(_ModelsDevFields):
-    text: TextCost | None = None
-    multipliers: tuple[CostMultiplier, ...] = ()
+    text: TextCost | None = Field(default=None)
+    multipliers: tuple[CostMultiplier, ...] = Field(default=())
 
     def text_prices(self) -> tuple[InputCost, OutputCost] | None:
         """The text input and output costs, when both are stated."""
@@ -131,14 +131,14 @@ class Cost(_ModelsDevFields):
 class ModelsDevModel(_ModelsDevFields):
     """A provider model after the models.dev ``base_model`` merge."""
 
-    name: str | None = None
-    type: str = "chat"
-    family: str | None = None
-    status: Literal["alpha", "beta", "deprecated"] | None = None
+    name: str | None = Field(default=None)
+    type: str = Field(default="chat")
+    family: str | None = Field(default=None)
+    status: Literal["alpha", "beta", "deprecated"] | None = Field(default=None)
     modalities: Modalities
     capabilities: Capabilities
-    limit: Limit = Limit()
-    cost: Cost | None = None
+    limit: Limit = Field(default=Limit())
+    cost: Cost | None = Field(default=None)
     # Read only for tool choice modes, which an API can add.
     api: dict[str, object] = Field(default_factory=dict)
 
@@ -158,7 +158,7 @@ class ModelsDevProvider(_ModelsDevFields):
 
     name: str
     # Base URL of the provider's default API; unset when its SDK supplies one.
-    api: str | None = None
+    api: str | None = Field(default=None)
 
 
 def _effort_level(effort: str) -> ReasoningLevel:

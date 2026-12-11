@@ -147,6 +147,7 @@ def _single_operator(condition: object) -> tuple[str, object]:
     """A models.dev condition's one operator and its operand."""
     match condition:
         case Mapping() if len(condition) == 1:
+            # isinstance(Mapping) leaves keys unknown; TOML keys are strings.
             [(name, operand)] = cast(Mapping[str, object], condition).items()
             return name, operand
         case _:
@@ -210,6 +211,7 @@ def _time_predicate(when: object) -> _TimePredicate:
         raise UnsupportedPriceError(f"Unsupported price condition {when!r}")
     clauses = [
         _time_clause(str(key), condition)
+        # isinstance(Mapping) leaves keys unknown; TOML keys are strings.
         for key, condition in cast(Mapping[str, object], when).items()
     ]
     return lambda day, minute: all(clause(day, minute) for clause in clauses)
@@ -379,6 +381,7 @@ def _factor_at(factor: float | Mapping[str, Any], path: Iterable[str]) -> Decima
     for key in path:
         if not isinstance(node, Mapping):
             break
+        # isinstance(Mapping) leaves keys unknown; TOML keys are strings.
         node = cast(Mapping[str, object], node).get(key, 1)
     match node:
         case int() | float():
