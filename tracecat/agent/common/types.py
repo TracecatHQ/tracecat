@@ -227,6 +227,11 @@ class SandboxAgentConfig(BaseModel):
     catalog_id: uuid.UUID | None = None
     base_url: str | None = None
     passthrough: bool = False
+    # Set by the executor from the catalog row; unset in activity input.
+    max_input_tokens: int | None = Field(default=None)
+    """Context window of the model in tokens, when its catalog row has one."""
+    max_output_tokens: int | None = Field(default=None)
+    """Most tokens the model may emit per request, when its catalog row has one."""
 
     # Agent
     instructions: str | None = None

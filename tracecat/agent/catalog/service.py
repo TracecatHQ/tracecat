@@ -22,8 +22,17 @@ from tracecat.agent.bedrock import (
     resolve_foundation_model_id,
 )
 from tracecat.agent.catalog.lifecycle import read_platform_model_lifecycle
+from tracecat.agent.catalog.model_lookup import (
+    selected_model_row,
+    visible_to_organization,
+)
 from tracecat.agent.catalog.schemas import AgentCatalogRead
-from tracecat.agent.catalog.types import ModelKey, ModelLifecycle, ModelReplacement
+from tracecat.agent.catalog.types import (
+    ModelKey,
+    ModelLifecycle,
+    ModelReplacement,
+    ModelSelection,
+)
 from tracecat.audit.logger import audit_log
 from tracecat.auth.types import Role
 from tracecat.authz.controls import require_scope
@@ -134,13 +143,7 @@ class AgentCatalogService(BaseService):
             TracecatNotFoundError: No matching row.
         """
         stmt = select(AgentCatalog).where(
-            and_(
-                AgentCatalog.id == catalog_id,
-                sa.or_(
-                    AgentCatalog.organization_id == org_id,
-                    AgentCatalog.organization_id.is_(None),
-                ),
-            )
+            and_(AgentCatalog.id == catalog_id, visible_to_organization(org_id))
         )
         row = (await self.session.execute(stmt)).scalar_one_or_none()
         if row is None:
@@ -167,10 +170,7 @@ class AgentCatalogService(BaseService):
             exists().where(
                 AgentCatalog.id == catalog_id,
                 AgentCatalog.id.in_(enabled_catalog_ids),
-                sa.or_(
-                    AgentCatalog.organization_id == org_id,
-                    AgentCatalog.organization_id.is_(None),
-                ),
+                visible_to_organization(org_id),
             )
         )
         return bool(await self.session.scalar(stmt))
@@ -201,10 +201,7 @@ class AgentCatalogService(BaseService):
             .where(
                 AgentCatalog.id.in_(catalog_ids),
                 AgentCatalog.id.in_(enabled_catalog_ids),
-                sa.or_(
-                    AgentCatalog.organization_id == org_id,
-                    AgentCatalog.organization_id.is_(None),
-                ),
+                visible_to_organization(org_id),
             )
             .order_by(AgentCatalog.id.asc())
         )
@@ -256,10 +253,7 @@ class AgentCatalogService(BaseService):
                     AgentCatalog.model_name,
                 ).in_(models),
                 AgentCatalog.id.in_(enabled_catalog_ids),
-                sa.or_(
-                    AgentCatalog.organization_id == org_id,
-                    AgentCatalog.organization_id.is_(None),
-                ),
+                visible_to_organization(org_id),
             )
             .order_by(
                 AgentCatalog.model_provider.asc(),
@@ -357,10 +351,7 @@ class AgentCatalogService(BaseService):
                 AgentCatalog.model_provider == model_provider,
                 AgentCatalog.model_name == model_name,
                 AgentCatalog.id.in_(enabled_catalog_ids),
-                sa.or_(
-                    AgentCatalog.organization_id == org_id,
-                    AgentCatalog.organization_id.is_(None),
-                ),
+                visible_to_organization(org_id),
             )
             # Org-owned rows win over platform rows (NULL org). ``id`` is the
             # tiebreaker so the choice is stable across calls/replays.
@@ -488,15 +479,6 @@ class AgentCatalogService(BaseService):
         catalog_id: UUID | None,
     ) -> tuple[ModelKey, ModelLifecycle] | None:
         """Return the platform model's identity and lifecycle, if it has one."""
-        row_filter = (
-            AgentCatalog.id == catalog_id
-            if catalog_id is not None
-            else and_(
-                AgentCatalog.organization_id.is_(None),
-                AgentCatalog.model_provider == model_provider,
-                AgentCatalog.model_name == model_name,
-            )
-        )
         row = (
             await self.session.execute(
                 select(
@@ -504,7 +486,11 @@ class AgentCatalogService(BaseService):
                     AgentCatalog.model_provider,
                     AgentCatalog.model_name,
                     AgentCatalog.model_metadata,
-                ).where(row_filter)
+                ).where(
+                    selected_model_row(
+                        ModelSelection(catalog_id, model_provider, model_name)
+                    )
+                )
             )
         ).one_or_none()
         if row is None:
@@ -529,12 +515,7 @@ class AgentCatalogService(BaseService):
         """List catalog entries with filtering and cursor pagination."""
         conditions: list[Any] = []
         if org_id is not None:
-            conditions.append(
-                sa.or_(
-                    AgentCatalog.organization_id == org_id,
-                    AgentCatalog.organization_id.is_(None),
-                )
-            )
+            conditions.append(visible_to_organization(org_id))
         return await self._list_catalog(
             conditions=conditions,
             provider_filter=provider_filter,

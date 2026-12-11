@@ -52,6 +52,7 @@ from tracecat.agent.error_policy import (
     agent_executor_timed_out,
     agent_executor_unclassified,
     agent_llm_budget_exceeded,
+    agent_llm_context_window_exceeded,
     agent_llm_gateway_auth_failed,
     agent_llm_gateway_unavailable,
     agent_llm_gateway_unreachable,
@@ -71,7 +72,10 @@ from tracecat.agent.gateway_providers import (
     CUSTOM_MODEL_PROVIDER_SLUG,
     resolve_gateway_provider_config,
 )
-from tracecat.agent.llm_routing import get_litellm_route_model
+from tracecat.agent.llm_routing import (
+    get_agent_request_model,
+    get_subagent_request_model,
+)
 from tracecat.agent.metrics import UNKNOWN_LABEL, record_llm_ttft
 from tracecat.agent.observability import get_load_tracker
 from tracecat.agent.sandbox.llm_usage_meter import (
@@ -85,7 +89,6 @@ from tracecat.agent.sandbox.tool_use_rewrite import (
     sanitize_messages_response_body,
 )
 from tracecat.agent.tokens import verify_llm_token
-from tracecat.agent.types import AgentConfig
 from tracecat.agent.usage.types import LLMCallTarget
 from tracecat.exceptions import TracecatAuthorizationError
 from tracecat.logger import logger
@@ -371,10 +374,18 @@ def _http_error_classification(
     route_is_direct: bool,
     body: bytes = b"",
     model: str | None = None,
+    max_input_tokens: int | None = None,
 ) -> RuntimeErrorClassification:
     # Only machine-readable fields participate in classification. Never infer
     # budget or auth origin from provider messages (which can contain secrets).
     error_type, error_code = _error_object_strings(body)
+    if status_code == 400 and (
+        error_type == "tracecat_llm_context_window_exceeded"
+        or error_code == "context_length_exceeded"
+    ):
+        return agent_llm_context_window_exceeded(
+            model=model, max_input_tokens=max_input_tokens
+        )
     is_auth_status = status_code in {401, 403}
     if not route_is_direct and is_auth_status:
         if error_type == "tracecat_llm_token_invalid":
@@ -820,6 +831,8 @@ class LLMRoutingPlan:
 
     managed_route: LLMRoute
     direct_routes: dict[str, LLMRoute]
+    max_input_tokens_by_model: dict[str, int] = field(default_factory=dict)
+    """Context window of each agent's model, keyed by exact request model."""
 
     def __post_init__(self) -> None:
         # Direct routes are stored in catalog-friendly OpenAI-compatible form
@@ -834,6 +847,12 @@ class LLMRoutingPlan:
                 for model_key, route in self.direct_routes.items()
             },
         )
+
+    def max_input_tokens_for(self, request_model: object) -> int | None:
+        """Return the context window of the agent that sends ``request_model``."""
+        if not isinstance(request_model, str):
+            return None
+        return self.max_input_tokens_by_model.get(request_model)
 
     def resolve(self, request_model: object) -> LLMRoute:
         """Return the route for one request model.
@@ -904,7 +923,7 @@ def _normalize_direct_route(route: LLMRoute) -> LLMRoute:
 
 
 def build_llm_routing_plan(
-    config: AgentConfig | SandboxAgentConfig,
+    config: SandboxAgentConfig,
     subagents: Sequence[SandboxSubagentConfig] = (),
 ) -> LLMRoutingPlan:
     """Build the socket proxy routing table from each agent's model config.
@@ -937,11 +956,33 @@ def build_llm_routing_plan(
             local_provider_cleanup=not subagents,
         ),
         direct_routes=_direct_passthrough_routes(config, subagents),
+        max_input_tokens_by_model=_max_input_tokens_by_model(config, subagents),
     )
 
 
+def _max_input_tokens_by_model(
+    config: SandboxAgentConfig,
+    subagents: Sequence[SandboxSubagentConfig],
+) -> dict[str, int]:
+    """Key each agent's context window by the model string its requests send.
+
+    Agents sharing a request model share a route, so it keeps the smallest window.
+    """
+    sized = [(get_agent_request_model(config), config.max_input_tokens)] + [
+        (get_subagent_request_model(subagent), subagent.config.max_input_tokens)
+        for subagent in subagents
+    ]
+    windows: dict[str, int] = {}
+    for request_model, max_input_tokens in sized:
+        if max_input_tokens is not None:
+            windows[request_model] = min(
+                windows.get(request_model, max_input_tokens), max_input_tokens
+            )
+    return windows
+
+
 def _direct_passthrough_routes(
-    config: AgentConfig | SandboxAgentConfig,
+    config: SandboxAgentConfig,
     subagents: Sequence[SandboxSubagentConfig],
 ) -> dict[str, LLMRoute]:
     """Build direct passthrough routes from each agent's own model config.
@@ -962,8 +1003,7 @@ def _direct_passthrough_routes(
     """
     routes: dict[str, LLMRoute] = {}
     if config.passthrough:
-        # Root routing is keyed by the model string the root agent sends.
-        routes[config.model_name] = _direct_passthrough_route(
+        routes[get_agent_request_model(config)] = _direct_passthrough_route(
             config.base_url,
             model_provider=config.model_provider,
             catalog_id=config.catalog_id,
@@ -975,12 +1015,7 @@ def _direct_passthrough_routes(
             continue
         # Subagents usually send a synthetic scoped model key. If that subagent
         # is passthrough, the scoped key should direct-route to its own gateway.
-        request_model = subagent.model_route or get_litellm_route_model(
-            model_provider=subagent_config.model_provider,
-            model_name=subagent_config.model_name,
-            passthrough=True,
-        )
-        routes[request_model] = _direct_passthrough_route(
+        routes[get_subagent_request_model(subagent)] = _direct_passthrough_route(
             subagent_config.base_url,
             model_provider=subagent_config.model_provider,
             catalog_id=subagent_config.catalog_id,
@@ -2168,6 +2203,9 @@ class LLMSocketProxy:
                                         if isinstance(request_model, str)
                                         and len(request_model) <= 128
                                         else None
+                                    ),
+                                    max_input_tokens=self.routing_plan.max_input_tokens_for(
+                                        request_model
                                     ),
                                 )
                                 if (

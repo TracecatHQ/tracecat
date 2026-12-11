@@ -32,6 +32,7 @@ from claude_agent_sdk.types import (
 )
 
 import tracecat.agent.runtime.claude_code.runtime as runtime_module
+from tracecat.agent.catalog.model_lookup import MIN_AGENT_CONTEXT_WINDOW_TOKENS
 from tracecat.agent.common.exceptions import (
     AgentPreparationError,
     AgentSandboxProcessExitError,
@@ -1155,6 +1156,67 @@ class TestClaudeAgentRuntimeRun:
                 {"CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS"},
                 id="passthrough-keeps-betas",
             ),
+            pytest.param(
+                {"model_provider": "openai", "max_input_tokens": 272_000},
+                {
+                    "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "272000",
+                    "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "272000",
+                },
+                set(),
+                id="first-party-window-from-catalog",
+            ),
+            pytest.param(
+                {"model_provider": "openai"},
+                {},
+                {
+                    "CLAUDE_CODE_MAX_CONTEXT_TOKENS",
+                    "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
+                    "CLAUDE_CODE_MAX_OUTPUT_TOKENS",
+                },
+                id="first-party-without-catalog-limits",
+            ),
+            pytest.param(
+                {
+                    "model_provider": "custom-model-provider",
+                    "max_input_tokens": 262_144,
+                },
+                {
+                    "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "262144",
+                    "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "262144",
+                },
+                set(),
+                id="gateway-window-from-catalog-replaces-fallback",
+            ),
+            pytest.param(
+                {
+                    "model_provider": "mistral",
+                    "max_input_tokens": MIN_AGENT_CONTEXT_WINDOW_TOKENS,
+                },
+                {
+                    "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "64000",
+                    "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "64000",
+                },
+                set(),
+                id="small-window-is-not-rounded-up",
+            ),
+            pytest.param(
+                {"model_provider": "custom-model-provider"},
+                {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "128000"},
+                {"CLAUDE_CODE_MAX_CONTEXT_TOKENS"},
+                id="gateway-without-catalog-window-keeps-fallback",
+            ),
+            pytest.param(
+                {"max_output_tokens": 8_192},
+                {"CLAUDE_CODE_MAX_OUTPUT_TOKENS": "8192"},
+                set(),
+                id="small-output-cap-lowers-max-tokens",
+            ),
+            pytest.param(
+                {"max_output_tokens": 128_000},
+                {},
+                {"CLAUDE_CODE_MAX_OUTPUT_TOKENS"},
+                id="large-output-cap-keeps-cli-default",
+            ),
         ],
     )
     def test_sdk_env(
@@ -1258,6 +1320,84 @@ class TestClaudeAgentRuntimeRun:
         assert env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] == "1"
         assert env["CLAUDE_CODE_ENABLE_TELEMETRY"] == "1"
         assert env["OTEL_TRACES_EXPORTER"] == "otlp"
+
+    @pytest.mark.parametrize(
+        ("root_update", "subagent_update", "expected"),
+        [
+            pytest.param(
+                {"model_provider": "openai", "max_input_tokens": 1_000_000},
+                {"model_provider": "openai", "max_input_tokens": 128_000},
+                {
+                    "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "128000",
+                    "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "128000",
+                },
+                id="smaller-subagent-window-wins",
+            ),
+            pytest.param(
+                {"model_provider": "openai", "max_input_tokens": 400_000},
+                {"model_provider": "custom-model-provider"},
+                {
+                    "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "128000",
+                    "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "128000",
+                },
+                id="unsized-gateway-subagent-counts-at-fallback",
+            ),
+            pytest.param(
+                {"model_provider": "openai", "max_input_tokens": 1_000_000},
+                {"model_provider": "openai"},
+                {
+                    "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "200000",
+                    "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "200000",
+                },
+                id="unsized-subagent-counts-at-cli-default",
+            ),
+            pytest.param(
+                {"model_provider": "openai"},
+                {"model_provider": "custom-model-provider"},
+                {
+                    "CLAUDE_CODE_MAX_CONTEXT_TOKENS": None,
+                    "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "128000",
+                },
+                id="unsized-gateway-subagent-sets-fallback-compact-window",
+            ),
+            pytest.param(
+                {"max_output_tokens": 64_000},
+                {"max_output_tokens": 16_384},
+                {"CLAUDE_CODE_MAX_OUTPUT_TOKENS": "16384"},
+                id="smaller-subagent-output-cap-wins",
+            ),
+        ],
+    )
+    def test_sdk_env_sizes_for_the_smallest_agent(
+        self,
+        sample_init_payload: RuntimeInitPayload,
+        root_update: dict[str, Any],
+        subagent_update: dict[str, Any],
+        expected: dict[str, str | None],
+    ) -> None:
+        payload = replace(
+            sample_init_payload,
+            config=sample_init_payload.config.model_copy(update=root_update),
+            subagents=[
+                SandboxSubagentConfig(
+                    alias="analyst",
+                    description="Analyze.",
+                    prompt="Analyze.",
+                    config=SandboxAgentConfig.model_validate(
+                        {
+                            "model_name": "synthetic-child",
+                            "model_provider": "openai",
+                            **subagent_update,
+                        }
+                    ),
+                    mcp_auth_token="synthetic-token",
+                )
+            ],
+        )
+
+        env = ClaudeAgentRuntime._sdk_env(payload)
+
+        assert {key: env.get(key) for key in expected} == expected
 
     @pytest.mark.anyio
     async def test_general_purpose_agent_tool_is_always_available(
