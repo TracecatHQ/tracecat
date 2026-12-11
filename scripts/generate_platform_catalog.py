@@ -39,6 +39,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 # Light runtime modules only: the generator never imports the DB engine.
 from tracecat.agent.catalog.bundled import parse_retired_models
+from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.catalog.lifecycle import LIFECYCLE_METADATA_KEY
 from tracecat.agent.catalog.types import (
     ModelKey,
@@ -53,18 +54,6 @@ from tracecat.agent.catalog.types import (
 type TomlTable = dict[str, Any]
 # A provider model by its models.dev provider directory and model ID.
 type ProviderModelId = tuple[str, str]
-
-
-class ReasoningLevel(StrEnum):
-    """Reasoning effort a model accepts; member order (none to most) ranks levels."""
-
-    OFF = "off"
-    MINIMAL = "minimal"
-    LOW = "low"
-    MEDIUM = "medium"
-    HIGH = "high"
-    XHIGH = "xhigh"
-    MAX = "max"
 
 
 class _ModelsDevFields(BaseModel):
