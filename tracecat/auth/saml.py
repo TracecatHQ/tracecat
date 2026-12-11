@@ -20,9 +20,8 @@ Security and policy gates:
   one-time SAML request record with expiry.
 - RelayState embeds org ID so ACS can select org-scoped configuration without
   trusting query/body parameters.
-- `/acs` requires the `tracecat-ui` service role, validates RelayState exists
-  and is not expired, validates `InResponseTo`, and deletes used request rows to
-  prevent replay.
+- `/acs` validates RelayState exists and is not expired, validates
+  `InResponseTo`, and deletes used request rows to prevent replay.
 - Assertion email is selected from known claims and then validated against the
   org-domain allowlist. SAML sign-in is denied when an org has no active
   allowlisted domains, except for first-user superadmin bootstrap in the
@@ -50,11 +49,11 @@ from typing import TYPE_CHECKING, Annotated, Any
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response, status
 from fastapi_users.exceptions import UserAlreadyExists
 from pydantic import BaseModel
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.api.common import bootstrap_role, get_default_organization_id
-from tracecat.auth.dependencies import ServiceRole, verify_auth_type
+from tracecat.auth.dependencies import verify_auth_type
 from tracecat.auth.domain_policy import (
     is_domain_allowed_for_org,
 )
@@ -659,23 +658,17 @@ async def sso_acs(
     user_manager: UserManagerDep,
     strategy: AuthBackendStrategyDep,
     db_session: AsyncDBSession,
-    role: ServiceRole,
 ) -> Response:
     """Handle the SAML SSO response from the IdP post-authentication."""
-
-    if role.service_id != "tracecat-ui":
-        logger.warning(
-            f"SAML ACS accessed by unexpected service: '{role.service_id}'. "
-            f"Expected 'tracecat-ui' for enhanced security."
-        )
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Forbidden",
-        )
-
-    logger.info("SAML ACS endpoint called")
-    logger.info(f"Configured SAML ACS URL: {SAML_PUBLIC_ACS_URL}")
-    logger.info(f"Received RelayState: '{relay_state}' (type: {type(relay_state)})")
+    # Share the request AsyncDBSession with user_manager and strategy so ACS
+    # holds one main-pool connection and starts in deny-default RLS mode.
+    # Pre-validation reads touch only non-RLS tables (organization,
+    # saml_request_data); set_rls_context binds the validated org below.
+    logger.info(
+        "SAML ACS endpoint called",
+        configured_acs_url=SAML_PUBLIC_ACS_URL,
+        relay_state_length=len(relay_state),
+    )
 
     organization_id = parse_relay_state_org_id(relay_state)
     if organization_id is None:
@@ -711,8 +704,16 @@ async def sso_acs(
     )
 
     # Load IdP metadata after RelayState validation so ACS config is tied to the
-    # validated org context.
+    # validated org context, then re-bind the session to that org with
+    # bypass=False because get_setting uses bootstrap_role internally.
     saml_idp_metadata_url = await get_org_saml_metadata_url(db_session, organization_id)
+    await set_rls_context(
+        db_session,
+        org_id=organization_id,
+        workspace_id=None,
+        user_id=None,
+        bypass=False,
+    )
     client = await create_saml_client(saml_idp_metadata_url)
 
     # Retrieve stored SAML requests to populate outstanding_queries.
@@ -791,14 +792,22 @@ async def sso_acs(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Authentication failed"
         )
 
-    # Retrieve stored data from the database
-    # Use a fresh query to ensure we have the most current data
-    stmt = select(SAMLRequestData).where(SAMLRequestData.id == in_response_to)
-    result = await db_session.execute(stmt)
-    stored_request_data = result.scalar_one_or_none()
+    # Atomically consume the stored request row scoped by both InResponseTo and
+    # RelayState so concurrent replays fail and mismatched assertions cannot
+    # delete another pending login request.
+    consume_stmt = (
+        delete(SAMLRequestData)
+        .where(
+            SAMLRequestData.id == in_response_to,
+            SAMLRequestData.relay_state == relay_state,
+        )
+        .returning(SAMLRequestData)
+    )
+    stored_request_data = (await db_session.execute(consume_stmt)).scalar_one_or_none()
+    await db_session.commit()
 
     if not stored_request_data:
-        logger.error("Unknown or expired SAML request ID")
+        logger.error("Unknown, expired, or mismatched SAML request ID")
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Authentication failed"
         )
@@ -806,28 +815,9 @@ async def sso_acs(
     # Check if the request has expired
     if datetime.now(UTC) > stored_request_data.expires_at:
         logger.error("Expired SAML request ID")
-        # Clean up expired entry
-        await db_session.delete(stored_request_data)
-        await db_session.commit()
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Authentication failed"
         )
-
-    stored_relay_state = stored_request_data.relay_state
-    logger.info("Performing relay state validation")
-
-    if relay_state != stored_relay_state:
-        logger.error("SAML relay state mismatch")
-        # Clean up entry even on relay state mismatch to prevent reuse
-        await db_session.delete(stored_request_data)
-        await db_session.commit()
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail="Authentication failed"
-        )
-
-    # Delete the used request data to prevent replay attacks
-    await db_session.delete(stored_request_data)
-    await db_session.commit()
 
     logger.info("SAML response validated successfully")
 

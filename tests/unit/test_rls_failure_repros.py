@@ -575,9 +575,19 @@ def test_connect_provider_uses_bypass_session_for_global_oauth_state_cleanup() -
 
 def test_saml_acs_primes_rls_context_before_org_scoped_queries() -> None:
     source = inspect.getsource(sso_acs)
-    assert "await set_rls_context(" in source
+    assert "db_session: AsyncDBSession," in source
+    assert "AsyncDBSessionBypass" not in source
+    assert "ServiceRole" not in source
+    assert "bypass=True" not in source
     assert "organization_id = parse_relay_state_org_id" in source
-    assert "get_org_saml_metadata_url(db_session, organization_id)" in source
+    before_metadata, sep, after_metadata = source.partition(
+        "get_org_saml_metadata_url(db_session, organization_id)"
+    )
+    assert sep
+    assert "await set_rls_context(" in before_metadata
+    assert "bypass=False" in before_metadata.split("await set_rls_context(", 1)[1]
+    assert "await set_rls_context(" in after_metadata
+    assert "bypass=False" in after_metadata.split("await set_rls_context(", 1)[1]
 
 
 @pytest.mark.anyio

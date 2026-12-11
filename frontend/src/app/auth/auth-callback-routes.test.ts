@@ -53,7 +53,40 @@ describe("authentication callback attribution", () => {
     expect(headers.get("x-forwarded-for")).toBe("198.51.100.20")
   })
 
-  it("forwards SAML attribution with service headers", async () => {
+  it("forwards SAML attribution without requiring TRACECAT__SERVICE_KEY or sending service headers", async () => {
+    delete process.env.TRACECAT__SERVICE_KEY
+    const fetchMock = jest
+      .spyOn(global, "fetch")
+      .mockResolvedValueOnce(infoResponse())
+      .mockResolvedValueOnce(authResponse())
+    const formData = new FormData()
+    formData.set("SAMLResponse", "synthetic-response")
+    formData.set("RelayState", "synthetic-relay-state")
+    const request = new NextRequest("http://localhost/auth/saml/acs", {
+      method: "POST",
+      body: formData,
+      headers: ATTRIBUTION_HEADERS,
+    })
+
+    const response = await samlCallback(request)
+
+    expect(response.status).toBe(303)
+    const fetchInit = fetchMock.mock.calls[1][1]
+    const body = fetchInit?.body
+    expect(body).toBeInstanceOf(FormData)
+    if (body instanceof FormData) {
+      expect(body.get("SAMLResponse")).toBe("synthetic-response")
+      expect(body.get("RelayState")).toBe("synthetic-relay-state")
+    }
+    const headers = new Headers(fetchInit?.headers)
+    expect(headers.get("user-agent")).toBe("SyntheticBrowser/1.0")
+    expect(headers.get("x-forwarded-for")).toBe("198.51.100.20")
+    expect(headers.get("x-tracecat-role-type")).toBeNull()
+    expect(headers.get("x-tracecat-role-service-id")).toBeNull()
+    expect(headers.get("x-tracecat-service-key")).toBeNull()
+  })
+
+  it("omits service headers on SAML ACS even when TRACECAT__SERVICE_KEY is set", async () => {
     process.env.TRACECAT__SERVICE_KEY = "synthetic-service-key"
     const fetchMock = jest
       .spyOn(global, "fetch")
@@ -70,11 +103,9 @@ describe("authentication callback attribution", () => {
     await samlCallback(request)
 
     const headers = new Headers(fetchMock.mock.calls[1][1]?.headers)
-    expect(headers.get("user-agent")).toBe("SyntheticBrowser/1.0")
-    expect(headers.get("x-forwarded-for")).toBe("198.51.100.20")
-    expect(headers.get("x-tracecat-role-type")).toBe("service")
-    expect(headers.get("x-tracecat-role-service-id")).toBe("tracecat-ui")
-    expect(headers.get("x-tracecat-service-key")).toBe("synthetic-service-key")
+    expect(headers.get("x-tracecat-role-type")).toBeNull()
+    expect(headers.get("x-tracecat-role-service-id")).toBeNull()
+    expect(headers.get("x-tracecat-service-key")).toBeNull()
   })
 })
 
