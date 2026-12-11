@@ -83,7 +83,7 @@ class AgentWorkflowArgs(BaseModel):
         A preset run uses the session's preset; an inline config carries its own.
         """
         config = self.agent_args.config
-        if self.agent_args.preset_slug or config is None:
+        if self.agent_args.preset_slug is not None or config is None:
             return self.agent_preset_id
         # Configs built by an older release, or replayed from one, lack the preset id.
         return config.preset_id or self.agent_preset_id

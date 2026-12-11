@@ -299,6 +299,29 @@ async def test_resolve_agent_preset_config_activity_preserves_default_model_erro
 
 
 @pytest.mark.anyio
+async def test_legacy_slug_only_preset_resolution_checks_the_preset_bound_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Older histories name the preset by slug only; the check still uses its key."""
+    preset_id = uuid.uuid4()
+    _patch_preset_service(
+        monkeypatch,
+        resolve_agent_preset_config=AsyncMock(
+            return_value=AgentConfig(
+                model_name="gpt-4o", model_provider="openai", preset_id=preset_id
+            )
+        ),
+    )
+    resolve = _patch_provider_credentials(monkeypatch)
+
+    await resolve_agent_preset_config_activity(
+        ResolveAgentPresetConfigActivityInput(role=_role(), preset_slug="triage")
+    )
+
+    assert _resolved_for(resolve) == [("openai", preset_id, None)]
+
+
+@pytest.mark.anyio
 async def test_resolve_agent_preset_config_keeps_whole_tool_tunnel_map(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

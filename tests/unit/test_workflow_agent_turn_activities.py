@@ -15,7 +15,7 @@ import uuid
 from collections.abc import AsyncIterator, Iterator, Sequence
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import ANY, AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 from temporalio import workflow
@@ -821,8 +821,8 @@ async def test_gateway_provider_uses_the_organizations_endpoint() -> None:
     ):
         await _prepare(args)
     resolve.assert_awaited_once_with(
-        ANY,
-        ANY,
+        service.session,
+        service.role,
         catalog_id=catalog_id,
         model_provider="custom-model-provider",
         preset_id=None,

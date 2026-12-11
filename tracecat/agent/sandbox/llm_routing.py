@@ -108,6 +108,7 @@ async def materialize_routing_plan(
                     route,
                     base_url=_normalize_passthrough_base_url(runtime.base_url),
                     authorization=authorization,
+                    upstream_model_name=runtime.model_name or route.upstream_model_name,
                 )
     else:
         for route_key, route in plan.direct_routes.items():

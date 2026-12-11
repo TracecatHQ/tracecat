@@ -859,7 +859,7 @@ class TestCaseCommentsService:
                 AsyncMock(
                     side_effect=lambda *_, catalog_id, **__: (
                         ResolvedProviderCredentials(
-                            source=ProviderCredentialSource.ORG_DEFAULT,
+                            source=ProviderCredentialSource.WORKSPACE_SECRET,
                             values={"OPENAI_API_KEY": "test-key"},
                         ),
                         catalog_id,

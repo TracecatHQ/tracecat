@@ -672,7 +672,7 @@ async def test_comment_mention_runs_agent_and_posts_reply(
     temporal_client_mock = AsyncMock()
     monkeypatch.setattr(invocation_queue, "get_temporal_client", temporal_client_mock)
     resolved = ResolvedProviderCredentials(
-        source=ProviderCredentialSource.ORG_DEFAULT,
+        source=ProviderCredentialSource.WORKSPACE_SECRET,
         values={"OPENAI_API_KEY": "test-key"},
     )
     monkeypatch.setattr(

@@ -344,6 +344,9 @@ async def test_resolve_default_model_target_and_complete_with_target() -> None:
         catalog_id=catalog_id,
         passthrough=False,
     )
+    mgmt_svc.resolve_provider_credentials.assert_awaited_once_with(
+        "openai", preset_id=None, catalog_id=catalog_id
+    )
 
     call_litellm = AsyncMock(return_value=' "Triage login failures" ')
     agent_session_id = uuid.uuid4()

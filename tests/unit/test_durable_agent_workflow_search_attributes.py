@@ -859,6 +859,8 @@ async def test_llm_token_and_config_preflight_carry_the_run_preset() -> None:
     [
         ("triage", "config", "session"),
         (None, "config", "config"),
+        # An empty slug still runs the session's preset.
+        ("", "config", "session"),
         # Configs built by an older release carry no preset id.
         (None, None, "session"),
     ],

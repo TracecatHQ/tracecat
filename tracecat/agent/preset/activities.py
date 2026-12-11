@@ -384,6 +384,9 @@ async def _resolve_root_agent_config(
                 resolve_subagents=False,
             )
             payload = agent_config_to_payload(preset_config)
+            # Older histories name the preset by slug only.
+            if preset_id is None:
+                preset_id = preset_config.preset_id
         case AgentConfigPayload() as config:
             payload = await _apply_model_replacement(service.session, role, config)
         case unreachable:

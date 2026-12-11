@@ -4495,6 +4495,48 @@ async def test_materialize_resolves_each_route_key_and_endpoint_for_its_preset(
 
 
 @pytest.mark.anyio
+async def test_materialize_sends_the_custom_provider_current_model_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A custom provider secret renaming its model applies on the next turn."""
+
+    async def resolve(
+        provider: str, *, preset_id: uuid.UUID | None, catalog_id: uuid.UUID | None
+    ) -> ResolvedProviderCredentials:
+        del provider, preset_id, catalog_id
+        return ResolvedProviderCredentials(
+            source=ProviderCredentialSource.WORKSPACE_SECRET,
+            values={
+                "CUSTOM_MODEL_PROVIDER_BASE_URL": "https://current.example.com/v1",
+                "CUSTOM_MODEL_PROVIDER_MODEL_NAME": "current-model",
+                "CUSTOM_MODEL_PROVIDER_PASSTHROUGH": "true",
+            },
+        )
+
+    @contextlib.asynccontextmanager
+    async def with_session(_role: Role) -> AsyncIterator[Any]:
+        yield SimpleNamespace(resolve_provider_credentials=resolve)
+
+    monkeypatch.setattr(
+        llm_routing.AgentManagementService, "with_session", with_session
+    )
+    plan = build_llm_routing_plan(
+        _direct_route_config("custom-model-provider", None), []
+    )
+    plan.direct_routes["synthetic-root"] = replace(
+        plan.direct_routes["synthetic-root"], upstream_model_name="stale-model"
+    )
+
+    materialized = await materialize_routing_plan(plan, _EXECUTOR_ROLE)
+
+    route = materialized.direct_routes["synthetic-root"]
+    assert (route.base_url, route.upstream_model_name) == (
+        "https://current.example.com",
+        "current-model",
+    )
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize(
     ("provider", "token_kind", "preparation_fails"),
     [
