@@ -584,6 +584,8 @@ export const UDFIcons: Record<string, (props: CustomIconProps) => JSX.Element> =
     "tools.microsoft_defender_cloud": createIconRenderer(MicrosoftDefenderIcon),
     "tools.microsoft_defender_xdr": createIconRenderer(MicrosoftDefenderIcon),
     "tools.microsoft_entra": createIconRenderer(MicrosoftEntraIcon),
+    "tools.microsoft_intune": createIconRenderer(MicrosoftIntuneIcon),
+    "tools.microsoft_onedrive": createIconRenderer(MicrosoftOneDriveIcon),
     "tools.microsoft_graph_sdk": createIconRenderer(MicrosoftGraphIcon),
     "tools.microsoft_graph_security": createIconRenderer(MicrosoftGraphIcon),
     "tools.microsoft_outlook": createIconRenderer(MicrosoftOutlookIcon),
@@ -918,6 +920,16 @@ export const providerIcons: Record<
   microsoft_entra: ({ className, ...rest }) => (
     <div className={className}>
       <MicrosoftEntraIcon {...rest} />
+    </div>
+  ),
+  microsoft_intune: ({ className, ...rest }) => (
+    <div className={className}>
+      <MicrosoftIntuneIcon {...rest} />
+    </div>
+  ),
+  microsoft_onedrive: ({ className, ...rest }) => (
+    <div className={className}>
+      <MicrosoftOneDriveIcon {...rest} />
     </div>
   ),
   microsoft_teams: ({ className, ...rest }) => (
@@ -2430,6 +2442,9 @@ export function MicrosoftEntraIcon({ className, ...rest }: IconProps) {
  */
 const MICROSOFT_GRAPH_CLIP_ID = "tracecat-microsoft-graph-clip"
 const MICROSOFT_OUTLOOK_GRADIENT_ID = "tracecat-microsoft-outlook-gradient"
+const MICROSOFT_INTUNE_SCREEN_GRADIENT_ID = "tracecat-microsoft-intune-screen"
+const MICROSOFT_INTUNE_STAND_GRADIENT_ID = "tracecat-microsoft-intune-stand"
+const MICROSOFT_INTUNE_USER_GRADIENT_ID = "tracecat-microsoft-intune-user"
 
 /**
  * Microsoft Graph product mark, also used for Microsoft Graph Security.
@@ -2581,6 +2596,145 @@ export function MicrosoftOutlookIcon({ className, ...rest }: IconProps) {
       <path
         opacity="0.05"
         d="M57.96875,55.49316a2.53779,2.53779,0,0,0,.69873-.75732L39.36475,44.13965c-.06446.03662-.12989.07178-.19776.10351A2.7542,2.7542,0,0,1,38,44.5l-.05518-.001Z"
+      />
+    </svg>
+  )
+}
+
+/**
+ * Microsoft Intune product mark.
+ *
+ * Source: Microsoft's official Azure architecture icon set,
+ * https://arch-center.azureedge.net/icons/Azure_Public_Service_Icons_V25.zip
+ * (`Icons/intune/10329-icon-service-Intune.svg`). Shapes, fill colors,
+ * gradient stops, and the `0 0 18 18` viewBox are copied verbatim; only the
+ * gradient ids were namespaced and the title renamed. Provenance note only —
+ * not an endorsement by Microsoft.
+ */
+export function MicrosoftIntuneIcon({ className, ...rest }: IconProps) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 18 18"
+      className={className}
+      {...rest}
+    >
+      <title>Microsoft Intune</title>
+      <defs>
+        <linearGradient
+          id={MICROSOFT_INTUNE_SCREEN_GRADIENT_ID}
+          x1="8.05"
+          y1="11.32"
+          x2="8.05"
+          y2="1.26"
+          gradientUnits="userSpaceOnUse"
+        >
+          <stop offset="0" stopColor="#0078d4" />
+          <stop offset="0.82" stopColor="#5ea0ef" />
+        </linearGradient>
+        <linearGradient
+          id={MICROSOFT_INTUNE_STAND_GRADIENT_ID}
+          x1="8.05"
+          y1="15.21"
+          x2="8.05"
+          y2="11.32"
+          gradientUnits="userSpaceOnUse"
+        >
+          <stop offset="0" stopColor="#1490df" />
+          <stop offset="0.98" stopColor="#1f56a3" />
+        </linearGradient>
+        <linearGradient
+          id={MICROSOFT_INTUNE_USER_GRADIENT_ID}
+          x1="8.05"
+          y1="7.87"
+          x2="8.05"
+          y2="4.94"
+          gradientUnits="userSpaceOnUse"
+        >
+          <stop offset="0" stopColor="#d2ebff" />
+          <stop offset="1" stopColor="#f0fffd" />
+        </linearGradient>
+      </defs>
+      <rect
+        x="0.5"
+        y="1.26"
+        width="15.1"
+        height="10.06"
+        rx="0.5"
+        fill={`url(#${MICROSOFT_INTUNE_SCREEN_GRADIENT_ID})`}
+      />
+      <rect
+        x="1.34"
+        y="2.1"
+        width="13.42"
+        height="8.39"
+        rx="0.28"
+        fill="#fff"
+      />
+      <path
+        d="M11.08,14.37c-1.5-.23-1.56-1.31-1.55-3h-3c0,1.74-.06,2.82-1.55,3a.87.87,0,0,0-.74.84h7.54A.88.88,0,0,0,11.08,14.37Z"
+        fill={`url(#${MICROSOFT_INTUNE_STAND_GRADIENT_ID})`}
+      />
+      <path
+        d="M17.17,5.91H10.29a2.31,2.31,0,1,0,0,.92H11v9.58a.33.33,0,0,0,.33.33h5.83a.33.33,0,0,0,.33-.33V6.24A.33.33,0,0,0,17.17,5.91Z"
+        fill="#32bedd"
+      />
+      <rect
+        x="11.62"
+        y="6.82"
+        width="5.27"
+        height="8.7"
+        rx="0.12"
+        fill="#fff"
+      />
+      <circle
+        cx="8.05"
+        cy="6.41"
+        r="1.46"
+        opacity="0.9"
+        fill={`url(#${MICROSOFT_INTUNE_USER_GRADIENT_ID})`}
+      />
+      <path
+        d="M14.88,10.82,13.76,9.7a.06.06,0,0,0-.1.05v.68a.06.06,0,0,1-.06.06H11v.83H13.6a.06.06,0,0,1,.06.06v.69a.06.06,0,0,0,.1,0L14.88,11A.12.12,0,0,0,14.88,10.82Z"
+        fill="#0078d4"
+      />
+    </svg>
+  )
+}
+
+/**
+ * Microsoft OneDrive product mark.
+ *
+ * Source: Microsoft's official Fluent brand icon,
+ * https://res.cdn.office.net/files/fabric-cdn-prod_20230815.002/assets/brand-icons/product/svg/onedrive_48x1.svg.
+ * Path data, fill colors, and the `0 0 48 48` viewBox are copied verbatim;
+ * only the transparent bounding-box path was dropped and a title added.
+ * Provenance note only — not an endorsement by Microsoft.
+ */
+export function MicrosoftOneDriveIcon({ className, ...rest }: IconProps) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 48 48"
+      className={className}
+      {...rest}
+    >
+      <title>Microsoft OneDrive</title>
+      <path
+        d="M28 27s8.854-6.054 9.045-6.041A13.126 13.126 0 0 0 13.366 17h.134z"
+        fill="#0364b8"
+      />
+      <path
+        d="M19.016 18.564A10.447 10.447 0 0 0 13.5 17h-.134a10.5 10.5 0 0 0-8.479 16.5L19 32l8.833-8.155z"
+        fill="#0f78d4"
+      />
+      <path
+        d="M37.045 20.959a8.455 8.455 0 0 0-.576-.021 8.506 8.506 0 0 0-3.382.7l-5.254 2.21L34 31l9.98 2.517a8.532 8.532 0 0 0-6.935-12.558z"
+        fill="#1490df"
+      />
+      <path
+        d="M36.529 29.054l-2.178-1.3-4.994-2.991-1.524-.913-4.019 1.692-7.7 3.238-3.452 1.45-7.775 3.27A10.484 10.484 0 0 0 13.5 38h22.969a8.531 8.531 0 0 0 7.511-4.483z"
+        fill="#28a8ea"
       />
     </svg>
   )

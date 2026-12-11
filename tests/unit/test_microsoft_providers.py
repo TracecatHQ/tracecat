@@ -12,6 +12,14 @@ from tracecat_registry import RegistryOAuthSecret
 
 from tracecat.integrations.enums import OAuthGrantType
 from tracecat.integrations.providers import get_provider_class
+from tracecat.integrations.providers.microsoft.graph.intune import (
+    MicrosoftIntuneACProvider,
+    MicrosoftIntuneCCProvider,
+)
+from tracecat.integrations.providers.microsoft.graph.onedrive import (
+    MicrosoftOneDriveACProvider,
+    MicrosoftOneDriveCCProvider,
+)
 from tracecat.integrations.providers.microsoft.graph.outlook import (
     MicrosoftOutlookACProvider,
     MicrosoftOutlookCCProvider,
@@ -46,6 +54,26 @@ from tracecat.integrations.schemas import ProviderKey
             OAuthGrantType.CLIENT_CREDENTIALS,
             MicrosoftOutlookCCProvider,
         ),
+        (
+            "microsoft_intune",
+            OAuthGrantType.AUTHORIZATION_CODE,
+            MicrosoftIntuneACProvider,
+        ),
+        (
+            "microsoft_intune",
+            OAuthGrantType.CLIENT_CREDENTIALS,
+            MicrosoftIntuneCCProvider,
+        ),
+        (
+            "microsoft_onedrive",
+            OAuthGrantType.AUTHORIZATION_CODE,
+            MicrosoftOneDriveACProvider,
+        ),
+        (
+            "microsoft_onedrive",
+            OAuthGrantType.CLIENT_CREDENTIALS,
+            MicrosoftOneDriveCCProvider,
+        ),
     ],
 )
 def test_both_grants_are_registered(
@@ -70,6 +98,14 @@ def test_both_grants_are_registered(
         ),
         ("microsoft_outlook", "client_credentials", "MICROSOFT_OUTLOOK_SERVICE_TOKEN"),
         ("microsoft_outlook", "authorization_code", "MICROSOFT_OUTLOOK_USER_TOKEN"),
+        ("microsoft_intune", "client_credentials", "MICROSOFT_INTUNE_SERVICE_TOKEN"),
+        ("microsoft_intune", "authorization_code", "MICROSOFT_INTUNE_USER_TOKEN"),
+        (
+            "microsoft_onedrive",
+            "client_credentials",
+            "MICROSOFT_ONEDRIVE_SERVICE_TOKEN",
+        ),
+        ("microsoft_onedrive", "authorization_code", "MICROSOFT_ONEDRIVE_USER_TOKEN"),
     ],
 )
 def test_provider_ids_derive_the_expected_token_names(
@@ -108,6 +144,10 @@ def test_outlook_delegated_setup_instructions_cover_shared_mailboxes() -> None:
         MicrosoftGraphSecurityCCProvider,
         MicrosoftOutlookACProvider,
         MicrosoftOutlookCCProvider,
+        MicrosoftIntuneACProvider,
+        MicrosoftIntuneCCProvider,
+        MicrosoftOneDriveACProvider,
+        MicrosoftOneDriveCCProvider,
     ],
 )
 def test_product_setup_instructions_cover_national_cloud_audiences(

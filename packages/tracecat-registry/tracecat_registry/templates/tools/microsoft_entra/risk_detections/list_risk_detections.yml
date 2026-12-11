@@ -1,0 +1,68 @@
+type: action
+definition:
+  title: List risk detections
+  description: >-
+    Retrieve the properties of a collection of riskDetection objects, such as
+    anonymous IP sign-ins, leaked credentials and impossible travel. Least
+    privileged permission: IdentityRiskEvent.Read.All for delegated (work or
+    school account) and application. It is not in the default delegated scopes
+    of the Microsoft Entra connection; add it before connecting. Requires
+    Microsoft Entra ID P2. Available in the global service, US Government L4 and
+    US Government L5 (DOD); not available in China operated by 21Vianet.
+  display_group: Microsoft Entra
+  doc_url: https://learn.microsoft.com/en-us/graph/api/riskdetection-list?view=graph-rest-1.0
+  namespace: tools.microsoft_entra
+  name: list_risk_detections
+  secrets:
+    - type: oauth
+      provider_id: microsoft_entra
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: microsoft_entra
+      grant_type: client_credentials
+      optional: true
+  expects:
+    filter:
+      type: str | None
+      description: OData $filter expression.
+      default: null
+    select:
+      type: list[str] | None
+      description: Properties to return ($select).
+      default: null
+    top:
+      type: int | None
+      description: Maximum number of results to return in one page ($top).
+      default: null
+    skip_token:
+      type: str | None
+      description: Opaque continuation token taken from the `$skiptoken` in a previous response's `@odata.nextLink`.
+      default: null
+    base_url:
+      type: str | None
+      description: >-
+        Microsoft Graph host, without the API version. If omitted, uses the
+        workspace variable `microsoft_entra.base_url`, then
+        https://graph.microsoft.com. National clouds:
+        https://graph.microsoft.us (US Government L4) and
+        https://dod-graph.microsoft.us (US Government L5 DOD).
+      default: null
+    api_version:
+      type: str
+      description: Microsoft Graph API version.
+      default: "v1.0"
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.microsoft_entra.base_url || "https://graph.microsoft.com" }}/${{ inputs.api_version }}/identityProtection/riskDetections
+        method: GET
+        headers:
+          Authorization: Bearer ${{ SECRETS.microsoft_entra_oauth.MICROSOFT_ENTRA_USER_TOKEN || SECRETS.microsoft_entra_oauth.MICROSOFT_ENTRA_SERVICE_TOKEN }}
+        params:
+          $filter: ${{ inputs.filter if inputs.filter else None }}
+          $select: ${{ FN.join(inputs.select, ",") if inputs.select else None }}
+          $top: ${{ inputs.top }}
+          $skiptoken: ${{ inputs.skip_token if inputs.skip_token else None }}
+  returns: ${{ steps.request.result }}

@@ -1,0 +1,50 @@
+type: action
+definition:
+  title: Retire managed device
+  description: >-
+    Retire a device, removing company data, managed apps and Intune management
+    while leaving personal data. Returns `204 No Content`. Least privileged
+    permission: DeviceManagementManagedDevices.PrivilegedOperations.All for
+    delegated (work or school account) and application. Requires a Microsoft
+    Intune license. Available in the global service, US Government L4 and US
+    Government L5 (DOD); not available in China operated by 21Vianet.
+  display_group: Microsoft Intune
+  doc_url: https://learn.microsoft.com/en-us/graph/api/intune-devices-manageddevice-retire?view=graph-rest-1.0
+  namespace: tools.microsoft_intune
+  name: retire_managed_device
+  secrets:
+    - type: oauth
+      provider_id: microsoft_intune
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: microsoft_intune
+      grant_type: client_credentials
+      optional: true
+  expects:
+    managedDeviceId:
+      type: str
+      description: >-
+        The unique identifier of the Intune managed device.
+    base_url:
+      type: str | None
+      description: >-
+        Microsoft Graph host, without the API version. If omitted, uses the
+        workspace variable `microsoft_intune.base_url`, then
+        https://graph.microsoft.com. National clouds:
+        https://graph.microsoft.us (US Government L4) and
+        https://dod-graph.microsoft.us (US Government L5 DOD).
+      default: null
+    api_version:
+      type: str
+      description: Microsoft Graph API version.
+      default: "v1.0"
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.microsoft_intune.base_url || "https://graph.microsoft.com" }}/${{ inputs.api_version }}/deviceManagement/managedDevices/${{ FN.url_encode(inputs.managedDeviceId) }}/retire
+        method: POST
+        headers:
+          Authorization: Bearer ${{ SECRETS.microsoft_intune_oauth.MICROSOFT_INTUNE_USER_TOKEN || SECRETS.microsoft_intune_oauth.MICROSOFT_INTUNE_SERVICE_TOKEN }}
+  returns: ${{ steps.request.result }}

@@ -1,0 +1,66 @@
+type: action
+definition:
+  title: Update named location
+  description: >-
+    Update the properties of a namedLocation object, for example to replace the
+    IP ranges of an ipNamedLocation. Returns `204 No Content`. Least privileged
+    permissions: Policy.Read.All and Policy.ReadWrite.ConditionalAccess for
+    delegated (work or school account) and application. Neither is in the
+    default delegated scopes of the Microsoft Entra connection; add both before
+    connecting. Delegated callers need the Conditional Access Administrator or
+    Security Administrator role. Available in the global service, US Government
+    L4 and US Government L5 (DOD); not available in China operated by 21Vianet.
+  display_group: Microsoft Entra
+  doc_url: https://learn.microsoft.com/en-us/graph/api/ipnamedlocation-update?view=graph-rest-1.0
+  namespace: tools.microsoft_entra
+  name: update_named_location
+  secrets:
+    - type: oauth
+      provider_id: microsoft_entra
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: microsoft_entra
+      grant_type: client_credentials
+      optional: true
+  expects:
+    namedLocationId:
+      type: str
+      description: >-
+        The unique identifier of the named location.
+    payload:
+      # Generic: PATCH body whose property set depends on the `@odata.type`
+      # discriminator; omitted properties keep their values.
+      type: dict[str, Any]
+      description: >-
+        API-native request body. It must include `@odata.type`
+        (`#microsoft.graph.ipNamedLocation` or
+        `#microsoft.graph.countryNamedLocation`) plus only the properties to
+        update. ipNamedLocation: displayName, ipRanges, isTrusted.
+        countryNamedLocation: displayName, countriesAndRegions,
+        countryLookupMethod, includeUnknownCountriesAndRegions. Arrays such
+        as ipRanges are replaced, not merged. For countryNamedLocation, see
+        https://learn.microsoft.com/en-us/graph/api/countrynamedlocation-update?view=graph-rest-1.0
+    base_url:
+      type: str | None
+      description: >-
+        Microsoft Graph host, without the API version. If omitted, uses the
+        workspace variable `microsoft_entra.base_url`, then
+        https://graph.microsoft.com. National clouds:
+        https://graph.microsoft.us (US Government L4) and
+        https://dod-graph.microsoft.us (US Government L5 DOD).
+      default: null
+    api_version:
+      type: str
+      description: Microsoft Graph API version.
+      default: "v1.0"
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.microsoft_entra.base_url || "https://graph.microsoft.com" }}/${{ inputs.api_version }}/identity/conditionalAccess/namedLocations/${{ FN.url_encode(inputs.namedLocationId) }}
+        method: PATCH
+        headers:
+          Authorization: Bearer ${{ SECRETS.microsoft_entra_oauth.MICROSOFT_ENTRA_USER_TOKEN || SECRETS.microsoft_entra_oauth.MICROSOFT_ENTRA_SERVICE_TOKEN }}
+        payload: ${{ inputs.payload }}
+  returns: ${{ steps.request.result }}

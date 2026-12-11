@@ -1,0 +1,64 @@
+type: action
+definition:
+  title: Get drive item permission
+  description: >-
+    Return the effective sharing permission for a particular permission resource
+    on a driveItem. Least privileged permission: Files.Read for delegated (work
+    or school account) and Files.Read.All for application. Available in the
+    global service, US Government L4 and US Government L5 (DOD); not available
+    in China operated by 21Vianet.
+  display_group: Microsoft OneDrive
+  doc_url: https://learn.microsoft.com/en-us/graph/api/permission-get?view=graph-rest-1.0
+  namespace: tools.microsoft_onedrive
+  name: get_drive_item_permission
+  secrets:
+    - type: oauth
+      provider_id: microsoft_onedrive
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: microsoft_onedrive
+      grant_type: client_credentials
+      optional: true
+  expects:
+    driveId:
+      type: str
+      description: >-
+        The unique identifier of the drive. Use the drive ID of a user's
+        OneDrive or of a SharePoint document library.
+    itemId:
+      type: str
+      description: >-
+        The unique identifier of the driveItem.
+    permissionId:
+      type: str
+      description: >-
+        The unique identifier of the permission.
+    select:
+      type: list[str] | None
+      description: Properties to return ($select).
+      default: null
+    base_url:
+      type: str | None
+      description: >-
+        Microsoft Graph host, without the API version. If omitted, uses the
+        workspace variable `microsoft_onedrive.base_url`, then
+        https://graph.microsoft.com. National clouds:
+        https://graph.microsoft.us (US Government L4) and
+        https://dod-graph.microsoft.us (US Government L5 DOD).
+      default: null
+    api_version:
+      type: str
+      description: Microsoft Graph API version.
+      default: "v1.0"
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.microsoft_onedrive.base_url || "https://graph.microsoft.com" }}/${{ inputs.api_version }}/drives/${{ FN.url_encode(inputs.driveId) }}/items/${{ FN.url_encode(inputs.itemId) }}/permissions/${{ FN.url_encode(inputs.permissionId) }}
+        method: GET
+        headers:
+          Authorization: Bearer ${{ SECRETS.microsoft_onedrive_oauth.MICROSOFT_ONEDRIVE_USER_TOKEN || SECRETS.microsoft_onedrive_oauth.MICROSOFT_ONEDRIVE_SERVICE_TOKEN }}
+        params:
+          $select: ${{ FN.join(inputs.select, ",") if inputs.select else None }}
+  returns: ${{ steps.request.result }}

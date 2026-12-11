@@ -1,0 +1,79 @@
+type: action
+definition:
+  title: List named locations
+  description: >-
+    Get a list of namedLocation objects, which are IP ranges or countries used
+    in Conditional Access policies. Least privileged permission: Policy.Read.All
+    for delegated (work or school account) and application. Delegated callers
+    need a supported Microsoft Entra role such as Global Reader, Security Reader
+    or Conditional Access Administrator. Available in the global service, US
+    Government L4 and US Government L5 (DOD); not available in China operated by
+    21Vianet.
+  display_group: Microsoft Entra
+  doc_url: https://learn.microsoft.com/en-us/graph/api/conditionalaccessroot-list-namedlocations?view=graph-rest-1.0
+  namespace: tools.microsoft_entra
+  name: list_named_locations
+  secrets:
+    - type: oauth
+      provider_id: microsoft_entra
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: microsoft_entra
+      grant_type: client_credentials
+      optional: true
+  expects:
+    filter:
+      type: str | None
+      description: OData $filter expression.
+      default: null
+    select:
+      type: list[str] | None
+      description: Properties to return ($select).
+      default: null
+    orderby:
+      type: str | None
+      description: OData $orderby expression.
+      default: null
+    top:
+      type: int | None
+      description: Maximum number of results to return in one page ($top).
+      default: null
+    skip:
+      type: int | None
+      description: Number of results to skip ($skip).
+      default: null
+    count:
+      type: bool
+      description: Include @odata.count in the response by setting $count=true.
+      default: false
+    base_url:
+      type: str | None
+      description: >-
+        Microsoft Graph host, without the API version. If omitted, uses the
+        workspace variable `microsoft_entra.base_url`, then
+        https://graph.microsoft.com. National clouds:
+        https://graph.microsoft.us (US Government L4) and
+        https://dod-graph.microsoft.us (US Government L5 DOD).
+      default: null
+    api_version:
+      type: str
+      description: Microsoft Graph API version.
+      default: "v1.0"
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.microsoft_entra.base_url || "https://graph.microsoft.com" }}/${{ inputs.api_version }}/identity/conditionalAccess/namedLocations
+        method: GET
+        headers:
+          Authorization: Bearer ${{ SECRETS.microsoft_entra_oauth.MICROSOFT_ENTRA_USER_TOKEN || SECRETS.microsoft_entra_oauth.MICROSOFT_ENTRA_SERVICE_TOKEN }}
+          ConsistencyLevel: ${{ "eventual" if inputs.count else None }}
+        params:
+          $filter: ${{ inputs.filter if inputs.filter else None }}
+          $select: ${{ FN.join(inputs.select, ",") if inputs.select else None }}
+          $orderby: ${{ inputs.orderby if inputs.orderby else None }}
+          $top: ${{ inputs.top }}
+          $skip: ${{ inputs.skip }}
+          $count: ${{ "true" if inputs.count else None }}
+  returns: ${{ steps.request.result }}
