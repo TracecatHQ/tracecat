@@ -58,7 +58,8 @@ class SlackOAuthProvider(AuthorizationCodeOAuthProvider):
 
     def _get_additional_authorize_params(self) -> dict[str, Any]:
         params = super()._get_additional_authorize_params()
-        params["user_scope"] = " ".join(self._user_scopes)
+        # Slack documents scope lists as comma-separated.
+        params["user_scope"] = ",".join(self._user_scopes)
         return params
 
     def _build_token_response(self, token: dict[str, Any]) -> TokenResponse:
