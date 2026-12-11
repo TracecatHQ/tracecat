@@ -1,0 +1,66 @@
+type: action
+definition:
+  title: Initiate JIT network access
+  description: >-
+    Initiate a Just-in-Time (JIT) network access request to temporarily open management
+    ports on one or more virtual machines during incident response or administration.
+  display_group: Microsoft Defender for Cloud
+  doc_url: https://learn.microsoft.com/en-us/rest/api/defenderforcloud-composite/jit-network-access-policies/initiate?view=rest-defenderforcloud-composite-stable
+  namespace: tools.microsoft_defender_cloud
+  name: initiate_jit_network_access
+  secrets:
+    - type: oauth
+      provider_id: azure_management
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: azure_management
+      grant_type: client_credentials
+      optional: true
+  expects:
+    subscriptionId:
+      type: str
+      description: The ID of the target subscription (UUID).
+    resourceGroupName:
+      type: str
+      description: The name of the resource group (case insensitive).
+    ascLocation:
+      type: str
+      description: The location where Defender for Cloud stores the data of the subscription (for example, `centralus`).
+    jitNetworkAccessPolicyName:
+      type: str
+      description: Name of the Just-in-Time access control policy (commonly `default`).
+    jitNetworkAccessPolicyInitiateType:
+      type: str
+      description: Type of the initiate action. Documented value is `initiate`.
+      default: "initiate"
+    payload:
+      # Generic: nested ARM request body where optional justification may be omitted.
+      type: dict[str, Any]
+      description: >-
+        API-native `JitNetworkAccessPolicyInitiateRequest` JSON body. Documented fields:
+        `virtualMachines` (required list of `{"id": "...", "ports": [{"number": 22,
+        "allowedSourceAddressPrefix": "...", "endTimeUtc": "..."}]}`) and `justification`
+        (optional reason string).
+    api_version:
+      type: str
+      description: API version.
+      default: "2020-01-01"
+    base_url:
+      type: str | None
+      description: >-
+        Azure Resource Manager base URL, e.g. `https://management.usgovcloudapi.net` for
+        Azure Government. Defaults to `https://management.azure.com`.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.microsoft_defender_cloud.base_url || VARS.azure_management.base_url || "https://management.azure.com" }}/subscriptions/${{ FN.url_encode(inputs.subscriptionId) }}/resourceGroups/${{ FN.url_encode(inputs.resourceGroupName) }}/providers/Microsoft.Security/locations/${{ FN.url_encode(inputs.ascLocation) }}/jitNetworkAccessPolicies/${{ FN.url_encode(inputs.jitNetworkAccessPolicyName) }}/${{ FN.url_encode(inputs.jitNetworkAccessPolicyInitiateType) }}
+        method: POST
+        headers:
+          Authorization: Bearer ${{ SECRETS.azure_management_oauth.AZURE_MANAGEMENT_USER_TOKEN || SECRETS.azure_management_oauth.AZURE_MANAGEMENT_SERVICE_TOKEN }}
+        params:
+          api-version: ${{ inputs.api_version }}
+        payload: ${{ inputs.payload }}
+  returns: ${{ steps.request.result }}

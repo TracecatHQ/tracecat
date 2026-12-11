@@ -575,6 +575,13 @@ export const UDFIcons: Record<string, (props: CustomIconProps) => JSX.Element> =
     "tools.microsoft_defender_endpoint": createIconRenderer(
       MicrosoftDefenderIcon
     ),
+    "tools.microsoft_defender_office365": createIconRenderer(
+      MicrosoftDefenderIcon
+    ),
+    "tools.microsoft_defender_identity": createIconRenderer(
+      MicrosoftDefenderIcon
+    ),
+    "tools.microsoft_defender_cloud": createIconRenderer(MicrosoftDefenderIcon),
     "tools.microsoft_defender_xdr": createIconRenderer(MicrosoftDefenderIcon),
     "tools.microsoft_entra": createIconRenderer(MicrosoftEntraIcon),
     "tools.microsoft_graph_sdk": createIconRenderer(MicrosoftGraphIcon),

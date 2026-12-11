@@ -1,0 +1,51 @@
+type: action
+definition:
+  title: Get Defender plan
+  description: >-
+    Get the Microsoft Defender for Cloud pricing configuration for a specific Defender
+    plan at a subscription or resource scope.
+  display_group: Microsoft Defender for Cloud
+  doc_url: https://learn.microsoft.com/en-us/rest/api/defenderforcloud/pricings/get?view=rest-defenderforcloud-2024-01-01
+  namespace: tools.microsoft_defender_cloud
+  name: get_pricing
+  secrets:
+    - type: oauth
+      provider_id: azure_management
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: azure_management
+      grant_type: client_credentials
+      optional: true
+  expects:
+    scopeId:
+      type: str
+      description: >-
+        The scope identifier without a leading slash (for example,
+        `subscriptions/<subscriptionId>`).
+    pricingName:
+      type: str
+      description: >-
+        Name of the Defender plan (for example, `VirtualMachines`, `Containers`,
+        `CloudPosture`, `StorageAccounts`, `KeyVaults`, `SqlServers`, `Arm`, `Dns`).
+    api_version:
+      type: str
+      description: API version.
+      default: "2024-01-01"
+    base_url:
+      type: str | None
+      description: >-
+        Azure Resource Manager base URL, e.g. `https://management.usgovcloudapi.net` for
+        Azure Government. Defaults to `https://management.azure.com`.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.microsoft_defender_cloud.base_url || VARS.azure_management.base_url || "https://management.azure.com" }}/${{ inputs.scopeId }}/providers/Microsoft.Security/pricings/${{ FN.url_encode(inputs.pricingName) }}
+        method: GET
+        headers:
+          Authorization: Bearer ${{ SECRETS.azure_management_oauth.AZURE_MANAGEMENT_USER_TOKEN || SECRETS.azure_management_oauth.AZURE_MANAGEMENT_SERVICE_TOKEN }}
+        params:
+          api-version: ${{ inputs.api_version }}
+  returns: ${{ steps.request.result }}

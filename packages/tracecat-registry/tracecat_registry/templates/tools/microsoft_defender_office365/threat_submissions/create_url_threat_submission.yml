@@ -1,0 +1,57 @@
+type: action
+definition:
+  title: Create URL threat submission
+  description: >-
+    Submit a suspicious or legitimate URL to Microsoft Defender for Office 365 for threat
+    analysis and optional tenant allow/block list action. Uses the Microsoft Graph beta
+    endpoint. Permissions: ThreatSubmission.ReadWrite (delegated) or
+    ThreatSubmission.ReadWrite.All (application).
+  display_group: Microsoft Defender for Office 365
+  doc_url: https://learn.microsoft.com/en-us/graph/api/security-urlthreatsubmission-post-urlthreats?view=graph-rest-beta
+  namespace: tools.microsoft_defender_office365
+  name: create_url_threat_submission
+  secrets:
+    - type: oauth
+      provider_id: microsoft_graph_security
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: microsoft_graph_security
+      grant_type: client_credentials
+      optional: true
+    - type: oauth
+      provider_id: microsoft_graph
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: microsoft_graph
+      grant_type: client_credentials
+      optional: true
+  expects:
+    payload:
+      # Generic: Graph rejects explicit nulls on optional fields such as tenantAllowOrBlockListAction.
+      type: dict[str, Any]
+      description: >-
+        API-native `urlThreatSubmission` JSON body. Documented fields include: `category`
+        (required: `notJunk`, `spam`, `phishing`, `malware`), `webUrl` (required),
+        `tenantAllowOrBlockListAction`.
+    api_version:
+      type: str
+      description: Microsoft Graph API version.
+      default: "beta"
+    base_url:
+      type: str | None
+      description: >-
+        Microsoft Graph host, without the API version. If omitted, uses the workspace variable
+        `microsoft_defender_office365.base_url`, then https://graph.microsoft.com.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.microsoft_defender_office365.base_url || "https://graph.microsoft.com" }}/${{ inputs.api_version }}/security/threatSubmission/urlThreats
+        method: POST
+        headers:
+          Authorization: Bearer ${{ SECRETS.microsoft_graph_security_oauth.MICROSOFT_GRAPH_SECURITY_USER_TOKEN || SECRETS.microsoft_graph_security_oauth.MICROSOFT_GRAPH_SECURITY_SERVICE_TOKEN || SECRETS.microsoft_graph_oauth.MICROSOFT_GRAPH_USER_TOKEN || SECRETS.microsoft_graph_oauth.MICROSOFT_GRAPH_SERVICE_TOKEN }}
+        payload: ${{ inputs.payload }}
+  returns: ${{ steps.request.result }}

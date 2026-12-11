@@ -1,0 +1,51 @@
+type: action
+definition:
+  title: Get file threat submission
+  description: >-
+    Read the properties and relationships of a fileThreatSubmission object. Uses the
+    Microsoft Graph beta endpoint. Permissions: ThreatSubmission.Read (delegated) or
+    ThreatSubmission.Read.All (application).
+  display_group: Microsoft Defender for Office 365
+  doc_url: https://learn.microsoft.com/en-us/graph/api/security-filethreatsubmission-get?view=graph-rest-beta
+  namespace: tools.microsoft_defender_office365
+  name: get_file_threat_submission
+  secrets:
+    - type: oauth
+      provider_id: microsoft_graph_security
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: microsoft_graph_security
+      grant_type: client_credentials
+      optional: true
+    - type: oauth
+      provider_id: microsoft_graph
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: microsoft_graph
+      grant_type: client_credentials
+      optional: true
+  expects:
+    fileThreatsId:
+      type: str
+      description: The unique identifier of the fileThreatSubmission object.
+    api_version:
+      type: str
+      description: Microsoft Graph API version.
+      default: "beta"
+    base_url:
+      type: str | None
+      description: >-
+        Microsoft Graph host, without the API version. If omitted, uses the workspace variable
+        `microsoft_defender_office365.base_url`, then https://graph.microsoft.com.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.microsoft_defender_office365.base_url || "https://graph.microsoft.com" }}/${{ inputs.api_version }}/security/threatSubmission/fileThreats/${{ FN.url_encode(inputs.fileThreatsId) }}
+        method: GET
+        headers:
+          Authorization: Bearer ${{ SECRETS.microsoft_graph_security_oauth.MICROSOFT_GRAPH_SECURITY_USER_TOKEN || SECRETS.microsoft_graph_security_oauth.MICROSOFT_GRAPH_SECURITY_SERVICE_TOKEN || SECRETS.microsoft_graph_oauth.MICROSOFT_GRAPH_USER_TOKEN || SECRETS.microsoft_graph_oauth.MICROSOFT_GRAPH_SERVICE_TOKEN }}
+  returns: ${{ steps.request.result }}

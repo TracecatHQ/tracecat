@@ -1,0 +1,52 @@
+type: action
+definition:
+  title: Delete JIT network access policy
+  description: >-
+    Delete a Just-in-Time (JIT) network access policy from a resource group and region.
+  display_group: Microsoft Defender for Cloud
+  doc_url: https://learn.microsoft.com/en-us/rest/api/defenderforcloud-composite/jit-network-access-policies/delete?view=rest-defenderforcloud-composite-stable
+  namespace: tools.microsoft_defender_cloud
+  name: delete_jit_network_access_policy
+  secrets:
+    - type: oauth
+      provider_id: azure_management
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: azure_management
+      grant_type: client_credentials
+      optional: true
+  expects:
+    subscriptionId:
+      type: str
+      description: The ID of the target subscription (UUID).
+    resourceGroupName:
+      type: str
+      description: The name of the resource group (case insensitive).
+    ascLocation:
+      type: str
+      description: The location where Defender for Cloud stores the data of the subscription (for example, `centralus`).
+    jitNetworkAccessPolicyName:
+      type: str
+      description: Name of the Just-in-Time access control policy to delete.
+    api_version:
+      type: str
+      description: API version.
+      default: "2020-01-01"
+    base_url:
+      type: str | None
+      description: >-
+        Azure Resource Manager base URL, e.g. `https://management.usgovcloudapi.net` for
+        Azure Government. Defaults to `https://management.azure.com`.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.microsoft_defender_cloud.base_url || VARS.azure_management.base_url || "https://management.azure.com" }}/subscriptions/${{ FN.url_encode(inputs.subscriptionId) }}/resourceGroups/${{ FN.url_encode(inputs.resourceGroupName) }}/providers/Microsoft.Security/locations/${{ FN.url_encode(inputs.ascLocation) }}/jitNetworkAccessPolicies/${{ FN.url_encode(inputs.jitNetworkAccessPolicyName) }}
+        method: DELETE
+        headers:
+          Authorization: Bearer ${{ SECRETS.azure_management_oauth.AZURE_MANAGEMENT_USER_TOKEN || SECRETS.azure_management_oauth.AZURE_MANAGEMENT_SERVICE_TOKEN }}
+        params:
+          api-version: ${{ inputs.api_version }}
+  returns: ${{ steps.request.result }}

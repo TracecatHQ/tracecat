@@ -1,0 +1,60 @@
+type: action
+definition:
+  title: Create or update governance assignment
+  description: >-
+    Create or update a governance assignment to assign an owner and remediation due date
+    to a security assessment in Microsoft Defender for Cloud.
+  display_group: Microsoft Defender for Cloud
+  doc_url: https://learn.microsoft.com/en-us/rest/api/defenderforcloud/governance-assignments/create-or-update?view=rest-defenderforcloud-2022-01-01-preview
+  namespace: tools.microsoft_defender_cloud
+  name: create_or_update_governance_assignment
+  secrets:
+    - type: oauth
+      provider_id: azure_management
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: azure_management
+      grant_type: client_credentials
+      optional: true
+  expects:
+    scope:
+      type: str
+      description: >-
+        The scope of the governance assignment without a leading slash (for example,
+        `subscriptions/<subscriptionId>`).
+    assessmentName:
+      type: str
+      description: The assessment key.
+    assignmentKey:
+      type: str
+      description: The governance assignment key (GUID).
+    payload:
+      # Generic: nested ARM resource body; explicit nulls on optional fields are rejected by ARM.
+      type: dict[str, Any]
+      description: >-
+        API-native `GovernanceAssignment` JSON body. Documented `properties` fields:
+        `remediationDueDate` (required, ISO 8601), `owner`, `remediationEta`,
+        `isGracePeriod`, `governanceEmailNotification`, `additionalData`.
+    api_version:
+      type: str
+      description: API version.
+      default: "2022-01-01-preview"
+    base_url:
+      type: str | None
+      description: >-
+        Azure Resource Manager base URL, e.g. `https://management.usgovcloudapi.net` for
+        Azure Government. Defaults to `https://management.azure.com`.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.microsoft_defender_cloud.base_url || VARS.azure_management.base_url || "https://management.azure.com" }}/${{ inputs.scope }}/providers/Microsoft.Security/assessments/${{ FN.url_encode(inputs.assessmentName) }}/governanceAssignments/${{ FN.url_encode(inputs.assignmentKey) }}
+        method: PUT
+        headers:
+          Authorization: Bearer ${{ SECRETS.azure_management_oauth.AZURE_MANAGEMENT_USER_TOKEN || SECRETS.azure_management_oauth.AZURE_MANAGEMENT_SERVICE_TOKEN }}
+        params:
+          api-version: ${{ inputs.api_version }}
+        payload: ${{ inputs.payload }}
+  returns: ${{ steps.request.result }}

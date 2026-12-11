@@ -1,0 +1,61 @@
+type: action
+definition:
+  title: Create or update JIT network access policy
+  description: >-
+    Create or update a Just-in-Time (JIT) network access policy to harden VM management
+    ports in Microsoft Defender for Cloud.
+  display_group: Microsoft Defender for Cloud
+  doc_url: https://learn.microsoft.com/en-us/rest/api/defenderforcloud-composite/jit-network-access-policies/create-or-update?view=rest-defenderforcloud-composite-stable
+  namespace: tools.microsoft_defender_cloud
+  name: create_or_update_jit_network_access_policy
+  secrets:
+    - type: oauth
+      provider_id: azure_management
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: azure_management
+      grant_type: client_credentials
+      optional: true
+  expects:
+    subscriptionId:
+      type: str
+      description: The ID of the target subscription (UUID).
+    resourceGroupName:
+      type: str
+      description: The name of the resource group (case insensitive).
+    ascLocation:
+      type: str
+      description: The location where Defender for Cloud stores the data of the subscription (for example, `centralus`).
+    jitNetworkAccessPolicyName:
+      type: str
+      description: Name of the Just-in-Time access control policy (commonly `default`).
+    payload:
+      # Generic: nested ARM resource body; explicit nulls on optional fields are rejected by ARM.
+      type: dict[str, Any]
+      description: >-
+        API-native `JitNetworkAccessPolicy` JSON body. Documented fields: `kind`
+        (`Basic`), `location`, and `properties.virtualMachines` (required list of VM
+        objects with `id` and `ports`).
+    api_version:
+      type: str
+      description: API version.
+      default: "2020-01-01"
+    base_url:
+      type: str | None
+      description: >-
+        Azure Resource Manager base URL, e.g. `https://management.usgovcloudapi.net` for
+        Azure Government. Defaults to `https://management.azure.com`.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.microsoft_defender_cloud.base_url || VARS.azure_management.base_url || "https://management.azure.com" }}/subscriptions/${{ FN.url_encode(inputs.subscriptionId) }}/resourceGroups/${{ FN.url_encode(inputs.resourceGroupName) }}/providers/Microsoft.Security/locations/${{ FN.url_encode(inputs.ascLocation) }}/jitNetworkAccessPolicies/${{ FN.url_encode(inputs.jitNetworkAccessPolicyName) }}
+        method: PUT
+        headers:
+          Authorization: Bearer ${{ SECRETS.azure_management_oauth.AZURE_MANAGEMENT_USER_TOKEN || SECRETS.azure_management_oauth.AZURE_MANAGEMENT_SERVICE_TOKEN }}
+        params:
+          api-version: ${{ inputs.api_version }}
+        payload: ${{ inputs.payload }}
+  returns: ${{ steps.request.result }}
