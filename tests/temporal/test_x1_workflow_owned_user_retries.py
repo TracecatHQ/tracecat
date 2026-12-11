@@ -1140,3 +1140,100 @@ async def test_x1_user_retry_backoff_releases_run_throttle_for_sibling(
         ("sibling", 1),
         ("retrying", 2),
     ]
+
+
+@pytest.mark.anyio
+async def test_x1_deterministic_backend_init_failure_fails_fast_on_attempt_one(
+    env: WorkflowEnvironment,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Deterministic backend init failure fails fast under uncapped X1 retries."""
+    monkeypatch.setattr(config, "TRACECAT__FEATURE_FLAGS", set())
+    monkeypatch.setattr(config, "TRACECAT__ACTIVITY_HEARTBEAT_INTERVAL", 0)
+
+    init_calls = 0
+
+    def broken_backend() -> object:
+        nonlocal init_calls
+        init_calls += 1
+        raise RuntimeError("Executor backend not initialized")
+
+    task_queue = f"x1-backend-init-fail-fast-{uuid.uuid4()}"
+    run_args = _run_args(max_attempts=3)
+
+    with patch.object(
+        executor_activities_module, "get_executor_backend", side_effect=broken_backend
+    ):
+        async with _workers(env.client, task_queue, workflow_owned_user_retries=True):
+            handle = await env.client.start_workflow(
+                DSLWorkflow.run,
+                run_args,
+                id=generate_exec_id(run_args.wf_id),
+                task_queue=task_queue,
+                execution_timeout=timedelta(minutes=5),
+            )
+            with pytest.raises(WorkflowFailureError) as exc_info:
+                await handle.result()
+            history = await handle.fetch_history()
+
+    assert init_calls == 1
+    assert len(_scheduled_action_events(history)) == 1
+    assert _timer_durations_seconds(history) == []
+    classifications = extract_error_classifications(exc_info.value)
+    assert classifications
+    assert classifications[0].owner is RuntimeErrorOwner.PLATFORM
+    assert (
+        classifications[0].kind
+        is RuntimeErrorKind.EXECUTOR_BACKEND_INITIALIZATION_FAILED
+    )
+    assert classifications[0].retry_disposition is RetryDisposition.NON_RETRYABLE
+
+
+@pytest.mark.anyio
+async def test_x1_transient_backend_init_failure_retries_without_burning_user_budget(
+    env: WorkflowEnvironment,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Transient backend init connection failure retries via Temporal with 0 history growth."""
+    monkeypatch.setattr(config, "TRACECAT__FEATURE_FLAGS", set())
+    monkeypatch.setattr(config, "TRACECAT__ACTIVITY_HEARTBEAT_INTERVAL", 0)
+    monkeypatch.setattr(config, "TRACECAT__RESULT_EXTERNALIZATION_ENABLED", False)
+
+    init_calls = 0
+
+    def flaky_backend() -> object:
+        nonlocal init_calls
+        init_calls += 1
+        if init_calls <= 2:
+            raise ConnectionError("transient backend socket failure")
+        return object()
+
+    task_queue = f"x1-backend-init-transient-{uuid.uuid4()}"
+    run_args = _run_args(max_attempts=1)
+
+    with (
+        patch.object(
+            executor_activities_module,
+            "get_executor_backend",
+            side_effect=flaky_backend,
+        ),
+        patch.object(
+            executor_activities_module,
+            "dispatch_action",
+            new=AsyncMock(return_value={"ok": True}),
+        ),
+    ):
+        async with _workers(env.client, task_queue, workflow_owned_user_retries=True):
+            handle = await env.client.start_workflow(
+                DSLWorkflow.run,
+                run_args,
+                id=generate_exec_id(run_args.wf_id),
+                task_queue=task_queue,
+                execution_timeout=timedelta(minutes=5),
+            )
+            await handle.result()
+            history = await handle.fetch_history()
+
+    assert init_calls == 3
+    assert len(_scheduled_action_events(history)) == 1
+    assert _timer_durations_seconds(history) == []

@@ -527,15 +527,41 @@ def test_result_persistence_error_stays_non_retryable_on_execute_action() -> Non
     assert classification.retry_disposition is RetryDisposition.NON_RETRYABLE
 
 
-def test_backend_initialization_error_is_retryable_platform_error() -> None:
-    classification = executor_backend_initialization_error_classification(
-        RuntimeError("Executor backend not initialized")
-    )
+@pytest.mark.parametrize(
+    ("error", "expected_retry"),
+    [
+        pytest.param(
+            RuntimeError("Executor backend not initialized"),
+            RetryDisposition.NON_RETRYABLE,
+            id="uninitialized-runtime-error",
+        ),
+        pytest.param(
+            ValueError("Unknown executor backend"),
+            RetryDisposition.NON_RETRYABLE,
+            id="unknown-backend-config",
+        ),
+        pytest.param(
+            ConnectionError("transient backend socket failure"),
+            RetryDisposition.RETRYABLE,
+            id="transient-connection-error",
+        ),
+        pytest.param(
+            TimeoutError("backend init timed out"),
+            RetryDisposition.RETRYABLE,
+            id="transient-timeout-error",
+        ),
+    ],
+)
+def test_backend_initialization_error_splits_deterministic_from_transient(
+    error: Exception,
+    expected_retry: RetryDisposition,
+) -> None:
+    classification = executor_backend_initialization_error_classification(error)
     assert classification.owner is RuntimeErrorOwner.PLATFORM
     assert (
         classification.kind is RuntimeErrorKind.EXECUTOR_BACKEND_INITIALIZATION_FAILED
     )
-    assert classification.retry_disposition is RetryDisposition.RETRYABLE
+    assert classification.retry_disposition is expected_retry
 
 
 def test_unclassified_platform_application_error_is_gated_by_flag() -> None:

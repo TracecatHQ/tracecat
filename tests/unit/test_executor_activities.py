@@ -506,8 +506,8 @@ class TestExecuteActionActivity:
             classification.kind
             is RuntimeErrorKind.EXECUTOR_BACKEND_INITIALIZATION_FAILED
         )
-        assert classification.retry_disposition is RetryDisposition.RETRYABLE
-        assert exc_info.value.non_retryable is False
+        assert classification.retry_disposition is RetryDisposition.NON_RETRYABLE
+        assert exc_info.value.non_retryable is True
         assert exc_info.value.type == classification.kind.value
         assert "backend diagnostic" not in exc_info.value.message
         activity_mocks.dispatch.assert_not_awaited()

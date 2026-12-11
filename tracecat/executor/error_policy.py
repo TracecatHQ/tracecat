@@ -397,14 +397,29 @@ def classify_prepare_shared_context_error(
     )
 
 
+_RETRYABLE_BACKEND_INIT_EXCEPTIONS: tuple[type[Exception], ...] = (
+    ConnectionError,
+    TimeoutError,
+)
+
+
 def executor_backend_initialization_error_classification(
     error: Exception,
 ) -> RuntimeErrorClassification:
-    """Classify an executor backend initialization failure."""
+    """Classify an executor backend initialization failure.
+
+    Deterministic startup/configuration errors (uninitialized backend, unknown
+    backend type, invalid config) fail fast as ``NON_RETRYABLE`` so they cannot
+    loop forever under uncapped platform retries. Only explicit transient
+    connection/timeout errors are ``RETRYABLE``.
+    """
+    retryable = isinstance(error, _RETRYABLE_BACKEND_INIT_EXCEPTIONS)
     return RuntimeErrorClassification.platform(
         kind=RuntimeErrorKind.EXECUTOR_BACKEND_INITIALIZATION_FAILED,
         message="Tracecat could not initialize the action executor",
-        retry_disposition=RetryDisposition.RETRYABLE,
+        retry_disposition=(
+            RetryDisposition.RETRYABLE if retryable else RetryDisposition.NON_RETRYABLE
+        ),
         cause=error,
     )
 
