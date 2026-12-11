@@ -291,9 +291,12 @@ def max_input_tokens(facts: ModelFacts) -> int | None:
 
 
 def catalog_metadata(
-    model_provider: str, facts: ModelFacts, prices: TextPrices | None
+    model_provider: str,
+    facts: ModelFacts,
+    prices: TextPrices | None,
+    release_date: str | None,
 ) -> dict[str, object]:
-    """A row's facts and rates in the LiteLLM keys the runtime reads."""
+    """A row's display name, release date, and LiteLLM-keyed facts and rates."""
     metadata: dict[str, object] = {
         "max_input_tokens": max_input_tokens(facts),
         "max_output_tokens": facts.output_limit,
@@ -309,6 +312,10 @@ def catalog_metadata(
             for modality in facts.input_modalities
         ),
     }
+    if facts.name is not None:
+        metadata["display_name"] = facts.name
+    if release_date is not None:
+        metadata["release_date"] = release_date
     if facts.reasoning_levels is not None:
         metadata["reasoning_levels"] = [level.value for level in facts.reasoning_levels]
     if facts.default_reasoning_level is not None:
@@ -448,7 +455,8 @@ def build_platform_catalog(
         for problem in _row_problems(key, facts, prices):
             problems[problem].add(key)
         models_dev_rows[key] = _with_lifecycle(
-            catalog_metadata(key.model_provider, facts, prices), lifecycles.get(key)
+            catalog_metadata(key.model_provider, facts, prices, model.release_date),
+            lifecycles.get(key),
         )
     rows = models_dev_rows | {
         alias: _with_lifecycle(row, lifecycles.get(alias))

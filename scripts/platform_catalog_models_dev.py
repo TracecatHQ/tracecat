@@ -132,6 +132,8 @@ class ModelsDevModel(_ModelsDevFields):
     """A provider model after the models.dev ``base_model`` merge."""
 
     name: str | None = Field(default=None)
+    # YYYY-MM-DD, or YYYY-MM when models.dev knows only the month.
+    release_date: str | None = Field(default=None)
     type: str = Field(default="chat")
     family: str | None = Field(default=None)
     status: Literal["alpha", "beta", "deprecated"] | None = Field(default=None)

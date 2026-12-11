@@ -10,6 +10,7 @@ import pytest
 LAB_OMEGA = """
 schema = 2
 name = "Omega 1"
+release_date = "2025-08-07"
 
 [modalities]
 input = ["text", "image/png", "application/pdf"]

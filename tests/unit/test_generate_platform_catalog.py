@@ -163,6 +163,7 @@ def test_synthetic_models_dev_tree_builds_expected_catalog(models_dev: Path) -> 
                     "cache_read_input_token_cost": 2.5e-07,
                     "cache_read_input_token_cost_above_200k_tokens": 5e-07,
                     "default_reasoning_level": "off",
+                    "display_name": "Omega 1",
                     "input_cost_per_token": 2.5e-06,
                     "input_cost_per_token_above_200k_tokens": 5e-06,
                     "max_input_tokens": 400_000,
@@ -172,6 +173,7 @@ def test_synthetic_models_dev_tree_builds_expected_catalog(models_dev: Path) -> 
                     "output_cost_per_token_above_200k_tokens": 2.25e-05,
                     "provider": "openai",
                     "reasoning_levels": ["off", "low", "high"],
+                    "release_date": "2025-08-07",
                     "supports_function_calling": True,
                     "supports_pdf_input": True,
                     "supports_reasoning": True,
@@ -203,6 +205,37 @@ def test_patch_reaches_listed_and_matching_rows(models_dev: Path) -> None:
         row for row in matching.providers["mistral"].rows if row.id == "budget-1"
     ]
     assert budget.facts.output_limit == 32_768
+
+
+def test_display_name_and_release_date_follow_the_models_dev_merge(
+    models_dev: Path,
+) -> None:
+    # Provider file beats lab, patch beats both, alias copies its source.
+    _write(
+        models_dev,
+        "providers/openai/models/omega-1.toml",
+        replaced(PROVIDER_OMEGA, "schema = 2\n", 'schema = 2\nname = "Omega One"\n'),
+    )
+    patch = {
+        "model_provider": "anthropic",
+        "model_name": "plain-1",
+        "reason": "Name and date from the provider's docs",
+        "patch": {"name": "Plain 1", "release_date": "2026-01-01"},
+    }
+
+    listed = _listed(_build(models_dev, _overrides(patch=[*OVERRIDES["patch"], patch])))
+
+    labels = {
+        name: (metadata.get("display_name"), metadata.get("release_date"))
+        for name, metadata in listed.items()
+    }
+    assert labels == {
+        "omega-1": ("Omega One", "2025-08-07"),
+        "plain-1": ("Plain 1", "2026-01-01"),
+        "plain-1-20260101": ("Plain 1", "2026-01-01"),
+        "toggle-1": (None, None),
+        "budget-1": (None, None),
+    }
 
 
 @pytest.mark.parametrize(
