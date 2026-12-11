@@ -1,0 +1,86 @@
+type: action
+definition:
+  title: Start query
+  description: >-
+    Starts a query of one or more log groups using CloudWatch Logs Insights.
+  display_group: AWS CloudWatch Logs
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/logs/client/start_query.html
+  namespace: tools.aws_cloudwatch_logs
+  name: start_query
+  expects:
+    queryLanguage:
+      type: str | None
+      description: >-
+        The query language to use for this query. Valid values: `CWLI`, `SQL`, `PPL`.
+      default: null
+    logGroupName:
+      type: str | None
+      description: >-
+        The log group on which to perform the query (1 to 512 characters). Specify one of
+        logGroupName, logGroupNames, or logGroupIdentifiers.
+      default: null
+    logGroupNames:
+      type: list[str] | None
+      description: >-
+        The list of log groups to be queried. You can include up to 50 log groups.
+      default: null
+    logGroupIdentifiers:
+      type: list[str] | None
+      description: >-
+        The list of log groups to query, specified by name or ARN. You can include up to 50 log
+        groups.
+      default: null
+    startTime:
+      type: int
+      description: >-
+        The beginning of the time range to query, inclusive, specified as Unix epoch time in
+        seconds since January 1, 1970 00:00:00 UTC.
+    endTime:
+      type: int
+      description: >-
+        The end of the time range to query, inclusive, specified as Unix epoch time in seconds
+        since January 1, 1970 00:00:00 UTC.
+    queryString:
+      type: str
+      description: >-
+        The query string to use (up to 10000 characters).
+    limit:
+      type: int | None
+      description: >-
+        The maximum number of log events to return in the query (1 to 10000).
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: start_query
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: logs
+        method_name: start_query
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          queryLanguage: ${{ inputs.queryLanguage }}
+          logGroupName: ${{ inputs.logGroupName }}
+          logGroupNames: ${{ inputs.logGroupNames }}
+          logGroupIdentifiers: ${{ inputs.logGroupIdentifiers }}
+          startTime: ${{ inputs.startTime }}
+          endTime: ${{ inputs.endTime }}
+          queryString: ${{ inputs.queryString }}
+          limit: ${{ inputs.limit }}
+  returns: ${{ steps.start_query.result }}

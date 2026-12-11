@@ -1,0 +1,91 @@
+type: action
+definition:
+  title: Describe log groups
+  description: >-
+    Lists the specified log groups. You can list all your log groups or filter the results by
+    prefix or pattern.
+  display_group: AWS CloudWatch Logs
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/logs/client/describe_log_groups.html
+  namespace: tools.aws_cloudwatch_logs
+  name: describe_log_groups
+  expects:
+    accountIdentifiers:
+      type: list[str] | None
+      description: >-
+        When includeLinkedAccounts is set to true, use this parameter to specify the list of
+        accounts to search (up to 20 account IDs).
+      default: null
+    logGroupNamePrefix:
+      type: str | None
+      description: >-
+        The prefix to match (1 to 512 characters). Cannot be used together with
+        logGroupNamePattern.
+      default: null
+    logGroupNamePattern:
+      type: str | None
+      description: >-
+        A case-sensitive substring to match against log group names (up to 512 characters).
+        Cannot be used together with logGroupNamePrefix.
+      default: null
+    nextToken:
+      type: str | None
+      description: >-
+        The token for the next set of items to return.
+      default: null
+    limit:
+      type: int | None
+      description: >-
+        The maximum number of items returned (1 to 50).
+      default: null
+    includeLinkedAccounts:
+      type: bool | None
+      description: >-
+        If you are using a monitoring account, set this to true to have the operation return
+        log groups in the accounts listed in accountIdentifiers.
+      default: null
+    logGroupClass:
+      type: str | None
+      description: >-
+        Return only log groups of the specified log group class. Valid values: `STANDARD`,
+        `INFREQUENT_ACCESS`, `DELIVERY`.
+      default: null
+    logGroupIdentifiers:
+      type: list[str] | None
+      description: >-
+        An array of log group names or ARNs to return (1 to 50 items).
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: describe_log_groups
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: logs
+        method_name: describe_log_groups
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          accountIdentifiers: ${{ inputs.accountIdentifiers }}
+          logGroupNamePrefix: ${{ inputs.logGroupNamePrefix }}
+          logGroupNamePattern: ${{ inputs.logGroupNamePattern }}
+          nextToken: ${{ inputs.nextToken }}
+          limit: ${{ inputs.limit }}
+          includeLinkedAccounts: ${{ inputs.includeLinkedAccounts }}
+          logGroupClass: ${{ inputs.logGroupClass }}
+          logGroupIdentifiers: ${{ inputs.logGroupIdentifiers }}
+  returns: ${{ steps.describe_log_groups.result }}

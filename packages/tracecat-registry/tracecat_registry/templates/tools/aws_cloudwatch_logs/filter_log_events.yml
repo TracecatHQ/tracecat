@@ -1,0 +1,106 @@
+type: action
+definition:
+  title: Filter log events
+  description: >-
+    Lists log events from the specified log group, optionally filtered by a filter pattern,
+    time range, or log stream name or prefix.
+  display_group: AWS CloudWatch Logs
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/logs/client/filter_log_events.html
+  namespace: tools.aws_cloudwatch_logs
+  name: filter_log_events
+  expects:
+    logGroupName:
+      type: str | None
+      description: >-
+        The name of the log group to search (1 to 512 characters). Specify either logGroupName
+        or logGroupIdentifier, but not both.
+      default: null
+    logGroupIdentifier:
+      type: str | None
+      description: >-
+        The name or ARN of the log group to search (1 to 2048 characters). Specify either
+        logGroupName or logGroupIdentifier, but not both.
+      default: null
+    logStreamNames:
+      type: list[str] | None
+      description: >-
+        Filters the results to only logs from the log streams in this list (1 to 100 items).
+        Cannot be used together with logStreamNamePrefix.
+      default: null
+    logStreamNamePrefix:
+      type: str | None
+      description: >-
+        Filters the results to include only events from log streams that have names starting
+        with this prefix (1 to 512 characters). Cannot be used together with logStreamNames.
+      default: null
+    startTime:
+      type: int | None
+      description: >-
+        The start of the time range, expressed as the number of milliseconds after Jan 1, 1970
+        00:00:00 UTC.
+      default: null
+    endTime:
+      type: int | None
+      description: >-
+        The end of the time range, expressed as the number of milliseconds after Jan 1, 1970
+        00:00:00 UTC.
+      default: null
+    filterPattern:
+      type: str | None
+      description: >-
+        The filter pattern to use (up to 1024 characters). If not provided, all the events are
+        matched.
+      default: null
+    nextToken:
+      type: str | None
+      description: >-
+        The token for the next set of events to return.
+      default: null
+    limit:
+      type: int | None
+      description: >-
+        The maximum number of events to return (1 to 10000).
+      default: null
+    unmask:
+      type: bool | None
+      description: >-
+        Specify true to display the log event fields with all sensitive data unmasked and
+        visible. Requires logs:Unmask permission.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: filter_log_events
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: logs
+        method_name: filter_log_events
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          logGroupName: ${{ inputs.logGroupName }}
+          logGroupIdentifier: ${{ inputs.logGroupIdentifier }}
+          logStreamNames: ${{ inputs.logStreamNames }}
+          logStreamNamePrefix: ${{ inputs.logStreamNamePrefix }}
+          startTime: ${{ inputs.startTime }}
+          endTime: ${{ inputs.endTime }}
+          filterPattern: ${{ inputs.filterPattern }}
+          nextToken: ${{ inputs.nextToken }}
+          limit: ${{ inputs.limit }}
+          unmask: ${{ inputs.unmask }}
+  returns: ${{ steps.filter_log_events.result }}

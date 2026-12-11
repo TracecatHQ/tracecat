@@ -249,6 +249,8 @@
               "tools/aws_auto_scaling",
               "tools/aws_boto3",
               "tools/aws_cloudtrail",
+              "tools/aws_cloudwatch_logs",
+              "tools/aws_codebuild",
               "tools/aws_config",
               "tools/aws_elastic_load_balancing",
               "tools/aws_iam",
@@ -301,6 +303,7 @@
               "tools/first_epss",
               "tools/flashpoint",
               "tools/fleetdm",
+              "tools/fortisiem",
               "tools/freshservice",
               "tools/gitguardian",
               "tools/github",
@@ -404,6 +407,7 @@
               "tools/threatfox",
               "tools/threatstream",
               "tools/trend_vision_one",
+              "tools/typesafe",
               "tools/urlhaus",
               "tools/urlscan",
               "tools/vercel_security",
@@ -547,7 +551,9 @@
             "group": "Endpoints",
             "openapi": {
               "source": "https://platform.tracecat.com/api/openapi.json",
-              "overlays": ["api-reference/agent-endpoints.overlay.yaml"]
+              "overlays": [
+                "api-reference/agent-endpoints.overlay.yaml"
+              ]
             }
           }
         ]

@@ -1,0 +1,79 @@
+type: action
+definition:
+  title: Update webhook
+  description: >-
+    Updates the webhook associated with a CodeBuild build project. If you use Bitbucket for
+    your repository, rotateSecret is ignored.
+  display_group: AWS CodeBuild
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/codebuild/client/update_webhook.html
+  namespace: tools.aws_codebuild
+  name: update_webhook
+  expects:
+    projectName:
+      type: str
+      description: >-
+        The name of the CodeBuild project (2 to 150 characters).
+    branchFilter:
+      type: str | None
+      description: >-
+        A regular expression used to determine which repository branches are built when a
+        webhook is triggered. If the name of a branch matches the regular expression, then it
+        is built. If branchFilter is empty, then all branches are built.
+      default: null
+    rotateSecret:
+      type: bool | None
+      description: >-
+        A boolean value that specifies whether the associated GitHub repository's secret token
+        should be updated. If you use Bitbucket for your repository, rotateSecret is ignored.
+      default: null
+    filterGroups:
+      type: list[list[dict[str, Any]]] | None
+      description: >-
+        An array of arrays of WebhookFilter objects used to determine if a webhook event can
+        trigger a build. A filter group must contain at least one EVENT WebhookFilter.
+      default: null
+    buildType:
+      type: str | None
+      description: >-
+        Specifies the type of build this webhook will trigger. Valid values: `BUILD`,
+        `BUILD_BATCH`, `RUNNER_BUILDKITE_BUILD`.
+      default: null
+    pullRequestBuildPolicy:
+      type: dict[str, Any] | None
+      description: >-
+        A PullRequestBuildPolicy object that defines comment-based approval requirements for
+        triggering builds on pull requests.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: update_webhook
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: codebuild
+        method_name: update_webhook
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          projectName: ${{ inputs.projectName }}
+          branchFilter: ${{ inputs.branchFilter }}
+          rotateSecret: ${{ inputs.rotateSecret }}
+          filterGroups: ${{ inputs.filterGroups }}
+          buildType: ${{ inputs.buildType }}
+          pullRequestBuildPolicy: ${{ inputs.pullRequestBuildPolicy }}
+  returns: ${{ steps.update_webhook.result }}

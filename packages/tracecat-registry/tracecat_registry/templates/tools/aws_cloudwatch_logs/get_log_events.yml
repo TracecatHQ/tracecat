@@ -1,0 +1,97 @@
+type: action
+definition:
+  title: Get log events
+  description: >-
+    Lists log events from the specified log stream. Each page returned can contain up to 1 MB
+    or 10,000 log events.
+  display_group: AWS CloudWatch Logs
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/logs/client/get_log_events.html
+  namespace: tools.aws_cloudwatch_logs
+  name: get_log_events
+  expects:
+    logGroupName:
+      type: str | None
+      description: >-
+        The name of the log group (1 to 512 characters). Specify either logGroupName or
+        logGroupIdentifier, but not both.
+      default: null
+    logGroupIdentifier:
+      type: str | None
+      description: >-
+        The name or ARN of the log group (1 to 2048 characters). Specify either logGroupName or
+        logGroupIdentifier, but not both.
+      default: null
+    logStreamName:
+      type: str
+      description: >-
+        The name of the log stream (1 to 512 characters).
+    startTime:
+      type: int | None
+      description: >-
+        The start of the time range, expressed as the number of milliseconds after Jan 1, 1970
+        00:00:00 UTC. Inclusive.
+      default: null
+    endTime:
+      type: int | None
+      description: >-
+        The end of the time range, expressed as the number of milliseconds after Jan 1, 1970
+        00:00:00 UTC. Exclusive.
+      default: null
+    nextToken:
+      type: str | None
+      description: >-
+        The token for the next set of items to return.
+      default: null
+    limit:
+      type: int | None
+      description: >-
+        The maximum number of log events returned (1 to 10000).
+      default: null
+    startFromHead:
+      type: bool | None
+      description: >-
+        If the value is true, the earliest log events are returned first. If false, the latest
+        log events are returned first.
+      default: null
+    unmask:
+      type: bool | None
+      description: >-
+        Specify true to display the log event fields with all sensitive data unmasked and
+        visible. Requires logs:Unmask permission.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: get_log_events
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: logs
+        method_name: get_log_events
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          logGroupName: ${{ inputs.logGroupName }}
+          logGroupIdentifier: ${{ inputs.logGroupIdentifier }}
+          logStreamName: ${{ inputs.logStreamName }}
+          startTime: ${{ inputs.startTime }}
+          endTime: ${{ inputs.endTime }}
+          nextToken: ${{ inputs.nextToken }}
+          limit: ${{ inputs.limit }}
+          startFromHead: ${{ inputs.startFromHead }}
+          unmask: ${{ inputs.unmask }}
+  returns: ${{ steps.get_log_events.result }}
