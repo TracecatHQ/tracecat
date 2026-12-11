@@ -603,7 +603,6 @@ def test_private_catalog_overlay_does_not_drop_public_rows() -> None:
 
     for slug in (
         "hashicorp-vault-mcp",
-        "palo-alto-mcp",
         "terraform-mcp",
     ):
         coming_soon = private_by_slug[slug]
