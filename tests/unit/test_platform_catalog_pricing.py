@@ -4,8 +4,11 @@ import tomllib
 
 import pytest
 
-from scripts.platform_catalog_models_dev import Cost
-from scripts.platform_catalog_pricing import UnsupportedPriceError, matching_price
+from scripts.generate_platform_catalog import (
+    Cost,
+    UnsupportedPriceError,
+    matching_price,
+)
 from tests.support.models_dev_tree import (
     AS_OF,
     NO_REASONING,

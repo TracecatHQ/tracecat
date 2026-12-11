@@ -6,19 +6,20 @@ from typing import Any
 import orjson
 import pytest
 
-from scripts.platform_catalog_matching import (
+from scripts.generate_platform_catalog import (
     BASE_MODELS_PATH,
     MATCHING_PROVIDERS_DIR,
     PROVIDER_LOGOS_DIR,
     CatalogCheckError,
     MatchingData,
     MatchingRow,
+    ModelFacts,
     UnsafeProviderLogoError,
     build_matching_data,
+    load_models_dev,
     render_matching_data,
     unsafe_svg_reason,
 )
-from scripts.platform_catalog_models_dev import ModelFacts, load_models_dev
 from tests.support.models_dev_tree import (
     AS_OF,
     NO_REASONING,

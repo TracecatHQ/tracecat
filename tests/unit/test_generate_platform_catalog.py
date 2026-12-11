@@ -8,21 +8,20 @@ import pytest
 from pydantic import ValidationError
 
 from scripts.generate_platform_catalog import (
+    CatalogCheckError,
     CatalogOverrides,
+    ModelFacts,
     PlatformCatalog,
+    ReasoningLevel,
+    ReasoningSupport,
+    build_matching_data,
     build_platform_catalog,
     load_overrides,
     load_snapshot,
     max_input_tokens,
+    reasoning_levels,
     unlisted_models,
     verify_checkout_commit,
-)
-from scripts.platform_catalog_matching import CatalogCheckError, build_matching_data
-from scripts.platform_catalog_models_dev import (
-    ModelFacts,
-    ReasoningLevel,
-    ReasoningSupport,
-    reasoning_levels,
 )
 from tests.support.models_dev_tree import (
     AS_OF,
