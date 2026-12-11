@@ -1,6 +1,7 @@
 """Record LLM calls in the agent usage ledger and their sessions' totals."""
 
 import asyncio
+import re
 import uuid
 from collections.abc import Mapping
 from decimal import Decimal
@@ -35,11 +36,51 @@ _TOTAL_COLUMNS = (
     "cache_write_tokens",
     "cost_usd",
 )
+_TOKEN_RATE_FIELDS = (
+    "input_cost_per_token",
+    "output_cost_per_token",
+    "cache_read_input_token_cost",
+    "cache_creation_input_token_cost",
+)
+# Catalog long-context rate keys, e.g. ``input_cost_per_token_above_200k_tokens``.
+_LONG_CONTEXT_RATE_KEY = re.compile(
+    rf"(?P<rate>{'|'.join(_TOKEN_RATE_FIELDS)})"
+    r"_above_(?P<threshold>\d+)(?P<thousands>k?)_tokens"
+)
+
+
+def _rate_value(raw: object) -> Decimal | None:
+    number = finite_number(raw)
+    return Decimal(str(number)) if number is not None and number >= 0 else None
 
 
 def _rate(metadata: Mapping[str, Any], key: str) -> Decimal | None:
-    number = finite_number(metadata.get(key))
-    return Decimal(str(number)) if number is not None and number >= 0 else None
+    return _rate_value(metadata.get(key))
+
+
+def _long_context_tiers(
+    metadata: Mapping[str, Any],
+) -> dict[int, dict[str, Decimal]]:
+    """Collect valid long-context rate tiers keyed by threshold token count."""
+    tiers: dict[int, dict[str, Decimal]] = {}
+    for key, raw in metadata.items():
+        if (
+            not isinstance(key, str)
+            or (match := _LONG_CONTEXT_RATE_KEY.fullmatch(key)) is None
+        ):
+            continue
+        rate = _rate_value(raw)
+        if rate is None:
+            continue
+        threshold = int(match["threshold"]) * (1000 if match["thousands"] else 1)
+        if threshold <= 0:
+            continue
+        tiers.setdefault(threshold, {})[match["rate"]] = rate
+    return {
+        threshold: tier
+        for threshold, tier in tiers.items()
+        if "input_cost_per_token" in tier
+    }
 
 
 def cost_at_catalog_rates(
@@ -47,15 +88,35 @@ def cost_at_catalog_rates(
 ) -> Decimal | None:
     """Price ``usage`` at a catalog row's per-token list rates.
 
-    None without both input and output rates. A missing cache rate falls back
-    to the input rate.
+    A call whose total input exceeds the row's long-context threshold is priced
+    entirely at tier rates, falling back per token type to the base rate. A
+    missing cache rate falls back to the input rate in effect. Rows with more
+    than one threshold, or without both base input and output rates, return None.
     """
+    tiers = _long_context_tiers(model_metadata)
+    if len(tiers) > 1:
+        logger.warning(
+            "Rejected catalog rates with more than one long-context threshold",
+            thresholds=sorted(tiers),
+        )
+        return None
     input_rate = _rate(model_metadata, "input_cost_per_token")
     output_rate = _rate(model_metadata, "output_cost_per_token")
     if input_rate is None or output_rate is None:
         return None
     cache_read_rate = _rate(model_metadata, "cache_read_input_token_cost")
     cache_write_rate = _rate(model_metadata, "cache_creation_input_token_cost")
+    if tiers:
+        threshold_tokens, tier_rates = next(iter(tiers.items()))
+        if usage.total_input_tokens > threshold_tokens:
+            input_rate = tier_rates.get("input_cost_per_token", input_rate)
+            output_rate = tier_rates.get("output_cost_per_token", output_rate)
+            cache_read_rate = tier_rates.get(
+                "cache_read_input_token_cost", cache_read_rate
+            )
+            cache_write_rate = tier_rates.get(
+                "cache_creation_input_token_cost", cache_write_rate
+            )
     return (
         usage.input_tokens * input_rate
         + usage.output_tokens * output_rate

@@ -28,6 +28,11 @@ class LLMUsage:
         """Whether the call reported no tokens."""
         return self == LLMUsage()
 
+    @property
+    def total_input_tokens(self) -> int:
+        """Total prompt tokens including cache reads and writes."""
+        return self.input_tokens + self.cache_read_tokens + self.cache_write_tokens
+
 
 @dataclass(frozen=True, slots=True)
 class LLMUsageAttribution:

@@ -1,0 +1,164 @@
+"""Long-context tier rates: parsing catalog metadata keys and metering above the threshold."""
+
+from decimal import Decimal
+from typing import Any, cast
+from unittest.mock import MagicMock
+
+import pytest
+from litellm.litellm_core_utils.llm_cost_calc.utils import generic_cost_per_token
+from litellm.types.utils import ModelInfo, PromptTokensDetailsWrapper, Usage
+
+from tracecat.agent.catalog.bundled import read_platform_catalog_document
+from tracecat.agent.usage import service as usage_service
+from tracecat.agent.usage.service import cost_at_catalog_rates
+from tracecat.agent.usage.types import LLMUsage
+
+_BASE = {"input_cost_per_token": 1e-6, "output_cost_per_token": 2e-6}
+
+
+def _platform_metadata(model_provider: str, model_name: str) -> dict[str, Any]:
+    models = cast(list[dict[str, Any]], read_platform_catalog_document().get("models"))
+    [entry] = [
+        entry
+        for entry in models
+        if (entry["model_provider"], entry["model_name"])
+        == (model_provider, model_name)
+    ]
+    return entry["metadata"]
+
+
+@pytest.mark.parametrize(
+    ("model_provider", "model_name", "threshold"),
+    [
+        ("anthropic", "claude-haiku-5-5", 100_000),
+        ("gemini", "gemini-3.1-pro-preview", 200_000),
+        ("openai", "gpt-5.4", 272_000),
+    ],
+)
+@pytest.mark.parametrize("offset", [-1, 0, 1], ids=["below", "at", "above"])
+def test_meter_matches_litellm_cost_calculator_around_threshold(
+    model_provider: str,
+    model_name: str,
+    threshold: int,
+    offset: int,
+) -> None:
+    info = _platform_metadata(model_provider, model_name)
+    # Bill only token types the model prices; unpriced cache fallbacks differ by design.
+    cache_read = 2_000 if info.get("cache_read_input_token_cost") is not None else 0
+    cache_write = (
+        1_000 if info.get("cache_creation_input_token_cost") is not None else 0
+    )
+    total_input = threshold + offset
+    usage = LLMUsage(
+        input_tokens=total_input - cache_read - cache_write,
+        output_tokens=5_000,
+        cache_read_tokens=cache_read,
+        cache_write_tokens=cache_write,
+    )
+
+    prompt_cost, completion_cost = generic_cost_per_token(
+        model=model_name,
+        usage=Usage(
+            prompt_tokens=total_input,
+            completion_tokens=usage.output_tokens,
+            total_tokens=total_input + usage.output_tokens,
+            prompt_tokens_details=PromptTokensDetailsWrapper(
+                cached_tokens=cache_read, cache_creation_tokens=cache_write
+            ),
+            cache_read_input_tokens=cache_read,
+            cache_creation_input_tokens=cache_write,
+        ),
+        custom_llm_provider=model_provider,
+        model_info=cast(ModelInfo, info),
+    )
+
+    cost = cost_at_catalog_rates(usage, info)
+    assert cost is not None
+    assert float(cost) == pytest.approx(prompt_cost + completion_cost, rel=1e-12)
+
+
+_TIER_KEYS = {
+    "input_cost_per_token_above_128k_tokens": 3e-6,
+    "cache_read_input_token_cost_above_128k_tokens": 3e-7,
+    # Out of scope: service tiers and 1-hour cache writes.
+    "input_cost_per_token_above_128k_tokens_priority": 9e-6,
+    "cache_creation_input_token_cost_above_1hr_above_128k_tokens": 9e-6,
+}
+
+
+def test_cost_applies_tier_rates_and_falls_back_missing_tier_fields_to_base() -> None:
+    metadata = {**_BASE, **_TIER_KEYS}
+    at_threshold = LLMUsage(
+        input_tokens=127_000, output_tokens=10, cache_read_tokens=1_000
+    )
+    above = LLMUsage(input_tokens=127_001, output_tokens=10, cache_read_tokens=1_000)
+
+    # At threshold: base rates; missing base cache_read falls back to base input rate.
+    assert cost_at_catalog_rates(at_threshold, metadata) == (
+        128_000 * Decimal("1e-6") + 10 * Decimal("2e-6")
+    )
+    # Above threshold: tier input + tier cache_read, base output (no tier output key).
+    assert cost_at_catalog_rates(above, metadata) == (
+        127_001 * Decimal("3e-6") + 1_000 * Decimal("3e-7") + 10 * Decimal("2e-6")
+    )
+
+
+def test_cost_rejects_metadata_with_two_thresholds_and_warns(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    metadata = {
+        **_BASE,
+        **_TIER_KEYS,
+        "input_cost_per_token_above_200k_tokens": 4e-6,
+    }
+    warning = MagicMock()
+    monkeypatch.setattr(usage_service.logger, "warning", warning)
+
+    assert (
+        cost_at_catalog_rates(LLMUsage(input_tokens=10, output_tokens=5), metadata)
+        is None
+    )
+    warning.assert_called_once()
+
+
+def test_cost_ignores_threshold_without_an_input_rate() -> None:
+    metadata = {**_BASE, "output_cost_per_token_above_200k_tokens": 4e-6}
+    usage = LLMUsage(input_tokens=200_001, output_tokens=10)
+
+    assert cost_at_catalog_rates(usage, metadata) == (
+        200_001 * Decimal("1e-6") + 10 * Decimal("2e-6")
+    )
+
+
+@pytest.mark.parametrize("above_threshold", [False, True])
+def test_cache_tokens_without_cache_rates_follow_the_input_rate_in_effect(
+    above_threshold: bool,
+) -> None:
+    metadata = {
+        "input_cost_per_token": 3e-6,
+        "output_cost_per_token": 15e-6,
+        "input_cost_per_token_above_200k_tokens": 6e-6,
+        "output_cost_per_token_above_200k_tokens": 22.5e-6,
+    }
+    input_tokens = 200_000 if above_threshold else 100_000
+    usage = LLMUsage(
+        input_tokens=input_tokens, cache_read_tokens=10, cache_write_tokens=20
+    )
+
+    cost = cost_at_catalog_rates(usage, metadata)
+
+    input_rate = Decimal("6e-6") if above_threshold else Decimal("3e-6")
+    assert cost == (input_tokens + 10 + 20) * input_rate
+
+
+def test_cost_ignores_negative_or_non_finite_tier_rates() -> None:
+    metadata = {
+        **_BASE,
+        "input_cost_per_token_above_200k_tokens": -1e-6,
+        "output_cost_per_token_above_200k_tokens": float("nan"),
+    }
+    usage = LLMUsage(input_tokens=200_001, output_tokens=10)
+
+    assert cost_at_catalog_rates(usage, metadata) == (
+        200_001 * Decimal("1e-6") + 10 * Decimal("2e-6")
+    )
