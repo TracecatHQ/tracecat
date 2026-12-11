@@ -3337,16 +3337,35 @@ export const $AgentPresetCreate = {
       ],
       title: "Instructions",
     },
+    inherit_default_model: {
+      type: "boolean",
+      title: "Inherit Default Model",
+      default: false,
+    },
     model_name: {
-      type: "string",
-      maxLength: 120,
-      minLength: 1,
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 120,
+          minLength: 1,
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Model Name",
     },
     model_provider: {
-      type: "string",
-      maxLength: 120,
-      minLength: 1,
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 120,
+          minLength: 1,
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Model Provider",
     },
     catalog_id: {
@@ -3539,7 +3558,7 @@ export const $AgentPresetCreate = {
     },
   },
   type: "object",
-  required: ["model_name", "model_provider", "name"],
+  required: ["name"],
   title: "AgentPresetCreate",
   description: "Payload for creating a new agent preset.",
 } as const
@@ -3580,12 +3599,31 @@ export const $AgentPresetDirectoryItem = {
       title: "Use In Chat",
       default: false,
     },
+    inherit_default_model: {
+      type: "boolean",
+      title: "Inherit Default Model",
+      default: false,
+    },
     model_provider: {
-      type: "string",
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Model Provider",
     },
     model_name: {
-      type: "string",
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Model Name",
     },
     folder_id: {
@@ -3628,8 +3666,6 @@ export const $AgentPresetDirectoryItem = {
     "name",
     "slug",
     "description",
-    "model_provider",
-    "model_name",
     "folder_id",
     "tags",
     "created_at",
@@ -3671,14 +3707,33 @@ export const $AgentPresetRead = {
       ],
       title: "Instructions",
     },
+    inherit_default_model: {
+      type: "boolean",
+      title: "Inherit Default Model",
+      default: false,
+    },
     model_name: {
-      type: "string",
-      maxLength: 120,
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 120,
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Model Name",
     },
     model_provider: {
-      type: "string",
-      maxLength: 120,
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 120,
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Model Provider",
     },
     catalog_id: {
@@ -3900,16 +3955,7 @@ export const $AgentPresetRead = {
     },
   },
   type: "object",
-  required: [
-    "model_name",
-    "model_provider",
-    "id",
-    "workspace_id",
-    "name",
-    "slug",
-    "created_at",
-    "updated_at",
-  ],
+  required: ["id", "workspace_id", "name", "slug", "created_at", "updated_at"],
   title: "AgentPresetRead",
   description: "API model for reading agent presets.",
 } as const
@@ -3950,12 +3996,31 @@ export const $AgentPresetReadMinimal = {
       title: "Use In Chat",
       default: false,
     },
+    inherit_default_model: {
+      type: "boolean",
+      title: "Inherit Default Model",
+      default: false,
+    },
     model_provider: {
-      type: "string",
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Model Provider",
     },
     model_name: {
-      type: "string",
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Model Name",
     },
     folder_id: {
@@ -4029,8 +4094,6 @@ export const $AgentPresetReadMinimal = {
     "name",
     "slug",
     "description",
-    "model_provider",
-    "model_name",
     "created_at",
     "updated_at",
   ],
@@ -4552,6 +4615,17 @@ export const $AgentPresetUpdate = {
         },
       ],
       title: "Instructions",
+    },
+    inherit_default_model: {
+      anyOf: [
+        {
+          type: "boolean",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Inherit Default Model",
     },
     model_name: {
       anyOf: [
@@ -5079,14 +5153,33 @@ export const $AgentPresetVersionRead = {
       ],
       title: "Instructions",
     },
+    inherit_default_model: {
+      type: "boolean",
+      title: "Inherit Default Model",
+      default: false,
+    },
     model_name: {
-      type: "string",
-      maxLength: 120,
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 120,
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Model Name",
     },
     model_provider: {
-      type: "string",
-      maxLength: 120,
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 120,
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Model Provider",
     },
     catalog_id: {
@@ -5286,8 +5379,6 @@ export const $AgentPresetVersionRead = {
   },
   type: "object",
   required: [
-    "model_name",
-    "model_provider",
     "id",
     "preset_id",
     "workspace_id",
@@ -7126,6 +7217,99 @@ export const $AgentSettingsUpdate = {
   title: "AgentSettingsUpdate",
 } as const
 
+export const $AgentSlotRead = {
+  properties: {
+    category: {
+      type: "string",
+      title: "Category",
+    },
+    category_name: {
+      type: "string",
+      title: "Category Name",
+    },
+    required: {
+      type: "boolean",
+      title: "Required",
+    },
+    active_skills: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Active Skills",
+    },
+    connections: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Connections",
+    },
+  },
+  type: "object",
+  required: [
+    "category",
+    "category_name",
+    "required",
+    "active_skills",
+    "connections",
+  ],
+  title: "AgentSlotRead",
+} as const
+
+export const $AgentStatusRead = {
+  properties: {
+    slug: {
+      type: "string",
+      title: "Slug",
+    },
+    name: {
+      type: "string",
+      title: "Name",
+    },
+    description: {
+      type: "string",
+      title: "Description",
+    },
+    starter_prompt: {
+      type: "string",
+      title: "Starter Prompt",
+      default: "",
+    },
+    installed: {
+      type: "boolean",
+      title: "Installed",
+      default: false,
+    },
+    ready: {
+      type: "boolean",
+      title: "Ready",
+    },
+    slots: {
+      items: {
+        $ref: "#/components/schemas/AgentSlotRead",
+      },
+      type: "array",
+      title: "Slots",
+    },
+    missing_slots: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Missing Slots",
+    },
+    needs_model: {
+      type: "boolean",
+      title: "Needs Model",
+      default: false,
+    },
+  },
+  type: "object",
+  required: ["slug", "name", "description", "ready", "slots"],
+  title: "AgentStatusRead",
+} as const
+
 export const $AgentSteerControl = {
   properties: {
     type: {
@@ -8035,6 +8219,31 @@ export const $AssistantMessage = {
         },
       ],
       title: "Uuid",
+    },
+    user_message_uuid: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "User Message Uuid",
+    },
+    user_message_uuids: {
+      anyOf: [
+        {
+          items: {
+            type: "string",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "User Message Uuids",
     },
   },
   type: "object",
@@ -11161,6 +11370,31 @@ export const $CaseCriteria_Input = {
       title: "Assignee Id",
       description: 'User IDs, "unassigned", or "me" for the requesting user.',
     },
+    exclude_assignee_id: {
+      anyOf: [
+        {
+          items: {
+            anyOf: [
+              {
+                type: "string",
+                format: "uuid",
+              },
+              {
+                type: "string",
+                enum: ["unassigned", "__UNASSIGNED__", "me"],
+              },
+            ],
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Exclude Assignee Id",
+      description:
+        'User IDs, "unassigned", or "me" to exclude. Excluding users keeps unassigned cases unless "unassigned" is also excluded.',
+    },
     created_by: {
       anyOf: [
         {
@@ -11201,6 +11435,23 @@ export const $CaseCriteria_Input = {
       ],
       title: "Tags",
     },
+    exclude_tags: {
+      anyOf: [
+        {
+          items: {
+            type: "string",
+          },
+          type: "array",
+          maxItems: 1000,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Exclude Tags",
+      description:
+        "Tag IDs, refs, or names to exclude. Matches cases that have none of the specified tags, including untagged cases.",
+    },
     dropdown: {
       anyOf: [
         {
@@ -11215,6 +11466,23 @@ export const $CaseCriteria_Input = {
         },
       ],
       title: "Dropdown",
+    },
+    exclude_dropdown: {
+      anyOf: [
+        {
+          items: {
+            type: "string",
+          },
+          type: "array",
+          maxItems: 50,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Exclude Dropdown",
+      description:
+        "Dropdown definition_ref:option_ref selections to exclude. Matches cases with a different option or without the dropdown set.",
     },
     start_time: {
       anyOf: [
@@ -11251,6 +11519,18 @@ export const $CaseCriteria_Input = {
       ],
       description:
         "Created within this window, ending at the time the query runs.",
+    },
+    created_time_of_day: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/TimeOfDayWindow",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Filter by daily wall-clock creation time in an IANA timezone (for example business hours 09:00–17:00). Combines with date filters.",
     },
     updated_after: {
       anyOf: [
@@ -11470,6 +11750,31 @@ export const $CaseCriteria_Output = {
       title: "Assignee Id",
       description: 'User IDs, "unassigned", or "me" for the requesting user.',
     },
+    exclude_assignee_id: {
+      anyOf: [
+        {
+          items: {
+            anyOf: [
+              {
+                type: "string",
+                format: "uuid",
+              },
+              {
+                type: "string",
+                enum: ["unassigned", "__UNASSIGNED__", "me"],
+              },
+            ],
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Exclude Assignee Id",
+      description:
+        'User IDs, "unassigned", or "me" to exclude. Excluding users keeps unassigned cases unless "unassigned" is also excluded.',
+    },
     created_by: {
       anyOf: [
         {
@@ -11510,6 +11815,23 @@ export const $CaseCriteria_Output = {
       ],
       title: "Tags",
     },
+    exclude_tags: {
+      anyOf: [
+        {
+          items: {
+            type: "string",
+          },
+          type: "array",
+          maxItems: 1000,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Exclude Tags",
+      description:
+        "Tag IDs, refs, or names to exclude. Matches cases that have none of the specified tags, including untagged cases.",
+    },
     dropdown: {
       anyOf: [
         {
@@ -11524,6 +11846,23 @@ export const $CaseCriteria_Output = {
         },
       ],
       title: "Dropdown",
+    },
+    exclude_dropdown: {
+      anyOf: [
+        {
+          items: {
+            type: "string",
+          },
+          type: "array",
+          maxItems: 50,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Exclude Dropdown",
+      description:
+        "Dropdown definition_ref:option_ref selections to exclude. Matches cases with a different option or without the dropdown set.",
     },
     start_time: {
       anyOf: [
@@ -11560,6 +11899,18 @@ export const $CaseCriteria_Output = {
       ],
       description:
         "Created within this window, ending at the time the query runs.",
+    },
+    created_time_of_day: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/TimeOfDayWindow",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Filter by daily wall-clock creation time in an IANA timezone (for example business hours 09:00–17:00). Combines with date filters.",
     },
     updated_after: {
       anyOf: [
@@ -12214,6 +12565,65 @@ export const $CaseDropdownValueSet = {
     "Request body for setting or clearing a dropdown value on a case.",
 } as const
 
+export const $CaseDurationActorFilter = {
+  properties: {
+    types: {
+      items: {
+        $ref: "#/components/schemas/ChangeActorType",
+      },
+      type: "array",
+      title: "Types",
+      description:
+        "Match only changes by these actor types. Empty matches any.",
+    },
+    via: {
+      items: {
+        $ref: "#/components/schemas/CaseDurationChangeVia",
+      },
+      type: "array",
+      title: "Via",
+      description:
+        "Match only changes made this way: directly, via a workflow, or via an MCP client. Empty matches any.",
+    },
+    overrides_only: {
+      type: "boolean",
+      title: "Overrides Only",
+      description:
+        "Match only a person's changes that replaced an agent's or a workflow's value (human overrides).",
+      default: false,
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  title: "CaseDurationActorFilter",
+  description: `Which changes count, by who made them and how.
+
+Changes recorded before change sets existed have no actor, so any actor
+or via filter skips them.`,
+} as const
+
+export const $CaseDurationAnchor_Input = {
+  oneOf: [
+    {
+      $ref: "#/components/schemas/CaseDurationEventAnchor",
+    },
+    {
+      $ref: "#/components/schemas/CaseDurationChangeAnchor-Input",
+    },
+  ],
+} as const
+
+export const $CaseDurationAnchor_Output = {
+  oneOf: [
+    {
+      $ref: "#/components/schemas/CaseDurationEventAnchor",
+    },
+    {
+      $ref: "#/components/schemas/CaseDurationChangeAnchor-Output",
+    },
+  ],
+} as const
+
 export const $CaseDurationAnchorSelection = {
   type: "string",
   enum: ["first", "last"],
@@ -12222,85 +12632,188 @@ export const $CaseDurationAnchorSelection = {
     "Strategies for choosing which matching event should anchor a duration.",
 } as const
 
-export const $CaseDurationCreate = {
+export const $CaseDurationCapabilities = {
   properties: {
-    definition_id: {
-      type: "string",
-      format: "uuid",
-      title: "Definition Id",
+    change_anchors: {
+      type: "boolean",
+      title: "Change Anchors",
       description:
-        "Identifier of the case duration definition generating this duration.",
-    },
-    start_event_id: {
-      anyOf: [
-        {
-          type: "string",
-          format: "uuid",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Start Event Id",
-      description: "Case event that started the duration, if available.",
-    },
-    end_event_id: {
-      anyOf: [
-        {
-          type: "string",
-          format: "uuid",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "End Event Id",
-      description: "Case event that ended the duration, if available.",
-    },
-    started_at: {
-      anyOf: [
-        {
-          type: "string",
-          format: "date-time",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Started At",
-      description: "Timestamp when the duration began.",
-    },
-    ended_at: {
-      anyOf: [
-        {
-          type: "string",
-          format: "date-time",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Ended At",
-      description: "Timestamp when the duration ended.",
-    },
-    duration: {
-      anyOf: [
-        {
-          type: "string",
-          format: "duration",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Duration",
-      description: "Total elapsed time between start and end timestamps.",
+        "Whether definitions can use change anchors (kind: change). False until the upgrade finishes moving existing durations, about a day after upgrading; until then, writes with a change anchor are rejected and event anchors are stored as given.",
     },
   },
   type: "object",
-  required: ["definition_id"],
-  title: "CaseDurationCreate",
-  description: "Create payload for case duration records.",
+  required: ["change_anchors"],
+  title: "CaseDurationCapabilities",
+  description: "What duration definitions this deployment can store.",
+} as const
+
+export const $CaseDurationChangeAnchor_Input = {
+  properties: {
+    kind: {
+      type: "string",
+      const: "change",
+      title: "Kind",
+      description: "A change anchor matches changes to one case field.",
+      default: "change",
+    },
+    field: {
+      type: "string",
+      title: "Field",
+      description:
+        "The field whose change to match: status, priority, severity, verdict, assignee, summary, description, payload or parent; field:<ref> for a custom field; tag:<tag_id> (true when added, false when removed); dropdown:<definition_id> (the option ID); task:*:<attribute> for an attribute of any task; or attachment:*, row:* or sub_case:* for any attachment, linked row or sub-case.",
+    },
+    from_values: {
+      anyOf: [
+        {
+          items: {
+            $ref: "#/components/schemas/ChangeValue",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "From Values",
+      description:
+        "Match only changes from one of these values: the value the change replaced, as recorded with the change. Null in the list matches a field that had no value. Omit to match any value.",
+    },
+    to_values: {
+      anyOf: [
+        {
+          items: {
+            $ref: "#/components/schemas/ChangeValue",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "To Values",
+      description:
+        "Match only changes to one of these values. Null in the list matches the field being cleared. Omit to match any value.",
+    },
+    actor: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseDurationActorFilter",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Match only changes by these actors. Omit to match any.",
+    },
+    ignore_creation: {
+      type: "boolean",
+      title: "Ignore Creation",
+      description: `Skip the values a case or task was created with, so only later changes match. For example, with to_values ["high"], a case created with high priority doesn't match until its priority changes. Only assignee, description, priority, severity, summary, verdict, custom fields (field:<ref>) and task:*:<attribute> for assignee, default_trigger_values, description, priority, response_action_id, title have values set at creation.`,
+      default: false,
+    },
+    selection: {
+      $ref: "#/components/schemas/CaseDurationAnchorSelection",
+      description: "Whether to use the first or last matching change.",
+      default: "first",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  required: ["field"],
+  title: "CaseDurationChangeAnchor",
+  description: `A duration boundary on a change to one case field.
+
+For example, \`\`field="status", from_values=["new"], to_values=["in_progress"]\`\`
+matches the status changing from new to in progress. The value a change
+is from is the value it replaced, as recorded with the change.`,
+} as const
+
+export const $CaseDurationChangeAnchor_Output = {
+  properties: {
+    kind: {
+      type: "string",
+      const: "change",
+      title: "Kind",
+      description: "A change anchor matches changes to one case field.",
+      default: "change",
+    },
+    field: {
+      type: "string",
+      title: "Field",
+      description:
+        "The field whose change to match: status, priority, severity, verdict, assignee, summary, description, payload or parent; field:<ref> for a custom field; tag:<tag_id> (true when added, false when removed); dropdown:<definition_id> (the option ID); task:*:<attribute> for an attribute of any task; or attachment:*, row:* or sub_case:* for any attachment, linked row or sub-case.",
+    },
+    from_values: {
+      anyOf: [
+        {
+          items: {
+            $ref: "#/components/schemas/ChangeValue",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "From Values",
+      description:
+        "Match only changes from one of these values: the value the change replaced, as recorded with the change. Null in the list matches a field that had no value. Omit to match any value.",
+    },
+    to_values: {
+      anyOf: [
+        {
+          items: {
+            $ref: "#/components/schemas/ChangeValue",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "To Values",
+      description:
+        "Match only changes to one of these values. Null in the list matches the field being cleared. Omit to match any value.",
+    },
+    actor: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseDurationActorFilter",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Match only changes by these actors. Omit to match any.",
+    },
+    ignore_creation: {
+      type: "boolean",
+      title: "Ignore Creation",
+      description: `Skip the values a case or task was created with, so only later changes match. For example, with to_values ["high"], a case created with high priority doesn't match until its priority changes. Only assignee, description, priority, severity, summary, verdict, custom fields (field:<ref>) and task:*:<attribute> for assignee, default_trigger_values, description, priority, response_action_id, title have values set at creation.`,
+      default: false,
+    },
+    selection: {
+      $ref: "#/components/schemas/CaseDurationAnchorSelection",
+      description: "Whether to use the first or last matching change.",
+      default: "first",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  required: ["field"],
+  title: "CaseDurationChangeAnchor",
+  description: `A duration boundary on a change to one case field.
+
+For example, \`\`field="status", from_values=["new"], to_values=["in_progress"]\`\`
+matches the status changing from new to in progress. The value a change
+is from is the value it replaced, as recorded with the change.`,
+} as const
+
+export const $CaseDurationChangeVia = {
+  type: "string",
+  enum: ["direct", "workflow", "mcp"],
+  title: "CaseDurationChangeVia",
+  description: "How a change was made, for an anchor's actor filter.",
 } as const
 
 export const $CaseDurationDefinitionCreate = {
@@ -12325,12 +12838,12 @@ export const $CaseDurationDefinitionCreate = {
       description: "Optional description providing more context.",
     },
     start_anchor: {
-      $ref: "#/components/schemas/CaseDurationEventAnchor",
-      description: "Event configuration that marks the start of the duration.",
+      $ref: "#/components/schemas/CaseDurationAnchor-Input",
+      description: "The event or field change that starts the duration.",
     },
     end_anchor: {
-      $ref: "#/components/schemas/CaseDurationEventAnchor",
-      description: "Event configuration that marks the end of the duration.",
+      $ref: "#/components/schemas/CaseDurationAnchor-Input",
+      description: "The event or field change that ends the duration.",
     },
   },
   type: "object",
@@ -12361,12 +12874,12 @@ export const $CaseDurationDefinitionRead = {
       description: "Optional description providing more context.",
     },
     start_anchor: {
-      $ref: "#/components/schemas/CaseDurationEventAnchor",
-      description: "Event configuration that marks the start of the duration.",
+      $ref: "#/components/schemas/CaseDurationAnchor-Output",
+      description: "The event or field change that starts the duration.",
     },
     end_anchor: {
-      $ref: "#/components/schemas/CaseDurationEventAnchor",
-      description: "Event configuration that marks the end of the duration.",
+      $ref: "#/components/schemas/CaseDurationAnchor-Output",
+      description: "The event or field change that ends the duration.",
     },
     id: {
       type: "string",
@@ -12409,7 +12922,7 @@ export const $CaseDurationDefinitionUpdate = {
     start_anchor: {
       anyOf: [
         {
-          $ref: "#/components/schemas/CaseDurationEventAnchor",
+          $ref: "#/components/schemas/CaseDurationAnchor-Input",
         },
         {
           type: "null",
@@ -12419,7 +12932,7 @@ export const $CaseDurationDefinitionUpdate = {
     end_anchor: {
       anyOf: [
         {
-          $ref: "#/components/schemas/CaseDurationEventAnchor",
+          $ref: "#/components/schemas/CaseDurationAnchor-Input",
         },
         {
           type: "null",
@@ -12434,6 +12947,13 @@ export const $CaseDurationDefinitionUpdate = {
 
 export const $CaseDurationEventAnchor = {
   properties: {
+    kind: {
+      type: "string",
+      const: "event",
+      title: "Kind",
+      description: "An event anchor matches case events by type.",
+      default: "event",
+    },
     event_type: {
       $ref: "#/components/schemas/CaseEventType",
       description: "Case event type that should be matched for this anchor.",
@@ -12516,6 +13036,17 @@ export const $CaseDurationEventFilters = {
 
 export const $CaseDurationRead = {
   properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+      description: "The duration definition's ID, the same as definition_id.",
+    },
+    case_id: {
+      type: "string",
+      format: "uuid",
+      title: "Case Id",
+    },
     definition_id: {
       type: "string",
       format: "uuid",
@@ -12588,21 +13119,14 @@ export const $CaseDurationRead = {
       title: "Duration",
       description: "Total elapsed time between start and end timestamps.",
     },
-    id: {
-      type: "string",
-      format: "uuid",
-      title: "Id",
-    },
-    case_id: {
-      type: "string",
-      format: "uuid",
-      title: "Case Id",
-    },
   },
   type: "object",
-  required: ["definition_id", "id", "case_id"],
+  required: ["id", "case_id", "definition_id"],
   title: "CaseDurationRead",
-  description: "Read model for case duration records.",
+  description: `A case's duration for one definition, computed from the case's events.
+
+\`\`id\`\` equals \`\`definition_id\`\`. It is kept so clients that read it keep
+working.`,
 } as const
 
 export const $CaseDurationSnapshot = {
@@ -12676,87 +13200,10 @@ export const $CaseDurationSnapshot = {
   type: "object",
   required: ["definition_id"],
   title: "CaseDurationSnapshot",
-  description: "A per-case duration record's values.",
-} as const
+  description: `A stored per-case duration record's values.
 
-export const $CaseDurationUpdate = {
-  properties: {
-    definition_id: {
-      anyOf: [
-        {
-          type: "string",
-          format: "uuid",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Definition Id",
-    },
-    start_event_id: {
-      anyOf: [
-        {
-          type: "string",
-          format: "uuid",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Start Event Id",
-    },
-    end_event_id: {
-      anyOf: [
-        {
-          type: "string",
-          format: "uuid",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "End Event Id",
-    },
-    started_at: {
-      anyOf: [
-        {
-          type: "string",
-          format: "date-time",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Started At",
-    },
-    ended_at: {
-      anyOf: [
-        {
-          type: "string",
-          format: "date-time",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Ended At",
-    },
-    duration: {
-      anyOf: [
-        {
-          type: "string",
-          format: "duration",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Duration",
-    },
-  },
-  type: "object",
-  title: "CaseDurationUpdate",
-  description: "Patch payload for case duration records.",
+Historical: recorded by versions that stored durations. No longer
+written.`,
 } as const
 
 export const $CaseEventRead = {
@@ -12875,6 +13322,18 @@ export const $CaseEventRead = {
     {
       $ref: "#/components/schemas/DurationChangedEventRead",
     },
+    {
+      $ref: "#/components/schemas/ResponseRunEventRead",
+    },
+    {
+      $ref: "#/components/schemas/ResponsePreCheckEventRead",
+    },
+    {
+      $ref: "#/components/schemas/ResponsePostCheckEventRead",
+    },
+    {
+      $ref: "#/components/schemas/ResponseRevertEventRead",
+    },
   ],
   title: "CaseEventRead",
   description: "Base read model for all event types.",
@@ -12907,6 +13366,12 @@ export const $CaseEventRead = {
       parent_changed: "#/components/schemas/ParentChangedEventRead",
       payload_changed: "#/components/schemas/PayloadChangedEventRead",
       priority_changed: "#/components/schemas/PriorityChangedEventRead",
+      response_action_post_check:
+        "#/components/schemas/ResponsePostCheckEventRead",
+      response_action_pre_check:
+        "#/components/schemas/ResponsePreCheckEventRead",
+      response_action_revert: "#/components/schemas/ResponseRevertEventRead",
+      response_action_run: "#/components/schemas/ResponseRunEventRead",
       severity_changed: "#/components/schemas/SeverityChangedEventRead",
       status_changed: "#/components/schemas/StatusChangedEventRead",
       sub_cases_added: "#/components/schemas/SubCasesAddedEventRead",
@@ -13094,6 +13559,10 @@ export const $CaseEventType = {
     "description_changed",
     "task_updated",
     "duration_changed",
+    "response_action_run",
+    "response_action_pre_check",
+    "response_action_post_check",
+    "response_action_revert",
   ],
   title: "CaseEventType",
   description: "Case activity type values.",
@@ -13866,6 +14335,31 @@ export const $CaseQuery = {
       title: "Assignee Id",
       description: 'User IDs, "unassigned", or "me" for the requesting user.',
     },
+    exclude_assignee_id: {
+      anyOf: [
+        {
+          items: {
+            anyOf: [
+              {
+                type: "string",
+                format: "uuid",
+              },
+              {
+                type: "string",
+                enum: ["unassigned", "__UNASSIGNED__", "me"],
+              },
+            ],
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Exclude Assignee Id",
+      description:
+        'User IDs, "unassigned", or "me" to exclude. Excluding users keeps unassigned cases unless "unassigned" is also excluded.',
+    },
     created_by: {
       anyOf: [
         {
@@ -13906,6 +14400,23 @@ export const $CaseQuery = {
       ],
       title: "Tags",
     },
+    exclude_tags: {
+      anyOf: [
+        {
+          items: {
+            type: "string",
+          },
+          type: "array",
+          maxItems: 1000,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Exclude Tags",
+      description:
+        "Tag IDs, refs, or names to exclude. Matches cases that have none of the specified tags, including untagged cases.",
+    },
     dropdown: {
       anyOf: [
         {
@@ -13920,6 +14431,23 @@ export const $CaseQuery = {
         },
       ],
       title: "Dropdown",
+    },
+    exclude_dropdown: {
+      anyOf: [
+        {
+          items: {
+            type: "string",
+          },
+          type: "array",
+          maxItems: 50,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Exclude Dropdown",
+      description:
+        "Dropdown definition_ref:option_ref selections to exclude. Matches cases with a different option or without the dropdown set.",
     },
     start_time: {
       anyOf: [
@@ -13956,6 +14484,18 @@ export const $CaseQuery = {
       ],
       description:
         "Created within this window, ending at the time the query runs.",
+    },
+    created_time_of_day: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/TimeOfDayWindow",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Filter by daily wall-clock creation time in an IANA timezone (for example business hours 09:00–17:00). Combines with date filters.",
     },
     updated_after: {
       anyOf: [
@@ -14686,6 +15226,31 @@ export const $CaseSearchRequest = {
       title: "Assignee Id",
       description: 'User IDs, "unassigned", or "me" for the requesting user.',
     },
+    exclude_assignee_id: {
+      anyOf: [
+        {
+          items: {
+            anyOf: [
+              {
+                type: "string",
+                format: "uuid",
+              },
+              {
+                type: "string",
+                enum: ["unassigned", "__UNASSIGNED__", "me"],
+              },
+            ],
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Exclude Assignee Id",
+      description:
+        'User IDs, "unassigned", or "me" to exclude. Excluding users keeps unassigned cases unless "unassigned" is also excluded.',
+    },
     created_by: {
       anyOf: [
         {
@@ -14726,6 +15291,23 @@ export const $CaseSearchRequest = {
       ],
       title: "Tags",
     },
+    exclude_tags: {
+      anyOf: [
+        {
+          items: {
+            type: "string",
+          },
+          type: "array",
+          maxItems: 1000,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Exclude Tags",
+      description:
+        "Tag IDs, refs, or names to exclude. Matches cases that have none of the specified tags, including untagged cases.",
+    },
     dropdown: {
       anyOf: [
         {
@@ -14740,6 +15322,23 @@ export const $CaseSearchRequest = {
         },
       ],
       title: "Dropdown",
+    },
+    exclude_dropdown: {
+      anyOf: [
+        {
+          items: {
+            type: "string",
+          },
+          type: "array",
+          maxItems: 50,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Exclude Dropdown",
+      description:
+        "Dropdown definition_ref:option_ref selections to exclude. Matches cases with a different option or without the dropdown set.",
     },
     start_time: {
       anyOf: [
@@ -14776,6 +15375,18 @@ export const $CaseSearchRequest = {
       ],
       description:
         "Created within this window, ending at the time the query runs.",
+    },
+    created_time_of_day: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/TimeOfDayWindow",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Filter by daily wall-clock creation time in an IANA timezone (for example business hours 09:00–17:00). Combines with date filters.",
     },
     updated_after: {
       anyOf: [
@@ -14888,6 +15499,24 @@ export const $CaseSearchRequest = {
       type: "boolean",
       title: "Include Durations",
       default: false,
+    },
+    duration_definition_ids: {
+      anyOf: [
+        {
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          type: "array",
+          maxItems: 100,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Duration Definition Ids",
+      description:
+        "Compute only these duration definitions; giving them turns on include_durations. Omit to compute every definition; unknown IDs are ignored.",
     },
     include_payload: {
       type: "boolean",
@@ -18181,6 +18810,22 @@ export const $CatalogMappingSelection = {
     "User-selected target catalog row for one source catalog reference.",
 } as const
 
+export const $CategoryRead = {
+  properties: {
+    id: {
+      type: "string",
+      title: "Id",
+    },
+    name: {
+      type: "string",
+      title: "Name",
+    },
+  },
+  type: "object",
+  required: ["id", "name"],
+  title: "CategoryRead",
+} as const
+
 export const $ChangeActorType = {
   type: "string",
   enum: ["user", "agent", "service_account", "system", "unknown"],
@@ -18332,6 +18977,26 @@ export const $ChangeSetRead = {
   required: ["actor_type"],
   title: "ChangeSetRead",
   description: "Who made a change, and how.",
+} as const
+
+export const $ChangeValue = {
+  anyOf: [
+    {
+      type: "string",
+    },
+    {
+      type: "integer",
+    },
+    {
+      type: "number",
+    },
+    {
+      type: "boolean",
+    },
+    {
+      type: "null",
+    },
+  ],
 } as const
 
 export const $ChangeVia = {
@@ -20320,6 +20985,350 @@ export const $Condition_Output = {
   required: ["field", "op"],
   title: "Condition",
   description: "A predicate over one resolver-defined field.",
+} as const
+
+export const $ConnectionAuthRead = {
+  properties: {
+    id: {
+      type: "string",
+      title: "Id",
+    },
+    name: {
+      type: "string",
+      title: "Name",
+    },
+    kind: {
+      type: "string",
+      enum: ["secret", "oauth"],
+      title: "Kind",
+    },
+    secret: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Secret",
+    },
+    keys: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Keys",
+    },
+    provider_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Provider Id",
+    },
+    satisfied: {
+      type: "boolean",
+      title: "Satisfied",
+    },
+    missing_keys: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Missing Keys",
+    },
+  },
+  type: "object",
+  required: ["id", "name", "kind", "satisfied"],
+  title: "ConnectionAuthRead",
+  description: "One auth alternative and whether it is complete.",
+} as const
+
+export const $ConnectionRead = {
+  properties: {
+    id: {
+      type: "string",
+      title: "Id",
+    },
+    name: {
+      type: "string",
+      title: "Name",
+    },
+    category: {
+      type: "string",
+      title: "Category",
+    },
+    namespace: {
+      type: "string",
+      title: "Namespace",
+    },
+    status: {
+      $ref: "#/components/schemas/ConnectionStatus",
+    },
+    auth: {
+      items: {
+        $ref: "#/components/schemas/ConnectionAuthRead",
+      },
+      type: "array",
+      title: "Auth",
+    },
+    settings_variable: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Settings Variable",
+    },
+    settings: {
+      items: {
+        $ref: "#/components/schemas/ConnectionSettingRead",
+      },
+      type: "array",
+      title: "Settings",
+    },
+    unlocks_skills: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Unlocks Skills",
+    },
+    unlocks_workflows: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Unlocks Workflows",
+    },
+    last_test: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ConnectionTestRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+  },
+  type: "object",
+  required: ["id", "name", "category", "namespace", "status", "auth"],
+  title: "ConnectionRead",
+  description: "A connection's computed status and what it needs.",
+} as const
+
+export const $ConnectionSettingRead = {
+  properties: {
+    key: {
+      type: "string",
+      title: "Key",
+    },
+    name: {
+      type: "string",
+      title: "Name",
+    },
+    required: {
+      type: "boolean",
+      title: "Required",
+    },
+    placeholder: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Placeholder",
+    },
+    is_set: {
+      type: "boolean",
+      title: "Is Set",
+    },
+  },
+  type: "object",
+  required: ["key", "name", "required", "is_set"],
+  title: "ConnectionSettingRead",
+  description: "One key of the connection's workspace variable.",
+} as const
+
+export const $ConnectionStatus = {
+  type: "string",
+  enum: ["connected", "incomplete", "not_connected"],
+  title: "ConnectionStatus",
+  description: "Computed state of a connection.",
+} as const
+
+export const $ConnectionTestOutcome = {
+  type: "string",
+  enum: ["ok", "auth_failed", "error", "not_configured"],
+  title: "ConnectionTestOutcome",
+  description:
+    "Advisory connection test outcome. Never changes Configured/Ready status.",
+} as const
+
+export const $ConnectionTestRead = {
+  properties: {
+    connection_id: {
+      type: "string",
+      title: "Connection Id",
+    },
+    outcome: {
+      $ref: "#/components/schemas/ConnectionTestOutcome",
+    },
+    definitive_auth_failure: {
+      type: "boolean",
+      title: "Definitive Auth Failure",
+      default: false,
+    },
+    http_status: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Http Status",
+    },
+    message: {
+      type: "string",
+      title: "Message",
+    },
+    tested_at: {
+      type: "string",
+      format: "date-time",
+      title: "Tested At",
+    },
+  },
+  type: "object",
+  required: ["connection_id", "outcome", "message", "tested_at"],
+  title: "ConnectionTestRead",
+  description:
+    "Result of one advisory connection test (cheap read call to the vendor).",
+} as const
+
+export const $ConnectionTestRequest = {
+  properties: {
+    auth_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Auth Id",
+    },
+    secret_values: {
+      additionalProperties: {
+        type: "string",
+      },
+      type: "object",
+      title: "Secret Values",
+    },
+    setting_values: {
+      additionalProperties: {
+        type: "string",
+      },
+      type: "object",
+      title: "Setting Values",
+    },
+    persist: {
+      type: "boolean",
+      title: "Persist",
+      description:
+        "Persist this result as the connection's last test on the workspace (set false for unsaved pre-save probes).",
+      default: true,
+    },
+  },
+  type: "object",
+  title: "ConnectionTestRequest",
+  description: "Optional candidate credentials/settings to test before saving.",
+} as const
+
+export const $ContentPackRead = {
+  properties: {
+    version: {
+      type: "string",
+      title: "Version",
+    },
+    categories: {
+      items: {
+        $ref: "#/components/schemas/CategoryRead",
+      },
+      type: "array",
+      title: "Categories",
+    },
+    connections: {
+      items: {
+        $ref: "#/components/schemas/ConnectionRead",
+      },
+      type: "array",
+      title: "Connections",
+    },
+    skills: {
+      items: {
+        $ref: "#/components/schemas/SkillStatusRead",
+      },
+      type: "array",
+      title: "Skills",
+    },
+    agents: {
+      items: {
+        $ref: "#/components/schemas/AgentStatusRead",
+      },
+      type: "array",
+      title: "Agents",
+    },
+    workflows: {
+      items: {
+        $ref: "#/components/schemas/WorkflowStatusRead",
+      },
+      type: "array",
+      title: "Workflows",
+    },
+    tables: {
+      items: {
+        $ref: "#/components/schemas/TableStatusRead",
+      },
+      type: "array",
+      title: "Tables",
+    },
+    model: {
+      $ref: "#/components/schemas/ModelStatusRead",
+    },
+    install: {
+      $ref: "#/components/schemas/InstallStatusRead",
+    },
+  },
+  type: "object",
+  required: [
+    "version",
+    "categories",
+    "connections",
+    "skills",
+    "agents",
+    "workflows",
+    "tables",
+    "model",
+    "install",
+  ],
+  title: "ContentPackRead",
+  description:
+    "The content pack with every status computed for this workspace.",
 } as const
 
 export const $ContinueRunRequest = {
@@ -23807,8 +24816,10 @@ export const $DurationChangedEventRead = {
   type: "object",
   required: ["duration_id", "created_at", "actor"],
   title: "DurationChangedEventRead",
-  description:
-    "Event for when a case's duration record is added, edited or removed.",
+  description: `Event for when a stored duration record was added, edited or removed.
+
+Historical: recorded by versions that stored durations. No longer
+written.`,
 } as const
 
 export const $DynamicToolUIPartInputAvailable = {
@@ -25446,6 +26457,7 @@ export const $FeatureFlag = {
     "workflow-concurrency-limits",
     "agent-fs-persistence",
     "workspace-sync-github-archive",
+    "builtin-content-pack",
   ],
   title: "FeatureFlag",
   description: "Feature flag enum reserved for engineering rollouts.",
@@ -28946,6 +29958,78 @@ export const $InlineObject = {
   required: ["type", "data"],
   title: "InlineObject",
   description: "Data stored inline (not externalized).",
+} as const
+
+export const $InstallStatusRead = {
+  properties: {
+    installed: {
+      type: "boolean",
+      title: "Installed",
+    },
+    installed_version: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Installed Version",
+    },
+    available_version: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Available Version",
+    },
+    has_managed_target: {
+      type: "boolean",
+      title: "Has Managed Target",
+      default: false,
+    },
+    agent_ids: {
+      additionalProperties: {
+        type: "string",
+        format: "uuid",
+      },
+      type: "object",
+      title: "Agent Ids",
+    },
+    skill_ids: {
+      additionalProperties: {
+        type: "string",
+        format: "uuid",
+      },
+      type: "object",
+      title: "Skill Ids",
+    },
+    workflow_ids: {
+      additionalProperties: {
+        type: "string",
+        format: "uuid",
+      },
+      type: "object",
+      title: "Workflow Ids",
+    },
+    table_ids: {
+      additionalProperties: {
+        type: "string",
+        format: "uuid",
+      },
+      type: "object",
+      title: "Table Ids",
+    },
+  },
+  type: "object",
+  required: ["installed"],
+  title: "InstallStatusRead",
+  description: "Which builtin resources exist in the workspace.",
 } as const
 
 export const $Integer = {
@@ -33487,6 +34571,59 @@ export const $ModelSecretConfig = {
   title: "ModelSecretConfig",
 } as const
 
+export const $ModelStatusRead = {
+  properties: {
+    ready: {
+      type: "boolean",
+      title: "Ready",
+    },
+    reason: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ModelUnavailableReason",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    model_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Model Name",
+    },
+    model_provider: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Model Provider",
+    },
+  },
+  type: "object",
+  required: ["ready"],
+  title: "ModelStatusRead",
+  description:
+    "Whether builtin agents can use the organization's default model.",
+} as const
+
+export const $ModelUnavailableReason = {
+  type: "string",
+  enum: ["no_default", "not_enabled", "no_credentials"],
+  title: "ModelUnavailableReason",
+  description: "Why builtin agents can't use the default model.",
+} as const
+
 export const $ModelUsage = {
   properties: {
     inputTokens: {
@@ -33546,6 +34683,143 @@ export const $ModelUsage = {
 
 Keys match the TypeScript SDK's \`\`ModelUsage\`\` shape (camelCase), since
 the value is passed through verbatim from the CLI's \`\`modelUsage\`\` field.`,
+} as const
+
+export const $NativeTunnelCreate = {
+  properties: {
+    name: {
+      type: "string",
+      maxLength: 63,
+      minLength: 1,
+      pattern: "^[a-z0-9]([a-z0-9_-]*[a-z0-9])?$",
+      title: "Name",
+    },
+    description: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 1000,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Description",
+    },
+    allowed_targets: {
+      items: {
+        $ref: "#/components/schemas/TunnelTarget",
+      },
+      type: "array",
+      maxItems: 100,
+      minItems: 1,
+      title: "Allowed Targets",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  required: ["name", "allowed_targets"],
+  title: "NativeTunnelCreate",
+  description:
+    "Create a native tunnel. A site agent connects it to Tracecat's tunnel server.",
+} as const
+
+export const $NativeTunnelCreated = {
+  properties: {
+    tunnel: {
+      $ref: "#/components/schemas/TunnelRead",
+    },
+    enrollment: {
+      $ref: "#/components/schemas/NativeTunnelEnrollment",
+    },
+  },
+  type: "object",
+  required: ["tunnel", "enrollment"],
+  title: "NativeTunnelCreated",
+  description: "A new native tunnel and its one-time enrollment.",
+} as const
+
+export const $NativeTunnelEnrollment = {
+  properties: {
+    tunnel_id: {
+      type: "string",
+      format: "uuid",
+      title: "Tunnel Id",
+    },
+    enroll_code: {
+      type: "string",
+      title: "Enroll Code",
+    },
+    enroll_code_expires_at: {
+      type: "string",
+      format: "date-time",
+      title: "Enroll Code Expires At",
+    },
+    server: {
+      type: "string",
+      title: "Server",
+      description: "Tunnel server address agents dial, host:port.",
+    },
+    ca_sha256: {
+      type: "string",
+      title: "Ca Sha256",
+      description:
+        "SHA-256 of the tunnel CA certificate. Agents pin the CA by it.",
+    },
+    docker_install_command: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Docker Install Command",
+      description: "None when no agent image is configured.",
+    },
+    kubernetes_install_command: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Kubernetes Install Command",
+      description:
+        "kubectl apply with the agent's manifest, for the current namespace. None when no agent image is configured.",
+    },
+    linux_install_command: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Linux Install Command",
+      description:
+        "None until the tunnel server has reported its install script hash.",
+    },
+  },
+  type: "object",
+  required: [
+    "tunnel_id",
+    "enroll_code",
+    "enroll_code_expires_at",
+    "server",
+    "ca_sha256",
+    "docker_install_command",
+    "kubernetes_install_command",
+    "linux_install_command",
+  ],
+  title: "NativeTunnelEnrollment",
+  description: `A one-time enrollment code and the commands that install a site agent with it.
+
+Only returned once, when the code is issued. Only a hash of the code is stored.`,
 } as const
 
 export const $NotClause_Input = {
@@ -40034,6 +41308,546 @@ export const $ResponseActionUpdate = {
   description: "Fields left out of the request keep their current value.",
 } as const
 
+export const $ResponseActivityOutcome = {
+  type: "string",
+  enum: [
+    "succeeded",
+    "failed",
+    "canceled",
+    "terminated",
+    "timed_out",
+    "start_unconfirmed",
+  ],
+  title: "ResponseActivityOutcome",
+} as const
+
+export const $ResponsePostCheckEventRead = {
+  properties: {
+    wf_exec_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Wf Exec Id",
+      description: "The execution ID of the workflow that triggered the event.",
+    },
+    response_action_id: {
+      type: "string",
+      format: "uuid",
+      title: "Response Action Id",
+    },
+    execution_id: {
+      type: "string",
+      title: "Execution Id",
+    },
+    run_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Run Id",
+    },
+    started_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Started At",
+    },
+    finished_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Finished At",
+    },
+    outcome: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ResponseActivityOutcome",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    type: {
+      type: "string",
+      const: "response_action_post_check",
+      title: "Type",
+      default: "response_action_post_check",
+    },
+    source_execution_id: {
+      type: "string",
+      title: "Source Execution Id",
+    },
+    source_run_id: {
+      type: "string",
+      title: "Source Run Id",
+    },
+    user_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "User Id",
+      description:
+        "The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+      description: "The timestamp of the event.",
+    },
+    actor: {
+      $ref: "#/components/schemas/ChangeSetRead",
+      description: "Who made the event and how it arrived.",
+    },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
+    },
+  },
+  type: "object",
+  required: [
+    "response_action_id",
+    "execution_id",
+    "source_execution_id",
+    "source_run_id",
+    "created_at",
+    "actor",
+  ],
+  title: "ResponsePostCheckEventRead",
+} as const
+
+export const $ResponsePreCheckEventRead = {
+  properties: {
+    wf_exec_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Wf Exec Id",
+      description: "The execution ID of the workflow that triggered the event.",
+    },
+    response_action_id: {
+      type: "string",
+      format: "uuid",
+      title: "Response Action Id",
+    },
+    execution_id: {
+      type: "string",
+      title: "Execution Id",
+    },
+    run_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Run Id",
+    },
+    started_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Started At",
+    },
+    finished_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Finished At",
+    },
+    outcome: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ResponseActivityOutcome",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    type: {
+      type: "string",
+      const: "response_action_pre_check",
+      title: "Type",
+      default: "response_action_pre_check",
+    },
+    user_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "User Id",
+      description:
+        "The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+      description: "The timestamp of the event.",
+    },
+    actor: {
+      $ref: "#/components/schemas/ChangeSetRead",
+      description: "Who made the event and how it arrived.",
+    },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
+    },
+  },
+  type: "object",
+  required: ["response_action_id", "execution_id", "created_at", "actor"],
+  title: "ResponsePreCheckEventRead",
+} as const
+
+export const $ResponseRevertEventRead = {
+  properties: {
+    wf_exec_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Wf Exec Id",
+      description: "The execution ID of the workflow that triggered the event.",
+    },
+    response_action_id: {
+      type: "string",
+      format: "uuid",
+      title: "Response Action Id",
+    },
+    execution_id: {
+      type: "string",
+      title: "Execution Id",
+    },
+    run_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Run Id",
+    },
+    started_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Started At",
+    },
+    finished_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Finished At",
+    },
+    outcome: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ResponseActivityOutcome",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    type: {
+      type: "string",
+      const: "response_action_revert",
+      title: "Type",
+      default: "response_action_revert",
+    },
+    source_execution_id: {
+      type: "string",
+      title: "Source Execution Id",
+    },
+    source_run_id: {
+      type: "string",
+      title: "Source Run Id",
+    },
+    attempt: {
+      type: "integer",
+      title: "Attempt",
+    },
+    user_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "User Id",
+      description:
+        "The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+      description: "The timestamp of the event.",
+    },
+    actor: {
+      $ref: "#/components/schemas/ChangeSetRead",
+      description: "Who made the event and how it arrived.",
+    },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
+    },
+  },
+  type: "object",
+  required: [
+    "response_action_id",
+    "execution_id",
+    "source_execution_id",
+    "source_run_id",
+    "attempt",
+    "created_at",
+    "actor",
+  ],
+  title: "ResponseRevertEventRead",
+} as const
+
+export const $ResponseRunEventRead = {
+  properties: {
+    wf_exec_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Wf Exec Id",
+      description: "The execution ID of the workflow that triggered the event.",
+    },
+    response_action_id: {
+      type: "string",
+      format: "uuid",
+      title: "Response Action Id",
+    },
+    execution_id: {
+      type: "string",
+      title: "Execution Id",
+    },
+    run_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Run Id",
+    },
+    started_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Started At",
+    },
+    finished_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Finished At",
+    },
+    outcome: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ResponseActivityOutcome",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    type: {
+      type: "string",
+      const: "response_action_run",
+      title: "Type",
+      default: "response_action_run",
+    },
+    user_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "User Id",
+      description:
+        "The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+      description: "The timestamp of the event.",
+    },
+    actor: {
+      $ref: "#/components/schemas/ChangeSetRead",
+      description: "Who made the event and how it arrived.",
+    },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
+    },
+  },
+  type: "object",
+  required: ["response_action_id", "execution_id", "created_at", "actor"],
+  title: "ResponseRunEventRead",
+} as const
+
 export const $ResultMessage = {
   properties: {
     subtype: {
@@ -40201,6 +42015,31 @@ export const $ResultMessage = {
         },
       ],
     },
+    user_message_uuid: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "User Message Uuid",
+    },
+    user_message_uuids: {
+      anyOf: [
+        {
+          items: {
+            type: "string",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "User Message Uuids",
+    },
   },
   type: "object",
   required: [
@@ -40361,7 +42200,6 @@ export const $Role = {
         "tracecat-cli",
         "tracecat-executor",
         "tracecat-agent-executor",
-        "tracecat-case-duration-sync",
         "tracecat-case-triggers",
         "tracecat-llm-gateway",
         "tracecat-mcp",
@@ -40954,6 +42792,11 @@ export const $RunActionInput = {
       title: "Wake On Release",
       default: false,
     },
+    allow_inline_persist_fallback: {
+      type: "boolean",
+      title: "Allow Inline Persist Fallback",
+      default: false,
+    },
     registry_lock: {
       $ref: "#/components/schemas/RegistryLock",
     },
@@ -41218,10 +43061,13 @@ export const $RuntimeErrorKind = {
     "executor.activity.timed_out",
     "executor.worker.shutdown",
     "executor.backend.initialization_failed",
+    "executor.preparation.failed",
     "executor.registry.lease_contention",
     "executor.registry.capacity_exhausted",
     "executor.registry.extraction_failed",
+    "executor.registry.artifact_unavailable",
     "executor.sandbox.infrastructure_failed",
+    "executor.action_gateway.unavailable",
     "sandbox.resource_limit_exceeded",
     "workflow.definition.not_found",
     "workflow.definition.lookup_unavailable",
@@ -41242,6 +43088,7 @@ export const $RuntimeErrorKind = {
     "agent.provider.credentials_missing",
     "agent.preparation.failed",
     "agent.session.initialization_failed",
+    "agent.session.busy",
     "agent.llm.gateway_auth_failed",
     "agent.llm.provider_auth_failed",
     "agent.llm.budget_exceeded",
@@ -46162,6 +48009,59 @@ export const $SkillResources = {
   description: "Resources a skill binds; resolved to IDs when an agent runs.",
 } as const
 
+export const $SkillStatusRead = {
+  properties: {
+    slug: {
+      type: "string",
+      title: "Slug",
+    },
+    title: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Title",
+    },
+    description: {
+      type: "string",
+      title: "Description",
+    },
+    category: {
+      type: "string",
+      title: "Category",
+    },
+    connection: {
+      type: "string",
+      title: "Connection",
+    },
+    tools: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Tools",
+    },
+    active: {
+      type: "boolean",
+      title: "Active",
+    },
+  },
+  type: "object",
+  required: [
+    "slug",
+    "description",
+    "category",
+    "connection",
+    "tools",
+    "active",
+  ],
+  title: "SkillStatusRead",
+} as const
+
 export const $SkillTableResource = {
   properties: {
     name: {
@@ -47303,6 +49203,31 @@ export const $StreamEvent = {
         },
       ],
       title: "Parent Tool Use Id",
+    },
+    user_message_uuid: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "User Message Uuid",
+    },
+    user_message_uuids: {
+      anyOf: [
+        {
+          items: {
+            type: "string",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "User Message Uuids",
     },
   },
   type: "object",
@@ -49618,6 +51543,36 @@ export const $TableSnapshot = {
     "A table's definition, as table created and deleted events record it.",
 } as const
 
+export const $TableStatusRead = {
+  properties: {
+    name: {
+      type: "string",
+      title: "Name",
+    },
+    description: {
+      type: "string",
+      title: "Description",
+    },
+    columns: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Columns",
+    },
+    filled_by: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Filled By",
+    },
+  },
+  type: "object",
+  required: ["name", "description", "columns"],
+  title: "TableStatusRead",
+} as const
+
 export const $TableTriggerConfig = {
   properties: {
     kind: {
@@ -51476,6 +53431,42 @@ export const $TierUpdate = {
   description: "Update tier request.",
 } as const
 
+export const $TimeOfDayWindow = {
+  properties: {
+    start: {
+      type: "string",
+      format: "time",
+      title: "Start",
+      description: "Inclusive local start time of day (HH:MM or HH:MM:SS).",
+    },
+    end: {
+      type: "string",
+      format: "time",
+      title: "End",
+      description:
+        "Exclusive local end time of day (HH:MM or HH:MM:SS). When earlier than start, the window wraps across midnight.",
+    },
+    timezone: {
+      type: "string",
+      minLength: 1,
+      title: "Timezone",
+      description:
+        "IANA timezone name used to convert timestamps to local wall-clock time (for example 'America/New_York' or 'UTC').",
+      default: "UTC",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  required: ["start", "end"],
+  title: "TimeOfDayWindow",
+  description: `A daily wall-clock time range, such as business hours (09:00–17:00).
+
+Converts each timestamp to local wall-clock time in \`\`timezone\`\` (applying
+the date's DST offset automatically) and matches \`\`[start, end)\`\`. When
+\`\`start > end\`\` (for example \`\`17:00\`\` to \`\`09:00\`\`), the window wraps
+across midnight and matches \`\`local_time >= start OR local_time < end\`\`.`,
+} as const
+
 export const $Toggle = {
   properties: {
     label_on: {
@@ -52804,7 +54795,32 @@ export const $TunnelAvailabilityRead = {
       type: "boolean",
       title: "Available",
       description:
-        "False when Tracecat runs without the Kubernetes gateway backend, e.g. on Docker Compose or Fargate.",
+        "False when Tracecat runs without a tunnel gateway backend, or with the tunnel server backend but no `TRACECAT__TUNNEL_PUBLIC_HOST`.",
+    },
+    provider: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/TunnelProvider",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Provider of tunnels created here: `pangolin` with the Kubernetes gateway backend, `native` with the tunnel server backend.",
+    },
+    reason: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Reason",
+      description:
+        "Why tunnels can't be created here, naming the setting to change.",
     },
   },
   type: "object",
@@ -52835,7 +54851,9 @@ export const $TunnelCreate = {
       title: "Description",
     },
     provider: {
-      $ref: "#/components/schemas/TunnelProvider",
+      type: "string",
+      const: "pangolin",
+      title: "Provider",
       default: "pangolin",
     },
     endpoint: {
@@ -52918,12 +54936,28 @@ export const $TunnelDetailRead = {
       $ref: "#/components/schemas/TunnelProvider",
     },
     endpoint: {
-      type: "string",
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Endpoint",
+      description: "Pangolin server URL. Native tunnels have none.",
     },
     client_id: {
-      type: "string",
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Client Id",
+      description: "Pangolin machine client ID. Native tunnels have none.",
     },
     allowed_targets: {
       items: {
@@ -53008,7 +55042,7 @@ export const $TunnelGatewayKeyRead = {
 
 export const $TunnelProvider = {
   type: "string",
-  enum: ["pangolin"],
+  enum: ["pangolin", "native"],
   title: "TunnelProvider",
 } as const
 
@@ -53043,12 +55077,28 @@ export const $TunnelRead = {
       $ref: "#/components/schemas/TunnelProvider",
     },
     endpoint: {
-      type: "string",
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Endpoint",
+      description: "Pangolin server URL. Native tunnels have none.",
     },
     client_id: {
-      type: "string",
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Client Id",
+      description: "Pangolin machine client ID. Native tunnels have none.",
     },
     allowed_targets: {
       items: {
@@ -55767,7 +57817,7 @@ export const $WebhookTriggerConfig = {
       type: "array",
       title: "Allowlisted Cidrs",
       description:
-        "IPv4 addresses or CIDR ranges allowed to call the webhook. Empty allows every address.",
+        "IPv4 or IPv6 addresses or CIDR ranges allowed to call the webhook. Empty allows every address.",
     },
     include_headers: {
       type: "boolean",
@@ -59753,6 +61803,52 @@ export const $WorkflowScheduleChange = {
   description: "One schedule added, removed or changed.",
 } as const
 
+export const $WorkflowScheduleStatus = {
+  type: "string",
+  enum: ["online", "offline"],
+  title: "WorkflowScheduleStatus",
+  description: "Online state of a schedule attached to a built-in workflow.",
+} as const
+
+export const $WorkflowScheduleStatusRead = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    status: {
+      $ref: "#/components/schemas/WorkflowScheduleStatus",
+    },
+    cron: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Cron",
+    },
+    every_seconds: {
+      anyOf: [
+        {
+          type: "number",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Every Seconds",
+    },
+  },
+  type: "object",
+  required: ["id", "status"],
+  title: "WorkflowScheduleStatusRead",
+  description: "One schedule attached to an installed built-in workflow.",
+} as const
+
 export const $WorkflowSettingsChange = {
   properties: {
     old: {
@@ -59775,6 +61871,74 @@ export const $WorkflowSettingsChange = {
 
 Settings are keyed by name; the values are whatever JSON the setting
 holds, which is why these are plain dictionaries.`,
+} as const
+
+export const $WorkflowStatusRead = {
+  properties: {
+    alias: {
+      type: "string",
+      title: "Alias",
+    },
+    title: {
+      type: "string",
+      title: "Title",
+    },
+    description: {
+      type: "string",
+      title: "Description",
+      default: "",
+    },
+    installed: {
+      type: "boolean",
+      title: "Installed",
+      default: false,
+    },
+    active: {
+      type: "boolean",
+      title: "Active",
+    },
+    ready: {
+      type: "boolean",
+      title: "Ready",
+      default: false,
+    },
+    requires: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Requires",
+    },
+    missing_connections: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Missing Connections",
+    },
+    writes_tables: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Writes Tables",
+    },
+    schedules: {
+      items: {
+        $ref: "#/components/schemas/WorkflowScheduleStatusRead",
+      },
+      type: "array",
+      title: "Schedules",
+    },
+    online: {
+      type: "boolean",
+      title: "Online",
+      default: false,
+    },
+  },
+  type: "object",
+  required: ["alias", "title", "active"],
+  title: "WorkflowStatusRead",
 } as const
 
 export const $WorkflowSummary = {

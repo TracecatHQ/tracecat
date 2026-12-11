@@ -58,7 +58,7 @@ import {
 } from "@/hooks/use-case-search-infinite"
 import { useDebounce } from "@/hooks/use-debounce"
 import { runChunkedCaseBatch } from "@/lib/cases/batch"
-import { invalidateCaseHierarchy } from "@/lib/cases/invalidation"
+import { invalidateCaseListAndDetails } from "@/lib/cases/invalidation"
 import { caseHref } from "@/lib/cases/urls"
 import { useBatchChangeCaseParent } from "@/lib/hooks"
 import { useQueryClient } from "@/lib/query"
@@ -202,7 +202,7 @@ export function CaseSubCasesPanel({
       toast({ title: `Removed ${subCase.short_id} from this case` })
     }
     setRemovingId(null)
-    await invalidateCaseHierarchy(queryClient)
+    await invalidateCaseListAndDetails(queryClient)
   }
 
   if (caseData.parent) {
@@ -589,7 +589,7 @@ function AddSubCasesDialog({
       selected.map((item) => item.id),
       (chunk) => batchChangeCaseParent({ caseIds: chunk, parentId: parent.id })
     )
-    await invalidateCaseHierarchy(queryClient)
+    await invalidateCaseListAndDetails(queryClient)
     const added = result.succeededIds.size
     if (result.error) {
       console.error("Failed to add sub-cases:", result.error)

@@ -116,6 +116,7 @@ class _Instruments:
     turn_duration_ms: Histogram
     turn_outcomes: Counter
     turn_tokens: Counter
+    usage_record_failures: Counter
 
     @classmethod
     def create(cls, meter: Meter) -> _Instruments:
@@ -149,6 +150,10 @@ class _Instruments:
                 "agent.turn.tokens",
                 unit="{token}",
                 description="Model tokens used by agent turns, by token type.",
+            ),
+            usage_record_failures=meter.create_counter(
+                "agent.usage.record_failures",
+                description="LLM calls whose usage could not be recorded, by recording service.",
             ),
         )
 
@@ -230,3 +235,8 @@ def record_turn(
             _instruments.turn_tokens.add(
                 count, {**labels, "token.type": token_type.value}
             )
+
+
+def record_usage_record_failure(*, service_id: str) -> None:
+    """Count one LLM call whose usage ledger row could not be written."""
+    _instruments.usage_record_failures.add(1, {"service_id": service_id})

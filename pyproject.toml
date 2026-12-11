@@ -6,7 +6,7 @@ build-backend = "hatchling.build"
 name = "tracecat"
 description = "The open source AI automation platform for security teams and agents."
 readme = "README.md"
-requires-python = ">=3.12"
+requires-python = ">=3.12,<3.15"
 license = "AGPL-3.0"
 authors = [{ name = "Tracecat", email = "founders@tracecat.com" }]
 classifiers = [
@@ -26,13 +26,13 @@ dependencies = [
     "aiohttp==3.14.5",
     "aiosmtplib==5.1.2",
     "alembic-postgresql-enum==1.7.0",
-    "alembic==1.13.2",
+    "alembic==1.20.1",
     "async-lru==2.0.4",
     "asyncpg==0.29.0",
     "authlib==1.9.1",
     "azure-identity==1.25.3",
     "cachetools==7.0.6",
-    "claude-agent-sdk==0.2.160",
+    "claude-agent-sdk==0.2.189",
     "cloudpickle==3.1.1",
     "cramjam==2.11.0",
     "croniter==6.0.0",
@@ -43,29 +43,31 @@ dependencies = [
     "fastapi-users[sqlalchemy,oauth]==15.0.5",
     "fido2==2.2.1",
     "fastapi[standard]==0.137.1",
-    "fastmcp==3.4.10",
+    "fastmcp==4.2.6",
     "google-auth==2.48.0",
     "greenlet==3.0.3",
     "griffe==2.0.2",
     "httpcore==1.0.9",
+    "httpcore2==2.17.1",
     "httpx==0.28.1",
+    "httpx2==2.17.1",
     "jsonpath_ng==1.7.0",
     "lark==1.1.9",
-    "litellm[proxy]==1.101.3",
+    "litellm[proxy]==1.112.1",
     "loguru==0.7.3",
     "markdown-it-py==4.2.0",
+    "meteorjson[orjson]==3.13.0",
     "minio==7.2.18",
     "opentelemetry-api==1.45.2",
     "opentelemetry-exporter-otlp-proto-http==1.45.2",
     "opentelemetry-instrumentation-fastapi==0.66b2",
     "opentelemetry-sdk==1.45.2",
-    "orjson==3.11.7",
     "paramiko==5.0.0",
     "pathspec==1.1.1",
     "pgvector==0.4.2",
     "polyfile==0.5.6",
     "protobuf==6.33.5",
-    "psycopg[binary]==3.1.19",
+    "psycopg[binary]==3.3.9",
     "pydantic-extra-types==2.11.0",
     "pydantic==2.12.5",
     "pygithub==2.8.1",
@@ -74,7 +76,7 @@ dependencies = [
     "redis[hiredis]==7.1.0",
     "regex==2026.9.3",
     "sentry-sdk==2.24.1",
-    "sqlalchemy==2.0.45",
+    "sqlalchemy==2.0.58",
     "sse-starlette==3.4.8",
     "starlette==1.3.1",
     "temporalio==1.32.0",
@@ -86,6 +88,7 @@ dependencies = [
     "uv==0.13.4",
     "uvicorn==0.35.0",
     "uvloop==0.23.0",
+    "gunicorn==23.0.0",
 ]
 dynamic = ["version"]
 
@@ -106,12 +109,14 @@ members = ["packages/*"]
 [tool.uv]
 # Supply-chain cooldown: only resolve releases published at least 7 days ago.
 exclude-newer = "7 days"
-# ty 1.0.0 (published 2026-12-01) is exempt from the cooldown. Remove this once
-# the pinned ty release is more than 7 days old.
-exclude-newer-package = { ty = "2026-12-02T00:00:00Z" }
+# Prevent transitive dependencies (e.g. litellm) from pulling upstream orjson back in.
+# If reverting to upstream orjson in the future, remove this entry together with the
+# `[orjson]` extra, `meteorjson-orjson` constraint, and the `sandbox-rootfs` install
+# block in Dockerfile so `_OrjsonFinder` does not shadow upstream orjson on host or sandbox.
+exclude-dependencies = ["orjson"]
 # Keep overrides only for requirements that conflict with our pinned versions.
 override-dependencies = [
-    # LiteLLM requires boto3>=1.43.1,<2.0; aioboto3 pins boto3<1.40.62.
+    # LiteLLM requires boto3>=1.43.117,<2.0; aioboto3 pins boto3<1.40.62.
     "boto3==1.40.61",
 ]
 # Preserve transitive pins while respecting upstream dependency requirements.
@@ -121,6 +126,7 @@ constraint-dependencies = [
     "chardet==6.0.0.post1",
     "fickling==0.1.12",
     "mako==1.4.2",
+    "meteorjson-orjson==0.1.0",
     "pillow==13.0.0",
     "oauthlib==4.0.1",
     "pyasn1==0.6.5",
@@ -128,6 +134,16 @@ constraint-dependencies = [
     "urllib3==2.8.0",
     "virtualenv==21.14.13",
 ]
+
+[tool.uv.exclude-newer-package]
+# ty 1.0.0 (published 2026-12-01) is exempt from the cooldown. Remove this once
+# the pinned ty release is more than 7 days old.
+ty = "2026-12-02T00:00:00Z"
+# meteorjson 3.13.0 and meteorjson-orjson 0.1.0 (published 2026-12-09) are
+# Trail of Bits' patched fork replacing vulnerable upstream orjson. Remove these
+# two cooldown exemptions once the pinned releases are more than 7 days old (after 2026-12-16).
+meteorjson = "2026-12-10T00:00:00Z"
+meteorjson-orjson = "2026-12-10T00:00:00Z"
 
 [dependency-groups]
 admin = ["tracecat-admin"]
@@ -137,8 +153,9 @@ lint = [
     "types-boto3[bedrock,sts,s3,secretsmanager]==1.42.25",
 ]
 dev = [
+    "pglast==8.9",
     "pre-commit==4.1.0",
-    "psycopg==3.1.19",
+    "psycopg==3.3.9",
     "pytest-benchmark==5.2.3",
     "pytest-mock==3.14.0",
     "pytest-repeat==0.9.3",
@@ -172,13 +189,19 @@ force-exclude = true
 
 [tool.ruff.lint]
 select = [
-    "E",  # pycodestyle errors
-    "W",  # pycodestyle warnings
-    "F",  # pyflakes
-    "I",  # isort
-    "B",  # flake8-bugbear
-    "C4", # flake8-comprehensions
-    "UP", # pyupgrade
+    "E",      # pycodestyle errors
+    "W",      # pycodestyle warnings
+    "F",      # pyflakes
+    "I",      # isort
+    "B",      # flake8-bugbear
+    "C4",     # flake8-comprehensions
+    "UP",     # pyupgrade
+    "ANN001", # missing type annotation for function argument
+    "ANN201", # missing return type annotation for public function
+    "ANN202", # missing return type annotation for private function
+    "ANN401", # dynamically typed expressions (Any) are disallowed
+    "PGH003", # use specific rule codes when ignoring type issues
+    "S101",   # use of assert in non-test runtime code
 ]
 ignore = [
     "E501", # line too long, handled by ruff
@@ -188,6 +211,285 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 "tests/temporal/*" = ["E402"]  # pytestmark before imports is intentional
+# Tests use pytest assert, untyped fixture parameters, and mock/double Any.
+# PGH003 and ty check still apply to tests.
+"tests/**" = ["ANN001", "ANN201", "ANN202", "ANN401", "S101"]
+"packages/*/tests/**" = ["ANN001", "ANN201", "ANN202", "ANN401", "S101"]
+"scripts/tests/**" = ["ANN001", "ANN201", "ANN202", "ANN401", "S101"]
+# Existing violations baselined for incremental burn-down; new files are checked strictly.
+"alembic/versions/7e1a4d9c2b6f_migrate_uuid_and_timestamp_user_types.py" = ["ANN401"]  # typing-baseline
+"alembic/versions/b4d8b2f2c9dd_migrate_case_fields_to_workspace_schemas.py" = ["S101"]  # typing-baseline
+"alembic/versions/c13c1c2f4d93_cleanup_public_case_fields_metadata.py" = ["S101"]  # typing-baseline
+"alembic/versions/ca530d6ba081_add_payload_to_cases.py" = ["PGH003"]  # typing-baseline
+"alembic/versions/f4695a7728a8_custom_mcp_providers.py" = ["ANN001"]  # typing-baseline
+"deployments/fargate/modules/ecs/mist_image_mirror/handler.py" = ["ANN401"]  # typing-baseline
+"packages/tracecat-admin/tracecat_admin/cli.py" = ["ANN401"]  # typing-baseline
+"packages/tracecat-admin/tracecat_admin/client.py" = ["ANN401"]  # typing-baseline
+"packages/tracecat-admin/tracecat_admin/commands/admin.py" = ["ANN401"]  # typing-baseline
+"packages/tracecat-admin/tracecat_admin/commands/auth.py" = ["ANN401"]  # typing-baseline
+"packages/tracecat-admin/tracecat_admin/commands/orgs.py" = ["ANN401"]  # typing-baseline
+"packages/tracecat-admin/tracecat_admin/commands/registry.py" = ["ANN401"]  # typing-baseline
+"packages/tracecat-admin/tracecat_admin/commands/settings.py" = ["ANN401"]  # typing-baseline
+"packages/tracecat-admin/tracecat_admin/commands/tiers.py" = ["ANN401"]  # typing-baseline
+"packages/tracecat-admin/tracecat_admin/output.py" = ["ANN401"]  # typing-baseline
+"packages/tracecat-benchmark/tracecat_benchmark/client.py" = ["ANN401"]  # typing-baseline
+"packages/tracecat-benchmark/tracecat_benchmark/pool_metrics.py" = ["ANN401"]  # typing-baseline
+"packages/tracecat-benchmark/tracecat_benchmark/runner.py" = ["S101"]  # typing-baseline
+"packages/tracecat-ee/tracecat_ee/admin/settings/service.py" = ["ANN401"]  # typing-baseline
+"packages/tracecat-ee/tracecat_ee/agent/artifacts/mount_only_provider.py" = ["ANN401"]  # typing-baseline
+"packages/tracecat-ee/tracecat_ee/agent/http_mcp_compile.py" = ["ANN401"]  # typing-baseline
+"packages/tracecat-ee/tracecat_ee/agent/schemas.py" = ["ANN401"]  # typing-baseline
+"packages/tracecat-ee/tracecat_ee/agent/types.py" = ["ANN001", "S101"]  # typing-baseline
+"packages/tracecat-ee/tracecat_ee/agent/workflows/durable.py" = ["ANN202", "ANN401", "S101"]  # typing-baseline
+"packages/tracecat-ee/tracecat_ee/scim/protocol.py" = ["ANN401"]  # typing-baseline
+"packages/tracecat-ee/tracecat_ee/scim/schemas.py" = ["ANN401"]  # typing-baseline
+"packages/tracecat-ee/tracecat_ee/secrets/providers/bitwarden_sm_child.py" = ["ANN401"]  # typing-baseline
+"packages/tracecat-ee/tracecat_ee/tunnels/k8s.py" = ["ANN401"]  # typing-baseline
+"packages/tracecat-ee/tracecat_ee/tunnels/service.py" = ["ANN401"]  # typing-baseline
+"packages/tracecat-ee/tracecat_ee/views/service.py" = ["ANN401"]  # typing-baseline
+"packages/tracecat-registry/tracecat_registry/_internal/exceptions.py" = ["ANN401"]  # typing-baseline
+"packages/tracecat-registry/tracecat_registry/_internal/flatten.py" = ["ANN401"]  # typing-baseline
+"packages/tracecat-registry/tracecat_registry/_internal/jsonpath.py" = ["ANN401"]  # typing-baseline
+"packages/tracecat-registry/tracecat_registry/_internal/models.py" = ["ANN001", "ANN202", "ANN401"]  # typing-baseline
+"packages/tracecat-registry/tracecat_registry/_internal/safe_lambda.py" = ["ANN001", "ANN202"]  # typing-baseline
+"packages/tracecat-registry/tracecat_registry/config.py" = ["ANN401"]  # typing-baseline
+"packages/tracecat-registry/tracecat_registry/core/grpc.py" = ["ANN401"]  # typing-baseline
+"packages/tracecat-registry/tracecat_registry/core/http.py" = ["ANN001"]  # typing-baseline
+"packages/tracecat-registry/tracecat_registry/core/loop.py" = ["ANN401"]  # typing-baseline
+"packages/tracecat-registry/tracecat_registry/core/python.py" = ["ANN401"]  # typing-baseline
+"packages/tracecat-registry/tracecat_registry/core/table.py" = ["ANN401"]  # typing-baseline
+"packages/tracecat-registry/tracecat_registry/core/transform.py" = ["ANN401"]  # typing-baseline
+"packages/tracecat-registry/tracecat_registry/core/workflow.py" = ["ANN401"]  # typing-baseline
+"packages/tracecat-registry/tracecat_registry/ctx.py" = ["ANN401"]  # typing-baseline
+"packages/tracecat-registry/tracecat_registry/ctx.pyi" = ["ANN401"]  # typing-baseline
+"packages/tracecat-registry/tracecat_registry/integrations/_microsoft_graph_transport.py" = ["ANN401"]  # typing-baseline
+"packages/tracecat-registry/tracecat_registry/integrations/agents/slack.py" = ["ANN202", "ANN401"]  # typing-baseline
+"packages/tracecat-registry/tracecat_registry/integrations/aws_boto3.py" = ["ANN401", "PGH003"]  # typing-baseline
+"packages/tracecat-registry/tracecat_registry/integrations/cloudflare_sdk.py" = ["ANN401"]  # typing-baseline
+"packages/tracecat-registry/tracecat_registry/integrations/crowdstrike_falconpy.py" = ["ANN401"]  # typing-baseline
+"packages/tracecat-registry/tracecat_registry/integrations/databricks_sdk.py" = ["ANN401"]  # typing-baseline
+"packages/tracecat-registry/tracecat_registry/integrations/google_api.py" = ["ANN401"]  # typing-baseline
+"packages/tracecat-registry/tracecat_registry/integrations/google_chronicle.py" = ["ANN401"]  # typing-baseline
+"packages/tracecat-registry/tracecat_registry/integrations/kubernetes_sdk.py" = ["ANN401"]  # typing-baseline
+"packages/tracecat-registry/tracecat_registry/integrations/ldap3.py" = ["ANN001", "ANN401"]  # typing-baseline
+"packages/tracecat-registry/tracecat_registry/integrations/microsoft_graph_sdk.py" = ["ANN401"]  # typing-baseline
+"packages/tracecat-registry/tracecat_registry/integrations/okta_sdk.py" = ["ANN401"]  # typing-baseline
+"packages/tracecat-registry/tracecat_registry/integrations/onepassword_sdk.py" = ["ANN401"]  # typing-baseline
+"packages/tracecat-registry/tracecat_registry/sdk/client.py" = ["ANN401"]  # typing-baseline
+"packages/tracecat-registry/tracecat_registry/sdk/exceptions.py" = ["ANN401"]  # typing-baseline
+"packages/tracecat-registry/tracecat_registry/sdk/forms.py" = ["ANN401"]  # typing-baseline
+"packages/tracecat-registry/tracecat_registry/sdk/tables.py" = ["ANN401"]  # typing-baseline
+"packages/tracecat-registry/tracecat_registry/sdk/variables.py" = ["ANN401"]  # typing-baseline
+"packages/tracecat-registry/tracecat_registry/sdk/workflows.py" = ["ANN401"]  # typing-baseline
+"scripts/api_repl/api_repl.py" = ["ANN401"]  # typing-baseline
+"scripts/benchmark/executor_load_api.py" = ["ANN201"]  # typing-baseline
+"scripts/benchmark/server.py" = ["ANN201"]  # typing-baseline
+"scripts/benchmark_pool.py" = ["ANN001", "ANN201"]  # typing-baseline
+"scripts/generate_ai_docs.py" = ["ANN401"]  # typing-baseline
+"scripts/generate_core_action_docs.py" = ["ANN401"]  # typing-baseline
+"scripts/generate_functions_docs.py" = ["ANN401"]  # typing-baseline
+"scripts/generate_tool_docs.py" = ["ANN401"]  # typing-baseline
+"scripts/monitoring/monitor_db_pool.py" = ["ANN001", "ANN201", "PGH003"]  # typing-baseline
+"scripts/monitoring/monitor_db_pool_terminal.py" = ["ANN001", "ANN201", "PGH003"]  # typing-baseline
+"scripts/rls_sweep.py" = ["ANN401", "S101"]  # typing-baseline
+"tests/registry/test_core_http.py" = ["PGH003"]  # typing-baseline
+"tests/unit/test_dependencies.py" = ["PGH003"]  # typing-baseline
+"tests/unit/test_executor.py" = ["PGH003"]  # typing-baseline
+"tests/unit/test_workflow_executions.py" = ["PGH003"]  # typing-baseline
+"tracecat/admission/types.py" = ["ANN401"]  # typing-baseline
+"tracecat/admission/waiting.py" = ["ANN401"]  # typing-baseline
+"tracecat/agent/adapter/vercel.py" = ["ANN401", "S101"]  # typing-baseline
+"tracecat/agent/backends/dispatch.py" = ["ANN201"]  # typing-baseline
+"tracecat/agent/catalog/router.py" = ["S101"]  # typing-baseline
+"tracecat/agent/channels/legacy/sinks/slack.py" = ["ANN401"]  # typing-baseline
+"tracecat/agent/common/adapter_base.py" = ["ANN401"]  # typing-baseline
+"tracecat/agent/common/protocol.py" = ["ANN401"]  # typing-baseline
+"tracecat/agent/common/socket_io.py" = ["ANN401"]  # typing-baseline
+"tracecat/agent/common/stream_types.py" = ["ANN401"]  # typing-baseline
+"tracecat/agent/common/types.py" = ["ANN401"]  # typing-baseline
+"tracecat/agent/executor/base.py" = ["ANN401"]  # typing-baseline
+"tracecat/agent/gateway.py" = ["ANN201", "ANN401"]  # typing-baseline
+"tracecat/agent/gateway_credentials.py" = ["S101"]  # typing-baseline
+"tracecat/agent/gateway_outbound.py" = ["ANN401"]  # typing-baseline
+"tracecat/agent/litellm.py" = ["ANN401", "S101"]  # typing-baseline
+"tracecat/agent/litellm_compat.py" = ["ANN401"]  # typing-baseline
+"tracecat/agent/mcp/executor.py" = ["ANN401"]  # typing-baseline
+"tracecat/agent/mcp/http_limits.py" = ["ANN401"]  # typing-baseline
+"tracecat/agent/mcp/proxy_server.py" = ["ANN401"]  # typing-baseline
+"tracecat/agent/mcp/trusted_server.py" = ["ANN401"]  # typing-baseline
+"tracecat/agent/mcp/user_client.py" = ["ANN401"]  # typing-baseline
+"tracecat/agent/parsers.py" = ["ANN401"]  # typing-baseline
+"tracecat/agent/preset/resolver.py" = ["ANN401"]  # typing-baseline
+"tracecat/agent/preset/service.py" = ["ANN401"]  # typing-baseline
+"tracecat/agent/resources/tools.py" = ["ANN401"]  # typing-baseline
+"tracecat/agent/runtime/claude_code/runtime.py" = ["ANN401"]  # typing-baseline
+"tracecat/agent/sandbox/llm_proxy.py" = ["ANN401"]  # typing-baseline
+"tracecat/agent/session/router.py" = ["ANN201", "ANN401"]  # typing-baseline
+"tracecat/agent/session/search.py" = ["S101"]  # typing-baseline
+"tracecat/agent/session/service.py" = ["ANN401", "S101"]  # typing-baseline
+"tracecat/agent/skill/frontmatter.py" = ["ANN401"]  # typing-baseline
+"tracecat/agent/stream/artifacts.py" = ["ANN401"]  # typing-baseline
+"tracecat/agent/stream/connector.py" = ["ANN401"]  # typing-baseline
+"tracecat/agent/subagents.py" = ["ANN401"]  # typing-baseline
+"tracecat/agent/types.py" = ["ANN401"]  # typing-baseline
+"tracecat/agent/workflow_schemas.py" = ["ANN401"]  # typing-baseline
+"tracecat/api/app.py" = ["ANN201"]  # typing-baseline
+"tracecat/api/common.py" = ["ANN201", "ANN401"]  # typing-baseline
+"tracecat/artifacts/bindings.py" = ["ANN401"]  # typing-baseline
+"tracecat/artifacts/projection.py" = ["ANN401"]  # typing-baseline
+"tracecat/audit/logger.py" = ["ANN401"]  # typing-baseline
+"tracecat/audit/service.py" = ["ANN401"]  # typing-baseline
+"tracecat/auth/credentials.py" = ["ANN201", "ANN401"]  # typing-baseline
+"tracecat/auth/dependencies.py" = ["ANN401"]  # typing-baseline
+"tracecat/auth/saml.py" = ["ANN001", "ANN201"]  # typing-baseline
+"tracecat/auth/users.py" = ["ANN201"]  # typing-baseline
+"tracecat/authz/controls.py" = ["ANN202"]  # typing-baseline
+"tracecat/case_types/expressions.py" = ["ANN401"]  # typing-baseline
+"tracecat/case_types/service.py" = ["S101"]  # typing-baseline
+"tracecat/cases/change_lines.py" = ["ANN401"]  # typing-baseline
+"tracecat/cases/durations/__init__.py" = ["ANN202"]  # typing-baseline
+"tracecat/cases/durations/legacy_scan.py" = ["ANN401"]  # typing-baseline
+"tracecat/cases/durations/probe_sql.py" = ["ANN401"]  # typing-baseline
+"tracecat/cases/durations/schemas.py" = ["ANN401"]  # typing-baseline
+"tracecat/cases/event_schemas.py" = ["ANN401"]  # typing-baseline
+"tracecat/cases/query.py" = ["S101"]  # typing-baseline
+"tracecat/cases/schemas.py" = ["ANN401"]  # typing-baseline
+"tracecat/cases/search_metadata.py" = ["S101"]  # typing-baseline
+"tracecat/cases/search_service.py" = ["ANN401", "S101"]  # typing-baseline
+"tracecat/cases/service.py" = ["ANN401", "S101"]  # typing-baseline
+"tracecat/change_sets/overrides.py" = ["S101"]  # typing-baseline
+"tracecat/change_sets/service.py" = ["S101"]  # typing-baseline
+"tracecat/change_sets/values.py" = ["ANN401"]  # typing-baseline
+"tracecat/clients.py" = ["ANN401"]  # typing-baseline
+"tracecat/concurrency.py" = ["ANN001", "ANN201", "ANN202", "ANN401"]  # typing-baseline
+"tracecat/content_pack/dependencies.py" = ["S101"]  # typing-baseline
+"tracecat/contexts.py" = ["ANN202"]  # typing-baseline
+"tracecat/core/json_patch.py" = ["ANN201", "ANN401"]  # typing-baseline
+"tracecat/core/schemas.py" = ["ANN401"]  # typing-baseline
+"tracecat/db/engine.py" = ["S101"]  # typing-baseline
+"tracecat/db/models.py" = ["ANN401"]  # typing-baseline
+"tracecat/db/rls.py" = ["ANN401"]  # typing-baseline
+"tracecat/dsl/_converter.py" = ["ANN401"]  # typing-baseline
+"tracecat/dsl/action.py" = ["ANN401"]  # typing-baseline
+"tracecat/dsl/common.py" = ["ANN401"]  # typing-baseline
+"tracecat/dsl/compiler.py" = ["ANN401"]  # typing-baseline
+"tracecat/dsl/interceptor.py" = ["ANN401"]  # typing-baseline
+"tracecat/dsl/scheduler.py" = ["ANN401"]  # typing-baseline
+"tracecat/dsl/schemas.py" = ["ANN401"]  # typing-baseline
+"tracecat/dsl/types.py" = ["ANN401"]  # typing-baseline
+"tracecat/dsl/validation.py" = ["ANN401"]  # typing-baseline
+"tracecat/dsl/workflow.py" = ["ANN401"]  # typing-baseline
+"tracecat/dsl/workflow_logging.py" = ["ANN401"]  # typing-baseline
+"tracecat/editor/router.py" = ["ANN001", "ANN201", "ANN401"]  # typing-baseline
+"tracecat/exceptions.py" = ["ANN401"]  # typing-baseline
+"tracecat/executor/minimal_runner.py" = ["ANN401"]  # typing-baseline
+"tracecat/executor/service.py" = ["ANN401"]  # typing-baseline
+"tracecat/executor/untrusted_runner.py" = ["ANN401"]  # typing-baseline
+"tracecat/expressions/common.py" = ["ANN401"]  # typing-baseline
+"tracecat/expressions/core.py" = ["ANN401"]  # typing-baseline
+"tracecat/expressions/eval.py" = ["ANN401"]  # typing-baseline
+"tracecat/expressions/expectations.py" = ["ANN001", "ANN401"]  # typing-baseline
+"tracecat/expressions/functions.py" = ["ANN202", "ANN401"]  # typing-baseline
+"tracecat/expressions/jsonpath.py" = ["ANN401"]  # typing-baseline
+"tracecat/expressions/parser/evaluator.py" = ["ANN201", "ANN401"]  # typing-baseline
+"tracecat/expressions/policy.py" = ["ANN401"]  # typing-baseline
+"tracecat/expressions/validation.py" = ["ANN401"]  # typing-baseline
+"tracecat/expressions/validator/base.py" = ["ANN201", "ANN401"]  # typing-baseline
+"tracecat/expressions/validator/validator.py" = ["ANN201", "ANN401"]  # typing-baseline
+"tracecat/forms/resolver.py" = ["ANN401"]  # typing-baseline
+"tracecat/forms/schemas.py" = ["ANN202", "ANN401"]  # typing-baseline
+"tracecat/forms/submissions.py" = ["ANN401"]  # typing-baseline
+"tracecat/forms/values.py" = ["ANN401"]  # typing-baseline
+"tracecat/git/utils.py" = ["ANN001"]  # typing-baseline
+"tracecat/identifiers/common.py" = ["ANN401"]  # typing-baseline
+"tracecat/integrations/providers/base.py" = ["ANN001", "ANN401"]  # typing-baseline
+"tracecat/integrations/providers/google/service_account.py" = ["ANN401"]  # typing-baseline
+"tracecat/integrations/providers/microsoft/common.py" = ["ANN401"]  # typing-baseline
+"tracecat/integrations/providers/slack/oauth.py" = ["ANN401"]  # typing-baseline
+"tracecat/integrations/schemas.py" = ["ANN401"]  # typing-baseline
+"tracecat/invitations/router.py" = ["S101"]  # typing-baseline
+"tracecat/mcp/middleware.py" = ["ANN401"]  # typing-baseline
+"tracecat/mcp/oidc/endpoints.py" = ["S101"]  # typing-baseline
+"tracecat/mcp/schemas.py" = ["ANN401"]  # typing-baseline
+"tracecat/mcp/server.py" = ["ANN401"]  # typing-baseline
+"tracecat/middleware/rate_limit.py" = ["ANN001"]  # typing-baseline
+"tracecat/middleware/request.py" = ["ANN001", "ANN201"]  # typing-baseline
+"tracecat/middleware/security.py" = ["ANN001", "ANN201"]  # typing-baseline
+"tracecat/organization/router.py" = ["S101"]  # typing-baseline
+"tracecat/organization/service.py" = ["ANN202"]  # typing-baseline
+"tracecat/outbound.py" = ["ANN401"]  # typing-baseline
+"tracecat/parse.py" = ["ANN401"]  # typing-baseline
+"tracecat/query/aggregations.py" = ["ANN401", "S101"]  # typing-baseline
+"tracecat/query/compiler.py" = ["S101"]  # typing-baseline
+"tracecat/redis/auth.py" = ["ANN401"]  # typing-baseline
+"tracecat/redis/client.py" = ["S101"]  # typing-baseline
+"tracecat/registry/actions/schemas.py" = ["ANN201"]  # typing-baseline
+"tracecat/registry/fields.py" = ["ANN401"]  # typing-baseline
+"tracecat/registry/repository.py" = ["ANN201", "ANN401"]  # typing-baseline
+"tracecat/response_actions/calls.py" = ["ANN401"]  # typing-baseline
+"tracecat/response_actions/check_runs.py" = ["ANN401"]  # typing-baseline
+"tracecat/response_actions/service.py" = ["S101"]  # typing-baseline
+"tracecat/sandbox/nsjail_protocol.py" = ["S101"]  # typing-baseline
+"tracecat/sandbox/safe_lambda.py" = ["ANN001", "ANN201", "ANN202"]  # typing-baseline
+"tracecat/sandbox/service.py" = ["ANN401"]  # typing-baseline
+"tracecat/search/embeddings/storage.py" = ["S101"]  # typing-baseline
+"tracecat/search/indexing.py" = ["S101"]  # typing-baseline
+"tracecat/search/query.py" = ["ANN201"]  # typing-baseline
+"tracecat/search/ranking.py" = ["ANN201"]  # typing-baseline
+"tracecat/search/retrieval.py" = ["ANN202"]  # typing-baseline
+"tracecat/search/service.py" = ["ANN202", "S101"]  # typing-baseline
+"tracecat/secrets/masking.py" = ["ANN401"]  # typing-baseline
+"tracecat/secrets/reencrypt.py" = ["ANN401"]  # typing-baseline
+"tracecat/secrets/router.py" = ["ANN401"]  # typing-baseline
+"tracecat/secrets/schemas.py" = ["ANN001", "ANN201", "ANN401"]  # typing-baseline
+"tracecat/service_accounts/router.py" = ["ANN001", "ANN401"]  # typing-baseline
+"tracecat/settings/schemas.py" = ["ANN401"]  # typing-baseline
+"tracecat/settings/service.py" = ["ANN401"]  # typing-baseline
+"tracecat/storage/backends/inline.py" = ["ANN401"]  # typing-baseline
+"tracecat/storage/backends/s3.py" = ["ANN401"]  # typing-baseline
+"tracecat/storage/collection.py" = ["ANN401"]  # typing-baseline
+"tracecat/storage/object.py" = ["ANN401"]  # typing-baseline
+"tracecat/storage/utils.py" = ["ANN401"]  # typing-baseline
+"tracecat/sync.py" = ["ANN401"]  # typing-baseline
+"tracecat/tables/common.py" = ["ANN401"]  # typing-baseline
+"tracecat/tables/exporter.py" = ["ANN401"]  # typing-baseline
+"tracecat/tables/importer.py" = ["ANN401"]  # typing-baseline
+"tracecat/tables/search/router.py" = ["S101"]  # typing-baseline
+"tracecat/tables/search/source.py" = ["ANN201"]  # typing-baseline
+"tracecat/tables/service.py" = ["ANN401", "S101"]  # typing-baseline
+"tracecat/temporal/errors.py" = ["ANN401"]  # typing-baseline
+"tracecat/temporal/exceptions.py" = ["ANN401"]  # typing-baseline
+"tracecat/utils.py" = ["ANN401"]  # typing-baseline
+"tracecat/validation/common.py" = ["ANN201"]  # typing-baseline
+"tracecat/validation/schemas.py" = ["ANN401"]  # typing-baseline
+"tracecat/variables/internal_router.py" = ["ANN401"]  # typing-baseline
+"tracecat/variables/service.py" = ["ANN401"]  # typing-baseline
+"tracecat/vcs/exceptions.py" = ["ANN401"]  # typing-baseline
+"tracecat/vcs/gitlab/app.py" = ["ANN401"]  # typing-baseline
+"tracecat/vcs/router.py" = ["ANN201"]  # typing-baseline
+"tracecat/webhooks/router.py" = ["ANN401"]  # typing-baseline
+"tracecat/webhooks/schemas.py" = ["ANN401"]  # typing-baseline
+"tracecat/webhooks/service.py" = ["ANN001"]  # typing-baseline
+"tracecat/workflow/executions/common.py" = ["ANN401"]  # typing-baseline
+"tracecat/workflow/executions/router.py" = ["ANN401", "S101"]  # typing-baseline
+"tracecat/workflow/executions/schemas.py" = ["ANN401"]  # typing-baseline
+"tracecat/workflow/executions/service.py" = ["ANN401"]  # typing-baseline
+"tracecat/workflow/graph/service.py" = ["ANN401"]  # typing-baseline
+"tracecat/workflow/management/draft.py" = ["ANN401"]  # typing-baseline
+"tracecat/workflow/management/management.py" = ["ANN401"]  # typing-baseline
+"tracecat/workflow/management/router.py" = ["ANN201"]  # typing-baseline
+"tracecat/workflow/management/schemas.py" = ["ANN401"]  # typing-baseline
+"tracecat/workflow/management/utils.py" = ["ANN401"]  # typing-baseline
+"tracecat/workflow/schedules/bridge.py" = ["PGH003"]  # typing-baseline
+"tracecat/workflow/schedules/service.py" = ["ANN202"]  # typing-baseline
+"tracecat/workflow/store/schemas.py" = ["ANN401"]  # typing-baseline
+"tracecat/workspace_sync/adapters/base.py" = ["ANN401"]  # typing-baseline
+"tracecat/workspace_sync/adapters/bundled.py" = ["ANN401"]  # typing-baseline
+"tracecat/workspace_sync/adapters/case_field.py" = ["ANN401"]  # typing-baseline
+"tracecat/workspace_sync/operations/lifecycle.py" = ["S101"]  # typing-baseline
+"tracecat/workspace_sync/serialization.py" = ["ANN401"]  # typing-baseline
+"tracecat/workspace_sync/service.py" = ["ANN401"]  # typing-baseline
+"tracecat/workspace_sync/transport.py" = ["ANN401"]  # typing-baseline
 
 [tool.ruff.lint.pyupgrade]
 # Preserve types, even if a file imports `from __future__ import annotations`.
@@ -243,7 +545,6 @@ error-on-warning = true
 [tool.ty.rules]
 # Noisy rules that don't indicate real bugs here.
 deprecated = "ignore"
-redundant-cast = "ignore"
 redundant-condition = "ignore"
 
 # Historical Alembic migrations are immutable (enforced by check-migrations.yml),

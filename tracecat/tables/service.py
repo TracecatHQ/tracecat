@@ -42,6 +42,8 @@ from tracecat.authz.controls import require_scope
 from tracecat.case_types.references import CaseTypeReferenceKind, ensure_not_referenced
 from tracecat.change_sets.service import ChangeSetService
 from tracecat.change_sets.values import cap_value
+from tracecat.content_pack.flag import content_pack_enabled
+from tracecat.content_pack.types import BUILTIN_NAME_PREFIX
 from tracecat.db.errors import find_db_error
 from tracecat.db.locks import derive_lock_key_from_parts, pg_advisory_xact_lock
 from tracecat.db.models import Table, TableColumn
@@ -49,11 +51,16 @@ from tracecat.exceptions import (
     TracecatConflictError,
     TracecatImportError,
     TracecatNotFoundError,
+    TracecatValidationError,
 )
 from tracecat.identifiers import TableColumnID, TableID
 from tracecat.identifiers.workflow import WorkspaceUUID
 from tracecat.logger import logger
-from tracecat.managed_resources.guard import ensure_unmanaged, hold_for_customer_write
+from tracecat.managed_resources.guard import (
+    bypass_active,
+    ensure_unmanaged,
+    hold_for_customer_write,
+)
 from tracecat.pagination import (
     BaseCursorPaginator,
     CursorPaginatedResponse,
@@ -97,7 +104,7 @@ from tracecat.tables.common import (
 from tracecat.tables.common import (
     validate_identifier as validate_identifier,
 )
-from tracecat.tables.enums import SqlType, TableSchemaEventType
+from tracecat.tables.enums import SqlType, TableErrorCode, TableSchemaEventType
 from tracecat.tables.exceptions import TableRowError
 from tracecat.tables.exporter import CSVExporter
 from tracecat.tables.importer import (
@@ -128,6 +135,7 @@ from tracecat.tables.triggers import (
     lock_rows,
     plan_table_triggers,
 )
+from tracecat.tables.types import ColumnSettings, TableSettings
 from tracecat.triggers.enums import TableTriggerOperation
 from tracecat.workspace_sync.enums import SyncResourceType
 
@@ -277,7 +285,7 @@ async def assign_dynamic_owner(
     )
 
 
-def _column_settings(column: TableColumn) -> dict[str, Any]:
+def _column_settings(column: TableColumn) -> ColumnSettings:
     """A column's settings by name, for diffing an update into schema events."""
     return {
         "name": column.name,
@@ -982,6 +990,19 @@ class BaseTablesService(BaseWorkspaceService):
         """
         schema_name = self._get_schema_name(self.ws_uuid)
         table_name = validate_identifier(params.name)
+        if (
+            content_pack_enabled()
+            and not bypass_active()
+            and table_name.startswith(BUILTIN_NAME_PREFIX)
+        ):
+            raise TracecatValidationError(
+                f"Table name '{table_name}' uses the reserved "
+                f"'{BUILTIN_NAME_PREFIX}' prefix for built-in resources",
+                detail={
+                    "code": TableErrorCode.RESERVED_BUILTIN_PREFIX.value,
+                    "prefix": BUILTIN_NAME_PREFIX,
+                },
+            )
         await hold_for_customer_write(self.session, self.workspace_id)
 
         # Create schema if it doesn't exist
@@ -1104,10 +1125,24 @@ class BaseTablesService(BaseWorkspaceService):
                 self.session, self.workspace_id, CaseTypeReferenceKind.TABLE, table.name
             )
         if new_name := set_fields.get("name"):
+            sanitized_new_name = validate_identifier(new_name)
+            if (
+                content_pack_enabled()
+                and not bypass_active()
+                and sanitized_new_name != table.name
+                and sanitized_new_name.startswith(BUILTIN_NAME_PREFIX)
+            ):
+                raise TracecatValidationError(
+                    f"Table name '{sanitized_new_name}' uses the reserved "
+                    f"'{BUILTIN_NAME_PREFIX}' prefix for built-in resources",
+                    detail={
+                        "code": TableErrorCode.RESERVED_BUILTIN_PREFIX.value,
+                        "prefix": BUILTIN_NAME_PREFIX,
+                    },
+                )
             try:
                 conn = await self.session.connection()
                 old_full_table_name = self._full_table_name(table.name)
-                sanitized_new_name = validate_identifier(new_name)
                 await conn.execute(
                     sa.DDL(
                         "ALTER TABLE %s RENAME TO %s",
@@ -1123,12 +1158,17 @@ class BaseTablesService(BaseWorkspaceService):
                 )
                 raise
             set_fields["name"] = sanitized_new_name
-        # TableUpdate fields are Table attributes of the same name; read them
-        # by name so every setting an update sets is recorded.
-        change = changed({key: getattr(table, key) for key in set_fields}, set_fields)
-        # Update DB Table
-        for key, value in set_fields.items():
-            setattr(table, key, value)
+        old_settings: TableSettings = {}
+        new_settings: TableSettings = {}
+        if "name" in set_fields:
+            old_settings["name"] = table.name
+            new_settings["name"] = set_fields["name"]
+            table.name = set_fields["name"]
+        if "audit_enabled" in set_fields:
+            old_settings["audit_enabled"] = table.audit_enabled
+            new_settings["audit_enabled"] = set_fields["audit_enabled"]
+            table.audit_enabled = set_fields["audit_enabled"]
+        change = changed(old_settings, new_settings)
 
         if change is not None:
             await self.schema_events.record(
@@ -2428,7 +2468,7 @@ class BaseTablesService(BaseWorkspaceService):
             raise ValueError(f"Invalid order_by column: {sort_column}") from e
 
         if sort_column == "id":
-            sort_type: sa.types.TypeEngine = sa.Uuid()
+            sort_type: sa.types.TypeEngine[Any] = sa.Uuid()
         elif sort_column in {"created_at", "updated_at"}:
             sort_type = sa.TIMESTAMP(timezone=True)
         else:
@@ -2437,7 +2477,7 @@ class BaseTablesService(BaseWorkspaceService):
             )
             sort_type = self._sa_type_for_column(SqlType(table_column.type))
 
-        sort_col = sa.column(self._sanitize_identifier(sort_column), sort_type)  # ty: ignore[invalid-argument-type]
+        sort_col = sa.column(self._sanitize_identifier(sort_column), sort_type)
         id_col = sa.column("id", sa.Uuid())
 
         # ``reverse`` remains accepted at the service boundary for compatibility;

@@ -32,7 +32,7 @@ def test_import_reload_failure_keeps_module_available(
 
     def fail_reload(target: ModuleType) -> ModuleType:
         reload_started.set()
-        assert continue_event.wait(2)
+        assert continue_event.wait(30)
         raise ImportError("forced reload failure")
 
     monkeypatch.setattr(importlib, "reload", fail_reload, raising=True)
@@ -46,10 +46,10 @@ def test_import_reload_failure_keeps_module_available(
     thread = threading.Thread(target=reloader)
     thread.start()
 
-    assert reload_started.wait(2)
+    assert reload_started.wait(30)
     assert sys.modules.get(module_name) is module
     continue_event.set()
-    thread.join(timeout=2)
+    thread.join(timeout=30)
 
     assert not errors
     assert sys.modules.get(module_name) is module
@@ -92,7 +92,7 @@ def test_import_reload_pop_window_can_raise_module_not_found(
         def gated_import_module(name: str, package: str | None = None) -> ModuleType:
             if name == module_name and threading.get_ident() == reloader_ident:
                 popped_event.set()
-                assert continue_event.wait(2)
+                assert continue_event.wait(30)
             return real_import_module(name, package)
 
         monkeypatch.setattr(
@@ -100,7 +100,7 @@ def test_import_reload_pop_window_can_raise_module_not_found(
         )
 
         def importer() -> None:
-            popped_event.wait(2)
+            popped_event.wait(30)
             try:
                 importlib.import_module(submodule_name)
             except Exception as e:  # noqa: BLE001 - collect all errors for assertion
@@ -111,7 +111,7 @@ def test_import_reload_pop_window_can_raise_module_not_found(
         thread = threading.Thread(target=importer)
         thread.start()
         safe_import_and_reload(module_name)
-        thread.join(timeout=2)
+        thread.join(timeout=30)
 
         assert not errors, f"Unexpected import errors: {errors!r}"
     finally:

@@ -16,7 +16,7 @@ dependencies = [
     "python-dotenv==1.2.2",
     "pyyaml==6.0.3",
     "rich==13.9.4",
-    "sqlalchemy==2.0.45",
+    "sqlalchemy==2.0.58",
     "temporalio==1.32.0",
     "tracecat",
 ]

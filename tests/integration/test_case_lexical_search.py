@@ -858,7 +858,7 @@ async def test_promoted_reference_preserves_explicit_hierarchy(
     mode: SearchMode,
     case_addons_enabled: bool,
 ) -> None:
-    """Explicit top-level scope stays strict; disabled addons retain flat lists."""
+    """Explicit top-level scope stays strict, with or without case add-ons."""
     parent = await text_case(lexical_service, "Synthetic parent")
     exact = await text_case(lexical_service, "Synthetic sub-case")
     exact.parent_id = parent.id
@@ -885,7 +885,8 @@ async def test_promoted_reference_preserves_explicit_hierarchy(
             )
             assert response.status_code == 200, response.text
             body = response.json()
-            strict = case_addons_enabled and hierarchy == "top_level"
+            # Sub-cases are not gated on the case add-ons entitlement.
+            strict = hierarchy == "top_level"
             expected = [mention.id] if strict else [exact.id, mention.id]
             assert [row["id"] for row in body["items"]] == [
                 str(case_id) for case_id in expected

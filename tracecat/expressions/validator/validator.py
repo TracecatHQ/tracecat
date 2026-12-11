@@ -282,7 +282,7 @@ class ExprValidator(BaseExprValidator[ValidationDetail]):
 
     # Nodes
 
-    def actions(self, node: Tree[Token]):  # ty: ignore[lost-keyword-for-regular-parameter]
+    def actions(self, node: Tree[Token]):
         token = node.children[0]
         self.logger.trace("Visit action expression", node=node, child=token)
         if not isinstance(token, Token):
@@ -382,15 +382,15 @@ class ExprValidator(BaseExprValidator[ValidationDetail]):
             )
         )
 
-    def trigger(self, node: Tree[Token]):  # ty: ignore[lost-keyword-for-regular-parameter]
+    def trigger(self, node: Tree[Token]):
         self.logger.trace("Visit trigger expression", node=node)
         self.add(status="success", type=ExprType.TRIGGER)
 
-    def env(self, node: Tree[Token]):  # ty: ignore[lost-keyword-for-regular-parameter]
+    def env(self, node: Tree[Token]):
         self.logger.trace("Visit env expression", node=node)
         self.add(status="success", type=ExprType.ENV)
 
-    def local_vars(self, node: Tree[Token]):  # ty: ignore[lost-keyword-for-regular-parameter]
+    def local_vars(self, node: Tree[Token]):
         self.logger.trace("Visit local vars expression", node=node)
         self.add(status="success", type=ExprType.LOCAL_VARS)
 

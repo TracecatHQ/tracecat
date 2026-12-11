@@ -20,6 +20,7 @@ from tracecat.auth.types import Role
 from tracecat.cases import text_search_indexes
 from tracecat.cases.dropdowns.schemas import CaseDropdownValueRead
 from tracecat.cases.durations.schemas import CaseDurationRead
+from tracecat.cases.durations.service import CaseDurationService
 from tracecat.cases.enums import (
     CasePriority,
     CaseSeverity,
@@ -66,6 +67,7 @@ from tracecat.cases.search_schemas import (
     CaseQuery,
     CaseSearchRequest,
     RelativeTimeWindow,
+    TimeOfDayWindow,
 )
 from tracecat.cases.sorting import case_relationship_sort_key
 from tracecat.cases.tags.schemas import CaseTagRead
@@ -153,6 +155,21 @@ def relative_window_start(
     """
     interval = sa.cast(sa.literal(f"{window.amount} {window.unit.value}"), INTERVAL)
     return (func.now() if anchor is None else anchor) - interval
+
+
+def time_of_day_predicate(
+    column: ColumnElement[Any],
+    window: TimeOfDayWindow,
+) -> ColumnElement[bool]:
+    """Match rows whose local wall-clock time in ``window.timezone`` is in [start, end).
+
+    When ``start > end``, the window wraps across midnight and matches
+    ``local_time >= start OR local_time < end``.
+    """
+    local_time = sa.cast(func.timezone(window.timezone, column), sa.Time())
+    if window.start < window.end:
+        return sa.and_(local_time >= window.start, local_time < window.end)
+    return sa.or_(local_time >= window.start, local_time < window.end)
 
 
 def _require_resolved_view(query: CaseQuery) -> None:
@@ -269,6 +286,11 @@ class CaseSearchService(BaseWorkspaceService):
         tags = await resolve_case_tag_filters(
             session=self.session, workspace_id=self.workspace_id, tags=query.tags
         )
+        exclude_tags = await resolve_case_tag_filters(
+            session=self.session,
+            workspace_id=self.workspace_id,
+            tags=query.exclude_tags,
+        )
         dropdowns: dict[str, list[str]] = {}
         for entry in query.dropdown or []:
             try:
@@ -276,7 +298,15 @@ class CaseSearchService(BaseWorkspaceService):
             except ValueError as exc:
                 raise TracecatValidationError(str(exc)) from exc
             dropdowns.setdefault(ref, []).append(option)
+        exclude_dropdowns: dict[str, list[str]] = {}
+        for entry in query.exclude_dropdown or []:
+            try:
+                ref, option = parse_dropdown_entry(entry)
+            except ValueError as exc:
+                raise TracecatValidationError(str(exc)) from exc
+            exclude_dropdowns.setdefault(ref, []).append(option)
         assignees = query.assignee_id or []
+        exclude_assignees = query.exclude_assignee_id or []
         user_id = requesting_user_id(self.role)
         return legacy_case_filters(
             status=query.status,
@@ -286,9 +316,15 @@ class CaseSearchService(BaseWorkspaceService):
             include_unassigned=any(
                 value in UNASSIGNED_IDENTIFIERS for value in assignees
             ),
+            exclude_assignee_ids=resolve_user_refs(exclude_assignees, user_id=user_id),
+            exclude_unassigned=any(
+                value in UNASSIGNED_IDENTIFIERS for value in exclude_assignees
+            ),
             creator_ids=resolve_user_refs(query.created_by or [], user_id=user_id),
             tag_refs=[tag.ref for tag in tags],
+            exclude_tag_refs=[tag.ref for tag in exclude_tags],
             dropdown_filters=dropdowns,
+            exclude_dropdown_filters=exclude_dropdowns,
             start_time=query.start_time,
             end_time=query.end_time,
             updated_after=query.updated_after,
@@ -363,6 +399,12 @@ class CaseSearchService(BaseWorkspaceService):
             predicates.append(
                 Case.created_at.between(
                     relative_window_start(query.created_within), func.now()
+                )
+            )
+        if query.created_time_of_day is not None:
+            predicates.append(
+                time_of_day_predicate(
+                    Case.created_at.expression, query.created_time_of_day
                 )
             )
         if query.updated_within is not None:
@@ -693,8 +735,6 @@ class CaseSearchService(BaseWorkspaceService):
                     ),
                 ]
             )
-            if request.include_durations:
-                hydration_options.append(selectinload(Case.durations))
         selected_payloads: dict[uuid.UUID, dict[str, Any] | None] = {}
         if cases:
             # SQLAlchemy's identity map hydrates the already-paginated objects
@@ -730,6 +770,13 @@ class CaseSearchService(BaseWorkspaceService):
         # Fetch task counts and sub-case relationships for response hydration.
         task_counts = await self.get_task_counts([case.id for case in cases])
         hierarchies = await self.hierarchy.get_hierarchy(cases)
+        durations_by_case: dict[uuid.UUID, list[CaseDurationRead]] = {}
+        if include_case_addons and request.include_durations and cases:
+            durations_by_case = await CaseDurationService(
+                session=self.session, role=self.role
+            ).list_durations_for_cases(
+                cases, definition_ids=request.duration_definition_ids
+            )
 
         # Convert to CaseReadMinimal objects with tags and dropdown values
         case_items = []
@@ -741,7 +788,6 @@ class CaseSearchService(BaseWorkspaceService):
             ]
 
             dropdown_reads = []
-            duration_reads: list[CaseDurationRead] | None = None
             if include_case_addons:
                 # Dropdown values are already loaded via selectinload
                 dropdown_reads = [
@@ -758,12 +804,11 @@ class CaseSearchService(BaseWorkspaceService):
                     )
                     for dv in case.dropdown_values
                 ]
-            if include_case_addons and request.include_durations and case.durations:
-                # Durations are already loaded via selectinload
-                duration_reads = [
-                    CaseDurationRead.model_validate(d, from_attributes=True)
-                    for d in case.durations
-                ]
+            # None, not [], when nothing was computed, as the response did
+            # before durations were computed on read.
+            duration_reads: list[CaseDurationRead] | None = (
+                durations_by_case.get(case.id) or None
+            )
 
             payload: dict[str, Any] | None = None
             if payload_projection is not None:

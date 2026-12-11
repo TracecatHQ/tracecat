@@ -118,6 +118,7 @@ module "ecs" {
   # Secrets from AWS Secrets Manager
   tracecat_db_encryption_key_arn          = var.tracecat_db_encryption_key_arn
   tracecat_service_key_arn                = var.tracecat_service_key_arn
+  ui_legacy_service_key_enabled           = var.ui_legacy_service_key_enabled
   tracecat_signing_secret_arn             = var.tracecat_signing_secret_arn
   temporal_payload_encryption_keyring_arn = var.temporal_payload_encryption_keyring_arn
 

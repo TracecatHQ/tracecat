@@ -11,6 +11,9 @@ from tracecat.auth.credentials import _get_workspace_org_id, get_bearer_token
 from tracecat.auth.executor_tokens import verify_executor_token
 from tracecat.db.exceptions import TenantBusyError
 from tracecat.db.org_gate import get_org_session_gate
+from tracecat.executor.action_gateway.error_tracker import (
+    GATEWAY_ADMISSION_REFUSED_SCOPE_KEY,
+)
 from tracecat.executor.action_gateway.policy import ACTION_GATEWAY_HEALTH_PATH
 
 TENANT_BUSY_ERROR_CODE = "tenant_db_busy"
@@ -75,9 +78,10 @@ async def hold_org_db_session_unit(request: Request) -> AsyncGenerator[None]:
 
 
 def admission_refused_exception_handler(
-    _request: Request, exc: Exception
+    request: Request, exc: Exception
 ) -> ORJSONResponse:
     """Map a pre-route capacity refusal to a retryable 503 with ``Retry-After``."""
+    request.scope[GATEWAY_ADMISSION_REFUSED_SCOPE_KEY] = True
     retry_after = (
         exc.retry_after_seconds if isinstance(exc, GatewayAdmissionRefusedError) else 1
     )

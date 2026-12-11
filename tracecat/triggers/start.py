@@ -17,7 +17,7 @@ done. The caller reads what the starts need once (``published_workflows``,
 from __future__ import annotations
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta
 from enum import StrEnum
 from html import escape
@@ -45,6 +45,7 @@ from tracecat.dsl.schemas import TriggerInputs
 from tracecat.exceptions import (
     AgentProviderCredentialsNotFoundError,
     EntitlementRequired,
+    PresetDefaultModelUnavailableError,
     TracecatDSLError,
     TracecatNotFoundError,
     TracecatValidationError,
@@ -63,7 +64,6 @@ from tracecat.triggers.dispatch_types import (
     StartOutcome,
     WorkflowTarget,
 )
-from tracecat.triggers.enums import TriggerTargetType
 from tracecat.workflow.executions.enums import TriggerType
 from tracecat.workflow.executions.service import WorkflowExecutionsService
 
@@ -72,6 +72,10 @@ TRIGGER_SERVICE_ID: InternalServiceID = "tracecat-triggers"
 type StartMetricOutcome = Literal[
     "started", "already_started", "failed", "deferred", "queued", "dropped"
 ]
+type ExtensionSkipReason = Literal[
+    "no_installed_handler", "no_installed_dispatcher", "workspace_mismatch"
+]
+type ExtensionSkipSurface = Literal["dispatch", "webhook"]
 
 _METER = metrics.get_meter("tracecat.triggers")
 _STARTS = _METER.create_counter(
@@ -81,13 +85,32 @@ _STARTS = _METER.create_counter(
         "failed, deferred, queued or dropped (cannot start; not retried)."
     ),
 )
+_EXTENSION_SKIPS = _METER.create_counter(
+    "triggers.dispatch.extension_skips",
+    description=(
+        "Outbox rows or extension targets skipped because no matching trigger "
+        "extension handler or dispatcher is installed (or workspace mismatched)."
+    ),
+)
 
 
-def record_trigger_start(
-    target_type: TriggerTargetType, outcome: StartMetricOutcome
+def record_trigger_start(target_type: str, outcome: StartMetricOutcome) -> None:
+    """Record one trigger target start outcome on ``triggers.dispatch.starts``.
+
+    ``target_type`` is a ``TriggerTargetType`` or a trigger extension's own.
+    """
+    _STARTS.add(1, {"target_type": str(target_type), "outcome": outcome})
+
+
+def record_extension_skip(
+    reason: ExtensionSkipReason,
+    surface: ExtensionSkipSurface,
+    *,
+    count: int = 1,
 ) -> None:
-    """Record one trigger target start outcome on ``triggers.dispatch.starts``."""
-    _STARTS.add(1, {"target_type": target_type.value, "outcome": outcome})
+    """Record skipped trigger extension rows or targets."""
+    if count > 0:
+        _EXTENSION_SKIPS.add(count, {"reason": reason, "surface": surface})
 
 
 class WorkflowPublishState(StrEnum):
@@ -113,6 +136,7 @@ PERMANENT_START_ERRORS: tuple[type[Exception], ...] = (
 # the agent's provider credentials. They fail the start so it retries.
 RETRYABLE_START_ERRORS: tuple[type[Exception], ...] = (
     AgentProviderCredentialsNotFoundError,
+    PresetDefaultModelUnavailableError,
     # The session is paused on approvals someone else's message raised; it
     # can take the event once they are decided.
     SessionAwaitingApprovalsError,
@@ -159,7 +183,7 @@ def trigger_exec_id(
 
 
 def build_agent_message(
-    instruction: str, event: dict[str, Any], notice: str = AGENT_EVENT_NOTICE
+    instruction: str, event: Mapping[str, object], notice: str = AGENT_EVENT_NOTICE
 ) -> str:
     """The first message of an agent run: the instruction, then the event as data.
 
@@ -168,8 +192,9 @@ def build_agent_message(
     the tag or pass for markup of its own. JSON already escapes quotes and
     newlines, so a value cannot leave its string or start a line either.
     """
+    event_dict = event if isinstance(event, dict) else dict(event)
     event_json = escape(
-        orjson.dumps(event, option=orjson.OPT_SORT_KEYS).decode(), quote=False
+        orjson.dumps(event_dict, option=orjson.OPT_SORT_KEYS).decode(), quote=False
     )
     return (
         f"{instruction}\n\n"
@@ -191,7 +216,7 @@ def trigger_service_role(workspace_id: uuid.UUID, organization_id: uuid.UUID) ->
 
 
 def _validate_published_definition(
-    content: Any, registry_lock: Any
+    content: object, registry_lock: object
 ) -> PublishedWorkflow | None:
     """Validate one published workflow definition row as dispatch starts do."""
     if not content:
@@ -422,6 +447,7 @@ async def start_agent_target(
         request_id=occurrence_key,
         origin=UserMessageOrigin.TRACECAT,
         trigger_id=target.trigger_id,
+        trigger_chain=trigger_chain,
     )
     return "started"
 

@@ -130,6 +130,9 @@ def _tenant_busy_delay(response: Any, retries: int) -> float:
     return random.uniform(floor, max(floor, ceiling))
 
 
+_GATEWAY_UNAVAILABLE_ATTR = "_tracecat_gateway_unavailable"
+
+
 def _patch_action_gateway_sdk_client(sdk_client: ModuleType) -> None:
     """Patch a loaded legacy ``tracecat_registry.sdk.client`` module in place.
 
@@ -148,7 +151,9 @@ def _patch_action_gateway_sdk_client(sdk_client: ModuleType) -> None:
     if tracecat_client_cls is None:
         return
 
-    if getattr(sdk_client, "TENANT_BUSY_ERROR_CODE", None) is not None:
+    has_tenant_busy = getattr(sdk_client, "TENANT_BUSY_ERROR_CODE", None) is not None
+    has_error_owner = getattr(sdk_client, "ERROR_OWNER_HEADER", None) is not None
+    if has_tenant_busy and has_error_owner:
         return
 
     if getattr(tracecat_client_cls, "_tracecat_action_gateway_transport", False):
@@ -160,6 +165,43 @@ def _patch_action_gateway_sdk_client(sdk_client: ModuleType) -> None:
 
         import httpx
     except ImportError:
+        return
+
+    if has_tenant_busy:
+        # Preceding SDK already handles UDS transport, tenant-busy retries, and
+        # GET db_connection_lost retries; preserve native request() and only
+        # tag gateway transport / platform-5xx exceptions.
+        original_request = tracecat_client_cls.request
+        original_handle_error = getattr(
+            tracecat_client_cls, "_handle_error_response", None
+        )
+
+        async def wrapped_request(self: Any, *args: Any, **kwargs: Any) -> Any:
+            try:
+                return await original_request(self, *args, **kwargs)
+            except httpx.TransportError as exc:
+                setattr(exc, _GATEWAY_UNAVAILABLE_ATTR, True)
+                raise
+
+        tracecat_client_cls.request = wrapped_request
+        if original_handle_error is not None:
+
+            def wrapped_handle_error(self: Any, response: Any) -> Any:
+                try:
+                    return original_handle_error(self, response)
+                except Exception as exc:
+                    if (
+                        response.status_code >= 500
+                        and response.headers.get("x-tracecat-error-owner", "")
+                        .strip()
+                        .lower()
+                        == "platform"
+                    ):
+                        setattr(exc, _GATEWAY_UNAVAILABLE_ATTR, True)
+                    raise
+
+            tracecat_client_cls._handle_error_response = wrapped_handle_error
+        tracecat_client_cls._tracecat_action_gateway_transport = True
         return
 
     has_native_transport = hasattr(tracecat_client_cls, "_request_url_and_transport")
@@ -190,13 +232,17 @@ def _patch_action_gateway_sdk_client(sdk_client: ModuleType) -> None:
             # action's own timeout ends the wait.
             retries = 0
             while True:
-                response = await client.request(
-                    method,
-                    url,
-                    params=params,
-                    json=json,
-                    headers=request_headers,
-                )
+                try:
+                    response = await client.request(
+                        method,
+                        url,
+                        params=params,
+                        json=json,
+                        headers=request_headers,
+                    )
+                except httpx.TransportError as exc:
+                    setattr(exc, _GATEWAY_UNAVAILABLE_ATTR, True)
+                    raise
                 if not _is_tenant_busy(response):
                     break
                 delay = _tenant_busy_delay(response, retries)
@@ -204,7 +250,18 @@ def _patch_action_gateway_sdk_client(sdk_client: ModuleType) -> None:
                 await asyncio.sleep(delay)
 
         if not response.is_success:
-            self._handle_error_response(response)
+            try:
+                self._handle_error_response(response)
+            except Exception as exc:
+                if (
+                    response.status_code >= 500
+                    and response.headers.get("x-tracecat-error-owner", "")
+                    .strip()
+                    .lower()
+                    == "platform"
+                ):
+                    setattr(exc, _GATEWAY_UNAVAILABLE_ATTR, True)
+                raise
 
         if not response.content:
             return None
@@ -257,6 +314,8 @@ class _ActionGatewaySdkImportHook:
             and spec.loader is not None
             and hasattr(spec.loader, "exec_module")
         ):
+            # Structural PEP 451 loader wrapper: avoids importing importlib.abc
+            # at sandbox subprocess startup just to subclass Loader.
             spec.loader = cast("Loader", _ActionGatewaySdkPatchingLoader(spec.loader))
         return spec
 
@@ -676,7 +735,7 @@ def main_minimal(input_data: dict[str, Any]) -> dict[str, Any]:
                 limit, action_name=_action_display_name(action_impl)
             )
 
-        return {
+        envelope: dict[str, Any] = {
             "success": False,
             "result": None,
             "error": {
@@ -688,6 +747,41 @@ def main_minimal(input_data: dict[str, Any]) -> dict[str, Any]:
                 "lineno": last_frame.lineno if last_frame else None,
             },
         }
+        if _is_gateway_unavailable_error(e):
+            envelope["error_code"] = "platform_gateway_unavailable"
+        return envelope
+
+
+def _is_gateway_unavailable_error(error: BaseException) -> bool:
+    """Return whether ``error`` or its chain is a platform gateway error.
+
+    Reads ``sys.modules`` instead of importing ``tracecat_registry`` so
+    actions that never use the SDK pay no import cost. Also recognizes
+    legacy-SDK transport/platform-5xx errors tagged by the compatibility shim.
+    """
+    sdk_exceptions = sys.modules.get("tracecat_registry.sdk.exceptions")
+    # Dynamic lookup avoids importing the SDK on actions that never load it.
+    gateway_error_cls = (
+        getattr(sdk_exceptions, "TracecatGatewayUnavailableError", None)
+        if sdk_exceptions is not None
+        else None
+    )
+    has_gateway_cls = isinstance(gateway_error_cls, type)
+    seen: set[int] = set()
+    pending: list[BaseException] = [error]
+    while pending:
+        current = pending.pop()
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+        if getattr(current, _GATEWAY_UNAVAILABLE_ATTR, False) is True:
+            return True
+        if has_gateway_cls and isinstance(current, gateway_error_cls):
+            return True
+        for following in (current.__cause__, current.__context__):
+            if following is not None:
+                pending.append(following)
+    return False
 
 
 def resource_limit_from_error(

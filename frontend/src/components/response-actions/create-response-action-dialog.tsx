@@ -11,7 +11,7 @@ import {
 } from "lucide-react"
 import { useRouter } from "next/navigation"
 import { type FormEvent, useMemo, useState } from "react"
-import type { ApiError, ResponseActionCreate } from "@/client"
+import type { ResponseActionCreate, ResponseActionKind } from "@/client"
 import { getIcon } from "@/components/icons"
 import {
   parseResponseActionAgent,
@@ -44,10 +44,9 @@ import {
   useAllResponseActions,
   useResponseActionMutations,
 } from "@/hooks/use-response-actions"
+import { getApiErrorDetail } from "@/lib/errors"
 import { useRegistryActions, useWorkflowManager } from "@/lib/hooks"
 import { useWorkspaceId } from "@/providers/workspace-id"
-
-type CandidateKind = "workflow" | "action" | "agent"
 
 interface KindStep {
   icon: LucideIcon
@@ -60,9 +59,9 @@ interface KindStep {
   description: string
 }
 
-const KIND_ORDER: CandidateKind[] = ["workflow", "action", "agent"]
+const KIND_ORDER: ResponseActionKind[] = ["workflow", "action", "agent"]
 
-const KIND_STEPS: Record<CandidateKind, KindStep> = {
+const KIND_STEPS: Record<ResponseActionKind, KindStep> = {
   workflow: {
     icon: WorkflowIcon,
     label: "Workflow",
@@ -102,16 +101,6 @@ interface Candidate {
   request: ResponseActionCreate
 }
 
-function errorDetail(error: ApiError): string {
-  const body = error.body as { detail?: unknown } | undefined
-  const detail = body?.detail
-  if (typeof detail === "string") return detail
-  if (detail && typeof detail === "object" && "message" in detail) {
-    return String(detail.message)
-  }
-  return error.message
-}
-
 /** Header button that opens the dialog for adding a workflow, action or agent to response actions. */
 export function CreateResponseActionButton() {
   const [open, setOpen] = useState(false)
@@ -144,7 +133,7 @@ export function CreateResponseActionDialog({
 }) {
   const workspaceId = useWorkspaceId()
   const router = useRouter()
-  const [kind, setKind] = useState<CandidateKind | null>(null)
+  const [kind, setKind] = useState<ResponseActionKind | null>(null)
   const [search, setSearch] = useState("")
   const { workflows } = useWorkflowManager()
   const { registryActions } = useRegistryActions()
@@ -199,7 +188,7 @@ export function CreateResponseActionDialog({
   )
   const visible = matches.slice(0, MAX_VISIBLE_CANDIDATES)
 
-  function selectKind(next: CandidateKind | null) {
+  function selectKind(next: ResponseActionKind | null) {
     setKind(next)
     setSearch("")
     setAgentError(null)
@@ -235,7 +224,7 @@ export function CreateResponseActionDialog({
       onError: (error) => {
         toast({
           title: "Failed to add response action",
-          description: errorDetail(error),
+          description: getApiErrorDetail(error) ?? error.message,
           variant: "destructive",
         })
       },

@@ -1,0 +1,34 @@
+type: action
+definition:
+  title: "Add comment on alert"
+  description: "Add a comment to a GRA alert."
+  display_group: Gurucul (Risk Analytics)
+  doc_url: https://xsoar.pan.dev/docs/reference/integrations/gurucul-gra#gra-alert-comment
+  namespace: tools.gurucul
+  name: add_comment_on_alert
+  secrets:
+    - name: gurucul
+      keys: [GURUCUL_API_KEY]
+  expects:
+    base_url:
+      type: str | None
+      description: "Gurucul Risk Analytics server URL, without /api."
+      default: null
+    alertId:
+      type: int
+      description: "The alert ID."
+    alertComment:
+      type: str
+      description: "The alert comment."
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.gurucul.base_url }}/api/alerts/addCommentOnAlert
+        method: POST
+        headers:
+          Authorization: Bearer ${{ SECRETS.gurucul.GURUCUL_API_KEY }}
+        payload:
+          alertId: ${{ inputs.alertId }}
+          alertComment: ${{ inputs.alertComment }}
+  returns: ${{ steps.request.result }}

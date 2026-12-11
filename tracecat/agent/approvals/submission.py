@@ -9,7 +9,7 @@ from collections.abc import AsyncIterator, Mapping, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from time import monotonic
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import or_, select, update
 from sqlalchemy.exc import SQLAlchemyError
@@ -36,7 +36,6 @@ from tracecat.agent.backends.schemas import WorkflowApprovalSubmission
 from tracecat.agent.backends.types import AgentControlRejected, AgentControlUncertain
 from tracecat.agent.channel_notifier import approval_batch_id
 from tracecat.agent.common.stream_types import (
-    ApprovalStreamStatus,
     ToolCallContent,
     UnifiedStreamEvent,
 )
@@ -564,7 +563,7 @@ class ApprovalSubmissionService(BaseWorkspaceService):
                 id=approval.tool_call_id,
                 name=approval.tool_name,
                 input=approval.tool_call_args or {},
-                status=cast(ApprovalStreamStatus, approval.status.value),
+                status=approval.status.value,
                 decision=approval.decision,
                 reason=approval.reason,
             )

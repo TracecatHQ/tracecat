@@ -14,7 +14,6 @@ from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from typing import Any
-from unittest.mock import AsyncMock, patch
 
 import pytest
 import sqlalchemy as sa
@@ -78,15 +77,6 @@ pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("db")]
 def workflow_bucket() -> Iterator[None]:
     """No MinIO needed."""
     yield
-
-
-@pytest.fixture(autouse=True)
-def no_after_commit_work() -> Iterator[None]:
-    """Skip duration syncs: they run in their own sessions."""
-    with patch(
-        "tracecat.cases.events.sync_case_duration", new=AsyncMock(return_value=True)
-    ):
-        yield
 
 
 @pytest.fixture(autouse=True)

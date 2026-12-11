@@ -1,0 +1,9 @@
+# Identities and table columns of the last released built-in content pack.
+# The placeholder pack is not recorded here so it can be removed before release.
+# Add the real pack's identities here when it ships.
+categories: []
+connections: []
+skills: []
+agents: []
+workflows: []
+tables: {}

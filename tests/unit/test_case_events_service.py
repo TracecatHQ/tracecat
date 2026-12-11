@@ -1,16 +1,18 @@
 import uuid
-from collections.abc import Iterator
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
+from temporalio.client import WorkflowExecutionStatus
 
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import ADMIN_SCOPES, SERVICE_PRINCIPAL_SCOPES
-from tracecat.cases.durations import CaseDurationAnchorSelection
 from tracecat.cases.enums import CaseEventType, CasePriority, CaseSeverity, CaseStatus
 from tracecat.cases.event_schemas import (
     AssigneeChangedEvent,
@@ -20,14 +22,22 @@ from tracecat.cases.event_schemas import (
     FieldDiff,
     FieldsChangedEvent,
     PriorityChangedEvent,
+    ResponsePostCheckEvent,
     StatusChangedEvent,
 )
 from tracecat.cases.schemas import (
     CaseCreate,
 )
 from tracecat.cases.service import CaseEventsService, CasesService
-from tracecat.db.models import CaseDurationDefinition, CaseEvent
+from tracecat.db.models import (
+    Case,
+    CaseEvent,
+    CaseEventChange,
+    CaseResponseExecution,
+)
 from tracecat.exceptions import TracecatAuthorizationError
+from tracecat.response_actions import case_events as response_activity
+from tracecat.workflow.executions.enums import TemporalSearchAttr
 
 pytestmark = pytest.mark.usefixtures("db")
 
@@ -36,15 +46,101 @@ NEW_ASSIGNEE_ID = uuid.uuid4()
 COMMENT_ID = uuid.uuid4()
 
 
-@pytest.fixture(autouse=True)
-def stub_case_duration_sync() -> Iterator[None]:
-    with (
-        patch(
-            "tracecat.cases.events.enqueue_case_duration_sync_after_commit",
-            return_value=None,
-        ),
-    ):
-        yield
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("status", "outcome"),
+    [
+        (WorkflowExecutionStatus.COMPLETED, "succeeded"),
+        (WorkflowExecutionStatus.FAILED, "failed"),
+        (WorkflowExecutionStatus.CANCELED, "canceled"),
+        (WorkflowExecutionStatus.TERMINATED, "terminated"),
+        (WorkflowExecutionStatus.TIMED_OUT, "timed_out"),
+    ],
+)
+async def test_response_activity_is_append_only_and_idempotent(
+    session: AsyncSession,
+    svc_role: Role,
+    test_case: Case,
+    monkeypatch: pytest.MonkeyPatch,
+    status: WorkflowExecutionStatus,
+    outcome: str,
+) -> None:
+    event = ResponsePostCheckEvent(
+        response_action_id=uuid.uuid4(),
+        execution_id="wf_check/exec_check",
+        source_execution_id="wf_response/exec_response",
+        source_run_id="source-run",
+    )
+    for _ in range(2):
+        await response_activity.record_response_dispatch(
+            session, svc_role, test_case.id, event
+        )
+        await session.commit()
+    cursor = (
+        await session.scalars(
+            sa.select(CaseResponseExecution).where(
+                CaseResponseExecution.workspace_id == test_case.workspace_id,
+                CaseResponseExecution.execution_id == event.execution_id,
+            )
+        )
+    ).one()
+    session.expunge(cursor)
+
+    @asynccontextmanager
+    async def worker_session() -> AsyncIterator[AsyncSession]:
+        yield session
+
+    monkeypatch.setattr(
+        response_activity,
+        "get_async_session_bypass_rls_context_manager",
+        worker_session,
+    )
+    close_time = datetime.now(UTC)
+    start_time = close_time - timedelta(minutes=1)
+    client = MagicMock()
+    client.get_workflow_handle.return_value.describe = AsyncMock(
+        return_value=SimpleNamespace(
+            run_id="terminal-run",
+            status=status,
+            start_time=start_time,
+            close_time=close_time,
+            typed_search_attributes={
+                TemporalSearchAttr.WORKSPACE_ID.key: str(test_case.workspace_id)
+            },
+            raw_description=SimpleNamespace(
+                workflow_execution_info=SimpleNamespace(first_run_id="terminal-run")
+            ),
+        )
+    )
+    for _ in range(2):
+        await response_activity._reconcile(client, cursor)
+
+    read = await CaseEventsService(session, role=svc_role).list_events_with_users(
+        test_case.id
+    )
+    checks = [
+        item.root
+        for item in read.events
+        if item.root.type == CaseEventType.RESPONSE_ACTION_POST_CHECK
+    ]
+    assert len(checks) == 2
+    terminal, dispatch = checks
+    assert terminal.execution_id == dispatch.execution_id == event.execution_id
+    assert terminal.source_run_id == "source-run"
+    assert terminal.run_id == "terminal-run"
+    assert terminal.outcome == outcome
+    assert terminal.started_at == start_time
+    assert terminal.finished_at == close_time
+    assert dispatch.outcome is None
+    assert not await session.scalar(
+        sa.select(
+            sa.exists().where(
+                CaseEventChange.event_id == CaseEvent.id,
+                CaseEvent.case_id == test_case.id,
+                CaseEvent.type == CaseEventType.RESPONSE_ACTION_POST_CHECK,
+            )
+        )
+    )
 
 
 @pytest.mark.anyio
@@ -96,36 +192,6 @@ async def test_case(cases_service: CasesService):
 
 @pytest.mark.anyio
 class TestCaseEventsService:
-    async def test_create_event_queues_duration_sync_by_default(
-        self,
-        case_events_service: CaseEventsService,
-        test_case,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        """Case events should enqueue duration sync outside the request transaction."""
-        enqueue_calls: list[dict[str, object]] = []
-
-        def fake_enqueue(*args, **kwargs) -> None:
-            enqueue_calls.append(kwargs)
-
-        monkeypatch.setattr(
-            "tracecat.cases.events.enqueue_case_duration_sync_after_commit",
-            fake_enqueue,
-        )
-        event_data = StatusChangedEvent(
-            type=CaseEventType.STATUS_CHANGED,
-            old=CaseStatus.NEW,
-            new=CaseStatus.IN_PROGRESS,
-        )
-        await case_events_service.create_event(test_case, event_data)
-
-        assert len(enqueue_calls) == 1
-        assert enqueue_calls[0]["workspace_id"] == test_case.workspace_id
-        assert enqueue_calls[0]["case_id"] == test_case.id
-        assert enqueue_calls[0]["event_type"] == CaseEventType.STATUS_CHANGED.value
-        assert enqueue_calls[0]["reason"] == "case_event"
-        assert callable(enqueue_calls[0]["inline_fallback"])
-
     @pytest.mark.parametrize(
         ("event_data", "expected_type", "expected_data", "exact"),
         [
@@ -386,81 +452,18 @@ class TestCaseEventsService:
         self,
         case_events_service: CaseEventsService,
         test_case,
-        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         """Case viewed events should be created at most once within the dedupe window."""
-        enqueue_calls: list[dict[str, object]] = []
-
-        def fake_enqueue(*args, **kwargs) -> None:
-            enqueue_calls.append(kwargs)
-
-        monkeypatch.setattr(
-            "tracecat.cases.events.enqueue_case_duration_sync_after_commit",
-            fake_enqueue,
-        )
-
         first_event = await case_events_service.create_case_viewed_event(test_case)
         assert first_event is not None
         assert first_event.type == CaseEventType.CASE_VIEWED
         assert first_event.user_id == case_events_service.role.user_id
-        # Recorded views enqueue unconditionally; the consumer's event-type
-        # filter decides whether any definition cares.
-        assert len(enqueue_calls) == 1
-        assert enqueue_calls[0]["event_type"] == CaseEventType.CASE_VIEWED.value
         await case_events_service.session.commit()
 
         duplicate_event = await case_events_service.create_case_viewed_event(
             test_case, dedupe_window=timedelta(minutes=5)
         )
         assert duplicate_event is None
-        assert len(enqueue_calls) == 1
-
-    async def test_case_viewed_event_syncs_duration_definitions(
-        self,
-        case_events_service: CaseEventsService,
-        test_case,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        """case_viewed-anchored definitions get async materialization on view,
-        keeping the read path free of synchronous duration recomputes."""
-        enqueue_calls: list[dict[str, object]] = []
-
-        def fake_enqueue(*args, **kwargs) -> None:
-            enqueue_calls.append(kwargs)
-
-        assert case_events_service.role.workspace_id is not None
-        case_events_service.session.add(
-            CaseDurationDefinition(
-                workspace_id=case_events_service.role.workspace_id,
-                name="Viewed duration",
-                start_event_type=CaseEventType.CASE_VIEWED,
-                start_timestamp_path="created_at",
-                start_field_filters={},
-                start_selection=CaseDurationAnchorSelection.FIRST,
-                end_event_type=CaseEventType.CASE_CLOSED,
-                end_timestamp_path="created_at",
-                end_field_filters={},
-                end_selection=CaseDurationAnchorSelection.FIRST,
-            )
-        )
-        await case_events_service.session.flush()
-        monkeypatch.setattr(
-            "tracecat.cases.events.enqueue_case_duration_sync_after_commit",
-            fake_enqueue,
-        )
-
-        event = await case_events_service.create_case_viewed_event(test_case)
-
-        assert event is not None
-        assert len(enqueue_calls) == 1
-        assert enqueue_calls[0] | {"inline_fallback": None} == {
-            "workspace_id": test_case.workspace_id,
-            "case_id": test_case.id,
-            "event_type": CaseEventType.CASE_VIEWED.value,
-            "reason": "case_event",
-            "inline_fallback": None,
-        }
-        assert callable(enqueue_calls[0]["inline_fallback"])
 
     async def test_case_viewed_event_created_after_window_elapsed(
         self,

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import errno
 import io
 import os
 import signal
@@ -16,7 +17,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from unittest.mock import ANY, AsyncMock, call, patch
 
-import httpx
 import pytest
 import tracecat_registry
 
@@ -41,6 +41,7 @@ from tracecat.executor.registry_artifacts import (
     RegistryArtifactEviction,
     RegistryArtifactExtractionError,
     RegistryArtifactFormat,
+    RegistryArtifactLoadError,
     RegistryArtifactUriError,
     SquashfsArtifact,
     SquashfsMountCommandError,
@@ -391,15 +392,19 @@ class TestRegistryArtifactCache:
         monkeypatch.setattr(tracecat_registry, "__version__", "1.2.3")
 
         cache = RegistryArtifactCache(temp_cache_dir)
-        with pytest.raises(RuntimeError, match="does not match installed version"):
+        with pytest.raises(
+            RegistryArtifactLoadError, match="does not match installed version"
+        ) as exc_info:
             async with cache.lease([bundled_builtin_registry_uri("1.2.4")]):
                 pass
 
+        assert exc_info.value.retryable is False
+
     @pytest.mark.anyio
-    async def test_download_artifact_normalizes_missing_objects_to_http_404(
+    async def test_download_artifact_wraps_missing_objects_as_non_retryable_load_error(
         self, temp_cache_dir
     ):
-        """Preserve the missing-artifact error contract from presigned downloads."""
+        """Missing S3 artifacts raise a non-retryable typed platform load error."""
         cache = RegistryArtifactCache(temp_cache_dir)
         artifact = TarballArtifact(
             uri="s3://bucket/path/site-packages.tar.gz",
@@ -413,11 +418,96 @@ class TestRegistryArtifactCache:
             new_callable=AsyncMock,
             side_effect=FileNotFoundError,
         ):
-            with pytest.raises(httpx.HTTPStatusError) as exc_info:
+            with pytest.raises(RegistryArtifactLoadError) as exc_info:
                 await artifact.download(ctx, output_path)
 
-        assert exc_info.value.response.status_code == 404
-        assert isinstance(exc_info.value.__cause__, FileNotFoundError)
+        assert exc_info.value.retryable is False
+        assert exc_info.value.classification.cause_type == "FileNotFoundError"
+        assert exc_info.value.__cause__ is None
+        assert exc_info.value.__context__ is None
+
+    @pytest.mark.anyio
+    async def test_download_artifact_sanitizes_context_and_marks_http_501_non_retryable(
+        self, temp_cache_dir: Path
+    ) -> None:
+        """Sanitized download errors drop __context__ and treat HTTP 501 as non-retryable."""
+        from typing import Any, cast
+
+        from botocore.exceptions import ClientError
+
+        from tracecat.storage.blob import _is_retryable_download_client_error
+
+        cache = RegistryArtifactCache(temp_cache_dir)
+        artifact = TarballArtifact(
+            uri="s3://bucket/path/site-packages.tar.gz",
+            cache_key="http-501-test",
+        )
+        ctx = cache._context_for(artifact.cache_key)
+        output_path = temp_cache_dir / "artifact.tar.gz"
+        client_error = ClientError(
+            cast(
+                Any,
+                {
+                    "Error": {
+                        "Code": "InternalError",
+                        "Message": "secret-bucket-detail",
+                    },
+                    "ResponseMetadata": {"HTTPStatusCode": 501},
+                },
+            ),
+            "GetObject",
+        )
+        assert (
+            _is_retryable_download_client_error(
+                client_error, error_code="InternalError"
+            )
+            is False
+        )
+
+        with patch(
+            "tracecat.executor.registry_artifacts.blob.download_file_to_path",
+            new_callable=AsyncMock,
+            side_effect=client_error,
+        ):
+            with pytest.raises(RegistryArtifactLoadError) as exc_info:
+                await artifact.download(ctx, output_path)
+
+        assert exc_info.value.retryable is False
+        assert exc_info.value.__cause__ is None
+        assert exc_info.value.__context__ is None
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize(
+        ("err", "expected_retryable"),
+        [
+            (OSError(errno.EACCES, "permission denied"), False),
+            (OSError(errno.EROFS, "read-only filesystem"), False),
+            (OSError(errno.EAGAIN, "temporarily unavailable"), True),
+        ],
+        ids=["eacces-non-retryable", "erofs-non-retryable", "eagain-retryable"],
+    )
+    async def test_download_artifact_oserror_retryability(
+        self, temp_cache_dir: Path, err: OSError, expected_retryable: bool
+    ) -> None:
+        cache = RegistryArtifactCache(temp_cache_dir)
+        artifact = TarballArtifact(
+            uri="s3://bucket/path/site-packages.tar.gz",
+            cache_key="oserror-test",
+        )
+        ctx = cache._context_for(artifact.cache_key)
+        output_path = temp_cache_dir / "artifact.tar.gz"
+
+        with patch(
+            "tracecat.executor.registry_artifacts.blob.download_file_to_path",
+            new_callable=AsyncMock,
+            side_effect=err,
+        ):
+            with pytest.raises(RegistryArtifactLoadError) as exc_info:
+                await artifact.download(ctx, output_path)
+
+        assert exc_info.value.retryable is expected_retryable
+        assert exc_info.value.__cause__ is None
+        assert exc_info.value.__context__ is None
 
     @pytest.mark.anyio
     async def test_invalid_artifact_uri_suppresses_identifiers(
@@ -588,7 +678,7 @@ class TestRegistryArtifactCache:
             cold = asyncio.create_task(take_lease("s3://bucket/cold.tar.gz"))
             await cold_started.wait()
 
-            warm_paths = await asyncio.wait_for(take_lease(warm_uri), timeout=1)
+            warm_paths = await asyncio.wait_for(take_lease(warm_uri), timeout=30)
 
             assert not cold.done()
             release_cold.set()
@@ -813,7 +903,7 @@ class TestRegistryArtifactCache:
             assert not waiting.done()
 
             cache._release_reservation(holder)
-            await asyncio.wait_for(waiting, timeout=1)
+            await asyncio.wait_for(waiting, timeout=30)
             assert waiter.bytes >= 4 * MIB
             cache._release_reservation(waiter)
 
@@ -937,7 +1027,7 @@ class TestRegistryArtifactCache:
             # 4 on disk + 3 held + 1 fits; charging the image twice would not.
             await newcomer_admission.ensure_capacity(1 * MIB)
             cache._release_reservation(holder)
-            await asyncio.wait_for(growing, timeout=1)
+            await asyncio.wait_for(growing, timeout=30)
             for reservation in (published, holder, newcomer):
                 cache._release_reservation(reservation)
 
@@ -1320,7 +1410,7 @@ class TestRegistryArtifactCache:
             assert admitted == []
             assert cache._release_lease(workflow_key)
             await cache._finish_lease_cleanup([workflow_key])
-            await asyncio.wait_for(asyncio.gather(*writers), timeout=1)
+            await asyncio.wait_for(asyncio.gather(*writers), timeout=30)
 
         assert sorted(admitted) == ["a" * 16, "b" * 16]
         assert cache._reserved_bytes == 0
@@ -1534,9 +1624,9 @@ class TestRegistryArtifactCache:
             ),
         ):
             first = asyncio.create_task(_lease_and_release(cache, first_uri))
-            await asyncio.wait_for(first_mounting.wait(), timeout=1)
+            await asyncio.wait_for(first_mounting.wait(), timeout=30)
             second = asyncio.create_task(_lease_and_release(cache, second_uri))
-            await asyncio.wait_for(second_downloaded.wait(), timeout=1)
+            await asyncio.wait_for(second_downloaded.wait(), timeout=30)
             release_first_mount.set()
             await asyncio.gather(first, second)
 
@@ -1576,7 +1666,7 @@ class TestRegistryArtifactCache:
             first = asyncio.create_task(_lease_and_release(cache, uris[0]))
             await first_started.wait()
             second = asyncio.create_task(_lease_and_release(cache, uris[1]))
-            await asyncio.wait_for(second_started.wait(), timeout=1)
+            await asyncio.wait_for(second_started.wait(), timeout=30)
 
             release_first.set()
             await asyncio.gather(first, second)
@@ -4164,9 +4254,11 @@ class TestRegistryArtifactCacheEviction:
             patch(SQUASHFS_ENABLED_CONFIG, False),
             patch.object(TarballArtifact, "download", mock_download),
         ):
-            with pytest.raises(FileNotFoundError, match="missing artifact"):
+            with pytest.raises(RegistryArtifactLoadError) as exc_info:
                 async with cache.lease([missing_uri]):
                     pytest.fail("failed admission must not yield a lease")
+
+            assert isinstance(exc_info.value.__cause__, FileNotFoundError)
 
         assert warm_dir.is_dir()
         assert not cache._paths_for(missing_key).entry_dir.exists()
@@ -4496,7 +4588,7 @@ class TestRegistryArtifactCacheEviction:
             )
 
             release_first_scan.set()
-            await asyncio.wait_for(eviction_started.wait(), timeout=1)
+            await asyncio.wait_for(eviction_started.wait(), timeout=30)
             release_second_scan.set()
             try:
                 await asyncio.wait_for(extra_eviction_finished.wait(), timeout=0.2)

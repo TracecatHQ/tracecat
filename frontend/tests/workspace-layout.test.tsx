@@ -22,6 +22,7 @@ let mockEntitlements: Record<string, boolean> = {}
 let mockEntitlementsKnown = true
 let mockEntitlementsLoading = false
 let mockFormsAccess = "enabled"
+let mockBuiltinContentPackEnabled = true
 const mockSetLastWorkspaceId = jest.fn()
 
 jest.mock("next/image", () => ({
@@ -63,6 +64,12 @@ jest.mock("@/components/nav/dynamic-nav", () => ({
 
 jest.mock("@/components/settings/settings-modal", () => ({
   SettingsModal: () => null,
+}))
+
+jest.mock("@/components/onboarding/setup-tracecat-dialog", () => ({
+  SetupTracecatDialog: ({ workspaceId }: { workspaceId: string }) => (
+    <div data-testid="setup-tracecat-dialog" data-workspace-id={workspaceId} />
+  ),
 }))
 
 jest.mock("@/components/sidebar/app-sidebar", () => ({
@@ -112,6 +119,10 @@ jest.mock("@/hooks/use-entitlements", () => ({
 
 jest.mock("@/hooks/use-forms-access", () => ({
   useFormsAccess: () => mockFormsAccess,
+}))
+
+jest.mock("@/hooks/use-builtin-content-pack-enabled", () => ({
+  useBuiltinContentPackEnabled: () => mockBuiltinContentPackEnabled,
 }))
 
 // The landing choice reads scopes through React Query and has its own tests.
@@ -339,4 +350,44 @@ describe("WorkspaceLayout forms intake", () => {
     expect(screen.getByRole("navigation")).toBeInTheDocument()
     expect(mockSetLastWorkspaceId).toHaveBeenCalledWith("workspace-1")
   })
+})
+
+describe("WorkspaceLayout setup dialog", () => {
+  beforeEach(() => {
+    jest.clearAllMocks()
+    mockWorkspaces = [{ id: "workspace-1", name: "Security" }]
+    mockWorkspacesLoading = false
+    mockWorkspacesError = null
+    mockParams = { workspaceId: "workspace-1" }
+    mockPathname = "/workspaces/workspace-1/chat"
+    mockScopes = { "workspace:read": true, "agent:read": true }
+    mockFormsAccess = "enabled"
+    mockBuiltinContentPackEnabled = true
+    mockUseScopeCheck.mockImplementation((scope) => mockScopes[scope] ?? false)
+  })
+
+  it.each([
+    { canViewAgents: true, packEnabled: true, visible: true },
+    { canViewAgents: false, packEnabled: true, visible: false },
+    { canViewAgents: true, packEnabled: false, visible: false },
+  ])(
+    "mounts dialog with agentRead=$canViewAgents, packEnabled=$packEnabled, visible=$visible",
+    ({ canViewAgents, packEnabled, visible }) => {
+      mockScopes["agent:read"] = canViewAgents
+      mockBuiltinContentPackEnabled = packEnabled
+
+      render(
+        <WorkspaceLayout>
+          <div>Workspace content</div>
+        </WorkspaceLayout>
+      )
+
+      const dialog = screen.queryByTestId("setup-tracecat-dialog")
+      if (visible) {
+        expect(dialog).toHaveAttribute("data-workspace-id", "workspace-1")
+      } else {
+        expect(dialog).not.toBeInTheDocument()
+      }
+    }
+  )
 })

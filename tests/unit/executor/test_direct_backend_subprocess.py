@@ -13,12 +13,18 @@ from tracecat.dsl.schemas import (
     RunContext,
 )
 from tracecat.executor.backends.direct import DirectBackend
+from tracecat.executor.platform_errors import RegistryArtifactLoadError
 from tracecat.executor.schemas import (
     ActionImplementation,
     ResolvedContext,
 )
 from tracecat.identifiers.workflow import ExecutionUUID, WorkflowUUID
 from tracecat.registry.lock.types import RegistryLock
+from tracecat.runtime.errors import (
+    RetryDisposition,
+    RuntimeErrorKind,
+    RuntimeErrorOwner,
+)
 
 
 def _make_input() -> RunActionInput:
@@ -93,12 +99,17 @@ async def test_direct_backend_fails_without_tarballs(
     )
     monkeypatch.setattr(backend, "_get_artifact_uris", _get_tarballs)
 
-    result = await backend.execute(
-        input=input_data,
-        role=role,
-        resolved_context=resolved_context,
-        timeout=15.0,
-    )
+    with pytest.raises(RegistryArtifactLoadError) as exc_info:
+        await backend.execute(
+            input=input_data,
+            role=role,
+            resolved_context=resolved_context,
+            timeout=15.0,
+        )
 
-    assert result.type == "failure"
-    assert result.error.type == "RegistryError"
+    classification = exc_info.value.classification
+    assert classification.owner is RuntimeErrorOwner.PLATFORM
+    assert (
+        classification.kind is RuntimeErrorKind.EXECUTOR_REGISTRY_ARTIFACT_UNAVAILABLE
+    )
+    assert classification.retry_disposition is RetryDisposition.NON_RETRYABLE

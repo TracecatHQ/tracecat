@@ -22,16 +22,18 @@ import {
   getActionScopeKey,
   getAllActionsScopeIds,
   getCategoryScopes,
+  getResourceCategoryEntries,
   getScopesForLevel,
   RESOURCE_CATEGORIES,
+  type ResourceCategoryKey,
   summarizeNames,
   withoutDeprecatedScopes,
 } from "@/lib/rbac"
 
-const ACTIONS_CATEGORY_KEY = "actions"
+const ACTIONS_CATEGORY_KEY: ResourceCategoryKey = "actions"
 const ACTIONS_CATEGORY = RESOURCE_CATEGORIES[ACTIONS_CATEGORY_KEY]
 // Actions get their own row; every other category is a level row.
-const RESOURCE_CATEGORY_ENTRIES = Object.entries(RESOURCE_CATEGORIES).filter(
+const RESOURCE_CATEGORY_ENTRIES = getResourceCategoryEntries().filter(
   ([key]) => key !== ACTIONS_CATEGORY_KEY
 )
 
@@ -75,8 +77,8 @@ export function PermissionsEditor({
 
   const scopesByCategory = useMemo(
     () =>
-      new Map(
-        Object.entries(RESOURCE_CATEGORIES).map(([key, category]) => [
+      new Map<ResourceCategoryKey, ScopeRead[]>(
+        getResourceCategoryEntries().map(([key, category]) => [
           key,
           getCategoryScopes(category.resources, scopes),
         ])
@@ -141,7 +143,7 @@ export function PermissionsEditor({
   )
 
   const handleLevelChange = useCallback(
-    (categoryKey: string, level: AssignableLevel) => {
+    (categoryKey: ResourceCategoryKey, level: AssignableLevel) => {
       const categoryScopes = scopesByCategory.get(categoryKey) ?? []
       const { resources } = RESOURCE_CATEGORIES[categoryKey]
       onSelectedScopeIdsChange((previous) => {

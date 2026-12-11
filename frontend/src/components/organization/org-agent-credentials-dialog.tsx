@@ -41,6 +41,20 @@ import {
 import { useProviderCredentialConfig } from "@/lib/hooks"
 import { cn } from "@/lib/utils"
 
+/** Props for the provider credentials form. */
+export interface AgentCredentialsFormProps {
+  provider: string
+  providerConfigured: boolean
+  onSuccess: () => Promise<void> | void
+  layout?: "dialog" | "inline"
+  submitLabel?: string
+  submitClassName?: string
+  formId?: string
+  hideSubmit?: boolean
+  onPendingChange?: (pending: boolean) => void
+  onReadyChange?: (ready: boolean) => void
+}
+
 interface AgentCredentialsDialogProps {
   provider: string | null
   providerConfigured: boolean
@@ -116,13 +130,19 @@ function getCredentialFieldRows(
   ]
 }
 
-export function AgentCredentialsDialog({
+/** Collect and save credentials for a single provider. */
+export function AgentCredentialsForm({
   provider,
   providerConfigured,
-  isOpen,
-  onClose,
   onSuccess,
-}: AgentCredentialsDialogProps) {
+  layout = "dialog",
+  submitLabel = "Save credentials",
+  submitClassName,
+  formId,
+  hideSubmit = false,
+  onPendingChange,
+  onReadyChange,
+}: AgentCredentialsFormProps) {
   const [loading, setLoading] = useState(false)
 
   const { providerConfig, providerConfigLoading, providerConfigError } =
@@ -159,13 +179,26 @@ export function AgentCredentialsDialog({
   useEffect(() => {
     if (provider && providerConfig) {
       const defaults = Object.fromEntries(
-        providerConfig.fields
-          .filter((field) => field.default != null)
-          .map((field) => [field.key, field.default ?? ""])
+        providerConfig.fields.map((field) => [field.key, field.default ?? ""])
       )
       form.reset(defaults)
     }
   }, [provider, providerConfig, form])
+
+  useEffect(() => {
+    onPendingChange?.(loading)
+  }, [loading, onPendingChange])
+
+  useEffect(() => {
+    onReadyChange?.(
+      Boolean(providerConfig && !providerConfigLoading && !providerConfigError)
+    )
+  }, [
+    onReadyChange,
+    providerConfig,
+    providerConfigError,
+    providerConfigLoading,
+  ])
 
   const onSubmit = async (data: Record<string, string>) => {
     if (!provider || !providerConfig) return
@@ -197,7 +230,6 @@ export function AgentCredentialsDialog({
       }
 
       await onSuccess()
-      onClose()
     } catch (err) {
       const message =
         getApiErrorDetail(err) ?? "Couldn't save credentials. Please try again."
@@ -262,19 +294,163 @@ export function AgentCredentialsDialog({
         placeholder={`Enter your ${field.label.toLowerCase()}`}
         type={field.type}
         {...formField}
+        value={formField.value ?? ""}
       />
     )
   }
 
-  if (!provider) return null
+  if (providerConfigLoading) {
+    return (
+      <div className="flex items-center justify-center py-6">
+        <Spinner className="size-5" />
+      </div>
+    )
+  }
+
+  if (providerConfigError || !providerConfig) {
+    return (
+      <p className="text-sm text-destructive">
+        {providerConfigError
+          ? "Couldn't load credential settings. Please refresh and try again."
+          : `Credentials configuration for ${provider} is not available.`}
+      </p>
+    )
+  }
 
   const fieldsByKey = new Map(
-    (providerConfig?.fields ?? []).map((field) => [field.key, field])
+    providerConfig.fields.map((field) => [field.key, field])
   )
-  const layoutSections = provider ? getCredentialLayoutSections(provider) : []
-  const fieldRows = providerConfig
-    ? getCredentialFieldRows(providerConfig.fields, layoutSections)
-    : []
+  const layoutSections = getCredentialLayoutSections(provider)
+  const fieldRows = getCredentialFieldRows(
+    providerConfig.fields,
+    layoutSections
+  )
+
+  const fieldsContent = (
+    <>
+      {fieldRows.map((section, sectionIndex) => (
+        <div
+          className="space-y-4"
+          key={section.title ?? `section-${sectionIndex}`}
+        >
+          {section.title ? (
+            <div className="space-y-1">
+              <p className="text-sm font-medium">{section.title}</p>
+              {section.description ? (
+                <p className="text-xs text-muted-foreground">
+                  {section.description}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+          {section.rows.map((row, rowIndex) => {
+            const rowFields = row
+              .map((fieldKey) => fieldsByKey.get(fieldKey))
+              .filter((field) => field !== undefined)
+
+            if (!rowFields.length) {
+              return null
+            }
+
+            return (
+              <div
+                className={cn(
+                  "grid gap-4",
+                  rowFields.length > 1 && "sm:grid-cols-2"
+                )}
+                key={`${sectionIndex}-${rowIndex}`}
+              >
+                {rowFields.map((field) => (
+                  <FormField
+                    key={field.key}
+                    control={form.control}
+                    name={field.key}
+                    render={({ field: formField }) => (
+                      <FormItem>
+                        <FormLabel>
+                          {field.label}
+                          {field.required !== false && (
+                            <span className="ml-1 text-red-500">*</span>
+                          )}
+                        </FormLabel>
+                        <FormControl>
+                          {renderCredentialInput(field, formField)}
+                        </FormControl>
+                        <FormDescription>{field.description}</FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                ))}
+              </div>
+            )
+          })}
+        </div>
+      ))}
+
+      {form.formState.errors.root && (
+        <p className="text-sm text-destructive">
+          {form.formState.errors.root.message}
+        </p>
+      )}
+    </>
+  )
+
+  const submitButton = (
+    <Button
+      size="sm"
+      type="submit"
+      disabled={loading}
+      className={submitClassName}
+    >
+      {loading && <Spinner className="mr-2 size-4" />}
+      {loading ? "Saving…" : submitLabel}
+    </Button>
+  )
+  const showSubmitButton = layout !== "inline" || !hideSubmit
+
+  return (
+    <Form {...form}>
+      <form
+        id={formId}
+        onSubmit={form.handleSubmit(onSubmit)}
+        className={
+          layout === "dialog"
+            ? "flex min-h-0 flex-1 flex-col"
+            : "flex flex-col gap-3"
+        }
+      >
+        {layout === "dialog" ? (
+          <>
+            <DialogBody>{fieldsContent}</DialogBody>
+            <DialogFooter>{submitButton}</DialogFooter>
+          </>
+        ) : (
+          <>
+            <div className="space-y-3">{fieldsContent}</div>
+            {showSubmitButton && (
+              <div className="flex items-center justify-end gap-2">
+                {submitButton}
+              </div>
+            )}
+          </>
+        )}
+      </form>
+    </Form>
+  )
+}
+
+export function AgentCredentialsDialog({
+  provider,
+  providerConfigured,
+  isOpen,
+  onClose,
+  onSuccess,
+}: AgentCredentialsDialogProps) {
+  const { providerConfig } = useProviderCredentialConfig(provider)
+
+  if (!provider) return null
+
   const dialogLabel = providerConfig?.label ?? provider
 
   return (
@@ -291,102 +467,14 @@ export function AgentCredentialsDialog({
           </DialogDescription>
         </DialogHeader>
 
-        {providerConfigLoading ? (
-          <div className="flex items-center justify-center py-8">
-            <Spinner className="size-6" />
-          </div>
-        ) : providerConfigError || !providerConfig ? (
-          <p className="text-sm text-destructive">
-            {providerConfigError
-              ? "Couldn't load credential settings. Please refresh and try again."
-              : `Credentials configuration for ${provider} is not available.`}
-          </p>
-        ) : (
-          <Form {...form}>
-            <form
-              onSubmit={form.handleSubmit(onSubmit)}
-              className="flex min-h-0 flex-1 flex-col"
-            >
-              <DialogBody>
-                {fieldRows.map((section, sectionIndex) => (
-                  <div
-                    className="space-y-4"
-                    key={section.title ?? `section-${sectionIndex}`}
-                  >
-                    {section.title ? (
-                      <div className="space-y-1">
-                        <p className="text-sm font-medium">{section.title}</p>
-                        {section.description ? (
-                          <p className="text-xs text-muted-foreground">
-                            {section.description}
-                          </p>
-                        ) : null}
-                      </div>
-                    ) : null}
-                    {section.rows.map((row, rowIndex) => {
-                      const rowFields = row
-                        .map((fieldKey) => fieldsByKey.get(fieldKey))
-                        .filter((field) => field !== undefined)
-
-                      if (!rowFields.length) {
-                        return null
-                      }
-
-                      return (
-                        <div
-                          className={cn(
-                            "grid gap-4",
-                            rowFields.length > 1 && "sm:grid-cols-2"
-                          )}
-                          key={`${sectionIndex}-${rowIndex}`}
-                        >
-                          {rowFields.map((field) => (
-                            <FormField
-                              key={field.key}
-                              control={form.control}
-                              name={field.key}
-                              render={({ field: formField }) => (
-                                <FormItem>
-                                  <FormLabel>
-                                    {field.label}
-                                    {field.required !== false && (
-                                      <span className="ml-1 text-red-500">
-                                        *
-                                      </span>
-                                    )}
-                                  </FormLabel>
-                                  <FormControl>
-                                    {renderCredentialInput(field, formField)}
-                                  </FormControl>
-                                  <FormDescription>
-                                    {field.description}
-                                  </FormDescription>
-                                  <FormMessage />
-                                </FormItem>
-                              )}
-                            />
-                          ))}
-                        </div>
-                      )
-                    })}
-                  </div>
-                ))}
-
-                {form.formState.errors.root && (
-                  <p className="text-sm text-destructive">
-                    {form.formState.errors.root.message}
-                  </p>
-                )}
-              </DialogBody>
-              <DialogFooter>
-                <Button size="sm" type="submit" disabled={loading}>
-                  {loading && <Spinner className="mr-2 size-4" />}
-                  {loading ? "Saving…" : "Save credentials"}
-                </Button>
-              </DialogFooter>
-            </form>
-          </Form>
-        )}
+        <AgentCredentialsForm
+          provider={provider}
+          providerConfigured={providerConfigured}
+          onSuccess={async () => {
+            await onSuccess()
+            onClose()
+          }}
+        />
       </DialogContent>
     </Dialog>
   )

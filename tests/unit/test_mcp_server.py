@@ -22,7 +22,7 @@ from fastmcp.server.context import Context
 from fastmcp.server.middleware.middleware import MiddlewareContext
 from fastmcp.server.middleware.rate_limiting import RateLimitError
 from fastmcp.tools import ToolResult
-from mcp import McpError
+from mcp import MCPError
 from mcp.server.auth.middleware.auth_context import auth_context_var
 from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 from mcp.types import CallToolRequestParams
@@ -33,9 +33,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from temporalio.client import WorkflowExecutionStatus
 from tracecat_ee.cases.views.schemas import CaseViewCreate, CaseViewRead, CaseViewUpdate
 from tracecat_ee.cases.views.service import CaseViewPermissionError
+from tracecat_ee.tunnels.gateways import TunnelGatewayUnavailableError
+from tracecat_ee.tunnels.schemas import (
+    NativeTunnelCreated,
+    NativeTunnelEnrollment,
+    TunnelRead,
+    TunnelStatusRead,
+)
 from tracecat_registry import RegistryOAuthSecret, RegistrySecret
 
 import tracecat.mcp.auth as mcp_auth
+import tracecat.response_actions.check_runs as check_runs
 from tracecat import __version__ as APP_VERSION
 from tracecat import config as tracecat_config
 from tracecat.agent import authoring_context
@@ -46,6 +54,7 @@ from tracecat.agent.common.stream_types import (
 )
 from tracecat.agent.peers.schemas import AgentPeerGroupMemberRead, AgentPeerGroupRead
 from tracecat.agent.preset.schemas import (
+    INHERITED_MODEL_SENTINEL,
     AgentPresetApproverRead,
     AgentPresetApproverRef,
     AgentPresetChannelTool,
@@ -88,6 +97,14 @@ from tracecat.agent.stream.events import StreamDelta, StreamEnd
 from tracecat.audit.service import AuditService
 from tracecat.auth.schemas import UserRead, UserRole
 from tracecat.auth.types import Role
+from tracecat.cases.durations.conversion import CHANGE_ANCHORS_UNAVAILABLE
+from tracecat.cases.durations.schemas import (
+    CaseDurationCapabilities,
+    CaseDurationChangeAnchor,
+    CaseDurationDefinitionRead,
+    CaseDurationEventAnchor,
+)
+from tracecat.cases.durations.service import CaseDurationDefinitionService
 from tracecat.cases.enums import (
     CaseFieldReadType,
     CaseListLayout,
@@ -126,6 +143,7 @@ from tracecat.db.models import (
     Workflow,
     WorkflowDefinition,
     WorkflowEvent,
+    WorkspaceTunnel,
 )
 from tracecat.dsl.enums import JoinStrategy
 from tracecat.dsl.schemas import ROOT_STREAM, ActionStatement, StreamID
@@ -4445,6 +4463,325 @@ def _patch_dropdown_definitions_service(monkeypatch, service: SimpleNamespace) -
     )
 
 
+def _patch_duration_definitions_service(monkeypatch, service: SimpleNamespace) -> None:
+    monkeypatch.setattr(
+        mcp_server,
+        "CaseDurationDefinitionService",
+        SimpleNamespace(with_session=lambda role: _AsyncContext(service)),
+    )
+
+
+def _resolve_duration_role(
+    monkeypatch: pytest.MonkeyPatch, scopes: frozenset[str]
+) -> Role:
+    """Resolve every workspace to a role holding exactly ``scopes``."""
+    role = Role(
+        type="service",
+        service_id="tracecat-mcp",
+        workspace_id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        scopes=scopes,
+    )
+
+    async def _resolve(_workspace_id: Any) -> tuple[uuid.UUID, Role]:
+        assert role.workspace_id is not None
+        return role.workspace_id, role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    return role
+
+
+def _fake_duration_definition(**updates: Any) -> CaseDurationDefinitionRead:
+    return CaseDurationDefinitionRead.model_validate(
+        {
+            "id": uuid.uuid4(),
+            "name": "Time in triage",
+            "start_anchor": {"kind": "change", "field": "status", "to_values": ["new"]},
+            "end_anchor": {"event_type": "case_closed"},
+            **updates,
+        }
+    )
+
+
+@pytest.mark.anyio
+async def test_create_case_duration_definition_accepts_change_anchors(monkeypatch):
+    _resolve_duration_role(monkeypatch, frozenset({"case:create"}))
+    captured: dict[str, Any] = {}
+
+    async def _create_definition(params):
+        captured["params"] = params
+        return _fake_duration_definition(
+            name=params.name,
+            start_anchor=params.start_anchor.model_dump(),
+            end_anchor=params.end_anchor.model_dump(),
+        )
+
+    _patch_duration_definitions_service(
+        monkeypatch, SimpleNamespace(create_definition=_create_definition)
+    )
+
+    result = await _tool(mcp_server.create_case_duration_definition)(
+        workspace_id=str(uuid.uuid4()),
+        name="Time to first human action",
+        start_anchor={"kind": "event", "event_type": "case_created"},
+        end_anchor={
+            "kind": "change",
+            "field": "status",
+            "actor": {"types": ["user"], "via": ["direct"]},
+        },
+    )
+    payload = _payload(result)
+    params = captured["params"]
+    assert isinstance(params.start_anchor, CaseDurationEventAnchor)
+    assert isinstance(params.end_anchor, CaseDurationChangeAnchor)
+    assert params.end_anchor.actor is not None
+    assert params.end_anchor.actor.types == ["user"]
+    assert payload["end_anchor"]["kind"] == "change"
+
+
+@pytest.mark.anyio
+async def test_create_case_duration_definition_rejects_bad_field(monkeypatch):
+    _resolve_duration_role(monkeypatch, frozenset({"case:create"}))
+    _patch_duration_definitions_service(monkeypatch, SimpleNamespace())
+
+    with pytest.raises(ToolError, match="Unsupported change anchor field"):
+        await _tool(mcp_server.create_case_duration_definition)(
+            workspace_id=str(uuid.uuid4()),
+            name="Bad",
+            start_anchor={"kind": "change", "field": "colour"},
+            end_anchor={"event_type": "case_closed"},
+        )
+
+
+@pytest.mark.anyio
+async def test_create_case_duration_definition_reports_unavailable_change_anchors(
+    monkeypatch,
+):
+    _resolve_duration_role(monkeypatch, frozenset({"case:create"}))
+
+    async def _create_definition(params):
+        raise TracecatValidationError(CHANGE_ANCHORS_UNAVAILABLE)
+
+    _patch_duration_definitions_service(
+        monkeypatch, SimpleNamespace(create_definition=_create_definition)
+    )
+
+    with pytest.raises(ToolError, match="about a day after upgrading"):
+        await _tool(mcp_server.create_case_duration_definition)(
+            workspace_id=str(uuid.uuid4()),
+            name="Time to close",
+            start_anchor={"event_type": "case_created"},
+            end_anchor={"kind": "change", "field": "status", "to_values": ["closed"]},
+        )
+
+
+@pytest.mark.anyio
+async def test_update_case_duration_definition_sends_only_given_fields(monkeypatch):
+    _resolve_duration_role(monkeypatch, frozenset({"case:update"}))
+    captured: dict[str, Any] = {}
+    definition_id = uuid.uuid4()
+
+    async def _update_definition(duration_id, params):
+        captured["args"] = (duration_id, params)
+        return _fake_duration_definition(id=duration_id)
+
+    _patch_duration_definitions_service(
+        monkeypatch, SimpleNamespace(update_definition=_update_definition)
+    )
+
+    await _tool(mcp_server.update_case_duration_definition)(
+        workspace_id=str(uuid.uuid4()),
+        definition_id=definition_id,
+        end_anchor={"kind": "change", "field": "status", "to_values": ["closed"]},
+    )
+
+    duration_id, params = captured["args"]
+    assert duration_id == definition_id
+    assert params.model_fields_set == {"end_anchor"}
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("resolved_workspace")
+async def test_list_and_get_case_duration_definitions(monkeypatch):
+    definition = _fake_duration_definition()
+
+    async def _list_definitions():
+        return [definition]
+
+    async def _get_definition(duration_id):
+        assert duration_id == definition.id
+        return definition
+
+    _patch_duration_definitions_service(
+        monkeypatch,
+        SimpleNamespace(
+            list_definitions=_list_definitions, get_definition=_get_definition
+        ),
+    )
+
+    listed = _payload(
+        await _tool(mcp_server.list_case_duration_definitions)(
+            workspace_id=str(uuid.uuid4())
+        )
+    )
+    got = _payload(
+        await _tool(mcp_server.get_case_duration_definition)(
+            workspace_id=str(uuid.uuid4()), definition_id=definition.id
+        )
+    )
+
+    assert [item["id"] for item in listed["items"]] == [str(definition.id)]
+    assert got["start_anchor"]["field"] == "status"
+
+
+@pytest.mark.anyio
+async def test_list_case_duration_definitions_needs_case_read(monkeypatch):
+    _resolve_duration_role(monkeypatch, frozenset())
+
+    async def _list_definitions():
+        raise ScopeDeniedError(
+            required_scopes=["case:read"], missing_scopes=["case:read"]
+        )
+
+    _patch_duration_definitions_service(
+        monkeypatch, SimpleNamespace(list_definitions=_list_definitions)
+    )
+
+    with pytest.raises(ToolError, match="Missing required scope: case:read"):
+        await _tool(mcp_server.list_case_duration_definitions)(
+            workspace_id=str(uuid.uuid4())
+        )
+
+
+@pytest.mark.anyio
+async def test_case_duration_definition_reads_need_case_read() -> None:
+    """The service itself denies a role without case:read, before it reads."""
+    role = Role(
+        type="service",
+        service_id="tracecat-mcp",
+        workspace_id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        scopes=frozenset(),
+    )
+    service = CaseDurationDefinitionService(session=AsyncMock(), role=role)
+
+    with pytest.raises(ScopeDeniedError):
+        await service.list_definitions()
+    with pytest.raises(ScopeDeniedError):
+        await service.get_definition(uuid.uuid4())
+    with pytest.raises(ScopeDeniedError):
+        await service.get_capabilities()
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("resolved_workspace")
+async def test_get_case_duration_capabilities(monkeypatch):
+    async def _get_capabilities():
+        return CaseDurationCapabilities(change_anchors=False)
+
+    _patch_duration_definitions_service(
+        monkeypatch, SimpleNamespace(get_capabilities=_get_capabilities)
+    )
+
+    result = await _tool(mcp_server.get_case_duration_capabilities)(
+        workspace_id=str(uuid.uuid4())
+    )
+
+    assert _payload(result) == {"change_anchors": False}
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("resolved_workspace")
+async def test_get_case_duration_capabilities_reports_missing_scope(monkeypatch):
+    async def _get_capabilities():
+        raise ScopeDeniedError(
+            required_scopes=["case:read"], missing_scopes=["case:read"]
+        )
+
+    _patch_duration_definitions_service(
+        monkeypatch, SimpleNamespace(get_capabilities=_get_capabilities)
+    )
+
+    with pytest.raises(ToolError, match="Missing required scope: case:read"):
+        await _tool(mcp_server.get_case_duration_capabilities)(
+            workspace_id=str(uuid.uuid4())
+        )
+
+
+@pytest.mark.anyio
+async def test_update_case_duration_definition_clears_description(monkeypatch):
+    _resolve_duration_role(monkeypatch, frozenset({"case:update"}))
+    captured: dict[str, Any] = {}
+
+    async def _update_definition(duration_id, params):
+        captured["params"] = params
+        return _fake_duration_definition(id=duration_id)
+
+    _patch_duration_definitions_service(
+        monkeypatch, SimpleNamespace(update_definition=_update_definition)
+    )
+
+    await _tool(mcp_server.update_case_duration_definition)(
+        workspace_id=str(uuid.uuid4()),
+        definition_id=uuid.uuid4(),
+        description="",
+    )
+
+    params = captured["params"]
+    assert params.model_fields_set == {"description"}
+    assert params.description is None
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("tool_name", "arguments", "scope"),
+    [
+        (
+            "create_case_duration_definition",
+            {
+                "name": "Time in triage",
+                "start_anchor": {"kind": "event", "event_type": "case_created"},
+                "end_anchor": {"kind": "event", "event_type": "case_closed"},
+            },
+            "case:create",
+        ),
+        (
+            "update_case_duration_definition",
+            {"definition_id": str(uuid.uuid4()), "name": "Renamed"},
+            "case:update",
+        ),
+    ],
+    ids=["create", "update"],
+)
+async def test_case_duration_definition_writes_need_write_scope(
+    monkeypatch: pytest.MonkeyPatch,
+    tool_name: str,
+    arguments: dict[str, Any],
+    scope: str,
+) -> None:
+    """The real service's `@require_scope` refuses a read-only role.
+
+    The tool builds an actual `CaseDurationDefinitionService`, so the scope
+    check runs as in production. It must fail before the database is touched.
+    """
+    role = _resolve_duration_role(monkeypatch, frozenset({"case:read"}))
+    session = AsyncMock()
+    monkeypatch.setattr(
+        mcp_server.CaseDurationDefinitionService,
+        "with_session",
+        lambda role: _AsyncContext(
+            mcp_server.CaseDurationDefinitionService(session, role=role)
+        ),
+    )
+
+    with pytest.raises(ToolError, match=f"^Missing required scope: {scope}$"):
+        await _tool(getattr(mcp_server, tool_name))(
+            workspace_id=str(role.workspace_id), **arguments
+        )
+
+    assert session.mock_calls == []
+
+
 def _patch_dropdown_values_service(monkeypatch, service: SimpleNamespace) -> None:
     monkeypatch.setattr(
         mcp_server,
@@ -4620,6 +4957,7 @@ async def test_search_cases_forwards_canonical_request(
         scopes=frozenset({"case:read"}),
     )
     case_id, parent_id = uuid.uuid4(), uuid.uuid4()
+    duration_definition_id = uuid.uuid4()
     filters = {"not": {"field": "fields.region", "op": "is_null"}}
     result = CursorPaginatedResponse(items=[], total_estimate=None)
     query = AsyncMock(return_value=result)
@@ -4652,6 +4990,7 @@ async def test_search_cases_forwards_canonical_request(
         field_ids=["region"],
         include_payload=True,
         include_durations=True,
+        duration_definition_ids=[duration_definition_id],
         include_count=False,
         cap_broad_matches=True,
         order_by="short_id",
@@ -4672,11 +5011,59 @@ async def test_search_cases_forwards_canonical_request(
     assert (
         request.include_rows and request.include_payload and request.include_durations
     )
+    assert request.duration_definition_ids == [duration_definition_id]
     assert request.include_count is False and request.field_ids == ["region"]
     assert request.cap_broad_matches is True
     assert request.tags == ["synthetic-tag"] and request.dropdown == [
         "verdict:selected"
     ]
+
+
+@pytest.mark.anyio
+async def test_search_cases_forwards_exclusions_and_time_of_day(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = uuid.uuid4()
+    role = Role(
+        type="user",
+        service_id="tracecat-mcp",
+        user_id=uuid.uuid4(),
+        workspace_id=workspace_id,
+        organization_id=uuid.uuid4(),
+        scopes=frozenset({"case:read"}),
+    )
+    result = CursorPaginatedResponse(items=[], total_estimate=None)
+    query = AsyncMock(return_value=result)
+
+    async def resolve(_workspace_id):
+        return workspace_id, role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", resolve)
+    monkeypatch.setattr(
+        mcp_server,
+        "CasesService",
+        SimpleNamespace(
+            with_session=lambda role: _AsyncContext(SimpleNamespace(query_cases=query))
+        ),
+    )
+    await _tool(mcp_server.search_cases)(
+        workspace_id=workspace_id,
+        exclude_tags=["noisy"],
+        exclude_assignee_id=["unassigned"],
+        exclude_dropdown=["verdict:false_positive"],
+        created_time_of_day={
+            "start": "09:00",
+            "end": "17:00",
+            "timezone": "America/New_York",
+        },
+    )
+    assert query.await_args is not None
+    request = query.await_args.args[0]
+    assert request.exclude_tags == ["noisy"]
+    assert request.exclude_assignee_id == ["unassigned"]
+    assert request.exclude_dropdown == ["verdict:false_positive"]
+    assert request.created_time_of_day is not None
+    assert request.created_time_of_day.timezone == "America/New_York"
 
 
 @pytest.mark.anyio
@@ -5467,7 +5854,10 @@ async def test_run_case_task_runs_registry_action(monkeypatch):
     # An agent runs the same way a registry action does, in its own session
     agent_session_id = uuid.uuid4()
     response_action = SimpleNamespace(
-        id=response_action_id, workflow_id=None, agent_preset_id=uuid.uuid4()
+        id=response_action_id,
+        kind="agent",
+        workflow_id=None,
+        agent_preset_id=uuid.uuid4(),
     )
     existing_task = SimpleNamespace(
         position=None,
@@ -5488,7 +5878,8 @@ async def test_run_case_task_runs_registry_action(monkeypatch):
 
     class _ResponseActions:
         def __init__(self, session, role):
-            pass
+            self.session = session
+            self.role = role
 
         async def build_run_target(self, target, *, case_id):
             built["target"] = target
@@ -5510,6 +5901,9 @@ async def test_run_case_task_runs_registry_action(monkeypatch):
 
     started: dict[str, Any] = {}
     execution_id = f"{mcp_server.WorkflowUUID.new(response_action_id).short()}:exec-1"
+    dispatch = AsyncMock()
+    monkeypatch.setattr(check_runs, "record_response_dispatch", dispatch)
+    session = SimpleNamespace(commit=AsyncMock())
 
     class _ExecService:
         async def create_workflow_execution_wait_for_start(self, **kwargs):
@@ -5529,7 +5923,7 @@ async def test_run_case_task_runs_registry_action(monkeypatch):
         "CaseTasksService",
         SimpleNamespace(
             with_session=lambda role: _AsyncContext(
-                SimpleNamespace(get_task=_get_task, session=object())
+                SimpleNamespace(get_task=_get_task, session=session)
             )
         ),
     )
@@ -5556,6 +5950,15 @@ async def test_run_case_task_runs_registry_action(monkeypatch):
     assert built["case_id"] == case_id
     assert built["guarded"] == agent_session_id
     assert built["recorded"] == execution_id
+    # The run's dispatch is recorded on the case before the run starts
+    assert dispatch.await_args is not None
+    _, _, dispatched_case_id, event = dispatch.await_args.args
+    assert (dispatched_case_id, event.response_action_id) == (
+        case_id,
+        response_action_id,
+    )
+    assert started["wf_exec_id"] == event.execution_id
+    session.commit.assert_awaited()
     assert payload["agent_session_id"] == str(agent_session_id)
     assert started["payload"] == {
         "value": "override",
@@ -6007,6 +6410,7 @@ async def test_list_case_events(monkeypatch):
     case_id = uuid.uuid4()
     user_id = uuid.uuid4()
     now = datetime.now(UTC)
+    response_action_id = uuid.uuid4()
 
     events = [
         CaseEventRead.model_validate(
@@ -6015,6 +6419,21 @@ async def test_list_case_events(monkeypatch):
                 "user_id": user_id,
                 "created_at": now,
                 "actor": {"actor_type": "user", "actor_id": user_id},
+            }
+        ),
+        CaseEventRead.model_validate(
+            {
+                "type": "response_action_revert",
+                "created_at": now,
+                "actor": {"actor_type": "user", "actor_id": user_id},
+                "response_action_id": response_action_id,
+                "execution_id": "wf_revert/exec_revert",
+                "source_execution_id": "wf_response/exec_response",
+                "source_run_id": "source",
+                "attempt": 2,
+                "outcome": "terminated",
+                "started_at": now,
+                "finished_at": now,
             }
         ),
     ]
@@ -6059,7 +6478,10 @@ async def test_list_case_events(monkeypatch):
         case_id=str(case_id),
     )
     payload = _payload(result)
-    assert len(payload["events"]) == 1
+    assert len(payload["events"]) == 2
+    assert payload["events"][1]["response_action_id"] == str(response_action_id)
+    assert payload["events"][1]["source_run_id"] == "source"
+    assert payload["events"][1]["outcome"] == "terminated"
     assert len(payload["users"]) == 1
     assert payload["users"][0]["email"] == "analyst@example.com"
 
@@ -6259,7 +6681,7 @@ async def test_a_tool_refusal_reads_as_itself_not_an_internal_error() -> None:
     assert refused.value is refusal
     assert str(refused.value) == "A schedule trigger runs its schedule's workflow only"
 
-    with pytest.raises(McpError, match="Internal error: boom"):
+    with pytest.raises(MCPError, match="Internal error: boom"):
         await mw.on_message(ctx, _fail)
 
 
@@ -6281,7 +6703,7 @@ async def test_a_tool_refusal_logs_a_warning_and_a_fault_an_error() -> None:
 
     with pytest.raises(ToolError):
         await mw.on_message(ctx, _refuse)
-    with pytest.raises(McpError):
+    with pytest.raises(MCPError):
         await mw.on_message(ctx, _fail)
 
     method = ctx.method or "unknown"
@@ -6353,7 +6775,9 @@ async def test_a_tool_refusal_logs_no_error_through_the_whole_pipeline() -> None
             await client.call_tool("fail", {}, raise_on_error=False)
             fault = list(records.records)
             records.records.clear()
-            await client.call_tool("deny", {}, raise_on_error=False)
+            # FastMCP 4 answers a non-ToolError FastMCP error as a protocol error.
+            with pytest.raises(MCPError):
+                await client.call_tool("deny", {}, raise_on_error=False)
             other_fastmcp_error = list(records.records)
     finally:
         fastmcp_logger.removeHandler(records)
@@ -8651,6 +9075,8 @@ async def test_get_agent_preset_authoring_context_includes_output_type_guidance(
 
     class _Model:
         def __init__(self, name: str, provider: str) -> None:
+            self.name = name
+            self.provider = provider
             self._payload = {
                 "name": name,
                 "provider": provider,
@@ -10687,6 +11113,8 @@ async def test_request_audit_middleware_sets_context_during_tool_call(
     from tracecat.mcp import middleware as mcp_middleware
 
     fake_request = SimpleNamespace(
+        method="POST",
+        url=SimpleNamespace(path="/mcp"),
         headers={"X-Forwarded-For": "203.0.113.7, 10.0.0.1", "User-Agent": "curl/8.5"},
         client=SimpleNamespace(host="10.0.0.2"),
     )
@@ -11616,7 +12044,7 @@ async def test_event_source_tools_set_show_and_clear_the_bucket_pin(
     assert saved[-1].config.bucket == "uploads-bucket"
 
     # The argument check refuses it before the service runs.
-    with pytest.raises(McpError, match="Not an S3 bucket name"):
+    with pytest.raises(MCPError, match="Not an S3 bucket name"):
         await mcp_server.mcp.call_tool(
             "create_event_source",
             {
@@ -11721,7 +12149,7 @@ async def test_event_source_tools_create_update_and_show_a_managed_sns_source(
     assert len(saved) == 2
 
     # The argument check refuses a bad account ID before the service runs.
-    with pytest.raises(McpError, match="aws_account_id"):
+    with pytest.raises(MCPError, match="aws_account_id"):
         await mcp_server.mcp.call_tool(
             "create_event_source",
             {
@@ -14158,6 +14586,626 @@ async def test_lookup_table_rows_requires_table_read_scope(
         )
 
 
+# === Content pack ===
+
+
+def _content_pack_role(scopes: set[str]) -> Role:
+    return Role(
+        type="service",
+        service_id="tracecat-mcp",
+        workspace_id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        scopes=frozenset(scopes),
+    )
+
+
+def _content_pack_status() -> Any:
+    from tracecat.content_pack.evaluate import evaluate_content_pack
+    from tracecat.content_pack.manifest import load_manifest
+    from tracecat.content_pack.schemas import InstallStatusRead, ModelStatusRead
+    from tracecat.content_pack.types import ConnectionFacts
+
+    return evaluate_content_pack(
+        load_manifest(),
+        ConnectionFacts(
+            populated_secret_keys={},
+            connected_oauth_providers=frozenset(),
+            set_variable_keys={},
+        ),
+        model=ModelStatusRead(ready=True, model_name="m", model_provider="p"),
+        install=InstallStatusRead(installed=False),
+    )
+
+
+class _ContentPackService:
+    def __init__(self) -> None:
+        self.installed = False
+
+    async def get_status(self) -> Any:
+        return _content_pack_status()
+
+    async def install(self) -> Any:
+        self.installed = True
+        return _content_pack_status()
+
+
+@pytest.mark.anyio
+async def test_install_content_pack_requires_agent_create(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    role = _content_pack_role({"agent:read"})
+    service = _ContentPackService()
+
+    async def _resolve(_workspace_id: Any) -> tuple[uuid.UUID, Role]:
+        return cast(uuid.UUID, role.workspace_id), role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.ContentPackService,
+        "with_session",
+        lambda role: _AsyncContext(service),
+    )
+
+    with pytest.raises(ToolError, match="agent:create"):
+        await _tool(mcp_server.install_content_pack)(
+            workspace_id=str(role.workspace_id)
+        )
+    assert not service.installed
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("fixture_content_pack_dir")
+async def test_get_content_pack_status_returns_agents(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    role = _content_pack_role({"agent:read"})
+
+    async def _resolve(_workspace_id: Any) -> tuple[uuid.UUID, Role]:
+        return cast(uuid.UUID, role.workspace_id), role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.ContentPackService,
+        "with_session",
+        lambda role: _AsyncContext(_ContentPackService()),
+    )
+
+    payload = _payload(
+        await _tool(mcp_server.get_content_pack_status)(
+            workspace_id=str(role.workspace_id)
+        )
+    )
+    assert {agent["slug"] for agent in payload["agents"]} == {
+        "tc-detection-agent",
+        "tc-endpoint-triage-agent",
+        "tc-identity-agent",
+    }
+    assert not any(agent["ready"] for agent in payload["agents"])
+
+
+@pytest.mark.anyio
+async def test_install_content_pack_disabled_in_multi_tenant(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tracecat.content_pack.service import ContentPackDisabledError
+
+    role = _content_pack_role(
+        {
+            "agent:create",
+            "agent:update",
+            "table:create",
+            "table:update",
+            "workflow:create",
+            "workflow:update",
+            "schedule:create",
+            "schedule:update",
+        }
+    )
+
+    class _DisabledContentPackService:
+        async def install(self) -> Any:
+            raise ContentPackDisabledError(
+                "Built-in content pack installation is only available on single-tenant (OSS) deployments."
+            )
+
+    async def _resolve(_workspace_id: Any) -> tuple[uuid.UUID, Role]:
+        return cast(uuid.UUID, role.workspace_id), role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.ContentPackService,
+        "with_session",
+        lambda role: _AsyncContext(_DisabledContentPackService()),
+    )
+
+    with pytest.raises(ToolError, match="single-tenant"):
+        await _tool(mcp_server.install_content_pack)(
+            workspace_id=str(role.workspace_id)
+        )
+
+
+@pytest.mark.anyio
+async def test_install_content_pack_refuses_managed_rollout_workspace(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tracecat.exceptions import TracecatConflictError
+
+    role = _content_pack_role(
+        {
+            "agent:create",
+            "agent:update",
+            "table:create",
+            "table:update",
+            "workflow:create",
+            "workflow:update",
+            "schedule:create",
+            "schedule:update",
+        }
+    )
+
+    class _ManagedConflictService:
+        async def install(self) -> Any:
+            raise TracecatConflictError(
+                "This workspace is managed by Tracecat rollouts and cannot install the built-in content pack.",
+                detail={"code": "content_pack_managed_workspace_conflict"},
+            )
+
+    async def _resolve(_workspace_id: Any) -> tuple[uuid.UUID, Role]:
+        return cast(uuid.UUID, role.workspace_id), role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.ContentPackService,
+        "with_session",
+        lambda role: _AsyncContext(_ManagedConflictService()),
+    )
+
+    with pytest.raises(ToolError, match="managed by Tracecat rollouts"):
+        await _tool(mcp_server.install_content_pack)(
+            workspace_id=str(role.workspace_id)
+        )
+
+
+@pytest.mark.anyio
+async def test_install_content_pack_requires_workflow_create_and_surfaces_conflicts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tracecat.exceptions import TracecatConflictError
+
+    # Missing workflow:create must fail closed before calling ContentPackService.
+    incomplete_role = _content_pack_role(
+        {
+            "agent:create",
+            "agent:update",
+            "table:create",
+            "table:update",
+        }
+    )
+    service = _ContentPackService()
+
+    async def _resolve_incomplete(_workspace_id: Any) -> tuple[uuid.UUID, Role]:
+        return cast(uuid.UUID, incomplete_role.workspace_id), incomplete_role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve_incomplete)
+    monkeypatch.setattr(
+        mcp_server.ContentPackService,
+        "with_session",
+        lambda role: _AsyncContext(service),
+    )
+    with pytest.raises(ToolError, match="workflow:create"):
+        await _tool(mcp_server.install_content_pack)(
+            workspace_id=str(incomplete_role.workspace_id)
+        )
+    assert not service.installed
+
+    # With all required scopes, name-collision conflicts surface clearly via ToolError.
+    full_role = _content_pack_role(
+        {
+            "agent:create",
+            "agent:update",
+            "table:create",
+            "table:update",
+            "workflow:create",
+            "workflow:update",
+            "schedule:create",
+            "schedule:update",
+        }
+    )
+
+    class _CollisionService:
+        async def install(self) -> Any:
+            raise TracecatConflictError(
+                "Built-in content pack installation is blocked by a name conflict on table 'tc_devices'.",
+                detail={"code": "content_pack_name_collision"},
+            )
+
+    async def _resolve_full(_workspace_id: Any) -> tuple[uuid.UUID, Role]:
+        return cast(uuid.UUID, full_role.workspace_id), full_role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve_full)
+    monkeypatch.setattr(
+        mcp_server.ContentPackService,
+        "with_session",
+        lambda role: _AsyncContext(_CollisionService()),
+    )
+    with pytest.raises(ToolError, match="tc_devices"):
+        await _tool(mcp_server.install_content_pack)(
+            workspace_id=str(full_role.workspace_id)
+        )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "missing_scope", ["table:update", "workflow:update", "schedule:update"]
+)
+async def test_install_content_pack_requires_update_scopes(
+    monkeypatch: pytest.MonkeyPatch,
+    missing_scope: str,
+) -> None:
+    scopes = {
+        "agent:create",
+        "agent:update",
+        "table:create",
+        "table:update",
+        "workflow:create",
+        "workflow:update",
+        "schedule:create",
+        "schedule:update",
+    } - {missing_scope}
+    role = _content_pack_role(scopes)
+    service = _ContentPackService()
+
+    async def _resolve(_workspace_id: Any) -> tuple[uuid.UUID, Role]:
+        return cast(uuid.UUID, role.workspace_id), role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.ContentPackService,
+        "with_session",
+        lambda role: _AsyncContext(service),
+    )
+    with pytest.raises(ToolError, match=missing_scope):
+        await _tool(mcp_server.install_content_pack)(
+            workspace_id=str(role.workspace_id)
+        )
+    assert not service.installed
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("fixture_content_pack_dir")
+async def test_get_content_pack_status_includes_workflows_and_last_test(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from datetime import UTC, datetime
+
+    from tracecat.content_pack.evaluate import evaluate_content_pack
+    from tracecat.content_pack.manifest import load_manifest
+    from tracecat.content_pack.schemas import (
+        ConnectionTestOutcome,
+        ConnectionTestRead,
+        InstallStatusRead,
+        ModelStatusRead,
+    )
+    from tracecat.content_pack.types import ConnectionFacts
+
+    role = _content_pack_role({"agent:read"})
+    status = evaluate_content_pack(
+        load_manifest(),
+        ConnectionFacts(
+            populated_secret_keys={
+                "crowdstrike": frozenset(
+                    {"CROWDSTRIKE_CLIENT_ID", "CROWDSTRIKE_CLIENT_SECRET"}
+                )
+            },
+            connected_oauth_providers=frozenset(),
+            set_variable_keys={},
+        ),
+        model=ModelStatusRead(ready=True, model_name="m", model_provider="p"),
+        install=InstallStatusRead(installed=False),
+    )
+    cs_conn = next(c for c in status.connections if c.id == "crowdstrike")
+    cs_conn.last_test = ConnectionTestRead(
+        connection_id="crowdstrike",
+        outcome=ConnectionTestOutcome.AUTH_FAILED,
+        definitive_auth_failure=True,
+        http_status=401,
+        message="CrowdStrike Falcon rejected these credentials (HTTP 401).",
+        tested_at=datetime(2026, 12, 6, 12, 0, tzinfo=UTC),
+    )
+
+    class _StatusService:
+        async def get_status(self) -> Any:
+            return status
+
+    async def _resolve(_workspace_id: Any) -> tuple[uuid.UUID, Role]:
+        return cast(uuid.UUID, role.workspace_id), role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.ContentPackService,
+        "with_session",
+        lambda role: _AsyncContext(_StatusService()),
+    )
+
+    pack_payload = _payload(
+        await _tool(mcp_server.get_content_pack_status)(
+            workspace_id=str(role.workspace_id)
+        )
+    )
+    workflow_aliases = {wf["alias"] for wf in pack_payload["workflows"]}
+    assert workflow_aliases == {
+        "tc_inventory_crowdstrike",
+        "tc_inventory_sentinelone",
+    }
+    cs = next(
+        item for item in pack_payload["connections"] if item["id"] == "crowdstrike"
+    )
+    assert cs["status"] == "connected"
+    assert cs["last_test"]["outcome"] == "auth_failed"
+    assert cs["last_test"]["definitive_auth_failure"] is True
+
+
+@pytest.mark.anyio
+async def test_test_content_pack_connection_enforces_scopes_and_forwards_to_service(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from datetime import UTC, datetime
+
+    from tracecat.content_pack.schemas import (
+        ConnectionTestOutcome,
+        ConnectionTestRead,
+        ConnectionTestRequest,
+    )
+    from tracecat.exceptions import TracecatNotFoundError
+
+    recorded: list[tuple[str, ConnectionTestRequest | None]] = []
+
+    class _ConnectionTestService:
+        async def test_connection(
+            self,
+            connection_id: str,
+            request: ConnectionTestRequest | None = None,
+        ) -> ConnectionTestRead:
+            recorded.append((connection_id, request))
+            if connection_id == "missing":
+                raise TracecatNotFoundError(
+                    f"Unknown content pack connection: {connection_id}"
+                )
+            return ConnectionTestRead(
+                connection_id=connection_id,
+                outcome=ConnectionTestOutcome.OK,
+                definitive_auth_failure=False,
+                http_status=200,
+                message="Connected to Okta (HTTP 200).",
+                tested_at=datetime(2026, 12, 6, 12, 0, tzinfo=UTC),
+            )
+
+    # Missing variable:update must be refused without invoking service.
+    partial_role = _content_pack_role({"secret:update"})
+
+    async def _resolve_partial(_workspace_id: Any) -> tuple[uuid.UUID, Role]:
+        return cast(uuid.UUID, partial_role.workspace_id), partial_role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve_partial)
+    monkeypatch.setattr(
+        mcp_server.ContentPackService,
+        "with_session",
+        lambda role: _AsyncContext(_ConnectionTestService()),
+    )
+    with pytest.raises(ToolError, match="variable:update"):
+        await _tool(mcp_server.test_content_pack_connection)(
+            workspace_id=str(partial_role.workspace_id),
+            connection_id="okta",
+        )
+    assert recorded == []
+
+    # With both scopes, forwards auth_id + persist and returns ConnectionTestRead.
+    full_role = _content_pack_role({"secret:update", "variable:update"})
+
+    async def _resolve_full(_workspace_id: Any) -> tuple[uuid.UUID, Role]:
+        return cast(uuid.UUID, full_role.workspace_id), full_role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve_full)
+    result_payload = _payload(
+        await _tool(mcp_server.test_content_pack_connection)(
+            workspace_id=str(full_role.workspace_id),
+            connection_id="okta",
+            auth_id="api_token",
+            persist=False,
+        )
+    )
+    assert result_payload["connection_id"] == "okta"
+    assert result_payload["outcome"] == "ok"
+    assert result_payload["http_status"] == 200
+    assert len(recorded) == 1
+    assert recorded[0][0] == "okta"
+    assert recorded[0][1] == ConnectionTestRequest(auth_id="api_token", persist=False)
+
+    # Unknown connection maps TracecatNotFoundError to ToolError.
+    with pytest.raises(ToolError, match="Unknown content pack connection"):
+        await _tool(mcp_server.test_content_pack_connection)(
+            workspace_id=str(full_role.workspace_id),
+            connection_id="missing",
+        )
+
+    # Confirm no destructive content-pack uninstall/disconnect MCP tool exists.
+    assert not hasattr(mcp_server, "uninstall_content_pack")
+    assert not hasattr(mcp_server, "disconnect_content_pack_connection")
+
+
+@pytest.mark.anyio
+async def test_create_agent_preset_with_inherit_default_model_skips_default_lookup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = uuid.uuid4()
+    role = SimpleNamespace(workspace_id=workspace_id)
+    created: dict[str, Any] = {}
+
+    async def _resolve(_workspace_id: str) -> tuple[uuid.UUID, SimpleNamespace]:
+        return workspace_id, role
+
+    async def _fail_if_called(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("_resolve_agent_preset_model should not be called")
+
+    class _PresetService(_PresetReadBuilder):
+        async def create_preset(self, params: Any) -> SimpleNamespace:
+            created["params"] = params
+            now = datetime.now(UTC)
+            return SimpleNamespace(
+                id=uuid.uuid4(),
+                workspace_id=workspace_id,
+                name=params.name,
+                slug=params.slug or "inherited-agent",
+                description=params.description,
+                instructions=params.instructions,
+                inherit_default_model=params.inherit_default_model,
+                model_name=params.model_name,
+                model_provider=params.model_provider,
+                catalog_id=params.catalog_id,
+                base_url=params.base_url,
+                output_type=params.output_type,
+                actions=params.actions,
+                namespaces=params.namespaces,
+                tool_approvals=params.tool_approvals,
+                mcp_integrations=params.mcp_integrations,
+                retries=params.retries,
+                enable_thinking=params.enable_thinking,
+                enable_internet_access=params.enable_internet_access,
+                current_version_id=None,
+                created_at=now,
+                updated_at=now,
+            )
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(mcp_server, "_resolve_agent_preset_model", _fail_if_called)
+    monkeypatch.setattr(
+        mcp_server.AgentPresetService,
+        "with_session",
+        lambda role: _AsyncContext(_PresetService()),
+    )
+
+    payload = _payload(
+        await _tool(mcp_server.create_agent_preset)(
+            workspace_id=str(workspace_id),
+            name="Inherited agent",
+            inherit_default_model=True,
+        )
+    )
+
+    assert created["params"].inherit_default_model is True
+    assert created["params"].model_name is None
+    assert created["params"].model_provider is None
+    assert payload["inherit_default_model"] is True
+    assert payload["model_name"] is None
+    assert payload["model_provider"] is None
+
+    with pytest.raises(ToolError, match="inherit_default_model"):
+        await _tool(mcp_server.create_agent_preset)(
+            workspace_id=str(workspace_id),
+            name="Conflict agent",
+            inherit_default_model=True,
+            model_name="gpt-5-mini",
+            model_provider="openai",
+        )
+
+
+@pytest.mark.anyio
+async def test_update_and_get_agent_preset_expose_inherit_default_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = uuid.uuid4()
+    role = Role(
+        type="service",
+        service_id="tracecat-mcp",
+        workspace_id=workspace_id,
+        organization_id=uuid.uuid4(),
+        scopes=frozenset({"agent:read", "agent:update"}),
+    )
+    captured: dict[str, Any] = {}
+    now = datetime.now(UTC)
+    preset = SimpleNamespace(
+        id=uuid.uuid4(),
+        workspace_id=workspace_id,
+        name="Security triage",
+        slug="security-triage",
+        description=None,
+        instructions="Original prompt",
+        model_name="gpt-4o-mini",
+        model_provider="openai",
+        catalog_id=None,
+        base_url=None,
+        output_type=None,
+        actions=None,
+        namespaces=None,
+        tool_approvals=None,
+        mcp_integrations=None,
+        agents={},
+        retries=3,
+        enable_thinking=True,
+        enable_internet_access=False,
+        current_version_id=None,
+        created_at=now,
+        updated_at=now,
+    )
+
+    async def _resolve(_workspace_id: str) -> tuple[uuid.UUID, Role]:
+        return workspace_id, role
+
+    class _PresetService(_PresetReadBuilder):
+        async def get_preset_by_slug(self, preset_slug: str) -> SimpleNamespace:
+            assert preset_slug == "security-triage"
+            return preset
+
+        async def update_preset(
+            self, current_preset: Any, params: Any
+        ) -> SimpleNamespace:
+            captured["params"] = params
+            # The stored sentinel pair is the only inherit fact.
+            preset.model_name = INHERITED_MODEL_SENTINEL
+            preset.model_provider = INHERITED_MODEL_SENTINEL
+            return preset
+
+        async def list_channel_tools(self, preset_id: uuid.UUID) -> Any:
+            return SimpleNamespace(groups=[], failed_plugins=[])
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.AgentPresetService,
+        "with_session",
+        lambda role: _AsyncContext(_PresetService()),
+    )
+
+    with pytest.raises(ToolError, match="inherit_default_model"):
+        await _tool(mcp_server.update_agent_preset)(
+            workspace_id=str(workspace_id),
+            preset_slug="security-triage",
+            inherit_default_model=True,
+            model_name="gpt-4o-mini",
+            model_provider="openai",
+        )
+
+    updated = _payload(
+        await _tool(mcp_server.update_agent_preset)(
+            workspace_id=str(workspace_id),
+            preset_slug="security-triage",
+            inherit_default_model=True,
+        )
+    )
+    assert captured["params"].inherit_default_model is True
+    assert updated["inherit_default_model"] is True
+    assert updated["model_name"] is None
+
+    fetched = _payload(
+        await _tool(mcp_server.get_agent_preset)(
+            workspace_id=str(workspace_id),
+            preset_slug="security-triage",
+        )
+    )
+    assert fetched["inherit_default_model"] is True
+    assert fetched["model_name"] is None
+    assert fetched["model_provider"] is None
+
+
 @pytest.mark.anyio
 @pytest.mark.usefixtures("resolved_workspace")
 @pytest.mark.parametrize("tool_name", ["list_case_tasks", "get_case_task"])
@@ -14745,3 +15793,197 @@ async def test_table_reads_need_table_read(monkeypatch):
             workspace_id=str(viewer.workspace_id), table_id=str(uuid.uuid4())
         )
     opened.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# Tunnel tools
+# ---------------------------------------------------------------------------
+
+
+def _tunnel_tool_env(
+    monkeypatch: pytest.MonkeyPatch,
+    service: SimpleNamespace,
+    scopes: frozenset[str],
+) -> uuid.UUID:
+    workspace_id = uuid.uuid4()
+    role = Role(
+        type="user",
+        service_id="tracecat-mcp",
+        user_id=uuid.uuid4(),
+        workspace_id=workspace_id,
+        organization_id=uuid.uuid4(),
+        scopes=scopes,
+    )
+
+    async def resolve(_workspace_id):
+        return workspace_id, role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", resolve)
+    monkeypatch.setattr(
+        mcp_server,
+        "TunnelsService",
+        SimpleNamespace(with_session=lambda role: _AsyncContext(service)),
+    )
+    return workspace_id
+
+
+def _native_tunnel(workspace_id: uuid.UUID) -> WorkspaceTunnel:
+    now = datetime.now(UTC)
+    return WorkspaceTunnel(
+        id=uuid.uuid4(),
+        workspace_id=workspace_id,
+        name="onprem-splunk",
+        provider="native",
+        allowed_targets=[{"host": "splunk.internal", "ports": [8089]}],
+        enabled=True,
+        managed=False,
+        created_at=now,
+        updated_at=now,
+    )
+
+
+def _native_enrollment(tunnel_id: uuid.UUID) -> NativeTunnelEnrollment:
+    return NativeTunnelEnrollment(
+        tunnel_id=tunnel_id,
+        enroll_code="TT-SYNTHETIC",
+        enroll_code_expires_at=datetime.now(UTC),
+        server="tunnels.example.com:443",
+        ca_sha256="0" * 64,
+        docker_install_command=None,
+        kubernetes_install_command=None,
+        linux_install_command=None,
+    )
+
+
+@pytest.mark.anyio
+async def test_list_tunnels_returns_a_page(monkeypatch: pytest.MonkeyPatch) -> None:
+    service = SimpleNamespace(list_tunnels=AsyncMock())
+    workspace_id = _tunnel_tool_env(monkeypatch, service, frozenset({"tunnel:read"}))
+    tunnel = _native_tunnel(workspace_id)
+    service.list_tunnels.return_value = Page(items=[tunnel], next_cursor="next")
+
+    page = await _tool(mcp_server.list_tunnels)(workspace_id=workspace_id, limit=5)
+
+    assert [item.id for item in page.items] == [tunnel.id]
+    assert page.items[0].provider == "native"
+    assert page.has_more is True
+    assert service.list_tunnels.await_args.args[0].limit == 5
+
+
+@pytest.mark.anyio
+async def test_tunnel_tools_require_their_scopes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    service = SimpleNamespace(
+        list_tunnels=AsyncMock(),
+        create_native_tunnel=AsyncMock(),
+        get_tunnel=AsyncMock(),
+        issue_enroll_code=AsyncMock(),
+    )
+    workspace_id = _tunnel_tool_env(monkeypatch, service, frozenset({"tunnel:read"}))
+
+    with pytest.raises(ToolError, match="tunnel:create"):
+        await _tool(mcp_server.create_native_tunnel)(
+            workspace_id=workspace_id,
+            name="onprem-splunk",
+            allowed_targets=[{"host": "splunk.internal", "ports": [8089]}],
+        )
+    with pytest.raises(ToolError, match="tunnel:update"):
+        await _tool(mcp_server.issue_tunnel_enroll_code)(
+            workspace_id=workspace_id, tunnel_id=uuid.uuid4()
+        )
+    service.create_native_tunnel.assert_not_awaited()
+    service.issue_enroll_code.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_create_native_tunnel_returns_the_enrollment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    service = SimpleNamespace(create_native_tunnel=AsyncMock())
+    workspace_id = _tunnel_tool_env(monkeypatch, service, frozenset({"tunnel:create"}))
+    tunnel = _native_tunnel(workspace_id)
+    created = NativeTunnelCreated(
+        tunnel=TunnelRead.from_database(tunnel),
+        enrollment=_native_enrollment(tunnel.id),
+    )
+    service.create_native_tunnel.return_value = created
+
+    result = await _tool(mcp_server.create_native_tunnel)(
+        workspace_id=workspace_id,
+        name="onprem-splunk",
+        allowed_targets=[{"host": "Splunk.Internal.", "ports": [8089]}],
+    )
+
+    assert result == created
+    params = service.create_native_tunnel.await_args.args[0]
+    assert params.name == "onprem-splunk"
+    assert params.allowed_targets[0].host == "splunk.internal"
+
+
+@pytest.mark.anyio
+async def test_create_native_tunnel_reports_unavailable_server(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    service = SimpleNamespace(
+        create_native_tunnel=AsyncMock(
+            side_effect=TunnelGatewayUnavailableError("Tunnel server is off")
+        )
+    )
+    workspace_id = _tunnel_tool_env(monkeypatch, service, frozenset({"tunnel:create"}))
+
+    with pytest.raises(ToolError, match="Tunnel server is off"):
+        await _tool(mcp_server.create_native_tunnel)(
+            workspace_id=workspace_id,
+            name="onprem-splunk",
+            allowed_targets=[{"host": "splunk.internal", "ports": [8089]}],
+        )
+
+
+@pytest.mark.anyio
+async def test_issue_tunnel_enroll_code_and_status(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    service = SimpleNamespace(
+        get_tunnel=AsyncMock(),
+        issue_enroll_code=AsyncMock(),
+        get_tunnel_status=AsyncMock(),
+    )
+    workspace_id = _tunnel_tool_env(
+        monkeypatch, service, frozenset({"tunnel:read", "tunnel:update"})
+    )
+    tunnel = _native_tunnel(workspace_id)
+    service.get_tunnel.return_value = tunnel
+    enrollment = _native_enrollment(tunnel.id)
+    service.issue_enroll_code.return_value = enrollment
+    status = TunnelStatusRead(tunnel_id=tunnel.id, managed=True, site_online=True)
+    service.get_tunnel_status.return_value = status
+
+    issued = await _tool(mcp_server.issue_tunnel_enroll_code)(
+        workspace_id=workspace_id, tunnel_id=tunnel.id
+    )
+    read = await _tool(mcp_server.get_tunnel_status)(
+        workspace_id=workspace_id, tunnel_id=tunnel.id
+    )
+
+    assert issued == enrollment
+    assert read == status
+    service.issue_enroll_code.assert_awaited_once_with(tunnel)
+    service.get_tunnel_status.assert_awaited_once_with(tunnel)
+
+
+@pytest.mark.anyio
+async def test_issue_tunnel_enroll_code_reports_missing_tunnel(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    service = SimpleNamespace(
+        get_tunnel=AsyncMock(side_effect=TracecatNotFoundError("Tunnel not found")),
+        issue_enroll_code=AsyncMock(),
+    )
+    workspace_id = _tunnel_tool_env(monkeypatch, service, frozenset({"tunnel:update"}))
+
+    with pytest.raises(ToolError, match="Tunnel not found"):
+        await _tool(mcp_server.issue_tunnel_enroll_code)(
+            workspace_id=workspace_id, tunnel_id=uuid.uuid4()
+        )
+    service.issue_enroll_code.assert_not_awaited()

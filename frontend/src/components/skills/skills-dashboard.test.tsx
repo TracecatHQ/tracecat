@@ -1,4 +1,5 @@
-import { render, screen } from "@testing-library/react"
+import { fireEvent, render, screen } from "@testing-library/react"
+import type { ContentPackRead } from "@/client"
 import { SkillsDashboard } from "@/components/skills/skills-dashboard"
 import { QueryClient, QueryClientProvider } from "@/lib/query"
 
@@ -8,8 +9,27 @@ const mockUseSkills = jest.fn()
 const mockUseSkillDirectoryItems = jest.fn()
 const mockUseSkillTagCatalog = jest.fn()
 const mockUseAgentPresets = jest.fn()
+const mockRouterReplace = jest.fn()
+const mockScopeCheck = jest.fn<boolean, [string]>(() => true)
+const mockContentPack: { current: ContentPackRead | undefined } = {
+  current: undefined,
+}
+let mockBuiltinFlagOn = true
+const mockAppInfo: { current: { ee_multi_tenant: boolean } | undefined } = {
+  current: undefined,
+}
 
 // No resource is managed by Tracecat in these tests.
+// The builtin-content-pack flag is on; app info decides single- vs multi-tenant.
+jest.mock("@/hooks/use-feature-flags", () => ({
+  useFeatureFlag: () => ({
+    isFeatureEnabled: (flag: string) =>
+      mockBuiltinFlagOn && flag === "builtin-content-pack",
+    isLoading: false,
+    hasFeatureData: true,
+  }),
+}))
+
 jest.mock("@/hooks/use-managed-resources", () => ({
   useManagedResources: () => ({
     managedResources: [],
@@ -21,8 +41,19 @@ jest.mock("@/hooks/use-managed-resources", () => ({
   }),
 }))
 jest.mock("next/navigation", () => ({
-  useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
+  useRouter: () => ({ push: jest.fn(), replace: mockRouterReplace }),
+  usePathname: () => "/workspaces/workspace-1/skills",
   useSearchParams: () => mockSearchParams.current,
+}))
+
+jest.mock("@/hooks/use-content-pack", () => ({
+  ...jest.requireActual("@/hooks/use-content-pack"),
+  useContentPack: () => ({ contentPack: mockContentPack.current }),
+}))
+
+jest.mock("@/lib/hooks", () => ({
+  ...jest.requireActual("@/lib/hooks"),
+  useAppInfo: () => ({ appInfo: mockAppInfo.current }),
 }))
 
 jest.mock("@/providers/workspace-id", () => ({
@@ -30,7 +61,7 @@ jest.mock("@/providers/workspace-id", () => ({
 }))
 
 jest.mock("@/components/auth/scope-guard", () => ({
-  useScopeCheck: () => true,
+  useScopeCheck: (scope: string) => mockScopeCheck(scope),
 }))
 
 jest.mock("@/hooks/use-entitlements", () => ({
@@ -91,6 +122,32 @@ const SKILL = {
   updated_at: "2026-01-01T00:00:00Z",
 }
 
+const BUILTIN_SKILL_PACK = {
+  connections: [
+    {
+      id: "okta",
+      name: "Okta",
+      category: "identity",
+      namespace: "tools.okta",
+      status: "not_connected",
+      auth: [],
+    },
+  ],
+  skills: [
+    {
+      slug: "example-skill",
+      description: "",
+      category: "identity",
+      connection: "okta",
+      tools: [],
+      active: false,
+    },
+  ],
+  agents: [],
+  workflows: [],
+  install: { installed: true, skill_ids: { "example-skill": "skill-1" } },
+} as unknown as ContentPackRead
+
 function renderDashboard() {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -109,6 +166,12 @@ function lastOptions(mock: jest.Mock): { enabled?: boolean } | undefined {
 
 describe("SkillsDashboard entitlement split", () => {
   beforeEach(() => {
+    mockBuiltinFlagOn = true
+    mockContentPack.current = undefined
+    mockAppInfo.current = undefined
+    mockRouterReplace.mockReset()
+    mockScopeCheck.mockReset()
+    mockScopeCheck.mockReturnValue(true)
     mockHasEntitlement.mockReset()
     mockHasEntitlement.mockReturnValue(false)
     mockSearchParams.current = new URLSearchParams()
@@ -231,5 +294,85 @@ describe("SkillsDashboard entitlement split", () => {
     expect(lastOptions(mockUseSkills)?.enabled).toBe(true)
     expect(lastOptions(mockUseSkillDirectoryItems)?.enabled).toBe(false)
     expect(screen.getByText("Example skill")).toBeInTheDocument()
+  })
+
+  it("shows built-in readiness and opens Getting started at the missing connection", () => {
+    mockAppInfo.current = { ee_multi_tenant: false }
+    mockContentPack.current = BUILTIN_SKILL_PACK
+
+    renderDashboard()
+
+    expect(screen.getByRole("img", { name: "Inactive" })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "Connect Okta" }))
+    expect(mockRouterReplace).toHaveBeenCalledWith(
+      expect.stringContaining("setup=tools&connect=okta"),
+      { scroll: false }
+    )
+  })
+
+  it("renders the skills table headers, including Tags for organizations", () => {
+    mockAppInfo.current = { ee_multi_tenant: false }
+    mockContentPack.current = BUILTIN_SKILL_PACK
+    mockHasEntitlement.mockImplementation((key) => key === "agent_addons")
+    mockSearchParams.current = new URLSearchParams("view=list")
+
+    renderDashboard()
+
+    expect(screen.getByRole("table", { name: "Skills" })).toBeInTheDocument()
+    for (const header of [
+      "Name",
+      "Status",
+      "Tags",
+      "Created",
+      "Updated",
+      "Readiness",
+    ]) {
+      expect(
+        screen.getByRole("columnheader", { name: header })
+      ).toBeInTheDocument()
+    }
+  })
+
+  it("keeps the missing connection reason in status accessibility text without connect scopes", () => {
+    mockAppInfo.current = { ee_multi_tenant: false }
+    mockContentPack.current = BUILTIN_SKILL_PACK
+    mockScopeCheck.mockImplementation((scope) => scope !== "secret:update")
+
+    renderDashboard()
+
+    expect(
+      screen.getByRole("img", { name: "Inactive · Connect Okta" })
+    ).toBeInTheDocument()
+    expect(screen.queryByText("Connect Okta")).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: "Connect Okta" })
+    ).not.toBeInTheDocument()
+  })
+
+  it("shows no readiness on multi-tenant deployments", () => {
+    mockAppInfo.current = { ee_multi_tenant: true }
+    mockContentPack.current = BUILTIN_SKILL_PACK
+    renderDashboard()
+    expect(
+      screen.queryByRole("img", { name: "Inactive" })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("columnheader", { name: "Readiness" })
+    ).not.toBeInTheDocument()
+  })
+
+  it("hides readiness columns when the built-in pack flag is off", () => {
+    mockBuiltinFlagOn = false
+    mockAppInfo.current = { ee_multi_tenant: false }
+    mockContentPack.current = BUILTIN_SKILL_PACK
+
+    renderDashboard()
+
+    expect(
+      screen.queryByRole("img", { name: "Inactive" })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("columnheader", { name: "Readiness" })
+    ).not.toBeInTheDocument()
   })
 })

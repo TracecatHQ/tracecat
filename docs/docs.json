@@ -78,6 +78,7 @@
               "agents/ai-action",
               "agents/ai-agent",
               "agents/ai-preset-agent",
+              "agents/bundled-tools",
               "agents/llm-providers",
               "agents/custom-llm-providers",
               "agents/skills",
@@ -115,12 +116,31 @@
               "automations/cases/linked-rows",
               "automations/cases/sub-cases",
               "automations/cases/tasks",
-              "automations/cases/response-actions",
               "automations/cases/correlations",
+              "automations/cases/views"
+            ]
+          },
+          {
+            "group": "Automated cases",
+            "icon": "bot",
+            "pages": [
               "automations/cases/case-types",
               "automations/cases/agent-mentions",
-              "automations/cases/workflow-triggers",
-              "automations/cases/views"
+              "automations/cases/workflow-triggers"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "Response Actions",
+        "groups": [
+          {
+            "group": "Response Actions",
+            "icon": "shield-check",
+            "pages": [
+              "response-actions/overview",
+              "response-actions/prebuilt-and-custom",
+              "response-actions/create-response-action"
             ]
           }
         ]
@@ -244,6 +264,7 @@
               "tools/azure_compute",
               "tools/azure_container_registry",
               "tools/azure_cosmos_db",
+              "tools/azure_data_explorer",
               "tools/azure_devops",
               "tools/azure_key_vault",
               "tools/azure_kubernetes_service",
@@ -278,6 +299,7 @@
               "tools/exa",
               "tools/falconpy",
               "tools/first_epss",
+              "tools/flashpoint",
               "tools/fleetdm",
               "tools/freshservice",
               "tools/gitguardian",
@@ -312,6 +334,7 @@
               "tools/google_slides",
               "tools/gophish",
               "tools/greynoise",
+              "tools/gurucul",
               "tools/hackernews",
               "tools/hackerone",
               "tools/hibp",
@@ -371,6 +394,7 @@
               "tools/socket",
               "tools/splunk",
               "tools/spur",
+              "tools/spycloud",
               "tools/sublime",
               "tools/swif",
               "tools/sysdig",
@@ -454,6 +478,7 @@
               "self-hosting/scaling",
               "self-hosting/aws-fargate",
               "self-hosting/kubernetes",
+              "self-hosting/aws-deployment-tiers",
               "self-hosting/air-gapped",
               "self-hosting/temporal-retention",
               "self-hosting/architecture",
@@ -530,6 +555,10 @@
     ]
   },
   "redirects": [
+    {
+      "source": "/automations/cases/response-actions",
+      "destination": "/response-actions/create-response-action"
+    },
     {
       "source": "/automations/integrations/chatops",
       "destination": "/cheatsheets/connection-guides/connect-to-slack"

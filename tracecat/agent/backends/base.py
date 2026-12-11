@@ -169,6 +169,7 @@ def workflow_context(context: SessionTurnContext) -> SessionWorkflowContext:
         prompt_run_id=context.prompt_run_id,
         from_session_id=context.from_session_id,
         hop_count=context.hop_count,
+        trigger_chain=context.trigger_chain,
     )
 
 
@@ -458,6 +459,7 @@ class AgentBackend[InputT, OutputT](ABC):
                 active_stream_id=None,
                 reserved_run_id=None,
                 reserved_at=None,
+                turn_claim_run_id=None,
                 last_error=session.last_error or last_error,
             )
             .returning(AgentSession.id)
@@ -526,6 +528,8 @@ class AgentBackend[InputT, OutputT](ABC):
             # that deadline begins. Recovery waits it out from here.
             session.reserved_run_id = context.run_id
             session.reserved_at = func.clock_timestamp()
+            if not reissue:
+                session.turn_claim_run_id = None
             context.db.add(session)
             # Clone the public client configuration to retain codecs and tracing
             # without changing the process-wide client's service connection.
@@ -561,13 +565,9 @@ class AgentBackend[InputT, OutputT](ABC):
                 else:
                     await context.db.rollback()
         else:
-            await publish_session_event(
-                workspace_id=context.session.workspace_id,
-                session_id=session_id,
-                type=SessionFeedEventType.RUN_STARTED,
-                run_id=context.run_id,
-                stream_id=context.stream_id,
-            )
+            # Each backend's workflow startup publishes RUN_STARTED once the
+            # workflow begins; publishing again here duplicated the event and
+            # blocked StreamingResponse creation on a synchronous Redis write.
             return
         if not dispatch.committed:
             if dispatch.commit_attempted and not commit_reconciled:
@@ -626,6 +626,7 @@ class AgentBackend[InputT, OutputT](ABC):
                 active_stream_id=None,
                 reserved_run_id=None,
                 reserved_at=None,
+                turn_claim_run_id=None,
             )
             .returning(AgentSession.id)
         )

@@ -89,6 +89,22 @@ jobs:
           pnpm -C frontend exec biome check --write src/client
           git diff --exit-code frontend/src/client/
 
+      - name: Check typing gates on changed lines in baselined files
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          if [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] && [[ "$BASE_SHA" != "0000000000000000000000000000000000000000" ]]; then
+            git fetch --no-tags --depth=1 origin "$BASE_SHA"
+            node frontend/lint/check-diff.mjs --diff "$BASE_SHA" HEAD
+          elif [[ "$EVENT_NAME" == "push" ]] && [[ "$BASE_SHA" == "0000000000000000000000000000000000000000" ]]; then
+            echo "Initial push event without prior SHA; skipping diff-only baseline check."
+          else
+            echo "Error: missing or invalid base SHA for event '$EVENT_NAME'." >&2
+            exit 1
+          fi
+
       - name: Run TypeScript type check
         working-directory: frontend
         run: pnpm run typecheck

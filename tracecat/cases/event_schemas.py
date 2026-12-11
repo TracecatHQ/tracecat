@@ -16,6 +16,7 @@ from tracecat.cases.enums import (
     CaseStatus,
     CaseTaskStatus,
     CaseVerdict,
+    ResponseActivityOutcome,
 )
 from tracecat.cases.schemas import CaseCommentDeleteMode, CaseRef
 from tracecat.change_sets.schemas import ChangeSetRead
@@ -177,7 +178,11 @@ class CaseTaskSnapshot(Schema):
 
 
 class CaseDurationSnapshot(Schema):
-    """A per-case duration record's values."""
+    """A stored per-case duration record's values.
+
+    Historical: recorded by versions that stored durations. No longer
+    written.
+    """
 
     definition_id: uuid.UUID
     start_event_id: uuid.UUID | None = None
@@ -590,6 +595,12 @@ class TaskUpdatedEvent(CaseEventBase):
 
 
 class DurationChangedEvent(CaseEventBase):
+    """A stored duration record added, edited or removed by hand.
+
+    Historical: recorded by versions that stored durations. No longer
+    written; kept so older case histories still read.
+    """
+
     type: Literal[CaseEventType.DURATION_CHANGED] = CaseEventType.DURATION_CHANGED
     duration_id: uuid.UUID
     definition_name: str | None = None
@@ -668,7 +679,11 @@ class TaskUpdatedEventRead(CaseEventReadBase, TaskUpdatedEvent):
 
 
 class DurationChangedEventRead(CaseEventReadBase, DurationChangedEvent):
-    """Event for when a case's duration record is added, edited or removed."""
+    """Event for when a stored duration record was added, edited or removed.
+
+    Historical: recorded by versions that stored durations. No longer
+    written.
+    """
 
 
 class CaseDeletedEventRead(CaseEventReadBase, CaseDeletedEvent):
@@ -677,6 +692,66 @@ class CaseDeletedEventRead(CaseEventReadBase, CaseDeletedEvent):
 
 class DescriptionChangedEventRead(CaseEventReadBase, DescriptionChangedEvent):
     """Event for when a case description is edited or restored."""
+
+
+class ResponseActivityEvent(CaseEventBase):
+    response_action_id: uuid.UUID
+    execution_id: str
+    run_id: str | None = None
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    outcome: ResponseActivityOutcome | None = None
+
+
+class ResponseRunEvent(ResponseActivityEvent):
+    type: Literal[CaseEventType.RESPONSE_ACTION_RUN] = CaseEventType.RESPONSE_ACTION_RUN
+
+
+class ResponsePreCheckEvent(ResponseActivityEvent):
+    type: Literal[CaseEventType.RESPONSE_ACTION_PRE_CHECK] = (
+        CaseEventType.RESPONSE_ACTION_PRE_CHECK
+    )
+
+
+class ResponsePostCheckEvent(ResponseActivityEvent):
+    type: Literal[CaseEventType.RESPONSE_ACTION_POST_CHECK] = (
+        CaseEventType.RESPONSE_ACTION_POST_CHECK
+    )
+    source_execution_id: str
+    source_run_id: str
+
+
+class ResponseRevertEvent(ResponseActivityEvent):
+    type: Literal[CaseEventType.RESPONSE_ACTION_REVERT] = (
+        CaseEventType.RESPONSE_ACTION_REVERT
+    )
+    source_execution_id: str
+    source_run_id: str
+    attempt: int
+
+
+class ResponseRunEventRead(CaseEventReadBase, ResponseRunEvent):
+    pass
+
+
+class ResponsePreCheckEventRead(CaseEventReadBase, ResponsePreCheckEvent):
+    pass
+
+
+class ResponsePostCheckEventRead(CaseEventReadBase, ResponsePostCheckEvent):
+    pass
+
+
+class ResponseRevertEventRead(CaseEventReadBase, ResponseRevertEvent):
+    pass
+
+
+type ResponseActivityVariant = (
+    ResponseRunEvent
+    | ResponsePreCheckEvent
+    | ResponsePostCheckEvent
+    | ResponseRevertEvent
+)
 
 
 # Type unions
@@ -718,7 +793,11 @@ type CaseEventVariant = Annotated[
     | CaseDeletedEvent
     | DescriptionChangedEvent
     | TaskUpdatedEvent
-    | DurationChangedEvent,
+    | DurationChangedEvent
+    | ResponseRunEvent
+    | ResponsePreCheckEvent
+    | ResponsePostCheckEvent
+    | ResponseRevertEvent,
     Field(discriminator="type"),
 ]
 
@@ -766,6 +845,10 @@ class CaseEventRead(RootModel):
         | DescriptionChangedEventRead
         | TaskUpdatedEventRead
         | DurationChangedEventRead
+        | ResponseRunEventRead
+        | ResponsePreCheckEventRead
+        | ResponsePostCheckEventRead
+        | ResponseRevertEventRead
     ) = Field(discriminator="type")
 
 

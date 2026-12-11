@@ -26,6 +26,10 @@ from litellm.exceptions import (
     ServiceUnavailableError,
 )
 from litellm.integrations.custom_logger import CustomLogger
+from litellm.litellm_core_utils.core_helpers import (
+    get_litellm_metadata_from_kwargs,
+    get_metadata_variable_name_from_kwargs,
+)
 from litellm.proxy._types import LitellmUserRoles, ProxyException, UserAPIKeyAuth
 from litellm.types.router import RouterRateLimitError
 from litellm.types.utils import CallTypesLiteral
@@ -36,6 +40,10 @@ if TYPE_CHECKING:
 
 from tracecat import config as app_config
 from tracecat.agent.diagnostics import parse_bounded_error_body
+from tracecat.agent.gateway_credentials import (
+    get_catalog_credentials,
+    get_workspace_runtime_provider_credentials,
+)
 from tracecat.agent.gateway_drain import (
     GATEWAY_IDENTITY_HEADER,
     gateway_identity,
@@ -54,13 +62,19 @@ from tracecat.agent.gateway_providers import (
 )
 from tracecat.agent.litellm_compat import apply_patch
 from tracecat.agent.llm_routing import get_litellm_route_model
-from tracecat.agent.service import AgentManagementService
+from tracecat.agent.preset.types import AgentPresetVersionRef
 from tracecat.agent.tokens import verify_llm_token
+from tracecat.agent.usage.parsers import usage_from_chat_completions
+from tracecat.agent.usage.service import record_llm_usage
+from tracecat.agent.usage.types import LLMCallTarget, LLMUsageClaim, LLMUsageRoute
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
-from tracecat.exceptions import AgentModelNotEnabledError
+from tracecat.contexts import ctx_role
+from tracecat.db.engine import get_async_session_context_manager
+from tracecat.exceptions import AgentModelNotEnabledError, TracecatValidationError
 from tracecat.identifiers import OrganizationID, WorkspaceID
 from tracecat.logger import logger
+from tracecat.outbound import OutboundRequestDenied
 from tracecat.temporal.error_chain import iter_error_chain
 
 apply_patch()
@@ -86,6 +100,20 @@ class LLMRouteMetadata(TypedDict):
     base_url: str | None
     model_settings: dict[str, Any]
     use_workspace_credentials: bool
+    # AgentPresetVersionRef in JSON form.
+    agent_preset: dict[str, Any] | None
+
+
+_USAGE_ROUTE_METADATA_KEY = "tracecat_usage_route"
+
+
+def _attach_usage_route(data: dict[str, Any], usage_route: LLMUsageRoute) -> None:
+    # LiteLLM seeds litellm_metadata for /v1/messages and /v1/responses, apart
+    # from the provider-forwarded ``metadata`` body field.
+    key = get_metadata_variable_name_from_kwargs(data)
+    request_metadata = data.setdefault(key, {})
+    if isinstance(request_metadata, dict):
+        request_metadata[_USAGE_ROUTE_METADATA_KEY] = usage_route
 
 
 class LLMTokenAuthMetadata(TypedDict):
@@ -101,6 +129,8 @@ class LLMTokenAuthMetadata(TypedDict):
     base_url: str | None
     model_settings: dict[str, Any]
     routes: dict[str, LLMRouteMetadata]
+    # LLMUsageClaim in JSON form.
+    usage: dict[str, Any]
 
 
 def _strip_non_anthropic_beta_request_metadata(request: Request) -> None:
@@ -332,9 +362,9 @@ async def get_provider_credentials(
     """Fetch provider credentials, with a process-local TTL cache.
 
     When ``catalog_id`` is set (v2 path), credentials are loaded from
-    ``AgentManagementService.get_catalog_credentials``. When it's ``None``
-    (legacy-replay tokens or direct-provider platform rows), use workspace-
-    scoped provider secrets.
+    ``tracecat.agent.gateway_credentials.get_catalog_credentials``. When it's
+    ``None`` (legacy-replay tokens or direct-provider platform rows), use
+    workspace-scoped provider secrets.
     """
     del use_workspace_credentials  # Kept for old token metadata/callers.
     cache_key = _credential_cache_key(
@@ -356,31 +386,40 @@ async def get_provider_credentials(
         organization_id=organization_id,
         scopes=SERVICE_PRINCIPAL_SCOPES["tracecat-llm-gateway"],
     )
-    async with AgentManagementService.with_session(role=role) as service:
-        try:
-            if catalog_id is not None:
-                creds = await service.get_catalog_credentials(catalog_id)
-            else:
-                creds = await service.get_workspace_provider_credentials(provider)
-                if creds is not None:
-                    creds = await service._augment_runtime_provider_credentials(
-                        provider,
-                        creds,
+    # Bind ctx_role before opening the session so RLS ENFORCE mode initializes
+    # PostgreSQL tenant variables from this role (matching BaseOrgService.with_session).
+    role_token = ctx_role.set(role)
+    try:
+        async with get_async_session_context_manager() as session:
+            try:
+                if catalog_id is not None:
+                    creds = await get_catalog_credentials(
+                        session,
+                        role=role,
+                        catalog_id=catalog_id,
                     )
-        except AgentModelNotEnabledError as exc:
-            raise ProxyException(
-                message="The selected model is not enabled for this workspace.",
-                type="tracecat_llm_model_not_enabled",
-                param=None,
-                code=403,
-            ) from exc
-        except ValueError as exc:
-            raise ProxyException(
-                message=str(exc),
-                type="config_error",
-                param=None,
-                code=400,
-            ) from exc
+                else:
+                    creds = await get_workspace_runtime_provider_credentials(
+                        session,
+                        role=role,
+                        provider=provider,
+                    )
+            except AgentModelNotEnabledError as exc:
+                raise ProxyException(
+                    message="The selected model is not enabled for this workspace.",
+                    type="tracecat_llm_model_not_enabled",
+                    param=None,
+                    code=403,
+                ) from exc
+            except (TracecatValidationError, ValueError) as exc:
+                raise ProxyException(
+                    message=str(exc),
+                    type="config_error",
+                    param=None,
+                    code=400,
+                ) from exc
+    finally:
+        ctx_role.reset(role_token)
 
     if creds is not None and provider == "bedrock":
         creds = await _resolve_bedrock_runtime_credentials(creds)
@@ -434,16 +473,10 @@ async def user_api_key_auth(request: Request, api_key: str | None) -> UserAPIKey
         "base_url": claims.base_url,
         "model_settings": claims.model_settings,
         "routes": {
-            key: LLMRouteMetadata(
-                model=route.model,
-                provider=route.provider,
-                catalog_id=str(route.catalog_id) if route.catalog_id else None,
-                base_url=route.base_url,
-                model_settings=route.model_settings,
-                use_workspace_credentials=route.use_workspace_credentials,
-            )
+            key: cast(LLMRouteMetadata, route.model_dump(mode="json"))
             for key, route in getattr(claims, "routes", {}).items()
         },
+        "usage": claims.usage.model_dump(mode="json"),
     }
     return UserAPIKeyAuth(
         api_key="llm-token",
@@ -509,6 +542,11 @@ def _response_has_provider_quota_code(response: httpx.Response) -> bool:
         }:
             return True
     return False
+
+
+def _is_outbound_request_denied(error: BaseException) -> bool:
+    # LiteLLM wraps our egress denial (a 403) in PermissionDeniedError.
+    return any(isinstance(e, OutboundRequestDenied) for e in iter_error_chain(error))
 
 
 def _is_provider_quota_exceeded(error: BaseException) -> bool:
@@ -645,7 +683,7 @@ class TracecatCallbackHandler(CustomLogger):
             )
         elif isinstance(
             original_exception, AuthenticationError | PermissionDeniedError
-        ):
+        ) and not _is_outbound_request_denied(original_exception):
             replacement = _ProviderAuthHTTPException(
                 status_code=original_exception.status_code,
                 detail="The LLM provider rejected authentication or access",
@@ -788,10 +826,6 @@ class TracecatCallbackHandler(CustomLogger):
         )
         data.update(model_settings)
 
-        # LiteLLM's native Rust transport bypasses our guarded HTTPX factories.
-        # A request override takes precedence over process and environment flags.
-        data["rust"] = False
-
         if provider == CUSTOM_MODEL_PROVIDER_SLUG:
             # Custom providers expose the OpenAI-compatible protocol. Make the
             # adapter explicit even for model IDs containing a vendor prefix,
@@ -819,6 +853,19 @@ class TracecatCallbackHandler(CustomLogger):
         if provider == "bedrock":
             _strip_bedrock_unsupported_params(data)
 
+        _attach_usage_route(
+            data,
+            LLMUsageRoute(
+                provider=provider,
+                catalog_id=str(catalog_id) if catalog_id else None,
+                model_name=model,
+                # A subagent's route: its calls count against its own preset.
+                agent_preset=selected_route.get("agent_preset")
+                if selected_route
+                else None,
+            ),
+        )
+
         logger.info(
             "Injected credentials for LiteLLM call",
             workspace_id=str(workspace_id),
@@ -827,6 +874,64 @@ class TracecatCallbackHandler(CustomLogger):
             trace_request_id=_trace_request_id(data),
         )
         return data
+
+    async def async_log_success_event(
+        self,
+        kwargs: dict[str, Any],
+        response_obj: object,
+        start_time: object,
+        end_time: object,
+    ) -> None:
+        """Record a completed managed call as one usage ledger row.
+
+        LiteLLM fires this once per call, after a stream completes, with usage
+        in the Chat Completions shape for every endpoint. Direct passthrough
+        calls never reach the gateway; the socket proxy records them.
+        """
+        del response_obj, start_time, end_time
+        # The verified LLM token's metadata names the session and its tenant.
+        logging_metadata = get_litellm_metadata_from_kwargs(kwargs)
+        match (
+            logging_metadata.get("user_api_key_metadata"),
+            logging_metadata.get(_USAGE_ROUTE_METADATA_KEY),
+            kwargs.get("standard_logging_object"),
+        ):
+            case (
+                {
+                    "session_id": str(session_id),
+                    "workspace_id": str(workspace_id),
+                    "organization_id": str(organization_id),
+                } as token_metadata,
+                {
+                    "provider": str(provider),
+                    "catalog_id": str() | None as catalog_id,
+                    "model_name": str(model_name),
+                } as usage_route,
+                {"metadata": {"usage_object": dict() as usage_object}},
+            ):
+                pass
+            case _:
+                return
+        claim = LLMUsageClaim.model_validate(token_metadata["usage"])
+        agent_preset = usage_route.get("agent_preset")
+        # The token verifier and the pre-call hook stringified these UUIDs.
+        await record_llm_usage(
+            claim.attribution(
+                session_id=uuid.UUID(session_id),
+                workspace_id=WorkspaceID(workspace_id),
+                organization_id=OrganizationID(organization_id),
+            ),
+            service_id="tracecat-llm-gateway",
+            target=LLMCallTarget(
+                model_provider=provider,
+                model_name=model_name,
+                catalog_id=uuid.UUID(catalog_id) if catalog_id else None,
+                subagent_preset=AgentPresetVersionRef.model_validate(agent_preset)
+                if agent_preset
+                else None,
+            ),
+            usage=usage_from_chat_completions(usage_object),
+        )
 
     async def async_post_call_response_headers_hook(
         self,

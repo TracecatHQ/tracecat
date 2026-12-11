@@ -134,9 +134,25 @@ class TestWebhookNetworkHelpers:
     def test_ip_allowed_negative(self):
         assert _ip_allowed("203.0.113.10", ["192.168.1.0/24"]) is False
 
-    def test_normalize_cidrs_rejects_ipv6(self):
-        with pytest.raises(ValueError, match="Only IPv4"):
-            normalize_cidrs(["2001:db8::/32"])
+    def test_normalize_cidrs_supports_ipv6(self):
+        cidrs = [
+            "2001:0db8::1",
+            "2001:db8::1/128",
+            "2001:db8::1/32",
+            "2001:db8::/32",
+            "192.168.1.5/24",
+        ]
+        assert normalize_cidrs(cidrs) == [
+            "2001:db8::1/128",
+            "2001:db8::/32",
+            "192.168.1.0/24",
+        ]
+
+    def test_ip_allowed_ipv6(self):
+        assert _ip_allowed("2001:db8::42", ["2001:db8::/32"]) is True
+        assert _ip_allowed("2001:db9::42", ["2001:db8::/32"]) is False
+        assert _ip_allowed("2001:db8::42", ["192.168.1.0/24"]) is False
+        assert _ip_allowed("192.168.1.5", ["2001:db8::/32"]) is False
 
 
 class TestValidateIncomingWebhook:

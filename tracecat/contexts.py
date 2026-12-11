@@ -30,6 +30,7 @@ __all__ = [
     "ctx_stream_id",
     "ctx_session",
     "ctx_request_audit",
+    "ctx_request_user_id",
     "ctx_agent_session_id",
     "ctx_executor_provenance",
     "ctx_trigger_chain",
@@ -48,6 +49,10 @@ class RequestAuditContext:
     """Normalized client family/version, safe to forward to audit sinks."""
     raw_user_agent: str | None = None
     """Verbatim User-Agent header, bounded in length."""
+    http_method: str | None = None
+    """HTTP method of the incoming request."""
+    request_path: str | None = None
+    """Secret-redacted URL path of the incoming request, bounded in length."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,6 +84,11 @@ ctx_logger: ContextVar[loguru.Logger | None] = ContextVar("logger", default=None
 ctx_request_audit: ContextVar[RequestAuditContext | None] = ContextVar(
     "request-audit", default=None
 )
+ctx_request_user_id: ContextVar[uuid.UUID | None] = ContextVar(
+    "request-user-id", default=None
+)
+"""User whose session authenticated the current request, set before membership
+and scope checks so denied requests can still be attributed in logs."""
 ctx_stream_id: ContextVar[StreamID] = ContextVar("stream-id", default=ROOT_STREAM)
 ctx_env: ContextVar[dict[str, str] | None] = ContextVar("env", default=None)
 ctx_session: ContextVar[AsyncSession | None] = ContextVar("session", default=None)

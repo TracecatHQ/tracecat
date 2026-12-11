@@ -63,8 +63,9 @@ class AgentWorkflowArgs(BaseModel):
     trigger_chain: TriggerChain = Field(
         default_factory=list,
         description=(
-            "The calling workflow run's trigger chain, set on a session the "
-            "turn creates. Empty for chat turns."
+            "Triggers that led to this run (from a calling workflow or a "
+            "direct trigger start), set on a session the turn creates. "
+            "Empty for chat turns."
         ),
     )
     source_wf_exec_id: str | None = Field(

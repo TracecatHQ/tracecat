@@ -6,6 +6,7 @@ import asyncio
 import functools
 import hashlib
 import os
+import random
 import threading
 import weakref
 from collections.abc import AsyncGenerator, Awaitable, Callable
@@ -18,7 +19,16 @@ from urllib.parse import quote
 import aioboto3
 from aiobotocore.config import AioConfig
 from boto3.s3.transfer import TransferConfig
-from botocore.exceptions import BotoCoreError, ClientError
+from botocore.exceptions import (
+    BotoCoreError,
+    ClientError,
+    HTTPClientError,
+    IncompleteReadError,
+    SSLError,
+)
+from botocore.exceptions import (
+    ConnectionError as BotoConnectionError,
+)
 
 from tracecat import config
 from tracecat.concurrency import run_blocking_rejoin_on_cancel
@@ -29,7 +39,10 @@ if TYPE_CHECKING:
     from types_aiobotocore_s3.client import S3Client
     from types_aiobotocore_s3.type_defs import (
         BucketLifecycleConfigurationTypeDef,
+        CopyObjectRequestTypeDef,
         GetBucketLifecycleConfigurationOutputTypeDef,
+        LifecycleRuleOutputTypeDef,
+        PutObjectRequestTypeDef,
     )
 
 
@@ -38,14 +51,57 @@ DEFAULT_UPLOAD_CHUNK_SIZE_BYTES = 8 * 1024 * 1024  # 8MB
 DEFAULT_UPLOAD_MAX_CONCURRENCY = 4
 DEFAULT_UPLOAD_MAX_IO_QUEUE_SIZE = 2
 _REDACTED_STORAGE_IDENTIFIER = "<redacted>"
+_LIFECYCLE_PUT_MAX_ATTEMPTS = 5
+_LIFECYCLE_PUT_BASE_DELAY_SECONDS = 0.25
+
+
+_RETRYABLE_STORAGE_ERROR_CODES = frozenset(
+    {
+        "InternalError",
+        "ServiceUnavailable",
+        "SlowDown",
+        "RequestTimeout",
+        "500",
+        "502",
+        "503",
+        "504",
+    }
+)
+
+
+def _is_retryable_download_client_error(
+    error: ClientError, *, error_code: str | None
+) -> bool:
+    """Return True when an S3 ClientError reflects a transient service fault."""
+    status_code = error.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+    if status_code == 501:
+        return False
+    if isinstance(status_code, int) and status_code >= 500:
+        return True
+    return error_code in _RETRYABLE_STORAGE_ERROR_CODES
+
+
+def _is_retryable_download_botocore_error(error: BotoCoreError) -> bool:
+    """Return True when a botocore error reflects a transient transport fault."""
+    if isinstance(error, SSLError):
+        return False
+    return isinstance(
+        error, (BotoConnectionError, HTTPClientError, IncompleteReadError)
+    )
 
 
 class StorageDownloadError(RuntimeError):
     """A storage download failed without exposing object identifiers."""
 
-    def __init__(self, *, error_code: str | None) -> None:
+    def __init__(
+        self,
+        *,
+        error_code: str | None,
+        retryable: bool = False,
+    ) -> None:
         super().__init__("Storage download failed")
         self.error_code = error_code
+        self.retryable = retryable
 
 
 class StorageUploadError(RuntimeError):
@@ -422,6 +478,33 @@ async def get_bucket_lifecycle(
             raise
 
 
+def _is_whole_bucket_filter(rule: LifecycleRuleOutputTypeDef) -> bool:
+    """Return True when a lifecycle rule applies to all objects in the bucket."""
+    if "Filter" in rule:
+        return rule["Filter"] in ({}, {"Prefix": ""}) and not rule.get("Prefix")
+    return rule.get("Prefix") == ""
+
+
+def _lifecycle_rule_matches(
+    lifecycle: GetBucketLifecycleConfigurationOutputTypeDef | None,
+    *,
+    rule_id: str,
+    expiration_days: int,
+) -> bool:
+    """Return True when a lifecycle config already has the desired whole-bucket rule."""
+    if lifecycle is None:
+        return False
+    for rule in lifecycle.get("Rules", []):
+        if (
+            rule.get("ID") == rule_id
+            and rule.get("Status") == "Enabled"
+            and rule.get("Expiration") == {"Days": expiration_days}
+            and _is_whole_bucket_filter(rule)
+        ):
+            return True
+    return False
+
+
 async def configure_bucket_lifecycle(
     bucket: str,
     expiration_days: int,
@@ -460,35 +543,99 @@ async def configure_bucket_lifecycle(
                     raise
         return
 
-    async with get_storage_client() as s3_client:
-        try:
-            lifecycle_config: BucketLifecycleConfigurationTypeDef = {
-                "Rules": [
-                    {
-                        "ID": rule_id,
-                        "Status": "Enabled",
-                        "Filter": {"Prefix": ""},
-                        "Expiration": {"Days": expiration_days},
-                    }
-                ]
+    lifecycle_config: BucketLifecycleConfigurationTypeDef = {
+        "Rules": [
+            {
+                "ID": rule_id,
+                "Status": "Enabled",
+                "Filter": {"Prefix": ""},
+                "Expiration": {"Days": expiration_days},
             }
-            await s3_client.put_bucket_lifecycle_configuration(
-                Bucket=bucket,
-                LifecycleConfiguration=lifecycle_config,
-            )
+        ]
+    }
+
+    for attempt in range(1, _LIFECYCLE_PUT_MAX_ATTEMPTS + 1):
+        if _lifecycle_rule_matches(
+            await get_bucket_lifecycle(bucket),
+            rule_id=rule_id,
+            expiration_days=expiration_days,
+        ):
+            if attempt == 1:
+                logger.debug(
+                    "Bucket lifecycle rule already configured",
+                    bucket=bucket,
+                    rule_id=rule_id,
+                    expiration_days=expiration_days,
+                )
+            else:
+                logger.info(
+                    "Bucket lifecycle already configured by concurrent replica",
+                    bucket=bucket,
+                    rule_id=rule_id,
+                    expiration_days=expiration_days,
+                    attempt=attempt,
+                )
+            return
+
+        conflict: ClientError | None = None
+        try:
+            async with get_storage_client() as s3_client:
+                await s3_client.put_bucket_lifecycle_configuration(
+                    Bucket=bucket,
+                    LifecycleConfiguration=lifecycle_config,
+                )
+        except ClientError as e:
+            error_code = e.response.get("Error", {}).get("Code")
+            if error_code != "OperationAborted":
+                logger.error(
+                    "Failed to configure bucket lifecycle",
+                    bucket=bucket,
+                    error=str(e),
+                )
+                raise
+            conflict = e
+        else:
             logger.info(
                 "Configured bucket lifecycle",
                 bucket=bucket,
                 rule_id=rule_id,
                 expiration_days=expiration_days,
             )
-        except ClientError as e:
+            return
+
+        if attempt >= _LIFECYCLE_PUT_MAX_ATTEMPTS:
+            if _lifecycle_rule_matches(
+                await get_bucket_lifecycle(bucket),
+                rule_id=rule_id,
+                expiration_days=expiration_days,
+            ):
+                logger.info(
+                    "Bucket lifecycle already configured by concurrent replica",
+                    bucket=bucket,
+                    rule_id=rule_id,
+                    expiration_days=expiration_days,
+                    attempt=attempt,
+                )
+                return
             logger.error(
-                "Failed to configure bucket lifecycle",
+                "Failed to configure bucket lifecycle after retries",
                 bucket=bucket,
-                error=str(e),
+                attempts=attempt,
+                error=str(conflict),
             )
-            raise
+            raise conflict
+
+        base_delay = _LIFECYCLE_PUT_BASE_DELAY_SECONDS * (2 ** (attempt - 1))
+        delay = random.uniform(base_delay * 0.5, base_delay * 1.5)
+        logger.warning(
+            "Retrying bucket lifecycle configuration after conflict",
+            bucket=bucket,
+            rule_id=rule_id,
+            attempt=attempt,
+            max_attempts=_LIFECYCLE_PUT_MAX_ATTEMPTS,
+            delay_seconds=round(delay, 3),
+        )
+        await asyncio.sleep(delay)
 
 
 def _rewrite_presigned_endpoint(url: str) -> str:
@@ -732,7 +879,7 @@ async def upload_file(
 
     try:
         async with get_storage_client() as s3_client:
-            kwargs = {
+            kwargs: PutObjectRequestTypeDef = {
                 "Bucket": bucket,
                 "Key": key,
                 "Body": content,
@@ -740,7 +887,7 @@ async def upload_file(
             if content_type:
                 kwargs["ContentType"] = content_type
 
-            await s3_client.put_object(**kwargs)  # ty: ignore[invalid-argument-type]
+            await s3_client.put_object(**kwargs)
             logger.info(
                 "File uploaded successfully",
                 key=log_key,
@@ -873,7 +1020,7 @@ async def copy_file(
 
     try:
         async with get_storage_client() as s3_client:
-            kwargs = {
+            kwargs: CopyObjectRequestTypeDef = {
                 "Bucket": bucket,
                 "Key": destination_key,
                 "CopySource": {"Bucket": bucket, "Key": source_key},
@@ -882,7 +1029,7 @@ async def copy_file(
                 kwargs["ContentType"] = content_type
                 kwargs["MetadataDirective"] = "REPLACE"
 
-            await s3_client.copy_object(**kwargs)  # ty: ignore[invalid-argument-type]
+            await s3_client.copy_object(**kwargs)
             logger.info(
                 "File copied successfully",
                 source_key=log_source_key,
@@ -1103,7 +1250,10 @@ async def open_download_stream(
                 error_code=error_code,
                 error_type=type(e).__name__,
             )
-            raise StorageDownloadError(error_code=error_code) from None
+            raise StorageDownloadError(
+                error_code=error_code,
+                retryable=_is_retryable_download_client_error(e, error_code=error_code),
+            ) from None
         logger.error(
             "Failed to open download stream",
             key=key,
@@ -1121,7 +1271,10 @@ async def open_download_stream(
             error_code=None,
             error_type=type(e).__name__,
         )
-        raise StorageDownloadError(error_code=None) from None
+        raise StorageDownloadError(
+            error_code=None,
+            retryable=_is_retryable_download_botocore_error(e),
+        ) from None
 
 
 async def download_file_to_path(
