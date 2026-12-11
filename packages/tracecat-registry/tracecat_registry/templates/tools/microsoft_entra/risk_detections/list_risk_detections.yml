@@ -53,7 +53,7 @@ definition:
       description: Microsoft Graph API version.
       default: "v1.0"
   steps:
-    - ref: list_risk_detections
+    - ref: request
       action: core.http_request
       args:
         url: ${{ inputs.base_url || VARS.microsoft_entra.base_url || "https://graph.microsoft.com" }}/${{ inputs.api_version }}/identityProtection/riskDetections
@@ -65,4 +65,4 @@ definition:
           $select: ${{ FN.join(inputs.select, ",") if inputs.select else None }}
           $top: ${{ inputs.top }}
           $skiptoken: ${{ inputs.skip_token if inputs.skip_token else None }}
-  returns: ${{ steps.list_risk_detections.result }}
+  returns: ${{ steps.request.result }}

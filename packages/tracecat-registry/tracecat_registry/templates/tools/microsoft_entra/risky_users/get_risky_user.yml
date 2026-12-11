@@ -41,11 +41,11 @@ definition:
       description: Microsoft Graph API version.
       default: "v1.0"
   steps:
-    - ref: get_risky_user
+    - ref: request
       action: core.http_request
       args:
         url: ${{ inputs.base_url || VARS.microsoft_entra.base_url || "https://graph.microsoft.com" }}/${{ inputs.api_version }}/identityProtection/riskyUsers/${{ FN.url_encode(inputs.riskyUserId) }}
         method: GET
         headers:
           Authorization: Bearer ${{ SECRETS.microsoft_entra_oauth.MICROSOFT_ENTRA_USER_TOKEN || SECRETS.microsoft_entra_oauth.MICROSOFT_ENTRA_SERVICE_TOKEN }}
-  returns: ${{ steps.get_risky_user.result }}
+  returns: ${{ steps.request.result }}

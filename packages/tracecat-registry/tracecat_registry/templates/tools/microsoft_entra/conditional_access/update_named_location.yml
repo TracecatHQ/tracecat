@@ -55,7 +55,7 @@ definition:
       description: Microsoft Graph API version.
       default: "v1.0"
   steps:
-    - ref: update_named_location
+    - ref: request
       action: core.http_request
       args:
         url: ${{ inputs.base_url || VARS.microsoft_entra.base_url || "https://graph.microsoft.com" }}/${{ inputs.api_version }}/identity/conditionalAccess/namedLocations/${{ FN.url_encode(inputs.namedLocationId) }}
@@ -63,4 +63,4 @@ definition:
         headers:
           Authorization: Bearer ${{ SECRETS.microsoft_entra_oauth.MICROSOFT_ENTRA_USER_TOKEN || SECRETS.microsoft_entra_oauth.MICROSOFT_ENTRA_SERVICE_TOKEN }}
         payload: ${{ inputs.payload }}
-  returns: ${{ steps.update_named_location.result }}
+  returns: ${{ steps.request.result }}

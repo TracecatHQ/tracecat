@@ -42,7 +42,7 @@ definition:
       description: Microsoft Graph API version.
       default: "v1.0"
   steps:
-    - ref: dismiss_risky_users
+    - ref: request
       action: core.http_request
       args:
         url: ${{ inputs.base_url || VARS.microsoft_entra.base_url || "https://graph.microsoft.com" }}/${{ inputs.api_version }}/identityProtection/riskyUsers/dismiss
@@ -51,4 +51,4 @@ definition:
           Authorization: Bearer ${{ SECRETS.microsoft_entra_oauth.MICROSOFT_ENTRA_USER_TOKEN || SECRETS.microsoft_entra_oauth.MICROSOFT_ENTRA_SERVICE_TOKEN }}
         payload:
           userIds: ${{ inputs.userIds }}
-  returns: ${{ steps.dismiss_risky_users.result }}
+  returns: ${{ steps.request.result }}

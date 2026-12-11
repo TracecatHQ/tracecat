@@ -41,17 +41,21 @@ definition:
     base_url:
       type: str | None
       description: >-
-        Microsoft Graph v1.0 API root. If omitted, uses the workspace
-        variable `microsoft_intune.base_url`, then
-        https://graph.microsoft.com/v1.0. National clouds:
-        https://graph.microsoft.us/v1.0 (US Government L4) and
-        https://dod-graph.microsoft.us/v1.0 (US Government L5 DOD).
+        Microsoft Graph host, without the API version. If omitted, uses the
+        workspace variable `microsoft_intune.base_url`, then
+        https://graph.microsoft.com. National clouds:
+        https://graph.microsoft.us (US Government L4) and
+        https://dod-graph.microsoft.us (US Government L5 DOD).
       default: null
+    api_version:
+      type: str
+      description: Microsoft Graph API version.
+      default: "v1.0"
   steps:
-    - ref: list_managed_devices
+    - ref: request
       action: core.http_request
       args:
-        url: ${{ inputs.base_url || VARS.microsoft_intune.base_url || "https://graph.microsoft.com/v1.0" }}/deviceManagement/managedDevices
+        url: ${{ inputs.base_url || VARS.microsoft_intune.base_url || "https://graph.microsoft.com" }}/${{ inputs.api_version }}/deviceManagement/managedDevices
         method: GET
         headers:
           Authorization: Bearer ${{ SECRETS.microsoft_intune_oauth.MICROSOFT_INTUNE_USER_TOKEN || SECRETS.microsoft_intune_oauth.MICROSOFT_INTUNE_SERVICE_TOKEN }}
@@ -60,4 +64,4 @@ definition:
           $select: ${{ FN.join(inputs.select, ",") if inputs.select else None }}
           $top: ${{ inputs.top }}
           $skiptoken: ${{ inputs.skip_token if inputs.skip_token else None }}
-  returns: ${{ steps.list_managed_devices.result }}
+  returns: ${{ steps.request.result }}

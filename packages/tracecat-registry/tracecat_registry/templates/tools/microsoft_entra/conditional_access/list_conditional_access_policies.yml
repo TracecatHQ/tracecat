@@ -60,7 +60,7 @@ definition:
       description: Microsoft Graph API version.
       default: "v1.0"
   steps:
-    - ref: list_conditional_access_policies
+    - ref: request
       action: core.http_request
       args:
         url: ${{ inputs.base_url || VARS.microsoft_entra.base_url || "https://graph.microsoft.com" }}/${{ inputs.api_version }}/identity/conditionalAccess/policies
@@ -75,4 +75,4 @@ definition:
           $top: ${{ inputs.top }}
           $skip: ${{ inputs.skip }}
           $count: ${{ "true" if inputs.count else None }}
-  returns: ${{ steps.list_conditional_access_policies.result }}
+  returns: ${{ steps.request.result }}
