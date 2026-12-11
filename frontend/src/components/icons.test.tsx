@@ -323,7 +323,7 @@ describe("Swif registry icon mappings", () => {
 describe("Push Security registry icon mappings", () => {
   it.each([
     "tools.push_security",
-    "tools.push_security.block_browser_extension",
+    "tools.push_security.get_control_configuration",
   ])("renders the Push Security mark for %s", (key) => {
     expect(svgTitle(getIcon(key))).toBe("Push Security")
   })

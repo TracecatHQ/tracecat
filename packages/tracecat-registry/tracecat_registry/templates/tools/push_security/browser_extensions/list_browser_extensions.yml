@@ -25,8 +25,7 @@ definition:
       default: null
     deploymentMode:
       type: str | None
-      description: "Filter by deployment mode."
-      enum: [MANAGED, DEVELOPMENT, MANUAL, SIDELOAD, OTHER]
+      description: "Filter by deployment mode. Allowed values: MANAGED, DEVELOPMENT, MANUAL, SIDELOAD, OTHER."
       default: null
     permissions:
       type: list[str] | None

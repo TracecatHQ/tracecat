@@ -21,13 +21,11 @@ definition:
       default: null
     browser:
       type: str | None
-      description: "Filter by browser type."
-      enum: [CHROME, FIREFOX, EDGE, SAFARI, OPERA, BRAVE, ARC, ISLAND, PRISMA_ACCESS, ATLAS, COMET, DIA, UNKNOWN]
+      description: "Filter by browser type. Allowed values: CHROME, FIREFOX, EDGE, SAFARI, OPERA, BRAVE, ARC, ISLAND, PRISMA_ACCESS, ATLAS, COMET, DIA, UNKNOWN."
       default: null
     os:
       type: str | None
-      description: "Filter by operating system."
-      enum: [MACOS, WINDOWS, LINUX, CHROME_OS, IOS, ANDROID, UNKNOWN]
+      description: "Filter by operating system. Allowed values: MACOS, WINDOWS, LINUX, CHROME_OS, IOS, ANDROID, UNKNOWN."
       default: null
     lastOnlineTimestampAfter:
       type: int | None

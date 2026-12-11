@@ -17,18 +17,15 @@ definition:
       default: null
     severity:
       type: str | None
-      description: "Filter by severity."
-      enum: [LOW, MEDIUM, HIGH, CRITICAL]
+      description: "Filter by severity. Allowed values: LOW, MEDIUM, HIGH, CRITICAL."
       default: null
     detectionType:
       type: str | None
-      description: "Filter by detection type."
-      enum: [BLOCKED_URL, CUSTOM, PHISHING, MALICIOUS_BROWSER_EXTENSION, MALWARE_DELIVERY, STOLEN_CREDENTIALS]
+      description: "Filter by detection type. Allowed values: BLOCKED_URL, CUSTOM, PHISHING, MALICIOUS_BROWSER_EXTENSION, MALWARE_DELIVERY, STOLEN_CREDENTIALS."
       default: null
     response:
       type: str | None
-      description: "Filter by the response taken."
-      enum: [BLOCKED, EMPLOYEE_IGNORED_WARNING, EMPLOYEE_WARNED, NOT_BLOCKED]
+      description: "Filter by the response taken. Allowed values: BLOCKED, EMPLOYEE_IGNORED_WARNING, EMPLOYEE_WARNED, NOT_BLOCKED."
       default: null
     classification:
       type: str | None
