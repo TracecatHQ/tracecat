@@ -7,6 +7,9 @@ import httpx
 import pytest
 from botocore.exceptions import EndpointConnectionError
 from sqlalchemy.exc import OperationalError
+from temporalio.exceptions import ApplicationError
+from tracecat_ee.secrets.errors import SecretResolutionError
+from tracecat_ee.tunnels.routing import TunnelRouteError
 
 from tracecat.exceptions import (
     EntitlementRequired,
@@ -14,7 +17,13 @@ from tracecat.exceptions import (
     LoopExecutionError,
     TracecatExpressionError,
 )
-from tracecat.executor.error_policy import classify_execute_action_error
+from tracecat.executor.error_policy import (
+    classify_execute_action_decision,
+    classify_execute_action_error,
+    classify_prepare_shared_context_error,
+    executor_backend_initialization_error_classification,
+    result_persistence_error_classification,
+)
 from tracecat.executor.platform_errors import (
     ActionGatewayUnavailableError,
     PlatformConfigurationError,
@@ -38,6 +47,8 @@ from tracecat.sandbox.exceptions import (
     raise_for_sandbox_error_code,
 )
 from tracecat.sandbox.types import SandboxErrorCode
+from tracecat.secrets.enums import SecretResolutionErrorCode
+from tracecat.temporal.exceptions import UserError
 
 
 def _iteration_error(cause: Exception, *, index: int) -> ExecutionError:
@@ -340,3 +351,188 @@ def test_is_transient_db_error_excludes_auth_and_statement_timeouts(
     expected: bool,
 ) -> None:
     assert is_transient_db_error(error) is expected
+
+
+def test_unclassified_platform_application_error_fallback_is_non_retryable() -> None:
+    """Unclassified ApplicationErrors fail fast instead of looping under max_attempts=0."""
+    raw = ApplicationError("unexpected internal error", non_retryable=False)
+
+    decision = classify_execute_action_decision(raw, action_name="core.http_request")
+
+    assert decision.classification.owner is RuntimeErrorOwner.PLATFORM
+    assert decision.classification.kind is RuntimeErrorKind.RUNTIME_UNCLASSIFIED
+    assert decision.classification.retry_disposition is RetryDisposition.NON_RETRYABLE
+    assert decision.charges_user_retry_budget is False
+
+
+def test_unclassified_user_error_application_error_remains_retryable_user_budget() -> (
+    None
+):
+    raw = ApplicationError("user failure", type=UserError.__name__, non_retryable=False)
+
+    decision = classify_execute_action_decision(raw, action_name="core.http_request")
+
+    assert decision.classification.owner is RuntimeErrorOwner.USER
+    assert decision.classification.retry_disposition is RetryDisposition.RETRYABLE
+    assert decision.charges_user_retry_budget is True
+
+
+def test_mixed_for_each_retryable_batch_charges_user_budget_while_keeping_platform_owner() -> (
+    None
+):
+    """A batch with a retryable user error + retryable platform error must charge user budget."""
+    mixed = LoopExecutionError(
+        [
+            _iteration_error(_lease_contention(), index=0),
+            _iteration_error(
+                SandboxWorkloadError("timeout", error_code=SandboxErrorCode.TIMEOUT),
+                index=1,
+            ),
+        ]
+    )
+
+    decision = classify_execute_action_decision(mixed, action_name="core.http_request")
+
+    assert decision.classification.owner is RuntimeErrorOwner.PLATFORM
+    assert decision.classification.retry_disposition is RetryDisposition.RETRYABLE
+    assert decision.charges_user_retry_budget is True
+
+
+def test_pure_platform_retryable_for_each_does_not_charge_user_budget() -> None:
+    pure_platform = LoopExecutionError(
+        [
+            _iteration_error(_lease_contention(), index=0),
+            _iteration_error(ActionGatewayUnavailableError(), index=1),
+        ]
+    )
+
+    decision = classify_execute_action_decision(
+        pure_platform, action_name="core.http_request"
+    )
+
+    assert decision.classification.owner is RuntimeErrorOwner.PLATFORM
+    assert decision.classification.retry_disposition is RetryDisposition.RETRYABLE
+    assert decision.charges_user_retry_budget is False
+
+
+@pytest.mark.parametrize(
+    ("error", "expected_retryable"),
+    [
+        pytest.param(
+            OperationalError(
+                "SELECT 1", {}, asyncpg.ConnectionFailureError("lost conn")
+            ),
+            True,
+            id="transient-db",
+        ),
+        pytest.param(
+            EndpointConnectionError(endpoint_url="https://sts.example.com"),
+            True,
+            id="boto-connection",
+        ),
+        pytest.param(
+            httpx.ConnectTimeout("timeout"),
+            True,
+            id="httpx-timeout",
+        ),
+        pytest.param(
+            SecretResolutionError(
+                SecretResolutionErrorCode.THROTTLED,
+                alias="s",
+                environment="default",
+                provider_label="AWS",
+            ),
+            True,
+            id="secret-throttled",
+        ),
+        pytest.param(
+            SecretResolutionError(
+                SecretResolutionErrorCode.UNAVAILABLE,
+                alias="s",
+                environment="default",
+                provider_label="Azure Key Vault",
+                vendor_code="http_503",
+            ),
+            True,
+            id="secret-unavailable-503",
+        ),
+        pytest.param(
+            SecretResolutionError(
+                SecretResolutionErrorCode.UNAVAILABLE,
+                alias="s",
+                environment="default",
+                provider_label="Bitwarden",
+                vendor_code="server_not_public",
+            ),
+            False,
+            id="secret-server-not-public",
+        ),
+        pytest.param(
+            SecretResolutionError(
+                SecretResolutionErrorCode.UNAVAILABLE,
+                alias="s",
+                environment="default",
+                provider_label="Azure Key Vault",
+                vendor_code="dns_failed",
+            ),
+            False,
+            id="secret-dns-failed",
+        ),
+        pytest.param(
+            SecretResolutionError(
+                SecretResolutionErrorCode.AUTH_FAILED,
+                alias="s",
+                environment="default",
+                provider_label="Azure Key Vault",
+            ),
+            False,
+            id="secret-auth-failed",
+        ),
+        pytest.param(
+            TunnelRouteError("tunnel missing"),
+            False,
+            id="tunnel-route-config",
+        ),
+        pytest.param(
+            ValueError("bad config"),
+            False,
+            id="plain-value-error",
+        ),
+    ],
+)
+def test_classify_prepare_shared_context_error_allowlist(
+    error: Exception,
+    expected_retryable: bool,
+) -> None:
+    classification = classify_prepare_shared_context_error(error)
+    if expected_retryable:
+        assert classification is not None
+        assert classification.owner is RuntimeErrorOwner.PLATFORM
+        assert classification.kind is RuntimeErrorKind.EXECUTOR_PREPARATION_FAILED
+        assert classification.retry_disposition is RetryDisposition.RETRYABLE
+    else:
+        assert classification is None
+
+
+def test_result_persistence_error_stays_non_retryable_on_execute_action() -> None:
+    """Preserves tc#4623 handoff so execute_action never re-runs user code on S3 persist fail."""
+    classification = result_persistence_error_classification(
+        EndpointConnectionError(endpoint_url="https://s3.example.com")
+    )
+    assert classification.owner is RuntimeErrorOwner.PLATFORM
+    assert (
+        classification.kind
+        is RuntimeErrorKind.STORAGE_PERSISTENCE_TRANSPORT_UNAVAILABLE
+    )
+    assert classification.retry_disposition is RetryDisposition.NON_RETRYABLE
+
+
+def test_backend_initialization_error_is_retryable_platform_error() -> None:
+    classification = executor_backend_initialization_error_classification(
+        RuntimeError("Executor backend not initialized")
+    )
+    assert classification.owner is RuntimeErrorOwner.PLATFORM
+    assert (
+        classification.kind is RuntimeErrorKind.EXECUTOR_BACKEND_INITIALIZATION_FAILED
+    )
+    assert classification.retry_disposition is RetryDisposition.RETRYABLE

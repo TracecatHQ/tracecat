@@ -34,6 +34,57 @@ from tracecat.runtime.errors import (
 from tracecat.temporal.error_chain import iter_error_chain
 
 ERROR_TRANSPORT_DETAIL_SCHEMA = "tracecat.temporal_error.v1"
+WORKFLOW_USER_RETRY_MARKER_SCHEMA = "tracecat.workflow_user_retry.v1"
+
+
+class WorkflowUserRetryMarker(BaseModel):
+    """Transport marker signaling the workflow to own user-level retries.
+
+    Attached when an executor activity fails with a retryable user-budget error
+    under workflow-owned user retries (Design X1): Temporal receives
+    ``non_retryable=True`` so activity retries stop immediately, while
+    ``RuntimeErrorClassification.retry_disposition`` remains ``RETRYABLE`` and
+    this marker instructs ``DSLWorkflow`` to sleep and re-dispatch within the
+    action's user retry budget.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True, serialize_by_alias=True)
+
+    schema_: Literal["tracecat.workflow_user_retry.v1"] = Field(
+        default=WORKFLOW_USER_RETRY_MARKER_SCHEMA, alias="schema"
+    )
+    retry_delay_seconds: float | None = Field(default=None)
+
+
+def build_workflow_user_retry_marker(
+    *, retry_delay_seconds: float | None = None
+) -> WorkflowUserRetryMarker:
+    """Build a transport marker signaling workflow-owned user retry handling."""
+    return WorkflowUserRetryMarker(retry_delay_seconds=retry_delay_seconds)
+
+
+def _parse_workflow_user_retry_marker(
+    value: object,
+) -> WorkflowUserRetryMarker | None:
+    if isinstance(value, WorkflowUserRetryMarker):
+        return value
+    try:
+        return WorkflowUserRetryMarker.model_validate(value)
+    except ValidationError:
+        return None
+
+
+def extract_workflow_user_retry_marker(
+    error: BaseException,
+) -> WorkflowUserRetryMarker | None:
+    """Extract the workflow-owned user-retry marker from an exception chain."""
+    for current in iter_error_chain(error, include_implicit_context=False):
+        if not isinstance(current, ApplicationError):
+            continue
+        for detail in current.details:
+            if (marker := _parse_workflow_user_retry_marker(detail)) is not None:
+                return marker
+    return None
 
 
 class ErrorTransportDetail[DiagnosticT](BaseModel):
@@ -130,13 +181,16 @@ def application_error_from_classification(
     *details: Any,
     next_retry_delay: timedelta | None = None,
     capture: PlatformErrorCapture | None = None,
+    transport_non_retryable: bool | None = None,
 ) -> ApplicationError:
     """Build an ``ApplicationError`` from a runtime error classification.
 
     The passed classification is authoritative for message, type, and
-    retryability; detail order never overrides the caller's selection. Existing
-    details remain in their original order. If none is classified, a transport
-    detail without action diagnostics is appended.
+    retryability unless ``transport_non_retryable`` explicitly decouples the
+    Temporal transport flag from the business ``RetryDisposition`` (used by
+    workflow-owned user retries). Existing details remain in their original
+    order. If none is classified, a transport detail without action diagnostics
+    is appended.
     """
     transported_details = tuple(_serialized_detail(detail) for detail in details)
     if _classification_from_details(details) is None:
@@ -152,7 +206,11 @@ def application_error_from_classification(
     ):
         transported_details = (*transported_details, capture.model_dump(mode="json"))
 
-    non_retryable = classification.retry_disposition is RetryDisposition.NON_RETRYABLE
+    non_retryable = (
+        transport_non_retryable
+        if transport_non_retryable is not None
+        else classification.retry_disposition is RetryDisposition.NON_RETRYABLE
+    )
     if non_retryable and next_retry_delay is not None:
         raise ValueError("A non-retryable error cannot set next_retry_delay")
 
@@ -170,6 +228,7 @@ def raise_application_error_from_classification(
     *details: Any,
     next_retry_delay: timedelta | None = None,
     capture: PlatformErrorCapture | None = None,
+    transport_non_retryable: bool | None = None,
 ) -> Never:
     """Raise a classified error without serializing the active exception context.
 
@@ -182,6 +241,7 @@ def raise_application_error_from_classification(
         *details,
         next_retry_delay=next_retry_delay,
         capture=capture,
+        transport_non_retryable=transport_non_retryable,
     ) from None
 
 
@@ -387,7 +447,10 @@ def _classifications_from_payload(
 
 
 def _serialized_detail(detail: Any) -> Any:
-    if isinstance(detail, ErrorTransportDetail | PlatformErrorCapture):
+    if isinstance(
+        detail,
+        ErrorTransportDetail | PlatformErrorCapture | WorkflowUserRetryMarker,
+    ):
         return detail.model_dump(mode="json")
     return detail
 

@@ -5,6 +5,7 @@ import uuid
 from collections.abc import Mapping
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta, tzinfo
+from typing import Any, cast
 from uuid import UUID
 
 import pytest
@@ -2070,3 +2071,79 @@ async def test_get_workspace_variables_sends_no_statements_without_names(
     assert skipped == 0
     # RLS set_config once, then the variable SELECT.
     assert fetched == 2
+
+
+@pytest.mark.anyio
+async def test_for_each_short_circuits_on_shared_prepare_failure(mocker) -> None:
+    """A shared prepare failure in a 20-item for_each calls resolve and Sentry once."""
+    from tracecat.contexts import ctx_role
+    from tracecat.exceptions import LoopExecutionError
+    from tracecat.runtime.errors import (
+        RetryDisposition,
+        RuntimeErrorKind,
+        RuntimeErrorOwner,
+    )
+
+    role = _expression_policy_role("tracecat-executor")
+    role = role.model_copy(update={"scopes": frozenset({"action:*:execute"})})
+    wf_id = WorkflowUUID.new_uuid4()
+    exec_context = cast(
+        Any,
+        {**create_default_execution_context(), "TRIGGER": {"items": list(range(20))}},
+    )
+    run_input = RunActionInput(
+        task=ActionStatement(
+            ref="loop_step",
+            action="core.transform.reshape",
+            args={"x": "${{ var.item }}"},
+            for_each="${{ for var.item in TRIGGER.items }}",
+        ),
+        exec_context=create_default_execution_context(),
+        run_context=RunContext(
+            wf_id=wf_id,
+            wf_exec_id=generate_exec_id(wf_id),
+            wf_run_id=uuid.uuid4(),
+            environment="default",
+            logical_time=datetime.now(UTC),
+        ),
+        registry_lock=RegistryLock(
+            origins={"tracecat_registry": "v1"},
+            actions={"core.transform.reshape": "tracecat_registry"},
+        ),
+    ).model_copy(update={"exec_context": exec_context})
+
+    mocker.patch.object(
+        executor_service.registry_resolver,
+        "prefetch_lock",
+        new=mocker.AsyncMock(return_value=None),
+    )
+    resolve_mock = mocker.patch.object(
+        executor_service,
+        "resolve_shared_action_context",
+        new=mocker.AsyncMock(side_effect=ConnectionError("db down")),
+    )
+    capture_mock = mocker.patch.object(
+        executor_service,
+        "capture_activity_failure",
+        return_value=None,
+    )
+
+    token = ctx_role.set(role)
+    try:
+        with pytest.raises(LoopExecutionError) as exc_info:
+            await executor_service.dispatch_action(
+                backend=mocker.MagicMock(),
+                input=run_input,
+                max_concurrency=4,
+            )
+    finally:
+        ctx_role.reset(token)
+
+    assert resolve_mock.await_count == 1
+    assert capture_mock.call_count == 1
+    assert len(exc_info.value.loop_errors) == 1
+    classification = exc_info.value.loop_errors[0].classification
+    assert classification is not None
+    assert classification.owner is RuntimeErrorOwner.PLATFORM
+    assert classification.kind is RuntimeErrorKind.EXECUTOR_PREPARATION_FAILED
+    assert classification.retry_disposition is RetryDisposition.RETRYABLE

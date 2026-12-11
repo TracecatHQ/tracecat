@@ -2,7 +2,23 @@
 
 from __future__ import annotations
 
+import socket
+from dataclasses import dataclass
+
+import aiohttp
+import httpx
+from botocore.exceptions import (
+    ConnectionError as BotoConnectionError,
+)
+from botocore.exceptions import (
+    HTTPClientError as BotoHTTPClientError,
+)
+from botocore.exceptions import (
+    IncompleteReadError as BotoIncompleteReadError,
+)
 from temporalio.exceptions import ApplicationError
+from tracecat_ee.secrets.errors import SecretResolutionError
+from tracecat_ee.tunnels.routing import TunnelRouteError
 
 from tracecat import config
 from tracecat.exceptions import (
@@ -12,6 +28,7 @@ from tracecat.exceptions import (
     ScopeDeniedError,
     TracecatExpressionError,
 )
+from tracecat.executor.platform_errors import is_transient_db_error
 from tracecat.executor.registry_artifacts import (
     RegistryArtifactCacheCapacityError,
     RegistryArtifactCacheLeaseContentionError,
@@ -22,6 +39,7 @@ from tracecat.runtime.errors import (
     RetryDisposition,
     RuntimeErrorClassification,
     RuntimeErrorKind,
+    RuntimeErrorOwner,
     TracecatRuntimeError,
     select_error_classification,
 )
@@ -31,12 +49,29 @@ from tracecat.sandbox.exceptions import (
     sandbox_resource_limit_message,
 )
 from tracecat.sandbox.types import SandboxErrorCode
+from tracecat.secrets.enums import is_transient_action_secret_resolution_error
 from tracecat.storage.utils import is_retryable_storage_transport_error
 from tracecat.temporal.errors import (
     extract_error_classification,
     iter_error_chain,
 )
 from tracecat.temporal.exceptions import UserError
+
+
+@dataclass(frozen=True, slots=True)
+class ActionErrorDecision:
+    """Classified action error together with its X1 retry-budget ownership.
+
+    ``classification`` preserves platform-first ownership for attribution and
+    alerting. ``charges_user_retry_budget`` is True only for retryable failures
+    that include a user-owned failure (including mixed ``for_each`` batches with
+    both a retryable user error and a retryable platform error), so mixed
+    batches cannot loop forever under uncapped platform retries without
+    charging the action's user retry budget.
+    """
+
+    classification: RuntimeErrorClassification
+    charges_user_retry_budget: bool
 
 
 def chained_error_classification(
@@ -135,24 +170,31 @@ def _execution_error_classification(
     )
 
 
-def _loop_error_classification(
+def _loop_error_decision(
     error: LoopExecutionError,
-) -> RuntimeErrorClassification:
-    """Select ownership separately from aggregate loop retryability.
+) -> ActionErrorDecision:
+    """Select ownership separately from aggregate retryability and user budget.
 
     A retry re-executes the entire for-each batch, so every failed iteration must
     be retryable before the aggregate may be retried. Ownership remains selected
     independently, with platform failures taking precedence for attribution.
+    When a retryable batch contains any user-owned failure alongside platform
+    failures, ``charges_user_retry_budget`` is True so X1 bounds retries by the
+    action's user retry budget instead of looping forever under platform retry.
     """
     candidates = tuple(
         _execution_error_classification(loop_error) for loop_error in error.loop_errors
     )
     if not candidates:
-        return RuntimeErrorClassification.user(
+        classification = RuntimeErrorClassification.user(
             kind=RuntimeErrorKind.ACTION_EXECUTION_FAILED,
             message=str(error),
             retry_disposition=RetryDisposition.RETRYABLE,
             cause=error,
+        )
+        return ActionErrorDecision(
+            classification=classification,
+            charges_user_retry_budget=True,
         )
 
     selected = select_error_classification(candidates)
@@ -164,7 +206,22 @@ def _loop_error_classification(
         )
         else RetryDisposition.NON_RETRYABLE
     )
-    return selected.model_copy(update={"retry_disposition": aggregate_retry})
+    classification = selected.model_copy(update={"retry_disposition": aggregate_retry})
+    has_user_failure = any(
+        candidate.owner is RuntimeErrorOwner.USER for candidate in candidates
+    )
+    return ActionErrorDecision(
+        classification=classification,
+        charges_user_retry_budget=(
+            aggregate_retry is RetryDisposition.RETRYABLE and has_user_failure
+        ),
+    )
+
+
+def _loop_error_classification(
+    error: LoopExecutionError,
+) -> RuntimeErrorClassification:
+    return _loop_error_decision(error).classification
 
 
 def _application_error_classification(
@@ -186,11 +243,32 @@ def _application_error_classification(
             retry_disposition=retry_disposition,
             cause=error,
         )
+    # Never retry unclassified platform ApplicationErrors indefinitely under
+    # uncapped platform retry; callers with retryable platform failures must
+    # attach an explicit RuntimeErrorClassification.
     return RuntimeErrorClassification.platform(
         kind=RuntimeErrorKind.RUNTIME_UNCLASSIFIED,
         message="Tracecat could not execute the action",
-        retry_disposition=retry_disposition,
+        retry_disposition=RetryDisposition.NON_RETRYABLE,
         cause=error,
+    )
+
+
+def classify_execute_action_decision(
+    error: Exception,
+    *,
+    action_name: str,
+) -> ActionErrorDecision:
+    """Classify an action error and determine whether retries charge user budget."""
+    if isinstance(error, LoopExecutionError):
+        return _loop_error_decision(error)
+    classification = classify_execute_action_error(error, action_name=action_name)
+    return ActionErrorDecision(
+        classification=classification,
+        charges_user_retry_budget=(
+            classification.retry_disposition is RetryDisposition.RETRYABLE
+            and classification.owner is RuntimeErrorOwner.USER
+        ),
     )
 
 
@@ -238,6 +316,63 @@ def classify_execute_action_error(
     )
 
 
+# Explicit platform transport/connection exception types that may escape
+# prefetch_lock or resolve_shared_action_context during a transient dependency
+# outage (cloud IAM/STS, network/HTTP transport). Database/pool errors are
+# checked via ``is_transient_db_error``; non-transport SDK/client errors,
+# SQL/data/schema bugs, and local filesystem errors fall through to None so
+# they fail fast instead of looping forever.
+_PLATFORM_PREPARE_IO_EXCEPTIONS: tuple[type[Exception], ...] = (
+    BotoConnectionError,
+    BotoHTTPClientError,
+    BotoIncompleteReadError,
+    aiohttp.ClientConnectionError,
+    aiohttp.ClientPayloadError,
+    httpx.TimeoutException,
+    httpx.NetworkError,
+    httpx.ProxyError,
+    httpx.RemoteProtocolError,
+    ConnectionError,
+    TimeoutError,
+    socket.gaierror,
+)
+
+
+def _is_retryable_prepare_io_error(error: Exception) -> bool:
+    """Return True for allowlisted transient prepare-stage platform I/O failures."""
+    if isinstance(error, SecretResolutionError):
+        return is_transient_action_secret_resolution_error(
+            error.code, error.vendor_code
+        )
+    if isinstance(error, TunnelRouteError):
+        return isinstance(error.__cause__, OSError)
+    if is_transient_db_error(error):
+        return True
+    return isinstance(error, _PLATFORM_PREPARE_IO_EXCEPTIONS)
+
+
+def classify_prepare_shared_context_error(
+    error: Exception,
+) -> RuntimeErrorClassification | None:
+    """Classify platform I/O failures during action context preparation.
+
+    Returns a retryable platform classification only for explicit transient
+    transport/connection types (DB/pool connection, provably transient external
+    secret store outages, HTTP/STS/tunnel transport errors). All other failures
+    return None so they remain non-retryable or user-owned.
+    """
+    if chained_error_classification(error) is not None:
+        return None
+    if not _is_retryable_prepare_io_error(error):
+        return None
+    return RuntimeErrorClassification.platform(
+        kind=RuntimeErrorKind.EXECUTOR_PREPARATION_FAILED,
+        message="Tracecat could not prepare the action context",
+        retry_disposition=RetryDisposition.RETRYABLE,
+        cause=error,
+    )
+
+
 def executor_backend_initialization_error_classification(
     error: Exception,
 ) -> RuntimeErrorClassification:
@@ -245,7 +380,7 @@ def executor_backend_initialization_error_classification(
     return RuntimeErrorClassification.platform(
         kind=RuntimeErrorKind.EXECUTOR_BACKEND_INITIALIZATION_FAILED,
         message="Tracecat could not initialize the action executor",
-        retry_disposition=RetryDisposition.NON_RETRYABLE,
+        retry_disposition=RetryDisposition.RETRYABLE,
         cause=error,
     )
 

@@ -8,7 +8,8 @@ from datetime import datetime
 from typing import Any, Protocol, TypedDict, runtime_checkable
 
 import aioboto3
-from botocore.exceptions import ClientError
+import botocore.session
+from botocore.exceptions import ClientError, ParamValidationError
 
 from tracecat.auth.types import Role
 from tracecat.dsl.schemas import RunContext
@@ -65,6 +66,15 @@ class SecretPreprocessor(Protocol):
         ...
 
 
+_VALID_AWS_STS_REGIONS: frozenset[str] = frozenset(
+    region
+    for partition in botocore.session.get_session().get_available_partitions()
+    for region in botocore.session.get_session().get_available_regions(
+        "sts", partition_name=partition
+    )
+)
+
+
 async def _assume_role_via_irsa(
     *,
     role_arn: str,
@@ -75,6 +85,9 @@ async def _assume_role_via_irsa(
     region_name: str | None = None,
 ) -> AssumedRoleCredentials:
     """Assume an AWS IAM role using the host IRSA identity."""
+    if region_name is not None and region_name not in _VALID_AWS_STS_REGIONS:
+        # Never echo the region value: it comes from a workspace secret.
+        raise TracecatCredentialsError("Invalid AWS region for STS role assumption")
     if role_session_name:
         session_name = role_session_name
     else:
@@ -100,6 +113,10 @@ async def _assume_role_via_irsa(
         code = e.response.get("Error", {}).get("Code", "Unknown")
         raise TracecatCredentialsError(
             f"Failed to assume AWS role via STS (error code {code})"
+        ) from e
+    except ParamValidationError as e:
+        raise TracecatCredentialsError(
+            "Invalid AWS STS role assumption parameters"
         ) from e
 
     creds = response["Credentials"]

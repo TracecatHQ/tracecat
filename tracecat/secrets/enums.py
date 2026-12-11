@@ -71,3 +71,48 @@ class SecretResolutionErrorCode(StrEnum):
     UNAVAILABLE = "unavailable"
     INVALID_REFERENCE = "invalid_reference"
     CREDENTIAL_MISSING = "credential_missing"
+
+
+# Codes that unambiguously indicate a transient external-store outage or
+# rate-limit. Uncapped platform-retry action preparation only retries codes
+# listed here (so new transient codes must be added explicitly) and fails fast
+# on revoked/invalid tenant credentials (AUTH_FAILED, ASSUME_ROLE_FAILED) and
+# unclassified errors (UNKNOWN).
+TRANSIENT_SECRET_RESOLUTION_ERROR_CODES: frozenset[SecretResolutionErrorCode] = (
+    frozenset(
+        {
+            SecretResolutionErrorCode.THROTTLED,
+            SecretResolutionErrorCode.TIMEOUT,
+            SecretResolutionErrorCode.UNAVAILABLE,
+        }
+    )
+)
+
+# Vendor codes emitted under UNAVAILABLE that reflect customer secret-store
+# configuration errors or deterministic child-process failures rather than a
+# transient provider outage. Never retried indefinitely under maximum_attempts=0.
+_NON_RETRYABLE_ACTION_UNAVAILABLE_VENDOR_CODES: frozenset[str] = frozenset(
+    {
+        "dns_failed",
+        "server_not_public",
+        "builder_error",
+        "spawn_failed",
+        "unparseable",
+        "missing_result",
+    }
+)
+
+
+def is_transient_action_secret_resolution_error(
+    code: SecretResolutionErrorCode,
+    vendor_code: str | None = None,
+) -> bool:
+    """Return whether an external secret failure is safely retryable in action prepare."""
+    if code not in TRANSIENT_SECRET_RESOLUTION_ERROR_CODES:
+        return False
+    if (
+        code is SecretResolutionErrorCode.UNAVAILABLE
+        and vendor_code in _NON_RETRYABLE_ACTION_UNAVAILABLE_VENDOR_CODES
+    ):
+        return False
+    return True

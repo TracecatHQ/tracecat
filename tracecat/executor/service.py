@@ -11,6 +11,7 @@ from typing import Any, cast
 from aiocache import Cache
 from pydantic import ValidationError
 from sqlalchemy import and_, or_, select, union_all
+from temporalio.exceptions import is_cancelled_exception
 from tracecat_ee.tunnels.routing import (
     TunnelRouteError,
     TunnelTarget,
@@ -43,6 +44,7 @@ from tracecat.dsl.schemas import (
     DSLEnvironment,
     ExecutionContext,
     RunActionInput,
+    RunContext,
     TaskResult,
     TemplateExecutionContext,
 )
@@ -55,7 +57,10 @@ from tracecat.exceptions import (
 )
 from tracecat.executor import registry_resolver
 from tracecat.executor.backends.base import ExecutorBackend
-from tracecat.executor.error_policy import chained_error_classification
+from tracecat.executor.error_policy import (
+    chained_error_classification,
+    classify_prepare_shared_context_error,
+)
 from tracecat.executor.minimal_runner import ActionTimeoutError
 from tracecat.executor.platform_errors import (
     PlatformConfigurationError,
@@ -89,14 +94,21 @@ from tracecat.identifiers import OrganizationID
 from tracecat.logger import logger
 from tracecat.observability.otel import platform_span
 from tracecat.observability.sentry import capture_activity_failure
+from tracecat.observability.types import PlatformErrorCapture
 from tracecat.registry.actions.schemas import TemplateActionDefinition
 from tracecat.registry.constants import DEFAULT_REGISTRY_ORIGIN
-from tracecat.runtime.errors import RuntimeErrorClassification, RuntimeErrorOwner
+from tracecat.registry.lock.types import RegistryLock
+from tracecat.runtime.errors import (
+    RuntimeErrorClassification,
+    RuntimeErrorKind,
+    RuntimeErrorOwner,
+    TracecatRuntimeError,
+)
 from tracecat.secrets import secrets_manager
 from tracecat.secrets.common import (
     apply_masks_object,
-    await_with_masked_errors,
     call_with_masked_errors,
+    mask_exception,
 )
 from tracecat.secrets.masking import SecretMaskCollector
 from tracecat.variables.schemas import VariableSearch
@@ -192,6 +204,79 @@ def _mint_action_executor_token(input: RunActionInput, role: Role) -> str:
 @dataclass
 class DispatchActionContext:
     role: Role
+
+
+class _PreparePlatformError(TracecatRuntimeError):
+    """Chainless platform I/O failure from the action prepare boundary.
+
+    Raised after exiting the catching handler so secret-bearing frames or
+    raw diagnostics cannot stay attached via ``__cause__`` / ``__context__``.
+    """
+
+    def __init__(
+        self,
+        classification: RuntimeErrorClassification,
+        *,
+        sentry_capture: PlatformErrorCapture | None = None,
+    ) -> None:
+        super().__init__(classification)
+        self.sentry_capture = sentry_capture
+
+
+class _LoopPrepareAborted(Exception):
+    """Internal signal that a peer for_each worker already failed shared prep."""
+
+
+def _wrap_prepare_io_error(error: Exception) -> _PreparePlatformError | None:
+    """Classify a prepare-stage platform I/O failure while its traceback is intact."""
+    classification = classify_prepare_shared_context_error(error)
+    if classification is None:
+        return None
+    sentry_capture = capture_activity_failure(error, classification)
+    return _PreparePlatformError(classification, sentry_capture=sentry_capture)
+
+
+async def _prefetch_lock_with_boundary(
+    lock: RegistryLock,
+    organization_id: OrganizationID,
+) -> None:
+    """Prefetch registry lock manifests, classifying platform I/O failures."""
+    platform_error: _PreparePlatformError | None = None
+    try:
+        await registry_resolver.prefetch_lock(lock, organization_id)
+        return
+    except Exception as e:
+        if is_cancelled_exception(e):
+            raise
+        if (platform_error := _wrap_prepare_io_error(e)) is None:
+            raise
+    raise platform_error
+
+
+async def _project_secret_env_with_boundary(
+    *,
+    secrets: dict[str, Any],
+    role: Role,
+    run_context: RunContext,
+    masks: set[str],
+) -> SecretEnvProjection:
+    """Project secret env with masking and platform I/O classification."""
+    platform_error: _PreparePlatformError | None = None
+    masked_error: Exception | None = None
+    try:
+        return await project_secret_env(
+            secrets=secrets, role=role, run_context=run_context
+        )
+    except Exception as e:
+        if is_cancelled_exception(e):
+            raise
+        if (platform_error := _wrap_prepare_io_error(e)) is None:
+            masked_error = mask_exception(e, masks)
+    if platform_error is not None:
+        raise platform_error
+    if masked_error is not None:
+        raise masked_error
+    raise RuntimeError("Unreachable secret env projection error state")
 
 
 @dataclass
@@ -870,9 +955,11 @@ async def resolve_shared_action_context(
 
     # Preprocessors handle live credentials (e.g. AWS STS), so their errors can
     # carry secret-derived values. invoke_once() has no mask set until the
-    # prepared context is returned, so fail closed here instead.
-    secret_projection = await await_with_masked_errors(
-        project_secret_env(secrets=secrets, role=role, run_context=input.run_context),
+    # prepared context is returned, so classify platform I/O or mask here.
+    secret_projection = await _project_secret_env_with_boundary(
+        secrets=secrets,
+        role=role,
+        run_context=input.run_context,
         masks=early_mask_values,
     )
 
@@ -1018,6 +1105,22 @@ def bind_action_context(
     )
 
 
+async def _resolve_shared_action_context_with_boundary(
+    input: RunActionInput,
+    role: Role,
+) -> SharedActionContext:
+    """Resolve shared action context, classifying platform I/O failures."""
+    platform_error: _PreparePlatformError | None = None
+    try:
+        return await resolve_shared_action_context(input, role)
+    except Exception as e:
+        if is_cancelled_exception(e):
+            raise
+        if (platform_error := _wrap_prepare_io_error(e)) is None:
+            raise
+    raise platform_error
+
+
 async def prepare_resolved_context(
     input: RunActionInput,
     role: Role,
@@ -1031,7 +1134,7 @@ async def prepare_resolved_context(
     Returns:
         PreparedContext containing ResolvedContext and mask_values for post-processing.
     """
-    shared = await resolve_shared_action_context(input, role)
+    shared = await _resolve_shared_action_context_with_boundary(input, role)
     return bind_action_context(shared, input, role)
 
 
@@ -1040,22 +1143,32 @@ class LoopActionContext:
     """Shares one resolved action context across a for_each loop's items.
 
     The first item resolves it under a lock; later items reuse it until
-    `refresh_at`, then the next item resolves a fresh one. When a resolution
-    fails or cannot be reused (it is partial or already near expiry), items
-    resolve in parallel without the lock, as they did before sharing, until a
-    reusable context comes back.
+    `refresh_at`, then the next item resolves a fresh one. When a resolved
+    context is already near expiry (`_unshareable`), items resolve without the
+    lock. When a resolution *fails*, the failure short-circuits all peer items
+    so an N-item loop never hammers a broken secret store/DB or floods Sentry.
     """
 
     role: Role
     _shared: SharedActionContext | None = field(default=None, repr=False)
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     _unshareable: bool = False
+    _prepare_failed: bool = False
+
+    @property
+    def prepare_failed(self) -> bool:
+        """Whether shared context preparation failed and aborted the loop."""
+        return self._prepare_failed
 
     async def prepare(self, input: RunActionInput) -> PreparedContext:
         """Prepare one item's context, resolving the shared part when stale."""
+        if self._prepare_failed:
+            raise _LoopPrepareAborted()
         shared = None
         if not self._unshareable:
             async with self._lock:
+                if self._prepare_failed:
+                    raise _LoopPrepareAborted()
                 # Items queued here while the holder found the context
                 # unshareable resolve outside the lock instead.
                 if not self._unshareable:
@@ -1063,15 +1176,19 @@ class LoopActionContext:
                     if shared is None or datetime.now(UTC) >= shared.refresh_at:
                         shared = await self._resolve(input)
         if shared is None:
+            if self._prepare_failed:
+                raise _LoopPrepareAborted()
             shared = await self._resolve(input)
         return bind_action_context(shared, input, self.role)
 
     async def _resolve(self, input: RunActionInput) -> SharedActionContext:
         """Resolve a fresh context and cache it if later items can reuse it."""
         try:
-            shared = await resolve_shared_action_context(input, self.role)
+            shared = await _resolve_shared_action_context_with_boundary(
+                input, self.role
+            )
         except Exception:
-            self._unshareable = True
+            self._prepare_failed = True
             raise
         self._unshareable = datetime.now(UTC) >= shared.refresh_at
         if not self._unshareable:
@@ -1115,7 +1232,7 @@ async def invoke_once(
         # normalized into ExecutionError and then ApplicationError at activity
         # boundaries.
         with platform_span("tracecat.action.prepare_context"):
-            await registry_resolver.prefetch_lock(
+            await _prefetch_lock_with_boundary(
                 input.registry_lock, role.organization_id
             )
 
@@ -1165,6 +1282,8 @@ async def invoke_once(
         if deadline is not None and asyncio.get_running_loop().time() >= deadline:
             raise ActionTimeoutError(_timeout_message(timeout))
 
+    except _LoopPrepareAborted:
+        raise
     except ExecutionError as e:
         # ExecutionError already has proper error info, just add loop context if needed
         if e.info is None:
@@ -1178,6 +1297,8 @@ async def invoke_once(
             sentry_capture=e.sentry_capture,
         )
     except Exception as e:
+        if is_cancelled_exception(e):
+            raise
         # Infrastructure errors need to be wrapped for consistent error handling
         exec_result = ExecutorActionErrorInfo.from_exc(e, action_name=action_name)
         classification = chained_error_classification(e)
@@ -1194,14 +1315,19 @@ async def invoke_once(
         # Drop the cause AND the context even with no masks: secret-derived
         # ACTIONS/var inputs mean the original can carry plaintext, and a
         # chained __cause__/__context__ is re-serialized downstream.
-        safe_error = ExecutionError(
-            info=exec_result,
-            classification=classification,
-            sentry_capture=(
+        sentry_capture = (
+            e.sentry_capture
+            if isinstance(e, _PreparePlatformError)
+            else (
                 capture_activity_failure(e, classification)
                 if classification is not None
                 else None
-            ),
+            )
+        )
+        safe_error = ExecutionError(
+            info=exec_result,
+            classification=classification,
+            sentry_capture=sentry_capture,
         )
     else:
         # Apply secret masking at root level only. Large action results can make
@@ -1292,11 +1418,12 @@ async def dispatch_action(
     results: dict[int, ExecutionResult] = {}
     loop_errors: dict[int, ExecutionError] = {}
     iteration_count = 0
+    prepare_aborted = False
 
     async def worker() -> None:
-        nonlocal iteration_count
+        nonlocal iteration_count, prepare_aborted
 
-        while True:
+        while not prepare_aborted and not loop_context.prepare_failed:
             try:
                 i, items = next(loop_items)
             except StopIteration:
@@ -1317,8 +1444,18 @@ async def dispatch_action(
                 results[i] = await invoke_once(
                     backend, new_input, ctx, iteration=i, loop_context=loop_context
                 )
+            except _LoopPrepareAborted:
+                prepare_aborted = True
+                return
             except ExecutionError as e:
                 loop_errors[i] = e
+                if loop_context.prepare_failed or (
+                    e.classification is not None
+                    and e.classification.kind
+                    is RuntimeErrorKind.EXECUTOR_PREPARATION_FAILED
+                ):
+                    prepare_aborted = True
+                    return
 
     try:
         async with asyncio.TaskGroup() as tg:
