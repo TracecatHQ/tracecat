@@ -1,0 +1,41 @@
+type: action
+definition:
+  title: List role members
+  description: List the users assigned to a role. Requires the `role:read:list_members:admin` granular scope.
+  display_group: Zoom
+  doc_url: https://developers.zoom.us/docs/api/accounts/#tag/roles/GET/roles/{roleId}/members
+  namespace: tools.zoom
+  name: list_role_members
+  secrets:
+  - type: oauth
+    provider_id: zoom
+    grant_type: client_credentials
+  expects:
+    roleId:
+      type: str
+      description: The role ID.
+    next_page_token:
+      type: str | None
+      description: The next page token from a previous response, used to paginate through large result sets. Expires after 15 minutes.
+      default: null
+    page_size:
+      type: int | None
+      description: The number of records returned within a single API call.
+      default: null
+    base_url:
+      type: str | None
+      description: Zoom REST API base URL. Defaults to the `zoom.base_url` workspace variable, then https://api.zoom.us/v2. Use https://api.zoomgov.com/v2 for Zoom for Government.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.zoom.base_url || "https://api.zoom.us/v2" }}/roles/${{ FN.url_encode(inputs.roleId) }}/members
+      method: GET
+      headers:
+        Authorization: Bearer ${{ SECRETS.zoom_oauth.ZOOM_SERVICE_TOKEN }}
+        Accept: application/json
+      params:
+        next_page_token: ${{ inputs.next_page_token }}
+        page_size: ${{ inputs.page_size }}
+  returns: ${{ steps.request.result }}

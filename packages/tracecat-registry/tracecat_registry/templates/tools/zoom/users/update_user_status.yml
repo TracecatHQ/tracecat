@@ -1,0 +1,45 @@
+type: action
+definition:
+  title: Update user status
+  description: Deactivate an active user or reactivate a deactivated user. Deactivation removes the user's licenses and prevents them from signing in. Requires the `user:update:status:admin` granular scope.
+  display_group: Zoom
+  doc_url: https://developers.zoom.us/docs/api/users/#tag/users/PUT/users/{userId}/status
+  namespace: tools.zoom
+  name: update_user_status
+  secrets:
+  - type: oauth
+    provider_id: zoom
+    grant_type: client_credentials
+  expects:
+    userId:
+      type: str
+      description: The user's ID or email address.
+    action:
+      type: str
+      description: 'The action to take: `activate`, `deactivate`, `clock_in`, or `clock_out`.'
+    transfer_events:
+      type: bool | None
+      description: Indicates whether to transfer Zoom Events hub assets. This option is supported only for user deactivation operations. When `transfer_events` is set to `true`, the `transfer_email` field is required. Deactivation fails for a user with upcoming Zoom Events unless their assets are transferred.
+      default: null
+    transfer_email:
+      type: str | None
+      description: The email address of the target user who will receive the Zoom Events hub assets transferred from the deactivated user. This field is required when `transfer_events` is set to `true`.
+      default: null
+    base_url:
+      type: str | None
+      description: Zoom REST API base URL. Defaults to the `zoom.base_url` workspace variable, then https://api.zoom.us/v2. Use https://api.zoomgov.com/v2 for Zoom for Government.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.zoom.base_url || "https://api.zoom.us/v2" }}/users/${{ FN.url_encode(inputs.userId) }}/status
+      method: PUT
+      headers:
+        Authorization: Bearer ${{ SECRETS.zoom_oauth.ZOOM_SERVICE_TOKEN }}
+        Accept: application/json
+      payload:
+        action: ${{ inputs.action }}
+        transfer_events: ${{ inputs.transfer_events }}
+        transfer_email: ${{ inputs.transfer_email }}
+  returns: ${{ steps.request.result }}

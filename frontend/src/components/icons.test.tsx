@@ -17,6 +17,7 @@ import {
   SnowflakeIcon,
   secretIcons,
   UDFIcons,
+  ZoomIcon,
 } from "@/components/icons"
 
 const DATABRICKS_RED = "#FF3621"
@@ -223,6 +224,22 @@ describe("action namespace icons", () => {
   it("falls back to a generic glyph for unregistered namespaces", () => {
     // Proves the assertions above are not satisfied by the generic fallback.
     expect(svgTitle(getIcon("tools.unregistered_vendor"))).toBeNull()
+  })
+})
+
+describe("Zoom brand mark", () => {
+  it("renders the official Zoom blue wordmark", () => {
+    const zoom = renderIcon(<ZoomIcon />)
+    expect(zoom.querySelector("svg > title")?.textContent).toBe("Zoom")
+    expect(zoom.querySelector('[fill="#0B5CFF"]')).not.toBeNull()
+  })
+
+  it.each([
+    ["tool namespace", UDFIcons["tools.zoom"]],
+    ["OAuth provider", providerIcons.zoom],
+    ["credential", secretIcons.zoom],
+  ])("maps the %s to the Zoom mark", (_label, Icon) => {
+    expect(svgTitle(<Icon />)).toBe("Zoom")
   })
 })
 

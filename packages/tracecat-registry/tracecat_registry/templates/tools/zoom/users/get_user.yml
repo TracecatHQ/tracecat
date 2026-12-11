@@ -1,0 +1,46 @@
+type: action
+definition:
+  title: Get user
+  description: Retrieve a user's information on the account. Requires the `user:read:user:admin` granular scope.
+  display_group: Zoom
+  doc_url: https://developers.zoom.us/docs/api/users/#tag/users/GET/users/{userId}
+  namespace: tools.zoom
+  name: get_user
+  secrets:
+  - type: oauth
+    provider_id: zoom
+    grant_type: client_credentials
+  expects:
+    userId:
+      type: str
+      description: The user's ID or email address.
+    login_type:
+      type: int | None
+      description: The user's login method, for example `101` for Single Sign-On (SSO).
+      default: null
+    encrypted_email:
+      type: bool | None
+      description: Whether the email address passed for `userId` is encrypted.
+      default: null
+    search_by_unique_id:
+      type: bool | None
+      description: Whether the `userId` value is an employee unique ID.
+      default: null
+    base_url:
+      type: str | None
+      description: Zoom REST API base URL. Defaults to the `zoom.base_url` workspace variable, then https://api.zoom.us/v2. Use https://api.zoomgov.com/v2 for Zoom for Government.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.zoom.base_url || "https://api.zoom.us/v2" }}/users/${{ FN.url_encode(inputs.userId) }}
+      method: GET
+      headers:
+        Authorization: Bearer ${{ SECRETS.zoom_oauth.ZOOM_SERVICE_TOKEN }}
+        Accept: application/json
+      params:
+        login_type: ${{ inputs.login_type }}
+        encrypted_email: ${{ inputs.encrypted_email }}
+        search_by_unique_id: ${{ inputs.search_by_unique_id }}
+  returns: ${{ steps.request.result }}

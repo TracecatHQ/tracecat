@@ -1,0 +1,33 @@
+type: action
+definition:
+  title: List roles
+  description: List the account's roles. Requires the `role:read:list_roles:admin` granular scope.
+  display_group: Zoom
+  doc_url: https://developers.zoom.us/docs/api/accounts/#tag/roles/GET/roles
+  namespace: tools.zoom
+  name: list_roles
+  secrets:
+  - type: oauth
+    provider_id: zoom
+    grant_type: client_credentials
+  expects:
+    type:
+      type: str | None
+      description: 'Role type: `common` or `iq`. Zoom defaults to `common`.'
+      default: null
+    base_url:
+      type: str | None
+      description: Zoom REST API base URL. Defaults to the `zoom.base_url` workspace variable, then https://api.zoom.us/v2. Use https://api.zoomgov.com/v2 for Zoom for Government.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.zoom.base_url || "https://api.zoom.us/v2" }}/roles
+      method: GET
+      headers:
+        Authorization: Bearer ${{ SECRETS.zoom_oauth.ZOOM_SERVICE_TOKEN }}
+        Accept: application/json
+      params:
+        type: ${{ inputs.type }}
+  returns: ${{ steps.request.result }}
