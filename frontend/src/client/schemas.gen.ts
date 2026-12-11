@@ -34480,6 +34480,18 @@ export const $ModelCredentialCreate = {
       title: "Credentials",
       description: "Provider-specific credentials (e.g., api_key)",
     },
+    auth_method: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ProviderAuthMethod",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Authentication method to save; defaults to the stored method, or api_key when none is stored",
+    },
   },
   type: "object",
   required: ["provider", "credentials"],
@@ -34496,6 +34508,18 @@ export const $ModelCredentialUpdate = {
       type: "object",
       title: "Credentials",
       description: "Provider-specific credentials to update",
+    },
+    auth_method: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ProviderAuthMethod",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Authentication method to save; defaults to the stored method",
     },
   },
   type: "object",
@@ -38105,6 +38129,11 @@ export const $PriorityChangedEventRead = {
   description: "Event for when a case priority is changed.",
 } as const
 
+export const $ProviderAuthMethod = {
+  type: "string",
+  enum: ["api_key", "workload_identity"],
+} as const
+
 export const $ProviderCredentialConfig = {
   properties: {
     provider: {
@@ -38134,6 +38163,55 @@ export const $ProviderCredentialConfig = {
   required: ["provider", "label", "fields"],
   title: "ProviderCredentialConfig",
   description: "Model for provider credential configuration.",
+} as const
+
+export const $ProviderCredentialConfigRead = {
+  properties: {
+    provider: {
+      type: "string",
+      maxLength: 100,
+      minLength: 1,
+      title: "Provider",
+      description: "The provider name",
+    },
+    label: {
+      type: "string",
+      maxLength: 200,
+      minLength: 1,
+      title: "Label",
+      description: "Human-readable label for the provider",
+    },
+    fields: {
+      items: {
+        $ref: "#/components/schemas/ProviderCredentialField",
+      },
+      type: "array",
+      title: "Fields",
+      description: "Required credential fields",
+    },
+    supports_workload_identity: {
+      type: "boolean",
+      title: "Supports Workload Identity",
+      description: "Whether the provider accepts workload identity federation",
+      default: false,
+    },
+    auth_method: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ProviderAuthMethod",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Stored authentication method; None when not configured",
+    },
+  },
+  type: "object",
+  required: ["provider", "label", "fields"],
+  title: "ProviderCredentialConfigRead",
+  description:
+    "Provider credential configuration with the organization's stored method.",
 } as const
 
 export const $ProviderCredentialField = {
@@ -38183,6 +38261,17 @@ export const $ProviderCredentialField = {
       ],
       title: "Default",
       description: "Default value pre-filled when no credential is stored yet",
+    },
+    auth_method: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ProviderAuthMethod",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Authentication method this field belongs to; None for both",
     },
   },
   type: "object",
@@ -62323,6 +62412,38 @@ export const $WorkflowUpdatedActivity = {
   type: "object",
   required: ["created_at"],
   title: "WorkflowUpdatedActivity",
+} as const
+
+export const $WorkloadIdentitySetupRead = {
+  properties: {
+    issuer_url: {
+      type: "string",
+      title: "Issuer Url",
+    },
+    subject: {
+      type: "string",
+      title: "Subject",
+    },
+    audience: {
+      type: "string",
+      title: "Audience",
+    },
+    jwks_keys: {
+      items: {
+        additionalProperties: {
+          type: "string",
+        },
+        type: "object",
+      },
+      type: "array",
+      title: "Jwks Keys",
+      description: "Public signing keys, without the JWKS wrapper",
+    },
+  },
+  type: "object",
+  required: ["issuer_url", "subject", "audience", "jwks_keys"],
+  title: "WorkloadIdentitySetupRead",
+  description: "Values a provider needs to trust Tracecat-issued assertions.",
 } as const
 
 export const $WorkspaceAgentModelAccessRead = {

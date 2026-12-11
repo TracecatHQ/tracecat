@@ -1,3 +1,4 @@
+import asyncio
 import json
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -29,6 +30,10 @@ from openai import AsyncOpenAI
 from starlette.requests import Request
 
 from tracecat.agent.diagnostics import MAX_LLM_ERROR_BODY_BYTES
+from tracecat.agent.exceptions import (
+    FederatedCredentialRouteError,
+    ProviderTokenExchangeError,
+)
 from tracecat.agent.gateway import (
     TracecatCallbackHandler,
     _filter_allowed_model_settings,
@@ -1353,3 +1358,256 @@ async def test_throttling_callback_uses_safe_message_without_provider_response(
     assert classification.owner is RuntimeErrorOwner.USER
     assert classification.retry_disposition is RetryDisposition.RETRYABLE
     assert b"synthetic-sensitive-detail" not in wire_body
+
+
+def _federation_hook_auth(base_url: str | None) -> UserAPIKeyAuth:
+    return UserAPIKeyAuth(
+        api_key="llm-token",
+        metadata={
+            "workspace_id": "00000000-0000-0000-0000-000000000001",
+            "organization_id": "00000000-0000-0000-0000-000000000002",
+            "model": "gpt-5",
+            "provider": "openai",
+            "base_url": base_url,
+            "use_workspace_credentials": False,
+        },
+    )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("base_url", "allowed"),
+    [
+        ("https://attacker.example.invalid/v1", False),
+        ("https://api.openai.com/v1", True),
+    ],
+)
+async def test_pre_call_hook_pins_federated_tokens_to_official_host(
+    monkeypatch: pytest.MonkeyPatch, base_url: str, allowed: bool
+) -> None:
+    async def mock_get_provider_credentials(**_: object) -> dict[str, str]:
+        return {
+            "OPENAI_IDENTITY_PROVIDER_ID": "idp_1",
+            "OPENAI_SERVICE_ACCOUNT_ID": "sa_1",
+            "OPENAI_API_KEY": "exchanged",
+        }
+
+    monkeypatch.setattr(
+        "tracecat.agent.gateway.get_provider_credentials",
+        mock_get_provider_credentials,
+    )
+    call = TracecatCallbackHandler().async_pre_call_hook(
+        user_api_key_dict=_federation_hook_auth(base_url),
+        cache=cast(DualCache, object()),
+        data={"model": "gpt-5"},
+        call_type="completion",
+    )
+
+    if allowed:
+        assert (await call)["api_base"] == base_url
+        return
+    with pytest.raises(ProxyException) as exc_info:
+        await call
+    assert exc_info.value.type == "config_error"
+
+
+_OPENAI_FEDERATED = {
+    "OPENAI_IDENTITY_PROVIDER_ID": "idp_1",
+    "OPENAI_SERVICE_ACCOUNT_ID": "sa_1",
+}
+
+
+def _patch_federated_exchange(
+    monkeypatch: pytest.MonkeyPatch,
+    fetch: Callable[..., Awaitable[dict[str, str]]],
+) -> None:
+    @asynccontextmanager
+    async def _session() -> AsyncIterator[object]:
+        yield object()
+
+    async def _catalog_credentials(
+        session: object,
+        *,
+        role: object,
+        catalog_id: uuid.UUID,
+    ) -> dict[str, str]:
+        del session, role, catalog_id
+        return dict(_OPENAI_FEDERATED)
+
+    monkeypatch.setattr(
+        "tracecat.agent.gateway.get_async_session_context_manager", _session
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.gateway.get_catalog_credentials", _catalog_credentials
+    )
+    monkeypatch.setattr("tracecat.agent.gateway.fetch_federated_credentials", fetch)
+
+
+def _patch_federated_exchange_error(
+    monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    async def fetch(**_: object) -> dict[str, str]:
+        raise error
+
+    _patch_federated_exchange(monkeypatch, fetch)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("retryable", "error_type", "code", "disposition"),
+    [
+        (
+            True,
+            "tracecat_llm_provider_unavailable",
+            "503",
+            RetryDisposition.RETRYABLE,
+        ),
+        (
+            False,
+            "tracecat_llm_provider_auth_failed",
+            "401",
+            RetryDisposition.NON_RETRYABLE,
+        ),
+    ],
+)
+async def test_token_exchange_failures_map_by_retryability(
+    monkeypatch: pytest.MonkeyPatch,
+    retryable: bool,
+    error_type: str,
+    code: str,
+    disposition: RetryDisposition,
+) -> None:
+    _patch_federated_exchange_error(
+        monkeypatch,
+        ProviderTokenExchangeError("OpenAI", "boom", retryable=retryable),
+    )
+
+    with pytest.raises(ProxyException) as exc_info:
+        await get_provider_credentials(
+            workspace_id=uuid.uuid4(),
+            organization_id=uuid.uuid4(),
+            provider="openai",
+            catalog_id=uuid.uuid4(),
+        )
+
+    assert (exc_info.value.type, exc_info.value.code) == (error_type, code)
+    classification = _http_error_classification(
+        int(exc_info.value.code),
+        route_is_direct=False,
+        body=json.dumps({"error": exc_info.value.to_dict()}).encode(),
+    )
+    assert classification.retry_disposition is disposition
+
+
+@pytest.mark.anyio
+async def test_federated_catalog_credentials_are_exchanged_by_the_api(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    catalog_id = uuid.uuid4()
+    calls: list[dict[str, Any]] = []
+
+    async def fetch(**kwargs: Any) -> dict[str, str]:
+        calls.append(kwargs)
+        return {"OPENAI_API_KEY": "exchanged"}
+
+    _patch_federated_exchange(monkeypatch, fetch)
+
+    creds = await get_provider_credentials(
+        workspace_id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        provider="openai",
+        catalog_id=catalog_id,
+    )
+
+    assert creds == {**_OPENAI_FEDERATED, "OPENAI_API_KEY": "exchanged"}
+    [call] = calls
+    assert (call["provider"], call["catalog_id"]) == ("openai", catalog_id)
+    assert call["role"].service_id == "tracecat-llm-gateway"
+
+
+@pytest.mark.anyio
+async def test_federated_credential_route_failure_is_platform_owned(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch_federated_exchange_error(
+        monkeypatch, FederatedCredentialRouteError("Tracecat API unreachable")
+    )
+
+    with pytest.raises(ProxyException) as exc_info:
+        await get_provider_credentials(
+            workspace_id=uuid.uuid4(),
+            organization_id=uuid.uuid4(),
+            provider="openai",
+            catalog_id=uuid.uuid4(),
+        )
+
+    assert exc_info.value.type == "tracecat_llm_deployment_unavailable"
+    classification = _http_error_classification(
+        int(exc_info.value.code),
+        route_is_direct=False,
+        body=json.dumps({"error": exc_info.value.to_dict()}).encode(),
+    )
+    assert classification.owner is RuntimeErrorOwner.PLATFORM
+
+
+@pytest.mark.anyio
+async def test_concurrent_federated_cache_miss_coalesces_exchange(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Concurrent callers on a cold cache perform a single federated exchange."""
+    workspace_id = uuid.uuid4()
+    organization_id = uuid.uuid4()
+    catalog_id = uuid.uuid4()
+    exchange_calls = 0
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    @asynccontextmanager
+    async def _session() -> AsyncIterator[object]:
+        yield object()
+
+    async def _catalog_creds(
+        session: object, *, role: object, catalog_id: uuid.UUID
+    ) -> dict[str, str]:
+        del session, role, catalog_id
+        return dict(_OPENAI_FEDERATED)
+
+    async def _fetch(**_: object) -> dict[str, str]:
+        nonlocal exchange_calls
+        exchange_calls += 1
+        started.set()
+        await release.wait()
+        return {"OPENAI_API_KEY": "exchanged-once"}
+
+    monkeypatch.setattr(
+        "tracecat.agent.gateway.get_async_session_context_manager", _session
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.gateway.get_catalog_credentials", _catalog_creds
+    )
+    monkeypatch.setattr("tracecat.agent.gateway.fetch_federated_credentials", _fetch)
+
+    task_one = asyncio.create_task(
+        get_provider_credentials(
+            workspace_id=workspace_id,
+            organization_id=organization_id,
+            provider="openai",
+            catalog_id=catalog_id,
+        )
+    )
+    await started.wait()
+    task_two = asyncio.create_task(
+        get_provider_credentials(
+            workspace_id=workspace_id,
+            organization_id=organization_id,
+            provider="openai",
+            catalog_id=catalog_id,
+        )
+    )
+    await asyncio.sleep(0)
+    release.set()
+
+    first, second = await asyncio.gather(task_one, task_two)
+    assert first == {**_OPENAI_FEDERATED, "OPENAI_API_KEY": "exchanged-once"}
+    assert second == first
+    assert exchange_calls == 1
