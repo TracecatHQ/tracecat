@@ -97,11 +97,13 @@ async def _run_batch(
     dispatcher: TriggerOutboxDispatcher,
     batch: ClaimedBatch,
     lanes: asyncio.Semaphore,
+    in_flight: set[int],
 ) -> None:
-    """Start and finish one claimed batch, then free its lane."""
+    """Start and finish one claimed batch, then free its lane and its rows."""
     try:
         result = await dispatcher.run(batch)
     finally:
+        in_flight.difference_update(row.id for row in batch.rows)
         lanes.release()
     if not result.claimed:
         return
@@ -143,6 +145,7 @@ async def dispatch_trigger_events() -> int:
     claims = 0
     sampled_at = time.monotonic()
     lanes = asyncio.Semaphore(_BATCHES_IN_FLIGHT)
+    in_flight: set[int] = set()
     agent_slots = asyncio.Semaphore(MAX_CONCURRENT_AGENT_STARTS)
     try:
         async with asyncio.TaskGroup() as batches:
@@ -164,13 +167,16 @@ async def dispatch_trigger_events() -> int:
                 dispatcher = TriggerOutboxDispatcher(
                     heartbeat=activity.heartbeat, agent_slots=agent_slots
                 )
-                batch = await dispatcher.claim()
+                # A batch can outlast its lease; its rows are not claimed
+                # again while it runs.
+                batch = await dispatcher.claim(skip=in_flight)
                 claims += 1
                 if not batch.picked:
                     lanes.release()
                     break
                 claimed += len(batch.rows)
-                batches.create_task(_run_batch(dispatcher, batch, lanes))
+                in_flight.update(row.id for row in batch.rows)
+                batches.create_task(_run_batch(dispatcher, batch, lanes, in_flight))
     except ExceptionGroup as group:
         # A failed batch fails the activity with its own error, as before.
         raise group.exceptions[0] from group

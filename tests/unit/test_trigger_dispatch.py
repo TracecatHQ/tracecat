@@ -1045,8 +1045,8 @@ async def test_one_activity_dispatches_batches_until_no_row_is_ready(
     batches: list[int] = []
     claim = TriggerOutboxDispatcher.claim
 
-    async def count_batches(self: TriggerOutboxDispatcher) -> Any:
-        batch = await claim(self)
+    async def count_batches(self: TriggerOutboxDispatcher, **kwargs: Any) -> Any:
+        batch = await claim(self, **kwargs)
         batches.append(batch.picked)
         return batch
 
@@ -1430,6 +1430,30 @@ async def test_agent_starts_wait_for_the_shared_agent_limit(
     assert (result.claimed, result.delivered) == (4, 4)
     assert starts.agent.await_count == 4
     assert peak == 1
+
+
+async def test_a_claim_skips_rows_a_batch_in_flight_still_holds(
+    outbox: AsyncSession, svc_workspace: Workspace, starts: Starts
+) -> None:
+    """A batch that outlasts its lease keeps its rows, even on the final attempt."""
+    fx = await _source_and_trigger(outbox, svc_workspace.id)
+    await _bind_workflow(outbox, fx)
+    slow = await _enqueue(outbox, fx, "in/slow", attempts=MAX_ATTEMPTS - 1)
+    fresh = await _enqueue(outbox, fx, "in/fresh")
+    await outbox.commit()
+    (held,) = (await TriggerOutboxDispatcher().claim(limit=1)).rows
+    assert held.id == slow.id
+    # The slow batch is still starting when its lease runs out.
+    await _expire_lease(outbox, slow.id)
+
+    batch = await TriggerOutboxDispatcher().claim(limit=1, skip={slow.id})
+
+    assert [row.id for row in batch.rows] == [fresh.id]
+    kept = await _row(outbox, slow.id)
+    assert kept is not None
+    assert kept.attempts == MAX_ATTEMPTS
+    assert kept.next_attempt_at is not None
+    assert kept.last_error is None
 
 
 # ----- Table triggers -----

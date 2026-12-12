@@ -28,7 +28,7 @@ import asyncio
 import contextlib
 import time
 import uuid
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Collection, Sequence
 from dataclasses import dataclass, field
 from datetime import timedelta
 
@@ -694,15 +694,25 @@ class TriggerOutboxDispatcher:
         """Pick, claim, start and finish one batch."""
         return await self.run(await self.claim(limit))
 
-    async def claim(self, limit: int = BATCH_SIZE) -> ClaimedBatch:
+    async def claim(
+        self, limit: int = BATCH_SIZE, *, skip: Collection[int] = ()
+    ) -> ClaimedBatch:
         """Pick the next ready rows and take their lease. Commits.
 
         Only this step needs to run one at a time: once it commits, the rows
         are no longer ready, so the next claim picks other rows while this
         batch's starts run.
+
+        Args:
+            limit: The most rows to claim.
+            skip: Rows that batches still in flight hold. A batch can outlast
+                its lease, and its rows must not be claimed again under it.
+                The pick is widened by this many rows, so the batch still
+                fills with other ready rows.
         """
         async with get_async_session_bypass_rls_context_manager() as session:
-            row_ids = await pick_ready_rows(session, limit)
+            picked = await pick_ready_rows(session, limit + len(skip))
+            row_ids = [row_id for row_id in picked if row_id not in skip][:limit]
             rows = await claim_rows(session, row_ids)
         return ClaimedBatch(picked=len(row_ids), rows=tuple(rows))
 
