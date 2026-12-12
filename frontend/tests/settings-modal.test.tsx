@@ -146,11 +146,13 @@ describe("SettingsModal workspace navigation", () => {
     expect(mockUseUserScopes).toHaveBeenCalledWith("workspace-123", {
       enabled: true,
     })
-    expect(screen.getByRole("button", { name: "General" })).toBeInTheDocument()
     expect(
-      screen.getByRole("button", { name: "Workflows" })
+      screen.getByRole("button", { name: "AI models" })
     ).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "Files" })).toBeInTheDocument()
+    // General, Workflows, Cases and Files live on the workspace General page.
+    for (const name of ["General", "Workflows", "Cases", "Files"]) {
+      expect(screen.queryByRole("button", { name })).not.toBeInTheDocument()
+    }
     // Git sync lives on its own workspace page, not in settings.
     expect(
       screen.queryByRole("button", { name: /git sync/i })
@@ -220,7 +222,7 @@ describe("SettingsModal workspace navigation", () => {
       })
       expect(mockClearLastWorkspaceId).toHaveBeenCalled()
       expect(
-        screen.getByRole("button", { name: "General" })
+        screen.getByRole("button", { name: "AI models" })
       ).toBeInTheDocument()
     })
   })
@@ -247,19 +249,19 @@ describe("SettingsModal workspace navigation", () => {
         enabled: true,
       })
       expect(
-        screen.getByRole("button", { name: "General" })
+        screen.getByRole("button", { name: "AI models" })
       ).toBeInTheDocument()
     })
   })
 
   it("renders workspace settings content for an active workspace section", () => {
-    mockActiveSection = "workspace-general"
+    mockActiveSection = "workspace-models"
 
     render(<SettingsModal />)
 
     expect(mockWorkspaceSettingsContainer).toHaveBeenCalledWith({
       workspaceId: "workspace-123",
-      activeSection: "workspace-general",
+      activeSection: "workspace-models",
     })
     expect(screen.getByText("Workspace settings content")).toBeInTheDocument()
     expect(screen.queryByText("Profile content")).not.toBeInTheDocument()

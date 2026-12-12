@@ -237,6 +237,23 @@ describe("AppSidebar rail and panel", () => {
     expect(screen.getByRole("link", { name: "Members" })).toBeInTheDocument()
   })
 
+  it("lists General only for a user who can update the workspace", () => {
+    scopes["workspace:member:read"] = true
+    scopes["workspace:read"] = true
+    pathname = "/workspaces/workspace-1/members"
+
+    const { unmount } = renderSidebar()
+    expect(screen.queryByRole("link", { name: "General" })).toBeNull()
+    unmount()
+
+    scopes["workspace:update"] = true
+    renderSidebar()
+    expect(screen.getByRole("link", { name: "General" })).toHaveAttribute(
+      "href",
+      "/workspaces/workspace-1/general"
+    )
+  })
+
   it("has no panel for a single-page section", () => {
     scopes["workspace_sync:read"] = true
     entitlements = ["git_sync"]

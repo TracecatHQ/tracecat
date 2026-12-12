@@ -2,15 +2,11 @@
 
 import {
   Cpu,
-  FileIcon,
-  LayersIcon,
   Link2,
   LogOut,
   Palette,
-  Settings2,
   ShieldCheck,
   UserIcon,
-  WorkflowIcon,
 } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
 import { AppearanceSettings } from "@/components/settings/appearance-settings"
@@ -258,45 +254,13 @@ function SettingsModalContent() {
                   <span className="mt-3 px-2 py-1 text-xs font-medium text-muted-foreground">
                     Workspace
                   </span>
-                  {canAdministerWorkspace && (
-                    <>
-                      <NavItem
-                        icon={Settings2}
-                        label="General"
-                        section="workspace-general"
-                        activeSection={displayedSection}
-                        onSelect={setActiveSection}
-                      />
-                      <NavItem
-                        icon={WorkflowIcon}
-                        label="Workflows"
-                        section="workspace-runtime"
-                        activeSection={displayedSection}
-                        onSelect={setActiveSection}
-                      />
-                      <NavItem
-                        icon={LayersIcon}
-                        label="Cases"
-                        section="workspace-cases"
-                        activeSection={displayedSection}
-                        onSelect={setActiveSection}
-                      />
-                      <NavItem
-                        icon={Cpu}
-                        label="AI models"
-                        section="workspace-models"
-                        activeSection={displayedSection}
-                        onSelect={setActiveSection}
-                      />
-                      <NavItem
-                        icon={FileIcon}
-                        label="Files"
-                        section="workspace-files"
-                        activeSection={displayedSection}
-                        onSelect={setActiveSection}
-                      />
-                    </>
-                  )}
+                  <NavItem
+                    icon={Cpu}
+                    label="AI models"
+                    section="workspace-models"
+                    activeSection={displayedSection}
+                    onSelect={setActiveSection}
+                  />
                 </>
               )}
             </div>
