@@ -135,6 +135,14 @@ class PublishedWorkflow:
 
 
 @dataclass(frozen=True, slots=True)
+class ClaimedBatch:
+    """The rows one pick found and the subset this dispatcher claimed."""
+
+    picked: int
+    rows: tuple[ClaimedRow, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class Backlog:
     """Alert inputs: the oldest ready row's wait and the stopped rows."""
 
