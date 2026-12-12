@@ -5,6 +5,9 @@ import { TooltipProvider } from "@/components/ui/tooltip"
 
 let scopes: Record<string, boolean | undefined> = {}
 let entitlements: string[] = []
+let pathname = "/workspaces/workspace-1/workflows"
+let isSuperuser = false
+const openSettingsModal = jest.fn()
 
 // The builtin-content-pack flag is on; app info decides single- vs multi-tenant.
 jest.mock("@/hooks/use-feature-flags", () => ({
@@ -15,7 +18,7 @@ jest.mock("@/hooks/use-feature-flags", () => ({
   }),
 }))
 jest.mock("next/navigation", () => ({
-  usePathname: () => "/workspaces/workspace-1/workflows",
+  usePathname: () => pathname,
   useSearchParams: () => new URLSearchParams(),
 }))
 jest.mock("@/components/auth/scope-guard", () => ({
@@ -71,8 +74,20 @@ jest.mock("@/providers/workspace-id", () => ({
 jest.mock("@/components/sidebar/app-menu", () => ({
   AppMenu: () => null,
 }))
-jest.mock("@/components/sidebar/sidebar-user-nav", () => ({
-  SidebarUserNav: () => null,
+jest.mock("@/config/site", () => ({
+  siteConfig: { links: { docs: "https://docs.example.com" } },
+}))
+jest.mock("@/hooks/use-auth", () => ({
+  useAuth: () => ({
+    user: { email: "user@example.com", firstName: "User", isSuperuser },
+  }),
+}))
+jest.mock("@/components/settings/settings-modal-context", () => ({
+  useSettingsModal: () => ({ setOpen: openSettingsModal }),
+}))
+jest.mock("@/components/agents/external-channels/agents-channels-href", () => ({
+  useAgentsChannelsHref: (workspaceId: string) =>
+    `/workspaces/${workspaceId}/agents/channels`,
 }))
 
 beforeAll(() => {
@@ -87,6 +102,9 @@ beforeEach(() => {
   scopes = { "workflow:read": true, "trigger:read": true }
   entitlements = []
   pinnedSessionViews = []
+  pathname = "/workspaces/workspace-1/workflows"
+  isSuperuser = false
+  openSettingsModal.mockClear()
 })
 
 function renderSidebar() {
@@ -115,7 +133,7 @@ describe("AppSidebar Triggers item", () => {
 
     renderSidebar()
 
-    expect(screen.getByRole("link", { name: "Workflows" })).toBeInTheDocument()
+    expect(screen.getByRole("link", { name: "Automate" })).toBeInTheDocument()
     expect(
       screen.queryByRole("link", { name: "Triggers" })
     ).not.toBeInTheDocument()
@@ -125,6 +143,7 @@ describe("AppSidebar Triggers item", () => {
 describe("AppSidebar Sessions item", () => {
   it("links to sessions and lists pinned session views under it", () => {
     scopes["agent:read"] = true
+    pathname = "/workspaces/workspace-1/sessions"
     pinnedSessionViews = [
       { id: "approval_required", name: "Approval required" },
     ]
@@ -142,5 +161,104 @@ describe("AppSidebar Sessions item", () => {
       "/workspaces/workspace-1/sessions?view=approval_required"
     )
     expect(screen.queryByRole("link", { name: "Inbox" })).toBeNull()
+  })
+})
+
+describe("AppSidebar rail and panel", () => {
+  it("lists only sections the user can open, linking to their first page", () => {
+    scopes["case:read"] = true
+
+    renderSidebar()
+
+    expect(screen.getByRole("link", { name: "Automate" })).toHaveAttribute(
+      "href",
+      "/workspaces/workspace-1/workflows"
+    )
+    expect(screen.getByRole("link", { name: "Cases" })).toHaveAttribute(
+      "href",
+      "/workspaces/workspace-1/cases"
+    )
+    expect(screen.queryByRole("link", { name: "Configure" })).toBeNull()
+    expect(
+      screen.queryByRole("link", { name: "Workspace settings" })
+    ).toBeNull()
+  })
+
+  it("shows the case settings pages in the cases panel", () => {
+    scopes["case:read"] = true
+    pathname = "/workspaces/workspace-1/cases/dropdowns"
+
+    renderSidebar()
+
+    expect(screen.getByText("Settings")).toBeInTheDocument()
+    for (const [name, path] of [
+      ["Fields", "custom-fields"],
+      ["Dropdowns", "dropdowns"],
+      ["Closure requirements", "closure-requirements"],
+      ["Durations", "durations"],
+      ["Case types", "case-types"],
+    ]) {
+      expect(screen.getByRole("link", { name })).toHaveAttribute(
+        "href",
+        `/workspaces/workspace-1/cases/${path}`
+      )
+    }
+    expect(screen.getByRole("link", { name: "Dropdowns" })).toHaveAttribute(
+      "data-active",
+      "true"
+    )
+    expect(screen.queryByRole("link", { name: "Tags" })).toBeNull()
+  })
+
+  it("lists channels in the agents panel", () => {
+    scopes["agent:read"] = true
+    pathname = "/workspaces/workspace-1/agents/channels"
+
+    renderSidebar()
+
+    expect(screen.getByRole("link", { name: "Channels" })).toHaveAttribute(
+      "data-active",
+      "true"
+    )
+    expect(
+      screen.getAllByRole("link", { name: "Agents" }).at(-1)
+    ).toHaveAttribute("data-active", "false")
+  })
+
+  it("opens workspace settings pages from the rail", () => {
+    scopes["workspace:member:read"] = true
+    scopes["workspace:read"] = true
+    pathname = "/workspaces/workspace-1/members"
+
+    renderSidebar()
+
+    expect(
+      screen.getByRole("link", { name: "Workspace settings" })
+    ).toHaveAttribute("href", "/workspaces/workspace-1/members")
+    expect(screen.getByRole("link", { name: "Members" })).toBeInTheDocument()
+  })
+
+  it("has no panel for a single-page section", () => {
+    scopes["workspace_sync:read"] = true
+    entitlements = ["git_sync"]
+    pathname = "/workspaces/workspace-1/git-sync"
+
+    renderSidebar()
+
+    expect(screen.getAllByRole("link", { name: "Git sync" })).toHaveLength(1)
+    expect(screen.queryByRole("button", { name: "Collapse panel" })).toBeNull()
+  })
+
+  it("opens the account dialog from the avatar and shows Admin to superusers", () => {
+    isSuperuser = true
+
+    renderSidebar()
+
+    screen.getByRole("button", { name: "Account settings" }).click()
+    expect(openSettingsModal).toHaveBeenCalledWith(true)
+    expect(screen.getByRole("link", { name: "Admin" })).toHaveAttribute(
+      "href",
+      "/admin"
+    )
   })
 })

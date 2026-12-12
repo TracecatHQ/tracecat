@@ -1,6 +1,6 @@
 "use client"
 
-import { HashIcon, MousePointerClickIcon, TagIcon } from "lucide-react"
+import { MousePointerClickIcon, TagIcon } from "lucide-react"
 import Link from "next/link"
 import {
   Tooltip,
@@ -21,7 +21,6 @@ interface AgentsCatalogViewToggleProps {
   className?: string
   agentsHref: string
   tagsHref?: string
-  channelsHref?: string
 }
 
 export function AgentsCatalogViewToggle({
@@ -29,7 +28,6 @@ export function AgentsCatalogViewToggle({
   className,
   agentsHref,
   tagsHref,
-  channelsHref,
 }: AgentsCatalogViewToggleProps) {
   const toggleItems = [
     {
@@ -45,13 +43,6 @@ export function AgentsCatalogViewToggle({
       tooltip: "Agent tags",
       href: tagsHref,
       ariaLabel: "Agent tags view",
-    },
-    {
-      mode: AgentsCatalogViewMode.Channels,
-      icon: HashIcon,
-      tooltip: "Channels",
-      href: channelsHref,
-      ariaLabel: "Channels view",
     },
   ].filter(
     (item): item is typeof item & { href: string } => item.href !== undefined

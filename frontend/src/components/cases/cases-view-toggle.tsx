@@ -1,14 +1,6 @@
 "use client"
 
-import {
-  BracesIcon,
-  Flag,
-  LayersIcon,
-  ListIcon,
-  ShapesIcon,
-  TagIcon,
-  Timer,
-} from "lucide-react"
+import { LayersIcon, TagIcon } from "lucide-react"
 import Link from "next/link"
 import {
   Tooltip,
@@ -33,25 +25,19 @@ interface CasesViewToggleProps {
   onViewChange?: (view: CasesViewMode) => void
   className?: string
   casesHref?: string
-  caseTypesHref?: string
   tagsHref?: string
-  customFieldsHref?: string
-  dropdownsHref?: string
-  closureRequirementsHref?: string
-  durationsHref?: string
 }
 
+/**
+ * Cases / Tags toggle for the cases controls header. The case settings pages
+ * live in the sidebar panel.
+ */
 export function CasesViewToggle({
   view,
   onViewChange,
   className,
   casesHref,
-  caseTypesHref,
   tagsHref,
-  customFieldsHref,
-  dropdownsHref,
-  closureRequirementsHref,
-  durationsHref,
 }: CasesViewToggleProps) {
   const handleViewChange = (view: CasesViewMode) => {
     onViewChange?.(view)
@@ -66,46 +52,11 @@ export function CasesViewToggle({
       ariaLabel: "Cases view",
     },
     {
-      mode: CasesViewMode.CaseTypes,
-      icon: ShapesIcon,
-      tooltip: "Case types",
-      href: caseTypesHref,
-      ariaLabel: "Case types view",
-    },
-    {
       mode: CasesViewMode.Tags,
       icon: TagIcon,
       tooltip: "Tags",
       href: tagsHref,
       ariaLabel: "Tags view",
-    },
-    {
-      mode: CasesViewMode.CustomFields,
-      icon: BracesIcon,
-      tooltip: "Custom fields",
-      href: customFieldsHref,
-      ariaLabel: "Custom fields view",
-    },
-    {
-      mode: CasesViewMode.Dropdowns,
-      icon: ListIcon,
-      tooltip: "Dropdowns",
-      href: dropdownsHref,
-      ariaLabel: "Dropdowns view",
-    },
-    {
-      mode: CasesViewMode.ClosureRequirements,
-      icon: Flag,
-      tooltip: "Closure requirements",
-      href: closureRequirementsHref,
-      ariaLabel: "Closure requirements view",
-    },
-    {
-      mode: CasesViewMode.Durations,
-      icon: Timer,
-      tooltip: "Durations",
-      href: durationsHref,
-      ariaLabel: "Durations view",
     },
   ] as const
 

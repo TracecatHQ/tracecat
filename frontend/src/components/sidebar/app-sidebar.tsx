@@ -1,27 +1,39 @@
 "use client"
 
 import {
+  ActivityIcon,
   BlocksIcon,
+  BookText,
   BotIcon,
   BoxIcon,
-  ChevronDown,
+  BracesIcon,
   ClipboardListIcon,
+  Flag,
   FlagIcon,
   GitBranchIcon,
+  HashIcon,
   KeyRound,
   LayersIcon,
   LibraryIcon,
   ListChecksIcon,
+  ListIcon,
   ListVideoIcon,
   LockIcon,
   type LucideIcon,
   MousePointerClickIcon,
   NetworkIcon,
+  PanelLeftCloseIcon,
   Pyramid,
   SendIcon,
+  Settings,
+  ShapesIcon,
+  ShieldCheckIcon,
+  SirenIcon,
+  SlidersHorizontalIcon,
   Sparkles,
   Table2Icon,
   TerminalIcon,
+  Timer,
   UsersIcon,
   VariableIcon,
   WorkflowIcon,
@@ -30,28 +42,19 @@ import {
 import Link from "next/link"
 import { usePathname, useSearchParams } from "next/navigation"
 import type * as React from "react"
-import { useMemo, useState } from "react"
+import { Fragment, useMemo, useState } from "react"
+import { useAgentsChannelsHref } from "@/components/agents/external-channels/agents-channels-href"
 import { useScopeCheck } from "@/components/auth/scope-guard"
-import {
-  LockedFeatureChip,
-  LockedFeatureModal,
-} from "@/components/locked-feature-modal"
+import { LockedFeatureModal } from "@/components/locked-feature-modal"
 import { useSetupTracecat } from "@/components/onboarding/setup-tracecat-dialog"
+import { useSettingsModal } from "@/components/settings/settings-modal-context"
 import { AppMenu } from "@/components/sidebar/app-menu"
-import { SidebarUserNav } from "@/components/sidebar/sidebar-user-nav"
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible"
 import {
   Sidebar,
   SidebarContent,
-  SidebarFooter,
   SidebarGroup,
   SidebarGroupContent,
   SidebarGroupLabel,
-  SidebarHeader,
   SidebarMenu,
   SidebarMenuBadge,
   SidebarMenuButton,
@@ -59,8 +62,16 @@ import {
   SidebarMenuSub,
   SidebarMenuSubButton,
   SidebarMenuSubItem,
-  SidebarRail,
+  useSidebar,
 } from "@/components/ui/sidebar"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
+import UserAvatar from "@/components/user-avatar"
+import { siteConfig } from "@/config/site"
+import { useAuth } from "@/hooks/use-auth"
 import { useBuiltinContentPackEnabled } from "@/hooks/use-builtin-content-pack-enabled"
 import { VIEW_PARAM } from "@/hooks/use-case-view-state"
 import { useCaseViews } from "@/hooks/use-case-views"
@@ -70,27 +81,40 @@ import { useFormsAccess } from "@/hooks/use-forms-access"
 import { usePendingApprovalsCount } from "@/hooks/use-pending-approvals-count"
 import { SAVED_VIEW_PARAM, useSavedViews } from "@/hooks/use-saved-views"
 import { formatPendingApprovalCount } from "@/lib/approvals"
+import { cn } from "@/lib/utils"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
-function SidebarHeaderContent({ workspaceId }: { workspaceId: string }) {
-  return <AppMenu workspaceId={workspaceId} />
+/**
+ * Sidebar widths for the workspace `SidebarProvider`: expanded is the icon
+ * rail plus the secondary panel; the inset variant adds 1rem to the collapsed
+ * width, which leaves exactly the icon rail.
+ */
+export const APP_SIDEBAR_STYLE: Record<string, string> = {
+  "--sidebar-width": "16rem",
+  "--sidebar-width-icon": "2rem",
 }
+
+/**
+ * Narrows the sidebar to the icon rail while the active section has no panel.
+ * Goes on the `SidebarProvider`, whose inline width it has to override.
+ */
+export const APP_SIDEBAR_RAIL_ONLY_CLASS =
+  "has-[[data-rail-only=true]]:![--sidebar-width:3rem]"
 
 type NavItem = {
   title: string
-  url?: string
+  url: string
   icon: LucideIcon
   isActive?: boolean
-  isLocked?: boolean
-  isPendingEntitlement?: boolean
-  onSelect?: () => void
-  locked?: boolean
   visible?: boolean
-  requiredScope?: string
+  /** Shows a lock; the page itself offers the upgrade. */
+  locked?: boolean
   badgeCount?: number
   badgeLabel?: string
-  /** Small status pill shown after the title, e.g. "Beta". */
+  /** Small status pill shown after the title, e.g. "new". */
   tag?: string
+  /** Subheader rendered above this item when it starts a new group. */
+  heading?: string
   items?: {
     title: string
     url: string
@@ -98,46 +122,208 @@ type NavItem = {
   }[]
 }
 
-function SidebarNavGroup({
+type NavSection = {
+  id: string
+  /** Rail tooltip and secondary panel title. */
+  title: string
+  /** Rail tooltip, when it differs from the panel title. */
+  tooltip?: string
+  icon: LucideIcon
+  items: NavItem[]
+  /** Plan-locked: the rail button opens the upgrade dialog. */
+  isLocked?: boolean
+  /** Entitlements still loading: the rail button is disabled. */
+  isPending?: boolean
+}
+
+const RAIL_BUTTON_CLASS =
+  "relative flex size-8 items-center justify-center rounded-md text-sidebar-foreground/70 outline-none transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-sidebar-ring disabled:pointer-events-none disabled:opacity-50 [&>svg]:size-4"
+const RAIL_BUTTON_ACTIVE_CLASS =
+  "bg-sidebar-accent text-sidebar-accent-foreground"
+
+function visibleItems(section: NavSection): NavItem[] {
+  return section.items.filter((item) => item.visible === true)
+}
+
+/** A section with a single plain page has nothing to list in a panel. */
+function hasPanel(section: NavSection): boolean {
+  const items = visibleItems(section)
+  return items.length > 1 || items.some((item) => item.items !== undefined)
+}
+
+function isItemActive(item: NavItem): boolean {
+  return (
+    item.isActive === true ||
+    (item.items?.some((subItem) => subItem.isActive === true) ?? false)
+  )
+}
+
+/** Icon-only rail entry with its label in a tooltip. */
+function RailTooltip({
   label,
-  items,
+  children,
 }: {
   label: string
-  items: NavItem[]
+  children: React.ReactNode
 }) {
-  const visibleItems = items.filter((item) => item.visible === true)
-  if (visibleItems.length === 0) {
-    return null
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{children}</TooltipTrigger>
+      <TooltipContent side="right">{label}</TooltipContent>
+    </Tooltip>
+  )
+}
+
+function RailSectionButton({
+  section,
+  isActive,
+  onLockedSelect,
+}: {
+  section: NavSection
+  isActive: boolean
+  onLockedSelect: () => void
+}) {
+  const { toggleSidebar, setOpen } = useSidebar()
+  const label = section.tooltip ?? section.title
+  const items = visibleItems(section)
+  const badgeCount = items.reduce(
+    (total, item) => total + (item.badgeCount ?? 0),
+    0
+  )
+  const className = cn(RAIL_BUTTON_CLASS, isActive && RAIL_BUTTON_ACTIVE_CLASS)
+  if (section.isPending) {
+    return (
+      <button type="button" aria-label={label} className={className} disabled>
+        <section.icon />
+      </button>
+    )
+  }
+  if (section.isLocked) {
+    return (
+      <RailTooltip label={label}>
+        <button
+          type="button"
+          aria-label={label}
+          className={className}
+          onClick={onLockedSelect}
+        >
+          <section.icon />
+          <LockIcon
+            aria-hidden="true"
+            className="absolute bottom-0.5 right-0.5 !size-2.5"
+          />
+        </button>
+      </RailTooltip>
+    )
   }
   return (
-    <Collapsible defaultOpen className="group/collapsible">
-      <SidebarGroup>
-        <SidebarGroupLabel asChild>
-          <CollapsibleTrigger className="w-full">
-            {label}
-            <ChevronDown className="ml-auto size-4 transition-transform group-data-[state=open]/collapsible:rotate-180" />
-          </CollapsibleTrigger>
-        </SidebarGroupLabel>
-        <CollapsibleContent>
+    <RailTooltip label={label}>
+      <Link
+        href={items[0].url}
+        aria-label={label}
+        aria-current={isActive ? "page" : undefined}
+        className={className}
+        onClick={(event) => {
+          if (!hasPanel(section)) {
+            return
+          }
+          // The active section's icon collapses and restores its panel.
+          if (isActive) {
+            event.preventDefault()
+            toggleSidebar()
+          } else {
+            setOpen(true)
+          }
+        }}
+      >
+        <section.icon />
+        {items.every((item) => item.locked === true) ? (
+          <>
+            <LockIcon
+              aria-hidden="true"
+              className="absolute bottom-0.5 right-0.5 !size-2.5"
+            />
+            <span className="sr-only">Requires upgrade</span>
+          </>
+        ) : null}
+        {badgeCount > 0 ? (
+          <span
+            aria-hidden="true"
+            className="absolute right-1 top-1 size-1.5 rounded-full bg-violet-500"
+          />
+        ) : null}
+      </Link>
+    </RailTooltip>
+  )
+}
+
+/** Secondary panel: the pages of the active rail section. */
+function SectionPanel({ section }: { section: NavSection }) {
+  const { toggleSidebar } = useSidebar()
+  const items = visibleItems(section)
+  return (
+    <div className="flex min-w-0 flex-1 flex-col group-data-[collapsible=icon]:hidden">
+      <div className="flex h-10 shrink-0 items-center justify-between pl-3 pr-2">
+        <h2 className="truncate text-sm font-semibold text-sidebar-foreground">
+          {section.title}
+        </h2>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <button
+              type="button"
+              aria-label="Collapse panel"
+              className={cn(RAIL_BUTTON_CLASS, "size-7")}
+              onClick={toggleSidebar}
+            >
+              <PanelLeftCloseIcon />
+            </button>
+          </TooltipTrigger>
+          <TooltipContent side="right">Collapse panel</TooltipContent>
+        </Tooltip>
+      </div>
+      <SidebarContent>
+        <SidebarGroup className="pt-0">
           <SidebarGroupContent>
             <SidebarMenu>
-              {visibleItems.map((item) => (
-                <SidebarMenuItem key={item.title}>
-                  {item.items ? (
-                    <>
-                      {item.url ? (
-                        <SidebarMenuButton asChild isActive={item.isActive}>
-                          <Link href={item.url}>
-                            <item.icon />
-                            <span>{item.title}</span>
-                          </Link>
-                        </SidebarMenuButton>
-                      ) : (
-                        <div className="flex w-full items-center gap-2 overflow-hidden rounded-md py-1.5 px-2 text-left text-[13px] text-sidebar-foreground">
-                          <item.icon className="size-4 shrink-0" />
-                          <span className="font-medium">{item.title}</span>
-                        </div>
-                      )}
+              {items.map((item, index) => (
+                <Fragment key={item.url}>
+                  {item.heading &&
+                  items[index - 1]?.heading !== item.heading ? (
+                    <SidebarGroupLabel className="mt-2">
+                      {item.heading}
+                    </SidebarGroupLabel>
+                  ) : null}
+                  <SidebarMenuItem>
+                    <SidebarMenuButton
+                      asChild
+                      isActive={item.isActive}
+                      className={item.badgeCount ? "pr-9" : undefined}
+                    >
+                      <Link href={item.url}>
+                        <item.icon />
+                        <span>{item.title}</span>
+                        {item.tag ? (
+                          <span className="ml-auto shrink-0 rounded-full border px-1.5 py-px text-[10px] font-medium leading-none text-muted-foreground">
+                            {item.tag}
+                          </span>
+                        ) : null}
+                      </Link>
+                    </SidebarMenuButton>
+                    {item.badgeCount ? (
+                      <SidebarMenuBadge
+                        aria-label={item.badgeLabel}
+                        className="bg-violet-500/10 text-violet-700 dark:text-violet-300"
+                      >
+                        {formatPendingApprovalCount(item.badgeCount)}
+                      </SidebarMenuBadge>
+                    ) : null}
+                    {item.locked ? (
+                      <SidebarMenuBadge>
+                        <LockIcon aria-hidden="true" className="size-3.5" />
+                        <span className="sr-only">Requires upgrade</span>
+                      </SidebarMenuBadge>
+                    ) : null}
+                    {item.items ? (
                       <SidebarMenuSub>
                         {item.items.map((subItem) => (
                           <SidebarMenuSubItem key={subItem.url}>
@@ -153,61 +339,22 @@ function SidebarNavGroup({
                           </SidebarMenuSubItem>
                         ))}
                       </SidebarMenuSub>
-                    </>
-                  ) : item.isLocked ? (
-                    <SidebarMenuButton
-                      type="button"
-                      isActive={item.isActive}
-                      onClick={item.onSelect}
-                      className="text-muted-foreground"
-                    >
-                      <item.icon />
-                      <span>{item.title}</span>
-                      <LockedFeatureChip className="ml-auto shrink-0" />
-                    </SidebarMenuButton>
-                  ) : item.isPendingEntitlement ? (
-                    <SidebarMenuButton
-                      type="button"
-                      isActive={item.isActive}
-                      disabled
-                    >
-                      <item.icon />
-                      <span>{item.title}</span>
-                      {item.tag ? (
-                        <span className="ml-auto shrink-0 rounded-full border px-1.5 py-px text-[10px] font-medium leading-none text-muted-foreground">
-                          {item.tag}
-                        </span>
-                      ) : null}
-                    </SidebarMenuButton>
-                  ) : (
-                    <SidebarMenuButton asChild isActive={item.isActive}>
-                      <Link href={item.url!}>
-                        <item.icon />
-                        <span>{item.title}</span>
-                        {item.tag ? (
-                          <span className="ml-auto shrink-0 rounded-full border px-1.5 py-px text-[10px] font-medium leading-none text-muted-foreground">
-                            {item.tag}
-                          </span>
-                        ) : null}
-                      </Link>
-                    </SidebarMenuButton>
-                  )}
-                  {item.locked ? (
-                    <SidebarMenuBadge>
-                      <LockIcon aria-hidden="true" className="size-3.5" />
-                      <span className="sr-only">Requires upgrade</span>
-                    </SidebarMenuBadge>
-                  ) : null}
-                </SidebarMenuItem>
+                    ) : null}
+                  </SidebarMenuItem>
+                </Fragment>
               ))}
             </SidebarMenu>
           </SidebarGroupContent>
-        </CollapsibleContent>
-      </SidebarGroup>
-    </Collapsible>
+        </SidebarGroup>
+      </SidebarContent>
+    </div>
   )
 }
 
+/**
+ * Workspace navigation: an icon rail of sections plus a collapsible secondary
+ * panel listing the pages of the section the current route belongs to.
+ */
 export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const pathname = usePathname()
   const searchParams = useSearchParams()
@@ -243,6 +390,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const formsVisible = formsAccess !== "loading"
   const canViewTunnels = useScopeCheck("tunnel:read")
   const canViewTriggers = useScopeCheck("trigger:read")
+  const channelsHref = useAgentsChannelsHref(workspaceId)
   const canConfigureSetup = useScopeCheck(undefined, [
     "agent:update",
     "secret:create",
@@ -335,319 +483,426 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
     }
   )
 
-  const navWorkspace: NavItem[] = useMemo(
-    () => [
-      {
-        title: "Chat",
-        url: `${basePath}/chat`,
-        icon: SendIcon,
-        isActive: pathname?.startsWith(`${basePath}/chat`),
-        visible: canAccessMissionControl,
-        isLocked: entitlementsKnown && !workspaceChatEnabled,
-        isPendingEntitlement: !entitlementsKnown,
-        onSelect:
-          entitlementsKnown && !workspaceChatEnabled
-            ? () => setLockedFeatureDialogOpen(true)
-            : undefined,
-      },
-      {
-        title: "Workflows",
-        url: `${basePath}/workflows`,
-        icon: WorkflowIcon,
-        isActive: pathname?.startsWith(`${basePath}/workflows`),
-        visible: canViewWorkflows === true,
-      },
-      {
-        title: "Cases",
-        url: `${basePath}/cases`,
-        icon: LayersIcon,
-        // Stay highlighted unless a listed view is the active one, so an
-        // unknown or deleted ?view= still marks Cases as the current page.
-        isActive:
-          pathname?.startsWith(`${basePath}/cases`) &&
-          !caseViewItems.some((item) => item.isActive),
-        visible: canViewCases === true,
-        items: caseViewItems.length > 0 ? caseViewItems : undefined,
-      },
-      {
-        title: "Agents",
-        url: `${basePath}/agents`,
-        icon: MousePointerClickIcon,
-        isActive: pathname?.startsWith(`${basePath}/agents`),
-        visible: canViewAgents === true,
-      },
-      {
-        title: "Skills",
-        url: `${basePath}/skills`,
-        icon: Pyramid,
-        isActive: pathname?.startsWith(`${basePath}/skills`),
-        visible: canViewAgents === true,
-      },
-      {
-        title: "Library",
-        url: `${basePath}/library`,
-        icon: LibraryIcon,
-        isActive: pathname?.startsWith(`${basePath}/library`),
-        visible: canViewAgents === true && ossSetupEnabled,
-        tag: "new",
-      },
-      {
-        title: "Forms",
-        url: `${basePath}/forms`,
-        icon: ClipboardListIcon,
-        isActive: pathname?.startsWith(`${basePath}/forms`),
-        visible:
-          formsVisible && canReadForms === true && canBuildForms === true,
-      },
-      {
-        title: "Triggers",
-        url: `${basePath}/triggers`,
-        icon: ZapIcon,
-        isActive: pathname?.startsWith(`${basePath}/triggers`),
-        visible: triggersVisible,
-      },
-    ],
-    [
-      basePath,
-      pathname,
-      canViewWorkflows,
-      formsVisible,
-      canReadForms,
-      canBuildForms,
-      triggersVisible,
-      canViewCases,
-      caseViewItems,
-      activeCaseViewId,
-      canAccessMissionControl,
-      entitlementsKnown,
-      workspaceChatEnabled,
-      canViewAgents,
-      ossSetupEnabled,
-    ]
-  )
+  const under = (path: string) => pathname?.startsWith(`${basePath}${path}`)
+  const casesSettingsPaths = [
+    "/cases/custom-fields",
+    "/cases/dropdowns",
+    "/cases/closure-requirements",
+    "/cases/durations",
+    "/cases/case-types",
+  ]
+  const chatLocked = entitlementsKnown && !workspaceChatEnabled
 
-  const navConfigure: NavItem[] = useMemo(
-    () => [
-      {
-        title: "Tables",
-        url: `${basePath}/tables`,
-        icon: Table2Icon,
-        isActive: pathname?.startsWith(`${basePath}/tables`),
-        visible: canViewTables === true,
-      },
-      {
-        title: "Variables",
-        url: `${basePath}/variables`,
-        icon: VariableIcon,
-        isActive: pathname?.startsWith(`${basePath}/variables`),
-        visible: canViewVariables === true,
-      },
-      {
-        title: "Credentials",
-        url: `${basePath}/credentials`,
-        icon: KeyRound,
-        isActive: pathname?.startsWith(`${basePath}/credentials`),
-        visible: canViewSecrets === true,
-      },
-      {
-        title: "Integrations",
-        url: `${basePath}/integrations`,
-        icon: BlocksIcon,
-        isActive: pathname?.startsWith(`${basePath}/integrations`),
-        visible: canViewIntegrations === true,
-      },
-      {
-        title: "MCP servers",
-        url: `${basePath}/mcp-servers`,
-        icon: Sparkles,
-        isActive: pathname?.startsWith(`${basePath}/mcp-servers`),
-        visible: canViewIntegrations === true,
-      },
-      {
-        title: "Actions",
-        url: `${basePath}/actions`,
-        icon: BoxIcon,
-        isActive: pathname?.startsWith(`${basePath}/actions`),
-        visible: canViewActions === true,
-      },
-      {
-        title: "Response",
-        url: `${basePath}/response-actions`,
-        icon: ListChecksIcon,
-        isActive: pathname?.startsWith(`${basePath}/response-actions`),
-        visible: canViewCases === true,
-      },
-    ],
-    [
-      basePath,
-      pathname,
-      canViewTables,
-      canViewVariables,
-      canViewSecrets,
-      canViewIntegrations,
-      canViewActions,
-      canViewCases,
-    ]
-  )
-
-  const navMonitor: NavItem[] = [
+  const sections: NavSection[] = [
     {
-      title: "Runs",
-      url: `${basePath}/runs`,
-      icon: ListVideoIcon,
-      isActive:
-        pathname?.startsWith(`${basePath}/runs`) &&
-        !runViewItems.some((item) => item.isActive),
-      visible: canViewWorkflows === true,
-      items: runViewItems.length > 0 ? runViewItems : undefined,
+      id: "chat",
+      title: "Chat",
+      icon: SendIcon,
+      isLocked: chatLocked,
+      isPending: !entitlementsKnown,
+      items: [
+        {
+          title: "Chat",
+          url: `${basePath}/chat`,
+          icon: SendIcon,
+          isActive: under("/chat"),
+          visible: canAccessMissionControl,
+        },
+      ],
     },
     {
-      title: "Sessions",
-      url: `${basePath}/sessions`,
-      icon: ListChecksIcon,
-      isActive:
-        pathname?.startsWith(`${basePath}/sessions`) &&
-        !sessionViewItems.some((item) => item.isActive),
-      visible: canViewSessions === true,
-      items: sessionViewItems.length > 0 ? sessionViewItems : undefined,
-      badgeCount: pendingApprovalsCount,
-      badgeLabel: `${pendingApprovalsCount} pending approval${pendingApprovalsCount === 1 ? "" : "s"}`,
+      id: "cases",
+      title: "Cases",
+      icon: LayersIcon,
+      items: [
+        {
+          title: "Cases",
+          url: `${basePath}/cases`,
+          icon: LayersIcon,
+          // Stay highlighted unless a listed view is the active one, so an
+          // unknown or deleted ?view= still marks Cases as the current page.
+          isActive:
+            under("/cases") &&
+            !casesSettingsPaths.some((path) => under(path)) &&
+            !caseViewItems.some((item) => item.isActive),
+          visible: canViewCases === true,
+          items: caseViewItems.length > 0 ? caseViewItems : undefined,
+        },
+        {
+          title: "Fields",
+          url: `${basePath}/cases/custom-fields`,
+          icon: BracesIcon,
+          isActive: under("/cases/custom-fields"),
+          visible: canViewCases === true,
+          heading: "Settings",
+        },
+        {
+          title: "Dropdowns",
+          url: `${basePath}/cases/dropdowns`,
+          icon: ListIcon,
+          isActive: under("/cases/dropdowns"),
+          visible: canViewCases === true,
+          heading: "Settings",
+        },
+        {
+          title: "Closure requirements",
+          url: `${basePath}/cases/closure-requirements`,
+          icon: Flag,
+          isActive: under("/cases/closure-requirements"),
+          visible: canViewCases === true,
+          heading: "Settings",
+        },
+        {
+          title: "Durations",
+          url: `${basePath}/cases/durations`,
+          icon: Timer,
+          isActive: under("/cases/durations"),
+          visible: canViewCases === true,
+          heading: "Settings",
+        },
+        {
+          title: "Case types",
+          url: `${basePath}/cases/case-types`,
+          icon: ShapesIcon,
+          isActive: under("/cases/case-types"),
+          visible: canViewCases === true,
+          heading: "Settings",
+        },
+      ],
+    },
+    {
+      id: "monitor",
+      title: "Monitor",
+      icon: ActivityIcon,
+      items: [
+        {
+          title: "Runs",
+          url: `${basePath}/runs`,
+          icon: ListVideoIcon,
+          isActive:
+            under("/runs") && !runViewItems.some((item) => item.isActive),
+          visible: canViewWorkflows === true,
+          items: runViewItems.length > 0 ? runViewItems : undefined,
+        },
+        {
+          title: "Sessions",
+          url: `${basePath}/sessions`,
+          icon: ListChecksIcon,
+          isActive:
+            under("/sessions") &&
+            !sessionViewItems.some((item) => item.isActive),
+          visible: canViewSessions === true,
+          items: sessionViewItems.length > 0 ? sessionViewItems : undefined,
+          badgeCount: pendingApprovalsCount,
+          badgeLabel: `${pendingApprovalsCount} pending approval${pendingApprovalsCount === 1 ? "" : "s"}`,
+        },
+      ],
+    },
+    {
+      id: "automate",
+      title: "Automate",
+      icon: WorkflowIcon,
+      items: [
+        {
+          title: "Workflows",
+          url: `${basePath}/workflows`,
+          icon: WorkflowIcon,
+          isActive: under("/workflows"),
+          visible: canViewWorkflows === true,
+        },
+        {
+          title: "Forms",
+          url: `${basePath}/forms`,
+          icon: ClipboardListIcon,
+          isActive: under("/forms"),
+          visible:
+            formsVisible && canReadForms === true && canBuildForms === true,
+        },
+        {
+          title: "Triggers",
+          url: `${basePath}/triggers`,
+          icon: ZapIcon,
+          isActive: under("/triggers"),
+          visible: triggersVisible,
+        },
+        {
+          title: "Actions",
+          url: `${basePath}/actions`,
+          icon: BoxIcon,
+          isActive: under("/actions"),
+          visible: canViewActions === true,
+        },
+      ],
+    },
+    {
+      id: "agents",
+      title: "Agents",
+      icon: MousePointerClickIcon,
+      items: [
+        {
+          title: "Agents",
+          url: `${basePath}/agents`,
+          icon: MousePointerClickIcon,
+          isActive: under("/agents") && !under("/agents/channels"),
+          visible: canViewAgents === true,
+        },
+        {
+          title: "Skills",
+          url: `${basePath}/skills`,
+          icon: Pyramid,
+          isActive: under("/skills"),
+          visible: canViewAgents === true,
+        },
+        {
+          title: "Library",
+          url: `${basePath}/library`,
+          icon: LibraryIcon,
+          isActive: under("/library"),
+          visible: canViewAgents === true && ossSetupEnabled,
+          tag: "new",
+        },
+        {
+          title: "Channels",
+          url: channelsHref ?? `${basePath}/agents/channels`,
+          icon: HashIcon,
+          isActive: under("/agents/channels"),
+          visible: canViewAgents === true && channelsHref !== undefined,
+        },
+      ],
+    },
+    {
+      id: "respond",
+      title: "Respond",
+      icon: SirenIcon,
+      items: [
+        {
+          title: "Response actions",
+          url: `${basePath}/response-actions`,
+          icon: ListChecksIcon,
+          isActive: under("/response-actions"),
+          visible: canViewCases === true,
+        },
+      ],
+    },
+    {
+      id: "configure",
+      title: "Configure",
+      icon: BlocksIcon,
+      items: [
+        {
+          title: "Variables",
+          url: `${basePath}/variables`,
+          icon: VariableIcon,
+          isActive: under("/variables"),
+          visible: canViewVariables === true,
+        },
+        {
+          title: "Credentials",
+          url: `${basePath}/credentials`,
+          icon: KeyRound,
+          isActive: under("/credentials"),
+          visible: canViewSecrets === true,
+        },
+        {
+          title: "Integrations",
+          url: `${basePath}/integrations`,
+          icon: BlocksIcon,
+          isActive: under("/integrations"),
+          visible: canViewIntegrations === true,
+        },
+        {
+          title: "MCP servers",
+          url: `${basePath}/mcp-servers`,
+          icon: Sparkles,
+          isActive: under("/mcp-servers"),
+          visible: canViewIntegrations === true,
+        },
+        {
+          title: "Tables",
+          url: `${basePath}/tables`,
+          icon: Table2Icon,
+          isActive: under("/tables"),
+          visible: canViewTables === true,
+        },
+      ],
+    },
+    {
+      id: "git-sync",
+      title: "Git sync",
+      icon: GitBranchIcon,
+      items: [
+        {
+          title: "Git sync",
+          url: `${basePath}/git-sync`,
+          icon: GitBranchIcon,
+          isActive: under("/git-sync"),
+          visible: canOpenGitSync === true,
+          // Stays visible without the entitlement so the page can offer the upgrade.
+          locked: entitlementsKnown && !gitSyncEnabled,
+        },
+      ],
     },
   ]
 
+  const settingsSection: NavSection = {
+    id: "settings",
+    title: "Settings",
+    tooltip: "Workspace settings",
+    icon: Settings,
+    items: [
+      {
+        title: "Members",
+        url: `${basePath}/members`,
+        icon: UsersIcon,
+        isActive: under("/members"),
+        visible: canViewMembers === true,
+      },
+      {
+        title: "Service accounts",
+        url: `${basePath}/service-accounts`,
+        icon: BotIcon,
+        isActive: under("/service-accounts"),
+        visible: canViewServiceAccounts === true && serviceAccountsEnabled,
+      },
+      {
+        title: "MCP access",
+        url: `${basePath}/mcp`,
+        icon: TerminalIcon,
+        isActive:
+          pathname === `${basePath}/mcp` ||
+          pathname?.startsWith(`${basePath}/mcp/`),
+        visible: canViewMcpAccess === true,
+      },
+      {
+        title: "Tunnels",
+        url: `${basePath}/tunnels`,
+        icon: NetworkIcon,
+        isActive: under("/tunnels"),
+        visible: canViewTunnels === true,
+      },
+    ],
+  }
+
+  const railSections = sections.filter(
+    (section) => visibleItems(section).length > 0
+  )
+  const showSettings = visibleItems(settingsSection).length > 0
+  const allSections = showSettings
+    ? [...railSections, settingsSection]
+    : railSections
+  // The panel follows the route; a locked or loading section has no pages.
+  const activeSection =
+    allSections.find((section) => visibleItems(section).some(isItemActive)) ??
+    allSections.find((section) => !section.isLocked && !section.isPending)
+  const showPanel = activeSection !== undefined && hasPanel(activeSection)
+
   return (
-    <Sidebar collapsible="offcanvas" variant="inset" {...props}>
-      <SidebarHeader>
-        <SidebarHeaderContent workspaceId={workspaceId} />
-      </SidebarHeader>
-      <SidebarContent>
-        <LockedFeatureModal
-          open={lockedFeatureDialogOpen}
-          onOpenChange={setLockedFeatureDialogOpen}
-        />
-        <SidebarNavGroup label="Workspace" items={navWorkspace} />
-        <SidebarNavGroup label="Configure" items={navConfigure} />
-        {navMonitor.some((item) => item.visible === true) && (
-          <Collapsible defaultOpen className="group/collapsible">
-            <SidebarGroup>
-              <SidebarGroupLabel asChild>
-                <CollapsibleTrigger className="w-full">
-                  Monitor
-                  <ChevronDown className="ml-auto size-4 transition-transform group-data-[state=open]/collapsible:rotate-180" />
-                </CollapsibleTrigger>
-              </SidebarGroupLabel>
-              <CollapsibleContent>
-                <SidebarGroupContent>
-                  <SidebarMenu>
-                    {navMonitor
-                      .filter((item) => item.visible === true)
-                      .map((item) => (
-                        <SidebarMenuItem key={item.title}>
-                          <SidebarMenuButton
-                            asChild
-                            isActive={item.isActive}
-                            className={item.badgeCount ? "pr-9" : undefined}
-                          >
-                            <Link href={item.url!}>
-                              <item.icon />
-                              <span>{item.title}</span>
-                            </Link>
-                          </SidebarMenuButton>
-                          {item.badgeCount ? (
-                            <SidebarMenuBadge
-                              aria-label={item.badgeLabel}
-                              className="bg-violet-500/10 text-violet-700 dark:text-violet-300"
-                            >
-                              {formatPendingApprovalCount(item.badgeCount)}
-                            </SidebarMenuBadge>
-                          ) : null}
-                          {item.items ? (
-                            <SidebarMenuSub>
-                              {item.items.map((subItem) => (
-                                <SidebarMenuSubItem key={subItem.url}>
-                                  <SidebarMenuSubButton
-                                    asChild
-                                    isActive={subItem.isActive}
-                                  >
-                                    <Link href={subItem.url}>
-                                      <span>{subItem.title}</span>
-                                    </Link>
-                                  </SidebarMenuSubButton>
-                                </SidebarMenuSubItem>
-                              ))}
-                            </SidebarMenuSub>
-                          ) : null}
-                        </SidebarMenuItem>
-                      ))}
-                  </SidebarMenu>
-                </SidebarGroupContent>
-              </CollapsibleContent>
-            </SidebarGroup>
-          </Collapsible>
-        )}
-      </SidebarContent>
-      <SidebarFooter>
-        {canViewAgents === true &&
-          canConfigureSetup === true &&
-          ossSetupEnabled && <SetupTracecatEntry workspaceId={workspaceId} />}
-        <SidebarUserNav
-          showManageLabel={false}
-          manageItems={[
-            canViewMembers === true
-              ? {
-                  title: "Members",
-                  href: `${basePath}/members`,
-                  icon: UsersIcon,
-                  isActive: pathname?.startsWith(`${basePath}/members`),
-                }
-              : null,
-            canViewServiceAccounts === true && serviceAccountsEnabled
-              ? {
-                  title: "Service accounts",
-                  href: `${basePath}/service-accounts`,
-                  icon: BotIcon,
-                  isActive: pathname?.startsWith(
-                    `${basePath}/service-accounts`
-                  ),
-                }
-              : null,
-            canOpenGitSync === true
-              ? {
-                  title: "Git sync",
-                  href: `${basePath}/git-sync`,
-                  icon: GitBranchIcon,
-                  isActive: pathname?.startsWith(`${basePath}/git-sync`),
-                  // Stays visible without the entitlement so the page can offer the upgrade.
-                  locked: entitlementsKnown && !gitSyncEnabled,
-                }
-              : null,
-            canViewTunnels === true
-              ? {
-                  title: "Tunnels",
-                  href: `${basePath}/tunnels`,
-                  icon: NetworkIcon,
-                  isActive: pathname?.startsWith(`${basePath}/tunnels`),
-                }
-              : null,
-            canViewMcpAccess === true
-              ? {
-                  title: "MCP access",
-                  href: `${basePath}/mcp`,
-                  icon: TerminalIcon,
-                  isActive:
-                    pathname === `${basePath}/mcp` ||
-                    pathname?.startsWith(`${basePath}/mcp/`),
-                }
-              : null,
-          ].filter((item) => item !== null)}
-        />
-      </SidebarFooter>
-      <SidebarRail />
+    <Sidebar
+      collapsible="icon"
+      variant="inset"
+      className="overflow-hidden"
+      data-rail-only={!showPanel}
+      {...props}
+    >
+      <LockedFeatureModal
+        open={lockedFeatureDialogOpen}
+        onOpenChange={setLockedFeatureDialogOpen}
+      />
+      <div className="flex size-full min-h-0 flex-row">
+        <nav
+          aria-label="Sections"
+          className="flex h-full w-12 shrink-0 flex-col items-center gap-1 py-2"
+        >
+          <AppMenu workspaceId={workspaceId} />
+          <div className="mt-1 flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto no-scrollbar">
+            {railSections.map((section) => (
+              <RailSectionButton
+                key={section.id}
+                section={section}
+                isActive={section.id === activeSection?.id}
+                onLockedSelect={() => setLockedFeatureDialogOpen(true)}
+              />
+            ))}
+          </div>
+          <div className="flex flex-col items-center gap-1">
+            {canViewAgents === true &&
+              canConfigureSetup === true &&
+              ossSetupEnabled && (
+                <SetupTracecatEntry workspaceId={workspaceId} />
+              )}
+            <RailTooltip label="Docs">
+              <Link
+                href={siteConfig.links.docs}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="Docs"
+                className={RAIL_BUTTON_CLASS}
+              >
+                <BookText />
+              </Link>
+            </RailTooltip>
+            <AdminRailLink />
+            {showSettings && (
+              <RailSectionButton
+                section={settingsSection}
+                isActive={settingsSection.id === activeSection?.id}
+                onLockedSelect={() => setLockedFeatureDialogOpen(true)}
+              />
+            )}
+            <UserRailButton />
+          </div>
+        </nav>
+        {activeSection && showPanel ? (
+          <SectionPanel section={activeSection} />
+        ) : null}
+      </div>
     </Sidebar>
   )
 }
 
-/** The sidebar's "Getting started" entry: opens the setup dialog. */
+/** Superuser shortcut to the platform admin pages. */
+function AdminRailLink() {
+  const { user } = useAuth()
+  if (!user?.isSuperuser) {
+    return null
+  }
+  return (
+    <RailTooltip label="Admin">
+      <Link href="/admin" aria-label="Admin" className={RAIL_BUTTON_CLASS}>
+        <ShieldCheckIcon />
+      </Link>
+    </RailTooltip>
+  )
+}
+
+/** The signed-in user's avatar; opens the account settings dialog. */
+function UserRailButton() {
+  const { user } = useAuth()
+  const { setOpen } = useSettingsModal()
+  return (
+    <RailTooltip label="Account settings">
+      <button
+        type="button"
+        aria-label="Account settings"
+        className={RAIL_BUTTON_CLASS}
+        onClick={() => setOpen(true)}
+      >
+        {user ? (
+          <UserAvatar
+            email={user.email}
+            firstName={user.firstName}
+            className="size-6"
+            fallbackClassName="text-xs"
+          />
+        ) : (
+          <SlidersHorizontalIcon />
+        )}
+      </button>
+    </RailTooltip>
+  )
+}
+
+/** The rail's "Getting started" entry: opens the setup dialog. */
 function SetupTracecatEntry({ workspaceId }: { workspaceId: string }) {
   const { contentPack: bundle } = useContentPack(workspaceId)
   const { open } = useSetupTracecat()
@@ -655,20 +910,17 @@ function SetupTracecatEntry({ workspaceId }: { workspaceId: string }) {
   const connected = bundle.connections.filter(
     (c) => c.status === "connected"
   ).length
+  const label = `Getting started (${connected}/${bundle.connections.length})`
   return (
-    <SidebarMenu>
-      <SidebarMenuItem>
-        <SidebarMenuButton
-          type="button"
-          onClick={() => open(bundle.model.ready ? "tools" : "model")}
-        >
-          <FlagIcon />
-          <span>Getting started</span>
-          <span className="ml-auto shrink-0 rounded-full border px-1.5 py-px text-[10px] font-medium leading-none text-muted-foreground">
-            {connected}/{bundle.connections.length}
-          </span>
-        </SidebarMenuButton>
-      </SidebarMenuItem>
-    </SidebarMenu>
+    <RailTooltip label={label}>
+      <button
+        type="button"
+        aria-label={label}
+        className={RAIL_BUTTON_CLASS}
+        onClick={() => open(bundle.model.ready ? "tools" : "model")}
+      >
+        <FlagIcon />
+      </button>
+    </RailTooltip>
   )
 }

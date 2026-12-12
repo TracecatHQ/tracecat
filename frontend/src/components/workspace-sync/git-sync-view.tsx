@@ -298,7 +298,7 @@ const DIRECTION_TAB_CLASS_NAME =
 export function GitSyncHeader({ children }: { children?: ReactNode }) {
   return (
     <header className="flex h-10 shrink-0 items-center gap-3 overflow-hidden border-b px-3">
-      <SidebarTrigger className="h-7 w-7 flex-shrink-0" />
+      <SidebarTrigger className="h-7 w-7 flex-shrink-0 md:hidden" />
       <h1 className="shrink-0 text-sm font-semibold text-muted-foreground">
         Git sync
       </h1>

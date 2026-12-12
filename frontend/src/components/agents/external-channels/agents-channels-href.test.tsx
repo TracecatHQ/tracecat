@@ -1,9 +1,5 @@
-import { screen, waitFor } from "@testing-library/react"
+import { waitFor } from "@testing-library/react"
 import type { ReactNode } from "react"
-import {
-  AgentsCatalogViewMode,
-  AgentsCatalogViewToggle,
-} from "@/components/agents/agents-catalog-view-toggle"
 import { useAgentsChannelsHref } from "@/components/agents/external-channels/agents-channels-href"
 import {
   api,
@@ -67,30 +63,5 @@ describe("useAgentsChannelsHref", () => {
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(href()).toBeUndefined()
     expect(api.listPlatformApps).not.toHaveBeenCalled()
-  })
-})
-
-describe("AgentsCatalogViewToggle", () => {
-  it("shows Channels beside Agents and tags only when given a link", () => {
-    const { rerender } = renderWithClient(
-      <AgentsCatalogViewToggle
-        view={AgentsCatalogViewMode.Channels}
-        agentsHref="/a"
-        tagsHref="/t"
-        channelsHref="/c"
-      />
-    )
-    expect(screen.getByRole("link", { name: "Channels view" })).toHaveAttribute(
-      "aria-current",
-      "page"
-    )
-    rerender(
-      <AgentsCatalogViewToggle
-        view={AgentsCatalogViewMode.Agents}
-        agentsHref="/a"
-        tagsHref="/t"
-      />
-    )
-    expect(screen.queryByRole("link", { name: "Channels view" })).toBeNull()
   })
 })
