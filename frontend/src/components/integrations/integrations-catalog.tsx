@@ -195,7 +195,8 @@ export function IntegrationsCatalog() {
     return vendors
       .filter((vendor) => {
         if (query && !vendorMatchesSearch(vendor, query)) return false
-        const kinds = vendorAuthKinds(vendor)
+        const kinds = visibleAuthKinds(vendor, canReadIntegrations === true)
+        if (kinds.length === 0) return false
         if (
           authFilters.length > 0 &&
           !authFilters.some((kind) => kinds.includes(kind))
@@ -208,7 +209,7 @@ export function IntegrationsCatalog() {
       .sort(
         (a, b) => Number(isVendorConnected(b)) - Number(isVendorConnected(a))
       )
-  }, [authFilters, connectionFilter, searchQuery, vendors])
+  }, [authFilters, canReadIntegrations, connectionFilter, searchQuery, vendors])
 
   const vendorParam = searchParams?.get(INTEGRATION_VENDOR_PARAM) ?? null
   const tabParam = parseAuthKind(searchParams?.get(INTEGRATION_TAB_PARAM))
@@ -243,7 +244,11 @@ export function IntegrationsCatalog() {
   }, [deepLinkTab, deepLinkVendorId, vendorParam])
 
   const openVendorId = vendorParam ?? deepLinkVendorId
-  const openVendor = vendors.find((vendor) => vendor.id === openVendorId)
+  const openVendor = vendors.find(
+    (vendor) =>
+      vendor.id === openVendorId &&
+      visibleAuthKinds(vendor, canReadIntegrations === true).length > 0
+  )
 
   const setDrawer = useCallback(
     (vendorId: string | null, tab: IntegrationAuthKind | null) => {
@@ -400,6 +405,15 @@ function connectionSummary(vendor: IntegrationVendor): string[] {
   return parts
 }
 
+/** Without `integration:read`, only a vendor's built-in credentials are shown. */
+function visibleAuthKinds(
+  vendor: IntegrationVendor,
+  canReadIntegrations: boolean
+): IntegrationAuthKind[] {
+  const kinds = vendorAuthKinds(vendor)
+  return canReadIntegrations ? kinds : kinds.filter((kind) => kind === "api")
+}
+
 function VendorRow({
   vendor,
   selected,
@@ -409,7 +423,8 @@ function VendorRow({
   selected: boolean
   onOpen: () => void
 }) {
-  const kinds = vendorAuthKinds(vendor)
+  const canReadIntegrations = useScopeCheck("integration:read") === true
+  const kinds = visibleAuthKinds(vendor, canReadIntegrations)
   const summary = connectionSummary(vendor)
   return (
     <button
@@ -488,7 +503,8 @@ function VendorDrawer({
   }, [vendor])
   const shown = vendor ?? lastVendor
 
-  const kinds = shown ? vendorAuthKinds(shown) : []
+  const canReadIntegrations = useScopeCheck("integration:read") === true
+  const kinds = shown ? visibleAuthKinds(shown, canReadIntegrations) : []
   const activeTab = tab && kinds.includes(tab) ? tab : kinds[0]
   const credentialNames = useMemo(
     () => new Set(shown?.credentials.map((item) => item.definition.name) ?? []),
@@ -529,7 +545,7 @@ function VendorDrawer({
                   {shown.name}
                 </SheetTitle>
                 <SheetDescription className="truncate text-xs">
-                  {isCustom
+                  {isCustom && canReadIntegrations
                     ? "Your own OAuth providers and MCP servers"
                     : `Supports ${kinds
                         .map((kind) =>
