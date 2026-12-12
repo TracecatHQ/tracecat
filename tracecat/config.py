@@ -1880,6 +1880,17 @@ Each row in flight holds up to two database connections on the background
 worker, so the dispatcher uses at most twice this many.
 """
 
+TRACECAT__TRIGGER_DISPATCH_BATCHES_IN_FLIGHT = max(
+    1, int(os.environ.get("TRACECAT__TRIGGER_DISPATCH_BATCHES_IN_FLIGHT") or 8)
+)
+"""Trigger outbox batches whose starts run at once. Defaults to 8.
+
+The trigger event dispatcher claims one batch of up to 100 rows at a time and
+starts up to 16 targets per batch, so up to 16 times this many starts are in
+flight on the background worker. Agent starts stay capped at 16 across all
+batches, since each holds a database connection.
+"""
+
 TRACECAT__TRIGGERS_INGEST_RATE_LIMIT_PER_MINUTE = max(
     1, int(os.environ.get("TRACECAT__TRIGGERS_INGEST_RATE_LIMIT_PER_MINUTE") or 6000)
 )

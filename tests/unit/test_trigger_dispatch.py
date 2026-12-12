@@ -298,6 +298,16 @@ async def outbox(session: AsyncSession) -> AsyncSession:
     return session
 
 
+@pytest.fixture(autouse=True)
+def one_batch_in_flight(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run one batch at a time unless a test asks for more.
+
+    ``bypass_session`` routes every dispatcher session to one test session,
+    which cannot serve two batches at once.
+    """
+    monkeypatch.setattr(dispatcher_module, "_BATCHES_IN_FLIGHT", 1)
+
+
 @pytest.fixture
 def bypass_session(outbox: AsyncSession) -> Iterator[None]:
     """Route the dispatcher's privileged sessions to the test transaction."""
@@ -1033,14 +1043,14 @@ async def test_one_activity_dispatches_batches_until_no_row_is_ready(
         await _enqueue(outbox, fx, f"in/{i}")
     await outbox.commit()
     batches: list[int] = []
-    dispatch_batch = TriggerOutboxDispatcher.dispatch_batch
+    claim = TriggerOutboxDispatcher.claim
 
     async def count_batches(self: TriggerOutboxDispatcher) -> Any:
-        result = await dispatch_batch(self)
-        batches.append(result.picked)
-        return result
+        batch = await claim(self)
+        batches.append(batch.picked)
+        return batch
 
-    monkeypatch.setattr(TriggerOutboxDispatcher, "dispatch_batch", count_batches)
+    monkeypatch.setattr(TriggerOutboxDispatcher, "claim", count_batches)
     heartbeats: list[tuple[Any, ...]] = []
     env = ActivityEnvironment()
     env.on_heartbeat = lambda *details: heartbeats.append(details)
@@ -1286,6 +1296,140 @@ async def test_two_dispatchers_at_once_start_each_run_once(
             )
             await session.execute(delete(Workflow).where(Workflow.id == workflow_id))
             await session.commit()
+
+
+async def test_batches_in_flight_overlap_their_starts_and_start_each_run_once(
+    svc_workspace: Workspace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The next batch is claimed while earlier batches' starts are in flight.
+
+    Three batches of two starts each must all be in flight at once before any
+    start returns; a dispatcher that ran batches one after another would time
+    the starts out. Each run still starts exactly once. Committed through the
+    dispatcher's own engine, so each batch runs on its own connections.
+    """
+    lanes, per_batch, batch_size, total = 3, 2, 10, 60
+    monkeypatch.setattr(dispatcher_module, "_BATCHES_IN_FLIGHT", lanes)
+    monkeypatch.setattr(dispatch, "MAX_CONCURRENT_STARTS", per_batch)
+    workspace_id = svc_workspace.id
+    async with get_async_session_bypass_rls_context_manager() as session:
+        fx = await _source_and_trigger(session, workspace_id)
+        binding = await _bind_workflow(session, fx)
+        rows = [await _enqueue(session, fx, f"in/{i}") for i in range(total)]
+        await session.commit()
+        assert binding.workflow_id is not None
+        expected = sorted(
+            trigger_exec_id(binding.id, r.occurrence_key, binding.workflow_id)
+            for r in rows
+        )
+        row_ids = [r.id for r in rows]
+        source_id, trigger_id, workflow_id = (
+            fx.source.id,
+            fx.trigger.id,
+            binding.workflow_id,
+        )
+
+    async def pick_this_tests_rows(
+        session: AsyncSession, limit: int = dispatch.BATCH_SIZE
+    ) -> list[int]:
+        # The database is shared, so the batches take only this test's rows.
+        ready = await session.scalars(
+            select(EventOutbox.id)
+            .where(
+                EventOutbox.id.in_(row_ids),
+                EventOutbox.next_attempt_at <= func.now(),
+            )
+            .order_by(EventOutbox.id)
+            .limit(min(limit, batch_size))
+        )
+        return list(ready)
+
+    monkeypatch.setattr(dispatch, "pick_ready_rows", pick_this_tests_rows)
+    started: list[str] = []
+    in_flight = 0
+    peak = 0
+    all_lanes_busy = asyncio.Event()
+
+    async def start(**kwargs: Any) -> None:
+        nonlocal in_flight, peak
+        started.append(str(kwargs["wf_exec_id"]))
+        in_flight += 1
+        peak = max(peak, in_flight)
+        if in_flight == lanes * per_batch:
+            all_lanes_busy.set()
+        try:
+            await asyncio.wait_for(all_lanes_busy.wait(), timeout=2)
+        finally:
+            in_flight -= 1
+
+    executions = type(
+        "Svc",
+        (),
+        {"create_workflow_execution_wait_for_start": AsyncMock(side_effect=start)},
+    )()
+    try:
+        with (
+            patch.object(
+                dispatch.WorkflowExecutionsService,
+                "connect",
+                AsyncMock(return_value=executions),
+            ),
+            patch.object(dispatch, "is_org_entitled", AsyncMock(return_value=True)),
+        ):
+            claimed = await ActivityEnvironment().run(dispatch_trigger_events)
+
+        assert claimed == total
+        assert peak == lanes * per_batch
+        assert sorted(started) == expected
+        async with get_async_session_bypass_rls_context_manager() as session:
+            left = await session.scalars(
+                select(EventOutbox.id).where(EventOutbox.id.in_(row_ids))
+            )
+            assert list(left) == []
+    finally:
+        async with get_async_session_bypass_rls_context_manager() as session:
+            await session.execute(
+                delete(TriggerDispatchOutcome).where(
+                    TriggerDispatchOutcome.outbox_id.in_(row_ids)
+                )
+            )
+            await session.execute(
+                delete(EventOutbox).where(EventOutbox.id.in_(row_ids))
+            )
+            await session.execute(delete(Trigger).where(Trigger.id == trigger_id))
+            await session.execute(
+                delete(EventSource).where(EventSource.id == source_id)
+            )
+            await session.execute(delete(Workflow).where(Workflow.id == workflow_id))
+            await session.commit()
+
+
+async def test_agent_starts_wait_for_the_shared_agent_limit(
+    outbox: AsyncSession, svc_workspace: Workspace, starts: Starts
+) -> None:
+    """Agent starts hold a connection each, so batches share one cap on them."""
+    fx = await _source_and_trigger(outbox, svc_workspace.id)
+    await _bind_agent(outbox, fx)
+    for i in range(4):
+        await _enqueue(outbox, fx, f"in/{i}")
+    await outbox.commit()
+    in_flight = 0
+    peak = 0
+
+    async def start_message(*_: Any, **__: Any) -> None:
+        nonlocal in_flight, peak
+        in_flight += 1
+        peak = max(peak, in_flight)
+        await asyncio.sleep(0.01)
+        in_flight -= 1
+
+    starts.agent.side_effect = start_message
+    dispatcher = TriggerOutboxDispatcher(agent_slots=asyncio.Semaphore(1))
+    result = await dispatcher.dispatch_batch()
+
+    assert (result.claimed, result.delivered) == (4, 4)
+    assert starts.agent.await_count == 4
+    assert peak == 1
 
 
 # ----- Table triggers -----
