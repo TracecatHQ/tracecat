@@ -28,9 +28,8 @@ jest.mock("@/components/branding/branding-style", () => ({
 jest.mock("@/components/sidebar/organization-sidebar", () => ({
   OrganizationSidebar: () => null,
 }))
-jest.mock("@/components/ui/sidebar", () => ({
-  SidebarProvider: ({ children }: { children: ReactNode }) => children,
-  SidebarInset: ({ children }: { children: ReactNode }) => children,
+jest.mock("@/components/sidebar/settings-shell", () => ({
+  SettingsShell: ({ children }: { children: ReactNode }) => children,
 }))
 
 test.each([

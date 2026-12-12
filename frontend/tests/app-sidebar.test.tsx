@@ -312,9 +312,9 @@ describe("AppSidebar", () => {
       screen.getByRole("link", { name: "MCP servers" }).closest("[data-active]")
     ).toHaveAttribute("data-active", "true")
     // MCP access lives in the settings section, which is not the open one.
-    expect(
-      screen.getByRole("link", { name: "Workspace settings" })
-    ).not.toHaveAttribute("aria-current")
+    expect(screen.getByRole("link", { name: "Settings" })).not.toHaveAttribute(
+      "aria-current"
+    )
   })
 
   it("lists only pinned case views and highlights the open one", () => {

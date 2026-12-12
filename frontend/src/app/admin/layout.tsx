@@ -4,27 +4,30 @@ import { Suspense } from "react"
 import { AuthGuard } from "@/components/auth/auth-guard"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { AdminSidebar } from "@/components/sidebar/admin-sidebar"
-import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
+import { usePlatformSettingsNav } from "@/components/sidebar/settings-nav"
+import { SettingsShell } from "@/components/sidebar/settings-shell"
+import {
+  formatDocumentTitle,
+  useDocumentTitle,
+} from "@/hooks/use-document-title"
+import { ScopeProvider } from "@/providers/scopes"
 
 export default function AdminLayout({
   children,
 }: {
   children: React.ReactNode
 }) {
+  const activeTitle = usePlatformSettingsNav()
+    .flatMap((item) => item.items ?? [item])
+    .find((item) => item.isActive)?.title
+  useDocumentTitle(formatDocumentTitle("Admin", activeTitle))
   return (
     <AuthGuard requireAuth requireSuperuser redirectTo="/workspaces">
-      <SidebarProvider>
-        <AdminSidebar />
-        <SidebarInset className="border-l-2 border-border">
-          <div className="flex h-full flex-1 flex-col">
-            <div className="flex-1 overflow-auto">
-              <div className="container py-16">
-                <Suspense fallback={<CenteredSpinner />}>{children}</Suspense>
-              </div>
-            </div>
-          </div>
-        </SidebarInset>
-      </SidebarProvider>
+      <ScopeProvider>
+        <SettingsShell fallbackSidebar={<AdminSidebar />}>
+          <Suspense fallback={<CenteredSpinner />}>{children}</Suspense>
+        </SettingsShell>
+      </ScopeProvider>
     </AuthGuard>
   )
 }
