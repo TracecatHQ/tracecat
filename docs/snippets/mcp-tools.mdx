@@ -621,6 +621,12 @@
   The revert is the workflow, action or agent the response action names as its ``revert``. Its ``args`` or ``prompt`` read the run: ``TRIGGER`` is what the run was started with and ``RUN.result`` is what it returned. A revert workflow without args starts with the run's inputs. A run started from a case task is reverted on that task. A run can be reverted once; a revert that failed can be retried.
 </ResponseField>
 
+<ResponseField name="list_response_action_runs" type="tool">
+  List runs started from case tasks, newest first.
+
+  These are the runs of response actions across the workspace, with their reverts and checks. Inspect one with ``get_workflow_execution``, revert a completed one with ``revert_response_action_run``.
+</ResponseField>
+
 <ResponseField name="list_defend_techniques" type="tool">
   List MITRE D3FEND techniques for tagging response actions.
 

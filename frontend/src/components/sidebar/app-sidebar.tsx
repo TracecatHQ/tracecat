@@ -747,6 +747,13 @@ export function AppSidebar({
           isActive: under("/response-actions"),
           visible: canViewCases === true,
         },
+        {
+          title: "Response runs",
+          url: `${basePath}/response-runs`,
+          icon: ListVideoIcon,
+          isActive: under("/response-runs"),
+          visible: canViewWorkflows === true,
+        },
       ],
     },
     {

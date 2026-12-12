@@ -25,6 +25,7 @@ from tracecat.storage.object import (
     StoredObject,
 )
 from tracecat.temporal.codec import TemporalPayloadCodecError, decode_payloads
+from tracecat.workflow.executions.correlation import CorrelationKind
 from tracecat.workflow.executions.enums import (
     TEMPORAL_SCHEDULED_BY_ID,
     ExecutionType,
@@ -428,6 +429,7 @@ def build_query(
     duration_gte_seconds: int | None = None,
     duration_lte_seconds: int | None = None,
     correlation_id: str | None = None,
+    correlation_kind: CorrelationKind | None = None,
     trigger_id: uuid.UUID | None = None,
     scheduled_by: ScheduleUUID | None = None,
     workflow_types: Collection[str] | None = None,
@@ -504,6 +506,13 @@ def build_query(
         if "'" in correlation_id or "\\" in correlation_id:
             raise ValueError("Invalid correlation ID")
         query.append(f"{TemporalSearchAttr.CORRELATION_ID.value} = '{correlation_id}'")
+
+    if correlation_kind is not None:
+        # Correlation IDs read `<kind>:<value>`.
+        query.append(
+            f"{TemporalSearchAttr.CORRELATION_ID.value} "
+            f"STARTS_WITH '{correlation_kind}:'"
+        )
 
     trigger_clause = (
         f"{TemporalSearchAttr.TRIGGER_ID.value} = '{trigger_id}'"

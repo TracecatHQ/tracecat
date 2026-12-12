@@ -314,6 +314,37 @@ describe("AppSidebar", () => {
     expect(screen.queryByText("Requires upgrade")).not.toBeInTheDocument()
   })
 
+  it("lists Response runs under Respond for users who can read workflows", () => {
+    mockPathname = "/workspaces/workspace-1/response-runs"
+    mockScopes = {
+      "case:read": true,
+      "workflow:read": true,
+    }
+
+    renderSidebar()
+
+    const link = screen.getByRole("link", { name: "Response runs" })
+    expect(link).toHaveAttribute(
+      "href",
+      "/workspaces/workspace-1/response-runs"
+    )
+    expect(link.closest("[data-active]")).toHaveAttribute("data-active", "true")
+    expect(
+      screen.getByRole("link", { name: "Response actions" })
+    ).toBeInTheDocument()
+  })
+
+  it("hides Response runs from users who cannot read workflows", () => {
+    mockPathname = "/workspaces/workspace-1/response-actions"
+    mockScopes = { "case:read": true }
+
+    renderSidebar()
+
+    expect(
+      screen.queryByRole("link", { name: "Response runs" })
+    ).not.toBeInTheDocument()
+  })
+
   it("only highlights MCP servers on the MCP servers page", () => {
     mockPathname = "/workspaces/workspace-1/mcp-servers"
     mockScopes = {

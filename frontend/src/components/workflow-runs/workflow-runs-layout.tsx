@@ -73,6 +73,7 @@ import {
   ListSortSelect,
 } from "@/components/views/list-controls"
 import {
+  ClearFiltersButton,
   SavedViewActions,
   SavedViewEditorPanel,
   SavedViewMenu,
@@ -989,13 +990,22 @@ function DurationFilterForm({
   )
 }
 
-/** The runs page: resolves the view named in the URL, then shows the list. */
-export function WorkflowRunsLayout() {
+/**
+ * The runs page: resolves the view named in the URL, then shows the list.
+ *
+ * With `fromCaseTask`, it lists only the runs started from case tasks
+ * (response action runs), without saved views.
+ */
+export function WorkflowRunsLayout({
+  fromCaseTask = false,
+}: {
+  fromCaseTask?: boolean
+}) {
   const workspaceId = useWorkspaceId()
   const lists = useSavedViews<WorkflowRunViewRead>("runs", workspaceId)
   const active = useActiveSavedView(lists)
   // Wait for the view named in the URL, so the list never flashes unfiltered.
-  if (active.isLoading) {
+  if (active.isLoading && !fromCaseTask) {
     return null
   }
   // Mount the list once per view, with the view's filters as its start state.
@@ -1004,6 +1014,7 @@ export function WorkflowRunsLayout() {
       key={active.view?.id ?? "all"}
       lists={lists}
       active={active}
+      fromCaseTask={fromCaseTask}
     />
   )
 }
@@ -1011,9 +1022,11 @@ export function WorkflowRunsLayout() {
 function WorkflowRunsList({
   lists,
   active,
+  fromCaseTask,
 }: {
   lists: SavedViewLists<WorkflowRunViewRead>
   active: ActiveSavedView<WorkflowRunViewRead>
+  fromCaseTask: boolean
 }) {
   const { view } = active
   const viewQuery = view?.query
@@ -1119,6 +1132,7 @@ function WorkflowRunsList({
       closeTimeTo: closeRange.to,
       durationGteSeconds: durationMinSeconds,
       durationLteSeconds: durationMaxSeconds,
+      fromCaseTask,
     },
     {
       limit,
@@ -1584,16 +1598,20 @@ function WorkflowRunsList({
     <div className="flex size-full flex-col">
       <div className="shrink-0 border-b">
         <header className="flex h-10 items-center gap-3 border-b pl-3 pr-4">
-          <CaseViewHeaderPortal>
-            <SavedViewMenu
-              resource="runs"
-              workspaceId={workspaceId}
-              controls={controls}
-              editor={editor}
-            />
-          </CaseViewHeaderPortal>
+          {!fromCaseTask && (
+            <CaseViewHeaderPortal>
+              <SavedViewMenu
+                resource="runs"
+                workspaceId={workspaceId}
+                controls={controls}
+                editor={editor}
+              />
+            </CaseViewHeaderPortal>
+          )}
           <ListHeaderSearch
-            placeholder="Search runs..."
+            placeholder={
+              fromCaseTask ? "Search response runs..." : "Search runs..."
+            }
             value={searchTerm}
             onChange={(event) => setSearchTerm(event.target.value)}
           />
@@ -1855,12 +1873,16 @@ function WorkflowRunsList({
               </TooltipTrigger>
               <TooltipContent>Sorts the runs on this page</TooltipContent>
             </Tooltip>
-            <SavedViewActions
-              controls={controls}
-              editor={editor}
-              hasFilters={hasFilters}
-              clearFilters={resetFilters}
-            />
+            {fromCaseTask ? (
+              hasFilters && <ClearFiltersButton onClick={resetFilters} />
+            ) : (
+              <SavedViewActions
+                controls={controls}
+                editor={editor}
+                hasFilters={hasFilters}
+                clearFilters={resetFilters}
+              />
+            )}
 
             <Select
               value={`${limit}`}

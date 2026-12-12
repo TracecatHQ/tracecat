@@ -6359,6 +6359,60 @@ async def test_list_defend_techniques_reads_the_bundled_catalog():
 
 
 @pytest.mark.anyio
+async def test_list_response_action_runs_lists_runs_from_case_tasks(monkeypatch):
+    """Only runs that carry a case task correlation ID are listed."""
+    role = Role(
+        type="service",
+        service_id="tracecat-mcp",
+        workspace_id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        scopes=frozenset({"workflow:read"}),
+    )
+
+    async def _resolve(_workspace_id: Any) -> tuple[uuid.UUID, Role]:
+        assert role.workspace_id is not None
+        return role.workspace_id, role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    calls: dict[str, Any] = {}
+
+    class _ExecService:
+        async def list_executions_paginated(self, **kwargs):
+            calls.update(kwargs)
+            return SimpleNamespace(
+                items=[],
+                next_cursor="next",
+                prev_cursor=None,
+                has_more=True,
+                has_previous=False,
+            )
+
+    async def _connect(*, role):
+        return _ExecService()
+
+    monkeypatch.setattr(mcp_server.WorkflowExecutionsService, "connect", _connect)
+    page = _payload(
+        await _tool(mcp_server.list_response_action_runs)(
+            workspace_id=str(uuid.uuid4()), status=["FAILED"], limit=5
+        )
+    )
+    assert page["items"] == []
+    assert page["next_cursor"] == "next"
+    assert calls["correlation_kind"] == "case-task"
+    assert calls["statuses"] == {"FAILED"}
+    assert calls["pagination"].limit == 5
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("resolved_workspace")
+async def test_list_response_action_runs_requires_workflow_read():
+    with pytest.raises(ToolError, match="workflow:read"):
+        await _tool(mcp_server.list_response_action_runs)(
+            workspace_id=str(uuid.uuid4())
+        )
+
+
+@pytest.mark.anyio
 @pytest.mark.usefixtures("resolved_workflow_editor")
 async def test_list_defend_techniques_requires_case_read():
     with pytest.raises(ToolError, match="case:read"):

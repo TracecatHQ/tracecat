@@ -25905,6 +25905,10 @@ export type WorkflowExecutionsSearchWorkflowExecutionsData = {
   cursor?: string | null
   durationGteSeconds?: number | null
   durationLteSeconds?: number | null
+  /**
+   * Only runs started from a case task: response action runs, with their reverts and checks.
+   */
+  fromCaseTask?: boolean
   limit?: number
   relation?: WorkflowExecutionRelationFilter
   reverse?: boolean
