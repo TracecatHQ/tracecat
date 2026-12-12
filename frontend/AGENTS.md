@@ -147,28 +147,35 @@ New dialogs follow the flat panel convention in
 
 ## Standard settings/admin layout
 
-Use this layout for settings and admin pages:
+New and migrated settings pages use the components in
+`frontend/src/components/settings/settings-layout.tsx`. The workspace General
+page (`app/workspaces/[workspaceId]/general/page.tsx`) is the reference look.
 
 ```tsx
-<div className="size-full overflow-auto">
-  <div className="container flex h-full max-w-[1000px] flex-col space-y-12">
-    <div className="flex w-full">
-      <div className="items-start space-y-3 text-left">
-        <h2 className="text-2xl font-semibold tracking-tight">Title</h2>
-        <p className="text-base text-muted-foreground">Subtitle</p>
-      </div>
-    </div>
-  </div>
-</div>
+<SettingsPage title="General" description="One line on what this page is.">
+  <SettingsSection title="Workflows">
+    <SettingsCard>
+      <SettingsRow label="Unlimited timeout" description="What it does.">
+        <Switch />
+      </SettingsRow>
+    </SettingsCard>
+  </SettingsSection>
+</SettingsPage>
 ```
 
-- Keep the outer `size-full overflow-auto` wrapper.
-- Keep the inner container width at `max-w-[1000px]`.
-- Use `space-y-12` between major sections and `space-y-3` between title and
-  subtitle.
-- Use `h2` for the page title and `text-base text-muted-foreground` for the
-  subtitle.
+- `SettingsPage` owns the `size-full overflow-auto` wrapper and the centered
+  column: 720px by default, `width="wide"` (1000px) when the main content is a
+  table. Do not wrap it in another scroll container.
+- Group related settings in one `SettingsCard` per `SettingsSection`. One row
+  per setting: label and description on the left, control on the right. Do not
+  give each setting its own bordered box.
+- For `react-hook-form` fields, pass `SETTINGS_ROW_CLASS_NAME` to `FormItem`
+  instead of `SettingsRow`, so label and control stay linked.
+- Put a section's Save button right-aligned under its card. Outline
+  irreversible actions with `variant="destructive"` on the card.
 - If the page has a back link, place it above the header row.
+- Pages not yet migrated keep the older hand-written wrapper
+  (`container max-w-[1000px] space-y-12`); migrate them when you touch them.
 
 ## Review checklist for settings work
 

@@ -6,6 +6,10 @@ import { useState } from "react"
 import { useForm } from "react-hook-form"
 import { z } from "zod"
 import type { WorkspaceRead } from "@/client"
+import {
+  SETTINGS_ROW_CLASS_NAME,
+  SettingsCard,
+} from "@/components/settings/settings-layout"
 import { CustomTagInput } from "@/components/tags-input"
 import { Button } from "@/components/ui/button"
 import {
@@ -126,123 +130,126 @@ export function WorkspaceFilesSettings({
 
   return (
     <Form {...form}>
-      <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
-        <FormField
-          control={form.control}
-          name="allowed_attachment_extensions"
-          render={({ field }) => (
-            <FormItem>
-              <div className="flex items-center justify-between">
-                <FormLabel>Allowed file extensions</FormLabel>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => {
-                    setInheritAttachmentExtensions(true)
-                    field.onChange(
-                      systemDefaultExtensions.map((ext, index) => ({
-                        id: `ext-default-${index}`,
-                        text: ext,
-                      }))
-                    )
-                  }}
-                  className="h-auto p-1"
-                >
-                  <RefreshCwIcon className="size-3" />
-                </Button>
-              </div>
-              <FormControl>
-                <CustomTagInput
-                  {...field}
-                  placeholder="Enter an extension..."
-                  tags={field.value || []}
-                  setTags={(tags) => {
-                    setInheritAttachmentExtensions(false)
-                    field.onChange(tags)
-                  }}
-                />
-              </FormControl>
-              <FormDescription>
-                Add file extensions that users can upload as attachments (e.g.,
-                .pdf, .docx, .png)
-              </FormDescription>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
-
-        <FormField
-          control={form.control}
-          name="allowed_attachment_mime_types"
-          render={({ field }) => (
-            <FormItem>
-              <div className="flex items-center justify-between">
-                <FormLabel>Allowed MIME types</FormLabel>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => {
-                    setInheritAttachmentMimeTypes(true)
-                    field.onChange(
-                      systemDefaultMimeTypes.map((mime, index) => ({
-                        id: `mime-default-${index}`,
-                        text: mime,
-                      }))
-                    )
-                  }}
-                  className="h-auto p-1"
-                >
-                  <RefreshCwIcon className="size-3" />
-                </Button>
-              </div>
-              <FormControl>
-                <CustomTagInput
-                  {...field}
-                  placeholder="Enter a MIME type..."
-                  tags={field.value || []}
-                  setTags={(tags) => {
-                    setInheritAttachmentMimeTypes(false)
-                    field.onChange(tags)
-                  }}
-                />
-              </FormControl>
-              <FormDescription>
-                Add MIME types that are allowed for attachments (e.g.,
-                application/pdf, image/jpeg)
-              </FormDescription>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
-
-        <FormField
-          control={form.control}
-          name="validate_attachment_magic_number"
-          render={({ field }) => (
-            <FormItem className="flex flex-row items-center justify-between rounded-lg border p-4">
-              <div className="space-y-0.5">
-                <FormLabel>Validate file content</FormLabel>
+      <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-3">
+        <SettingsCard>
+          <FormField
+            control={form.control}
+            name="allowed_attachment_extensions"
+            render={({ field }) => (
+              <FormItem className="space-y-2 px-4 py-3">
+                <div className="flex items-center justify-between">
+                  <FormLabel>Allowed file extensions</FormLabel>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      setInheritAttachmentExtensions(true)
+                      field.onChange(
+                        systemDefaultExtensions.map((ext, index) => ({
+                          id: `ext-default-${index}`,
+                          text: ext,
+                        }))
+                      )
+                    }}
+                    className="h-auto p-1"
+                  >
+                    <RefreshCwIcon className="size-3" />
+                  </Button>
+                </div>
+                <FormControl>
+                  <CustomTagInput
+                    {...field}
+                    placeholder="Enter an extension..."
+                    tags={field.value || []}
+                    setTags={(tags) => {
+                      setInheritAttachmentExtensions(false)
+                      field.onChange(tags)
+                    }}
+                  />
+                </FormControl>
                 <FormDescription>
-                  Verify that uploaded files match their declared type by
-                  checking file signatures. Disabling this may allow malicious
-                  files disguised as other formats.
+                  Add file extensions that users can upload as attachments
+                  (e.g., .pdf, .docx, .png)
                 </FormDescription>
-              </div>
-              <FormControl>
-                <Switch
-                  checked={field.value}
-                  onCheckedChange={field.onChange}
-                />
-              </FormControl>
-            </FormItem>
-          )}
-        />
+                <FormMessage />
+              </FormItem>
+            )}
+          />
 
-        <Button type="submit" disabled={isUpdating} size="sm">
-          {isUpdating ? "Saving..." : "Save"}
-        </Button>
+          <FormField
+            control={form.control}
+            name="allowed_attachment_mime_types"
+            render={({ field }) => (
+              <FormItem className="space-y-2 px-4 py-3">
+                <div className="flex items-center justify-between">
+                  <FormLabel>Allowed MIME types</FormLabel>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      setInheritAttachmentMimeTypes(true)
+                      field.onChange(
+                        systemDefaultMimeTypes.map((mime, index) => ({
+                          id: `mime-default-${index}`,
+                          text: mime,
+                        }))
+                      )
+                    }}
+                    className="h-auto p-1"
+                  >
+                    <RefreshCwIcon className="size-3" />
+                  </Button>
+                </div>
+                <FormControl>
+                  <CustomTagInput
+                    {...field}
+                    placeholder="Enter a MIME type..."
+                    tags={field.value || []}
+                    setTags={(tags) => {
+                      setInheritAttachmentMimeTypes(false)
+                      field.onChange(tags)
+                    }}
+                  />
+                </FormControl>
+                <FormDescription>
+                  Add MIME types that are allowed for attachments (e.g.,
+                  application/pdf, image/jpeg)
+                </FormDescription>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+
+          <FormField
+            control={form.control}
+            name="validate_attachment_magic_number"
+            render={({ field }) => (
+              <FormItem className={SETTINGS_ROW_CLASS_NAME}>
+                <div className="space-y-0.5">
+                  <FormLabel>Validate file content</FormLabel>
+                  <FormDescription>
+                    Verify that uploaded files match their declared type by
+                    checking file signatures. Disabling this may allow malicious
+                    files disguised as other formats.
+                  </FormDescription>
+                </div>
+                <FormControl>
+                  <Switch
+                    checked={field.value}
+                    onCheckedChange={field.onChange}
+                  />
+                </FormControl>
+              </FormItem>
+            )}
+          />
+        </SettingsCard>
+        <div className="flex justify-end">
+          <Button type="submit" disabled={isUpdating} size="sm">
+            {isUpdating ? "Saving..." : "Save"}
+          </Button>
+        </div>
       </form>
     </Form>
   )

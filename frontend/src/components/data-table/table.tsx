@@ -212,11 +212,14 @@ export function DataTable<TData, TValue>({
             onDeleteRows={onDeleteRows}
           />
         )}
-        <div className="rounded-md border w-full overflow-hidden">
+        <div className="w-full border-b border-border/50">
           <Table>
             <TableHeader>
               {table.getHeaderGroups().map((headerGroup) => (
-                <TableRow key={headerGroup.id}>
+                <TableRow
+                  key={headerGroup.id}
+                  className="h-9 hover:bg-transparent"
+                >
                   {headerGroup.headers.map((header) => {
                     const columnMeta = header.column.columnDef.meta as
                       | ColumnMeta
@@ -231,6 +234,7 @@ export function DataTable<TData, TValue>({
                         <TableHead
                           colSpan={header.colSpan}
                           className={cn(
+                            "h-9 px-3 text-xs",
                             header.column.id?.toString().toLowerCase() ===
                               "actions" && "text-right",
                             columnMeta?.headerClassName
@@ -308,9 +312,15 @@ function TableContents<TData>({
     return (
       <>
         {Array.from({ length: skeletonRowCount }).map((_, index) => (
-          <TableRow key={`skeleton-${index}`}>
+          <TableRow
+            key={`skeleton-${index}`}
+            className="h-11 border-border/50 hover:bg-transparent"
+          >
             {Array.from({ length: colSpan }).map((_, cellIndex) => (
-              <TableCell key={`skeleton-cell-${cellIndex}`} className="py-3">
+              <TableCell
+                key={`skeleton-cell-${cellIndex}`}
+                className="px-3 py-2"
+              >
                 <Skeleton className="h-4 w-full" />
               </TableCell>
             ))}
@@ -357,7 +367,10 @@ function TableContents<TData>({
             key={row.id}
             data-state={row.getIsSelected() && "selected"}
             onClick={!href ? onClickRow?.(row) : undefined}
-            className={cn((href || onClickRow) && "cursor-pointer")}
+            className={cn(
+              "h-11 border-border/50",
+              (href || onClickRow) && "cursor-pointer"
+            )}
           >
             {row.getVisibleCells().map((cell) => {
               const columnId = cell.column.id?.toString().toLowerCase()
@@ -366,10 +379,7 @@ function TableContents<TData>({
               const columnMeta = cell.column.columnDef.meta as
                 | ColumnMeta
                 | undefined
-              const cellClassName = cn(
-                columnMeta?.cellClassName,
-                isActionsCol && "p-2"
-              )
+              const cellClassName = cn("px-3 py-2", columnMeta?.cellClassName)
 
               const content = flexRender(
                 cell.column.columnDef.cell,
@@ -403,7 +413,7 @@ function TableContents<TData>({
                   <Link
                     href={href}
                     prefetch={false}
-                    className="block w-full -m-2 p-2"
+                    className="-mx-3 -my-2 block px-3 py-2"
                   >
                     {content}
                   </Link>

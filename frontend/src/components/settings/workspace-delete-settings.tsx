@@ -4,6 +4,10 @@ import { useRouter } from "next/navigation"
 import { useState } from "react"
 import type { WorkspaceRead } from "@/client"
 import { OrgWorkspaceDeleteDialog } from "@/components/organization/org-workspace-delete-dialog"
+import {
+  SettingsCard,
+  SettingsRow,
+} from "@/components/settings/settings-layout"
 import { Button } from "@/components/ui/button"
 import { useWorkspaceSettings } from "@/lib/hooks"
 
@@ -27,22 +31,21 @@ export function WorkspaceDeleteSettings({
 
   return (
     <>
-      <div className="flex items-center justify-between gap-4 rounded-md border border-destructive p-4">
-        <div className="space-y-1">
-          <p className="text-sm font-medium">Delete this workspace</p>
-          <p className="text-sm text-muted-foreground">
-            Once deleted, this workspace and all its data cannot be recovered.
-          </p>
-        </div>
-        <Button
-          variant="destructive"
-          size="sm"
-          onClick={() => setDeleteDialogOpen(true)}
-          disabled={isDeleting}
+      <SettingsCard variant="destructive">
+        <SettingsRow
+          label="Delete this workspace"
+          description="Once deleted, this workspace and all its data cannot be recovered."
         >
-          Delete workspace
-        </Button>
-      </div>
+          <Button
+            variant="destructive"
+            size="sm"
+            onClick={() => setDeleteDialogOpen(true)}
+            disabled={isDeleting}
+          >
+            Delete workspace
+          </Button>
+        </SettingsRow>
+      </SettingsCard>
       <OrgWorkspaceDeleteDialog
         open={deleteDialogOpen}
         onOpenChange={setDeleteDialogOpen}
