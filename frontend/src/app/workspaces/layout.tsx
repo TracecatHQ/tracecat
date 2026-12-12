@@ -20,7 +20,11 @@ import { ControlsHeader } from "@/components/nav/controls-header"
 import { DynamicNavbar } from "@/components/nav/dynamic-nav"
 import { SetupTracecatDialog } from "@/components/onboarding/setup-tracecat-dialog"
 import { SettingsModal } from "@/components/settings/settings-modal"
-import { AppSidebar } from "@/components/sidebar/app-sidebar"
+import {
+  APP_SIDEBAR_RAIL_ONLY_CLASS,
+  APP_SIDEBAR_STYLE,
+  AppSidebar,
+} from "@/components/sidebar/app-sidebar"
 import { Button } from "@/components/ui/button"
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
 import { useAuth, useAuthActions } from "@/hooks/use-auth"
@@ -347,7 +351,10 @@ function WorkspaceChildrenContent({
     Boolean(pathname?.match(/\/forms(\/|$)/))
 
   return (
-    <SidebarProvider>
+    <SidebarProvider
+      style={APP_SIDEBAR_STYLE}
+      className={APP_SIDEBAR_RAIL_ONLY_CLASS}
+    >
       <OrganizationBrandingStyle />
       <AppSidebar />
       {canViewAgents === true && ossSetupEnabled && (

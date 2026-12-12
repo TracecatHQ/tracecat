@@ -1,7 +1,7 @@
 "use client"
 
 import Cookies from "js-cookie"
-import { BuildingIcon, ChevronsUpDown, CircleCheck, Plus } from "lucide-react"
+import { BuildingIcon, CircleCheck, Plus } from "lucide-react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useState } from "react"
@@ -27,11 +27,6 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import {
-  SidebarMenu,
-  SidebarMenuButton,
-  SidebarMenuItem,
-} from "@/components/ui/sidebar"
 import { useAppVersion } from "@/hooks/use-branding"
 import { useEntitlements } from "@/hooks/use-entitlements"
 import {
@@ -121,163 +116,158 @@ export function AppMenu({ workspaceId }: { workspaceId: string }) {
   }
 
   return (
-    <SidebarMenu>
-      <SidebarMenuItem>
-        <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
-          <DropdownMenuTrigger asChild>
-            <SidebarMenuButton
-              size="default"
-              className="data-[state=open]:bg-foreground/5 dark:data-[state=open]:bg-foreground/10 pl-0"
-            >
-              <img src="/icon.png" alt="Tracecat" className="size-6 ml-0.5" />
-              <span className="truncate font-semibold text-sidebar-foreground">
-                {activeWorkspace?.name || "Select workspace"}
-              </span>
-              <ChevronsUpDown className="ml-auto size-4" />
-            </SidebarMenuButton>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent
-            className="w-[--radix-dropdown-menu-trigger-width] min-w-[220px] max-h-[50vh] rounded-lg flex flex-col gap-1 overflow-y-auto"
-            align="start"
-            side="right"
-            sideOffset={4}
+    <>
+      <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+        <DropdownMenuTrigger asChild>
+          <button
+            type="button"
+            aria-label={activeWorkspace?.name || "Select workspace"}
+            className="flex size-8 items-center justify-center rounded-md outline-none transition-colors hover:bg-sidebar-accent focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-sidebar-ring data-[state=open]:bg-sidebar-accent"
           >
-            <DropdownMenuLabel className="text-xs font-medium text-muted-foreground">
-              Workspaces
-            </DropdownMenuLabel>
-            {workspaces?.map((workspace) => (
-              <DropdownMenuItem key={workspace.id} asChild>
-                <Link
-                  key={workspace.id}
-                  href={getWorkspaceLandingPath(workspace.id)}
+            <img src="/icon.png" alt="Tracecat" className="size-6" />
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          className="min-w-[220px] max-h-[50vh] rounded-lg flex flex-col gap-1 overflow-y-auto"
+          align="start"
+          side="right"
+          sideOffset={4}
+        >
+          <DropdownMenuLabel className="text-xs font-medium text-muted-foreground">
+            Workspaces
+          </DropdownMenuLabel>
+          {workspaces?.map((workspace) => (
+            <DropdownMenuItem key={workspace.id} asChild>
+              <Link
+                key={workspace.id}
+                href={getWorkspaceLandingPath(workspace.id)}
+                className={cn(
+                  "flex items-center gap-2 py-1 px-2",
+                  workspace.id === workspaceId &&
+                    "bg-foreground/5 dark:bg-foreground/10"
+                )}
+              >
+                <div className="flex size-6 items-center justify-center rounded-md bg-muted text-[10px]">
+                  {getWorkspaceInitials(workspace.name)}
+                </div>
+                <span className="flex-1">{workspace.name}</span>
+                {workspace.id === workspaceId && (
+                  <CircleCheck className="ml-auto size-4" />
+                )}
+              </Link>
+            </DropdownMenuItem>
+          ))}
+          {canCreateAdditionalWorkspace && (
+            <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+              <DialogTrigger asChild>
+                <DropdownMenuItem
+                  className="gap-2 py-1 px-2"
+                  onSelect={(e) => {
+                    e.preventDefault()
+                    setDialogOpen(true)
+                  }}
+                >
+                  <div className="flex size-6 items-center justify-center rounded-md border bg-background">
+                    <Plus className="size-4" />
+                  </div>
+                  <div className="font-medium text-muted-foreground">
+                    Create workspace
+                  </div>
+                </DropdownMenuItem>
+              </DialogTrigger>
+              <DialogContent size="sm" className="sm:max-w-[425px]">
+                <DialogHeader>
+                  <DialogTitle>Create workspace</DialogTitle>
+                  <DialogDescription>
+                    Workspaces are isolated environments where a team can work
+                    on cases, automations, and credentials.
+                  </DialogDescription>
+                </DialogHeader>
+                <form
+                  onSubmit={handleCreateWorkspace}
+                  className="flex min-h-0 flex-1 flex-col"
+                >
+                  <DialogBody>
+                    <div className="grid gap-4">
+                      <div className="grid gap-2">
+                        <Label htmlFor="workspace-name">Workspace name</Label>
+                        <Input
+                          id="workspace-name"
+                          value={workspaceName}
+                          onChange={(e) => setWorkspaceName(e.target.value)}
+                          placeholder="My workspace"
+                          disabled={isCreating}
+                        />
+                      </div>
+                    </div>
+                  </DialogBody>
+                  <DialogFooter>
+                    <Button
+                      size="sm"
+                      type="submit"
+                      disabled={isCreating || !workspaceName.trim()}
+                    >
+                      {isCreating ? "Creating..." : "Create workspace"}
+                    </Button>
+                  </DialogFooter>
+                </form>
+              </DialogContent>
+            </Dialog>
+          )}
+
+          {showOrganizationSelector && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuLabel className="text-xs font-medium text-muted-foreground">
+                Organizations
+              </DropdownMenuLabel>
+              {organizations?.map((organization) => (
+                <DropdownMenuItem
+                  key={organization.id}
                   className={cn(
                     "flex items-center gap-2 py-1 px-2",
-                    workspace.id === workspaceId &&
+                    organization.id === activeOrganization?.id &&
                       "bg-foreground/5 dark:bg-foreground/10"
                   )}
+                  onSelect={() => handleSelectOrganization(organization.id)}
                 >
                   <div className="flex size-6 items-center justify-center rounded-md bg-muted text-[10px]">
-                    {getWorkspaceInitials(workspace.name)}
+                    {getWorkspaceInitials(organization.name)}
                   </div>
-                  <span className="flex-1">{workspace.name}</span>
-                  {workspace.id === workspaceId && (
+                  <span className="flex-1">{organization.name}</span>
+                  {organization.id === activeOrganization?.id && (
                     <CircleCheck className="ml-auto size-4" />
                   )}
-                </Link>
-              </DropdownMenuItem>
-            ))}
-            {canCreateAdditionalWorkspace && (
-              <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-                <DialogTrigger asChild>
-                  <DropdownMenuItem
-                    className="gap-2 py-1 px-2"
-                    onSelect={(e) => {
-                      e.preventDefault()
-                      setDialogOpen(true)
-                    }}
-                  >
-                    <div className="flex size-6 items-center justify-center rounded-md border bg-background">
-                      <Plus className="size-4" />
-                    </div>
-                    <div className="font-medium text-muted-foreground">
-                      Create workspace
-                    </div>
-                  </DropdownMenuItem>
-                </DialogTrigger>
-                <DialogContent size="sm" className="sm:max-w-[425px]">
-                  <DialogHeader>
-                    <DialogTitle>Create workspace</DialogTitle>
-                    <DialogDescription>
-                      Workspaces are isolated environments where a team can work
-                      on cases, automations, and credentials.
-                    </DialogDescription>
-                  </DialogHeader>
-                  <form
-                    onSubmit={handleCreateWorkspace}
-                    className="flex min-h-0 flex-1 flex-col"
-                  >
-                    <DialogBody>
-                      <div className="grid gap-4">
-                        <div className="grid gap-2">
-                          <Label htmlFor="workspace-name">Workspace name</Label>
-                          <Input
-                            id="workspace-name"
-                            value={workspaceName}
-                            onChange={(e) => setWorkspaceName(e.target.value)}
-                            placeholder="My workspace"
-                            disabled={isCreating}
-                          />
-                        </div>
-                      </div>
-                    </DialogBody>
-                    <DialogFooter>
-                      <Button
-                        size="sm"
-                        type="submit"
-                        disabled={isCreating || !workspaceName.trim()}
-                      >
-                        {isCreating ? "Creating..." : "Create workspace"}
-                      </Button>
-                    </DialogFooter>
-                  </form>
-                </DialogContent>
-              </Dialog>
-            )}
+                </DropdownMenuItem>
+              ))}
+            </>
+          )}
 
-            {showOrganizationSelector && (
-              <>
-                <DropdownMenuSeparator />
-                <DropdownMenuLabel className="text-xs font-medium text-muted-foreground">
-                  Organizations
-                </DropdownMenuLabel>
-                {organizations?.map((organization) => (
-                  <DropdownMenuItem
-                    key={organization.id}
-                    className={cn(
-                      "flex items-center gap-2 py-1 px-2",
-                      organization.id === activeOrganization?.id &&
-                        "bg-foreground/5 dark:bg-foreground/10"
-                    )}
-                    onSelect={() => handleSelectOrganization(organization.id)}
-                  >
-                    <div className="flex size-6 items-center justify-center rounded-md bg-muted text-[10px]">
-                      {getWorkspaceInitials(organization.name)}
-                    </div>
-                    <span className="flex-1">{organization.name}</span>
-                    {organization.id === activeOrganization?.id && (
-                      <CircleCheck className="ml-auto size-4" />
-                    )}
-                  </DropdownMenuItem>
-                ))}
-              </>
-            )}
-
-            <DropdownMenuSeparator />
-            {(canAdministerOrg || canOpenScim) && (
-              <DropdownMenuItem asChild>
-                <Link
-                  href={
-                    canAdministerOrg
-                      ? "/organization"
-                      : "/organization/settings/scim"
-                  }
-                  className="flex items-center gap-2 py-1 px-2 cursor-default"
-                >
-                  <div className="flex size-6 items-center justify-center">
-                    <BuildingIcon className="size-4" />
-                  </div>
-                  <span>Organization</span>
-                </Link>
-              </DropdownMenuItem>
-            )}
-            {appVersion && (
-              <div className="px-2 pb-1 pt-0.5 text-[11px] text-muted-foreground">
-                Tracecat v{appVersion}
-              </div>
-            )}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </SidebarMenuItem>
-    </SidebarMenu>
+          <DropdownMenuSeparator />
+          {(canAdministerOrg || canOpenScim) && (
+            <DropdownMenuItem asChild>
+              <Link
+                href={
+                  canAdministerOrg
+                    ? "/organization"
+                    : "/organization/settings/scim"
+                }
+                className="flex items-center gap-2 py-1 px-2 cursor-default"
+              >
+                <div className="flex size-6 items-center justify-center">
+                  <BuildingIcon className="size-4" />
+                </div>
+                <span>Organization</span>
+              </Link>
+            </DropdownMenuItem>
+          )}
+          {appVersion && (
+            <div className="px-2 pb-1 pt-0.5 text-[11px] text-muted-foreground">
+              Tracecat v{appVersion}
+            </div>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </>
   )
 }

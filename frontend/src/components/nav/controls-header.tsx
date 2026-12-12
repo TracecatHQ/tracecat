@@ -42,7 +42,6 @@ import {
 } from "@/components/agents/agents-catalog-view-toggle"
 import { AgentFolderCreateDialog } from "@/components/agents/agents-dashboard"
 import { CreateAgentDialog } from "@/components/agents/create-agent-dialog"
-import { useAgentsChannelsHref } from "@/components/agents/external-channels/agents-channels-href"
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import { AddCaseDropdown } from "@/components/cases/add-case-dropdown"
 import { AddCaseDuration } from "@/components/cases/add-case-duration"
@@ -663,7 +662,6 @@ function AgentsActions() {
   const [createTagDialogOpen, setCreateTagDialogOpen] = useState(false)
   const [folderDialogOpen, setFolderDialogOpen] = useState(false)
 
-  const channelsHref = useAgentsChannelsHref(workspaceId)
   const catalogView = pathname?.includes("/agents/tags")
     ? AgentsCatalogViewMode.Tags
     : pathname?.includes("/agents/channels")
@@ -749,12 +747,11 @@ function AgentsActions() {
 
   return (
     <>
-      {organizationEnabled || channelsHref ? (
+      {organizationEnabled && catalogView !== AgentsCatalogViewMode.Channels ? (
         <AgentsCatalogViewToggle
           view={catalogView}
           agentsHref={agentsHref}
-          tagsHref={organizationEnabled ? tagsHref : undefined}
-          channelsHref={channelsHref}
+          tagsHref={tagsHref}
         />
       ) : null}
       <WorkspaceResourceSyncActions
@@ -827,21 +824,6 @@ function CasesActions() {
   const tagsHref = workspaceId
     ? `/workspaces/${workspaceId}/cases/tags`
     : undefined
-  const customFieldsHref = workspaceId
-    ? `/workspaces/${workspaceId}/cases/custom-fields`
-    : undefined
-  const dropdownsHref = workspaceId
-    ? `/workspaces/${workspaceId}/cases/dropdowns`
-    : undefined
-  const closureRequirementsHref = workspaceId
-    ? `/workspaces/${workspaceId}/cases/closure-requirements`
-    : undefined
-  const durationsHref = workspaceId
-    ? `/workspaces/${workspaceId}/cases/durations`
-    : undefined
-  const caseTypesHref = workspaceId
-    ? `/workspaces/${workspaceId}/cases/case-types`
-    : undefined
   let syncActions: ReactNode = null
   if (view === CasesViewMode.CaseTypes) {
     syncActions = (
@@ -908,16 +890,13 @@ function CasesActions() {
 
   return (
     <>
-      <CasesViewToggle
-        view={view}
-        casesHref={casesHref}
-        caseTypesHref={caseTypesHref}
-        tagsHref={tagsHref}
-        customFieldsHref={customFieldsHref}
-        dropdownsHref={dropdownsHref}
-        closureRequirementsHref={closureRequirementsHref}
-        durationsHref={durationsHref}
-      />
+      {view === CasesViewMode.Cases || view === CasesViewMode.Tags ? (
+        <CasesViewToggle
+          view={view}
+          casesHref={casesHref}
+          tagsHref={tagsHref}
+        />
+      ) : null}
       {syncActions}
       {view === CasesViewMode.CaseTypes ? (
         <AddCaseType />
@@ -2442,13 +2421,8 @@ function getPageConfig(
 
     if (pagePath === "/agents/channels") {
       return {
-        title: (
-          <FolderPathBreadcrumb
-            rootLabel="Agents"
-            rootHref={`${basePath}/agents`}
-            currentPage="Channels"
-          />
-        ),
+        title: "Channels",
+        documentTitle: formatDocumentTitle("Agents", "Channels"),
         actions: <AgentsActions />,
       }
     }
@@ -2496,7 +2470,8 @@ function getPageConfig(
     const caseSettingsPage = CASE_SETTINGS_PAGE_TITLES[pagePath]
     if (caseSettingsPage) {
       return {
-        title: "Cases",
+        // Tags is a tab of the cases list; the rest are sidebar pages.
+        title: pagePath === "/cases/tags" ? "Cases" : caseSettingsPage,
         documentTitle: formatDocumentTitle("Cases", caseSettingsPage),
         actions: <CasesActions />,
       }
@@ -2819,7 +2794,7 @@ export function ControlsHeader({ onToggleChat }: ControlsHeaderProps = {}) {
     <header className="flex h-10 items-center overflow-hidden border-b px-3">
       {/* Left section: sidebar toggle + title */}
       <div className="flex items-center gap-3 min-w-0">
-        <SidebarTrigger className="h-7 w-7 flex-shrink-0" />
+        <SidebarTrigger className="h-7 w-7 flex-shrink-0 md:hidden" />
         {caseId ? <div className="min-w-0">{titleContent}</div> : titleContent}
         {(pagePath === "/sessions" || pagePath === "/runs") && (
           <CaseViewHeaderSlot />
