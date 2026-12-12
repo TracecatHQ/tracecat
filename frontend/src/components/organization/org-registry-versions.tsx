@@ -27,6 +27,7 @@ import {
   getCustomRegistryRepository,
   shortVersion,
 } from "@/components/registry/utils"
+import { SettingsPage } from "@/components/settings/settings-layout"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import {
   AlertDialog,
@@ -75,21 +76,14 @@ export function OrgRegistryVersionsShell({
   children,
 }: OrgRegistryVersionsShellProps) {
   return (
-    <div className="size-full overflow-auto">
-      <div className="container flex h-full max-w-[1000px] flex-col space-y-12">
-        <div className="flex w-full items-start justify-between gap-4">
-          <div className="items-start space-y-3 text-left">
-            <h2 className="text-2xl font-semibold tracking-tight">Versions</h2>
-            <p className="text-base text-muted-foreground">
-              Sync commits from the remote repository and choose which version
-              is active.
-            </p>
-          </div>
-          {action}
-        </div>
-        {children}
-      </div>
-    </div>
+    <SettingsPage
+      title="Versions"
+      description="Sync commits from the remote repository and choose which version is active."
+      width="wide"
+      actions={action}
+    >
+      {children}
+    </SettingsPage>
   )
 }
 

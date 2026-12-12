@@ -23,7 +23,9 @@ import {
   useScimMappings,
 } from "@/hooks/use-scim"
 
-const DESCRIPTION = "Sync users and groups from your identity provider."
+/** One-line description shown under the SCIM settings page title. */
+export const SCIM_DESCRIPTION =
+  "Sync users and groups from your identity provider."
 // The review and apply endpoints each accept at most this many changes.
 const MAX_MAPPING_CHANGES = 100
 
@@ -32,20 +34,6 @@ function warnChangeLimit() {
     title: "Too many pending changes",
     description: `Review up to ${MAX_MAPPING_CHANGES} additions and ${MAX_MAPPING_CHANGES} removals at a time.`,
   })
-}
-
-/** Settings page header: title and description. */
-export function ScimPageHeader() {
-  return (
-    <div className="flex w-full items-start">
-      <div className="items-start space-y-3 text-left">
-        <h2 className="text-2xl font-semibold tracking-tight">
-          SCIM provisioning
-        </h2>
-        <p className="text-base text-muted-foreground">{DESCRIPTION}</p>
-      </div>
-    </div>
-  )
 }
 
 type Review = {
@@ -81,7 +69,6 @@ export function OrgSettingsScim() {
   if (connectionIsLoading) {
     return (
       <>
-        <ScimPageHeader />
         <CenteredSpinner />
       </>
     )
@@ -90,7 +77,6 @@ export function OrgSettingsScim() {
   if (connectionError?.status === 403) {
     return (
       <>
-        <ScimPageHeader />
         <EntitlementRequiredEmptyState
           title="You lack permission"
           description="You need permission to manage SCIM provisioning."
@@ -184,7 +170,6 @@ export function OrgSettingsScim() {
 
   return (
     <>
-      <ScimPageHeader />
       <OrgSettingsScimConnection
         onDisconnect={() => {
           // Drafts target the detached directory; keep none for the next one.

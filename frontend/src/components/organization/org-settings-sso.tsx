@@ -8,6 +8,10 @@ import type { SAMLSettingsUpdate } from "@/client"
 import { CopyButton } from "@/components/copy-button"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { AlertNotification } from "@/components/notifications"
+import {
+  SETTINGS_ROW_CLASS_NAME,
+  SettingsCard,
+} from "@/components/settings/settings-layout"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import {
@@ -100,7 +104,7 @@ export function OrgSettingsSsoForm() {
 
   return (
     <Form {...methods}>
-      <form onSubmit={methods.handleSubmit(onSubmit)} className="space-y-8">
+      <form onSubmit={methods.handleSubmit(onSubmit)} className="space-y-3">
         {failedKeys.length > 0 && (
           <Alert>
             <AlertTriangleIcon className="size-4 !text-destructive" />
@@ -126,107 +130,115 @@ export function OrgSettingsSsoForm() {
             </AlertDescription>
           </Alert>
         )}
-        <FormField
-          control={methods.control}
-          name="saml_enabled"
-          render={({ field }) => (
-            <FormItem className="flex flex-row items-center justify-between rounded-lg border p-4">
-              <div className="space-y-0.5">
-                <FormLabel>Enable SAML SSO</FormLabel>
+        <SettingsCard>
+          <FormField
+            control={methods.control}
+            name="saml_enabled"
+            render={({ field }) => (
+              <FormItem className={SETTINGS_ROW_CLASS_NAME}>
+                <div className="space-y-0.5">
+                  <FormLabel>Enable SAML SSO</FormLabel>
+                  <FormDescription>
+                    Enable SAML SSO for your organization.
+                  </FormDescription>
+                </div>
+                <FormControl>
+                  <Switch
+                    checked={field.value}
+                    onCheckedChange={field.onChange}
+                    disabled={!canEnableSaml && !field.value}
+                  />
+                </FormControl>
+              </FormItem>
+            )}
+          />
+          <FormField
+            control={methods.control}
+            name="saml_enforced"
+            render={({ field }) => (
+              <FormItem className={SETTINGS_ROW_CLASS_NAME}>
+                <div className="space-y-0.5">
+                  <FormLabel>Enforce SAML SSO</FormLabel>
+                  <FormDescription>
+                    When enabled, users in this organization must authenticate
+                    via SAML. Password login will be disabled for matching email
+                    domains.
+                  </FormDescription>
+                </div>
+                <FormControl>
+                  <Switch
+                    checked={field.value}
+                    onCheckedChange={field.onChange}
+                    disabled={(!canEnableSaml && !field.value) || !samlEnabled}
+                  />
+                </FormControl>
+              </FormItem>
+            )}
+          />
+          <FormField
+            control={methods.control}
+            name="saml_idp_metadata_url"
+            render={({ field }) => (
+              <FormItem className="space-y-2 px-4 py-3">
+                <FormLabel>IdP metadata URL</FormLabel>
+                <FormControl>
+                  <Input
+                    placeholder="https://tenant.provider.com/app/hash/sso/saml/metadata"
+                    {...field}
+                    value={field.value ?? ""}
+                  />
+                </FormControl>
                 <FormDescription>
-                  Enable SAML SSO for your organization.
+                  This is the Metadata URL from your IdP.
                 </FormDescription>
-              </div>
-              <FormControl>
-                <Switch
-                  checked={field.value}
-                  onCheckedChange={field.onChange}
-                  disabled={!canEnableSaml && !field.value}
-                />
-              </FormControl>
-            </FormItem>
-          )}
-        />
-        <FormField
-          control={methods.control}
-          name="saml_enforced"
-          render={({ field }) => (
-            <FormItem className="flex flex-row items-center justify-between rounded-lg border p-4">
-              <div className="space-y-0.5">
-                <FormLabel>Enforce SAML SSO</FormLabel>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+          {/* NOTE: This is read only, set by the platform */}
+          <FormField
+            control={methods.control}
+            name="saml_sp_acs_url"
+            render={({ field }) => (
+              <FormItem className="flex flex-col space-y-2 px-4 py-3">
+                <FormLabel className="flex items-center gap-2">
+                  <span>Service provider ACS URL</span>
+                  <TooltipProvider>
+                    {field.value && (
+                      <CopyButton
+                        value={field.value}
+                        toastMessage="Copied Service provider ACS URL to clipboard"
+                      />
+                    )}
+                  </TooltipProvider>
+                </FormLabel>
+                <FormControl>
+                  <Input
+                    placeholder="http://localhost/auth/saml/acs"
+                    {...field}
+                    value={field.value ?? ""}
+                    disabled
+                  />
+                </FormControl>
                 <FormDescription>
-                  When enabled, users in this organization must authenticate via
-                  SAML. Password login will be disabled for matching email
-                  domains.
+                  This is the endpoint where the Service Provider receives and
+                  processes SAML assertions from the IdP after successful
+                  authentication.
                 </FormDescription>
-              </div>
-              <FormControl>
-                <Switch
-                  checked={field.value}
-                  onCheckedChange={field.onChange}
-                  disabled={(!canEnableSaml && !field.value) || !samlEnabled}
-                />
-              </FormControl>
-            </FormItem>
-          )}
-        />
-        <FormField
-          control={methods.control}
-          name="saml_idp_metadata_url"
-          render={({ field }) => (
-            <FormItem>
-              <FormLabel>IdP metadata URL</FormLabel>
-              <FormControl>
-                <Input
-                  placeholder="https://tenant.provider.com/app/hash/sso/saml/metadata"
-                  {...field}
-                  value={field.value ?? ""}
-                />
-              </FormControl>
-              <FormDescription>
-                This is the Metadata URL from your IdP.
-              </FormDescription>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
-        {/* NOTE: This is read only, set by the platform */}
-        <FormField
-          control={methods.control}
-          name="saml_sp_acs_url"
-          render={({ field }) => (
-            <FormItem className="flex flex-col">
-              <FormLabel className="flex items-center gap-2">
-                <span>Service provider ACS URL</span>
-                <TooltipProvider>
-                  {field.value && (
-                    <CopyButton
-                      value={field.value}
-                      toastMessage="Copied Service provider ACS URL to clipboard"
-                    />
-                  )}
-                </TooltipProvider>
-              </FormLabel>
-              <FormControl>
-                <Input
-                  placeholder="http://localhost/auth/saml/acs"
-                  {...field}
-                  value={field.value ?? ""}
-                  disabled
-                />
-              </FormControl>
-              <FormDescription>
-                This is the endpoint where the Service Provider receives and
-                processes SAML assertions from the IdP after successful
-                authentication.
-              </FormDescription>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
-        <Button type="submit" disabled={updateSamlSettingsIsPending}>
-          Update SSO settings
-        </Button>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+        </SettingsCard>
+        <div className="flex justify-end">
+          <Button
+            type="submit"
+            size="sm"
+            disabled={updateSamlSettingsIsPending}
+          >
+            Update SSO settings
+          </Button>
+        </div>
       </form>
     </Form>
   )
