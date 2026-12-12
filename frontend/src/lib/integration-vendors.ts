@@ -356,9 +356,22 @@ export function vendorMatchesSearch(
   const names = [
     vendor.name,
     ...vendor.credentials.map((credential) => credential.definition.name),
-    ...vendor.oauthProviders.map((provider) => provider.name),
-    ...vendor.mcpServers.map((server) => server.name),
-    ...vendor.workspaceMcpServers.map((server) => server.name),
+    ...vendor.oauthProviders.flatMap((provider) => [
+      provider.name,
+      provider.description,
+    ]),
+    ...vendor.mcpServers.flatMap((server) => [
+      server.name,
+      server.slug,
+      server.description,
+    ]),
+    ...vendor.workspaceMcpServers.flatMap((server) => [
+      server.name,
+      server.slug,
+      server.description,
+      server.server_uri,
+      server.stdio_command,
+    ]),
   ]
-  return names.some((name) => name.toLowerCase().includes(query))
+  return names.some((name) => name?.toLowerCase().includes(query) === true)
 }

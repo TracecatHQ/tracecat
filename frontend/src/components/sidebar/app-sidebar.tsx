@@ -779,7 +779,7 @@ export function AppSidebar({
           url: `${basePath}/integrations`,
           icon: BlocksIcon,
           isActive: under("/integrations"),
-          visible: canViewIntegrations === true,
+          visible: canViewIntegrations === true || canViewSecrets === true,
         },
         {
           title: "Tables",

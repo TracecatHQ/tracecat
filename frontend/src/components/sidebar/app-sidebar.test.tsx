@@ -208,6 +208,18 @@ describe("AppSidebar rail and panel", () => {
     expect(screen.queryByRole("link", { name: "Tags" })).toBeNull()
   })
 
+  it("shows integrations to secret readers without integration read", () => {
+    scopes["secret:read"] = true
+    pathname = "/workspaces/workspace-1/credentials"
+
+    renderSidebar()
+
+    expect(screen.getByRole("link", { name: "Integrations" })).toHaveAttribute(
+      "href",
+      "/workspaces/workspace-1/integrations"
+    )
+  })
+
   it("lists channels in the agents panel", () => {
     scopes["agent:read"] = true
     pathname = "/workspaces/workspace-1/agents/channels"

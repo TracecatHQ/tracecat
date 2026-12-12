@@ -239,4 +239,23 @@ describe("buildIntegrationVendors", () => {
     expect(google && vendorMatchesSearch(google, "gmail")).toBe(true)
     expect(google && vendorMatchesSearch(google, "slack")).toBe(false)
   })
+
+  it("matches a search against MCP server URLs, slugs and descriptions", () => {
+    const vendors = buildIntegrationVendors({
+      ...EMPTY,
+      workspaceMcpServers: [
+        {
+          ...workspaceServer("server-1"),
+          description: "Ticket lookups",
+          server_uri: "https://mcp.example.com/sse",
+        },
+      ],
+    })
+    const custom = vendors.find((vendor) => vendor.id === CUSTOM_VENDOR_ID)
+
+    expect(custom && vendorMatchesSearch(custom, "mcp.example.com")).toBe(true)
+    expect(custom && vendorMatchesSearch(custom, "internal-tools")).toBe(true)
+    expect(custom && vendorMatchesSearch(custom, "ticket")).toBe(true)
+    expect(custom && vendorMatchesSearch(custom, "slack")).toBe(false)
+  })
 })
