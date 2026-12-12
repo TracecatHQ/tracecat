@@ -3,8 +3,9 @@
  */
 
 import { render, screen } from "@testing-library/react"
-import type { ReactNode } from "react"
 import { AppSidebar } from "@/components/sidebar/app-sidebar"
+import { SidebarProvider } from "@/components/ui/sidebar"
+import { TooltipProvider } from "@/components/ui/tooltip"
 
 const mockUseScopeCheck = jest.fn<
   boolean | undefined,
@@ -61,102 +62,22 @@ jest.mock("@/components/sidebar/app-menu", () => ({
   AppMenu: () => <div>Workspace menu</div>,
 }))
 
-jest.mock("@/components/sidebar/sidebar-user-nav", () => ({
-  SidebarUserNav: ({
-    manageItems,
-  }: {
-    manageItems: {
-      title: string
-      href: string
-      isActive?: boolean
-      locked?: boolean
-    }[]
-  }) => (
-    <nav>
-      {manageItems.map((item) => (
-        <span key={item.href}>
-          <a href={item.href} data-active={item.isActive ? "true" : "false"}>
-            {item.title}
-          </a>
-          {item.locked ? <span>Requires upgrade</span> : null}
-        </span>
-      ))}
-    </nav>
-  ),
+jest.mock("@/config/site", () => ({
+  siteConfig: { links: { docs: "https://docs.example.com" } },
 }))
 
-jest.mock("@/components/ui/collapsible", () => ({
-  Collapsible: ({ children }: { children: ReactNode }) => <div>{children}</div>,
-  CollapsibleContent: ({ children }: { children: ReactNode }) => (
-    <div>{children}</div>
-  ),
-  CollapsibleTrigger: ({ children }: { children: ReactNode }) => (
-    <button type="button">{children}</button>
-  ),
+jest.mock("@/hooks/use-auth", () => ({
+  useAuth: () => ({
+    user: { email: "user@example.com", firstName: "User", isSuperuser: false },
+  }),
 }))
 
-jest.mock("@/components/ui/sidebar", () => ({
-  Sidebar: ({ children }: { children: ReactNode }) => <aside>{children}</aside>,
-  SidebarContent: ({ children }: { children: ReactNode }) => (
-    <div>{children}</div>
-  ),
-  SidebarFooter: ({ children }: { children: ReactNode }) => (
-    <div>{children}</div>
-  ),
-  SidebarGroup: ({ children }: { children: ReactNode }) => (
-    <div>{children}</div>
-  ),
-  SidebarGroupContent: ({ children }: { children: ReactNode }) => (
-    <div>{children}</div>
-  ),
-  SidebarGroupLabel: ({ children }: { children: ReactNode }) => (
-    <div>{children}</div>
-  ),
-  SidebarHeader: ({ children }: { children: ReactNode }) => (
-    <div>{children}</div>
-  ),
-  SidebarMenu: ({ children }: { children: ReactNode }) => <ul>{children}</ul>,
-  SidebarMenuBadge: ({ children }: { children: ReactNode }) => (
-    <span>{children}</span>
-  ),
-  SidebarMenuButton: ({
-    asChild,
-    children,
-    disabled,
-    isActive,
-    type,
-  }: {
-    asChild?: boolean
-    children: ReactNode
-    disabled?: boolean
-    isActive?: boolean
-    type?: "button" | "submit" | "reset"
-  }) =>
-    asChild ? (
-      <div data-active={isActive ? "true" : "false"}>{children}</div>
-    ) : (
-      <button type={type ?? "button"} disabled={disabled}>
-        {children}
-      </button>
-    ),
-  SidebarMenuItem: ({ children }: { children: ReactNode }) => (
-    <li>{children}</li>
-  ),
-  SidebarMenuSub: ({ children }: { children: ReactNode }) => (
-    <ul>{children}</ul>
-  ),
-  SidebarMenuSubButton: ({
-    children,
-    isActive,
-  }: {
-    children: ReactNode
-    isActive?: boolean
-  }) => <div data-active={isActive ? "true" : "false"}>{children}</div>,
-  SidebarMenuSubItem: ({ children }: { children: ReactNode }) => (
-    <li>{children}</li>
-  ),
-  SidebarRail: () => null,
-  useSidebar: () => ({ setOpen: jest.fn() }),
+jest.mock("@/components/settings/settings-modal-context", () => ({
+  useSettingsModal: () => ({ setOpen: jest.fn() }),
+}))
+
+jest.mock("@/components/agents/external-channels/agents-channels-href", () => ({
+  useAgentsChannelsHref: () => undefined,
 }))
 
 jest.mock("@/hooks/use-entitlements", () => ({
@@ -215,7 +136,32 @@ jest.mock("@/components/onboarding/setup-tracecat-dialog", () => ({
   useSetupTracecat: () => ({ open: jest.fn(), close: jest.fn() }),
 }))
 
+/** The rail and panel need the sidebar and tooltip providers. */
+function renderSidebar() {
+  return render(
+    <TooltipProvider>
+      <SidebarProvider>
+        <AppSidebar />
+      </SidebarProvider>
+    </TooltipProvider>
+  )
+}
+
+/** The panel's link, which follows the rail's link of the same name. */
+function panelLink(name: string): HTMLElement {
+  const links = screen.getAllByRole("link", { name })
+  return links[links.length - 1]
+}
+
 describe("AppSidebar", () => {
+  beforeAll(() => {
+    window.matchMedia = jest.fn().mockReturnValue({
+      matches: false,
+      addEventListener: jest.fn(),
+      removeEventListener: jest.fn(),
+    })
+  })
+
   beforeEach(() => {
     mockBuiltinFlagOn = true
     mockUseScopeCheck.mockReset()
@@ -253,7 +199,7 @@ describe("AppSidebar", () => {
       mockScopes = { "workflow:read": true, ...scopes }
       mockFormsAccess = access
 
-      render(<AppSidebar />)
+      renderSidebar()
 
       const titles = screen.getAllByRole("link").map((link) => link.textContent)
       // Right after Workflows.
@@ -270,10 +216,10 @@ describe("AppSidebar", () => {
       "workflow:read": true,
     }
 
-    render(<AppSidebar />)
+    renderSidebar()
 
-    expect(screen.queryByText("Chat")).not.toBeInTheDocument()
-    expect(screen.getByText("Workflows")).toBeInTheDocument()
+    expect(screen.queryByLabelText("Chat")).not.toBeInTheDocument()
+    expect(screen.getByRole("link", { name: "Automate" })).toBeInTheDocument()
   })
 
   it("shows Chat when the user can execute and read agents", () => {
@@ -282,9 +228,9 @@ describe("AppSidebar", () => {
       "agent:read": true,
     }
 
-    render(<AppSidebar />)
+    renderSidebar()
 
-    expect(screen.getByText("Chat")).toBeInTheDocument()
+    expect(screen.getByRole("link", { name: "Chat" })).toBeInTheDocument()
   })
 
   it("does not show entitlement locks while entitlements are loading", () => {
@@ -296,12 +242,10 @@ describe("AppSidebar", () => {
     mockEntitlementsIsLoading = true
     mockHasEntitlementData = false
 
-    render(<AppSidebar />)
+    renderSidebar()
 
-    expect(screen.getByText("Chat")).toBeInTheDocument()
-    expect(screen.queryByRole("link", { name: /Chat/ })).not.toBeInTheDocument()
-    expect(screen.getByRole("button", { name: /Chat/ })).toBeDisabled()
-    expect(screen.queryByText("Locked")).not.toBeInTheDocument()
+    expect(screen.queryByRole("link", { name: "Chat" })).not.toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Chat" })).toBeDisabled()
   })
 
   it("shows entitlement locks after entitlement data confirms a feature is unavailable", () => {
@@ -315,16 +259,17 @@ describe("AppSidebar", () => {
       workspace_chat: false,
     }
 
-    render(<AppSidebar />)
+    renderSidebar()
 
-    expect(screen.getByText("Chat")).toBeInTheDocument()
-    expect(screen.getAllByText("Locked")).toHaveLength(1)
+    // A locked section opens the upgrade dialog instead of navigating.
+    expect(screen.queryByRole("link", { name: "Chat" })).not.toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Chat" })).toBeEnabled()
   })
 
   it("keeps Git sync visible with a lock when the plan lacks it", () => {
     mockScopes = { "workspace_sync:update": true }
 
-    render(<AppSidebar />)
+    renderSidebar()
 
     expect(screen.getByRole("link", { name: "Git sync" })).toHaveAttribute(
       "href",
@@ -337,7 +282,7 @@ describe("AppSidebar", () => {
     mockScopes = { "workspace_sync:push": true }
     mockEntitlements = { git_sync: true }
 
-    render(<AppSidebar />)
+    renderSidebar()
 
     expect(screen.getByRole("link", { name: "Git sync" })).toBeInTheDocument()
     expect(screen.queryByText("Requires upgrade")).not.toBeInTheDocument()
@@ -346,7 +291,7 @@ describe("AppSidebar", () => {
   it("hides Git sync without sync or connection access", () => {
     mockScopes = { "workspace:read": true }
 
-    render(<AppSidebar />)
+    renderSidebar()
 
     expect(
       screen.queryByRole("link", { name: "Git sync" })
@@ -361,15 +306,15 @@ describe("AppSidebar", () => {
       "workspace:read": true,
     }
 
-    render(<AppSidebar />)
+    renderSidebar()
 
     expect(
       screen.getByRole("link", { name: "MCP servers" }).closest("[data-active]")
     ).toHaveAttribute("data-active", "true")
-    expect(screen.getByRole("link", { name: "MCP access" })).toHaveAttribute(
-      "data-active",
-      "false"
-    )
+    // MCP access lives in the settings section, which is not the open one.
+    expect(
+      screen.getByRole("link", { name: "Workspace settings" })
+    ).not.toHaveAttribute("aria-current")
   })
 
   it("lists only pinned case views and highlights the open one", () => {
@@ -387,7 +332,7 @@ describe("AppSidebar", () => {
       ],
     }
 
-    render(<AppSidebar />)
+    renderSidebar()
 
     const builtin = screen.getByRole("link", { name: "Assigned to me" })
     const pinned = screen.getByRole("link", { name: "Open phishing" })
@@ -403,9 +348,7 @@ describe("AppSidebar", () => {
       "data-active",
       "true"
     )
-    expect(
-      screen.getByRole("link", { name: "Cases" }).closest("[data-active]")
-    ).toHaveAttribute("data-active", "false")
+    expect(panelLink("Cases")).toHaveAttribute("data-active", "false")
   })
 
   it("keeps Cases highlighted for a view that is not listed", () => {
@@ -418,11 +361,9 @@ describe("AppSidebar", () => {
       pinned: [],
     }
 
-    render(<AppSidebar />)
+    renderSidebar()
 
-    expect(
-      screen.getByRole("link", { name: "Cases" }).closest("[data-active]")
-    ).toHaveAttribute("data-active", "true")
+    expect(panelLink("Cases")).toHaveAttribute("data-active", "true")
   })
 
   it("leaves unpinned built-in views out of the sidebar", () => {
@@ -434,7 +375,7 @@ describe("AppSidebar", () => {
       pinned: [],
     }
 
-    render(<AppSidebar />)
+    renderSidebar()
 
     expect(
       screen.queryByRole("link", { name: "Assigned to me" })
@@ -452,7 +393,7 @@ describe("AppSidebar", () => {
       ],
     }
 
-    render(<AppSidebar />)
+    renderSidebar()
 
     expect(
       screen.queryByRole("link", { name: "Open phishing" })
@@ -460,13 +401,16 @@ describe("AppSidebar", () => {
   })
 
   it("shows Getting started and Library on OSS deployments for users with write scopes", () => {
+    mockPathname = "/workspaces/workspace-1/agents"
     mockScopes = { "agent:read": true, "secret:create": true }
     mockAppInfo = { ee_multi_tenant: false }
     mockAppInfoIsLoading = false
 
-    render(<AppSidebar />)
+    renderSidebar()
 
-    expect(screen.getByText("Getting started")).toBeInTheDocument()
+    expect(
+      screen.getByRole("button", { name: /Getting started/ })
+    ).toBeInTheDocument()
     expect(screen.getByRole("link", { name: /Library/i })).toBeInTheDocument()
     expect(
       screen.queryByTestId("setup-tracecat-dialog")
@@ -474,13 +418,16 @@ describe("AppSidebar", () => {
   })
 
   it("hides the Getting started button for read-only viewers while keeping Resources visible", () => {
+    mockPathname = "/workspaces/workspace-1/agents"
     mockScopes = { "agent:read": true }
     mockAppInfo = { ee_multi_tenant: false }
     mockAppInfoIsLoading = false
 
-    render(<AppSidebar />)
+    renderSidebar()
 
-    expect(screen.queryByText("Getting started")).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: /Getting started/ })
+    ).not.toBeInTheDocument()
     expect(screen.getByRole("link", { name: /Library/i })).toBeInTheDocument()
   })
 
@@ -489,9 +436,11 @@ describe("AppSidebar", () => {
     mockAppInfo = { ee_multi_tenant: true }
     mockAppInfoIsLoading = false
 
-    render(<AppSidebar />)
+    renderSidebar()
 
-    expect(screen.queryByText("Getting started")).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: /Getting started/ })
+    ).not.toBeInTheDocument()
     expect(
       screen.queryByRole("link", { name: /Library/i })
     ).not.toBeInTheDocument()
@@ -503,9 +452,11 @@ describe("AppSidebar", () => {
     mockAppInfoIsLoading = false
     mockBuiltinFlagOn = false
 
-    render(<AppSidebar />)
+    renderSidebar()
 
-    expect(screen.queryByText("Getting started")).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: /Getting started/ })
+    ).not.toBeInTheDocument()
     expect(
       screen.queryByRole("link", { name: /Library/i })
     ).not.toBeInTheDocument()
@@ -516,8 +467,10 @@ describe("AppSidebar", () => {
     mockAppInfo = undefined
     mockAppInfoIsLoading = true
 
-    render(<AppSidebar />)
+    renderSidebar()
 
-    expect(screen.queryByText("Getting started")).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: /Getting started/ })
+    ).not.toBeInTheDocument()
   })
 })

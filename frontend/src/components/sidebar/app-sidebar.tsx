@@ -238,10 +238,13 @@ function RailSectionButton({
       >
         <section.icon />
         {items.every((item) => item.locked === true) ? (
-          <LockIcon
-            aria-hidden="true"
-            className="absolute bottom-0.5 right-0.5 !size-2.5"
-          />
+          <>
+            <LockIcon
+              aria-hidden="true"
+              className="absolute bottom-0.5 right-0.5 !size-2.5"
+            />
+            <span className="sr-only">Requires upgrade</span>
+          </>
         ) : null}
         {badgeCount > 0 ? (
           <span
