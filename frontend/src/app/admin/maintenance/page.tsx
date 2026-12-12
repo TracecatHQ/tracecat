@@ -7,6 +7,7 @@ import {
   adminMaintenanceStartCaseAgentSessionInteractionBackfill,
   type CaseAgentSessionInteractionBackfillResponse,
 } from "@/client"
+import { SettingsPage } from "@/components/settings/settings-layout"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -105,75 +106,65 @@ export default function AdminMaintenancePage() {
     : 0
 
   return (
-    <div className="size-full overflow-auto">
-      <div className="container flex h-full max-w-[1000px] flex-col space-y-12">
-        <div className="flex w-full">
-          <div className="items-start space-y-3 text-left">
-            <h2 className="text-2xl font-semibold tracking-tight">
-              Maintenance
-            </h2>
-            <p className="text-base text-muted-foreground">
-              Run platform-wide data maintenance operations.
+    <SettingsPage
+      title="Maintenance"
+      description="Run platform-wide data maintenance operations."
+    >
+      <Item variant="outline" className="p-6">
+        <ItemMedia variant="icon">
+          <DatabaseIcon />
+        </ItemMedia>
+        <ItemContent>
+          <ItemTitle>Case agent interactions</ItemTitle>
+          <ItemDescription className="line-clamp-none">
+            Backfill successful historical case and comment mutations from
+            persisted agent session history. Reads and failed tool calls are
+            ignored, and the operation is safe to rerun.
+          </ItemDescription>
+          {isRunning ? (
+            <p className="mt-2 text-sm text-muted-foreground">
+              Backfill is running in the background. You can safely leave this
+              page.
             </p>
-          </div>
-        </div>
-
-        <Item variant="outline" className="p-6">
-          <ItemMedia variant="icon">
-            <DatabaseIcon />
-          </ItemMedia>
-          <ItemContent>
-            <ItemTitle>Case agent interactions</ItemTitle>
-            <ItemDescription className="line-clamp-none">
-              Backfill successful historical case and comment mutations from
-              persisted agent session history. Reads and failed tool calls are
-              ignored, and the operation is safe to rerun.
-            </ItemDescription>
-            {isRunning ? (
-              <p className="mt-2 text-sm text-muted-foreground">
-                Backfill is running in the background. You can safely leave this
-                page.
-              </p>
-            ) : lastReport ? (
-              <p className="mt-2 text-sm text-muted-foreground">
-                Last run: {lastReport.inserted} inserted, {lastReport.existing}{" "}
-                already present, and {skippedCount} skipped across{" "}
-                {lastReport.sessions_scanned} sessions.
-              </p>
-            ) : null}
-          </ItemContent>
-          <ItemActions>
-            <AlertDialog>
-              <AlertDialogTrigger asChild>
-                <Button size="sm" disabled={isRunning}>
-                  {isRunning ? (
-                    <LoaderCircleIcon className="mr-2 size-4 animate-spin" />
-                  ) : null}
-                  {isRunning ? "Running..." : "Run backfill"}
-                </Button>
-              </AlertDialogTrigger>
-              <AlertDialogContent>
-                <AlertDialogHeader>
-                  <AlertDialogTitle>
-                    Run case interaction backfill?
-                  </AlertDialogTitle>
-                  <AlertDialogDescription>
-                    This scans agent session history across every workspace and
-                    records successful historical case mutations. It may take
-                    several minutes on larger deployments.
-                  </AlertDialogDescription>
-                </AlertDialogHeader>
-                <AlertDialogFooter>
-                  <AlertDialogCancel>Cancel</AlertDialogCancel>
-                  <AlertDialogAction onClick={handleRunBackfill}>
-                    Run backfill
-                  </AlertDialogAction>
-                </AlertDialogFooter>
-              </AlertDialogContent>
-            </AlertDialog>
-          </ItemActions>
-        </Item>
-      </div>
-    </div>
+          ) : lastReport ? (
+            <p className="mt-2 text-sm text-muted-foreground">
+              Last run: {lastReport.inserted} inserted, {lastReport.existing}{" "}
+              already present, and {skippedCount} skipped across{" "}
+              {lastReport.sessions_scanned} sessions.
+            </p>
+          ) : null}
+        </ItemContent>
+        <ItemActions>
+          <AlertDialog>
+            <AlertDialogTrigger asChild>
+              <Button size="sm" disabled={isRunning}>
+                {isRunning ? (
+                  <LoaderCircleIcon className="mr-2 size-4 animate-spin" />
+                ) : null}
+                {isRunning ? "Running..." : "Run backfill"}
+              </Button>
+            </AlertDialogTrigger>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>
+                  Run case interaction backfill?
+                </AlertDialogTitle>
+                <AlertDialogDescription>
+                  This scans agent session history across every workspace and
+                  records successful historical case mutations. It may take
+                  several minutes on larger deployments.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>Cancel</AlertDialogCancel>
+                <AlertDialogAction onClick={handleRunBackfill}>
+                  Run backfill
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        </ItemActions>
+      </Item>
+    </SettingsPage>
   )
 }
