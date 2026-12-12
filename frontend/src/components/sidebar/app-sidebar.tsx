@@ -50,6 +50,11 @@ import { useSetupTracecat } from "@/components/onboarding/setup-tracecat-dialog"
 import { useSettingsModal } from "@/components/settings/settings-modal-context"
 import { AppMenu } from "@/components/sidebar/app-menu"
 import {
+  ChatSessionsFilterMenu,
+  ChatSessionsPanel,
+  useChatSessionsPanelState,
+} from "@/components/sidebar/chat-sessions-panel"
+import {
   type SettingsNavItem,
   useOrganizationSettingsNav,
   usePlatformSettingsNav,
@@ -125,6 +130,8 @@ type NavSection = {
   isLocked?: boolean
   /** Entitlements still loading: the rail button is disabled. */
   isPending?: boolean
+  /** The panel lists chat sessions instead of the section's pages. */
+  listsChatSessions?: boolean
 }
 
 const RAIL_BUTTON_CLASS =
@@ -138,6 +145,9 @@ function visibleItems(section: NavSection): NavItem[] {
 
 /** A section with a single plain page has nothing to list in a panel. */
 function hasPanel(section: NavSection): boolean {
+  if (section.listsChatSessions) {
+    return section.isLocked !== true && section.isPending !== true
+  }
   const items = visibleItems(section)
   return items.length > 1 || items.some((item) => item.items !== undefined)
 }
@@ -249,7 +259,17 @@ function RailSectionButton({
 }
 
 /** Secondary panel: the pages of the active rail section. */
-function SectionPanel({ section }: { section: NavSection }) {
+function SectionPanel({
+  section,
+  actions,
+  children,
+}: {
+  section: NavSection
+  /** Extra header controls, left of the collapse button. */
+  actions?: React.ReactNode
+  /** Replaces the list of the section's pages. */
+  children?: React.ReactNode
+}) {
   const { toggleSidebar } = useSidebar()
   const items = visibleItems(section)
   // A lone group needs no label; the panel title already names it.
@@ -262,88 +282,127 @@ function SectionPanel({ section }: { section: NavSection }) {
         <h2 className="truncate text-sm font-semibold text-sidebar-foreground">
           {section.title}
         </h2>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <button
-              type="button"
-              aria-label="Collapse panel"
-              className={cn(RAIL_BUTTON_CLASS, "size-7")}
-              onClick={toggleSidebar}
-            >
-              <PanelLeftCloseIcon />
-            </button>
-          </TooltipTrigger>
-          <TooltipContent side="right">Collapse panel</TooltipContent>
-        </Tooltip>
+        <div className="flex items-center">
+          {actions}
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                aria-label="Collapse panel"
+                className={cn(RAIL_BUTTON_CLASS, "size-7")}
+                onClick={toggleSidebar}
+              >
+                <PanelLeftCloseIcon />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent side="right">Collapse panel</TooltipContent>
+          </Tooltip>
+        </div>
       </div>
-      <SidebarContent>
-        <SidebarGroup className="pt-0">
-          <SidebarGroupContent>
-            <SidebarMenu>
-              {items.map((item, index) => (
-                <Fragment key={item.url}>
-                  {item.heading &&
-                  showHeadings &&
-                  items[index - 1]?.heading !== item.heading ? (
-                    <SidebarGroupLabel className="mt-2">
-                      {item.heading}
-                    </SidebarGroupLabel>
-                  ) : null}
-                  <SidebarMenuItem>
-                    <SidebarMenuButton
-                      asChild
-                      isActive={item.isActive}
-                      className={item.badgeCount ? "pr-9" : undefined}
-                    >
-                      <Link href={item.url}>
-                        <item.icon />
-                        <span>{item.title}</span>
-                        {item.tag ? (
-                          <span className="ml-auto shrink-0 rounded-full border px-1.5 py-px text-[10px] font-medium leading-none text-muted-foreground">
-                            {item.tag}
-                          </span>
-                        ) : null}
-                      </Link>
-                    </SidebarMenuButton>
-                    {item.badgeCount ? (
-                      <SidebarMenuBadge
-                        aria-label={item.badgeLabel}
-                        className="bg-violet-500/10 text-violet-700 dark:text-violet-300"
+      {children ?? (
+        <SidebarContent>
+          <SidebarGroup className="pt-0">
+            <SidebarGroupContent>
+              <SidebarMenu>
+                {items.map((item, index) => (
+                  <Fragment key={item.url}>
+                    {item.heading &&
+                    showHeadings &&
+                    items[index - 1]?.heading !== item.heading ? (
+                      <SidebarGroupLabel className="mt-2">
+                        {item.heading}
+                      </SidebarGroupLabel>
+                    ) : null}
+                    <SidebarMenuItem>
+                      <SidebarMenuButton
+                        asChild
+                        isActive={item.isActive}
+                        className={item.badgeCount ? "pr-9" : undefined}
                       >
-                        {formatPendingApprovalCount(item.badgeCount)}
-                      </SidebarMenuBadge>
-                    ) : null}
-                    {item.locked ? (
-                      <SidebarMenuBadge>
-                        <LockIcon aria-hidden="true" className="size-3.5" />
-                        <span className="sr-only">Requires upgrade</span>
-                      </SidebarMenuBadge>
-                    ) : null}
-                    {item.items ? (
-                      <SidebarMenuSub>
-                        {item.items.map((subItem) => (
-                          <SidebarMenuSubItem key={subItem.url}>
-                            <SidebarMenuSubButton
-                              asChild
-                              isActive={subItem.isActive}
-                              className="text-[13px]"
-                            >
-                              <Link href={subItem.url}>
-                                <span>{subItem.title}</span>
-                              </Link>
-                            </SidebarMenuSubButton>
-                          </SidebarMenuSubItem>
-                        ))}
-                      </SidebarMenuSub>
-                    ) : null}
-                  </SidebarMenuItem>
-                </Fragment>
-              ))}
-            </SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
-      </SidebarContent>
+                        <Link href={item.url}>
+                          <item.icon />
+                          <span>{item.title}</span>
+                          {item.tag ? (
+                            <span className="ml-auto shrink-0 rounded-full border px-1.5 py-px text-[10px] font-medium leading-none text-muted-foreground">
+                              {item.tag}
+                            </span>
+                          ) : null}
+                        </Link>
+                      </SidebarMenuButton>
+                      {item.badgeCount ? (
+                        <SidebarMenuBadge
+                          aria-label={item.badgeLabel}
+                          className="bg-violet-500/10 text-violet-700 dark:text-violet-300"
+                        >
+                          {formatPendingApprovalCount(item.badgeCount)}
+                        </SidebarMenuBadge>
+                      ) : null}
+                      {item.locked ? (
+                        <SidebarMenuBadge>
+                          <LockIcon aria-hidden="true" className="size-3.5" />
+                          <span className="sr-only">Requires upgrade</span>
+                        </SidebarMenuBadge>
+                      ) : null}
+                      {item.items ? (
+                        <SidebarMenuSub>
+                          {item.items.map((subItem) => (
+                            <SidebarMenuSubItem key={subItem.url}>
+                              <SidebarMenuSubButton
+                                asChild
+                                isActive={subItem.isActive}
+                                className="text-[13px]"
+                              >
+                                <Link href={subItem.url}>
+                                  <span>{subItem.title}</span>
+                                </Link>
+                              </SidebarMenuSubButton>
+                            </SidebarMenuSubItem>
+                          ))}
+                        </SidebarMenuSub>
+                      ) : null}
+                    </SidebarMenuItem>
+                  </Fragment>
+                ))}
+              </SidebarMenu>
+            </SidebarGroupContent>
+          </SidebarGroup>
+        </SidebarContent>
+      )}
     </div>
+  )
+}
+
+/** The Chat section's panel: the workspace chat sessions and their filters. */
+function ChatSectionPanel({
+  section,
+  basePath,
+}: {
+  section: NavSection
+  basePath: string
+}) {
+  const { scope, setScope, orderBy, setOrderBy, filters, setFilters } =
+    useChatSessionsPanelState()
+  return (
+    <SectionPanel
+      section={section}
+      actions={
+        <ChatSessionsFilterMenu
+          scope={scope}
+          onScopeChange={setScope}
+          filters={filters}
+          onFiltersChange={setFilters}
+          orderBy={orderBy}
+          onOrderByChange={setOrderBy}
+        />
+      }
+    >
+      <ChatSessionsPanel
+        basePath={basePath}
+        scope={scope}
+        filters={filters}
+        orderBy={orderBy}
+      />
+    </SectionPanel>
   )
 }
 
@@ -505,6 +564,7 @@ export function AppSidebar({
       icon: SendIcon,
       isLocked: chatLocked,
       isPending: !entitlementsKnown,
+      listsChatSessions: true,
       items: [
         {
           title: "Chat",
@@ -870,7 +930,10 @@ export function AppSidebar({
             <UserRailButton />
           </div>
         </nav>
-        {activeSection && showPanel ? (
+        {activeSection && showPanel && activeSection.listsChatSessions ? (
+          <ChatSectionPanel section={activeSection} basePath={basePath} />
+        ) : null}
+        {activeSection && showPanel && !activeSection.listsChatSessions ? (
           <SectionPanel section={activeSection} />
         ) : null}
       </div>
