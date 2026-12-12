@@ -179,9 +179,7 @@ describe("AppSidebar rail and panel", () => {
       "/workspaces/workspace-1/cases"
     )
     expect(screen.queryByRole("link", { name: "Configure" })).toBeNull()
-    expect(
-      screen.queryByRole("link", { name: "Workspace settings" })
-    ).toBeNull()
+    expect(screen.queryByRole("link", { name: "Settings" })).toBeNull()
   })
 
   it("shows the case settings pages in the cases panel", () => {
@@ -232,9 +230,10 @@ describe("AppSidebar rail and panel", () => {
 
     renderSidebar()
 
-    expect(
-      screen.getByRole("link", { name: "Workspace settings" })
-    ).toHaveAttribute("href", "/workspaces/workspace-1/members")
+    expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute(
+      "href",
+      "/workspaces/workspace-1/members"
+    )
     expect(screen.getByRole("link", { name: "Members" })).toBeInTheDocument()
   })
 
@@ -249,16 +248,74 @@ describe("AppSidebar rail and panel", () => {
     expect(screen.queryByRole("button", { name: "Collapse panel" })).toBeNull()
   })
 
-  it("opens the account dialog from the avatar and shows Admin to superusers", () => {
-    isSuperuser = true
-
+  it("opens the account dialog from the avatar", () => {
     renderSidebar()
 
     screen.getByRole("button", { name: "Account settings" }).click()
     expect(openSettingsModal).toHaveBeenCalledWith(true)
-    expect(screen.getByRole("link", { name: "Admin" })).toHaveAttribute(
-      "href",
-      "/admin"
+  })
+
+  it("groups workspace, organization and platform settings in one panel", () => {
+    scopes["workspace:member:read"] = true
+    scopes["org:update"] = true
+    scopes["org:member:read"] = true
+    isSuperuser = true
+    pathname = "/organization/members"
+
+    renderSidebar()
+
+    for (const heading of ["Workspace", "Organization", "Platform"]) {
+      expect(screen.getByText(heading)).toBeInTheDocument()
+    }
+    const [workspaceMembers, organizationMembers] = screen.getAllByRole(
+      "link",
+      { name: "Members" }
     )
+    expect(workspaceMembers).toHaveAttribute("data-active", "false")
+    expect(organizationMembers).toHaveAttribute("data-active", "true")
+    expect(screen.getByRole("link", { name: "Organizations" })).toHaveAttribute(
+      "href",
+      "/admin/organizations"
+    )
+    expect(screen.queryByRole("link", { name: "Admin" })).toBeNull()
+  })
+
+  it("hides organization and platform settings from a workspace member", () => {
+    scopes["workspace:member:read"] = true
+    scopes["workspace:read"] = true
+    pathname = "/workspaces/workspace-1/members"
+
+    renderSidebar()
+
+    expect(screen.getByRole("link", { name: "Members" })).toBeInTheDocument()
+    expect(screen.queryByText("Organization")).toBeNull()
+    expect(screen.queryByText("Platform")).toBeNull()
+    expect(screen.queryByRole("link", { name: "Organizations" })).toBeNull()
+  })
+
+  it("shows only SCIM to a SCIM-only administrator", () => {
+    scopes["org:scim:manage"] = true
+    entitlements = ["rbac_addons"]
+    pathname = "/organization/settings/scim"
+
+    renderSidebar()
+
+    expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute(
+      "href",
+      "/organization/settings/scim"
+    )
+  })
+
+  it("shows platform settings to a superuser without organization access", () => {
+    isSuperuser = true
+    pathname = "/admin/users"
+
+    renderSidebar()
+
+    expect(screen.getByRole("link", { name: "Users" })).toHaveAttribute(
+      "data-active",
+      "true"
+    )
+    expect(screen.queryByText("Organization")).toBeNull()
   })
 })

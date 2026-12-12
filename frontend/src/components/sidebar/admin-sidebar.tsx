@@ -32,10 +32,6 @@ import {
   SidebarRail,
 } from "@/components/ui/sidebar"
 import { useAuthActions } from "@/hooks/use-auth"
-import {
-  formatDocumentTitle,
-  useDocumentTitle,
-} from "@/hooks/use-document-title"
 
 export function AdminSidebar({
   ...props
@@ -130,14 +126,6 @@ export function AdminSidebar({
       isActive: pathname?.includes("/admin/registry/settings"),
     },
   ]
-
-  const activeNavItem = [
-    ...navPlatformBeforeAgent,
-    ...navPlatformAfterAgent,
-    ...navAgent,
-    ...navRegistry,
-  ].find((item) => item.isActive)
-  useDocumentTitle(formatDocumentTitle("Admin", activeNavItem?.title))
 
   function renderNavItem(item: (typeof navPlatformAfterAgent)[number]) {
     return (

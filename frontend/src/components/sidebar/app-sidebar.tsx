@@ -27,7 +27,6 @@ import {
   SendIcon,
   Settings,
   ShapesIcon,
-  ShieldCheckIcon,
   SirenIcon,
   SlidersHorizontalIcon,
   Sparkles,
@@ -49,6 +48,11 @@ import { LockedFeatureModal } from "@/components/locked-feature-modal"
 import { useSetupTracecat } from "@/components/onboarding/setup-tracecat-dialog"
 import { useSettingsModal } from "@/components/settings/settings-modal-context"
 import { AppMenu } from "@/components/sidebar/app-menu"
+import {
+  type SettingsNavItem,
+  useOrganizationSettingsNav,
+  usePlatformSettingsNav,
+} from "@/components/sidebar/settings-nav"
 import {
   Sidebar,
   SidebarContent,
@@ -101,25 +105,11 @@ export const APP_SIDEBAR_STYLE: Record<string, string> = {
 export const APP_SIDEBAR_RAIL_ONLY_CLASS =
   "has-[[data-rail-only=true]]:![--sidebar-width:3rem]"
 
-type NavItem = {
-  title: string
-  url: string
-  icon: LucideIcon
-  isActive?: boolean
-  visible?: boolean
-  /** Shows a lock; the page itself offers the upgrade. */
-  locked?: boolean
+type NavItem = SettingsNavItem & {
   badgeCount?: number
   badgeLabel?: string
   /** Small status pill shown after the title, e.g. "new". */
   tag?: string
-  /** Subheader rendered above this item when it starts a new group. */
-  heading?: string
-  items?: {
-    title: string
-    url: string
-    isActive?: boolean
-  }[]
 }
 
 type NavSection = {
@@ -261,6 +251,10 @@ function RailSectionButton({
 function SectionPanel({ section }: { section: NavSection }) {
   const { toggleSidebar } = useSidebar()
   const items = visibleItems(section)
+  // A lone group needs no label; the panel title already names it.
+  const showHeadings = items.some((item) => item.heading === undefined)
+    ? true
+    : new Set(items.map((item) => item.heading)).size > 1
   return (
     <div className="flex min-w-0 flex-1 flex-col group-data-[collapsible=icon]:hidden">
       <div className="flex h-10 shrink-0 items-center justify-between pl-3 pr-2">
@@ -288,6 +282,7 @@ function SectionPanel({ section }: { section: NavSection }) {
               {items.map((item, index) => (
                 <Fragment key={item.url}>
                   {item.heading &&
+                  showHeadings &&
                   items[index - 1]?.heading !== item.heading ? (
                     <SidebarGroupLabel className="mt-2">
                       {item.heading}
@@ -355,7 +350,13 @@ function SectionPanel({ section }: { section: NavSection }) {
  * Workspace navigation: an icon rail of sections plus a collapsible secondary
  * panel listing the pages of the section the current route belongs to.
  */
-export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
+export function AppSidebar({
+  showSetup = true,
+  ...props
+}: React.ComponentProps<typeof Sidebar> & {
+  /** Off where the setup dialog is not mounted (outside a workspace route). */
+  showSetup?: boolean
+}) {
   const pathname = usePathname()
   const searchParams = useSearchParams()
   const ossSetupEnabled = useBuiltinContentPackEnabled()
@@ -483,6 +484,8 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
     }
   )
 
+  const organizationSettingsNav = useOrganizationSettingsNav()
+  const platformSettingsNav = usePlatformSettingsNav()
   const under = (path: string) => pathname?.startsWith(`${basePath}${path}`)
   const casesSettingsPaths = [
     "/cases/custom-fields",
@@ -747,7 +750,6 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const settingsSection: NavSection = {
     id: "settings",
     title: "Settings",
-    tooltip: "Workspace settings",
     icon: Settings,
     items: [
       {
@@ -756,6 +758,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         icon: UsersIcon,
         isActive: under("/members"),
         visible: canViewMembers === true,
+        heading: "Workspace",
       },
       {
         title: "Service accounts",
@@ -763,6 +766,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         icon: BotIcon,
         isActive: under("/service-accounts"),
         visible: canViewServiceAccounts === true && serviceAccountsEnabled,
+        heading: "Workspace",
       },
       {
         title: "MCP access",
@@ -772,6 +776,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
           pathname === `${basePath}/mcp` ||
           pathname?.startsWith(`${basePath}/mcp/`),
         visible: canViewMcpAccess === true,
+        heading: "Workspace",
       },
       {
         title: "Tunnels",
@@ -779,7 +784,10 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         icon: NetworkIcon,
         isActive: under("/tunnels"),
         visible: canViewTunnels === true,
+        heading: "Workspace",
       },
+      ...organizationSettingsNav,
+      ...platformSettingsNav,
     ],
   }
 
@@ -825,7 +833,8 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
             ))}
           </div>
           <div className="flex flex-col items-center gap-1">
-            {canViewAgents === true &&
+            {showSetup &&
+              canViewAgents === true &&
               canConfigureSetup === true &&
               ossSetupEnabled && (
                 <SetupTracecatEntry workspaceId={workspaceId} />
@@ -841,7 +850,6 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                 <BookText />
               </Link>
             </RailTooltip>
-            <AdminRailLink />
             {showSettings && (
               <RailSectionButton
                 section={settingsSection}
@@ -857,21 +865,6 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         ) : null}
       </div>
     </Sidebar>
-  )
-}
-
-/** Superuser shortcut to the platform admin pages. */
-function AdminRailLink() {
-  const { user } = useAuth()
-  if (!user?.isSuperuser) {
-    return null
-  }
-  return (
-    <RailTooltip label="Admin">
-      <Link href="/admin" aria-label="Admin" className={RAIL_BUTTON_CLASS}>
-        <ShieldCheckIcon />
-      </Link>
-    </RailTooltip>
   )
 }
 
