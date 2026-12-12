@@ -89,7 +89,25 @@ const SECRET_TYPE_OPTIONS: Array<{
   })),
 ]
 
-export function WorkspaceCredentialsInventory() {
+/** Props for {@link WorkspaceCredentialsInventory}. */
+export interface WorkspaceCredentialsInventoryProps {
+  /**
+   * `custom` lists only credentials a user created under their own name;
+   * the default lists those together with every built-in credential.
+   */
+  scope?: "all" | "custom"
+  /** Limit the list to these credential names. */
+  names?: ReadonlySet<string>
+  /** Render as a section of another surface: no search header, rows expanded. */
+  embedded?: boolean
+}
+
+/** Workspace credentials grouped by name, with their environments. */
+export function WorkspaceCredentialsInventory({
+  scope = "all",
+  names,
+  embedded = false,
+}: WorkspaceCredentialsInventoryProps = {}) {
   const workspaceId = useWorkspaceId()
   const {
     secretDefinitions,
@@ -165,6 +183,8 @@ export function WorkspaceCredentialsInventory() {
     const normalizedSearch = searchQuery.trim().toLowerCase()
 
     return credentialGroups.filter((group) => {
+      if (scope === "custom" && group.isPrebuilt) return false
+      if (names && !names.has(group.name)) return false
       const matchesSearch =
         normalizedSearch.length === 0 ||
         group.name.toLowerCase().includes(normalizedSearch)
@@ -193,11 +213,13 @@ export function WorkspaceCredentialsInventory() {
     connectionFilter,
     credentialGroups,
     environmentFilter,
+    names,
+    scope,
     searchQuery,
     secretTypeFilter,
   ])
 
-  const selectFilters: CatalogHeaderSelectFilter[] = [
+  const allSelectFilters: CatalogHeaderSelectFilter[] = [
     {
       key: "connection",
       value: connectionFilter,
@@ -241,6 +263,23 @@ export function WorkspaceCredentialsInventory() {
       options: SECRET_TYPE_OPTIONS,
     },
   ]
+  // Every user-created credential is connected, so that filter says nothing.
+  const selectFilters =
+    scope === "custom"
+      ? allSelectFilters.filter((filter) => filter.key !== "connection")
+      : allSelectFilters
+
+  let emptyMessage = "No credentials found matching your criteria."
+  if (scope === "custom" && allSecrets.length === 0) {
+    emptyMessage =
+      "No credentials yet. Create one to store your own keys and tokens."
+  } else if (
+    scope === "custom" &&
+    credentialGroups.every((g) => g.isPrebuilt)
+  ) {
+    emptyMessage =
+      "No credentials of your own yet. Credentials for built-in tools are under Integrations."
+  }
 
   if (secretDefinitionsIsLoading || secretsIsLoading) {
     return <CenteredSpinner />
@@ -284,20 +323,22 @@ export function WorkspaceCredentialsInventory() {
               </Alert>
             ) : null}
 
-            <CatalogHeader
-              searchQuery={searchQuery}
-              onSearchChange={setSearchQuery}
-              searchPlaceholder="Search credentials..."
-              selectFilters={selectFilters}
-              displayCount={filteredGroups.length}
-              countLabel="credentials"
-            />
+            {embedded ? null : (
+              <CatalogHeader
+                searchQuery={searchQuery}
+                onSearchChange={setSearchQuery}
+                searchPlaceholder="Search credentials..."
+                selectFilters={selectFilters}
+                displayCount={filteredGroups.length}
+                countLabel="credentials"
+              />
+            )}
 
             <ScrollArea className="flex-1 min-h-0 [&>[data-radix-scroll-area-viewport]]:[scrollbar-width:none] [&>[data-radix-scroll-area-viewport]::-webkit-scrollbar]:hidden [&>[data-orientation=vertical]]:!hidden [&>[data-orientation=horizontal]]:!hidden">
               <div className="w-full pb-10">
                 {filteredGroups.map((group) => {
                   const isExpandable = group.secrets.length > 0
-                  const isExpanded = expandedGroups[group.name] ?? false
+                  const isExpanded = expandedGroups[group.name] ?? embedded
                   const builtinGap = group.isConnected
                     ? builtinSecretGap(contentPack, group.name)
                     : null
@@ -615,7 +656,7 @@ export function WorkspaceCredentialsInventory() {
               {filteredGroups.length === 0 ? (
                 <div className="py-12 text-center">
                   <p className="text-sm text-muted-foreground">
-                    No credentials found matching your criteria.
+                    {emptyMessage}
                   </p>
                 </div>
               ) : null}

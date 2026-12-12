@@ -345,18 +345,24 @@ describe("AppSidebar", () => {
     ).not.toBeInTheDocument()
   })
 
-  it("only highlights MCP servers on the MCP servers page", () => {
-    mockPathname = "/workspaces/workspace-1/mcp-servers"
+  it("lists MCP servers under Integrations, not as their own item", () => {
+    mockPathname = "/workspaces/workspace-1/integrations"
     mockScopes = {
       "integration:read": true,
+      "secret:read": true,
       "workspace:read": true,
     }
 
     renderSidebar()
 
     expect(
-      screen.getByRole("link", { name: "MCP servers" }).closest("[data-active]")
+      screen
+        .getByRole("link", { name: "Integrations" })
+        .closest("[data-active]")
     ).toHaveAttribute("data-active", "true")
+    expect(
+      screen.queryByRole("link", { name: "MCP servers" })
+    ).not.toBeInTheDocument()
     // MCP access lives in the settings section, which is not the open one.
     expect(screen.getByRole("link", { name: "Settings" })).not.toHaveAttribute(
       "aria-current"

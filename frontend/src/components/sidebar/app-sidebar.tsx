@@ -30,7 +30,6 @@ import {
   ShapesIcon,
   SirenIcon,
   SlidersHorizontalIcon,
-  Sparkles,
   Table2Icon,
   TerminalIcon,
   Timer,
@@ -780,13 +779,6 @@ export function AppSidebar({
           url: `${basePath}/integrations`,
           icon: BlocksIcon,
           isActive: under("/integrations"),
-          visible: canViewIntegrations === true,
-        },
-        {
-          title: "MCP servers",
-          url: `${basePath}/mcp-servers`,
-          icon: Sparkles,
-          isActive: under("/mcp-servers"),
           visible: canViewIntegrations === true,
         },
         {

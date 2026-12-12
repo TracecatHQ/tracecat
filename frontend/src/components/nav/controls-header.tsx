@@ -10,7 +10,6 @@ import {
   Flag,
   Flame,
   FolderIcon,
-  KeyRound,
   ListIcon,
   ListTreeIcon,
   LockKeyhole,
@@ -18,6 +17,7 @@ import {
   MousePointerClickIcon,
   PanelRight,
   Plus,
+  Sparkles,
   TagsIcon,
   Trash2,
   UngroupIcon,
@@ -375,8 +375,24 @@ function ResponseActionsHeaderActions() {
 
 function IntegrationsActions() {
   const [oauthDialogOpen, setOauthDialogOpen] = useState(false)
-  const [credentialDialogOpen, setCredentialDialogOpen] = useState(false)
-  const canCreateSecrets = useScopeCheck("secret:create") === true
+  const canCreateIntegrations = useScopeCheck("integration:create") === true
+  const pathname = usePathname()
+  const searchParams = useSearchParams()
+  const router = useRouter()
+
+  if (!canCreateIntegrations) {
+    return null
+  }
+
+  // The Custom drawer's MCP tab owns the dialog that this parameter opens.
+  function openCreateMcpServer() {
+    if (!pathname) return
+    const params = new URLSearchParams(searchParams?.toString())
+    params.set("vendor", "custom")
+    params.set("tab", "mcp")
+    params.set("createMcpServer", Date.now().toString())
+    router.replace(`${pathname}?${params.toString()}`, { scroll: false })
+  }
 
   return (
     <>
@@ -397,17 +413,6 @@ function IntegrationsActions() {
           "
         >
           <DropdownMenuGroup>
-            {canCreateSecrets ? (
-              <DropdownMenuItem onSelect={() => setCredentialDialogOpen(true)}>
-                <KeyRound className="size-4 text-foreground/80" />
-                <div className="flex flex-col text-xs">
-                  <span>Key-value credentials</span>
-                  <span className="text-xs text-muted-foreground">
-                    Store API keys and tokens
-                  </span>
-                </div>
-              </DropdownMenuItem>
-            ) : null}
             <DropdownMenuItem onSelect={() => setOauthDialogOpen(true)}>
               <LockKeyhole className="size-4 text-foreground/80" />
               <div className="flex flex-col text-xs">
@@ -417,13 +422,18 @@ function IntegrationsActions() {
                 </span>
               </div>
             </DropdownMenuItem>
+            <DropdownMenuItem onSelect={openCreateMcpServer}>
+              <Sparkles className="size-4 text-foreground/80" />
+              <div className="flex flex-col text-xs">
+                <span>Custom MCP server</span>
+                <span className="text-xs text-muted-foreground">
+                  Connect by URL or command
+                </span>
+              </div>
+            </DropdownMenuItem>
           </DropdownMenuGroup>
         </DropdownMenuContent>
       </DropdownMenu>
-      <CreateCredentialDialog
-        open={credentialDialogOpen}
-        onOpenChange={setCredentialDialogOpen}
-      />
       <CreateCustomProviderDialog
         open={oauthDialogOpen}
         onOpenChange={setOauthDialogOpen}
@@ -1907,35 +1917,6 @@ function ServiceAccountsActions() {
   )
 }
 
-function McpServersActions() {
-  const canCreate = useScopeCheck("integration:create")
-  const pathname = usePathname()
-  const searchParams = useSearchParams()
-  const router = useRouter()
-
-  if (canCreate !== true || !pathname) {
-    return null
-  }
-
-  return (
-    <Button
-      variant="outline"
-      size="sm"
-      className="h-7 bg-background"
-      onClick={() => {
-        const params = new URLSearchParams(searchParams?.toString())
-        params.set("createMcpServer", Date.now().toString())
-        router.replace(`${pathname}?${params.toString()}`, {
-          scroll: false,
-        })
-      }}
-    >
-      <Plus className="mr-1 h-3.5 w-3.5" />
-      Add MCP server
-    </Button>
-  )
-}
-
 function McpAccessActions() {
   const canReadWorkspace = useScopeCheck("workspace:read")
   const pathname = usePathname()
@@ -2604,13 +2585,6 @@ function getPageConfig(
       title: "Credentials",
       documentTitle: formatDocumentTitle("Workspace", "Credentials"),
       actions: <CredentialsActions />,
-    }
-  }
-
-  if (pagePath.startsWith("/mcp-servers")) {
-    return {
-      title: "MCP servers",
-      actions: <McpServersActions />,
     }
   }
 

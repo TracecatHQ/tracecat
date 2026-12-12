@@ -25,7 +25,6 @@ import {
   Settings,
   Settings2,
   ShieldCheckIcon,
-  Sparkles,
   Table2Icon,
   TerminalIcon,
   UsersIcon,
@@ -194,13 +193,7 @@ function CommandPaletteContent({ onClose }: { onClose: () => void }) {
           title: "Integrations",
           href: `${basePath}/integrations`,
           icon: BlocksIcon,
-          keywords: ["oauth", "providers"],
-          visible: can("integration:read"),
-        },
-        {
-          title: "MCP servers",
-          href: `${basePath}/mcp-servers`,
-          icon: Sparkles,
+          keywords: ["oauth", "providers", "mcp servers", "api keys"],
           visible: can("integration:read"),
         },
         {

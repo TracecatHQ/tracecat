@@ -210,8 +210,6 @@
         "!src/app/admin/maintenance/page.tsx", // typing-baseline
         "!src/app/oauth/mcp/organizations/page.tsx", // typing-baseline
         "!src/app/organization/settings/rbac/page.tsx", // typing-baseline
-        "!src/app/workspaces/\\[workspaceId\\]/integrations/page.tsx", // typing-baseline
-        "!src/app/workspaces/\\[workspaceId\\]/mcp-servers/page.tsx", // typing-baseline
         "!src/app/workspaces/layout.tsx", // typing-baseline
         "!src/components/admin/admin-org-domains-dialog.tsx", // typing-baseline
         "!src/components/admin/admin-org-invitations-dialog.tsx", // typing-baseline
