@@ -104,6 +104,17 @@ jest.mock("@/hooks/use-case-views", () => ({
   }),
 }))
 
+jest.mock("@/hooks/use-sessions", () => ({
+  useSessions: () => ({
+    sessions: [],
+    isLoading: false,
+    error: null,
+    hasMore: false,
+    isLoadingMore: false,
+    loadMore: jest.fn(),
+  }),
+}))
+
 jest.mock("@/hooks/use-pending-approvals-count", () => ({
   usePendingApprovalsCount: () => ({ data: 0 }),
 }))
@@ -231,6 +242,10 @@ describe("AppSidebar", () => {
     renderSidebar()
 
     expect(screen.getByRole("link", { name: "Chat" })).toBeInTheDocument()
+    expect(screen.getByRole("link", { name: "New chat" })).toBeInTheDocument()
+    expect(
+      screen.getByRole("button", { name: "Filter chats" })
+    ).toBeInTheDocument()
   })
 
   it("does not show entitlement locks while entitlements are loading", () => {
