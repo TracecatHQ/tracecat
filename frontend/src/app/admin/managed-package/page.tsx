@@ -1,5 +1,6 @@
 "use client"
 
+import { SettingsPage } from "@/components/settings/settings-layout"
 import {
   type ReleaseStepDataState,
   ReleaseSteps,
@@ -36,50 +37,39 @@ export default function AdminManagedPackagePage() {
   const candidateQuery = useReleaseCandidate({ enabled: hasSource })
 
   return (
-    <div className="size-full overflow-auto">
-      <div className="container flex h-full max-w-[1000px] flex-col space-y-12">
-        <div className="flex w-full">
-          <div className="items-start space-y-3 text-left">
-            <h2 className="text-2xl font-semibold tracking-tight">
-              Managed Workspaces
-            </h2>
-            <p className="text-base text-muted-foreground">
-              Three separate steps: publish the package from the source
-              workspace, cut a release tag, then deploy that tag to customer
-              workspaces. Customers change only at the last step.
-            </p>
-          </div>
-        </div>
-
-        {hasSource && (
-          <ReleaseSteps
-            candidate={candidateQuery.candidate}
-            candidateState={dataState(candidateQuery)}
-            tags={tagsQuery.tags}
-            tagsState={dataState(tagsQuery)}
-            targets={targetsQuery.targets}
-            targetsState={dataState(targetsQuery)}
-          />
-        )}
-
-        <SourceSection />
-
-        <VersionsSection
+    <SettingsPage
+      title="Managed Workspaces"
+      description="Three separate steps: publish the package from the source workspace, cut a release tag, then deploy that tag to customer workspaces. Customers change only at the last step."
+      width="wide"
+    >
+      {hasSource && (
+        <ReleaseSteps
+          candidate={candidateQuery.candidate}
+          candidateState={dataState(candidateQuery)}
           tags={tagsQuery.tags}
+          tagsState={dataState(tagsQuery)}
           targets={targetsQuery.targets}
-          isLoading={tagsQuery.isLoading}
-          error={tagsQuery.error}
-          hasSource={hasSource}
+          targetsState={dataState(targetsQuery)}
         />
+      )}
 
-        <TargetsSection
-          targets={targetsQuery.targets}
-          tags={tagsQuery.tags}
-          isLoading={targetsQuery.isLoading}
-          error={targetsQuery.error}
-          hasSource={hasSource}
-        />
-      </div>
-    </div>
+      <SourceSection />
+
+      <VersionsSection
+        tags={tagsQuery.tags}
+        targets={targetsQuery.targets}
+        isLoading={tagsQuery.isLoading}
+        error={tagsQuery.error}
+        hasSource={hasSource}
+      />
+
+      <TargetsSection
+        targets={targetsQuery.targets}
+        tags={tagsQuery.tags}
+        isLoading={targetsQuery.isLoading}
+        error={targetsQuery.error}
+        hasSource={hasSource}
+      />
+    </SettingsPage>
   )
 }
