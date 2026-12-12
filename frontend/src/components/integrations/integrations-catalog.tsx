@@ -57,6 +57,7 @@ import {
   isVendorConnected,
   vendorAuthKinds,
   vendorConnections,
+  vendorMatchesSearch,
   vendorSecretTypes,
 } from "@/lib/integration-vendors"
 import { useQuery } from "@/lib/query"
@@ -174,11 +175,12 @@ export function IntegrationsCatalog() {
         secretDefinitions:
           canReadSecrets === true ? (secretDefinitions ?? []) : [],
         secrets: secrets ?? [],
-        providers: providers ?? [],
+        providers: canReadIntegrations === true ? (providers ?? []) : [],
         mcpCatalog: catalogData?.items ?? [],
         workspaceMcpServers: workspaceMcpServers ?? [],
       }),
     [
+      canReadIntegrations,
       canReadSecrets,
       catalogData?.items,
       providers,
@@ -192,7 +194,7 @@ export function IntegrationsCatalog() {
     const query = searchQuery.trim().toLowerCase()
     return vendors
       .filter((vendor) => {
-        if (query && !vendor.name.toLowerCase().includes(query)) return false
+        if (query && !vendorMatchesSearch(vendor, query)) return false
         const kinds = vendorAuthKinds(vendor)
         if (
           authFilters.length > 0 &&
@@ -269,16 +271,17 @@ export function IntegrationsCatalog() {
   if (
     canReadIntegrations === undefined ||
     canReadSecrets === undefined ||
-    providersIsLoading ||
+    (canReadIntegrations && providersIsLoading) ||
     (canReadSecrets && (secretDefinitionsIsLoading || secretsIsLoading)) ||
     (integrationsEnabled && (catalogIsLoading || workspaceMcpIsLoading))
   ) {
     return <CenteredSpinner />
   }
-  if (!canReadIntegrations) {
+  // Built-in credentials are only listed here, so `secret:read` is enough.
+  if (!canReadIntegrations && !canReadSecrets) {
     return null
   }
-  if (providersError) {
+  if (canReadIntegrations && providersError) {
     return <AlertNotification level="error" message={providersError.message} />
   }
 

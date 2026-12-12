@@ -37,7 +37,7 @@ interface ChatToolsPickerProps {
   unconfiguredActions?: ReadonlySet<string>
   /** Link to the workspace MCP servers page, shown in the picker footer. */
   mcpIntegrationsHref?: string
-  /** Link to the workspace credentials page, shown in the picker footer. */
+  /** Link to where credentials are set up, shown in the picker footer. */
   credentialsHref?: string
 }
 

@@ -12,6 +12,7 @@ import {
   normalizeVendorKey,
   vendorAuthKinds,
   vendorConnections,
+  vendorMatchesSearch,
 } from "@/lib/integration-vendors"
 
 function definition(name: string): SecretDefinition {
@@ -199,5 +200,43 @@ describe("buildIntegrationVendors", () => {
     expect(custom.id).toBe(CUSTOM_VENDOR_ID)
     expect(vendorAuthKinds(custom)).toEqual(["oauth", "mcp"])
     expect(isVendorConnected(custom)).toBe(false)
+  })
+
+  it("names a credential that collides with an Object.prototype key", () => {
+    const vendors = buildIntegrationVendors({
+      ...EMPTY,
+      secretDefinitions: [definition("constructor")],
+    })
+
+    expect(vendors.find((vendor) => vendor.id === "constructor")?.name).toBe(
+      "Constructor"
+    )
+  })
+
+  it("keeps one Custom vendor when a credential is named custom", () => {
+    const vendors = buildIntegrationVendors({
+      ...EMPTY,
+      secretDefinitions: [definition("custom")],
+      providers: [provider("custom_internal", "Internal")],
+    })
+
+    const custom = vendors.filter((vendor) => vendor.id === CUSTOM_VENDOR_ID)
+    expect(custom).toHaveLength(1)
+    expect(custom[0].name).toBe("Custom")
+    expect(custom[0].credentials).toHaveLength(1)
+    expect(custom[0].oauthProviders.map((item) => item.id)).toEqual([
+      "custom_internal",
+    ])
+  })
+
+  it("matches a search against the integrations inside a vendor", () => {
+    const vendors = buildIntegrationVendors({
+      ...EMPTY,
+      providers: [provider("google_gmail", "Gmail")],
+    })
+    const google = vendors.find((vendor) => vendor.id === "google")
+
+    expect(google && vendorMatchesSearch(google, "gmail")).toBe(true)
+    expect(google && vendorMatchesSearch(google, "slack")).toBe(false)
   })
 })

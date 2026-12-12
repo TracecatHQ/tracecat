@@ -84,22 +84,24 @@ const VENDOR_PREFIXES: ReadonlyArray<{
 ]
 
 /** Display names for keys whose title-cased form reads wrong. */
-const VENDOR_NAMES: Readonly<Record<string, string>> = {
-  abusech: "abuse.ch",
-  abuseipdb: "AbuseIPDB",
-  anyrun: "ANY.RUN",
-  ca_cert: "CA certificate",
-  hibp: "Have I Been Pwned",
-  incident_io: "incident.io",
-  ldap: "LDAP",
-  misp: "MISP",
-  mtls: "mTLS",
-  opencti: "OpenCTI",
-  smtp: "SMTP",
-  sql: "SQL",
-  ssh: "SSH",
-  x: "X",
-}
+const VENDOR_NAMES = new Map<string, string>(
+  Object.entries({
+    abusech: "abuse.ch",
+    abuseipdb: "AbuseIPDB",
+    anyrun: "ANY.RUN",
+    ca_cert: "CA certificate",
+    hibp: "Have I Been Pwned",
+    incident_io: "incident.io",
+    ldap: "LDAP",
+    misp: "MISP",
+    mtls: "mTLS",
+    opencti: "OpenCTI",
+    smtp: "SMTP",
+    sql: "SQL",
+    ssh: "SSH",
+    x: "X",
+  })
+)
 
 function hasPrefix(key: string, prefix: string): boolean {
   return key === prefix || key.startsWith(`${prefix}_`)
@@ -237,7 +239,7 @@ export function buildIntegrationVendors({
         vendors.get(parentId ?? member.key) ??
         emptyVendor(
           member.key,
-          VENDOR_NAMES[member.key] ??
+          VENDOR_NAMES.get(member.key) ??
             member.displayName ??
             titleCase(member.key)
         )
@@ -245,7 +247,7 @@ export function buildIntegrationVendors({
       if (
         vendor.id === member.key &&
         member.displayName &&
-        !VENDOR_NAMES[member.key]
+        !VENDOR_NAMES.get(member.key)
       ) {
         vendor.name = member.displayName
       }
@@ -254,9 +256,16 @@ export function buildIntegrationVendors({
     member.add(vendor)
   }
 
-  const result = [...vendors.values()]
   // Always listed, so there is a place to add a custom provider or server.
-  result.push(custom)
+  // A credential that is itself named `custom` shares the one Custom vendor.
+  const namedCustom = vendors.get(CUSTOM_VENDOR_ID)
+  if (namedCustom) {
+    custom.credentials = namedCustom.credentials
+    custom.oauthProviders.push(...namedCustom.oauthProviders)
+    custom.mcpServers = namedCustom.mcpServers
+  }
+  vendors.set(CUSTOM_VENDOR_ID, custom)
+  const result = [...vendors.values()]
   return result.sort((a, b) =>
     a.name.localeCompare(b.name, undefined, { sensitivity: "base" })
   )
@@ -337,4 +346,19 @@ export function findVendorByProviderId(
   return vendors.find((vendor) =>
     vendor.oauthProviders.some((provider) => provider.id === providerId)
   )
+}
+
+/** Whether a lowercase search query matches the vendor or anything grouped in it. */
+export function vendorMatchesSearch(
+  vendor: IntegrationVendor,
+  query: string
+): boolean {
+  const names = [
+    vendor.name,
+    ...vendor.credentials.map((credential) => credential.definition.name),
+    ...vendor.oauthProviders.map((provider) => provider.name),
+    ...vendor.mcpServers.map((server) => server.name),
+    ...vendor.workspaceMcpServers.map((server) => server.name),
+  ]
+  return names.some((name) => name.toLowerCase().includes(query))
 }

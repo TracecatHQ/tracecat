@@ -1651,7 +1651,7 @@ export function ChatSessionPane({
                   formsEnabled={formsAccess === "enabled"}
                   unconfiguredActions={unconfiguredActions}
                   mcpIntegrationsHref={`/workspaces/${workspaceId}/integrations?tab=mcp`}
-                  credentialsHref={`/workspaces/${workspaceId}/credentials`}
+                  credentialsHref={`/workspaces/${workspaceId}/integrations?tab=api`}
                 />
               )}
               {isWorkspaceChat && chat && !isReadonly ? (
