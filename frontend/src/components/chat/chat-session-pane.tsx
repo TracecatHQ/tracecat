@@ -1650,7 +1650,7 @@ export function ChatSessionPane({
                   surface={surface}
                   formsEnabled={formsAccess === "enabled"}
                   unconfiguredActions={unconfiguredActions}
-                  mcpIntegrationsHref={`/workspaces/${workspaceId}/mcp-servers`}
+                  mcpIntegrationsHref={`/workspaces/${workspaceId}/integrations?tab=mcp`}
                   credentialsHref={`/workspaces/${workspaceId}/credentials`}
                 />
               )}

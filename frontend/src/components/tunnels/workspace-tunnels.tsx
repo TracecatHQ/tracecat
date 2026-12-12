@@ -583,7 +583,7 @@ function tunnelReferenceHref(
 ): string {
   switch (reference.kind) {
     case "mcp_integration":
-      return `/workspaces/${workspaceId}/mcp-servers`
+      return `/workspaces/${workspaceId}/integrations?tab=mcp`
     case "agent_preset":
       return `/workspaces/${workspaceId}/agents/${reference.id}`
     case "workflow":

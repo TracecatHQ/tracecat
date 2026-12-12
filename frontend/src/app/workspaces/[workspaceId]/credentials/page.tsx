@@ -34,7 +34,7 @@ export default function WorkspaceCredentialsPage() {
   return (
     <div className="size-full overflow-auto">
       <div className="flex h-full flex-col">
-        <WorkspaceCredentialsInventory />
+        <WorkspaceCredentialsInventory scope="custom" />
       </div>
     </div>
   )
