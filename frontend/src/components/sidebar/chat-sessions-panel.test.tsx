@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react"
+import { act, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import {
   ChatSessionsFilterMenu,
@@ -7,6 +7,10 @@ import {
 import { SidebarProvider } from "@/components/ui/sidebar"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { DEFAULT_SESSION_FILTERS } from "@/lib/sessions"
+import {
+  WORKSPACE_CHAT_LOCATION_EVENT,
+  WORKSPACE_CHAT_NEW_EVENT,
+} from "@/lib/workspace-chat-location"
 
 const useSessions = jest.fn()
 let pathname = "/workspaces/workspace-1/chat"
@@ -64,11 +68,13 @@ describe("ChatSessionsPanel", () => {
       removeEventListener: jest.fn(),
     })
     pathname = "/workspaces/workspace-1/chat"
+    window.history.replaceState(null, "", pathname)
     useSessions.mockReset()
   })
 
   it("links each chat and marks the open one", () => {
     pathname = "/workspaces/workspace-1/chat/chat-2"
+    window.history.replaceState(null, "", pathname)
     useSessions.mockReturnValue(
       sessionsResult([session("chat-1", "First"), session("chat-2", "Second")])
     )
@@ -87,6 +93,57 @@ describe("ChatSessionsPanel", () => {
       "data-active",
       "false"
     )
+  })
+
+  it("marks the chat the draft route rewrote the URL to", () => {
+    useSessions.mockReturnValue(sessionsResult([session("chat-1", "First")]))
+    renderPanel()
+    expect(screen.getByRole("link", { name: /First/ })).toHaveAttribute(
+      "data-active",
+      "false"
+    )
+
+    // The chat view mirrors its session into the URL without a navigation, so
+    // the router pathname stays on the draft route.
+    act(() => {
+      window.history.replaceState(null, "", `${pathname}/chat-1`)
+      window.dispatchEvent(new Event(WORKSPACE_CHAT_LOCATION_EVENT))
+    })
+
+    expect(screen.getByRole("link", { name: /First/ })).toHaveAttribute(
+      "data-active",
+      "true"
+    )
+    expect(screen.getByRole("link", { name: "New chat" })).toHaveAttribute(
+      "data-active",
+      "false"
+    )
+  })
+
+  it("asks the mounted draft route for a new chat", async () => {
+    useSessions.mockReturnValue(sessionsResult([]))
+    const onNewChat = jest.fn()
+    window.addEventListener(WORKSPACE_CHAT_NEW_EVENT, onNewChat)
+    renderPanel()
+
+    await userEvent.click(screen.getByRole("link", { name: "New chat" }))
+
+    window.removeEventListener(WORKSPACE_CHAT_NEW_EVENT, onNewChat)
+    expect(onNewChat).toHaveBeenCalledTimes(1)
+  })
+
+  it("leaves a deep-linked chat to reset by navigating", async () => {
+    pathname = "/workspaces/workspace-1/chat/chat-1"
+    window.history.replaceState(null, "", pathname)
+    useSessions.mockReturnValue(sessionsResult([]))
+    const onNewChat = jest.fn()
+    window.addEventListener(WORKSPACE_CHAT_NEW_EVENT, onNewChat)
+    renderPanel()
+
+    await userEvent.click(screen.getByRole("link", { name: "New chat" }))
+
+    window.removeEventListener(WORKSPACE_CHAT_NEW_EVENT, onNewChat)
+    expect(onNewChat).not.toHaveBeenCalled()
   })
 
   it("lists only the viewer's workspace chats by default", () => {

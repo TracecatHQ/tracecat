@@ -47,6 +47,10 @@ import {
   type SessionOrderBy,
 } from "@/lib/sessions"
 import { cn, shortTimeAgo } from "@/lib/utils"
+import {
+  useWorkspaceChatPathname,
+  WORKSPACE_CHAT_NEW_EVENT,
+} from "@/lib/workspace-chat-location"
 
 /** Whose chats the panel lists. */
 export type ChatSessionsScope = "mine" | "team"
@@ -291,7 +295,8 @@ export function ChatSessionsPanel({
   filters: SessionFilters
   orderBy: SessionOrderBy
 }) {
-  const pathname = usePathname()
+  const pathname = useWorkspaceChatPathname()
+  const routerPathname = usePathname()
   const chatPath = `${basePath}/chat`
   const activeChatId = pathname?.startsWith(`${chatPath}/`)
     ? pathname.slice(chatPath.length + 1).split("/")[0]
@@ -307,6 +312,15 @@ export function ChatSessionsPanel({
       sort: "desc",
     })
 
+  // On the draft route the chat rewrites the URL to the session it creates
+  // without a navigation, so the link below would be a no-op there. A
+  // deep-linked session is a different route and resets by navigating.
+  const startNewChat = () => {
+    if (routerPathname === chatPath) {
+      window.dispatchEvent(new Event(WORKSPACE_CHAT_NEW_EVENT))
+    }
+  }
+
   const hasFilters =
     filters.statuses.length > 0 ||
     isDateFilterActive(filters.updatedAfter) ||
@@ -319,7 +333,7 @@ export function ChatSessionsPanel({
           <SidebarMenu>
             <SidebarMenuItem>
               <SidebarMenuButton asChild isActive={pathname === chatPath}>
-                <Link href={chatPath}>
+                <Link href={chatPath} onClick={startNewChat}>
                   <PlusIcon />
                   <span>New chat</span>
                 </Link>
