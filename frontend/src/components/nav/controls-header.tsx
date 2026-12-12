@@ -2662,6 +2662,13 @@ function getPageConfig(
     }
   }
 
+  if (pagePath === "/general") {
+    return {
+      title: "General",
+      documentTitle: formatDocumentTitle("Workspace", "General"),
+    }
+  }
+
   if (pagePath === "/members") {
     return {
       title: "Members",
