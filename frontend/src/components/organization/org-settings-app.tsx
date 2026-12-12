@@ -5,6 +5,10 @@ import { useForm } from "react-hook-form"
 import { z } from "zod"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { AlertNotification } from "@/components/notifications"
+import {
+  SETTINGS_ROW_CLASS_NAME,
+  SettingsCard,
+} from "@/components/settings/settings-layout"
 import { Button } from "@/components/ui/button"
 import {
   Form,
@@ -89,142 +93,145 @@ export function OrgSettingsAppForm() {
 
   return (
     <Form {...form}>
-      <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-8">
-        <FormField
-          control={form.control}
-          name="app_registry_validation_enabled"
-          render={({ field }) => (
-            <FormItem className="flex flex-row items-center justify-between rounded-lg border p-4">
-              <div className="space-y-0.5">
-                <FormLabel>Enable registry validation</FormLabel>
-                <FormDescription>Enable registry validation.</FormDescription>
-              </div>
-              <FormControl>
-                <Switch
-                  checked={field.value}
-                  onCheckedChange={field.onChange}
-                />
-              </FormControl>
-            </FormItem>
-          )}
-        />
+      <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-3">
+        <SettingsCard>
+          <FormField
+            control={form.control}
+            name="app_registry_validation_enabled"
+            render={({ field }) => (
+              <FormItem className={SETTINGS_ROW_CLASS_NAME}>
+                <div className="space-y-0.5">
+                  <FormLabel>Enable registry validation</FormLabel>
+                  <FormDescription>Enable registry validation.</FormDescription>
+                </div>
+                <FormControl>
+                  <Switch
+                    checked={field.value}
+                    onCheckedChange={field.onChange}
+                  />
+                </FormControl>
+              </FormItem>
+            )}
+          />
 
-        <FormField
-          control={form.control}
-          name="app_executions_query_limit"
-          render={({ field }) => (
-            <FormItem className="flex flex-row items-center justify-between rounded-lg border p-4">
-              <div className="space-y-0.5">
-                <FormLabel>Workflow executions query limit</FormLabel>
-                <FormDescription>
-                  Maximum number of executions that can be queried at once.
-                </FormDescription>
-              </div>
-              <FormControl>
-                <Input
-                  type="number"
-                  min={1}
-                  max={1000}
-                  {...field}
-                  onChange={(e) => field.onChange(Number(e.target.value))}
-                  className="w-24"
-                />
-              </FormControl>
-            </FormItem>
-          )}
-        />
+          <FormField
+            control={form.control}
+            name="app_executions_query_limit"
+            render={({ field }) => (
+              <FormItem className={SETTINGS_ROW_CLASS_NAME}>
+                <div className="space-y-0.5">
+                  <FormLabel>Workflow executions query limit</FormLabel>
+                  <FormDescription>
+                    Maximum number of executions that can be queried at once.
+                  </FormDescription>
+                </div>
+                <FormControl>
+                  <Input
+                    type="number"
+                    min={1}
+                    max={1000}
+                    {...field}
+                    onChange={(e) => field.onChange(Number(e.target.value))}
+                    className="w-24"
+                  />
+                </FormControl>
+              </FormItem>
+            )}
+          />
 
-        <FormField
-          control={form.control}
-          name="app_workflow_export_enabled"
-          render={({ field }) => (
-            <FormItem className="flex flex-row items-center justify-between rounded-lg border p-4">
-              <div className="space-y-0.5">
-                <FormLabel>Enable workflow exports</FormLabel>
-                <FormDescription>
-                  Allow users to export workflows. When disabled, users will be
-                  unable to export workflows.
-                </FormDescription>
-              </div>
-              <FormControl>
-                <Switch
-                  checked={field.value}
-                  onCheckedChange={field.onChange}
-                />
-              </FormControl>
-            </FormItem>
-          )}
-        />
+          <FormField
+            control={form.control}
+            name="app_workflow_export_enabled"
+            render={({ field }) => (
+              <FormItem className={SETTINGS_ROW_CLASS_NAME}>
+                <div className="space-y-0.5">
+                  <FormLabel>Enable workflow exports</FormLabel>
+                  <FormDescription>
+                    Allow users to export workflows. When disabled, users will
+                    be unable to export workflows.
+                  </FormDescription>
+                </div>
+                <FormControl>
+                  <Switch
+                    checked={field.value}
+                    onCheckedChange={field.onChange}
+                  />
+                </FormControl>
+              </FormItem>
+            )}
+          />
 
-        <FormField
-          control={form.control}
-          name="app_create_workspace_on_register"
-          render={({ field }) => (
-            <FormItem className="flex flex-row items-center justify-between rounded-lg border p-4">
-              <div className="space-y-0.5">
-                <FormLabel>Create workspace on sign-up</FormLabel>
-                <FormDescription>
-                  Automatically create a workspace for new users when they sign
-                  up.
-                </FormDescription>
-              </div>
-              <FormControl>
-                <Switch
-                  checked={field.value}
-                  onCheckedChange={field.onChange}
-                />
-              </FormControl>
-            </FormItem>
-          )}
-        />
+          <FormField
+            control={form.control}
+            name="app_create_workspace_on_register"
+            render={({ field }) => (
+              <FormItem className={SETTINGS_ROW_CLASS_NAME}>
+                <div className="space-y-0.5">
+                  <FormLabel>Create workspace on sign-up</FormLabel>
+                  <FormDescription>
+                    Automatically create a workspace for new users when they
+                    sign up.
+                  </FormDescription>
+                </div>
+                <FormControl>
+                  <Switch
+                    checked={field.value}
+                    onCheckedChange={field.onChange}
+                  />
+                </FormControl>
+              </FormItem>
+            )}
+          />
 
-        <FormField
-          control={form.control}
-          name="app_action_form_mode_enabled"
-          render={({ field }) => (
-            <FormItem className="flex flex-row items-center justify-between rounded-lg border p-4">
-              <div className="space-y-0.5">
-                <FormLabel>Enable action form mode</FormLabel>
-                <FormDescription>
-                  Allow form mode for action inputs. When disabled, only YAML
-                  mode is available.
-                </FormDescription>
-              </div>
-              <FormControl>
-                <Switch
-                  checked={field.value}
-                  onCheckedChange={field.onChange}
-                />
-              </FormControl>
-            </FormItem>
-          )}
-        />
+          <FormField
+            control={form.control}
+            name="app_action_form_mode_enabled"
+            render={({ field }) => (
+              <FormItem className={SETTINGS_ROW_CLASS_NAME}>
+                <div className="space-y-0.5">
+                  <FormLabel>Enable action form mode</FormLabel>
+                  <FormDescription>
+                    Allow form mode for action inputs. When disabled, only YAML
+                    mode is available.
+                  </FormDescription>
+                </div>
+                <FormControl>
+                  <Switch
+                    checked={field.value}
+                    onCheckedChange={field.onChange}
+                  />
+                </FormControl>
+              </FormItem>
+            )}
+          />
 
-        <FormField
-          control={form.control}
-          name="app_workflow_compact_conditions_enabled"
-          render={({ field }) => (
-            <FormItem className="flex flex-row items-center justify-between rounded-lg border p-4">
-              <div className="space-y-0.5">
-                <FormLabel>Compact run if conditions</FormLabel>
-                <FormDescription>
-                  Show run if conditions on the workflow canvas as an icon.
-                  Hover or select an action to see the full condition.
-                </FormDescription>
-              </div>
-              <FormControl>
-                <Switch
-                  checked={field.value}
-                  onCheckedChange={field.onChange}
-                />
-              </FormControl>
-            </FormItem>
-          )}
-        />
-
-        <Button type="submit" disabled={updateAppSettingsIsPending}>
-          Update application settings
-        </Button>
+          <FormField
+            control={form.control}
+            name="app_workflow_compact_conditions_enabled"
+            render={({ field }) => (
+              <FormItem className={SETTINGS_ROW_CLASS_NAME}>
+                <div className="space-y-0.5">
+                  <FormLabel>Compact run if conditions</FormLabel>
+                  <FormDescription>
+                    Show run if conditions on the workflow canvas as an icon.
+                    Hover or select an action to see the full condition.
+                  </FormDescription>
+                </div>
+                <FormControl>
+                  <Switch
+                    checked={field.value}
+                    onCheckedChange={field.onChange}
+                  />
+                </FormControl>
+              </FormItem>
+            )}
+          />
+        </SettingsCard>
+        <div className="flex justify-end">
+          <Button type="submit" size="sm" disabled={updateAppSettingsIsPending}>
+            Update application settings
+          </Button>
+        </div>
       </form>
     </Form>
   )
