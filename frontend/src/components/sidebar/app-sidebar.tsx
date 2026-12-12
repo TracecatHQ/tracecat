@@ -26,6 +26,7 @@ import {
   Pyramid,
   SendIcon,
   Settings,
+  Settings2Icon,
   ShapesIcon,
   SirenIcon,
   SlidersHorizontalIcon,
@@ -390,6 +391,7 @@ export function AppSidebar({
   const formsAccess = useFormsAccess()
   const formsVisible = formsAccess !== "loading"
   const canViewTunnels = useScopeCheck("tunnel:read")
+  const canUpdateWorkspace = useScopeCheck("workspace:update")
   const canViewTriggers = useScopeCheck("trigger:read")
   const channelsHref = useAgentsChannelsHref(workspaceId)
   const canConfigureSetup = useScopeCheck(undefined, [
@@ -758,6 +760,14 @@ export function AppSidebar({
         icon: UsersIcon,
         isActive: under("/members"),
         visible: canViewMembers === true,
+        heading: "Workspace",
+      },
+      {
+        title: "General",
+        url: `${basePath}/general`,
+        icon: Settings2Icon,
+        isActive: under("/general"),
+        visible: canUpdateWorkspace === true,
         heading: "Workspace",
       },
       {
