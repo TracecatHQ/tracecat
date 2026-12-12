@@ -66,7 +66,10 @@ from tracecat.storage.object import (
 from tracecat.storage.utils import serialize_object
 from tracecat.validation.service import validate_dsl
 from tracecat.workflow.events.service import WorkflowEventsService
-from tracecat.workflow.executions.correlation import build_case_task_correlation_id
+from tracecat.workflow.executions.correlation import (
+    CASE_TASK_CORRELATION_KIND,
+    build_case_task_correlation_id,
+)
 from tracecat.workflow.executions.dependencies import (
     UnquotedExecutionID,
     resolve_triggered_by_user_id,
@@ -594,6 +597,13 @@ async def search_workflow_executions(
         default=None,
         description="Filter by the case task that started the run.",
     ),
+    from_case_task: bool = Query(
+        default=False,
+        description=(
+            "Only runs started from a case task: response action runs, with "
+            "their reverts and checks."
+        ),
+    ),
 ) -> CursorPaginatedResponse[WorkflowRunReadMinimal]:
     if start_time_from and start_time_to and start_time_from > start_time_to:
         raise HTTPException(
@@ -657,6 +667,7 @@ async def search_workflow_executions(
                 if case_task_id is not None
                 else None
             ),
+            correlation_kind=CASE_TASK_CORRELATION_KIND if from_case_task else None,
         )
     except ValueError as e:
         raise HTTPException(

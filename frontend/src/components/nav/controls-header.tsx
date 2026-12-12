@@ -2409,6 +2409,12 @@ function getPageConfig(
     }
   }
 
+  if (pagePath.startsWith("/response-runs")) {
+    return {
+      title: "Response runs",
+    }
+  }
+
   if (pagePath.startsWith("/agents")) {
     // Tags page
     if (pagePath === "/agents/tags") {

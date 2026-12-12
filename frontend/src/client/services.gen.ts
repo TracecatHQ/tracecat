@@ -19984,6 +19984,7 @@ export const workflowExecutionsCreateWorkflowExecution = (
  * @param data.searchTerm Filter by workflow title or alias.
  * @param data.relation
  * @param data.caseTaskId Filter by the case task that started the run.
+ * @param data.fromCaseTask Only runs started from a case task: response action runs, with their reverts and checks.
  * @param data.workflowId
  * @param data.limit
  * @param data.cursor
@@ -20014,6 +20015,7 @@ export const workflowExecutionsSearchWorkflowExecutions = (
       search_term: data.searchTerm,
       relation: data.relation,
       case_task_id: data.caseTaskId,
+      from_case_task: data.fromCaseTask,
       workflow_id: data.workflowId,
       limit: data.limit,
       cursor: data.cursor,

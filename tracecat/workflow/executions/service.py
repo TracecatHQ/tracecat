@@ -106,6 +106,7 @@ from tracecat.workflow.executions.constants import (
     WF_FAILURE_REF,
     WF_TRIGGER_REF,
 )
+from tracecat.workflow.executions.correlation import CorrelationKind
 from tracecat.workflow.executions.enums import (
     ExecutionType,
     TemporalSearchAttr,
@@ -580,12 +581,14 @@ class WorkflowExecutionsService:
         duration_lte_seconds: int | None = None,
         relation: WorkflowExecutionRelationFilter = WorkflowExecutionRelationFilter.ALL,
         correlation_id: str | None = None,
+        correlation_kind: CorrelationKind | None = None,
         trigger_id: uuid.UUID | None = None,
         scheduled_by: ScheduleUUID | None = None,
         workflow_types: set[str] | None = None,
     ) -> WorkflowExecutionsPage:
         query = build_query(
             correlation_id=correlation_id,
+            correlation_kind=correlation_kind,
             trigger_id=trigger_id,
             scheduled_by=scheduled_by,
             workflow_types=workflow_types,
