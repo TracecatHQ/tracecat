@@ -4,6 +4,10 @@ import { zodResolver } from "@hookform/resolvers/zod"
 import { useForm } from "react-hook-form"
 import { z } from "zod"
 import type { WorkspaceRead } from "@/client"
+import {
+  SETTINGS_ROW_CLASS_NAME,
+  SettingsCard,
+} from "@/components/settings/settings-layout"
 import { Button } from "@/components/ui/button"
 import {
   Form,
@@ -46,30 +50,36 @@ export function WorkspaceGeneralSettings({
 
   return (
     <Form {...form}>
-      <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
-        <FormField
-          control={form.control}
-          name="name"
-          render={({ field }) => (
-            <FormItem>
-              <FormLabel>Workspace name</FormLabel>
-              <FormControl>
-                <Input
-                  {...field}
-                  placeholder="Enter workspace name"
-                  className="max-w-md"
-                />
-              </FormControl>
-              <FormDescription>
-                Change the name of this workspace.
-              </FormDescription>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
-        <Button type="submit" disabled={isUpdating} size="sm">
-          {isUpdating ? "Saving..." : "Save"}
-        </Button>
+      <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-3">
+        <SettingsCard>
+          <FormField
+            control={form.control}
+            name="name"
+            render={({ field }) => (
+              <FormItem className={SETTINGS_ROW_CLASS_NAME}>
+                <div className="space-y-0.5">
+                  <FormLabel>Name</FormLabel>
+                  <FormDescription>
+                    Shown in the workspace switcher.
+                  </FormDescription>
+                  <FormMessage />
+                </div>
+                <FormControl>
+                  <Input
+                    {...field}
+                    placeholder="Enter workspace name"
+                    className="w-64"
+                  />
+                </FormControl>
+              </FormItem>
+            )}
+          />
+        </SettingsCard>
+        <div className="flex justify-end">
+          <Button type="submit" disabled={isUpdating} size="sm">
+            {isUpdating ? "Saving..." : "Save"}
+          </Button>
+        </div>
       </form>
     </Form>
   )

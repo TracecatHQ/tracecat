@@ -22,6 +22,7 @@ import {
 import { WorkspaceChannelsTable } from "@/components/agents/external-channels/workspace-channels-table"
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import { CenteredSpinner } from "@/components/loading/spinner"
+import { SettingsPage } from "@/components/settings/settings-layout"
 import {
   useAllWorkspaceChannelRoutes,
   useChannelBotInstallResult,
@@ -166,26 +167,21 @@ export function WorkspaceChannelsView({
 
   return (
     <div className="flex size-full">
-      <div className="min-w-0 flex-1 overflow-auto">
-        <div className="container flex h-full max-w-[1000px] flex-col space-y-12 py-8">
-          <div className="flex w-full items-start justify-between gap-4">
-            <div className="items-start space-y-3 text-left">
-              <h2 className="text-2xl font-semibold tracking-tight">
-                Channels
-              </h2>
-              <p className="text-base text-muted-foreground">
-                Bots installed in this workspace and the agent that answers in
-                each channel.
-              </p>
-            </div>
-            {entitled && canUpdateAgent ? (
+      <div className="min-w-0 flex-1">
+        <SettingsPage
+          title="Channels"
+          description="Bots installed in this workspace and the agent that answers in each channel."
+          width="wide"
+          actions={
+            entitled && canUpdateAgent ? (
               <AddChannelBotMenu
                 platform={platform}
                 disabled={busy}
                 onChoose={(kind) => setSheet({ kind })}
               />
-            ) : null}
-          </div>
+            ) : null
+          }
+        >
           {installFailure === "slack_workspace_claimed" ? (
             <ChannelBotNotice title="Another Tracecat workspace has that Slack workspace">
               Ask its admin to disconnect it, or choose a different Slack
@@ -204,7 +200,7 @@ export function WorkspaceChannelsView({
               Tracecat for Slack is not available in this workspace.
             </p>
           )}
-        </div>
+        </SettingsPage>
       </div>
       {side}
     </div>

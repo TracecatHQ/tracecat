@@ -10,6 +10,10 @@ import {
   CASE_PANELS,
   type CaseCommentTabKey,
 } from "@/components/cases/case-panels"
+import {
+  SETTINGS_ROW_CLASS_NAME,
+  SettingsCard,
+} from "@/components/settings/settings-layout"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -110,116 +114,119 @@ export function WorkspaceCaseSettings({
 
   return (
     <Form {...form}>
-      <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
-        <FormField
-          control={form.control}
-          name="close_sub_cases_with_parent"
-          render={({ field }) => (
-            <FormItem className="flex flex-row items-center justify-between rounded-lg border p-4">
-              <div className="space-y-0.5">
-                <FormLabel>Close sub-cases with parent</FormLabel>
-                <FormDescription>
-                  When a parent case is closed or resolved, close its open
-                  sub-cases with the same status and fill their empty
-                  required-on-closure fields from the parent.
-                </FormDescription>
-              </div>
-              <FormControl>
-                <Switch
-                  checked={field.value}
-                  onCheckedChange={field.onChange}
-                />
-              </FormControl>
-            </FormItem>
-          )}
-        />
-
-        <FormField
-          control={form.control}
-          name="default_case_layout"
-          render={({ field }) => (
-            <FormItem className="flex flex-row items-center justify-between rounded-lg border p-4">
-              <div className="space-y-0.5">
-                <FormLabel>Default case layout</FormLabel>
-                <FormDescription>
-                  The cases list layout members see until they pick their own in
-                  Display.
-                </FormDescription>
-              </div>
-              <Select value={field.value} onValueChange={field.onChange}>
+      <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-3">
+        <SettingsCard>
+          <FormField
+            control={form.control}
+            name="close_sub_cases_with_parent"
+            render={({ field }) => (
+              <FormItem className={SETTINGS_ROW_CLASS_NAME}>
+                <div className="space-y-0.5">
+                  <FormLabel>Close sub-cases with parent</FormLabel>
+                  <FormDescription>
+                    When a parent case is closed or resolved, close its open
+                    sub-cases with the same status and fill their empty
+                    required-on-closure fields from the parent.
+                  </FormDescription>
+                </div>
                 <FormControl>
-                  <SelectTrigger className="w-40">
-                    <SelectValue />
-                  </SelectTrigger>
+                  <Switch
+                    checked={field.value}
+                    onCheckedChange={field.onChange}
+                  />
                 </FormControl>
-                <SelectContent>
-                  <SelectItem value="minimal">Minimal</SelectItem>
-                  <SelectItem value="columns">Columns</SelectItem>
-                </SelectContent>
-              </Select>
-            </FormItem>
-          )}
-        />
+              </FormItem>
+            )}
+          />
 
-        <FormField
-          control={form.control}
-          name="case_comment_tabs"
-          render={({ field }) => (
-            <FormItem className="flex flex-row items-center justify-between gap-4 rounded-lg border p-4">
-              <div className="space-y-0.5">
-                <FormLabel>Show comments in tabs</FormLabel>
-                <FormDescription>
-                  Case tabs that show comments below their content. The Comments
-                  tab always shows them.
-                </FormDescription>
-              </div>
-              <DropdownMenu>
-                <FormControl>
-                  <DropdownMenuTrigger asChild>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      className="w-56 shrink-0 justify-between font-normal"
-                    >
-                      <span className="truncate">
-                        {commentTabsLabel(field.value)}
-                      </span>
-                      <ChevronDown className="size-4 shrink-0 opacity-50" />
-                    </Button>
-                  </DropdownMenuTrigger>
-                </FormControl>
-                <DropdownMenuContent align="end" className="w-56">
-                  <DropdownMenuCheckboxItem checked disabled>
-                    Comments
-                  </DropdownMenuCheckboxItem>
-                  {CASE_COMMENT_TAB_KEYS.map((key) => (
-                    <DropdownMenuCheckboxItem
-                      key={key}
-                      checked={field.value.includes(key)}
-                      onSelect={(event) => event.preventDefault()}
-                      onCheckedChange={(checked) => {
-                        const next = new Set(field.value)
-                        if (checked) {
-                          next.add(key)
-                        } else {
-                          next.delete(key)
-                        }
-                        field.onChange(toCommentTabs([...next]))
-                      }}
-                    >
-                      {CASE_PANEL_LABELS.get(key)}
+          <FormField
+            control={form.control}
+            name="default_case_layout"
+            render={({ field }) => (
+              <FormItem className={SETTINGS_ROW_CLASS_NAME}>
+                <div className="space-y-0.5">
+                  <FormLabel>Default case layout</FormLabel>
+                  <FormDescription>
+                    The cases list layout members see until they pick their own
+                    in Display.
+                  </FormDescription>
+                </div>
+                <Select value={field.value} onValueChange={field.onChange}>
+                  <FormControl>
+                    <SelectTrigger className="w-40">
+                      <SelectValue />
+                    </SelectTrigger>
+                  </FormControl>
+                  <SelectContent>
+                    <SelectItem value="minimal">Minimal</SelectItem>
+                    <SelectItem value="columns">Columns</SelectItem>
+                  </SelectContent>
+                </Select>
+              </FormItem>
+            )}
+          />
+
+          <FormField
+            control={form.control}
+            name="case_comment_tabs"
+            render={({ field }) => (
+              <FormItem className={SETTINGS_ROW_CLASS_NAME}>
+                <div className="space-y-0.5">
+                  <FormLabel>Show comments in tabs</FormLabel>
+                  <FormDescription>
+                    Case tabs that show comments below their content. The
+                    Comments tab always shows them.
+                  </FormDescription>
+                </div>
+                <DropdownMenu>
+                  <FormControl>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="w-56 shrink-0 justify-between font-normal"
+                      >
+                        <span className="truncate">
+                          {commentTabsLabel(field.value)}
+                        </span>
+                        <ChevronDown className="size-4 shrink-0 opacity-50" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                  </FormControl>
+                  <DropdownMenuContent align="end" className="w-56">
+                    <DropdownMenuCheckboxItem checked disabled>
+                      Comments
                     </DropdownMenuCheckboxItem>
-                  ))}
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </FormItem>
-          )}
-        />
-
-        <Button type="submit" disabled={isUpdating} size="sm">
-          {isUpdating ? "Saving..." : "Save"}
-        </Button>
+                    {CASE_COMMENT_TAB_KEYS.map((key) => (
+                      <DropdownMenuCheckboxItem
+                        key={key}
+                        checked={field.value.includes(key)}
+                        onSelect={(event) => event.preventDefault()}
+                        onCheckedChange={(checked) => {
+                          const next = new Set(field.value)
+                          if (checked) {
+                            next.add(key)
+                          } else {
+                            next.delete(key)
+                          }
+                          field.onChange(toCommentTabs([...next]))
+                        }}
+                      >
+                        {CASE_PANEL_LABELS.get(key)}
+                      </DropdownMenuCheckboxItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </FormItem>
+            )}
+          />
+        </SettingsCard>
+        <div className="flex justify-end">
+          <Button type="submit" disabled={isUpdating} size="sm">
+            {isUpdating ? "Saving..." : "Save"}
+          </Button>
+        </div>
       </form>
     </Form>
   )
