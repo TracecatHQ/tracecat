@@ -608,15 +608,20 @@ def _trace_request_id(data: dict[str, Any]) -> str | None:
 
 
 def _retry_after_seconds(rate_limit: Exception) -> int | None:
-    """Whole seconds from the provider's wait headers; never other text."""
-    for current in iter_error_chain(rate_limit):
-        # LiteLLM exception types share no typed response interface, and some
-        # (e.g. a wrapped stream APIError) carry no response at all.
-        headers = getattr(getattr(current, "response", None), "headers", None)
-        if isinstance(headers, Mapping) and (
-            seconds := clamp_retry_after_seconds(parse_retry_after_headers(headers))
-        ):
-            return seconds
+    """Whole seconds from the provider's numeric wait headers; never other text."""
+    # LiteLLM exception types share no typed response interface; some store
+    # provider headers on response.headers and others on litellm_response_headers.
+    response_headers = getattr(getattr(rate_limit, "response", None), "headers", None)
+    if isinstance(response_headers, Mapping) and (
+        seconds := clamp_retry_after_seconds(
+            parse_retry_after_headers(response_headers)
+        )
+    ):
+        return seconds
+    # LiteLLM's Anthropic and Responses adapters attach headers here instead of response.
+    litellm_headers = getattr(rate_limit, "litellm_response_headers", None)
+    if isinstance(litellm_headers, Mapping):
+        return clamp_retry_after_seconds(parse_retry_after_headers(litellm_headers))
     return None
 
 

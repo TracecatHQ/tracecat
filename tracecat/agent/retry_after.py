@@ -1,17 +1,15 @@
-"""Shared parsing and clamping for provider Retry-After headers."""
+"""Shared parsing and clamping for numeric provider Retry-After headers."""
 
 from __future__ import annotations
 
 import math
 from collections.abc import Mapping
-from datetime import UTC, datetime
-from email.utils import parsedate_to_datetime
 
 MAX_RETRY_AFTER_SECONDS = 300
 
 
-def _positive_finite_float(value: object) -> float | None:
-    if not isinstance(value, str):
+def _positive_finite_float(value: str | None) -> float | None:
+    if value is None:
         return None
     stripped = value.strip()
     if not stripped:
@@ -25,46 +23,34 @@ def _positive_finite_float(value: object) -> float | None:
     return parsed
 
 
-def _future_http_date_seconds(value: object) -> float | None:
-    if not isinstance(value, str):
-        return None
-    stripped = value.strip()
-    if not stripped:
-        return None
-    try:
-        target = parsedate_to_datetime(stripped)
-    except (TypeError, ValueError, IndexError, OverflowError):
-        return None
-    if target.tzinfo is None:
-        target = target.replace(tzinfo=UTC)
-    seconds = (target - datetime.now(UTC)).total_seconds()
-    if not math.isfinite(seconds) or seconds <= 0:
-        return None
-    return seconds
-
-
-def parse_retry_after_ms(value: object) -> float | None:
+def parse_retry_after_ms(value: str | None) -> float | None:
     """Strictly positive ``retry-after-ms`` converted to seconds; else None."""
     millis = _positive_finite_float(value)
     return millis / 1000.0 if millis is not None else None
 
 
-def parse_retry_after(value: object) -> float | None:
-    """Strictly positive ``Retry-After`` seconds from a number or future HTTP-date."""
-    if (seconds := _positive_finite_float(value)) is not None:
-        return seconds
-    return _future_http_date_seconds(value)
+def parse_retry_after(value: str | None) -> float | None:
+    """Strictly positive numeric ``Retry-After`` seconds; never dates or text."""
+    return _positive_finite_float(value)
 
 
 def parse_retry_after_headers(headers: Mapping[str, str]) -> float | None:
-    """Parse ``retry-after-ms`` or ``retry-after`` from response headers."""
-    if (seconds := parse_retry_after_ms(headers.get("retry-after-ms"))) is not None:
+    """Parse ``retry-after-ms`` then ``retry-after`` case-insensitively."""
+    retry_after_ms: str | None = None
+    retry_after: str | None = None
+    for key, value in headers.items():
+        lowered = key.lower()
+        if lowered == "retry-after-ms" and retry_after_ms is None:
+            retry_after_ms = value
+        elif lowered == "retry-after" and retry_after is None:
+            retry_after = value
+    if (seconds := parse_retry_after_ms(retry_after_ms)) is not None:
         return seconds
-    return parse_retry_after(headers.get("retry-after"))
+    return parse_retry_after(retry_after)
 
 
 def clamp_retry_after_seconds(seconds: float | None) -> int | None:
     """Clamp a positive delay to whole seconds in ``[1, MAX_RETRY_AFTER_SECONDS]``."""
-    if seconds is None or not math.isfinite(seconds) or seconds <= 0:
+    if seconds is None:
         return None
     return min(math.ceil(seconds), MAX_RETRY_AFTER_SECONDS)
