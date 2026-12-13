@@ -12,7 +12,6 @@ from tracecat.agent.federation import exchange as exchange_module
 from tracecat.agent.federation import issuer
 from tracecat.agent.schemas import JwksPasteFormat
 from tracecat.agent.service import AgentManagementService
-from tracecat.auth.signing_keys import SigningAlgorithm
 from tracecat.auth.types import Role
 from tracecat.db.models import Organization, Workspace
 from tracecat.exceptions import TracecatNotFoundError
@@ -35,12 +34,12 @@ def _service(
 @pytest.mark.anyio
 @pytest.mark.usefixtures("db")
 @pytest.mark.parametrize(
-    ("provider", "audience", "algorithm", "paste_format"),
+    ("provider", "audience", "paste_format"),
     [
-        ("openai", exchange_module.OPENAI_AUDIENCE, "ES256", "document"),
-        ("anthropic", exchange_module.ANTHROPIC_AUDIENCE, "ES256", "keys_array"),
-        ("azure_openai", exchange_module.AZURE_AUDIENCE, "RS256", "document"),
-        ("azure_ai", exchange_module.AZURE_AUDIENCE, "RS256", "document"),
+        ("openai", exchange_module.OPENAI_AUDIENCE, "document"),
+        ("anthropic", exchange_module.ANTHROPIC_AUDIENCE, "keys_array"),
+        ("azure_openai", exchange_module.AZURE_AUDIENCE, "document"),
+        ("azure_ai", exchange_module.AZURE_AUDIENCE, "document"),
     ],
 )
 async def test_workload_identity_setup_matches_registry_and_assertions(
@@ -49,7 +48,6 @@ async def test_workload_identity_setup_matches_registry_and_assertions(
     svc_workspace: Workspace,
     provider: str,
     audience: str,
-    algorithm: SigningAlgorithm,
     paste_format: JwksPasteFormat,
 ) -> None:
     setup = await _service(
@@ -59,7 +57,7 @@ async def test_workload_identity_setup_matches_registry_and_assertions(
     assert setup.issuer_url == issuer.get_issuer_url()
     assert setup.subject == f"organization:{svc_organization.id}"
     assert setup.audience == audience
-    assert setup.jwks_keys == [issuer.get_signing_key(algorithm).public_jwk]
+    assert setup.jwks_keys == list(await issuer.get_published_jwks())
     assert setup.jwks_paste_format == paste_format
     assert setup.registration_hint
 

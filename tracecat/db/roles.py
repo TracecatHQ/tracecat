@@ -134,6 +134,8 @@ READONLY_HIDDEN_COLUMNS: tuple[tuple[str, tuple[str, ...]], ...] = (
     # The token in a customer's ingest URL, and the SNS subscription ARN,
     # which is enough to unsubscribe an unauthenticated subscription.
     ("event_source", ("endpoint_token", "subscription_ref")),
+    # Hide the ciphertext too; readonly only needs key metadata and public JWKs.
+    ("llm_federation_signing_key", ("encrypted_private_key",)),
 )
 """Columns ``tracecat_readonly`` never reads: bearer tokens stored in plaintext
 and crackable password or recovery-code hashes. Encrypted columns stay

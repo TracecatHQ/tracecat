@@ -7,11 +7,13 @@ from collections.abc import Iterator
 from typing import Any
 
 import jwt
+import orjson
 import pytest
+from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
+from jwt.algorithms import RSAAlgorithm
 
-from tracecat.agent.federation import issuer
+from tracecat.agent.federation import issuer, keys
 from tracecat.agent.federation.types import OpenAIFederation
-from tracecat.auth.signing_keys import SigningAlgorithm, clear_signing_key_caches
 from tracecat.auth.types import InternalServiceID, Role
 
 ORG_ID = uuid.UUID("00000000-0000-4000-8000-000000000001")
@@ -37,21 +39,23 @@ AZURE_FEDERATED: dict[str, str] = {
 
 
 @pytest.fixture(autouse=True)
-def _stable_secret(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    monkeypatch.setattr(
-        "tracecat.auth.signing_keys.get_user_auth_secret", lambda: "test-secret"
-    )
+def _clear_federation_key_cache() -> Iterator[None]:
+    keys.clear_signing_key_cache()
     yield
-    clear_signing_key_caches()
+    keys.clear_signing_key_cache()
 
 
-def decode_assertion(
-    token: str, audience: str, algorithm: SigningAlgorithm = "ES256"
-) -> dict[str, Any]:
+async def decode_assertion(token: str, audience: str) -> dict[str, Any]:
+    """Verify ``token`` against the matching JWK currently published by the issuer."""
+    header = jwt.get_unverified_header(token)
+    published = await issuer.get_published_jwks()
+    jwk = next(item for item in published if item["kid"] == header["kid"])
+    public_key = RSAAlgorithm.from_jwk(orjson.dumps(jwk).decode())
+    assert isinstance(public_key, RSAPublicKey)
     return jwt.decode(
         token,
-        key=issuer.get_signing_key(algorithm).private_key.public_key(),
-        algorithms=[algorithm],
+        key=public_key,
+        algorithms=["RS256"],
         audience=audience,
         issuer=issuer.get_issuer_url(),
     )

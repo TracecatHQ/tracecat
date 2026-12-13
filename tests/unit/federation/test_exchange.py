@@ -36,6 +36,8 @@ from tracecat.agent.federation.types import (
 )
 from tracecat.network import DisallowedUrlError
 
+pytestmark = pytest.mark.usefixtures("db")
+
 
 class _TokenEndpoint:
     def __init__(self, response: httpx.Response) -> None:
@@ -220,7 +222,7 @@ async def test_openai_and_anthropic_resolve_via_registry(
     assert openai_res == FederatedCredentialsResult(
         credentials={"OPENAI_API_KEY": "exchanged"}, expires_in=600
     )
-    claims = decode_assertion(
+    claims = await decode_assertion(
         token_endpoint.payload["subject_token"], exchange_module.OPENAI_AUDIENCE
     )
     assert claims["sub"] == f"organization:{ORG_ID}"
@@ -236,7 +238,7 @@ async def test_openai_and_anthropic_resolve_via_registry(
     assert anthropic_res == FederatedCredentialsResult(
         credentials={"ANTHROPIC_API_KEY": "exchanged"}, expires_in=600
     )
-    claims = decode_assertion(
+    claims = await decode_assertion(
         token_endpoint.payload["assertion"], exchange_module.ANTHROPIC_AUDIENCE
     )
     assert claims["sub"] == f"organization:{ORG_ID}"
@@ -261,7 +263,7 @@ async def test_azure_exchange_signs_rs256_and_passes_scope_to_sdk(
     assert (kwargs["tenant_id"], kwargs["client_id"]) == ("tenant", "client")
     assertion = kwargs["func"]()
     assert jwt.get_unverified_header(assertion)["alg"] == "RS256"
-    claims = decode_assertion(assertion, exchange_module.AZURE_AUDIENCE, "RS256")
+    claims = await decode_assertion(assertion, exchange_module.AZURE_AUDIENCE)
     assert claims["sub"] == f"organization:{ORG_ID}"
 
 

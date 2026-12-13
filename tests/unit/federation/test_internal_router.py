@@ -29,6 +29,8 @@ from tracecat.agent.federation.schemas import (
 from tracecat.auth.types import Role
 from tracecat.exceptions import AgentModelNotEnabledError, TracecatValidationError
 
+pytestmark = pytest.mark.usefixtures("db")
+
 
 def _internal_request(
     raw_path: bytes = FEDERATED_CREDENTIALS_PATH.encode(),
@@ -104,7 +106,7 @@ async def test_internal_exchange_returns_token_fields_and_expires_in(
 
     assert response.credentials == {"OPENAI_API_KEY": "exchanged"}
     assert response.expires_in == 600
-    claims = decode_assertion(
+    claims = await decode_assertion(
         seen_payloads[0]["subject_token"], exchange_module.OPENAI_AUDIENCE
     )
     assert claims["workspace_id"] == str(WORKSPACE_ID)

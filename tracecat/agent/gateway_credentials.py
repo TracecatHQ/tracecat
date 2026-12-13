@@ -94,9 +94,6 @@ def is_cloud_provider(slug: str) -> TypeGuard[CloudProviderSlug]:
     return slug in _CLOUD_PROVIDER_TARGET_KEYS
 
 
-_is_cloud_provider = is_cloud_provider
-
-
 def _require_organization_id(role: Role) -> uuid.UUID:
     if role.organization_id is None:
         raise TracecatAuthorizationError(
@@ -405,7 +402,7 @@ async def augment_runtime_provider_credentials(
 
 def catalog_target_credentials(row: AgentCatalog) -> dict[str, str]:
     """Project cloud catalog target metadata into runtime credential keys."""
-    if not _is_cloud_provider(row.model_provider):
+    if not is_cloud_provider(row.model_provider):
         return {}
     target_keys = _CLOUD_PROVIDER_TARGET_KEYS[row.model_provider]
     metadata = row.model_metadata if isinstance(row.model_metadata, dict) else {}
@@ -421,7 +418,7 @@ def catalog_target_credentials(row: AgentCatalog) -> dict[str, str]:
 
 def _catalog_encrypted_target_credentials(row: AgentCatalog) -> dict[str, str]:
     """Decrypt migrated catalog config for cloud target keys only."""
-    if not _is_cloud_provider(row.model_provider) or row.encrypted_config is None:
+    if not is_cloud_provider(row.model_provider) or row.encrypted_config is None:
         return {}
     target_keys = _CLOUD_PROVIDER_TARGET_KEYS[row.model_provider]
     allowed_keys = {spec.credential_key for spec in target_keys}
@@ -643,7 +640,7 @@ async def get_catalog_credentials(
             credentials["CUSTOM_MODEL_PROVIDER_MODEL_NAME"] = row.model_name
         return credentials or None
 
-    if _is_cloud_provider(row.model_provider):
+    if is_cloud_provider(row.model_provider):
         credentials = await get_org_provider_credentials(
             session,
             role=role,

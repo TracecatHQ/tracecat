@@ -1,51 +1,142 @@
-"""Unit tests for the LLM federation OIDC issuer and signing keys."""
+"""DB-backed unit tests for the LLM federation OIDC issuer and signing keys."""
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 
+import httpx
 import jwt
 import orjson
 import pytest
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
 from fastapi import FastAPI
-from fastapi.testclient import TestClient
 from jwt.algorithms import RSAAlgorithm
+from sqlalchemy import delete, func, select
 
 from tests.unit.federation.conftest import ORG_ID, WORKSPACE_ID, decode_assertion
-from tracecat.agent.federation import issuer
+from tracecat.agent.federation import issuer, keys
 from tracecat.agent.federation.router import router
-from tracecat.auth.signing_keys import SigningAlgorithm, clear_signing_key_caches
+from tracecat.db.engine import get_async_session_bypass_rls_context_manager
+from tracecat.db.models import LLMFederationSigningKey
 from tracecat.mcp.oidc import signing as mcp_signing
 from tracecat.mcp.oidc.config import get_issuer_url as get_mcp_issuer_url
 
+pytestmark = pytest.mark.usefixtures("db")
 
+
+async def _reset_signing_keys() -> None:
+    async with get_async_session_bypass_rls_context_manager() as db:
+        await db.execute(delete(LLMFederationSigningKey))
+        await db.commit()
+    keys.clear_signing_key_cache()
+
+
+@pytest.mark.anyio
+async def test_concurrent_first_boots_create_one_active_key() -> None:
+    await _reset_signing_keys()
+
+    first, second = await asyncio.gather(
+        keys.ensure_signing_key(),
+        keys.ensure_signing_key(),
+    )
+
+    assert first.kid == second.kid
+    assert first.public_jwk == second.public_jwk
+    assert first.algorithm == "RS256"
+
+    async with get_async_session_bypass_rls_context_manager() as db:
+        count = (
+            await db.execute(select(func.count()).select_from(LLMFederationSigningKey))
+        ).scalar_one()
+    assert count == 1
+
+
+@pytest.mark.anyio
+async def test_rotation_overlap_publishes_staged_and_retiring_and_verifies_prior_assertions() -> (
+    None
+):
+    await _reset_signing_keys()
+    initial = await keys.ensure_signing_key()
+    pre_rotation_token = await issuer.mint_assertion(
+        organization_id=ORG_ID, workspace_id=WORKSPACE_ID, audience="aud-1"
+    )
+    assert jwt.get_unverified_header(pre_rotation_token)["kid"] == initial.kid
+
+    # Stage next key: both active and staged appear in the published JWKS.
+    async with get_async_session_bypass_rls_context_manager() as db:
+        staged = await keys.stage_signing_key(db)
+        await db.commit()
+    keys.clear_signing_key_cache()
+
+    published_during_stage = await issuer.get_published_jwks()
+    assert {jwk["kid"] for jwk in published_during_stage} == {initial.kid, staged.kid}
+    assert (await issuer.get_active_signing_key()).kid == initial.kid
+
+    # Promote staged key: old key moves to retiring (still published), new key signs.
+    async with get_async_session_bypass_rls_context_manager() as db:
+        promoted = await keys.promote_staged_signing_key(db)
+        await db.commit()
+    keys.clear_signing_key_cache()
+
+    assert promoted.kid == staged.kid
+    published_during_overlap = await issuer.get_published_jwks()
+    assert {jwk["kid"] for jwk in published_during_overlap} == {initial.kid, staged.kid}
+
+    # Assertions minted before cutover still verify against the published JWKS.
+    pre_claims = await decode_assertion(pre_rotation_token, "aud-1")
+    assert pre_claims["sub"] == f"organization:{ORG_ID}"
+
+    # New assertions sign with the promoted active key and verify too.
+    post_rotation_token = await issuer.mint_assertion(
+        organization_id=ORG_ID, workspace_id=None, audience="aud-1"
+    )
+    assert jwt.get_unverified_header(post_rotation_token)["kid"] == promoted.kid
+    post_claims = await decode_assertion(post_rotation_token, "aud-1")
+    assert post_claims["sub"] == f"organization:{ORG_ID}"
+
+    # Retire the old key: it leaves the published JWKS while the active key stays.
+    async with get_async_session_bypass_rls_context_manager() as db:
+        retired_kids = await keys.retire_signing_key(db, kid=initial.kid)
+        await db.commit()
+    keys.clear_signing_key_cache()
+
+    assert retired_kids == [initial.kid]
+    published_after_retire = await issuer.get_published_jwks()
+    assert [jwk["kid"] for jwk in published_after_retire] == [promoted.kid]
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("workspace_id", [WORKSPACE_ID, None])
-def test_assertion_subject_is_the_org(workspace_id: uuid.UUID | None) -> None:
-    token = issuer.mint_assertion(
+async def test_assertion_subject_and_claims_are_preserved(
+    workspace_id: uuid.UUID | None,
+) -> None:
+    token = await issuer.mint_assertion(
         organization_id=ORG_ID, workspace_id=workspace_id, audience="aud-1"
     )
 
-    claims = decode_assertion(token, "aud-1")
+    header = jwt.get_unverified_header(token)
+    active = await issuer.get_active_signing_key()
+    assert header["alg"] == "RS256"
+    assert header["kid"] == active.kid
+
+    claims = await decode_assertion(token, "aud-1")
     assert claims["sub"] == f"organization:{ORG_ID}"
     assert claims["organization_id"] == str(ORG_ID)
     assert claims.get("workspace_id") == (workspace_id and str(workspace_id))
     assert claims["exp"] - claims["iat"] == issuer.ASSERTION_LIFETIME_SECONDS
-    assert (
-        jwt.get_unverified_header(token)["kid"]
-        == issuer.get_signing_key().public_jwk["kid"]
-    )
 
 
-def test_assertions_have_unique_jti() -> None:
-    first = decode_assertion(
-        issuer.mint_assertion(
+@pytest.mark.anyio
+async def test_assertions_have_unique_jti() -> None:
+    first = await decode_assertion(
+        await issuer.mint_assertion(
             organization_id=ORG_ID, workspace_id=WORKSPACE_ID, audience="aud-1"
         ),
         "aud-1",
     )
-    second = decode_assertion(
-        issuer.mint_assertion(
+    second = await decode_assertion(
+        await issuer.mint_assertion(
             organization_id=ORG_ID, workspace_id=WORKSPACE_ID, audience="aud-1"
         ),
         "aud-1",
@@ -53,43 +144,59 @@ def test_assertions_have_unique_jti() -> None:
     assert first["jti"] != second["jti"]
 
 
-def test_issuer_key_is_separate_from_mcp_issuer() -> None:
-    assert (
-        issuer.get_signing_key().public_jwk["kid"]
-        != mcp_signing.get_public_jwk()["kid"]
-    )
+@pytest.mark.anyio
+async def test_issuer_key_is_independent_of_user_auth_secret_and_mcp_issuer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await _reset_signing_keys()
+    monkeypatch.setattr("tracecat.mcp.oidc.signing.get_user_auth_secret", lambda: "a")
+    mcp_signing.get_signing_key.cache_clear()
+    key_before = await issuer.get_active_signing_key()
+    mcp_kid = mcp_signing.get_public_jwk()["kid"]
+    assert key_before.kid != mcp_kid
     assert issuer.get_issuer_url() != get_mcp_issuer_url()
 
+    # Rotating USER_AUTH_SECRET does not change persisted federation signing keys.
+    monkeypatch.setattr("tracecat.auth.secrets.get_user_auth_secret", lambda: "b")
+    keys.clear_signing_key_cache()
+    key_after = await issuer.get_active_signing_key()
+    assert key_after.kid == key_before.kid
+    assert key_after.public_jwk == key_before.public_jwk
+    mcp_signing.get_signing_key.cache_clear()
 
-def test_discovery_and_jwks_routes_publish_es256_and_rs256() -> None:
+
+@pytest.mark.anyio
+async def test_discovery_and_jwks_routes_publish_rs256_keys() -> None:
+    await _reset_signing_keys()
+    active = await keys.ensure_signing_key()
+
     app = FastAPI()
     app.include_router(router)
-    client = TestClient(app)
-
-    discovery = client.get("/oauth/llm-federation/.well-known/openid-configuration")
-    jwks = client.get("/oauth/llm-federation/.well-known/jwks.json")
+    keys.clear_signing_key_cache()
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        discovery = await client.get(
+            "/oauth/llm-federation/.well-known/openid-configuration"
+        )
+        jwks = await client.get("/oauth/llm-federation/.well-known/jwks.json")
 
     assert discovery.status_code == 200
     assert discovery.json()["issuer"] == issuer.get_issuer_url()
     assert discovery.json()["jwks_uri"] == (
         f"{issuer.get_issuer_url()}/.well-known/jwks.json"
     )
-    assert discovery.json()["id_token_signing_alg_values_supported"] == [
-        "ES256",
-        "RS256",
-    ]
-    assert jwks.json() == {
-        "keys": [key.public_jwk for key in issuer.get_signing_keys()]
-    }
+    assert discovery.json()["id_token_signing_alg_values_supported"] == ["RS256"]
+    assert jwks.status_code == 200
+    assert jwks.json() == {"keys": [active.public_jwk]}
 
-    rsa_jwk = next(key for key in jwks.json()["keys"] if key["alg"] == "RS256")
+    rsa_jwk = jwks.json()["keys"][0]
     rsa_pub = RSAAlgorithm.from_jwk(orjson.dumps(rsa_jwk).decode())
     assert isinstance(rsa_pub, RSAPublicKey)
-    assertion = issuer.mint_assertion(
+    assertion = await issuer.mint_assertion(
         organization_id=ORG_ID,
         workspace_id=None,
         audience="api://AzureADTokenExchange",
-        algorithm="RS256",
     )
     claims = jwt.decode(
         assertion,
@@ -101,23 +208,23 @@ def test_discovery_and_jwks_routes_publish_es256_and_rs256() -> None:
     assert claims["sub"] == f"organization:{ORG_ID}"
 
 
-@pytest.mark.parametrize("algorithm", ["ES256", "RS256"])
-def test_signing_key_cache_tracks_secret_consistently(
-    monkeypatch: pytest.MonkeyPatch, algorithm: SigningAlgorithm
+@pytest.mark.anyio
+async def test_warm_cache_serves_signing_and_jwks_without_db_or_keygen(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(
-        "tracecat.auth.signing_keys.get_user_auth_secret", lambda: "secret-a"
-    )
-    key_a = issuer.get_signing_key(algorithm)
+    await _reset_signing_keys()
+    active = await keys.ensure_signing_key()
 
-    monkeypatch.setattr(
-        "tracecat.auth.signing_keys.get_user_auth_secret", lambda: "secret-b"
-    )
-    key_b = issuer.get_signing_key(algorithm)
+    def _fail_if_called(*_: object, **__: object) -> object:
+        raise AssertionError("warm cache should not query DB or generate keys")
 
-    assert key_a.public_jwk["kid"] != key_b.public_jwk["kid"]
-    clear_signing_key_caches()
+    monkeypatch.setattr(keys, "_generate_rsa_keypair", _fail_if_called)
     monkeypatch.setattr(
-        "tracecat.auth.signing_keys.get_user_auth_secret", lambda: "secret-a"
+        keys, "get_async_session_bypass_rls_context_manager", _fail_if_called
     )
-    assert issuer.get_signing_key(algorithm).public_jwk == key_a.public_jwk
+
+    token = await issuer.mint_assertion(
+        organization_id=ORG_ID, workspace_id=None, audience="aud-1"
+    )
+    assert jwt.get_unverified_header(token)["kid"] == active.kid
+    assert await issuer.get_published_jwks() == (active.public_jwk,)

@@ -55,7 +55,7 @@ from tracecat.agent.federation.credentials import (
 from tracecat.agent.federation.issuer import (
     build_subject,
     get_issuer_url,
-    get_signing_key,
+    get_published_jwks,
 )
 from tracecat.agent.gateway_credentials import (
     _refresh_vertex_token as _refresh_vertex_token,
@@ -333,12 +333,12 @@ class AgentManagementService(BaseOrgService):
         if provider not in PROVIDER_CREDENTIAL_CONFIGS:
             raise TracecatNotFoundError(f"Provider {provider} not found")
         spec = require_federated_provider(provider)
-        signing_key = await asyncio.to_thread(get_signing_key, spec.signing_algorithm)
+        jwks_keys = list(await get_published_jwks())
         return WorkloadIdentitySetupRead(
             issuer_url=get_issuer_url(),
             subject=build_subject(self.organization_id),
             audience=spec.audience,
-            jwks_keys=[signing_key.public_jwk],
+            jwks_keys=jwks_keys,
             jwks_paste_format=spec.jwks_paste_format,
             registration_hint=spec.registration_hint,
         )

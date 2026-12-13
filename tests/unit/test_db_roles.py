@@ -300,6 +300,7 @@ def test_readonly_keyring_never_reads_credentials(topology: Topology) -> None:
         ("agent_channel_token", "config"),
         ("event_source", "endpoint_token"),
         ("event_source", "subscription_ref"),
+        ("llm_federation_signing_key", "encrypted_private_key"),
     }
     with psycopg.connect(topology.url(topology.admin)) as conn:
         for table, column in sorted(credential_columns):

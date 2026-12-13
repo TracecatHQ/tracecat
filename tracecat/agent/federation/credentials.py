@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Literal, overload
+
+import httpx
 
 from tracecat.agent.config import PROVIDER_CREDENTIAL_CONFIGS, PROVIDER_KEY_CHECKS
 from tracecat.agent.exceptions import ProviderFederationSettingsError
@@ -26,9 +27,7 @@ from tracecat.agent.federation.types import (
     FederationSettings,
     OpenAIFederation,
 )
-from tracecat.agent.provider.urls import is_official_provider_base_url
 from tracecat.agent.schemas import JwksPasteFormat, ProviderAuthMethod
-from tracecat.auth.signing_keys import SigningAlgorithm
 from tracecat.identifiers import OrganizationID, WorkspaceID
 
 _AZURE_REGISTRATION_HINT = (
@@ -44,7 +43,6 @@ class FederatedProviderSpec[S: FederationSettings]:
     required_fields: tuple[str, ...]
     static_fields: tuple[str, ...]
     audience: str
-    signing_algorithm: SigningAlgorithm
     token_field: str
     parse_settings: Callable[[Mapping[str, str]], S]
     exchange: Callable[[S, str], Awaitable[ExchangedToken]]
@@ -111,13 +109,11 @@ def _parse_azure(credentials: Mapping[str, str]) -> AzureFederation:
     )
 
 
-# Entra ID rejects ECDSA assertions (AADSTS5002738) and requires RS256.
 _AZURE_SPEC = FederatedProviderSpec(
     required_fields=("AZURE_TENANT_ID", "AZURE_CLIENT_ID"),
     static_fields=("AZURE_API_KEY", "AZURE_AD_TOKEN", "AZURE_CLIENT_SECRET"),
     flag_field="AZURE_USE_WORKLOAD_IDENTITY",
     audience=AZURE_AUDIENCE,
-    signing_algorithm="RS256",
     token_field="AZURE_AD_TOKEN",
     parse_settings=_parse_azure,
     exchange=exchange_azure,
@@ -130,7 +126,6 @@ FEDERATED_PROVIDERS: dict[str, AnyFederatedProviderSpec] = {
         required_fields=("OPENAI_IDENTITY_PROVIDER_ID", "OPENAI_SERVICE_ACCOUNT_ID"),
         static_fields=("OPENAI_API_KEY",),
         audience=OPENAI_AUDIENCE,
-        signing_algorithm="ES256",
         token_field="OPENAI_API_KEY",
         parse_settings=_parse_openai,
         exchange=exchange_openai,
@@ -149,7 +144,6 @@ FEDERATED_PROVIDERS: dict[str, AnyFederatedProviderSpec] = {
         static_fields=("ANTHROPIC_API_KEY",),
         optional_fields=("ANTHROPIC_WORKSPACE_ID",),
         audience=ANTHROPIC_AUDIENCE,
-        signing_algorithm="ES256",
         token_field="ANTHROPIC_API_KEY",
         parse_settings=_parse_anthropic,
         exchange=exchange_anthropic,
@@ -189,6 +183,23 @@ def field_auth_method(provider: str, key: str) -> ProviderAuthMethod | None:
     return spec.field_auth_method(key)
 
 
+def _is_official_provider_base_url(provider: str, base_url: str) -> bool:
+    """Return whether ``base_url`` uses HTTPS on the provider's official host."""
+    if (check := PROVIDER_KEY_CHECKS.get(provider)) is None:
+        return False
+    try:
+        url = httpx.URL(base_url.strip())
+    except httpx.InvalidURL:
+        return False
+    host = url.host.lower()
+    if url.scheme != "https" or url.port is not None or not host:
+        return False
+    return any(
+        host == allowed or (allowed.startswith("*.") and host.endswith(allowed[1:]))
+        for allowed in check.official_hosts
+    )
+
+
 def ensure_federated_base_url(provider: str, base_url: str | None) -> None:
     """Federated tokens are only ever sent to the provider's own API host.
 
@@ -198,7 +209,7 @@ def ensure_federated_base_url(provider: str, base_url: str | None) -> None:
     check = PROVIDER_KEY_CHECKS.get(provider)
     if check is None or check.base_url_field is None or not base_url:
         return
-    if not is_official_provider_base_url(provider, base_url):
+    if not _is_official_provider_base_url(provider, base_url):
         raise ProviderFederationSettingsError(
             f"{_label(provider)} workload identity requires the provider's "
             "official base URL.",
@@ -355,16 +366,13 @@ async def resolve_federated_credentials(
     organization_id: OrganizationID,
     workspace_id: WorkspaceID | None,
 ) -> FederatedCredentialsResult:
-    """Validate stored settings, mint an assertion off the loop, and exchange it."""
+    """Validate stored settings, mint an RS256 assertion, and exchange it."""
     spec = require_federated_provider(provider)
     parse_federation_settings(provider, credentials, required=True)
-    # Offload signing so initial RS256 key derivation never blocks the event loop.
-    assertion = await asyncio.to_thread(
-        mint_assertion,
+    assertion = await mint_assertion(
         organization_id=organization_id,
         workspace_id=workspace_id,
         audience=spec.audience,
-        algorithm=spec.signing_algorithm,
     )
     exchanged = await spec.exchange_for_token(credentials, assertion)
     return FederatedCredentialsResult(

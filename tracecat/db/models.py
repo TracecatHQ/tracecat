@@ -1355,6 +1355,42 @@ class TunnelCA(TimestampMixin, Base):
     encrypted_private_key: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
 
 
+class LLMFederationSigningKey(TimestampMixin, Base):
+    """Platform-wide OIDC signing keys for LLM workload identity federation.
+
+    Keys move through ``staged`` -> ``active`` -> ``retiring`` -> ``retired`` so
+    providers can cache a new public JWK before cutover and verify in-flight
+    assertions after it. Private keys are encrypted with the database
+    encryption key.
+    """
+
+    __tablename__ = "llm_federation_signing_key"
+    __table_args__ = (
+        Index(
+            "uq_llm_federation_signing_key_active",
+            "algorithm",
+            unique=True,
+            postgresql_where=text("status = 'active'"),
+        ),
+        Index("ix_llm_federation_signing_key_status", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    kid: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
+    algorithm: Mapped[str] = mapped_column(String(32), nullable=False)
+    public_jwk: Mapped[dict[str, str]] = mapped_column(JSONB, nullable=False)
+    encrypted_private_key: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    activated_at: Mapped[datetime | None] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=True
+    )
+    retired_at: Mapped[datetime | None] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=True
+    )
+
+
 class TunnelServerStatus(TimestampMixin, Base):
     """What the API reads from the tunnel server's latest status report. At most one row.
 
