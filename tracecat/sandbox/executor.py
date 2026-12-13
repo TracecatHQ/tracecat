@@ -1,9 +1,12 @@
 """nsjail executor for sandboxed Python execution."""
 
+import functools
+import importlib.util
 import itertools
 import os
 import re
 import signal
+import struct
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -72,6 +75,8 @@ class ActionSandboxConfig:
         network: Requested outbound capability. None disables networking.
         resources: Resource limits for the sandbox.
         timeout_seconds: Maximum execution time in seconds.
+        use_baked_runner: Execute the precompiled minimal_runner.pyc baked into
+            the sandbox rootfs instead of copying minimal_runner.py into /work.
     """
 
     registry_paths: list[Path]
@@ -87,6 +92,7 @@ class ActionSandboxConfig:
     )
     resources: ResourceLimits = field(default_factory=ResourceLimits)
     timeout_seconds: float = 300
+    use_baked_runner: bool = False
 
 
 # Valid environment variable name pattern (POSIX compliant)
@@ -164,8 +170,14 @@ _NSJAIL_RESOURCE_LIMIT_EXIT_CODES = {
     128 + signal.SIGXCPU,
     128 + signal.SIGXFSZ,
 }
+_WORKLOAD_LAUNCHER_REL_PATH = Path("usr/local/bin/tracecat-workload-launcher")
+_WORKLOAD_LAUNCHER_JAIL_PATH = "/usr/local/bin/tracecat-workload-launcher"
 _WORKLOAD_LAUNCHER_NAME = ".tracecat-workload-launcher.py"
 _WORKLOAD_STARTED_MARKER = b"\x00tracecat-workload-started\x00"
+_BAKED_MINIMAL_RUNNER_REL_PATH = Path("usr/local/lib/tracecat/minimal_runner.pyc")
+_BAKED_MINIMAL_RUNNER_JAIL_PATH = "/usr/local/lib/tracecat/minimal_runner.pyc"
+_PYC_HEADER_SIZE = 16
+_PYC_HASH_BASED_BIT = 0b01
 _FAILURE_STDERR_TAIL_CHARS = 8192
 _NSJAIL_LOG_LINE_PATTERN = re.compile(r"^\[[A-Z]\]\[")
 
@@ -216,6 +228,92 @@ if _guard_raw:
 os.write(2, {_WORKLOAD_STARTED_MARKER!r})
 os.execv("/usr/local/bin/python3", ["/usr/local/bin/python3", sys.argv[1]])
 """
+
+
+@functools.lru_cache(maxsize=32)
+def _has_native_workload_launcher(rootfs: Path) -> bool:
+    """Return whether the native C++ launcher is executable in ``rootfs``.
+
+    Cached per rootfs path so each sandbox invocation avoids an extra stat,
+    and logs one warning when falling back to the Python launcher (for example
+    when running new executor code against an older local dev rootfs).
+    """
+    launcher = rootfs / _WORKLOAD_LAUNCHER_REL_PATH
+    if launcher.is_file() and os.access(launcher, os.X_OK):
+        return True
+    logger.warning(
+        "Native sandbox workload launcher not found; falling back to Python launcher",
+        launcher_path=str(launcher),
+    )
+    return False
+
+
+@functools.lru_cache(maxsize=32)
+def has_valid_baked_minimal_runner(rootfs: Path, source_path: Path) -> bool:
+    """Return whether ``rootfs`` holds a baked ``minimal_runner.pyc`` matching ``source_path``.
+
+    Verifies the 16-byte PEP 552 checked-hash header (Python magic number,
+    hash-based flag bit, and 64-bit source hash) once per ``(rootfs, source_path)``
+    pair. On any mismatch or missing file (for example local dev bind mounts or
+    an older rootfs), logs one warning so callers fall back to copying ``minimal_runner.py``.
+    """
+    baked_pyc = rootfs / _BAKED_MINIMAL_RUNNER_REL_PATH
+    if not baked_pyc.is_file():
+        logger.warning(
+            "Baked precompiled minimal runner not found; falling back to minimal_runner.py",
+            baked_path=str(baked_pyc),
+        )
+        return False
+
+    try:
+        with baked_pyc.open("rb") as pyc_file:
+            header = pyc_file.read(_PYC_HEADER_SIZE)
+        source_bytes = source_path.read_bytes()
+    except OSError as exc:
+        logger.warning(
+            "Failed to inspect baked precompiled minimal runner; falling back to minimal_runner.py",
+            baked_path=str(baked_pyc),
+            error=str(exc),
+        )
+        return False
+
+    if len(header) != _PYC_HEADER_SIZE:
+        logger.warning(
+            "Baked precompiled minimal runner has a truncated header; falling back to minimal_runner.py",
+            baked_path=str(baked_pyc),
+            header_len=len(header),
+        )
+        return False
+
+    if header[:4] != importlib.util.MAGIC_NUMBER:
+        logger.warning(
+            "Baked precompiled minimal runner magic number mismatch; falling back to minimal_runner.py",
+            baked_path=str(baked_pyc),
+            baked_magic=header[:4].hex(),
+            expected_magic=importlib.util.MAGIC_NUMBER.hex(),
+        )
+        return False
+
+    flags = struct.unpack("<I", header[4:8])[0]
+    if not (flags & _PYC_HASH_BASED_BIT):
+        logger.warning(
+            "Baked precompiled minimal runner is not hash-based; falling back to minimal_runner.py",
+            baked_path=str(baked_pyc),
+            flags=flags,
+        )
+        return False
+
+    expected_hash = importlib.util.source_hash(source_bytes)
+    if header[8:16] != expected_hash:
+        logger.warning(
+            "Baked precompiled minimal runner source hash mismatch; falling back to minimal_runner.py",
+            baked_path=str(baked_pyc),
+            baked_hash=header[8:16].hex(),
+            expected_hash=expected_hash.hex(),
+        )
+        return False
+
+    return True
 
 
 # Phases between consecutive bounds of spawn, the runner's marks and exit.
@@ -429,6 +527,25 @@ class NsjailExecutor:
         self.cgroup_mount = cgroup_mount
         self.package_cache = self.cache_dir / "packages"
 
+    def _launcher_exec_line(self, script_path: str) -> str:
+        """Build the nsjail exec_bin line for either the native or Python launcher."""
+        if _has_native_workload_launcher(self.rootfs):
+            return (
+                f'exec_bin {{ path: "{_WORKLOAD_LAUNCHER_JAIL_PATH}" '
+                f'arg: "{script_path}" }}'
+            )
+        launcher_path = f"/work/{_WORKLOAD_LAUNCHER_NAME}"
+        return (
+            f'exec_bin {{ path: "/usr/local/bin/python3" arg: "-I" arg: "-S" '
+            f'arg: "-B" arg: "-u" arg: "{launcher_path}" arg: "{script_path}" }}'
+        )
+
+    def _launcher_invocation_files(self) -> tuple[str | None, str | None]:
+        """Return per-job Python launcher files only when the native binary is absent."""
+        if _has_native_workload_launcher(self.rootfs):
+            return None, None
+        return _WORKLOAD_LAUNCHER_NAME, _WORKLOAD_LAUNCHER_SCRIPT
+
     def _build_config(
         self,
         job_dir: Path,
@@ -634,18 +751,16 @@ class NsjailExecutor:
                 ]
             )
 
-        # Launch through an executor-owned shim that proves workload start on the
-        # invocation's captured stderr pipe before execing the requested script.
-        # Isolated mode (-I -S) keeps PYTHONPATH and site-packages out of the
-        # launcher; -B and -u replace the PYTHON* variables -I ignores.
-        launcher_path = f"/work/{_WORKLOAD_LAUNCHER_NAME}"
+        # Launch through the native C++ proof shim baked into the read-only
+        # sandbox rootfs when available, falling back to the isolated Python
+        # launcher (-I -S -B -u) if the rootfs predates the native binary.
         script_path = f"/work/{script_name}"
         lines.extend(
             [
                 "",
                 "# Execution",
                 'cwd: "/work"',
-                f'exec_bin {{ path: "/usr/local/bin/python3" arg: "-I" arg: "-S" arg: "-B" arg: "-u" arg: "{launcher_path}" arg: "{script_path}" }}',
+                self._launcher_exec_line(script_path),
             ]
         )
 
@@ -742,6 +857,7 @@ class NsjailExecutor:
             job_dir=str(job_dir),
             cache_key=cache_key,
         )
+        launcher_name, launcher_script = self._launcher_invocation_files()
         completed = await invoke_nsjail(
             nsjail_path=self.nsjail_path,
             job_dir=job_dir,
@@ -751,8 +867,8 @@ class NsjailExecutor:
             timeout_message=(
                 f"Execution timed out after {config.resources.timeout_seconds}s"
             ),
-            workload_launcher_name=_WORKLOAD_LAUNCHER_NAME,
-            workload_launcher_script=_WORKLOAD_LAUNCHER_SCRIPT,
+            workload_launcher_name=launcher_name,
+            workload_launcher_script=launcher_script,
             workload_started_marker=_WORKLOAD_STARTED_MARKER,
         )
         returncode = completed.returncode
@@ -892,6 +1008,7 @@ class NsjailExecutor:
             job_dir=str(job_dir),
             cache_key=cache_key,
         )
+        launcher_name, launcher_script = self._launcher_invocation_files()
         completed = await invoke_nsjail(
             nsjail_path=self.nsjail_path,
             job_dir=job_dir,
@@ -901,8 +1018,8 @@ class NsjailExecutor:
             timeout_message=(
                 f"Package installation timed out after {timeout_seconds}s"
             ),
-            workload_launcher_name=_WORKLOAD_LAUNCHER_NAME,
-            workload_launcher_script=_WORKLOAD_LAUNCHER_SCRIPT,
+            workload_launcher_name=launcher_name,
+            workload_launcher_script=launcher_script,
             workload_started_marker=_WORKLOAD_STARTED_MARKER,
         )
         returncode = completed.returncode
@@ -1096,16 +1213,20 @@ class NsjailExecutor:
                 ]
             )
 
-        # Launch through the same executor-owned proof shim used by script and
-        # install phases, in the same isolated mode. minimal_runner.py remains
-        # the actual workload.
-        launcher_path = f"/work/{_WORKLOAD_LAUNCHER_NAME}"
+        # Launch through the same proof shim used by script and install phases,
+        # running the baked read-only minimal_runner.pyc when verified against
+        # the host source, or the per-job /work/minimal_runner.py copy otherwise.
+        runner_script_path = (
+            _BAKED_MINIMAL_RUNNER_JAIL_PATH
+            if config.use_baked_runner
+            else "/work/minimal_runner.py"
+        )
         lines.extend(
             [
                 "",
                 "# Execution",
                 'cwd: "/work"',
-                f'exec_bin {{ path: "/usr/local/bin/python3" arg: "-I" arg: "-S" arg: "-B" arg: "-u" arg: "{launcher_path}" arg: "/work/minimal_runner.py" }}',
+                self._launcher_exec_line(runner_script_path),
             ]
         )
 
@@ -1176,6 +1297,7 @@ class NsjailExecutor:
             registry_paths=config.registry_paths,
             tracecat_app=str(config.tracecat_app_dir),
         )
+        launcher_name, launcher_script = self._launcher_invocation_files()
         with platform_span("tracecat.action.sandbox.process") as process_span:
             completed = await invoke_nsjail(
                 nsjail_path=self.nsjail_path,
@@ -1186,8 +1308,8 @@ class NsjailExecutor:
                 timeout_message=(
                     f"Action execution timed out after {config.timeout_seconds}s"
                 ),
-                workload_launcher_name=_WORKLOAD_LAUNCHER_NAME,
-                workload_launcher_script=_WORKLOAD_LAUNCHER_SCRIPT,
+                workload_launcher_name=launcher_name,
+                workload_launcher_script=launcher_script,
                 workload_started_marker=_WORKLOAD_STARTED_MARKER,
             )
         returncode = completed.returncode
