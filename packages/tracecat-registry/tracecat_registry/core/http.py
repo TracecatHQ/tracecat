@@ -41,9 +41,7 @@ JSONObjectOrArray = dict[str, Any] | list[Any]
 
 @dataclass(frozen=True, slots=True)
 class _HttpUrlMarker:
-    """Lightweight discovery marker resolved to pydantic.HttpUrl without importing pydantic at runtime."""
-
-    __tracecat_pydantic_type__: str = "HttpUrl"
+    """Private sentinel resolved to pydantic.HttpUrl during registry discovery."""
 
 
 _HTTP_URL = _HttpUrlMarker()

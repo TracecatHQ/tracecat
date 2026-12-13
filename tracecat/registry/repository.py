@@ -27,6 +27,7 @@ from pydantic import (
 from pydantic_core import to_jsonable_python
 from sqlalchemy.ext.asyncio import AsyncSession
 from tracecat_registry import RegistrySecretType
+from tracecat_registry.core.http import _HttpUrlMarker
 from typing_extensions import Doc
 
 from tracecat import config
@@ -956,8 +957,7 @@ def generate_model_from_function(
             replaced_meta: list[Any] = []
             meta_changed = False
             for meta in metadata:
-                # getattr: registry modules may attach a lightweight marker to defer importing pydantic.HttpUrl.
-                if getattr(meta, "__tracecat_pydantic_type__", None) == "HttpUrl":
+                if isinstance(meta, _HttpUrlMarker):
                     replaced_meta.append(HttpUrl)
                     meta_changed = True
                     continue

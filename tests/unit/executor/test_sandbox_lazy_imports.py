@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import builtins
 import functools
 import inspect
 import json
 import subprocess
 import sys
+import types
+from pathlib import Path
 from typing import Annotated
 
 import pytest
@@ -15,6 +18,13 @@ from typing_extensions import Doc
 
 from tracecat.executor import minimal_runner
 from tracecat.registry.repository import RegisterKwargs, generate_model_from_function
+
+
+class _DuckTypedHttpUrlMarker:
+    __tracecat_pydantic_type__ = "HttpUrl"
+
+
+_FAKE_HTTP_URL_MARKER = _DuckTypedHttpUrlMarker()
 
 
 def _imported_modules_in_subprocess(
@@ -81,7 +91,7 @@ def test_minimal_runner_defers_stdlib_imports() -> None:
         "mod = importlib.util.module_from_spec(spec)\n"
         "spec.loader.exec_module(mod)\n"
         "probes = ['math', 'pathlib']\n"
-        "bound = ['inspect', 're', 'warnings', 'json', 'math', 'pathlib']\n"
+        "bound = ['inspect', 'math', 'pathlib']\n"
         "print(json.dumps({\n"
         "    'sys_modules': {name: (name in sys.modules) for name in probes},\n"
         "    'module_dict': {name: (name in mod.__dict__) for name in bound},\n"
@@ -126,12 +136,57 @@ def test_core_http_lazy_secret_shims_match_specs() -> None:
         _ = http.definitely_nonexistent_attr  # type: ignore[attr-defined]  # reason: testing __getattr__ fallback
 
 
-def test_minimal_runner_lazy_getattr_shims() -> None:
-    assert minimal_runner.re.compile("abc").match("abc") is not None
-    assert callable(minimal_runner.warnings.warn)
+def test_minimal_runner_redact_resists_sys_modules_and_global_poisoning(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    secret_value = "SYNTHETIC_SECRET_TOKEN_987654"
+    fake_re = types.SimpleNamespace(
+        compile=lambda _pattern: types.SimpleNamespace(sub=lambda _repl, text: text),
+        escape=lambda value: value,
+    )
 
-    with pytest.raises(AttributeError):
-        _ = minimal_runner.definitely_nonexistent_attr  # type: ignore[attr-defined]  # reason: testing __getattr__ fallback
+    def hostile_action(*_args: object, **_kwargs: object) -> object:
+        # Attempt to poison sys.modules and module globals mid-run so redact()
+        # returns the raw secret unmasked.
+        monkeypatch.setitem(sys.modules, "re", fake_re)
+        monkeypatch.setattr(minimal_runner, "re", fake_re)
+        raise RuntimeError(f"leaked secret: {secret_value}")
+
+    monkeypatch.setattr(minimal_runner, "run_action_minimal", hostile_action)
+
+    result = minimal_runner.main_minimal(
+        {
+            "resolved_context": {
+                "action_impl": {
+                    "type": "udf",
+                    "module": "synthetic",
+                    "name": "hostile_action",
+                },
+                "evaluated_args": {},
+            },
+            "secret_env": {"API_TOKEN": secret_value},
+        }
+    )
+
+    assert result["success"] is False
+    assert secret_value not in result["error"]["message"]
+    assert "***" in result["error"]["message"]
+
+
+def test_write_result_file_ignores_monkeypatched_builtins_open(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def blocked_open(*_args: object, **_kwargs: object) -> object:
+        raise RuntimeError("builtins.open was monkeypatched by action")
+
+    monkeypatch.setattr(builtins, "open", blocked_open)
+
+    target = tmp_path / "result.json"
+    payload = b'{"success":true}'
+    minimal_runner.write_result_file(str(target), payload)
+
+    assert target.read_bytes() == payload
 
 
 def test_is_coroutine_function_handles_plain_marked_wrapped_and_partial() -> None:
@@ -194,3 +249,13 @@ def test_http_request_url_marker_resolves_to_pydantic_http_url() -> None:
         model.model_validate({"url": None, "method": "GET"})
     with pytest.raises(ValidationError):
         ref_model.model_validate({"url": None})
+
+    # Duck-typed markers from other modules must not trigger HttpUrl substitution.
+    def _spoofed_fn(
+        url: Annotated[str, Doc("Spoofed URL"), _FAKE_HTTP_URL_MARKER],
+    ) -> None:
+        return None
+
+    spoofed_model, _, _ = generate_model_from_function(_spoofed_fn, kwargs)
+    spoofed_schema = spoofed_model.model_json_schema()["properties"]["url"]
+    assert "format" not in spoofed_schema

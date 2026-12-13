@@ -15,22 +15,29 @@ from __future__ import annotations
 import contextlib
 import errno
 import importlib
+import io
+import json
 import os
+import re
 import resource
 import signal
 import sys
 import threading
 import time
+import warnings
 from collections.abc import Callable, Coroutine, Mapping
 from types import ModuleType
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 if TYPE_CHECKING:
-    import re
     from collections.abc import Sequence
     from importlib.abc import Loader
     from importlib.machinery import ModuleSpec
     from pathlib import Path
+
+# Capture io.open at import time so untrusted actions cannot monkeypatch
+# builtins.open or io.open to intercept result.json writes.
+_io_open = io.open
 
 # Only import what we absolutely need - no tracecat imports!
 # Prefer orjson for performance (4-12x faster), fall back to stdlib json
@@ -432,7 +439,11 @@ class _CappedTextBuffer:
 
 
 def _emit_suppressed_output_notice(
-    *, stream_name: str, output: str, truncated: bool
+    *,
+    stream_name: str,
+    output: str,
+    truncated: bool,
+    warn: Callable[..., Any] | None = None,
 ) -> None:
     truncation_text = " (truncated)" if truncated else ""
     message = (
@@ -441,9 +452,7 @@ def _emit_suppressed_output_notice(
     )
 
     try:
-        warnings_mod = globals().get("warnings") or importlib.import_module("warnings")
-
-        warnings_mod.warn(message, RuntimeWarning, stacklevel=2)
+        (warn or warnings.warn)(message, RuntimeWarning, stacklevel=2)
     except Exception:
         try:
             sys.stderr.write(f"{message}\n")
@@ -538,8 +547,6 @@ def _run_udf(
             _normalize_secret_context(secret_env)
         )
     except ImportError:
-        import warnings  # Lazy import: only needed when registry secrets module is missing
-
         warnings.warn(
             "Could not import tracecat_registry._internal.secrets - "
             "secrets may not be available to actions",
@@ -628,7 +635,6 @@ def _collect_secret_mask_values(secret_env: Mapping[str, Any]) -> set[str]:
     mask_values: set[str] = set()
     if not secret_env:
         return mask_values
-    import json  # Lazy import: only needed when secrets must be JSON-escaped for masking
 
     for key, value in secret_env.items():
         if not (secret_str := _stringify_secret_env_value(key, value)):
@@ -664,19 +670,22 @@ def main_minimal(input_data: dict[str, Any]) -> dict[str, Any]:
     secret_env: dict[str, str] = input_data.get("secret_env", {})
     mask_values: set[str] = set()
     mask_pattern: re.Pattern[str] | None = None
+    # Capture redaction/warning callables before untrusted action code runs so
+    # an action cannot swap sys.modules["re"] or globals() to bypass masking.
+    re_compile = re.compile
+    re_escape = re.escape
+    warnings_warn = warnings.warn
 
     def redact(text: str) -> str:
         nonlocal mask_pattern
         if not text or not mask_values:
             return text
         if mask_pattern is None:
-            re_mod = globals().get("re") or importlib.import_module("re")
-
             # Successful, quiet actions never need a diagnostic matcher.
             # Include the replacement token to keep short-mask passes idempotent.
-            mask_pattern = re_mod.compile(
+            mask_pattern = re_compile(
                 "|".join(
-                    re_mod.escape(value)
+                    re_escape(value)
                     for value in sorted(mask_values | {"***"}, key=len, reverse=True)
                     if value
                 )
@@ -719,12 +728,14 @@ def main_minimal(input_data: dict[str, Any]) -> dict[str, Any]:
                 stream_name="stdout",
                 output=redact(captured_stdout),
                 truncated=action_stdout.truncated,
+                warn=warnings_warn,
             )
         if captured_stderr := action_stderr.getvalue().strip():
             _emit_suppressed_output_notice(
                 stream_name="stderr",
                 output=redact(captured_stderr),
                 truncated=action_stderr.truncated,
+                warn=warnings_warn,
             )
 
         return {"success": True, "result": result}
@@ -930,7 +941,7 @@ def write_result_file(output_path: Path | str, result_bytes: bytes) -> None:
 
     def _write(data: bytes) -> None:
         if isinstance(output_path, str):
-            with open(output_path, "wb") as handle:
+            with _io_open(output_path, "wb") as handle:
                 handle.write(data)
         else:
             output_path.write_bytes(data)
@@ -994,15 +1005,6 @@ def _enforce_nproc_limit() -> None:
         ) from exc
 
 
-def __getattr__(name: str) -> Any:
-    """Lazy module attributes for callers/tests expecting ``re`` or ``warnings``."""
-    if name in ("re", "warnings"):
-        mod = importlib.import_module(name)
-        globals()[name] = mod
-        return mod
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-
-
 if __name__ == "__main__":
     """Standalone entry point for subprocess execution."""
     import sys
@@ -1032,7 +1034,7 @@ if __name__ == "__main__":
     # the memory limit.
     try:
         if os.path.exists(input_path_str):
-            with open(input_path_str, "rb") as _f:
+            with _io_open(input_path_str, "rb") as _f:
                 input_data = json_loads(_f.read())
             use_file_io = True
         else:
@@ -1050,7 +1052,7 @@ if __name__ == "__main__":
             )
         )
         if os.path.exists(input_path_str):
-            with open(output_path_str, "wb") as _f:
+            with _io_open(output_path_str, "wb") as _f:
                 _f.write(envelope)
         else:
             sys.stdout.buffer.write(envelope)
