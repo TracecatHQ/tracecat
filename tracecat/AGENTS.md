@@ -11,7 +11,8 @@ set for related Python packages in this repo.
   Exception: a heavy optional SDK that only some pods use (cloud SDKs,
   `saml2`, `paramiko`, `fido2`, `polyfile`, `PyGithub` and similar) may be
   imported at its call site when import-RSS measurements show the saving.
-  Also `tracecat/executor/minimal_runner.py`, which starts once per sandboxed
+  Also `tracecat/executor/minimal_runner.py` and the `tracecat_registry`
+  modules it imports for built-in actions, which start once per sandboxed
   action: a call-site import is fine there when per-run startup measurements
   show the saving. Put a one-line comment on the import saying why, and keep
   type-only uses under `if TYPE_CHECKING:`.

@@ -2,9 +2,13 @@
 # WARNING: Do not import __future__ annotations from typing
 # Causes class types to resolve as strings, breaking TypedDict runtime behavior
 
+import base64
+import binascii
+import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from json import JSONDecodeError
+from pathlib import Path
 from typing import (
     TYPE_CHECKING,
     Annotated,
@@ -23,8 +27,6 @@ from tracecat_registry._internal.exceptions import TracecatException
 from tracecat_registry._internal.registry import RegistrySecretSpec
 
 if TYPE_CHECKING:
-    import tempfile
-
     from tracecat_registry import RegistrySecret
     from tracecat_registry.config import (
         TRACECAT__MAX_AGGREGATE_UPLOAD_SIZE_BYTES as TRACECAT__MAX_AGGREGATE_UPLOAD_SIZE_BYTES,
@@ -210,10 +212,8 @@ class HTTPResponse(TypedDict):
 
 
 def _write_temp_pem_file(
-    pem_value: str, temp_files: list["tempfile._TemporaryFileWrapper[str]"]
+    pem_value: str, temp_files: list[tempfile._TemporaryFileWrapper]
 ) -> str:
-    import tempfile  # Lazy import: only needed when mTLS or custom CA certs are configured
-
     temp_file = tempfile.NamedTemporaryFile(mode="w", delete=True, encoding="utf-8")
     temp_files.append(temp_file)
     temp_file.write(pem_value)
@@ -236,7 +236,7 @@ class TemporaryClientCertificate:
         self.client_cert_str = client_cert_str
         self.client_key_str = client_key_str
         self.client_key_password = client_key_password
-        self._temp_files: list["tempfile._TemporaryFileWrapper[str]"] = []
+        self._temp_files: list[tempfile._TemporaryFileWrapper] = []
 
     def __enter__(self) -> str | tuple[str, str] | tuple[str, str, str] | None:
         cert_path: str | None = None
@@ -280,7 +280,7 @@ class TemporaryCACertificate:
 
     def __init__(self, ca_cert_str: str | None = None):
         self.ca_cert_str = ca_cert_str
-        self._temp_files: list["tempfile._TemporaryFileWrapper[str]"] = []
+        self._temp_files: list[tempfile._TemporaryFileWrapper] = []
 
     def __enter__(self) -> str | None:
         if not self.ca_cert_str:
@@ -325,8 +325,6 @@ def httpx_to_response(
         )
 
     if base64_encode_data:
-        import base64  # Lazy import: only needed when base64 encoding is requested
-
         return HTTPResponse(
             status_code=response.status_code,
             headers=dict(response.headers.items()),
@@ -427,8 +425,6 @@ def _sanitize_filename(filename: str, max_length: int = 255) -> str:
     Raises:
         ValueError: If filename cannot be made safe
     """
-    from pathlib import Path  # Lazy import: only needed for multipart file uploads
-
     # Strip directory components to prevent path traversal
     filename = Path(filename).name
 
@@ -556,8 +552,6 @@ def _validate_and_decode_file(
         ) from e
 
     # Decode and validate base64 content
-    import base64  # Lazy import: only needed for multipart file uploads
-    import binascii  # Lazy import: only needed for multipart file uploads
     from tracecat_registry.config import (  # Lazy import: only needed for multipart file uploads
         TRACECAT__MAX_FILE_SIZE_BYTES,
     )

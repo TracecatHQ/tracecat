@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import builtins
 import functools
+import importlib
 import inspect
 import json
 import subprocess
 import sys
 import types
+from collections.abc import Callable
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import pytest
 from pydantic import HttpUrl, ValidationError
@@ -224,7 +226,7 @@ def test_is_coroutine_function_handles_plain_marked_wrapped_and_partial() -> Non
 
 
 def test_http_request_url_marker_resolves_to_pydantic_http_url() -> None:
-    from tracecat_registry.core.http import http_request
+    import tracecat_registry.core.http as http_mod
 
     def _ref_fn(
         url: Annotated[str, Doc("The destination of the HTTP request"), HttpUrl],
@@ -232,21 +234,31 @@ def test_http_request_url_marker_resolves_to_pydantic_http_url() -> None:
         return None
 
     kwargs = RegisterKwargs(namespace="core", description="HTTP request")
-    model, _, _ = generate_model_from_function(http_request, kwargs)
     ref_model, _, _ = generate_model_from_function(_ref_fn, kwargs)
-
-    url_schema = model.model_json_schema()["properties"]["url"]
     ref_url_schema = ref_model.model_json_schema()["properties"]["url"]
-    assert url_schema == ref_url_schema
-    assert url_schema["format"] == "uri"
-    assert url_schema["minLength"] == 1
-    assert url_schema["maxLength"] == 2083
 
-    valid = model.model_validate({"url": "https://example.com/path", "method": "GET"})
-    assert str(valid.model_dump()["url"]) == "https://example.com/path"
+    def _assert_http_url_schema(fn: Callable[..., Any]) -> None:
+        model, _, _ = generate_model_from_function(fn, kwargs)
+        url_schema = model.model_json_schema()["properties"]["url"]
+        assert url_schema == ref_url_schema
+        assert url_schema["format"] == "uri"
+        assert url_schema["minLength"] == 1
+        assert url_schema["maxLength"] == 2083
 
-    with pytest.raises(ValidationError):
-        model.model_validate({"url": None, "method": "GET"})
+        valid = model.model_validate(
+            {"url": "https://example.com/path", "method": "GET"}
+        )
+        assert str(valid.model_dump()["url"]) == "https://example.com/path"
+
+        with pytest.raises(ValidationError):
+            model.model_validate({"url": None, "method": "GET"})
+
+    # Check both initial import and after importlib.reload (which
+    # _register_udfs_from_package runs via import_and_reload during discovery).
+    _assert_http_url_schema(http_mod.http_request)
+    reloaded = importlib.reload(http_mod)
+    _assert_http_url_schema(reloaded.http_request)
+
     with pytest.raises(ValidationError):
         ref_model.model_validate({"url": None})
 

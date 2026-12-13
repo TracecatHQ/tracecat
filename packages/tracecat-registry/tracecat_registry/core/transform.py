@@ -1,3 +1,5 @@
+import hashlib
+import json
 from builtins import filter as filter_
 from builtins import map as map_
 from typing import Annotated, Any, Literal
@@ -15,9 +17,6 @@ def _compute_digests(seen: dict[tuple[Any, ...], dict[str, Any]]) -> list[str]:
     Returns:
         List of hex digests in iteration order of ``seen``.
     """
-    import hashlib  # Lazy import: only needed by deduplicate actions
-    import json  # Lazy import: only needed by deduplicate actions
-
     digests: list[str] = []
     for key in seen:
         # NOTE: Must use stdlib json (not orjson) to preserve digest stability.
@@ -195,7 +194,6 @@ async def deduplicate(
     if not items:
         return []
 
-    import json  # Lazy import: only needed by deduplicate
     from tracecat_registry._internal.jsonpath import (  # Lazy import: avoid jsonpath_ng cost on reshape
         eval_jsonpath,
     )
