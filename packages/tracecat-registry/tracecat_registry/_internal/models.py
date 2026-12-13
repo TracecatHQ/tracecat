@@ -1,14 +1,17 @@
-from typing import Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from pydantic import (
     BaseModel,
     BeforeValidator,
+    ConfigDict,
     Field,
     StringConstraints,
-    TypeAdapter,
     computed_field,
     model_validator,
 )
+
+if TYPE_CHECKING:
+    from pydantic import TypeAdapter
 
 """
 IMPORTANT: Pydantic Annotated Metadata Ordering
@@ -66,6 +69,8 @@ WorkflowExecutionID = Annotated[str, StringConstraints(pattern=WF_EXEC_ID_PATTER
 
 
 class RegistrySecret(BaseModel):
+    model_config = ConfigDict(defer_build=True)
+
     type: Literal["custom"] = Field(default="custom", frozen=True)
 
     name: SecretName
@@ -138,6 +143,8 @@ class RegistrySecret(BaseModel):
 
 class RegistryOAuthSecret(BaseModel):
     """OAuth secret for a provider."""
+
+    model_config = ConfigDict(defer_build=True)
 
     type: Literal["oauth"] = Field(default="oauth", frozen=True)
     provider_id: str
@@ -215,6 +222,18 @@ type RegistrySecretType = Annotated[
     Field(discriminator="type"),  # ← Runs second: needs "type" field
     BeforeValidator(_validate_registry_secret_type),  # ← Runs first: adds "type" field
 ]
-RegistrySecretTypeValidator: TypeAdapter[RegistrySecretType] = TypeAdapter(
-    RegistrySecretType
-)
+
+if TYPE_CHECKING:
+    RegistrySecretTypeValidator: TypeAdapter[RegistrySecretType]
+
+
+def __getattr__(name: str) -> Any:
+    if name == "RegistrySecretTypeValidator":
+        from pydantic import (  # Lazy import: avoid building discriminated-union TypeAdapter at action startup
+            TypeAdapter,
+        )
+
+        validator = TypeAdapter(RegistrySecretType)
+        globals()["RegistrySecretTypeValidator"] = validator
+        return validator
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

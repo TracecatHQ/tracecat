@@ -22,20 +22,15 @@ from typing import (
 import httpx
 from typing_extensions import Doc
 
-from tracecat_registry import registry, secrets
+from tracecat_registry import RegistrySecret, registry, secrets
 from tracecat_registry._internal.exceptions import TracecatException
-from tracecat_registry._internal.registry import RegistrySecretSpec
 
 if TYPE_CHECKING:
-    from tracecat_registry import RegistrySecret
     from tracecat_registry.config import (
         TRACECAT__MAX_AGGREGATE_UPLOAD_SIZE_BYTES as TRACECAT__MAX_AGGREGATE_UPLOAD_SIZE_BYTES,
         TRACECAT__MAX_FILE_SIZE_BYTES as TRACECAT__MAX_FILE_SIZE_BYTES,
         TRACECAT__MAX_UPLOAD_FILES_COUNT as TRACECAT__MAX_UPLOAD_FILES_COUNT,
     )
-
-    mtls_secret: RegistrySecret
-    ca_cert_secret: RegistrySecret
 
 RequestMethods = Literal["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]
 JSONObjectOrArray = dict[str, Any] | list[Any]
@@ -84,23 +79,41 @@ Files = Annotated[
     ),
 ]
 
-_MTLS_SECRET_SPEC: RegistrySecretSpec = {
-    "type": "custom",
-    "name": "mtls",
-    "keys": ["TLS_CERTIFICATE", "TLS_PRIVATE_KEY"],
-    "optional_keys": None,
-    "optional": True,
-    "secret_type": "mtls",
-}
+mtls_secret = RegistrySecret(
+    name="mtls",
+    keys=["TLS_CERTIFICATE", "TLS_PRIVATE_KEY"],
+    optional=True,
+    secret_type="mtls",
+)
+"""HTTP mTLS certificate secret.
 
-_CA_CERT_SECRET_SPEC: RegistrySecretSpec = {
-    "type": "custom",
-    "name": "ca_cert",
-    "keys": ["CA_CERTIFICATE"],
-    "optional_keys": None,
-    "optional": True,
-    "secret_type": "ca_cert",
-}
+By default, the HTTP action uses the CA bundle from Certifi.
+This optional secret allows you to specify a client certificate and key for mTLS.
+
+- name: `mtls`
+- keys:
+    - `TLS_CERTIFICATE`
+    - `TLS_PRIVATE_KEY`
+
+Note: `TLS_CERTIFICATE` and `TLS_PRIVATE_KEY` are PEM text values.
+"""
+
+ca_cert_secret = RegistrySecret(
+    name="ca_cert",
+    keys=["CA_CERTIFICATE"],
+    optional=True,
+    secret_type="ca_cert",
+)
+"""HTTP CA certificate secret.
+
+This optional secret allows you to specify a custom CA bundle for server verification.
+
+- name: `ca_cert`
+- keys:
+    - `CA_CERTIFICATE`
+
+Note: `CA_CERTIFICATE` is a PEM text value.
+"""
 
 
 _LAZY_CONFIG_NAMES = frozenset(
@@ -122,32 +135,6 @@ def __getattr__(name: str) -> object:
         value = getattr(_config, name)
         globals()[name] = value
         return value
-    if name == "mtls_secret":
-        from tracecat_registry import (
-            RegistrySecret,
-        )  # Lazy import: avoid pydantic overhead at sandbox startup
-
-        secret = RegistrySecret(
-            name="mtls",
-            keys=["TLS_CERTIFICATE", "TLS_PRIVATE_KEY"],
-            optional=True,
-            secret_type="mtls",
-        )
-        globals()["mtls_secret"] = secret
-        return secret
-    if name == "ca_cert_secret":
-        from tracecat_registry import (
-            RegistrySecret,
-        )  # Lazy import: avoid pydantic overhead at sandbox startup
-
-        secret = RegistrySecret(
-            name="ca_cert",
-            keys=["CA_CERTIFICATE"],
-            optional=True,
-            secret_type="ca_cert",
-        )
-        globals()["ca_cert_secret"] = secret
-        return secret
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
@@ -655,7 +642,7 @@ def _process_file_uploads(
     namespace="core",
     description="Perform a HTTP request to a given URL.",
     default_title="HTTP request",
-    secrets=[_MTLS_SECRET_SPEC, _CA_CERT_SECRET_SPEC],
+    secrets=[mtls_secret, ca_cert_secret],
 )
 async def http_request(
     url: Url,
@@ -786,7 +773,7 @@ class PredicateArgs(TypedDict):
     namespace="core",
     description="Perform a HTTP request to a given URL with polling.",
     default_title="HTTP poll",
-    secrets=[_MTLS_SECRET_SPEC, _CA_CERT_SECRET_SPEC],
+    secrets=[mtls_secret, ca_cert_secret],
 )
 async def http_poll(
     *,

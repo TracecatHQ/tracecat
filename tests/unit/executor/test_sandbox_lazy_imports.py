@@ -66,20 +66,34 @@ def test_core_transform_defers_heavy_imports() -> None:
 
 
 def test_core_http_defers_heavy_imports() -> None:
-    loaded = _imported_modules_in_subprocess(
-        "import tracecat_registry.core.http",
-        [
-            "pydantic",
-            "yaml",
-            "tenacity",
-            "jsonpath_ng",
-            "tracecat_registry.types",
-            "tracecat_registry.ctx",
-            "tracecat_registry._internal.models",
-            "tracecat_registry._internal.safe_lambda",
-        ],
+    code = (
+        "import json, sys\n"
+        "import tracecat_registry.core.http\n"
+        "import tracecat_registry._internal.models as models\n"
+        "probes = [\n"
+        "    'yaml',\n"
+        "    'tenacity',\n"
+        "    'jsonpath_ng',\n"
+        "    'tracecat_registry.types',\n"
+        "    'tracecat_registry.ctx',\n"
+        "    'tracecat_registry._internal.safe_lambda',\n"
+        "]\n"
+        "print(json.dumps({\n"
+        "    'sys_modules': {name: (name in sys.modules) for name in probes},\n"
+        "    'validator_materialized': 'RegistrySecretTypeValidator' in models.__dict__,\n"
+        "    'oauth_model_built': models.RegistryOAuthSecret.__pydantic_complete__,\n"
+        "}))\n"
     )
-    assert loaded == dict.fromkeys(loaded, False)
+    proc = subprocess.run(
+        [sys.executable, "-c", code],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    data = json.loads(proc.stdout)
+    assert data["sys_modules"] == dict.fromkeys(data["sys_modules"], False)
+    assert data["validator_materialized"] is False
+    assert data["oauth_model_built"] is False
 
 
 def test_minimal_runner_defers_stdlib_imports() -> None:
@@ -125,14 +139,23 @@ def test_tracecat_registry_lazy_getattr_shims() -> None:
         _ = tracecat_registry.definitely_nonexistent_attr  # type: ignore[attr-defined]  # reason: testing __getattr__ fallback
 
 
-def test_core_http_lazy_secret_shims_match_specs() -> None:
+def test_core_http_secrets_and_lazy_config_shims() -> None:
+    import tracecat_registry
+    from tracecat_registry import RegistrySecret
     from tracecat_registry.core import http
 
-    assert http.mtls_secret.model_dump() == http._MTLS_SECRET_SPEC
-    assert http.ca_cert_secret.model_dump() == http._CA_CERT_SECRET_SPEC
+    assert isinstance(http.mtls_secret, RegistrySecret)
+    assert isinstance(http.ca_cert_secret, RegistrySecret)
+    assert http.mtls_secret.name == "mtls"
+    assert http.ca_cert_secret.name == "ca_cert"
     assert isinstance(http.TRACECAT__MAX_UPLOAD_FILES_COUNT, int)
     assert isinstance(http.TRACECAT__MAX_FILE_SIZE_BYTES, int)
     assert isinstance(http.TRACECAT__MAX_AGGREGATE_UPLOAD_SIZE_BYTES, int)
+
+    validated = tracecat_registry.RegistrySecretTypeValidator.validate_python(
+        {"name": "ca_cert", "keys": ["CA_CERTIFICATE"], "secret_type": "ca_cert"}
+    )
+    assert isinstance(validated, RegistrySecret)
 
     with pytest.raises(AttributeError):
         _ = http.definitely_nonexistent_attr  # type: ignore[attr-defined]  # reason: testing __getattr__ fallback
