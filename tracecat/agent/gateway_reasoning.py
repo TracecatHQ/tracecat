@@ -12,15 +12,18 @@ branches below hold only LiteLLM 1.112.1 translation workarounds.
 
 from __future__ import annotations
 
+from litellm.llms.anthropic.chat.transformation import AnthropicConfig
+from litellm.llms.anthropic.common_utils import AnthropicModelInfo
 from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.catalog.reasoning import (
+    THINKING_BUDGET_TOKENS,
     apply_claude_reasoning_level,
     fit_thinking_budget_to_max_tokens,
     routes_to_claude,
 )
 from tracecat.agent.catalog.types import CatalogModelFacts
 
-# LiteLLM 1.112.1 reads minimal/xhigh/max as off on Ollama gpt-oss and sends "none".
+# LiteLLM 1.112.1 degrades gpt-oss xhigh to high and sends "none".
 _GPT_OSS_THINK_LEVELS = {
     ReasoningLevel.MINIMAL: ReasoningLevel.LOW,
     ReasoningLevel.XHIGH: ReasoningLevel.HIGH,
@@ -61,7 +64,7 @@ def send_reasoning_level_as_provider_parameter(
     model = data.get("model")
     if not isinstance(model, str):
         data.pop("reasoning_effort", None)
-        _keep_claude_reasoning_fields(data)
+        _keep_claude_reasoning_fields(data, provider=provider)
         return
 
     model_name = target_model or (model.partition("/")[2] if "/" in model else model)
@@ -83,8 +86,12 @@ def send_reasoning_level_as_provider_parameter(
             rewritten = apply_claude_reasoning_level(data, level)
             data.clear()
             data.update(rewritten)
-        else:
-            _keep_claude_reasoning_fields(data)
+        _keep_claude_reasoning_fields(
+            data,
+            effective_model=effective_model,
+            provider=provider,
+            level=level if explicit else None,
+        )
         return
 
     data.pop("thinking", None)
@@ -94,14 +101,13 @@ def send_reasoning_level_as_provider_parameter(
 
     match provider:
         case "openrouter":
-            # LiteLLM 1.112.1 forwards ``reasoning_effort`` only to reasoning-mapped models.
+            # LiteLLM degrades bare xhigh/max to high on OpenRouter models.
             data["reasoning"] = {"effort": _openai_reasoning_effort(level)}
         case "ollama":
             data["think"] = _ollama_think(model_name, level)
-        case "mistral":
-            _send_mistral_reasoning_effort(data, model_name, level)
         case "bedrock":
-            # LiteLLM 1.112.1 rejects Bedrock Nova "none" and sends it raw to gpt-oss.
+            # LiteLLM rejects Nova 2 "none" and sends it raw to gpt-oss;
+            # Nova runs without reasoning by default.
             if level != ReasoningLevel.OFF:
                 data["reasoning_effort"] = level.value
         case "azure_openai":
@@ -113,15 +119,80 @@ def send_reasoning_level_as_provider_parameter(
             data["reasoning_effort"] = _openai_reasoning_effort(level)
 
 
-def _keep_claude_reasoning_fields(data: dict) -> None:
-    """Keep the thinking fields Claude reads: no effort beside a budget, none below low."""
+def _keep_claude_reasoning_fields(
+    data: dict,
+    *,
+    effective_model: str | None = None,
+    provider: str = "anthropic",
+    level: ReasoningLevel | None = None,
+) -> None:
+    """Keep the thinking fields Claude reads: match each model's adaptive vs budget contract."""
+    model_name = (
+        (effective_model.partition("/")[2] or effective_model)
+        if effective_model
+        else ""
+    )
+    is_adaptive = bool(model_name) and AnthropicConfig.is_adaptive_thinking_model(
+        model_name, provider
+    )
+    supports_legacy = bool(model_name) and AnthropicModelInfo.supports_model_capability(
+        model_name, "supports_legacy_thinking", provider
+    )
+    # Opus 4.5 accepts output_config.effort natively without adaptive thinking, so
+    # LiteLLM drops adaptive thinking instead of converting it to a budget.
+    needs_budget_for_adaptive = (
+        bool(model_name)
+        and not is_adaptive
+        and AnthropicConfig.model_supports_effort_param(model_name, provider)
+    )
     match data.get("thinking"), data.get("output_config"):
-        case {"type": "enabled"}, {"effort": str()} as output_config:
+        case {"type": "enabled"} as thinking, output_config:
+            effort = (
+                level.value
+                if level is not None and level != ReasoningLevel.OFF
+                else (
+                    output_config.get("effort")
+                    if isinstance(output_config, dict)
+                    and isinstance(output_config.get("effort"), str)
+                    else None
+                )
+            )
+            if is_adaptive and not supports_legacy and effort is not None:
+                adaptive_thinking: dict[str, object] = {"type": "adaptive"}
+                if "display" in thinking:
+                    adaptive_thinking["display"] = thinking["display"]
+                data["thinking"] = adaptive_thinking
+                clamped = (
+                    ReasoningLevel.LOW.value
+                    if effort == ReasoningLevel.MINIMAL.value
+                    else effort
+                )
+                if isinstance(output_config, dict):
+                    output_config["effort"] = clamped
+                else:
+                    data["output_config"] = {"effort": clamped}
+            elif isinstance(output_config, dict) and isinstance(
+                output_config.get("effort"), str
+            ):
+                del output_config["effort"]
+                if not output_config:
+                    data.pop("output_config")
+        case (
+            {"type": "adaptive"} as thinking,
+            {"effort": str(effort)} as output_config,
+        ) if needs_budget_for_adaptive and effort in ReasoningLevel:
+            budget_thinking: dict[str, object] = {
+                "type": "enabled",
+                "budget_tokens": THINKING_BUDGET_TOKENS[ReasoningLevel(effort)],
+            }
+            if "display" in thinking:
+                budget_thinking["display"] = thinking["display"]
+            data["thinking"] = budget_thinking
             del output_config["effort"]
             if not output_config:
                 data.pop("output_config")
         case _, {"effort": "minimal"} as output_config:
-            output_config["effort"] = "low"
+            output_config["effort"] = ReasoningLevel.LOW.value
         case _:
             pass
     # Model settings can lower max_tokens after the host proxy set the budget.
@@ -140,20 +211,11 @@ def _allow_reasoning_effort(data: dict) -> None:
         data["allowed_openai_params"] = [*allowed_params, "reasoning_effort"]
 
 
-def _send_mistral_reasoning_effort(
-    data: dict, model_name: str, level: ReasoningLevel
-) -> None:
-    """Send Mistral reasoning models the resolved effort; Magistral gets no effort at off."""
-    if level == ReasoningLevel.OFF and "magistral" in model_name:
-        # LiteLLM 1.112.1 prompts Magistral to reason on any effort, none included.
-        return
-    # LiteLLM 1.112.1 drops ``reasoning_effort`` for Mistral models unless it is allowed.
-    data["reasoning_effort"] = _openai_reasoning_effort(level)
-    _allow_reasoning_effort(data)
-
-
 def _ollama_think(model_name: str, level: ReasoningLevel) -> bool | str:
-    """Return Ollama's ``think`` value: a level for gpt-oss, else on or off."""
+    """Return Ollama's ``think`` value: a level for gpt-oss, else on or off.
+
+    LiteLLM degrades gpt-oss xhigh to high and sends gpt-oss "none".
+    """
     if level == ReasoningLevel.OFF:
         return False
     if model_name.startswith("gpt-oss"):

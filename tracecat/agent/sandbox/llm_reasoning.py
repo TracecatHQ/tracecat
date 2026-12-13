@@ -20,7 +20,12 @@ def _is_non_thinking_side_request(data: dict[str, Any], level: ReasoningLevel) -
         return False
     sent_thinking = data.get("thinking")
     thinking = sent_thinking if isinstance(sent_thinking, dict) else {}
-    return thinking.get("type") not in {"adaptive", "enabled"}
+    tool_choice = data.get("tool_choice")
+    forced_tool_choice = isinstance(tool_choice, dict) and tool_choice.get("type") in {
+        "tool",
+        "any",
+    }
+    return thinking.get("type") == "disabled" or forced_tool_choice
 
 
 def with_gateway_reasoning_level(

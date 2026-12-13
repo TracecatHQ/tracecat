@@ -23,7 +23,9 @@ from collections.abc import AsyncGenerator, Sequence
 from contextlib import aclosing
 from typing import Any, cast
 
+import litellm
 from fastapi import HTTPException
+from litellm.litellm_core_utils import model_cost_table
 from litellm.llms.anthropic.messages.adapters.transformation import (
     LiteLLMAnthropicMessagesAdapter,
 )
@@ -59,6 +61,12 @@ _UNCAPPED_TOOL_PROVIDERS = frozenset(
         "hosted_vllm",
         "ollama_chat",
     }
+)
+# LiteLLM omits ``supports_minimal_reasoning_effort`` on the flash-lite alias even
+# though its underlying model accepts ``thinkingLevel: "minimal"``.
+_GEMINI_MINIMAL_EFFORT_ALIASES = (
+    "gemini-flash-lite-latest",
+    "gemini/gemini-flash-lite-latest",
 )
 _patched_chat_translate: Any = None
 _patched_responses_request: Any = None
@@ -405,6 +413,19 @@ def _rewrite_tool_references_as_text(
     return rewritten_messages if rewritten_messages is not None else messages
 
 
+def _patch_model_cost_reasoning_capabilities() -> None:
+    updated = False
+    for key in _GEMINI_MINIMAL_EFFORT_ALIASES:
+        entry = litellm.model_cost.get(key)
+        if isinstance(entry, dict) and not entry.get(
+            "supports_minimal_reasoning_effort"
+        ):
+            entry["supports_minimal_reasoning_effort"] = True
+            updated = True
+    if updated:
+        model_cost_table.changed_in_place()
+
+
 def apply_patch() -> None:
     """Apply monkeypatches to LiteLLM's Anthropic adapters."""
     global \
@@ -412,6 +433,7 @@ def apply_patch() -> None:
         _patched_responses_request, \
         _patched_responses_messages
     _patch_sse_stream_errors()
+    _patch_model_cost_reasoning_capabilities()
 
     if (
         LiteLLMAnthropicMessagesAdapter.translate_anthropic_to_openai

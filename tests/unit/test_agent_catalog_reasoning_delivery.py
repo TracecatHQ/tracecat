@@ -1,8 +1,9 @@
 """Contract tests proving every bundled catalog row delivers every reasoning level.
 
 Runs every active model in ``platform_catalog.json`` at each of its declared
-``reasoning_levels`` through the pinned LiteLLM Router with ``drop_params`` and
-``reasoning_auto_summary`` loaded from ``litellm_config.yaml``, asserting the
+``reasoning_levels`` through the host LLM proxy, Tracecat's gateway pre-call
+hook, and the pinned LiteLLM Router with ``drop_params`` and
+``reasoning_auto_summary`` loaded from ``litellm_config.yaml``. Asserts the
 provider-native reasoning parameter emitted on the wire and that no foreign
 provider fields leak.
 """
@@ -11,20 +12,28 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import litellm
+import orjson
 import pytest
 import yaml
+from litellm.caching.dual_cache import DualCache
+from litellm.proxy._types import UserAPIKeyAuth
 from litellm.router import Router
 from litellm.rust_bridge.host import http_transport as litellm_rust_http_transport
 
+from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.catalog.loader import get_platform_catalog_models
 from tracecat.agent.catalog.service import PlatformCatalogEntry
+from tracecat.agent.common.types import SandboxAgentConfig
+from tracecat.agent.gateway import TracecatCallbackHandler
+from tracecat.agent.llm_routing import get_litellm_route_model
+from tracecat.agent.sandbox.llm_proxy import build_llm_routing_plan
 
-_VALID_LEVELS = frozenset({"off", "minimal", "low", "medium", "high", "xhigh", "max"})
-_LEVEL_ORDER = ("off", "minimal", "low", "medium", "high", "xhigh", "max")
+_VALID_LEVELS = frozenset(level.value for level in ReasoningLevel)
+_LEVEL_ORDER = tuple(level.value for level in ReasoningLevel)
 _ALL_REASONING_KEYS = frozenset(
     {
         "thinking",
@@ -42,6 +51,12 @@ _PROVIDER_OWNED_KEYS: dict[str, frozenset[str]] = {
     "gemini": frozenset({"generationConfig"}),
     "mistral": frozenset({"reasoning_effort"}),
     "openai": frozenset({"reasoning"}),
+}
+_CREDENTIALS: dict[str, dict[str, str]] = {
+    "anthropic": {"ANTHROPIC_API_KEY": "synthetic-key"},
+    "gemini": {"GEMINI_API_KEY": "synthetic-key"},
+    "mistral": {"MISTRAL_API_KEY": "synthetic-key"},
+    "openai": {"OPENAI_API_KEY": "synthetic-key"},
 }
 _LITELLM_CONFIG_PATH = (
     Path(__file__).resolve().parents[2] / "tracecat" / "agent" / "litellm_config.yaml"
@@ -61,6 +76,16 @@ def _load_litellm_config() -> dict[str, Any]:
 def _active_catalog_entries() -> list[PlatformCatalogEntry]:
     entries = get_platform_catalog_models()
     assert entries, "platform_catalog.json must contain active models"
+    return entries
+
+
+def _anthropic_catalog_entries() -> list[PlatformCatalogEntry]:
+    entries = [
+        entry
+        for entry in _active_catalog_entries()
+        if entry.model_provider == "anthropic"
+    ]
+    assert entries, "platform_catalog.json must contain active anthropic models"
     return entries
 
 
@@ -256,6 +281,105 @@ def litellm_router() -> Router:
     )
 
 
+async def _send_through_proxy_and_gateway(
+    *,
+    entry: PlatformCatalogEntry,
+    level: ReasoningLevel,
+    inbound_body: dict[str, Any],
+    litellm_router: Router,
+    monkeypatch: pytest.MonkeyPatch,
+) -> dict[str, Any]:
+    config = _load_litellm_config()
+    litellm_settings = config["litellm_settings"]
+    assert litellm_settings["drop_params"] is True
+    assert litellm_settings["reasoning_auto_summary"] is True
+
+    monkeypatch.setattr(litellm, "drop_params", litellm_settings["drop_params"])
+    monkeypatch.setattr(
+        litellm,
+        "reasoning_auto_summary",
+        litellm_settings["reasoning_auto_summary"],
+    )
+    monkeypatch.setattr(
+        litellm_rust_http_transport,
+        "sends_through_python",
+        lambda _client, _timeout=None: True,
+    )
+
+    provider = entry.model_provider
+    model_name = entry.model_name
+
+    async def provider_credentials(**_: object) -> dict[str, str]:
+        return _CREDENTIALS[provider]
+
+    monkeypatch.setattr(
+        "tracecat.agent.gateway.get_provider_credentials",
+        provider_credentials,
+    )
+
+    plan = build_llm_routing_plan(
+        SandboxAgentConfig(
+            model_name=model_name,
+            model_provider=provider,
+            reasoning_effort=level,
+        )
+    )
+    forwarded_request = plan.managed_route.prepare_forward_request(
+        path="/v1/messages",
+        headers={"Content-Type": "application/json"},
+        body=orjson.dumps(inbound_body),
+        data=inbound_body,
+        reasoning=plan.reasoning_for(inbound_body["model"]),
+    )
+    forwarded_body = orjson.loads(forwarded_request.body)
+
+    gateway_data = await TracecatCallbackHandler().async_pre_call_hook(
+        user_api_key_dict=UserAPIKeyAuth(
+            api_key="synthetic-llm-token",
+            metadata={
+                "workspace_id": "00000000-0000-0000-0000-000000000001",
+                "organization_id": "00000000-0000-0000-0000-000000000002",
+                "session_id": "00000000-0000-0000-0000-000000000003",
+                "model": model_name,
+                "provider": provider,
+                "model_settings": {},
+                "use_workspace_credentials": True,
+            },
+        ),
+        cache=cast(DualCache, object()),
+        data=dict(forwarded_body),
+        call_type="anthropic_messages",
+    )
+    gateway_data.pop("client", None)
+
+    captured_bodies: list[dict[str, Any]] = []
+
+    async def capture_outbound_request(
+        _self: httpx.AsyncClient,
+        request: httpx.Request,
+        *_args: Any,
+        **_kwargs: Any,
+    ) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8")) if request.content else {}
+        captured_bodies.append(body)
+        raise _CapturedOutboundRequest()
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", capture_outbound_request)
+
+    model_id = _catalog_entry_id(entry)
+    try:
+        await litellm_router.aanthropic_messages(**gateway_data)
+    except Exception as exc:
+        if not captured_bodies:
+            pytest.fail(
+                f"{model_id} at {level.value!r} failed before outbound send: "
+                f"{type(exc).__name__}: {exc}"
+            )
+
+    assert captured_bodies, f"{model_id} at {level.value!r} captured no outbound body"
+    return captured_bodies[-1]
+
+
 def test_platform_catalog_active_rows_declare_valid_reasoning_levels() -> None:
     entries = _active_catalog_entries()
     for entry in entries:
@@ -289,70 +413,30 @@ async def test_every_platform_catalog_row_delivers_every_reasoning_level(
     litellm_router: Router,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    config = _load_litellm_config()
-    litellm_settings = config["litellm_settings"]
-    assert litellm_settings["drop_params"] is True
-    assert litellm_settings["reasoning_auto_summary"] is True
-
-    monkeypatch.setattr(litellm, "drop_params", litellm_settings["drop_params"])
-    monkeypatch.setattr(
-        litellm,
-        "reasoning_auto_summary",
-        litellm_settings["reasoning_auto_summary"],
-    )
-    monkeypatch.setattr(
-        litellm_rust_http_transport,
-        "sends_through_python",
-        lambda _client, _timeout=None: True,
-    )
-
-    captured_bodies: list[dict[str, Any]] = []
-
-    async def capture_outbound_request(
-        _self: httpx.AsyncClient,
-        request: httpx.Request,
-        *_args: Any,
-        **_kwargs: Any,
-    ) -> httpx.Response:
-        body = json.loads(request.content.decode("utf-8")) if request.content else {}
-        captured_bodies.append(body)
-        raise _CapturedOutboundRequest()
-
-    monkeypatch.setattr(httpx.AsyncClient, "send", capture_outbound_request)
-
     provider = entry.model_provider
     model_id = _catalog_entry_id(entry)
+    route_model = get_litellm_route_model(
+        model_provider=provider, model_name=entry.model_name
+    )
     levels = _reasoning_levels(entry)
     payloads: dict[str, dict[str, Any]] = {}
 
-    for level in levels:
-        captured_bodies.clear()
-        request_kwargs: dict[str, Any] = {
-            "model": model_id,
-            "max_tokens": 16384,
+    for raw_level in levels:
+        level = ReasoningLevel(raw_level)
+        inbound_body: dict[str, Any] = {
+            "model": route_model,
+            "max_tokens": 32000,
             "messages": [{"role": "user", "content": "hi"}],
-            "api_key": "test-key",
+            "thinking": {"type": "adaptive"},
+            "output_config": {"effort": "high"},
         }
-        if provider == "anthropic":
-            if level == "off":
-                request_kwargs["thinking"] = {"type": "disabled"}
-            else:
-                request_kwargs["thinking"] = {"type": "adaptive"}
-                request_kwargs["output_config"] = {"effort": level}
-        else:
-            request_kwargs["reasoning_effort"] = "none" if level == "off" else level
-
-        try:
-            await litellm_router.aanthropic_messages(**request_kwargs)
-        except Exception as exc:
-            if not captured_bodies:
-                pytest.fail(
-                    f"{model_id} at {level!r} failed before outbound send: "
-                    f"{type(exc).__name__}: {exc}"
-                )
-
-        assert captured_bodies, f"{model_id} at {level!r} captured no outbound body"
-        payloads[level] = captured_bodies[-1]
+        payloads[raw_level] = await _send_through_proxy_and_gateway(
+            entry=entry,
+            level=level,
+            inbound_body=inbound_body,
+            litellm_router=litellm_router,
+            monkeypatch=monkeypatch,
+        )
 
     if provider == "anthropic":
         _assert_anthropic_payloads(model_id, payloads)
@@ -368,3 +452,36 @@ async def test_every_platform_catalog_row_delivers_every_reasoning_level(
         )
     else:
         pytest.fail(f"Unhandled catalog provider {provider!r} for {model_id}")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("entry", _anthropic_catalog_entries(), ids=_catalog_entry_id)
+async def test_anthropic_budget_requests_preserve_every_reasoning_level(
+    entry: PlatformCatalogEntry,
+    litellm_router: Router,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Budget-shaped inputs must deliver every level without downgrading max on 4.7+/5.x."""
+    model_id = _catalog_entry_id(entry)
+    route_model = get_litellm_route_model(
+        model_provider=entry.model_provider, model_name=entry.model_name
+    )
+    payloads: dict[str, dict[str, Any]] = {}
+
+    for raw_level in _reasoning_levels(entry):
+        level = ReasoningLevel(raw_level)
+        inbound_body: dict[str, Any] = {
+            "model": route_model,
+            "max_tokens": 32000,
+            "messages": [{"role": "user", "content": "hi"}],
+            "thinking": {"type": "enabled", "budget_tokens": 1024},
+        }
+        payloads[raw_level] = await _send_through_proxy_and_gateway(
+            entry=entry,
+            level=level,
+            inbound_body=inbound_body,
+            litellm_router=litellm_router,
+            monkeypatch=monkeypatch,
+        )
+
+    _assert_anthropic_payloads(model_id, payloads)
