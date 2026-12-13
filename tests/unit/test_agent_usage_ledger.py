@@ -24,8 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.pool import NullPool
 
 from tests.database import TEST_DB_CONFIG
-from tests.unit.test_agent_llm_proxy import _direct_plan
-from tracecat.agent.sandbox.llm_proxy import LLMSocketProxy
+from tracecat.agent.sandbox.llm_proxy import LLMRoute, LLMRoutingPlan, LLMSocketProxy
 from tracecat.agent.sandbox.llm_usage_meter import LLMUsageRecorder
 from tracecat.agent.tokens import mint_llm_token
 from tracecat.agent.usage.partitions import maintain_partitions
@@ -559,11 +558,19 @@ async def test_concurrent_root_and_child_direct_calls_never_cross_attribute(
         socket_path = Path(socket_dir) / "llm.sock"
         proxy = LLMSocketProxy(
             socket_path=socket_path,
-            routing_plan=_direct_plan(
-                "https://provider.example",
-                alias="direct-model",
-                model_provider="openai",
-                catalog_id=catalog_id,
+            routing_plan=LLMRoutingPlan(
+                managed_route=LLMRoute(
+                    base_url="http://litellm:4000",
+                    model_provider="openai",
+                    mode="managed",
+                ),
+                direct_routes={
+                    "direct-model": LLMRoute(
+                        base_url="https://provider.example",
+                        model_provider="openai",
+                        catalog_id=catalog_id,
+                    )
+                },
             ),
             usage_recorder=LLMUsageRecorder(
                 LLMUsageAttribution(

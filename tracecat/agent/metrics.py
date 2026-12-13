@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from enum import StrEnum
+from enum import Enum, StrEnum
 from typing import Final, Literal
 
 from opentelemetry import metrics
@@ -36,12 +36,16 @@ FIRST_TOKEN_EVENT_TYPES: Final = frozenset(
 """Stream events that count as a turn's first model output."""
 
 type LLMRoute = Literal["managed", "direct"]
-type UsageAttributionFallbackReason = Literal[
-    "missing",
-    "unsupported_scheme",
-    "invalid_or_expired",
-    "tenant_mismatch",
-]
+
+
+class UsageAttributionFallbackReason(Enum):
+    """Why a direct LLM call fell back to the root session for usage."""
+
+    MISSING = "missing"
+    UNSUPPORTED_SCHEME = "unsupported_scheme"
+    INVALID_OR_EXPIRED = "invalid_or_expired"
+    TENANT_MISMATCH = "tenant_mismatch"
+
 
 # The SDK's default buckets stop at 10 s; agent turns routinely run for minutes.
 _FIRST_TOKEN_BUCKETS_MS: Final = (
@@ -259,4 +263,4 @@ def record_usage_attribution_fallback(
     *, reason: UsageAttributionFallbackReason
 ) -> None:
     """Count one direct LLM call that fell back to root usage attribution."""
-    _instruments.usage_attribution_fallbacks.add(1, {"reason": reason})
+    _instruments.usage_attribution_fallbacks.add(1, {"reason": reason.value})

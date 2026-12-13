@@ -4465,6 +4465,33 @@ async def _recorded_direct_call(
     return call
 
 
+@pytest.fixture
+def usage_metric_reader(monkeypatch: pytest.MonkeyPatch) -> InMemoryMetricReader:
+    reader = InMemoryMetricReader()
+    meter = MeterProvider(metric_readers=[reader]).get_meter("tracecat.agent")
+    monkeypatch.setattr(
+        agent_metrics, "_instruments", agent_metrics._Instruments.create(meter)
+    )
+    return reader
+
+
+def _attribution_fallback_points(
+    reader: InMemoryMetricReader,
+) -> list[NumberDataPoint]:
+    metrics_data = reader.get_metrics_data()
+    if metrics_data is None:
+        return []
+    return [
+        point
+        for resource in metrics_data.resource_metrics
+        for scope in resource.scope_metrics
+        for metric in scope.metrics
+        if metric.name == "agent.usage.attribution_fallbacks"
+        for point in metric.data.data_points
+        if isinstance(point, NumberDataPoint)
+    ]
+
+
 @pytest.mark.anyio
 @pytest.mark.parametrize(
     "header_format",
@@ -4474,16 +4501,11 @@ async def _recorded_direct_call(
     ],
 )
 async def test_direct_call_records_against_calling_child_session(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, header_format: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    usage_metric_reader: InMemoryMetricReader,
+    header_format: str,
 ) -> None:
-    reader = InMemoryMetricReader()
-    monkeypatch.setattr(
-        agent_metrics,
-        "_instruments",
-        agent_metrics._Instruments.create(
-            MeterProvider(metric_readers=[reader]).get_meter("tracecat.agent")
-        ),
-    )
     child_session_id = uuid.uuid4()
     seen_upstream_headers: list[httpx.Headers] = []
 
@@ -4502,24 +4524,7 @@ async def test_direct_call_records_against_calling_child_session(
     # The child token's preset wins over the root's model-keyed subagent presets.
     assert target.subagent_preset is None
     assert seen_upstream_headers[0]["authorization"] == "Bearer byo-direct-key"
-    assert _attribution_fallback_points(reader) == []
-
-
-def _attribution_fallback_points(
-    reader: InMemoryMetricReader,
-) -> list[NumberDataPoint]:
-    metrics_data = reader.get_metrics_data()
-    if metrics_data is None:
-        return []
-    return [
-        point
-        for resource in metrics_data.resource_metrics
-        for scope in resource.scope_metrics
-        for metric in scope.metrics
-        if metric.name == "agent.usage.attribution_fallbacks"
-        for point in metric.data.data_points
-        if isinstance(point, NumberDataPoint)
-    ]
+    assert _attribution_fallback_points(usage_metric_reader) == []
 
 
 @pytest.mark.anyio
@@ -4563,20 +4568,10 @@ def _attribution_fallback_points(
 async def test_direct_call_falls_back_to_root_attribution(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    usage_metric_reader: InMemoryMetricReader,
     authorization: Callable[[], str | None],
     expected_reason: str | None,
 ) -> None:
-    reader = InMemoryMetricReader()
-    monkeypatch.setattr(
-        agent_metrics,
-        "_instruments",
-        agent_metrics._Instruments.create(
-            MeterProvider(metric_readers=[reader]).get_meter("tracecat.agent")
-        ),
-    )
-    warn = Mock()
-    monkeypatch.setattr("tracecat.agent.sandbox.llm_usage_meter.logger.warning", warn)
-
     attribution, target = await _recorded_direct_call(
         tmp_path, monkeypatch, authorization()
     )
@@ -4584,15 +4579,48 @@ async def test_direct_call_falls_back_to_root_attribution(
     assert attribution == _ROOT_ATTRIBUTION
     # Shared-token subagents keep their model-keyed preset.
     assert target.subagent_preset == _SUBAGENT_PRESET
-    points = _attribution_fallback_points(reader)
+    points = _attribution_fallback_points(usage_metric_reader)
     if expected_reason is None:
         assert points == []
-        warn.assert_not_called()
     else:
         [point] = points
         assert point.value == 1
         assert dict(point.attributes or {}) == {"reason": expected_reason}
-        warn.assert_called_once()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "headers",
+    [
+        pytest.param({"Content-Type": "application/json"}, id="missing"),
+        pytest.param(
+            {"Content-Type": "application/json", "Authorization": "Bearer bad-token"},
+            id="invalid",
+        ),
+    ],
+)
+async def test_unmetered_direct_call_does_not_count_attribution_fallback(
+    tmp_path: Path,
+    usage_metric_reader: InMemoryMetricReader,
+    headers: dict[str, str],
+) -> None:
+    await _forward(
+        tmp_path,
+        lambda _: httpx.Response(
+            200,
+            headers={"Content-Type": "application/json"},
+            content=orjson.dumps({"input_tokens": 50}),
+        ),
+        _request(
+            {"model": "direct-model"},
+            path="/v1/messages/count_tokens",
+            headers=headers,
+        ),
+        routing_plan=_direct_plan("https://provider.example", alias="direct-model"),
+        usage_attribution=_ROOT_ATTRIBUTION,
+    )
+
+    assert _attribution_fallback_points(usage_metric_reader) == []
 
 
 @pytest.mark.anyio

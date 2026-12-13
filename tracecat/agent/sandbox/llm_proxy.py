@@ -76,7 +76,6 @@ from tracecat.agent.metrics import UNKNOWN_LABEL, record_llm_ttft
 from tracecat.agent.observability import get_load_tracker
 from tracecat.agent.sandbox.llm_usage_meter import (
     LLMUsageRecorder,
-    parse_bearer_token,
     prepare_metered_request,
 )
 from tracecat.agent.sandbox.shim_entrypoint import HTTPRequestError, read_http_request
@@ -85,7 +84,7 @@ from tracecat.agent.sandbox.tool_use_rewrite import (
     ToolUseStreamRewriter,
     sanitize_messages_response_body,
 )
-from tracecat.agent.tokens import verify_llm_token
+from tracecat.agent.tokens import parse_bearer_token, verify_llm_token
 from tracecat.agent.types import AgentConfig
 from tracecat.agent.usage.types import LLMCallTarget
 from tracecat.exceptions import TracecatAuthorizationError
@@ -858,8 +857,8 @@ class LLMRoutingPlan:
         route = self.resolve(request_model)
         if route.is_direct:
             return route.error_diagnostics
-        token, _ = parse_bearer_token(headers)
-        if token is None:
+        token = parse_bearer_token(headers)
+        if not isinstance(token, str):
             return LLMErrorDiagnostics(route="managed")
         try:
             claims = verify_llm_token(token)
@@ -2033,11 +2032,7 @@ class LLMSocketProxy:
         request_model = data.get("model") if data is not None else None
         route = self.routing_plan.resolve(request_model)
         # The gateway records managed calls; the proxy meters direct ones.
-        recorder = (
-            self._usage_recorder.for_request(headers, request_model)
-            if self._usage_recorder is not None and route.is_direct
-            else None
-        )
+        recorder = self._usage_recorder if route.is_direct else None
         if recorder is not None and data is not None:
             metered = prepare_metered_request(route_path, data)
             if metered is not data:
@@ -2226,6 +2221,8 @@ class LLMSocketProxy:
                                         response,
                                         method=method,
                                         route_path=route_path,
+                                        headers=headers,
+                                        request_model=request_model,
                                         target=LLMCallTarget(
                                             model_provider=route.model_provider,
                                             # Direct routes match the exact request model.
