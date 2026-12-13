@@ -722,53 +722,70 @@ def suggest_custom_base_model_candidates(
     base_models = load_base_models()
     exact_map, indexed_entries = _normalized_base_model_index()
 
-    raw_queries: list[str] = []
-    # Prefer vLLM ``root`` (HF repo) first when present, then model_name / id.
-    for value in (meta.get("root"), model_name, meta.get("id"), meta.get("model_name")):
-        if text := _non_empty_str(value):
-            raw_queries.append(text)
-    raw_queries = list(dict.fromkeys(raw_queries))
-    if not raw_queries:
-        return []
+    def score_queries(queries: list[str]) -> dict[str, float]:
+        scores: dict[str, float] = {}
 
-    best_scores: dict[str, float] = {}
+        def record(base_id: str, score: float) -> None:
+            if base_id in base_models and score > scores.get(base_id, 0.0):
+                scores[base_id] = score
 
-    def record(base_id: str, score: float) -> None:
-        if base_id in base_models and score > best_scores.get(base_id, 0.0):
-            best_scores[base_id] = score
+        # 1. Exact OpenRouter provider lookup.
+        if model_provider == "openrouter":
+            for query in queries:
+                if found := _match_openrouter_slug(query):
+                    record(found, 1.0)
 
-    # 1. Exact OpenRouter provider lookup.
-    if model_provider == "openrouter":
-        for query in raw_queries:
-            if found := _match_openrouter_slug(query):
+        # 2. Exact / normalized slug matches against base_models.json.
+        for query in queries:
+            lower = query.lower()
+            if found := exact_map.get(lower):
                 record(found, 1.0)
+            normalized = _normalize_slug(query)
+            for variant in (
+                normalized,
+                normalized.replace(".", "-"),
+                _FAMILY_VERSION_JOIN_RE.sub(r"\1-\2", normalized),
+            ):
+                if found := exact_map.get(variant):
+                    record(found, 0.97)
+            # Also try OpenRouter slug lookup for LiteLLM/custom rows carrying vendor/model IDs.
+            if "/" in query and (found := _match_openrouter_slug(query)):
+                record(found, 0.96)
 
-    # 2. Exact / normalized slug matches against base_models.json.
-    for query in raw_queries:
-        lower = query.lower()
-        if found := exact_map.get(lower):
-            record(found, 1.0)
-        normalized = _normalize_slug(query)
-        for variant in (
-            normalized,
-            normalized.replace(".", "-"),
-            _FAMILY_VERSION_JOIN_RE.sub(r"\1-\2", normalized),
-        ):
-            if found := exact_map.get(variant):
-                record(found, 0.97)
-        # Also try OpenRouter slug lookup for LiteLLM/custom rows carrying vendor/model IDs.
-        if "/" in query and (found := _match_openrouter_slug(query)):
-            record(found, 0.96)
+        # 3. Token-overlap fuzzy matching over chat base models.
+        for query in queries:
+            q_tokens, q_sizes = _tokenize_model_name(query)
+            if not q_tokens:
+                continue
+            for base_id, _name, e_tokens, e_sizes, is_instruct in indexed_entries:
+                score = _score_candidate(
+                    q_tokens, q_sizes, e_tokens, e_sizes, is_instruct
+                )
+                if score >= _CANDIDATE_MIN_SCORE:
+                    record(base_id, score)
 
-    # 3. Token-overlap fuzzy matching over chat base models.
-    for query in raw_queries:
-        q_tokens, q_sizes = _tokenize_model_name(query)
-        if not q_tokens:
-            continue
-        for base_id, _name, e_tokens, e_sizes, is_instruct in indexed_entries:
-            score = _score_candidate(q_tokens, q_sizes, e_tokens, e_sizes, is_instruct)
-            if score >= _CANDIDATE_MIN_SCORE:
-                record(base_id, score)
+        return scores
+
+    # Prefer a recognized server-reported vLLM ``root`` (HF repo / model path)
+    # over served compatibility aliases like ``model_name="gpt-4o"``.
+    root_query = _non_empty_str(meta.get("root"))
+    root_scores = score_queries([root_query]) if root_query else {}
+    if max(root_scores.values(), default=0.0) >= _AUTO_SUGGEST_MIN_SCORE:
+        best_scores = root_scores
+    else:
+        alias_queries: list[str] = []
+        for value in (model_name, meta.get("id"), meta.get("model_name")):
+            if (text := _non_empty_str(value)) and text != root_query:
+                alias_queries.append(text)
+        alias_queries = list(dict.fromkeys(alias_queries))
+        best_scores = dict(root_scores)
+        if alias_queries:
+            for base_id, score in score_queries(alias_queries).items():
+                if score > best_scores.get(base_id, 0.0):
+                    best_scores[base_id] = score
+
+    if not best_scores:
+        return []
 
     ranked = sorted(
         best_scores.items(),

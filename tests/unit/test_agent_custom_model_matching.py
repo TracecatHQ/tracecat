@@ -44,6 +44,31 @@ def test_vllm_root_hf_repo_suggests_base_model() -> None:
     assert facts.max_input_tokens is not None and facts.max_input_tokens > 32_768
 
 
+def test_vllm_recognized_root_takes_precedence_over_compatibility_alias() -> None:
+    metadata = {"id": "gpt-4o", "root": "Qwen/Qwen3-32B", "max_model_len": 32_768}
+
+    suggested = suggest_custom_base_model("vllm", "gpt-4o", metadata)
+    assert suggested == "alibaba/qwen3-32b"
+
+    candidates = suggest_custom_base_model_candidates(
+        "vllm", "gpt-4o", metadata, limit=5
+    )
+    assert candidates[0].base_model == "alibaba/qwen3-32b"
+    assert all(c.base_model != "openai/gpt-4o" for c in candidates)
+
+    facts = resolve_catalog_row_facts("vllm", metadata, matched_base_model=suggested)
+    assert facts.supports_reasoning is True
+    assert facts.reasoning_levels != (ReasoningLevel.OFF,)
+    assert facts.max_input_tokens == 131_072
+
+
+def test_vllm_unrecognized_local_root_falls_back_to_served_model_name() -> None:
+    metadata = {"id": "qwen3-32b", "root": "/models/v2"}
+
+    suggested = suggest_custom_base_model("vllm", "qwen3-32b", metadata)
+    assert suggested == "alibaba/qwen3-32b"
+
+
 @pytest.mark.parametrize(
     ("ollama_name", "expected_base"),
     [
