@@ -205,12 +205,57 @@ class TestBuildEnabledModels:
             lambda role, session=None: _AsyncContext(_AccessService()),
         )
 
-        models = await build_enabled_models(role=role)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
+        models = await build_enabled_models(role=role)  # type: ignore[arg-type] -- SimpleNamespace role stub  # ty: ignore[invalid-argument-type]
 
         assert len(models) == 1
         assert models[0].catalog_id == str(catalog_id)
         assert models[0].model_name == "claude-opus-4-8"
         assert models[0].model_provider == "anthropic"
+
+    async def test_exposes_catalog_reasoning_levels_and_default(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from tracecat.agent.catalog.enums import ReasoningLevel
+        from tracecat.agent.catalog.schemas import WorkspaceAgentModelRead
+
+        workspace_id = uuid.uuid4()
+        catalog_id = uuid.uuid4()
+        role = SimpleNamespace(
+            scopes=frozenset({"agent:read"}),
+            workspace_id=workspace_id,
+        )
+
+        class _AccessService:
+            async def get_workspace_models(self, ws_id: uuid.UUID) -> list[Any]:
+                assert ws_id == workspace_id
+                return [
+                    WorkspaceAgentModelRead(
+                        id=catalog_id,
+                        custom_provider_id=None,
+                        organization_id=None,
+                        model_provider="openai",
+                        model_name="gpt-5.4",
+                        model_metadata={
+                            "reasoning_levels": ["low", "medium", "high"],
+                            "default_reasoning_level": "medium",
+                        },
+                    )
+                ]
+
+        monkeypatch.setattr(
+            "tracecat.agent.authoring_context.AgentModelAccessService.with_session",
+            lambda role, session=None: _AsyncContext(_AccessService()),
+        )
+
+        models = await build_enabled_models(role=role)  # type: ignore[arg-type] -- SimpleNamespace role stub  # ty: ignore[invalid-argument-type]
+
+        assert len(models) == 1
+        assert models[0].reasoning_levels == [
+            ReasoningLevel.LOW,
+            ReasoningLevel.MEDIUM,
+            ReasoningLevel.HIGH,
+        ]
+        assert models[0].default_reasoning_level == ReasoningLevel.MEDIUM
 
     async def test_empty_without_agent_read_scope(
         self, monkeypatch: pytest.MonkeyPatch

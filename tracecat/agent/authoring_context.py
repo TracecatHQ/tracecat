@@ -18,6 +18,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from tracecat_registry._internal.models import RegistryOAuthSecret, RegistrySecret
 
 from tracecat.agent.access.service import AgentModelAccessService
+from tracecat.agent.catalog.enums import ReasoningLevel
+from tracecat.agent.catalog.matching import resolve_catalog_row_facts
+from tracecat.agent.catalog.schemas import AgentCatalogRead
 from tracecat.agent.tools import create_tool_from_registry
 from tracecat.auth.types import Role
 from tracecat.authz.controls import has_scope
@@ -92,6 +95,8 @@ class EnabledModelInfo(BaseModel):
     catalog_id: str
     model_name: str
     model_provider: str
+    reasoning_levels: list[ReasoningLevel] | None = Field(default=None)
+    default_reasoning_level: ReasoningLevel | None = Field(default=None)
 
 
 class WorkflowAuthoringContextResponse(BaseModel):
@@ -470,11 +475,30 @@ async def build_enabled_models(
         return []
     async with AgentModelAccessService.with_session(role=role, session=session) as svc:
         models = await svc.get_workspace_models(role.workspace_id)
-    return [
-        EnabledModelInfo(
-            catalog_id=str(model.id),
-            model_name=model.model_name,
-            model_provider=model.model_provider,
+    results: list[EnabledModelInfo] = []
+    for model in models:
+        facts = (
+            resolve_catalog_row_facts(
+                model.model_provider,
+                model.model_metadata,
+                matched_base_model=model.matched_base_model,
+            )
+            if isinstance(model, AgentCatalogRead)
+            else None
         )
-        for model in models
-    ]
+        results.append(
+            EnabledModelInfo(
+                catalog_id=str(model.id),
+                model_name=model.model_name,
+                model_provider=model.model_provider,
+                reasoning_levels=(
+                    list(facts.reasoning_levels)
+                    if facts is not None and facts.reasoning_levels is not None
+                    else None
+                ),
+                default_reasoning_level=(
+                    facts.default_reasoning_level if facts is not None else None
+                ),
+            )
+        )
+    return results

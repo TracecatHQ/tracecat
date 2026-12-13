@@ -9153,6 +9153,96 @@ async def test_get_agent_preset_authoring_context_includes_output_type_guidance(
 
 
 @pytest.mark.anyio
+async def test_get_agent_preset_authoring_context_exposes_catalog_reasoning_levels(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tracecat.agent.authoring_context import EnabledModelInfo
+    from tracecat.agent.catalog.enums import ReasoningLevel
+
+    workspace_id = uuid.uuid4()
+    catalog_id = uuid.uuid4()
+    role = SimpleNamespace(
+        workspace_id=workspace_id,
+        scopes=frozenset({"agent:read"}),
+    )
+
+    async def _resolve(_workspace_id: str) -> tuple[uuid.UUID, SimpleNamespace]:
+        return workspace_id, role
+
+    async def _secret_inventory(_role: Any) -> dict[str, set[str]]:
+        return {}
+
+    async def _integrations_inventory(_role: Any) -> Any:
+        return mcp_server.IntegrationsInventoryResponse()
+
+    async def _enabled_models(*, role: Any) -> list[EnabledModelInfo]:
+        return [
+            EnabledModelInfo(
+                catalog_id=str(catalog_id),
+                model_name="gpt-5.4",
+                model_provider="openai",
+                reasoning_levels=[
+                    ReasoningLevel.LOW,
+                    ReasoningLevel.MEDIUM,
+                    ReasoningLevel.HIGH,
+                ],
+                default_reasoning_level=ReasoningLevel.MEDIUM,
+            )
+        ]
+
+    class _Model:
+        def __init__(self, name: str, provider: str) -> None:
+            self.name = name
+            self.provider = provider
+
+        def model_dump(self, *, mode: str = "json") -> dict[str, Any]:
+            assert mode == "json"
+            return {"name": self.name, "provider": self.provider}
+
+    class _AgentManagementService:
+        async def list_models(self) -> dict[str, _Model]:
+            return {"gpt-5.4": _Model("gpt-5.4", "openai")}
+
+        async def get_default_model(self) -> str | None:
+            return "gpt-5.4"
+
+        async def get_providers_status(self) -> dict[str, bool]:
+            return {"openai": True}
+
+        async def get_workspace_providers_status(self) -> dict[str, bool]:
+            return {"openai": True}
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(mcp_server, "load_secret_inventory", _secret_inventory)
+    monkeypatch.setattr(
+        mcp_server, "_build_integrations_inventory", _integrations_inventory
+    )
+    monkeypatch.setattr(mcp_server, "build_enabled_models", _enabled_models)
+    monkeypatch.setattr(
+        mcp_server.AgentManagementService,
+        "with_session",
+        lambda role: _AsyncContext(_AgentManagementService()),
+    )
+
+    result = await _tool(mcp_server.get_agent_preset_authoring_context)(
+        workspace_id=str(workspace_id)
+    )
+
+    payload = _payload(result)
+    assert payload["enabled_models"] == [
+        {
+            "catalog_id": str(catalog_id),
+            "model_name": "gpt-5.4",
+            "model_provider": "openai",
+            "reasoning_levels": ["low", "medium", "high"],
+            "default_reasoning_level": "medium",
+        }
+    ]
+    assert payload["models"][0]["reasoning_levels"] == ["low", "medium", "high"]
+    assert payload["models"][0]["default_reasoning_level"] == "medium"
+
+
+@pytest.mark.anyio
 async def test_create_agent_preset_uses_default_model_and_passes_optional_fields(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

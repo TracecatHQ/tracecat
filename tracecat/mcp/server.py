@@ -82,6 +82,7 @@ from tracecat.agent.access.service import AgentModelAccessService
 from tracecat.agent.authoring_context import (
     ActionContextResponse,
     ActionDiscoveryResponse,
+    EnabledModelInfo,
     build_enabled_models,
     build_example_from_schema,
     build_secret_hints,
@@ -1735,8 +1736,9 @@ class IntegrationsInventoryResponse(BaseModel):
 class AgentPresetAuthoringContextResponse(BaseModel):
     """Agent preset authoring context."""
 
-    default_model: str | None = None
+    default_model: str | None = Field(default=None)
     models: list[dict[str, Any]] = Field(default_factory=list)
+    enabled_models: list[EnabledModelInfo] = Field(default_factory=list)
     provider_status_org: dict[str, bool] = Field(default_factory=dict)
     provider_status_workspace: dict[str, bool] = Field(default_factory=dict)
     agent_credentials: dict[str, Any] = Field(default_factory=dict)
@@ -1745,7 +1747,7 @@ class AgentPresetAuthoringContextResponse(BaseModel):
     integrations: IntegrationsInventoryResponse
     output_type_context: dict[str, Any]
     notes: list[str] = Field(default_factory=list)
-    truncation: MCPTruncationSummary | None = None
+    truncation: MCPTruncationSummary | None = Field(default=None)
 
 
 class AgentPresetWithChannelToolsRead(AgentPresetRead):
@@ -13889,6 +13891,18 @@ async def _build_agent_preset_authoring_context(
         variables = []
 
     workspace_inventory = await load_secret_inventory(role)
+    enabled_models = await build_enabled_models(role=role)
+    enabled_reasoning_by_key = {
+        (item.model_provider, item.model_name): (
+            [level.value for level in item.reasoning_levels]
+            if item.reasoning_levels is not None
+            else None,
+            item.default_reasoning_level.value
+            if item.default_reasoning_level is not None
+            else None,
+        )
+        for item in enabled_models
+    }
     models_by_provider: dict[str, list[str]] = defaultdict(list)
     for model_name, model in sorted(models.items(), key=lambda item: item[0]):
         models_by_provider[model.provider].append(model_name)
@@ -13924,9 +13938,18 @@ async def _build_agent_preset_authoring_context(
     truncated_sections, truncation = _truncate_named_sections(
         {
             "models": [
-                model.model_dump(mode="json")
+                {
+                    **model.model_dump(mode="json"),
+                    "reasoning_levels": enabled_reasoning_by_key.get(
+                        (model.provider, model.name), (None, None)
+                    )[0],
+                    "default_reasoning_level": enabled_reasoning_by_key.get(
+                        (model.provider, model.name), (None, None)
+                    )[1],
+                }
                 for _, model in sorted(models.items(), key=lambda item: item[0])
             ],
+            "enabled_models": enabled_models,
             "agent_credentials.providers": agent_credentials["providers"],
             "workspace_variables": [
                 {
@@ -13960,6 +13983,7 @@ async def _build_agent_preset_authoring_context(
     return AgentPresetAuthoringContextResponse(
         default_model=default_model,
         models=truncated_sections["models"],
+        enabled_models=truncated_sections["enabled_models"],
         provider_status_org=provider_status_org,
         provider_status_workspace=provider_status_workspace,
         agent_credentials={

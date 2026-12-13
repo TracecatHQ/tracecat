@@ -614,7 +614,7 @@ secrets, OAuth integrations and variables in the `default` environment.
 ## Integration and agent tools
 
 - `list_integrations(workspace_id)`
-- `get_agent_preset_authoring_context(workspace_id)`
+- `get_agent_preset_authoring_context(workspace_id)` — includes `enabled_models` (with each catalog row's `reasoning_levels` and `default_reasoning_level`, matching `get_workflow_authoring_context`) as well as integrations and `output_type` guidance
 - `list_skills(workspace_id, limit=20, cursor=None)`
 - `list_skill_tree(workspace_id, path="/", depth=1, include_skills=True, limit=20, cursor=None)`
 - `create_skill_folder(workspace_id, path, parents=False)`
