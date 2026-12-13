@@ -64,6 +64,7 @@ from tracecat.executor.secret_preprocessors import (
 from tracecat.logger import logger
 from tracecat.observability.otel import platform_span, record_platform_span
 from tracecat.outbound import TUNNEL_PROXY_ENV
+from tracecat.registry.constants import DEFAULT_REGISTRY_ORIGIN
 from tracecat.runtime.errors import (
     RetryDisposition,
     RuntimeErrorClassification,
@@ -386,7 +387,7 @@ class ActionRunner:
                     resolved_context.executor_token
                 )
 
-                network = SandboxNetworkRequest(SandboxNetworkPurpose.ACTION)
+                network: SandboxNetworkRequest | None
                 if route := _tunnel_route(input, resolved_context):
                     proxy_url, gateway_ip, gateway_port = route
                     sandbox_env.update(tunnel_proxy_env(proxy_url))
@@ -394,6 +395,13 @@ class ActionRunner:
                         SandboxNetworkPurpose.ACTION,
                         policy=gateway_only_network_policy(gateway_ip, gateway_port),
                     )
+                elif (
+                    resolved_context.action_impl.origin == DEFAULT_REGISTRY_ORIGIN
+                    and not resolved_context.action_impl.requires_network
+                ):
+                    network = None
+                else:
+                    network = SandboxNetworkRequest(SandboxNetworkPurpose.ACTION)
 
                 logger.debug(
                     "Using untrusted mode - no DB credentials passed to sandbox",

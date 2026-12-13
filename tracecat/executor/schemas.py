@@ -83,6 +83,9 @@ class ActionImplementation(BaseModel):
     origin: str | None = None
     """Origin URL for the action's registry (e.g., 'tracecat_registry' or 'git+ssh://...')."""
 
+    requires_network: bool = Field(default=True)
+    """Whether the action requires outbound networking (NSTUN) in its sandbox."""
+
     _compiled_template: CompiledTemplateAction | None = PrivateAttr(default=None)
 
     def __eq__(self, other: object) -> bool:

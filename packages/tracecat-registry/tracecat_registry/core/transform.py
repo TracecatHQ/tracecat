@@ -36,6 +36,7 @@ def _compute_digests(seen: dict[tuple[Any, ...], dict[str, Any]]) -> list[str]:
     description="Define the exact scalar, object, or list output you want from workflow data.",
     display_group="Data Transform",
     namespace="core.transform",
+    requires_network=False,
 )
 def reshape(
     value: Annotated[
@@ -52,6 +53,7 @@ def reshape(
     description="Filter a collection using a Python lambda function.",
     display_group="Data Transform",
     namespace="core.transform",
+    requires_network=False,
 )
 def filter(
     items: Annotated[
@@ -74,6 +76,7 @@ def filter(
     description="Filters items in a list based on whether they are in a collection.",
     display_group="Data Transform",
     namespace="core.transform",
+    requires_network=False,
 )
 def is_in(
     items: Annotated[
@@ -105,6 +108,7 @@ def is_in(
     description="Filters items in a list based on whether they are not in a collection.",
     display_group="Data Transform",
     namespace="core.transform",
+    requires_network=False,
 )
 def not_in(
     items: Annotated[
@@ -248,6 +252,7 @@ async def is_duplicate(
     description="Apply a Python lambda function to a value.",
     display_group="Data Transform",
     namespace="core.transform",
+    requires_network=False,
 )
 def apply(
     value: Annotated[
@@ -268,6 +273,7 @@ def apply(
     description="Map a Python lambda function to each item in a list.",
     display_group="Data Transform",
     namespace="core.transform",
+    requires_network=False,
 )
 def map(
     items: Annotated[
@@ -288,6 +294,7 @@ def map(
     description="Remove null values from a list.",
     display_group="Data Transform",
     namespace="core.transform",
+    requires_network=False,
 )
 def drop_nulls(
     items: Annotated[list[Any], Doc("List of items to filter.")],
@@ -364,6 +371,7 @@ def flatten_dict(x: dict[str, Any] | list[Any], max_depth: int = 100) -> dict[st
     description="Flatten a JSON object into a single level of fields.",
     display_group="Data Transform",
     namespace="core.transform",
+    requires_network=False,
 )
 def flatten_json(
     json: Annotated[str | dict[str, Any], Doc("JSON object to flatten.")],
@@ -380,6 +388,7 @@ def flatten_json(
     description="Eval multiple JSONPath expressions on an object.",
     display_group="Data Transform",
     namespace="core.transform",
+    requires_network=False,
 )
 def eval_jsonpaths(
     json: Annotated[

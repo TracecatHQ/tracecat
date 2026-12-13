@@ -150,6 +150,7 @@ def _build_action_impl(
             module=impl.module,
             name=impl.name,
             origin=origin,
+            requires_network=manifest_action.options.requires_network,
         )
     if impl.type == "template":
         definition = impl.template_action.definition

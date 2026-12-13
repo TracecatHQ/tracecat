@@ -62,6 +62,7 @@ class BoundRegistryAction(BaseModel):
     include_in_schema: bool = True
     requires_approval: bool = False
     required_entitlements: list[str] | None = None
+    requires_network: bool = Field(default=True)
 
     @property
     def is_async(self) -> bool:
