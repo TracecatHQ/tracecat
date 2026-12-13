@@ -192,6 +192,8 @@ export interface WorkspaceTriggersViewExtension {
   placement: "workspace-triggers"
   label: string
   icon?: LucideIcon
+  /** Optional plan entitlement required to show this view. */
+  entitlement?: EntitlementKey | null
   /** Return false to hide this view for a workspace. Defaults to true. */
   isVisible?: (context: WorkspaceExtensionContext) => boolean
   Component: ComponentType<WorkspaceExtensionContext>
