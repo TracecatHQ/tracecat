@@ -84,7 +84,7 @@ class ActionImplementation(BaseModel):
     """Origin URL for the action's registry (e.g., 'tracecat_registry' or 'git+ssh://...')."""
 
     requires_network: bool = Field(default=True)
-    """Whether the action requires outbound networking (NSTUN) in its sandbox."""
+    """Performance hint that skips NSTUN setup. Not an egress boundary: the action gateway socket is still mounted, and the direct backend ignores it."""
 
     _compiled_template: CompiledTemplateAction | None = PrivateAttr(default=None)
 

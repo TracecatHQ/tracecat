@@ -399,6 +399,8 @@ class ActionRunner:
                     resolved_context.action_impl.origin == DEFAULT_REGISTRY_ORIGIN
                     and not resolved_context.action_impl.requires_network
                 ):
+                    # Performance hint that skips NSTUN setup. Not an egress boundary:
+                    # the action gateway socket is still mounted, and the direct backend ignores it.
                     network = None
                 else:
                     network = SandboxNetworkRequest(SandboxNetworkPurpose.ACTION)

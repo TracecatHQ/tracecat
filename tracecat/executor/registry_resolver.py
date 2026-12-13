@@ -172,6 +172,9 @@ async def _fetch_version_id(
     organization_id: OrganizationID | None,
 ) -> uuid.UUID:
     """Resolve the immutable version row ID for an origin and version string."""
+    # Invariant: DEFAULT_REGISTRY_ORIGIN only ever resolves to platform-shipped
+    # code (PlatformRegistryVersion / PlatformRegistryRepository); org repos
+    # cannot claim it, so action_runner trusts this origin for requires_network=False.
     is_platform = origin == DEFAULT_REGISTRY_ORIGIN
 
     if is_platform:
