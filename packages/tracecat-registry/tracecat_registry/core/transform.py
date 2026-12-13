@@ -3,13 +3,7 @@ from builtins import map as map_
 from typing import Annotated, Any, Literal
 
 from typing_extensions import Doc
-import hashlib
-import json
-import meteorjson as orjson
-from tracecat_registry import ActionIsInterfaceError, ctx, registry
-from tracecat_registry._internal.flatten import flatten_dict as _flatten_dict
-from tracecat_registry._internal.jsonpath import eval_jsonpath
-from tracecat_registry._internal.safe_lambda import build_safe_lambda
+from tracecat_registry import ActionIsInterfaceError, registry
 
 
 def _compute_digests(seen: dict[tuple[Any, ...], dict[str, Any]]) -> list[str]:
@@ -21,6 +15,9 @@ def _compute_digests(seen: dict[tuple[Any, ...], dict[str, Any]]) -> list[str]:
     Returns:
         List of hex digests in iteration order of ``seen``.
     """
+    import hashlib  # Lazy import: only needed by deduplicate actions
+    import json  # Lazy import: only needed by deduplicate actions
+
     digests: list[str] = []
     for key in seen:
         # NOTE: Must use stdlib json (not orjson) to preserve digest stability.
@@ -65,6 +62,10 @@ def filter(
         ),
     ],
 ) -> Any:
+    from tracecat_registry._internal.safe_lambda import (  # Lazy import: avoid sandbox startup cost for reshape
+        build_safe_lambda,
+    )
+
     fn = build_safe_lambda(python_lambda)
     return list(filter_(fn, items))
 
@@ -93,6 +94,10 @@ def is_in(
 ) -> list[Any]:
     col_set = set(collection)
     if python_lambda:
+        from tracecat_registry._internal.safe_lambda import (  # Lazy import: only needed when lambda is supplied
+            build_safe_lambda,
+        )
+
         fn = build_safe_lambda(python_lambda)
         result = [item for item in items if fn(item) in col_set]
     else:
@@ -124,6 +129,10 @@ def not_in(
 ) -> list[Any]:
     col_set = set(collection)
     if python_lambda:
+        from tracecat_registry._internal.safe_lambda import (  # Lazy import: only needed when lambda is supplied
+            build_safe_lambda,
+        )
+
         fn = build_safe_lambda(python_lambda)
         result = [item for item in items if fn(item) not in col_set]
     else:
@@ -146,6 +155,10 @@ async def _deduplicate_persistent(
     Returns:
         Items whose digests were newly created (not previously seen).
     """
+    from tracecat_registry import (
+        ctx,
+    )  # Lazy import: only needed for persistent deduplication
+
     digests = _compute_digests(seen)
     created = await ctx.deduplicate.aio.create_digests(digests, expire_seconds)
     return [item for item, is_new in zip(seen.values(), created) if is_new]
@@ -181,6 +194,11 @@ async def deduplicate(
 ) -> list[dict[str, Any]]:
     if not items:
         return []
+
+    import json  # Lazy import: only needed by deduplicate
+    from tracecat_registry._internal.jsonpath import (  # Lazy import: avoid jsonpath_ng cost on reshape
+        eval_jsonpath,
+    )
 
     # Normalize input to list
     items_list = [items] if isinstance(items, dict) else items
@@ -259,6 +277,10 @@ def apply(
         Doc("Python lambda function as a string (e.g. `\"lambda x: x.get('name')\"`)."),
     ],
 ) -> Any:
+    from tracecat_registry._internal.safe_lambda import (  # Lazy import: avoid sandbox startup cost for reshape
+        build_safe_lambda,
+    )
+
     fn = build_safe_lambda(python_lambda)
     return fn(value)
 
@@ -279,6 +301,10 @@ def map(
         Doc("Python lambda function as a string (e.g. `\"lambda x: x.get('name')\"`)."),
     ],
 ) -> list[Any]:
+    from tracecat_registry._internal.safe_lambda import (  # Lazy import: avoid sandbox startup cost for reshape
+        build_safe_lambda,
+    )
+
     fn = build_safe_lambda(python_lambda)
     return list(map_(fn, items))
 
@@ -356,6 +382,10 @@ def gather(
 
 def flatten_dict(x: dict[str, Any] | list[Any], max_depth: int = 100) -> dict[str, Any]:
     """Return object with single level of keys (as jsonpath) and values."""
+    from tracecat_registry._internal.flatten import (  # Lazy import: only needed by flatten actions
+        flatten_dict as _flatten_dict,
+    )
+
     return _flatten_dict(x, max_depth=max_depth)
 
 
@@ -369,6 +399,8 @@ def flatten_json(
     json: Annotated[str | dict[str, Any], Doc("JSON object to flatten.")],
 ) -> dict[str, Any]:
     if isinstance(json, str):
+        import meteorjson as orjson  # Lazy import: only needed when parsing raw JSON strings
+
         json = orjson.loads(json)
     if not isinstance(json, dict):
         raise ValueError("json must be a JSON object or a string")
@@ -387,7 +419,13 @@ def eval_jsonpaths(
     ],
     jsonpaths: Annotated[list[str], Doc("JSONPath expressions to eval.")],
 ) -> dict[str, Any]:
+    from tracecat_registry._internal.jsonpath import (  # Lazy import: avoid jsonpath_ng cost on reshape
+        eval_jsonpath,
+    )
+
     if isinstance(json, str):
+        import meteorjson as orjson  # Lazy import: only needed when parsing raw JSON strings
+
         json = orjson.loads(json)
     if not isinstance(json, dict):
         raise ValueError("json must be a JSON object or a string")

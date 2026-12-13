@@ -3,39 +3,50 @@
 # Causes class types to resolve as strings, breaking TypedDict runtime behavior
 
 from collections.abc import Callable
-import base64
-import binascii
-from pathlib import Path
-import tempfile
+from dataclasses import dataclass
 from json import JSONDecodeError
-from typing import Annotated, Any, Literal, NotRequired, Required, TypedDict
+from typing import (
+    TYPE_CHECKING,
+    Annotated,
+    Any,
+    Literal,
+    NotRequired,
+    Required,
+    TypedDict,
+)
 
 import httpx
-from pydantic import BaseModel, ConfigDict, HttpUrl
-from tenacity import (
-    retry,
-    retry_if_result,
-    stop_after_attempt,
-    stop_never,
-    wait_exponential,
-    wait_fixed,
-)
-import yaml
 from typing_extensions import Doc
 
-from tracecat_registry import RegistrySecret, registry, secrets
+from tracecat_registry import registry, secrets
 from tracecat_registry._internal.exceptions import TracecatException
-from tracecat_registry._internal.jsonpath import eval_jsonpath
-from tracecat_registry._internal.logger import logger
-from tracecat_registry._internal.safe_lambda import build_safe_lambda
-from tracecat_registry.config import (
-    TRACECAT__MAX_AGGREGATE_UPLOAD_SIZE_BYTES,
-    TRACECAT__MAX_FILE_SIZE_BYTES,
-    TRACECAT__MAX_UPLOAD_FILES_COUNT,
-)
+from tracecat_registry._internal.registry import RegistrySecretSpec
+
+if TYPE_CHECKING:
+    import tempfile
+
+    from tracecat_registry import RegistrySecret
+    from tracecat_registry.config import (
+        TRACECAT__MAX_AGGREGATE_UPLOAD_SIZE_BYTES as TRACECAT__MAX_AGGREGATE_UPLOAD_SIZE_BYTES,
+        TRACECAT__MAX_FILE_SIZE_BYTES as TRACECAT__MAX_FILE_SIZE_BYTES,
+        TRACECAT__MAX_UPLOAD_FILES_COUNT as TRACECAT__MAX_UPLOAD_FILES_COUNT,
+    )
+
+    mtls_secret: RegistrySecret
+    ca_cert_secret: RegistrySecret
 
 RequestMethods = Literal["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]
 JSONObjectOrArray = dict[str, Any] | list[Any]
+
+
+@dataclass(frozen=True, slots=True)
+class _HttpUrlMarker:
+    """Lightweight discovery marker resolved to pydantic.HttpUrl without importing pydantic at runtime."""
+
+    __tracecat_pydantic_type__: str = "HttpUrl"
+
+
+_HTTP_URL = _HttpUrlMarker()
 
 
 class FileUploadData(TypedDict):
@@ -46,7 +57,8 @@ class FileUploadData(TypedDict):
     content_type: NotRequired[str | None]  # Optional MIME type (e.g., "image/png")
 
 
-class ParsedFileInput(BaseModel):
+@dataclass(slots=True)
+class ParsedFileInput:
     """Parsed file input with extracted components."""
 
     filename: str
@@ -54,16 +66,12 @@ class ParsedFileInput(BaseModel):
     content_type: str | None = None
 
 
-class ValidatedFile(BaseModel):
+@dataclass(slots=True)
+class ValidatedFile:
     """Validated and processed file ready for upload."""
 
     sanitized_filename: str
     decoded_content: bytes
-
-    model_config = ConfigDict(
-        # Allow bytes type
-        arbitrary_types_allowed=True
-    )
 
 
 Files = Annotated[
@@ -76,47 +84,77 @@ Files = Annotated[
     ),
 ]
 
-mtls_secret = RegistrySecret(
-    name="mtls",
-    keys=["TLS_CERTIFICATE", "TLS_PRIVATE_KEY"],
-    optional=True,
-    secret_type="mtls",
+_MTLS_SECRET_SPEC: RegistrySecretSpec = {
+    "type": "custom",
+    "name": "mtls",
+    "keys": ["TLS_CERTIFICATE", "TLS_PRIVATE_KEY"],
+    "optional_keys": None,
+    "optional": True,
+    "secret_type": "mtls",
+}
+
+_CA_CERT_SECRET_SPEC: RegistrySecretSpec = {
+    "type": "custom",
+    "name": "ca_cert",
+    "keys": ["CA_CERTIFICATE"],
+    "optional_keys": None,
+    "optional": True,
+    "secret_type": "ca_cert",
+}
+
+
+_LAZY_CONFIG_NAMES = frozenset(
+    {
+        "TRACECAT__MAX_AGGREGATE_UPLOAD_SIZE_BYTES",
+        "TRACECAT__MAX_FILE_SIZE_BYTES",
+        "TRACECAT__MAX_UPLOAD_FILES_COUNT",
+    }
 )
-"""HTTP mTLS certificate secret.
 
-By default, the HTTP action uses the CA bundle from Certifi.
-This optional secret allows you to specify a client certificate and key for mTLS.
 
-- name: `mtls`
-- keys:
-    - `TLS_CERTIFICATE`
-    - `TLS_PRIVATE_KEY`
+def __getattr__(name: str) -> object:
+    if name in _LAZY_CONFIG_NAMES:
+        from tracecat_registry import (
+            config as _config,
+        )  # Lazy import: only load upload limit config on access
 
-Note: `TLS_CERTIFICATE` and `TLS_PRIVATE_KEY` are PEM text values.
-"""
+        # getattr: the name is only known at runtime (PEP 562 lazy export).
+        value = getattr(_config, name)
+        globals()[name] = value
+        return value
+    if name == "mtls_secret":
+        from tracecat_registry import (
+            RegistrySecret,
+        )  # Lazy import: avoid pydantic overhead at sandbox startup
 
-ca_cert_secret = RegistrySecret(
-    name="ca_cert",
-    keys=["CA_CERTIFICATE"],
-    optional=True,
-    secret_type="ca_cert",
-)
-"""HTTP CA certificate secret.
+        secret = RegistrySecret(
+            name="mtls",
+            keys=["TLS_CERTIFICATE", "TLS_PRIVATE_KEY"],
+            optional=True,
+            secret_type="mtls",
+        )
+        globals()["mtls_secret"] = secret
+        return secret
+    if name == "ca_cert_secret":
+        from tracecat_registry import (
+            RegistrySecret,
+        )  # Lazy import: avoid pydantic overhead at sandbox startup
 
-This optional secret allows you to specify a custom CA bundle for server verification.
-
-- name: `ca_cert`
-- keys:
-    - `CA_CERTIFICATE`
-
-Note: `CA_CERTIFICATE` is a PEM text value.
-"""
+        secret = RegistrySecret(
+            name="ca_cert",
+            keys=["CA_CERTIFICATE"],
+            optional=True,
+            secret_type="ca_cert",
+        )
+        globals()["ca_cert_secret"] = secret
+        return secret
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 Url = Annotated[
     str,
     Doc("The destination of the HTTP request"),
-    HttpUrl,
+    _HTTP_URL,
 ]
 Method = Annotated[
     RequestMethods,
@@ -174,8 +212,10 @@ class HTTPResponse(TypedDict):
 
 
 def _write_temp_pem_file(
-    pem_value: str, temp_files: list[tempfile._TemporaryFileWrapper]
+    pem_value: str, temp_files: list["tempfile._TemporaryFileWrapper[str]"]
 ) -> str:
+    import tempfile  # Lazy import: only needed when mTLS or custom CA certs are configured
+
     temp_file = tempfile.NamedTemporaryFile(mode="w", delete=True, encoding="utf-8")
     temp_files.append(temp_file)
     temp_file.write(pem_value)
@@ -198,7 +238,7 @@ class TemporaryClientCertificate:
         self.client_cert_str = client_cert_str
         self.client_key_str = client_key_str
         self.client_key_password = client_key_password
-        self._temp_files: list[tempfile._TemporaryFileWrapper] = []
+        self._temp_files: list["tempfile._TemporaryFileWrapper[str]"] = []
 
     def __enter__(self) -> str | tuple[str, str] | tuple[str, str, str] | None:
         cert_path: str | None = None
@@ -227,6 +267,10 @@ class TemporaryClientCertificate:
                 temp_file.close()  # Triggers file deletion due to delete=True
             except Exception:
                 # Log errors but continue cleanup for remaining files
+                from tracecat_registry._internal.logger import (
+                    logger,
+                )  # Lazy import: avoid logging overhead on success path
+
                 logger.error(
                     f"Error closing temporary certificate file {temp_file.name}",
                     exc_info=True,
@@ -238,7 +282,7 @@ class TemporaryCACertificate:
 
     def __init__(self, ca_cert_str: str | None = None):
         self.ca_cert_str = ca_cert_str
-        self._temp_files: list[tempfile._TemporaryFileWrapper] = []
+        self._temp_files: list["tempfile._TemporaryFileWrapper[str]"] = []
 
     def __enter__(self) -> str | None:
         if not self.ca_cert_str:
@@ -250,6 +294,10 @@ class TemporaryCACertificate:
             try:
                 temp_file.close()
             except Exception:
+                from tracecat_registry._internal.logger import (
+                    logger,
+                )  # Lazy import: avoid logging overhead on success path
+
                 logger.error(
                     f"Error closing temporary CA certificate file {temp_file.name}",
                     exc_info=True,
@@ -279,6 +327,8 @@ def httpx_to_response(
         )
 
     if base64_encode_data:
+        import base64  # Lazy import: only needed when base64 encoding is requested
+
         return HTTPResponse(
             status_code=response.status_code,
             headers=dict(response.headers.items()),
@@ -312,6 +362,8 @@ def _try_parse_response_data(response: httpx.Response) -> str | dict[str, Any]:
 def _format_response_data(response: httpx.Response) -> str:
     data = _try_parse_response_data(response)
     if isinstance(data, dict):
+        import yaml  # Lazy import: avoid PyYAML startup cost unless formatting an HTTP error
+
         return yaml.dump(data)
     return str(data)
 
@@ -377,6 +429,8 @@ def _sanitize_filename(filename: str, max_length: int = 255) -> str:
     Raises:
         ValueError: If filename cannot be made safe
     """
+    from pathlib import Path  # Lazy import: only needed for multipart file uploads
+
     # Strip directory components to prevent path traversal
     filename = Path(filename).name
 
@@ -504,6 +558,12 @@ def _validate_and_decode_file(
         ) from e
 
     # Decode and validate base64 content
+    import base64  # Lazy import: only needed for multipart file uploads
+    import binascii  # Lazy import: only needed for multipart file uploads
+    from tracecat_registry.config import (  # Lazy import: only needed for multipart file uploads
+        TRACECAT__MAX_FILE_SIZE_BYTES,
+    )
+
     try:
         decoded_content = base64.b64decode(content_base64, validate=True)
     except binascii.Error as e:
@@ -540,6 +600,11 @@ def _process_file_uploads(
     """
     if not files:
         return None
+
+    from tracecat_registry.config import (  # Lazy import: only needed for multipart file uploads
+        TRACECAT__MAX_AGGREGATE_UPLOAD_SIZE_BYTES,
+        TRACECAT__MAX_UPLOAD_FILES_COUNT,
+    )
 
     if len(files) > TRACECAT__MAX_UPLOAD_FILES_COUNT:
         raise ValueError(
@@ -598,7 +663,7 @@ def _process_file_uploads(
     namespace="core",
     description="Perform a HTTP request to a given URL.",
     default_title="HTTP request",
-    secrets=[mtls_secret, ca_cert_secret],
+    secrets=[_MTLS_SECRET_SPEC, _CA_CERT_SECRET_SPEC],
 )
 async def http_request(
     url: Url,
@@ -652,6 +717,10 @@ async def http_request(
         # Process and validate file uploads
         httpx_files_param = _process_file_uploads(files, action_name="http_request")
     except (ValueError, TypeError) as e:
+        from tracecat_registry._internal.logger import (
+            logger,
+        )  # Lazy import: avoid logging overhead on success path
+
         logger.error(f"File processing error in http_request: {str(e)}")
         raise TracecatException(str(e)) from e
 
@@ -693,12 +762,20 @@ async def http_request(
             ):
                 response.raise_for_status()
         except httpx.HTTPStatusError as e:
+            from tracecat_registry._internal.logger import (
+                logger,
+            )  # Lazy import: avoid logging overhead on success path
+
             error_message = _http_status_error_to_message(e)
             logger.error(
                 f"HTTP request failed with status {e.response.status_code}: {error_message}"
             )
             raise TracecatException(error_message) from e
         except httpx.ReadTimeout as e:
+            from tracecat_registry._internal.logger import (
+                logger,
+            )  # Lazy import: avoid logging overhead on success path
+
             logger.error(f"HTTP request timed out after {timeout} seconds.")
             raise e
         return httpx_to_response(
@@ -717,7 +794,7 @@ class PredicateArgs(TypedDict):
     namespace="core",
     description="Perform a HTTP request to a given URL with polling.",
     default_title="HTTP poll",
-    secrets=[mtls_secret, ca_cert_secret],
+    secrets=[_MTLS_SECRET_SPEC, _CA_CERT_SECRET_SPEC],
 )
 async def http_poll(
     *,
@@ -776,7 +853,23 @@ async def http_poll(
     if isinstance(retry_codes, int):
         retry_codes = [retry_codes]
 
-    predicate = build_safe_lambda(poll_condition) if poll_condition else None
+    from tenacity import (  # Lazy import: only needed by http_poll, not http_request
+        retry,
+        retry_if_result,
+        stop_after_attempt,
+        stop_never,
+        wait_exponential,
+        wait_fixed,
+    )
+
+    if poll_condition:
+        from tracecat_registry._internal.safe_lambda import (  # Lazy import: only needed when poll_condition is set
+            build_safe_lambda,
+        )
+
+        predicate = build_safe_lambda(poll_condition)
+    else:
+        predicate = None
 
     if not poll_condition and not retry_codes:
         raise ValueError(
@@ -855,6 +948,10 @@ async def http_poll(
                     )
                 return response
             except httpx.ReadTimeout as e:
+                from tracecat_registry._internal.logger import (
+                    logger,
+                )  # Lazy import: avoid logging overhead on success path
+
                 logger.error(f"HTTP request timed out after {timeout} seconds.")
                 raise e
 
@@ -910,6 +1007,10 @@ async def http_paginate(
     returns a list of `HTTPResponse` objects (one per page), and `limit` applies per-page.
     """
 
+    from tracecat_registry._internal.safe_lambda import (  # Lazy import: only needed by http_paginate
+        build_safe_lambda,
+    )
+
     stop_condition_fn = build_safe_lambda(stop_condition)
     next_request_fn = build_safe_lambda(next_request)
     results: list[Any] = []
@@ -936,6 +1037,10 @@ async def http_paginate(
             # Apply jsonpath to either dict or list root. If not a dict/list, this will raise
             # a TracecatExpressionError, surfacing misuse clearly to users.
             if isinstance(data, dict):
+                from tracecat_registry._internal.jsonpath import (  # Lazy import: only needed by http_paginate
+                    eval_jsonpath,
+                )
+
                 items_value = eval_jsonpath(items_jsonpath, data)
             else:
                 items_value = data

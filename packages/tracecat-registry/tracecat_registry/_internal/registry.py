@@ -1,12 +1,24 @@
 from __future__ import annotations
 
-from collections.abc import Callable
-from typing import TYPE_CHECKING, ParamSpec, TypeVar
+from collections.abc import Callable, Mapping, Sequence
+from typing import TYPE_CHECKING, Literal, NotRequired, ParamSpec, TypedDict, TypeVar
 
 from tracecat_registry._internal.constants import DEFAULT_NAMESPACE
 
 if TYPE_CHECKING:
     from tracecat_registry._internal.models import RegistrySecretType
+
+
+class RegistrySecretSpec(TypedDict):
+    """Lightweight dict shape matching ``RegistrySecret.model_dump()`` without importing pydantic."""
+
+    type: Literal["custom"]
+    name: str
+    keys: list[str]
+    optional_keys: NotRequired[list[str] | None]
+    optional: NotRequired[bool]
+    secret_type: NotRequired[str]
+
 
 P = ParamSpec("P")
 R = TypeVar("R")
@@ -21,7 +33,7 @@ def register(
     deprecated: str | None = None,
     namespace: str = DEFAULT_NAMESPACE,
     description: str,
-    secrets: list[RegistrySecretType] | None = None,
+    secrets: Sequence[RegistrySecretType | RegistrySecretSpec] | None = None,
     # Options
     include_in_schema: bool = True,
     requires_approval: bool = False,
@@ -109,7 +121,14 @@ def register(
                 "include_in_schema": include_in_schema,
                 "namespace": namespace,
                 "description": description,
-                "secrets": [s.model_dump() for s in secrets] if secrets else None,
+                "secrets": (
+                    [
+                        dict(s) if isinstance(s, Mapping) else s.model_dump()
+                        for s in secrets
+                    ]
+                    if secrets
+                    else None
+                ),
                 "requires_approval": requires_approval,
                 "required_entitlements": required_entitlements,
             },

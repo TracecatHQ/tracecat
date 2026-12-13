@@ -4,6 +4,7 @@ import asyncio
 import importlib
 import inspect
 import json
+import operator
 import os
 import re
 import sys
@@ -18,6 +19,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    HttpUrl,
     TypeAdapter,
     ValidationError,
     create_model,
@@ -951,7 +953,15 @@ def generate_model_from_function(
         manually_set_components: list[Component] = []
 
         if metadata := getattr(field_annotation, "__metadata__", None):
+            replaced_meta: list[Any] = []
+            meta_changed = False
             for meta in metadata:
+                # getattr: registry modules may attach a lightweight marker to defer importing pydantic.HttpUrl.
+                if getattr(meta, "__tracecat_pydantic_type__", None) == "HttpUrl":
+                    replaced_meta.append(HttpUrl)
+                    meta_changed = True
+                    continue
+                replaced_meta.append(meta)
                 match meta:
                     case Doc(documentation=doc):
                         field_info_kwargs["description"] = doc
@@ -965,6 +975,10 @@ def generate_model_from_function(
                     # can render specialized editors (code, textarea, etc).
                     case _ if isinstance(getattr(meta, "component_id", None), str):
                         manually_set_components.append(meta)
+            if meta_changed:
+                field_annotation = operator.getitem(
+                    Annotated, (raw_field_type, *replaced_meta)
+                )
 
         final_components = manually_set_components or components
         if final_components:
@@ -1021,22 +1035,23 @@ def _udf_slug_camelcase(func: F, namespace: str) -> str:
 
 def _enforce_restrictions(fn: FunctionType) -> FunctionType:
     """
-    Ensure that a function does not access os.environ, os.getenv, or import os.
+        Ensure that a function does not access os.environ, os.getenv, or import operator
+    import os.
 
-    Parameters
-    ----------
-    fn : FunctionType
-        The function to be checked.
+        Parameters
+        ----------
+        fn : FunctionType
+            The function to be checked.
 
-    Returns
-    -------
-    FunctionType
-        The original function if no access to os.environ, os.getenv, or imports os is found.
+        Returns
+        -------
+        FunctionType
+            The original function if no access to os.environ, os.getenv, or imports os is found.
 
-    Raises
-    ------
-    ValueError
-        If the function accesses os.environ, os.getenv, or imports os.
+        Raises
+        ------
+        ValueError
+            If the function accesses os.environ, os.getenv, or imports os.
     """
     code = fn.__code__
     names = code.co_names

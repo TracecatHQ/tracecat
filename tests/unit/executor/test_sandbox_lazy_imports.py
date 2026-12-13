@@ -1,0 +1,196 @@
+"""Unit tests for lazy sandbox imports, PEP 562 shims, and schema parity."""
+
+from __future__ import annotations
+
+import functools
+import inspect
+import json
+import subprocess
+import sys
+from typing import Annotated
+
+import pytest
+from pydantic import HttpUrl, ValidationError
+from typing_extensions import Doc
+
+from tracecat.executor import minimal_runner
+from tracecat.registry.repository import RegisterKwargs, generate_model_from_function
+
+
+def _imported_modules_in_subprocess(
+    import_stmt: str, probes: list[str]
+) -> dict[str, bool]:
+    """Run an import in a clean Python process and report which probes loaded."""
+    code = (
+        "import json, sys\n"
+        f"{import_stmt}\n"
+        f"probes = {probes!r}\n"
+        "print(json.dumps({name: (name in sys.modules) for name in probes}))\n"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", code],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return json.loads(proc.stdout)
+
+
+def test_core_transform_defers_heavy_imports() -> None:
+    loaded = _imported_modules_in_subprocess(
+        "import tracecat_registry.core.transform",
+        [
+            "pydantic",
+            "jsonpath_ng",
+            "meteorjson",
+            "tracecat_registry.types",
+            "tracecat_registry.ctx",
+            "tracecat_registry._internal.models",
+            "tracecat_registry._internal.safe_lambda",
+            "tracecat_registry._internal.flatten",
+        ],
+    )
+    assert loaded == dict.fromkeys(loaded, False)
+
+
+def test_core_http_defers_heavy_imports() -> None:
+    loaded = _imported_modules_in_subprocess(
+        "import tracecat_registry.core.http",
+        [
+            "pydantic",
+            "yaml",
+            "tenacity",
+            "jsonpath_ng",
+            "tracecat_registry.types",
+            "tracecat_registry.ctx",
+            "tracecat_registry._internal.models",
+            "tracecat_registry._internal.safe_lambda",
+        ],
+    )
+    assert loaded == dict.fromkeys(loaded, False)
+
+
+def test_minimal_runner_defers_stdlib_imports() -> None:
+    runner_path = minimal_runner.__file__
+    assert runner_path is not None
+    # Load minimal_runner.py directly (as the sandbox executes it) without
+    # triggering tracecat/__init__.py package imports.
+    code = (
+        "import importlib.util, json, sys\n"
+        f"spec = importlib.util.spec_from_file_location('minimal_runner_standalone', {runner_path!r})\n"
+        "mod = importlib.util.module_from_spec(spec)\n"
+        "spec.loader.exec_module(mod)\n"
+        "probes = ['math', 'pathlib']\n"
+        "bound = ['inspect', 're', 'warnings', 'json', 'math', 'pathlib']\n"
+        "print(json.dumps({\n"
+        "    'sys_modules': {name: (name in sys.modules) for name in probes},\n"
+        "    'module_dict': {name: (name in mod.__dict__) for name in bound},\n"
+        "}))\n"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", code],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    data = json.loads(proc.stdout)
+    assert data["sys_modules"] == {"math": False, "pathlib": False}
+    assert data["module_dict"] == dict.fromkeys(data["module_dict"], False)
+
+
+def test_tracecat_registry_lazy_getattr_shims() -> None:
+    import tracecat_registry
+
+    assert (
+        hasattr(tracecat_registry.types, "ActionType")
+        or tracecat_registry.types.__name__ == "tracecat_registry.types"
+    )
+    assert tracecat_registry.ctx.__name__ == "tracecat_registry.ctx"
+    assert tracecat_registry.logger is not None
+    assert tracecat_registry.RegistrySecret.__name__ == "RegistrySecret"
+
+    with pytest.raises(AttributeError):
+        _ = tracecat_registry.definitely_nonexistent_attr  # type: ignore[attr-defined]  # reason: testing __getattr__ fallback
+
+
+def test_core_http_lazy_secret_shims_match_specs() -> None:
+    from tracecat_registry.core import http
+
+    assert http.mtls_secret.model_dump() == http._MTLS_SECRET_SPEC
+    assert http.ca_cert_secret.model_dump() == http._CA_CERT_SECRET_SPEC
+    assert isinstance(http.TRACECAT__MAX_UPLOAD_FILES_COUNT, int)
+    assert isinstance(http.TRACECAT__MAX_FILE_SIZE_BYTES, int)
+    assert isinstance(http.TRACECAT__MAX_AGGREGATE_UPLOAD_SIZE_BYTES, int)
+
+    with pytest.raises(AttributeError):
+        _ = http.definitely_nonexistent_attr  # type: ignore[attr-defined]  # reason: testing __getattr__ fallback
+
+
+def test_minimal_runner_lazy_getattr_shims() -> None:
+    assert minimal_runner.re.compile("abc").match("abc") is not None
+    assert callable(minimal_runner.warnings.warn)
+
+    with pytest.raises(AttributeError):
+        _ = minimal_runner.definitely_nonexistent_attr  # type: ignore[attr-defined]  # reason: testing __getattr__ fallback
+
+
+def test_is_coroutine_function_handles_plain_marked_wrapped_and_partial() -> None:
+    def plain_sync(x: int) -> int:
+        return x
+
+    async def plain_async(x: int) -> int:
+        return x
+
+    @inspect.markcoroutinefunction
+    def marked_fn(x: int) -> int:
+        return x
+
+    @functools.wraps(plain_async)
+    def wrapped_async(x: int):
+        return plain_async(x)
+
+    for candidate in (
+        plain_sync,
+        plain_async,
+        marked_fn,
+        wrapped_async,
+        functools.partial(plain_async, 1),
+        functools.partial(marked_fn, 1),
+        functools.partial(plain_sync, 1),
+    ):
+        assert minimal_runner._is_coroutine_function(
+            candidate
+        ) is inspect.iscoroutinefunction(candidate)
+    assert minimal_runner._is_coroutine_function(plain_async) is True
+    assert minimal_runner._is_coroutine_function(marked_fn) is True
+    assert (
+        minimal_runner._is_coroutine_function(functools.partial(marked_fn, 1)) is True
+    )
+
+
+def test_http_request_url_marker_resolves_to_pydantic_http_url() -> None:
+    from tracecat_registry.core.http import http_request
+
+    def _ref_fn(
+        url: Annotated[str, Doc("The destination of the HTTP request"), HttpUrl],
+    ) -> None:
+        return None
+
+    kwargs = RegisterKwargs(namespace="core", description="HTTP request")
+    model, _, _ = generate_model_from_function(http_request, kwargs)
+    ref_model, _, _ = generate_model_from_function(_ref_fn, kwargs)
+
+    url_schema = model.model_json_schema()["properties"]["url"]
+    ref_url_schema = ref_model.model_json_schema()["properties"]["url"]
+    assert url_schema == ref_url_schema
+    assert url_schema["format"] == "uri"
+    assert url_schema["minLength"] == 1
+    assert url_schema["maxLength"] == 2083
+
+    valid = model.model_validate({"url": "https://example.com/path", "method": "GET"})
+    assert str(valid.model_dump()["url"]) == "https://example.com/path"
+
+    with pytest.raises(ValidationError):
+        model.model_validate({"url": None, "method": "GET"})
+    with pytest.raises(ValidationError):
+        ref_model.model_validate({"url": None})

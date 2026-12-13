@@ -15,26 +15,22 @@ from __future__ import annotations
 import contextlib
 import errno
 import importlib
-import inspect
-import json
-import math
 import os
-import re
 import resource
 import signal
 import sys
 import threading
 import time
-import warnings
 from collections.abc import Callable, Coroutine, Mapping
-from pathlib import Path
 from types import ModuleType
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 if TYPE_CHECKING:
+    import re
     from collections.abc import Sequence
     from importlib.abc import Loader
     from importlib.machinery import ModuleSpec
+    from pathlib import Path
 
 # Only import what we absolutely need - no tracecat imports!
 # Prefer orjson for performance (4-12x faster), fall back to stdlib json
@@ -113,6 +109,8 @@ def _is_tenant_busy(response: Any) -> bool:
 
 def _tenant_busy_delay(response: Any, retries: int) -> float:
     """Jittered backoff from ``Retry-After`` (capped at 10 s) up, as the SDK does."""
+    import math  # Lazy import: only needed on 429/503 retry backoff
+
     try:
         floor = float(response.headers.get("Retry-After", "1"))
     except ValueError:
@@ -443,7 +441,9 @@ def _emit_suppressed_output_notice(
     )
 
     try:
-        warnings.warn(message, RuntimeWarning, stacklevel=2)
+        warnings_mod = globals().get("warnings") or importlib.import_module("warnings")
+
+        warnings_mod.warn(message, RuntimeWarning, stacklevel=2)
     except Exception:
         try:
             sys.stderr.write(f"{message}\n")
@@ -538,6 +538,8 @@ def _run_udf(
             _normalize_secret_context(secret_env)
         )
     except ImportError:
+        import warnings  # Lazy import: only needed when registry secrets module is missing
+
         warnings.warn(
             "Could not import tracecat_registry._internal.secrets - "
             "secrets may not be available to actions",
@@ -554,10 +556,10 @@ def _run_udf(
         fn = getattr(mod, function_name)
         _phase_ns["imported"] = time.time_ns()
 
-        # Check if async without importing asyncio for sync UDFs; inspect is
-        # already loaded by orjson/dataclasses.
-        if inspect.iscoroutinefunction(fn):
-            import asyncio
+        # Check if async without importing inspect (dis/opcode/tokenize) for
+        # plain functions; fall back to inspect for wrapped/partial callables.
+        if _is_coroutine_function(fn):
+            import asyncio  # Lazy import: only needed for async UDFs
 
             return asyncio.run(_await_with_timeout(fn(**args), timeout_seconds))
         else:
@@ -569,6 +571,22 @@ def _run_udf(
             registry_secrets.reset_context(secrets_token)
         # Clean up environment variables
         _clear_env_secrets(secret_env)
+
+
+_CO_COROUTINE = 0x80
+
+
+def _is_coroutine_function(fn: Any) -> bool:
+    """Detect async UDFs (including marked/partial callables) without eager inspect."""
+    if hasattr(fn, "_is_coroutine_marker"):
+        return True
+    # getattr: arbitrary callables (partials, callable objects) may not expose __code__.
+    code = getattr(fn, "__code__", None)
+    if code is not None and not hasattr(fn, "__wrapped__"):
+        return bool(code.co_flags & _CO_COROUTINE)
+    import inspect  # Lazy import: fallback for wrapped or partial callables
+
+    return inspect.iscoroutinefunction(fn)
 
 
 def _stringify_secret_env_value(key: str, value: Any) -> str | None:
@@ -608,6 +626,10 @@ def _clear_env_secrets(secret_env: Mapping[str, Any]) -> None:
 def _collect_secret_mask_values(secret_env: Mapping[str, Any]) -> set[str]:
     """Normalize env values into mask candidates, failing closed on bad __str__."""
     mask_values: set[str] = set()
+    if not secret_env:
+        return mask_values
+    import json  # Lazy import: only needed when secrets must be JSON-escaped for masking
+
     for key, value in secret_env.items():
         if not (secret_str := _stringify_secret_env_value(key, value)):
             continue
@@ -648,11 +670,13 @@ def main_minimal(input_data: dict[str, Any]) -> dict[str, Any]:
         if not text or not mask_values:
             return text
         if mask_pattern is None:
+            re_mod = globals().get("re") or importlib.import_module("re")
+
             # Successful, quiet actions never need a diagnostic matcher.
             # Include the replacement token to keep short-mask passes idempotent.
-            mask_pattern = re.compile(
+            mask_pattern = re_mod.compile(
                 "|".join(
-                    re.escape(value)
+                    re_mod.escape(value)
                     for value in sorted(mask_values | {"***"}, key=len, reverse=True)
                     if value
                 )
@@ -901,14 +925,22 @@ def _resource_limit_envelope(
     }
 
 
-def write_result_file(output_path: Path, result_bytes: bytes) -> None:
+def write_result_file(output_path: Path | str, result_bytes: bytes) -> None:
     """Replace a result that exceeds RLIMIT_FSIZE with a small error envelope."""
+
+    def _write(data: bytes) -> None:
+        if isinstance(output_path, str):
+            with open(output_path, "wb") as handle:
+                handle.write(data)
+        else:
+            output_path.write_bytes(data)
+
     try:
-        output_path.write_bytes(result_bytes)
+        _write(result_bytes)
     except OSError as exc:
         if exc.errno != errno.EFBIG:
             raise
-        output_path.write_bytes(
+        _write(
             json_dumps(_resource_limit_envelope("file_size", action_name="<unknown>"))
         )
 
@@ -962,6 +994,15 @@ def _enforce_nproc_limit() -> None:
         ) from exc
 
 
+def __getattr__(name: str) -> Any:
+    """Lazy module attributes for callers/tests expecting ``re`` or ``warnings``."""
+    if name in ("re", "warnings"):
+        mod = importlib.import_module(name)
+        globals()[name] = mod
+        return mod
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
 if __name__ == "__main__":
     """Standalone entry point for subprocess execution."""
     import sys
@@ -982,16 +1023,17 @@ if __name__ == "__main__":
     _enforce_nproc_limit()
 
     # Determine input source: file (sandbox) or stdin (direct)
-    input_path = Path("/work/input.json")
-    output_path = Path("/work/result.json")
+    input_path_str = "/work/input.json"
+    output_path_str = "/work/result.json"
 
     # A large enough payload can exhaust the cap while it is being read or
     # decoded, before main_minimal's handlers exist. Dying here would leave no
     # result.json and report a generic workload failure for what really was
     # the memory limit.
     try:
-        if input_path.exists():
-            input_data = json_loads(input_path.read_bytes())
+        if os.path.exists(input_path_str):
+            with open(input_path_str, "rb") as _f:
+                input_data = json_loads(_f.read())
             use_file_io = True
         else:
             input_bytes = sys.stdin.buffer.read()
@@ -1007,8 +1049,9 @@ if __name__ == "__main__":
                 action_name="<unknown>",
             )
         )
-        if input_path.exists():
-            output_path.write_bytes(envelope)
+        if os.path.exists(input_path_str):
+            with open(output_path_str, "wb") as _f:
+                _f.write(envelope)
         else:
             sys.stdout.buffer.write(envelope)
             sys.stdout.buffer.flush()
@@ -1026,7 +1069,7 @@ if __name__ == "__main__":
     result_bytes = serialize_result(result, input_data)
 
     if use_file_io:
-        write_result_file(output_path, result_bytes)
+        write_result_file(output_path_str, result_bytes)
     else:
         sys.stdout.buffer.write(result_bytes)
         sys.stdout.buffer.flush()

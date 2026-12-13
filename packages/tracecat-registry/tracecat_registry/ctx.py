@@ -19,7 +19,6 @@ namespace.
 
 from __future__ import annotations
 
-import inspect
 from collections.abc import Awaitable, Callable
 from typing import Any, TypeVar
 
@@ -66,6 +65,8 @@ class _SyncCallable:
         self._func = func
 
     def __call__(self, *args: Any, **kwargs: Any) -> Any:
+        import inspect  # Lazy import: avoid dis/opcode/tokenize cost unless sync wrapper runs
+
         result = self._func(*args, **kwargs)
         if inspect.isawaitable(result):
             if _is_in_running_loop():
