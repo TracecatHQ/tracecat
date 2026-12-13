@@ -11,8 +11,10 @@ set for related Python packages in this repo.
   Exception: a heavy optional SDK that only some pods use (cloud SDKs,
   `saml2`, `paramiko`, `fido2`, `polyfile`, `PyGithub` and similar) may be
   imported at its call site when import-RSS measurements show the saving.
-  Put a one-line comment on the import saying why, and keep type-only uses
-  under `if TYPE_CHECKING:`.
+  Also `tracecat/executor/minimal_runner.py`, which starts once per sandboxed
+  action: a call-site import is fine there when per-run startup measurements
+  show the saving. Put a one-line comment on the import saying why, and keep
+  type-only uses under `if TYPE_CHECKING:`.
 - Use `uv run` for Python commands and tests.
 - Use `uv pip install` for package installation.
 - Avoid `type: ignore`. If imports are cyclical, prefer `if TYPE_CHECKING:`.

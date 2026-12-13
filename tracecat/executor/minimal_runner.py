@@ -17,6 +17,7 @@ import errno
 import importlib
 import io
 import json
+import math
 import os
 import re
 import resource
@@ -116,8 +117,6 @@ def _is_tenant_busy(response: Any) -> bool:
 
 def _tenant_busy_delay(response: Any, retries: int) -> float:
     """Jittered backoff from ``Retry-After`` (capped at 10 s) up, as the SDK does."""
-    import math  # Lazy import: only needed on 429/503 retry backoff
-
     try:
         floor = float(response.headers.get("Retry-After", "1"))
     except ValueError:

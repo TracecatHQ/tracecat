@@ -90,8 +90,8 @@ def test_minimal_runner_defers_stdlib_imports() -> None:
         f"spec = importlib.util.spec_from_file_location('minimal_runner_standalone', {runner_path!r})\n"
         "mod = importlib.util.module_from_spec(spec)\n"
         "spec.loader.exec_module(mod)\n"
-        "probes = ['math', 'pathlib']\n"
-        "bound = ['inspect', 'math', 'pathlib']\n"
+        "probes = ['pathlib']\n"
+        "bound = ['inspect', 'pathlib']\n"
         "print(json.dumps({\n"
         "    'sys_modules': {name: (name in sys.modules) for name in probes},\n"
         "    'module_dict': {name: (name in mod.__dict__) for name in bound},\n"
@@ -104,7 +104,7 @@ def test_minimal_runner_defers_stdlib_imports() -> None:
         text=True,
     )
     data = json.loads(proc.stdout)
-    assert data["sys_modules"] == {"math": False, "pathlib": False}
+    assert data["sys_modules"] == {"pathlib": False}
     assert data["module_dict"] == dict.fromkeys(data["module_dict"], False)
 
 
