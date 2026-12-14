@@ -833,11 +833,34 @@ async def test_enrich_discovered_ollama_models_merges_api_show(
     assert facts.supports_reasoning is True
     assert facts.supports_vision is False
 
-    # Ollama models whose capabilities omit thinking/vision explicitly record False.
+    # Ollama models whose capabilities omit thinking/vision explicitly record False
+    # and emit off-only reasoning levels so non-thinking models never receive think=True.
     plain_facts = extract_server_reported_facts(result.models[1])
     assert plain_facts.max_input_tokens == 32_768
     assert plain_facts.supports_reasoning is False
     assert plain_facts.supports_vision is False
+    assert plain_facts.reasoning_levels == (ReasoningLevel.OFF,)
+
+    from tracecat.agent.catalog.server_facts import decode_ollama_facts
+    from tracecat.agent.gateway_reasoning import (
+        send_reasoning_level_as_provider_parameter,
+    )
+
+    # Gateway omits ``think`` when Ollama discovery reported no thinking capability.
+    request_data: dict[str, object] = {"reasoning_effort": "high"}
+    send_reasoning_level_as_provider_parameter(
+        request_data,
+        "ollama/llama3:8b",
+        model_facts=plain_facts,
+    )
+    assert "think" not in request_data
+    assert "reasoning_effort" not in request_data
+
+    # Genuinely unknown capabilities (no ``capabilities`` list) keep reasoning_levels=None.
+    unknown_facts = decode_ollama_facts({"model_info": {"llama.context_length": 8192}})
+    assert unknown_facts.max_input_tokens == 8192
+    assert unknown_facts.supports_reasoning is None
+    assert unknown_facts.reasoning_levels is None
 
 
 @pytest.mark.anyio

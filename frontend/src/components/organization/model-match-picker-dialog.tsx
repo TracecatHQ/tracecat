@@ -12,7 +12,15 @@ import {
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { CheckIndicator } from "@/components/ui/check-indicator"
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
+import {
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 import { Kbd } from "@/components/ui/kbd"
 import { toast } from "@/components/ui/use-toast"
 import { useDebounce } from "@/hooks"
@@ -400,7 +408,7 @@ export function ModelMatchPickerDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       {open && entry ? (
         <DialogContent
-          aria-describedby={undefined}
+          size="xl"
           onOpenAutoFocus={(event) => {
             event.preventDefault()
             openerRef.current =
@@ -413,11 +421,8 @@ export function ModelMatchPickerDialog({
             event.preventDefault()
             openerRef.current?.focus()
           }}
-          className="flex h-[min(86dvh,720px)] w-[min(94vw,960px)] max-w-none flex-col gap-0 overflow-hidden p-0 shadow-none [&>button]:hidden"
+          className="w-[min(94vw,960px)] max-w-none"
         >
-          <DialogTitle className="sr-only">
-            Match bundled catalog model
-          </DialogTitle>
           <PickerBody
             entry={entry}
             onClear={onClear}
@@ -688,79 +693,82 @@ function PickerBody({
 
   return (
     <>
-      <div className="flex shrink-0 flex-col gap-1 border-b px-4 py-3">
+      <DialogHeader>
         <div className="flex flex-wrap items-center gap-2">
-          <p className="text-sm font-medium">Match bundled model</p>
+          <DialogTitle>Match bundled model</DialogTitle>
           <Badge variant="outline">{entry.model_name}</Badge>
           <Badge variant="secondary">{entry.model_provider}</Badge>
         </div>
-        <p className="text-xs text-muted-foreground">
+        <DialogDescription>
           Confirming a match applies that provider entry&apos;s per-token rates,
           fallback limits, and reasoning levels. Server-reported limits always
           take precedence.
-        </p>
+        </DialogDescription>
+      </DialogHeader>
+
+      <DialogBody className="gap-0 p-0">
         {isStoredMatchUnavailable ? (
-          <p className="text-xs text-amber-600 dark:text-amber-400">
+          <div className="shrink-0 border-b px-4 py-2 text-xs text-amber-600 dark:text-amber-400">
             Previously matched entry ({entry.matched_model_id}) is no longer in
             the bundled catalog; this row currently has no price or inherited
             facts.
-          </p>
+          </div>
         ) : null}
-      </div>
 
-      <div className="flex h-12 shrink-0 items-center gap-3 border-b px-4">
-        <Search className="size-4 text-muted-foreground" />
-        <input
-          ref={searchRef}
-          aria-label="Search bundled models and providers"
-          value={queryInput}
-          onChange={(event) => {
-            setQueryInput(event.target.value)
-            setProviderFilter(PROVIDER_ALL)
-          }}
-          placeholder="Search bundled models or providers (for example Claude, DeepInfra, OpenRouter)..."
-          className="h-9 min-w-0 flex-1 border-0 bg-transparent text-sm outline-none focus-visible:ring-0"
-        />
-        {isFetching ? (
-          <Loader2 className="size-4 animate-spin text-muted-foreground" />
-        ) : null}
-        <Kbd>esc</Kbd>
-      </div>
-
-      <div className="flex min-h-0 flex-1">
-        <nav
-          aria-label="Model providers"
-          className="w-48 shrink-0 overflow-y-auto border-r py-2 md:w-60"
-        >
-          {providerOptions.map((option) => {
-            const active = effectiveProviderFilter === option.id
-            return (
-              <button
-                key={option.id}
-                type="button"
-                aria-current={active ? "true" : undefined}
-                onClick={() => setProviderFilter(option.id)}
-                className={cn(
-                  "flex h-9 w-full items-center justify-between gap-2 px-4 text-left text-xs hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
-                  active && "bg-muted font-medium"
-                )}
-              >
-                <span className="truncate">{option.label}</span>
-                <span className="shrink-0 tabular-nums text-muted-foreground">
-                  {option.count}
-                </span>
-              </button>
-            )
-          })}
-        </nav>
-
-        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-          {renderCandidatePane()}
+        <div className="flex h-12 shrink-0 items-center gap-3 border-b px-4">
+          <Search className="size-4 text-muted-foreground" />
+          <input
+            ref={searchRef}
+            aria-label="Search bundled models and providers"
+            value={queryInput}
+            onChange={(event) => {
+              setQueryInput(event.target.value)
+              setProviderFilter(PROVIDER_ALL)
+            }}
+            placeholder="Search bundled models or providers (for example Claude, DeepInfra, OpenRouter)..."
+            className="h-9 min-w-0 flex-1 border-0 bg-transparent text-sm outline-none focus-visible:ring-0"
+          />
+          {isFetching ? (
+            <Loader2 className="size-4 animate-spin text-muted-foreground" />
+          ) : null}
+          <Kbd>esc</Kbd>
         </div>
-      </div>
 
-      <div className="flex shrink-0 flex-wrap items-center gap-2 border-t px-4 py-3 text-xs">
-        <span className="min-w-0 flex-1 truncate text-muted-foreground">
+        <div className="flex min-h-0 flex-1">
+          <nav
+            aria-label="Model providers"
+            className="w-48 shrink-0 overflow-y-auto border-r py-2 md:w-60"
+          >
+            {providerOptions.map((option) => {
+              const active = effectiveProviderFilter === option.id
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  aria-current={active ? "true" : undefined}
+                  onClick={() => setProviderFilter(option.id)}
+                  className={cn(
+                    "flex h-9 w-full items-center justify-between gap-2 px-4 text-left text-xs hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+                    active && "bg-muted font-medium"
+                  )}
+                >
+                  <span className="truncate">{option.label}</span>
+                  <span className="shrink-0 tabular-nums text-muted-foreground">
+                    {option.count}
+                  </span>
+                </button>
+              )
+            })}
+          </nav>
+
+          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+            {renderCandidatePane()}
+          </div>
+        </div>
+      </DialogBody>
+
+      <DialogFooter>
+        <span className="mr-auto min-w-0 truncate text-xs text-muted-foreground">
           {getFooterSummary()}
         </span>
         {entry.matched_model_id ? (
@@ -782,15 +790,6 @@ function PickerBody({
         <Button
           type="button"
           size="sm"
-          variant="outline"
-          disabled={submitting !== null}
-          onClick={() => onOpenChange(false)}
-        >
-          Cancel
-        </Button>
-        <Button
-          type="button"
-          size="sm"
           disabled={!canConfirm}
           onClick={() => {
             void handleConfirm()
@@ -801,7 +800,7 @@ function PickerBody({
           ) : null}
           Confirm match
         </Button>
-      </div>
+      </DialogFooter>
     </>
   )
 }

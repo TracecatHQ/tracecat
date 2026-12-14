@@ -86,11 +86,14 @@ def decode_openrouter_facts(payload: Mapping[str, Any]) -> CatalogModelFacts:
 def decode_litellm_facts(model_info: Mapping[str, Any]) -> CatalogModelFacts:
     """Decode LiteLLM ``/model/info`` ``model_info`` mapping into ``CatalogModelFacts``."""
     parsed = CatalogModelFacts.from_metadata(model_info)
+    updates: dict[str, Any] = {}
     if parsed.max_output_tokens is None:
         max_tokens = positive_int(model_info.get("max_tokens"))
         if max_tokens is not None:
-            return replace(parsed, max_output_tokens=max_tokens)
-    return parsed
+            updates["max_output_tokens"] = max_tokens
+    if parsed.supports_reasoning is False and parsed.reasoning_levels is None:
+        updates["reasoning_levels"] = (ReasoningLevel.OFF,)
+    return replace(parsed, **updates) if updates else parsed
 
 
 def decode_ollama_facts(payload: Mapping[str, Any]) -> CatalogModelFacts:
@@ -98,6 +101,7 @@ def decode_ollama_facts(payload: Mapping[str, Any]) -> CatalogModelFacts:
     max_input: int | None = None
     supports_reasoning: bool | None = None
     supports_vision: bool | None = None
+    reasoning_levels: tuple[ReasoningLevel, ...] | None = None
 
     ollama_info = payload.get("model_info")
     if isinstance(ollama_info, Mapping):
@@ -111,10 +115,13 @@ def decode_ollama_facts(payload: Mapping[str, Any]) -> CatalogModelFacts:
         cap_set = {c.lower() for c in capabilities if isinstance(c, str)}
         supports_reasoning = "thinking" in cap_set
         supports_vision = "vision" in cap_set
+        if not supports_reasoning:
+            reasoning_levels = (ReasoningLevel.OFF,)
     return CatalogModelFacts(
         max_input_tokens=max_input,
         supports_reasoning=supports_reasoning,
         supports_vision=supports_vision,
+        reasoning_levels=reasoning_levels,
     )
 
 
