@@ -1871,6 +1871,18 @@ drops a month once all of it is older than this, so up to a month more than
 this is kept. Session totals in ``agent_session_usage`` are not dropped.
 """
 
+TRACECAT__TRIGGER_EMISSION_RECEIPT_RETENTION_DAYS = max(
+    8, int(os.environ.get("TRACECAT__TRIGGER_EMISSION_RECEIPT_RETENTION_DAYS") or 8)
+)
+"""Days of trigger emission receipts to keep. Defaults to 8 (minimum 8).
+
+Receipts deduplicate event-queue deliveries. The relay rejects emissions older
+than 7 days, so keeping at least 8 days ensures a receipt is never deleted
+while a retry or operator redrive could still admit the same emission, with a
+1-day buffer for clock skew. An hourly background workflow deletes rows older
+than this in bounded batches.
+"""
+
 TRACECAT__CASE_TRIGGER_DISPATCH_CONCURRENCY = max(
     1, int(os.environ.get("TRACECAT__CASE_TRIGGER_DISPATCH_CONCURRENCY") or 8)
 )

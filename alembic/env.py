@@ -99,7 +99,6 @@ target_metadata = models.Base.metadata
 
 
 _AGENT_USAGE_EVENT_PARTITION = re.compile(r"agent_usage_event_(default|p\d{6})")
-_TRIGGER_RECEIPT_PARTITION = re.compile(r"trigger_receipt_p\d{8}")
 
 
 def include_object(
@@ -109,8 +108,7 @@ def include_object(
     reflected: bool,
     _compare_to: object,
 ) -> bool:
-    """Leave out the partitions of ``table_row_change``, ``agent_usage_event`` and
-    ``trigger_receipt``.
+    """Leave out the partitions of ``table_row_change`` and ``agent_usage_event``.
 
     They are created and dropped at runtime, so no model describes them.
     """
@@ -121,7 +119,6 @@ def include_object(
         and (
             name.startswith("table_row_change_")
             or _AGENT_USAGE_EVENT_PARTITION.fullmatch(name) is not None
-            or _TRIGGER_RECEIPT_PARTITION.fullmatch(name) is not None
         )
     )
 

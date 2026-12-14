@@ -192,7 +192,6 @@ def _trigger_installed(conn: Any, trigger_name: str, table_name: str) -> bool:
 
 TABLE_ROW_CHANGES_MIGRATION = _MIGRATIONS / "ac95f89a8d1d_add_table_row_changes.py"
 AGENT_USAGE_MIGRATION = _MIGRATIONS / "c4e7a2d91b05_add_agent_usage_ledger.py"
-TRIGGER_RECEIPT_MIGRATION = _MIGRATIONS / "ad0bdfe0d0e8_add_trigger_receipt.py"
 
 
 def _install_partitioned_table(
@@ -202,7 +201,6 @@ def _install_partitioned_table(
     migration_path: Path,
     enable_rls: Callable[[str], str],
     disable_rls: Callable[[str], str],
-    default_partition: bool = True,
 ) -> None:
     """Install the policy, partitions and partition function of a partitioned table.
 
@@ -229,8 +227,7 @@ def _install_partitioned_table(
     # an earlier setup stopped partway.
     conn.execute(text(disable_rls(table)))
     conn.execute(text(enable_rls(table)))
-    if default_partition:
-        conn.execute(text(migration.DEFAULT_PARTITION_SQL))
+    conn.execute(text(migration.DEFAULT_PARTITION_SQL))
     conn.execute(text(migration.PARTITION_FUNCTION_SQL))
     conn.execute(text(migration.PARTITION_FUNCTION_PRIVILEGES_SQL))
     conn.execute(text(migration.CREATE_PARTITIONS_SQL))
@@ -250,14 +247,6 @@ def _install_partitioned_tables(conn: Any) -> None:
         migration_path=AGENT_USAGE_MIGRATION,
         enable_rls=enable_org_optional_workspace_table_rls,
         disable_rls=disable_org_optional_workspace_table_rls,
-    )
-    _install_partitioned_table(
-        conn,
-        table="trigger_receipt",
-        migration_path=TRIGGER_RECEIPT_MIGRATION,
-        enable_rls=enable_workspace_table_rls,
-        disable_rls=disable_workspace_table_rls,
-        default_partition=False,
     )
 
 

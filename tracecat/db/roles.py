@@ -623,7 +623,6 @@ def owner_statements(roles: RoleNames = DEFAULT_ROLES) -> list[str]:
             for function in (
                 "public.maintain_table_row_change_partitions(integer, integer)",
                 "public.maintain_agent_usage_event_partitions(integer, integer)",
-                "public.maintain_trigger_receipt_partitions(integer, integer)",
             )
         ),
         f"GRANT SELECT ON ALL TABLES IN SCHEMA public TO {ro};",

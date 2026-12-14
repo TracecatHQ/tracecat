@@ -62,7 +62,11 @@ from tracecat.triggers.managed_sns.reconciler import (
     reconcile_managed_sns_batch,
     wait_for_managed_sns_work,
 )
-from tracecat.triggers.receipt_partitions import trigger_receipt_partitions_lifespan
+from tracecat.triggers.receipt_retention import (
+    TriggerEmissionReceiptRetentionWorkflow,
+    prune_trigger_emission_receipts_activity,
+    trigger_receipt_retention_schedule_lifespan,
+)
 from tracecat.workflow.schedules.starter import (
     ScheduleTriggerWorkflow,
     start_schedule_targets,
@@ -94,6 +98,7 @@ BACKGROUND_WORKFLOWS: tuple[type, ...] = (
     ManagedSnsReconciler,
     ScheduleTriggerWorkflow,
     CaseDurationMoveWorkflow,
+    TriggerEmissionReceiptRetentionWorkflow,
 )
 
 
@@ -140,6 +145,7 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
                     case_event_change_backfill_activity,
                     move_case_duration_definitions_activity,
                     case_duration_move_done_activity,
+                    prune_trigger_emission_receipts_activity,
                 ],
                 max_concurrent_activities=config.TRACECAT__BACKGROUND_MAX_CONCURRENT_ACTIVITIES,
                 disable_eager_activity_execution=True,
@@ -149,7 +155,9 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
             row_change_partitions_lifespan(),
             case_duration_move_lifespan(client, config.TRACECAT__BACKGROUND_QUEUE),
             agent_usage_event_partitions_lifespan(),
-            trigger_receipt_partitions_lifespan(),
+            trigger_receipt_retention_schedule_lifespan(
+                client, config.TRACECAT__BACKGROUND_QUEUE
+            ),
             response_activity_lifespan(client),
             case_trigger_dispatcher_lifespan(client, config.TRACECAT__BACKGROUND_QUEUE),
             trigger_event_dispatcher_lifespan(
