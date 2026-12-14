@@ -66,20 +66,28 @@ def test_core_transform_defers_heavy_imports() -> None:
 
 
 def test_core_http_defers_heavy_imports() -> None:
+    loaded = _imported_modules_in_subprocess(
+        "import tracecat_registry.core.http",
+        [
+            "pydantic",
+            "yaml",
+            "tenacity",
+            "jsonpath_ng",
+            "tracecat_registry.types",
+            "tracecat_registry.ctx",
+            "tracecat_registry._internal.models",
+            "tracecat_registry._internal.safe_lambda",
+        ],
+    )
+    assert loaded == dict.fromkeys(loaded, False)
+
+
+def test_models_defers_validator_and_oauth_build() -> None:
     code = (
-        "import json, sys\n"
-        "import tracecat_registry.core.http\n"
+        "import json\n"
         "import tracecat_registry._internal.models as models\n"
-        "probes = [\n"
-        "    'yaml',\n"
-        "    'tenacity',\n"
-        "    'jsonpath_ng',\n"
-        "    'tracecat_registry.types',\n"
-        "    'tracecat_registry.ctx',\n"
-        "    'tracecat_registry._internal.safe_lambda',\n"
-        "]\n"
+        "models.RegistrySecret(name='demo', keys=['API_KEY'])\n"
         "print(json.dumps({\n"
-        "    'sys_modules': {name: (name in sys.modules) for name in probes},\n"
         "    'validator_materialized': 'RegistrySecretTypeValidator' in models.__dict__,\n"
         "    'oauth_model_built': models.RegistryOAuthSecret.__pydantic_complete__,\n"
         "}))\n"
@@ -91,7 +99,6 @@ def test_core_http_defers_heavy_imports() -> None:
         text=True,
     )
     data = json.loads(proc.stdout)
-    assert data["sys_modules"] == dict.fromkeys(data["sys_modules"], False)
     assert data["validator_materialized"] is False
     assert data["oauth_model_built"] is False
 
@@ -139,18 +146,67 @@ def test_tracecat_registry_lazy_getattr_shims() -> None:
         _ = tracecat_registry.definitely_nonexistent_attr  # type: ignore[attr-defined]  # reason: testing __getattr__ fallback
 
 
-def test_core_http_secrets_and_lazy_config_shims() -> None:
+def test_core_http_tls_secret_metadata_parity() -> None:
     import tracecat_registry
     from tracecat_registry import RegistrySecret
     from tracecat_registry.core import http
 
-    assert isinstance(http.mtls_secret, RegistrySecret)
-    assert isinstance(http.ca_cert_secret, RegistrySecret)
-    assert http.mtls_secret.name == "mtls"
-    assert http.ca_cert_secret.name == "ca_cert"
+    assert not hasattr(tracecat_registry, "_register_udf")
+
+    expected = [
+        RegistrySecret(
+            name="mtls",
+            keys=["TLS_CERTIFICATE", "TLS_PRIVATE_KEY"],
+            optional=True,
+            secret_type="mtls",
+        ).model_dump(),
+        RegistrySecret(
+            name="ca_cert",
+            keys=["CA_CERTIFICATE"],
+            optional=True,
+            secret_type="ca_cert",
+        ).model_dump(),
+    ]
+
+    req_secrets = getattr(http.http_request, "__tracecat_udf_kwargs")["secrets"]
+    poll_secrets = getattr(http.http_poll, "__tracecat_udf_kwargs")["secrets"]
+    assert req_secrets == expected
+    assert poll_secrets == expected
+    # Each action must receive fresh dicts and key lists (no shared mutable state).
+    assert req_secrets is not poll_secrets
+    assert req_secrets[0] is not poll_secrets[0]
+    assert req_secrets[0]["keys"] is not poll_secrets[0]["keys"]
+    assert req_secrets[1] is not poll_secrets[1]
+    assert req_secrets[1]["keys"] is not poll_secrets[1]["keys"]
+
+
+def test_core_http_secrets_and_lazy_config_shims() -> None:
+    import tracecat_registry
+    from tracecat_registry import RegistrySecret
+    from tracecat_registry.core import http
+    from tracecat_registry.core.http import ca_cert_secret, mtls_secret
+
+    assert "mtls_secret" in dir(http)
+    assert "ca_cert_secret" in dir(http)
+    assert isinstance(mtls_secret, RegistrySecret)
+    assert isinstance(ca_cert_secret, RegistrySecret)
+    assert http.mtls_secret is mtls_secret
+    assert http.ca_cert_secret is ca_cert_secret
+    assert mtls_secret.name == "mtls"
+    assert ca_cert_secret.name == "ca_cert"
     assert isinstance(http.TRACECAT__MAX_UPLOAD_FILES_COUNT, int)
     assert isinstance(http.TRACECAT__MAX_FILE_SIZE_BYTES, int)
     assert isinstance(http.TRACECAT__MAX_AGGREGATE_UPLOAD_SIZE_BYTES, int)
+
+    reloaded = importlib.reload(http)
+    assert "mtls_secret" not in reloaded.__dict__
+    assert "ca_cert_secret" not in reloaded.__dict__
+    assert isinstance(reloaded.mtls_secret, RegistrySecret)
+    assert isinstance(reloaded.ca_cert_secret, RegistrySecret)
+    assert reloaded.mtls_secret is not mtls_secret
+    assert reloaded.mtls_secret == mtls_secret
+    assert reloaded.ca_cert_secret is not ca_cert_secret
+    assert reloaded.ca_cert_secret == ca_cert_secret
 
     validated = tracecat_registry.RegistrySecretTypeValidator.validate_python(
         {"name": "ca_cert", "keys": ["CA_CERTIFICATE"], "secret_type": "ca_cert"}

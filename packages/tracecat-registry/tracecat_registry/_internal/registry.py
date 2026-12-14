@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import TYPE_CHECKING, ParamSpec, TypeVar
+from typing import TYPE_CHECKING, Any, ParamSpec, TypeVar
 
 from tracecat_registry._internal.constants import DEFAULT_NAMESPACE
 
@@ -10,6 +10,52 @@ if TYPE_CHECKING:
 
 P = ParamSpec("P")
 R = TypeVar("R")
+
+
+def _register_udf(
+    *,
+    default_title: str | None = None,
+    display_group: str | None = None,
+    doc_url: str | None = None,
+    author: str | None = None,
+    deprecated: str | None = None,
+    namespace: str = DEFAULT_NAMESPACE,
+    description: str,
+    secrets_factory: Callable[[], list[dict[str, Any]]] | None = None,
+    include_in_schema: bool = True,
+    requires_approval: bool = False,
+    required_entitlements: list[str] | None = None,
+) -> Callable[[Callable[P, R]], Callable[P, R]]:
+    """Internal decorator factory that owns ``__tracecat_udf_kwargs`` assignment."""
+
+    def decorator_register(fn: Callable[P, R]) -> Callable[P, R]:
+        if not callable(fn):
+            raise ValueError("The provided object is not callable.")
+
+        key = f"{namespace}.{fn.__name__}"  # ty: ignore[missing-attribute]  # reason: Callable[P, R] does not statically declare __name__
+
+        setattr(fn, "__tracecat_udf", True)
+        setattr(fn, "__tracecat_udf_key", key)
+        setattr(
+            fn,
+            "__tracecat_udf_kwargs",
+            {
+                "default_title": default_title,
+                "display_group": display_group,
+                "doc_url": doc_url,
+                "author": author,
+                "deprecated": deprecated,
+                "include_in_schema": include_in_schema,
+                "namespace": namespace,
+                "description": description,
+                "secrets": secrets_factory() if secrets_factory else None,
+                "requires_approval": requires_approval,
+                "required_entitlements": required_entitlements,
+            },
+        )
+        return fn
+
+    return decorator_register
 
 
 def register(
@@ -69,51 +115,18 @@ def register(
     The decorated function will be wrapped to handle argument validation and secret injection.
     Both synchronous and asynchronous functions are supported.
     """
-
-    def decorator_register(fn: Callable[P, R]) -> Callable[P, R]:
-        """The decorator function to register a new UDF.
-
-        This inner function handles the actual registration process for a given function.
-
-        Parameters
-        ----------
-        fn : Callable[P, R]
-            The function to be registered as a UDF.
-
-        Returns
-        -------
-        Callable[P, R]
-            The wrapped and registered UDF function.
-
-        Raises
-        ------
-        ValueError
-            If the UDF key is already registered or if the provided object is not callable.
-        """
-        if not callable(fn):
-            raise ValueError("The provided object is not callable.")
-
-        key = f"{namespace}.{fn.__name__}"  # ty: ignore[missing-attribute]
-
-        setattr(fn, "__tracecat_udf", True)
-        setattr(fn, "__tracecat_udf_key", key)
-        setattr(
-            fn,
-            "__tracecat_udf_kwargs",
-            {
-                "default_title": default_title,
-                "display_group": display_group,
-                "doc_url": doc_url,
-                "author": author,
-                "deprecated": deprecated,
-                "include_in_schema": include_in_schema,
-                "namespace": namespace,
-                "description": description,
-                "secrets": [s.model_dump() for s in secrets] if secrets else None,
-                "requires_approval": requires_approval,
-                "required_entitlements": required_entitlements,
-            },
-        )
-        return fn
-
-    return decorator_register
+    return _register_udf(
+        default_title=default_title,
+        display_group=display_group,
+        doc_url=doc_url,
+        author=author,
+        deprecated=deprecated,
+        namespace=namespace,
+        description=description,
+        secrets_factory=(
+            (lambda: [s.model_dump() for s in secrets]) if secrets else None
+        ),
+        include_in_schema=include_in_schema,
+        requires_approval=requires_approval,
+        required_entitlements=required_entitlements,
+    )
