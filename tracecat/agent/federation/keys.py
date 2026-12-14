@@ -1,11 +1,12 @@
-"""DB-backed encrypted RS256 signing keys for LLM workload identity federation.
+"""DB-backed wrapped and authenticated RS256 signing keys for LLM federation.
 
-Keys live in ``llm_federation_signing_key`` with their private key encrypted
-under ``TRACECAT__DB_ENCRYPTION_KEY``. First boot creates one active key under
-a transaction-scoped PostgreSQL advisory lock so concurrent API replicas agree
-on a single key. Active signing keys and public JWKS use separate 60s
-in-process caches with single-flight refresh, and RSA decryption runs off the
-event loop so cache expiry never stalls requests or stampedes.
+Keys live in ``llm_federation_signing_key``. Private keys are encrypted with
+AES-256-GCM and published row identities ``(kid, status, public_jwk)`` are
+authenticated with HMAC-SHA256 under ``TRACECAT__LLM_FEDERATION_KEYRING`` (an
+API-only versioned JSON keyring matching ``TEMPORAL__PAYLOAD_ENCRYPTION_KEYRING``).
+In single-tenant self-hosted installs without ``TRACECAT__LLM_FEDERATION_KEYRING``,
+keys fall back to ``TRACECAT__DB_ENCRYPTION_KEY`` with a startup warning; in
+multi-tenant mode the dedicated keyring is mandatory.
 
 Operator rotation with overlap::
 
@@ -16,6 +17,8 @@ Operator rotation with overlap::
     python -m tracecat.agent.federation.keys promote
     # Wait past assertion lifetime (5m) and provider JWKS caches.
     python -m tracecat.agent.federation.keys retire
+    # After rotating TRACECAT__LLM_FEDERATION_KEYRING:
+    python -m tracecat.agent.federation.keys rewrap [--dry-run]
 """
 
 from __future__ import annotations
@@ -23,31 +26,45 @@ from __future__ import annotations
 import argparse
 import asyncio
 import base64
+import binascii
 import hashlib
+import hmac
+import os
 import time
 import uuid
 from collections.abc import Callable, Coroutine, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Any, Final
+from typing import Any, Final, Self
 from weakref import WeakKeyDictionary
 
 import jwt
-from cryptography.fernet import InvalidToken
-from cryptography.hazmat.primitives import serialization
+import orjson
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey, RSAPublicKey
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    SecretStr,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from tracecat import config
 from tracecat.agent.exceptions import FederationSigningKeyError
-from tracecat.auth.secrets import get_db_encryption_key
+from tracecat.auth.secrets import MissingRequiredSecretError, get_db_encryption_key
 from tracecat.db.engine import get_async_session_bypass_rls_context_manager
 from tracecat.db.locks import derive_lock_key_from_parts, pg_advisory_xact_lock
 from tracecat.db.models import LLMFederationSigningKey
 from tracecat.logger import logger
-from tracecat.secrets.encryption import decrypt_value, encrypt_value
 
 SIGNING_ALGORITHM: Final[str] = "RS256"
 _RSA_KEY_BITS: Final[int] = 2048
@@ -56,6 +73,13 @@ _CACHE_TTL_SECONDS: Final[float] = 60.0
 _SIGNING_KEY_LOCK_KEY: Final[int] = derive_lock_key_from_parts(
     "tracecat.llm_federation.signing_key"
 )
+_WRAP_PREFIX: Final[bytes] = b"fed1:"
+_MAC_PREFIX: Final[str] = "fedmac1:"
+_WRAP_KEY_INFO: Final[bytes] = b"tracecat-llm-federation:wrap:v1"
+_MAC_KEY_INFO: Final[bytes] = b"tracecat-llm-federation:mac:v1"
+_NONCE_BYTES: Final[int] = 12
+_TAG_BYTES: Final[int] = 16
+_DB_FALLBACK_KEY_ID: Final[str] = "db-fallback"
 
 
 class SigningKeyStatus(StrEnum):
@@ -75,6 +99,45 @@ PUBLISHED_SIGNING_KEY_STATUSES: Final[tuple[SigningKeyStatus, ...]] = (
 _PUBLISHED_STATUS_VALUES: Final[tuple[str, ...]] = tuple(
     status.value for status in PUBLISHED_SIGNING_KEY_STATUSES
 )
+
+
+class FederationWrappingKeyring(BaseModel):
+    """Versioned API-only keyring that wraps and authenticates signing key rows."""
+
+    model_config = ConfigDict(frozen=True)
+
+    current_key_id: str
+    keys: dict[str, SecretStr]
+
+    @field_validator("current_key_id")
+    @classmethod
+    def validate_current_key_id(cls, value: str) -> str:
+        if not value or ":" in value:
+            raise ValueError("current_key_id must be non-empty and cannot contain ':'")
+        return value
+
+    @field_validator("keys")
+    @classmethod
+    def validate_keys(cls, value: dict[str, SecretStr]) -> dict[str, SecretStr]:
+        if not value:
+            raise ValueError("keys cannot be empty")
+        for key_id, root_secret in value.items():
+            if not key_id or ":" in key_id:
+                raise ValueError("key ids must be non-empty and cannot contain ':'")
+            if not root_secret.get_secret_value():
+                raise ValueError("root secrets cannot be empty")
+        return value
+
+    @model_validator(mode="after")
+    def validate_current_key_is_present(self) -> Self:
+        if self.current_key_id not in self.keys:
+            raise ValueError("current_key_id must be present in keys")
+        return self
+
+    def root_secret_bytes(self, key_id: str) -> bytes | None:
+        if (secret := self.keys.get(key_id)) is None:
+            return None
+        return secret.get_secret_value().encode("utf-8")
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,6 +188,193 @@ def clear_signing_key_cache() -> None:
     _cached_jwks = None
 
 
+def _resolve_wrapping_keyring() -> tuple[FederationWrappingKeyring, bool]:
+    """Return ``(keyring, used_single_tenant_fallback)`` for wrapping & MAC checks."""
+    raw = config.TRACECAT__LLM_FEDERATION_KEYRING
+    if raw:
+        try:
+            return FederationWrappingKeyring.model_validate_json(raw), False
+        except ValidationError as exc:
+            raise FederationSigningKeyError(
+                "TRACECAT__LLM_FEDERATION_KEYRING is invalid."
+            ) from exc
+    if config.TRACECAT__EE_MULTI_TENANT:
+        raise FederationSigningKeyError(
+            "TRACECAT__LLM_FEDERATION_KEYRING must be set in multi-tenant mode."
+        )
+    try:
+        db_key = get_db_encryption_key()
+    except MissingRequiredSecretError as exc:
+        raise FederationSigningKeyError(
+            "Neither TRACECAT__LLM_FEDERATION_KEYRING nor TRACECAT__DB_ENCRYPTION_KEY is set."
+        ) from exc
+    return (
+        FederationWrappingKeyring(
+            current_key_id=_DB_FALLBACK_KEY_ID,
+            keys={_DB_FALLBACK_KEY_ID: SecretStr(db_key)},
+        ),
+        True,
+    )
+
+
+def _derive_subkey(root_secret: bytes, *, info: bytes) -> bytes:
+    return HKDF(
+        algorithm=hashes.SHA256(),
+        length=32,
+        salt=None,
+        info=info,
+    ).derive(root_secret)
+
+
+def _private_key_aad(kid: str, public_jwk: Mapping[str, str]) -> bytes:
+    return orjson.dumps(
+        {"kid": kid, "public_jwk": dict(public_jwk)},
+        option=orjson.OPT_SORT_KEYS,
+    )
+
+
+def _row_mac_payload(kid: str, status: str, public_jwk: Mapping[str, str]) -> bytes:
+    return orjson.dumps(
+        {"kid": kid, "public_jwk": dict(public_jwk), "status": status},
+        option=orjson.OPT_SORT_KEYS,
+    )
+
+
+def _wrap_private_key(
+    pem_bytes: bytes,
+    *,
+    kid: str,
+    public_jwk: Mapping[str, str],
+    keyring: FederationWrappingKeyring,
+) -> bytes:
+    key_id = keyring.current_key_id
+    root_secret = keyring.root_secret_bytes(key_id)
+    if root_secret is None:
+        raise FederationSigningKeyError(
+            f"Current wrapping key id {key_id!r} missing from keyring."
+        )
+    wrap_key = _derive_subkey(root_secret, info=_WRAP_KEY_INFO)
+    nonce = os.urandom(_NONCE_BYTES)
+    header = _WRAP_PREFIX + key_id.encode("ascii") + b":"
+    aad = header + _private_key_aad(kid, public_jwk)
+    sealed = AESGCM(wrap_key).encrypt(nonce, pem_bytes, aad)
+    return header + base64.urlsafe_b64encode(nonce + sealed)
+
+
+def _parse_wrap_key_id(encrypted_private_key: bytes) -> str | None:
+    if not encrypted_private_key.startswith(_WRAP_PREFIX):
+        return None
+    rest = encrypted_private_key[len(_WRAP_PREFIX) :]
+    key_id_bytes, sep, _ = rest.partition(b":")
+    if not sep or not key_id_bytes:
+        return None
+    try:
+        return key_id_bytes.decode("ascii")
+    except UnicodeDecodeError:
+        return None
+
+
+def _unwrap_private_key_pem(
+    kid: str,
+    public_jwk: Mapping[str, str],
+    encrypted_private_key: bytes,
+    keyring: FederationWrappingKeyring,
+) -> bytes:
+    if not encrypted_private_key.startswith(_WRAP_PREFIX):
+        raise FederationSigningKeyError(
+            f"LLM federation signing key {kid} has an unrecognized ciphertext format."
+        )
+    rest = encrypted_private_key[len(_WRAP_PREFIX) :]
+    key_id_bytes, sep, payload_b64 = rest.partition(b":")
+    if not sep or not key_id_bytes or not payload_b64:
+        raise FederationSigningKeyError(
+            f"LLM federation signing key {kid} has a malformed ciphertext envelope."
+        )
+    try:
+        key_id = key_id_bytes.decode("ascii")
+        raw = base64.urlsafe_b64decode(payload_b64)
+    except (UnicodeDecodeError, binascii.Error, ValueError) as exc:
+        raise FederationSigningKeyError(
+            f"LLM federation signing key {kid} ciphertext encoding is invalid."
+        ) from exc
+    if len(raw) < _NONCE_BYTES + _TAG_BYTES:
+        raise FederationSigningKeyError(
+            f"LLM federation signing key {kid} ciphertext is truncated."
+        )
+    root_secret = keyring.root_secret_bytes(key_id)
+    if root_secret is None:
+        raise FederationSigningKeyError(
+            f"Wrapping key id {key_id!r} for signing key {kid} is not in the keyring."
+        )
+    wrap_key = _derive_subkey(root_secret, info=_WRAP_KEY_INFO)
+    header = _WRAP_PREFIX + key_id_bytes + b":"
+    aad = header + _private_key_aad(kid, public_jwk)
+    try:
+        return AESGCM(wrap_key).decrypt(raw[:_NONCE_BYTES], raw[_NONCE_BYTES:], aad)
+    except InvalidTag as exc:
+        raise FederationSigningKeyError(
+            f"Failed to decrypt LLM federation signing key {kid}."
+        ) from exc
+
+
+def _compute_row_mac(
+    *,
+    kid: str,
+    status: str,
+    public_jwk: Mapping[str, str],
+    keyring: FederationWrappingKeyring,
+) -> str:
+    key_id = keyring.current_key_id
+    root_secret = keyring.root_secret_bytes(key_id)
+    if root_secret is None:
+        raise FederationSigningKeyError(
+            f"Current wrapping key id {key_id!r} missing from keyring."
+        )
+    mac_key = _derive_subkey(root_secret, info=_MAC_KEY_INFO)
+    digest = hmac.new(
+        mac_key, _row_mac_payload(kid, status, public_jwk), hashlib.sha256
+    ).hexdigest()
+    return f"{_MAC_PREFIX}{key_id}:{digest}"
+
+
+def _parse_mac_key_id(integrity_mac: str | None) -> str | None:
+    if not integrity_mac or not integrity_mac.startswith(_MAC_PREFIX):
+        return None
+    rest = integrity_mac[len(_MAC_PREFIX) :]
+    key_id, sep, digest = rest.partition(":")
+    if not sep or not key_id or not digest:
+        return None
+    return key_id
+
+
+def _verify_row_mac(
+    *,
+    kid: str,
+    status: str,
+    public_jwk: Mapping[str, str] | None,
+    integrity_mac: str | None,
+    keyring: FederationWrappingKeyring,
+) -> bool:
+    if (
+        public_jwk is None
+        or not integrity_mac
+        or not integrity_mac.startswith(_MAC_PREFIX)
+    ):
+        return False
+    rest = integrity_mac[len(_MAC_PREFIX) :]
+    key_id, sep, expected_hex = rest.partition(":")
+    if not sep or not key_id or not expected_hex:
+        return False
+    root_secret = keyring.root_secret_bytes(key_id)
+    if root_secret is None:
+        return False
+    mac_key = _derive_subkey(root_secret, info=_MAC_KEY_INFO)
+    actual_hex = hmac.new(
+        mac_key, _row_mac_payload(kid, status, public_jwk), hashlib.sha256
+    ).hexdigest()
+    return hmac.compare_digest(actual_hex, expected_hex)
+
+
 def _base64url_encode(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
 
@@ -162,16 +412,18 @@ def _generate_rsa_keypair() -> tuple[RSAPrivateKey, dict[str, str], bytes]:
     return private_key, public_jwk, pem_bytes
 
 
-def _decrypt_private_key(kid: str, encrypted_private_key: bytes) -> RSAPrivateKey:
+def _decrypt_private_key(
+    kid: str,
+    public_jwk: Mapping[str, str],
+    encrypted_private_key: bytes,
+    keyring: FederationWrappingKeyring,
+) -> RSAPrivateKey:
+    pem_bytes = _unwrap_private_key_pem(kid, public_jwk, encrypted_private_key, keyring)
     try:
-        pem_bytes = decrypt_value(
-            encrypted_private_key,
-            key=get_db_encryption_key(),
-        )
         loaded = serialization.load_pem_private_key(pem_bytes, password=None)
-    except (InvalidToken, ValueError, TypeError) as exc:
+    except (ValueError, TypeError) as exc:
         raise FederationSigningKeyError(
-            f"Failed to decrypt LLM federation signing key {kid}."
+            f"Failed to load LLM federation signing key {kid}."
         ) from exc
     if not isinstance(loaded, RSAPrivateKey):
         raise FederationSigningKeyError(
@@ -180,13 +432,36 @@ def _decrypt_private_key(kid: str, encrypted_private_key: bytes) -> RSAPrivateKe
     return loaded
 
 
-async def _load_signing_key_from_row(row: LLMFederationSigningKey) -> SigningKey:
-    if row.encrypted_private_key is None or row.public_jwk is None:
+async def _load_signing_key_from_row(
+    row: LLMFederationSigningKey,
+    *,
+    keyring: FederationWrappingKeyring,
+) -> SigningKey:
+    if (
+        row.encrypted_private_key is None
+        or row.public_jwk is None
+        or not _verify_row_mac(
+            kid=row.kid,
+            status=row.status,
+            public_jwk=row.public_jwk,
+            integrity_mac=row.integrity_mac,
+            keyring=keyring,
+        )
+    ):
+        logger.error(
+            "LLM federation signing key row failed integrity verification",
+            kid=row.kid,
+            status=row.status,
+        )
         raise FederationSigningKeyError(
-            f"LLM federation signing key {row.kid} is missing key material."
+            f"LLM federation signing key {row.kid} failed integrity verification."
         )
     private_key = await asyncio.to_thread(
-        _decrypt_private_key, row.kid, row.encrypted_private_key
+        _decrypt_private_key,
+        row.kid,
+        row.public_jwk,
+        row.encrypted_private_key,
+        keyring,
     )
     return SigningKey(
         kid=row.kid,
@@ -210,12 +485,16 @@ async def _query_active_row(
 
 async def _query_published_jwks(
     session: AsyncSession,
+    *,
+    keyring: FederationWrappingKeyring,
 ) -> tuple[dict[str, str], ...] | None:
     rows = (
         await session.execute(
             select(
+                LLMFederationSigningKey.kid,
                 LLMFederationSigningKey.status,
                 LLMFederationSigningKey.public_jwk,
+                LLMFederationSigningKey.integrity_mac,
             )
             .where(
                 LLMFederationSigningKey.status.in_(_PUBLISHED_STATUS_VALUES),
@@ -227,39 +506,65 @@ async def _query_published_jwks(
             )
         )
     ).all()
-    active_jwk = next(
-        (
-            jwk
-            for status, jwk in rows
-            if status == SigningKeyStatus.ACTIVE.value and jwk is not None
-        ),
-        None,
-    )
+    saw_active_row = False
+    active_jwk: dict[str, str] | None = None
+    others: list[dict[str, str]] = []
+    for kid, status, public_jwk, integrity_mac in rows:
+        if status == SigningKeyStatus.ACTIVE.value:
+            saw_active_row = True
+        if public_jwk is None or not _verify_row_mac(
+            kid=kid,
+            status=status,
+            public_jwk=public_jwk,
+            integrity_mac=integrity_mac,
+            keyring=keyring,
+        ):
+            logger.error(
+                "Ignoring LLM federation signing key row with invalid integrity MAC",
+                kid=kid,
+                status=status,
+            )
+            continue
+        if status == SigningKeyStatus.ACTIVE.value:
+            active_jwk = dict(public_jwk)
+        else:
+            others.append(dict(public_jwk))
     if active_jwk is None:
+        if saw_active_row:
+            raise FederationSigningKeyError(
+                "Active LLM federation signing key failed integrity verification."
+            )
         return None
-    others = [
-        dict(jwk)
-        for status, jwk in rows
-        if status != SigningKeyStatus.ACTIVE.value and jwk is not None
-    ]
-    return (dict(active_jwk), *others)
+    return (active_jwk, *others)
 
 
-async def _create_initial_signing_key_locked() -> SigningKey:
+async def _create_initial_signing_key_locked(
+    keyring: FederationWrappingKeyring,
+) -> SigningKey:
     """Create the initial active signing key in a short locked transaction."""
     async with get_async_session_bypass_rls_context_manager() as writer:
         await pg_advisory_xact_lock(writer, _SIGNING_KEY_LOCK_KEY)
         if (existing := await _query_active_row(writer)) is not None:
-            return await _load_signing_key_from_row(existing)
+            return await _load_signing_key_from_row(existing, keyring=keyring)
         private_key, public_jwk, pem_bytes = await asyncio.to_thread(
             _generate_rsa_keypair
         )
+        kid = public_jwk["kid"]
+        status_value = SigningKeyStatus.ACTIVE.value
         row = LLMFederationSigningKey(
             id=uuid.uuid4(),
-            kid=public_jwk["kid"],
+            kid=kid,
             public_jwk=public_jwk,
-            encrypted_private_key=encrypt_value(pem_bytes, key=get_db_encryption_key()),
-            status=SigningKeyStatus.ACTIVE.value,
+            encrypted_private_key=_wrap_private_key(
+                pem_bytes, kid=kid, public_jwk=public_jwk, keyring=keyring
+            ),
+            integrity_mac=_compute_row_mac(
+                kid=kid,
+                status=status_value,
+                public_jwk=public_jwk,
+                keyring=keyring,
+            ),
+            status=status_value,
             activated_at=datetime.now(UTC),
         )
         writer.add(row)
@@ -302,12 +607,13 @@ async def _coalesce_per_loop[T](
 
 async def _refresh_active_signing_key() -> SigningKey:
     global _cached_active_key
+    keyring, _ = _resolve_wrapping_keyring()
     async with get_async_session_bypass_rls_context_manager() as reader:
         row = await _query_active_row(reader)
     key = (
-        await _load_signing_key_from_row(row)
+        await _load_signing_key_from_row(row, keyring=keyring)
         if row is not None
-        else await _create_initial_signing_key_locked()
+        else await _create_initial_signing_key_locked(keyring)
     )
     _cached_active_key = _ActiveKeyCacheEntry(
         key=key,
@@ -318,12 +624,13 @@ async def _refresh_active_signing_key() -> SigningKey:
 
 async def _refresh_published_jwks() -> tuple[dict[str, str], ...]:
     global _cached_jwks
+    keyring, _ = _resolve_wrapping_keyring()
     async with get_async_session_bypass_rls_context_manager() as reader:
-        published = await _query_published_jwks(reader)
+        published = await _query_published_jwks(reader, keyring=keyring)
     if published is None:
-        await _create_initial_signing_key_locked()
+        await _create_initial_signing_key_locked(keyring)
         async with get_async_session_bypass_rls_context_manager() as reader:
-            published = await _query_published_jwks(reader)
+            published = await _query_published_jwks(reader, keyring=keyring)
         if published is None:
             raise FederationSigningKeyError(
                 "LLM federation signing key was not found after initialization."
@@ -346,15 +653,23 @@ async def get_active_signing_key() -> SigningKey:
 
 
 async def get_published_jwks() -> tuple[dict[str, str], ...]:
-    """Return every published JWK (active, staged, retiring) without private-key decryption."""
+    """Return verified published JWKs without private-key decryption."""
     if _cached_jwks is not None and time.monotonic() < _cached_jwks.expires_at:
         return _cached_jwks.keys
     return await _coalesce_per_loop(_inflight_jwks, _refresh_published_jwks)
 
 
 async def warm_signing_key_on_startup() -> bool:
-    """Best-effort startup warm so corrupt keys never crash-loop the API."""
+    """Best-effort startup warm so missing or corrupt keys never crash-loop the API."""
     try:
+        _, used_fallback = _resolve_wrapping_keyring()
+        if used_fallback:
+            logger.warning(
+                "TRACECAT__LLM_FEDERATION_KEYRING is not set; falling back to "
+                "TRACECAT__DB_ENCRYPTION_KEY for LLM federation signing keys in "
+                "single-tenant mode. Set TRACECAT__LLM_FEDERATION_KEYRING on the "
+                "API service to isolate federation signing keys from other services."
+            )
         await get_active_signing_key()
         await get_published_jwks()
     except FederationSigningKeyError:
@@ -371,6 +686,7 @@ async def stage_signing_key(session: AsyncSession) -> SigningKey:
 
     Caller owns the transaction commit.
     """
+    keyring, _ = _resolve_wrapping_keyring()
     await pg_advisory_xact_lock(session, _SIGNING_KEY_LOCK_KEY)
     existing_staged = (
         await session.execute(
@@ -384,12 +700,19 @@ async def stage_signing_key(session: AsyncSession) -> SigningKey:
             f"A staged signing key already exists ({existing_staged}); promote it first."
         )
     private_key, public_jwk, pem_bytes = await asyncio.to_thread(_generate_rsa_keypair)
+    kid = public_jwk["kid"]
+    status_value = SigningKeyStatus.STAGED.value
     row = LLMFederationSigningKey(
         id=uuid.uuid4(),
-        kid=public_jwk["kid"],
+        kid=kid,
         public_jwk=public_jwk,
-        encrypted_private_key=encrypt_value(pem_bytes, key=get_db_encryption_key()),
-        status=SigningKeyStatus.STAGED.value,
+        encrypted_private_key=_wrap_private_key(
+            pem_bytes, kid=kid, public_jwk=public_jwk, keyring=keyring
+        ),
+        integrity_mac=_compute_row_mac(
+            kid=kid, status=status_value, public_jwk=public_jwk, keyring=keyring
+        ),
+        status=status_value,
     )
     session.add(row)
     await session.flush()
@@ -406,6 +729,7 @@ async def promote_staged_signing_key(session: AsyncSession) -> SigningKey:
 
     Caller owns the transaction commit.
     """
+    keyring, _ = _resolve_wrapping_keyring()
     await pg_advisory_xact_lock(session, _SIGNING_KEY_LOCK_KEY)
     staged_row = (
         await session.execute(
@@ -418,6 +742,8 @@ async def promote_staged_signing_key(session: AsyncSession) -> SigningKey:
     ).scalar_one_or_none()
     if staged_row is None:
         raise ValueError("No staged signing key to promote; stage one first.")
+    # Verify integrity and decryptability before activating so a tampered row cannot promote.
+    promoted_key = await _load_signing_key_from_row(staged_row, keyring=keyring)
     active_rows = (
         (
             await session.execute(
@@ -430,20 +756,47 @@ async def promote_staged_signing_key(session: AsyncSession) -> SigningKey:
         .all()
     )
     for active_row in active_rows:
+        if active_row.public_jwk is None or not _verify_row_mac(
+            kid=active_row.kid,
+            status=active_row.status,
+            public_jwk=active_row.public_jwk,
+            integrity_mac=active_row.integrity_mac,
+            keyring=keyring,
+        ):
+            raise FederationSigningKeyError(
+                f"Active signing key {active_row.kid} failed integrity verification."
+            )
         active_row.status = SigningKeyStatus.RETIRING.value
+        active_row.integrity_mac = _compute_row_mac(
+            kid=active_row.kid,
+            status=active_row.status,
+            public_jwk=active_row.public_jwk,
+            keyring=keyring,
+        )
     # Flush before activating so the partial unique active index stays satisfied.
     await session.flush()
 
     staged_row.status = SigningKeyStatus.ACTIVE.value
     staged_row.activated_at = datetime.now(UTC)
+    staged_row.integrity_mac = _compute_row_mac(
+        kid=staged_row.kid,
+        status=staged_row.status,
+        public_jwk=promoted_key.public_jwk,
+        keyring=keyring,
+    )
     await session.flush()
-    return await _load_signing_key_from_row(staged_row)
+    return SigningKey(
+        kid=promoted_key.kid,
+        private_key=promoted_key.private_key,
+        public_jwk=promoted_key.public_jwk,
+        status=SigningKeyStatus.ACTIVE,
+    )
 
 
 async def retire_signing_key(
     session: AsyncSession, *, kid: str | None = None
 ) -> list[str]:
-    """Retire ``retiring`` key(s), clearing their encrypted private key and public JWK.
+    """Retire ``retiring`` key(s), clearing stored private key, public JWK, and MAC.
 
     Caller owns the transaction commit.
     """
@@ -463,12 +816,86 @@ async def retire_signing_key(
         row.retired_at = now
         row.encrypted_private_key = None
         row.public_jwk = None
+        row.integrity_mac = None
         retired_kids.append(row.kid)
     await session.flush()
     return retired_kids
 
 
-async def _run_cli(command: str, *, kid: str | None = None) -> None:
+async def rewrap_signing_keys(
+    session: AsyncSession, *, dry_run: bool = False
+) -> tuple[int, int]:
+    """Re-wrap non-retired signing keys under ``keyring.current_key_id``.
+
+    Returns ``(rewrapped_count, already_current_count)``. Caller owns commit.
+    """
+    keyring, _ = _resolve_wrapping_keyring()
+    await pg_advisory_xact_lock(session, _SIGNING_KEY_LOCK_KEY)
+    rows = (
+        (
+            await session.execute(
+                select(LLMFederationSigningKey)
+                .where(LLMFederationSigningKey.status.in_(_PUBLISHED_STATUS_VALUES))
+                .order_by(LLMFederationSigningKey.created_at.asc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    rewrapped = 0
+    already_current = 0
+    for row in rows:
+        if (
+            row.encrypted_private_key is None
+            or row.public_jwk is None
+            or not _verify_row_mac(
+                kid=row.kid,
+                status=row.status,
+                public_jwk=row.public_jwk,
+                integrity_mac=row.integrity_mac,
+                keyring=keyring,
+            )
+        ):
+            raise FederationSigningKeyError(
+                f"Cannot rewrap signing key {row.kid}: integrity verification failed."
+            )
+        wrap_key_id = _parse_wrap_key_id(row.encrypted_private_key)
+        mac_key_id = _parse_mac_key_id(row.integrity_mac)
+        if (
+            wrap_key_id == keyring.current_key_id
+            and mac_key_id == keyring.current_key_id
+        ):
+            already_current += 1
+            continue
+        pem_bytes = await asyncio.to_thread(
+            _unwrap_private_key_pem,
+            row.kid,
+            row.public_jwk,
+            row.encrypted_private_key,
+            keyring,
+        )
+        if not dry_run:
+            row.encrypted_private_key = _wrap_private_key(
+                pem_bytes,
+                kid=row.kid,
+                public_jwk=row.public_jwk,
+                keyring=keyring,
+            )
+            row.integrity_mac = _compute_row_mac(
+                kid=row.kid,
+                status=row.status,
+                public_jwk=row.public_jwk,
+                keyring=keyring,
+            )
+        rewrapped += 1
+    if not dry_run and rewrapped:
+        await session.flush()
+    return rewrapped, already_current
+
+
+async def _run_cli(
+    command: str, *, kid: str | None = None, dry_run: bool = False
+) -> None:
     if command == "status":
         async with get_async_session_bypass_rls_context_manager() as session:
             rows = (
@@ -483,7 +910,12 @@ async def _run_cli(command: str, *, kid: str | None = None) -> None:
                 .all()
             )
         for row in rows:
-            print(f"{row.status:9s} {row.kid}")
+            wrap_id = (
+                _parse_wrap_key_id(row.encrypted_private_key)
+                if row.encrypted_private_key is not None
+                else "-"
+            )
+            print(f"{row.status:9s} {row.kid} (wrap={wrap_id})")
         return
 
     async with get_async_session_bypass_rls_context_manager() as session:
@@ -499,15 +931,22 @@ async def _run_cli(command: str, *, kid: str | None = None) -> None:
             retired = await retire_signing_key(session, kid=kid)
             await session.commit()
             print(f"retired {', '.join(retired) if retired else 'none'}")
+        elif command == "rewrap":
+            rewrapped, current = await rewrap_signing_keys(session, dry_run=dry_run)
+            if dry_run:
+                print(f"would rewrap {rewrapped}, already current {current}")
+            else:
+                await session.commit()
+                print(f"rewrapped {rewrapped}, already current {current}")
     clear_signing_key_cache()
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=(
-            "Rotate LLM workload identity RS256 signing keys (stage -> promote -> retire). "
-            "Orgs that pasted a key set with Copy JWKS must paste the updated JWKS after "
-            "stage and before promote."
+            "Manage LLM workload identity RS256 signing keys (stage -> promote -> retire, "
+            "or rewrap after rotating TRACECAT__LLM_FEDERATION_KEYRING). Orgs that pasted "
+            "a key set with Copy JWKS must paste the updated JWKS after stage and before promote."
         )
     )
     sub = parser.add_subparsers(dest="command", required=True)
@@ -520,9 +959,19 @@ def main() -> None:
         "retire", help="Retire retiring key(s) and erase their stored key material."
     )
     retire_parser.add_argument("--kid", default=None, help="Specific retiring kid.")
+    rewrap_parser = sub.add_parser(
+        "rewrap",
+        help="Re-wrap and re-authenticate active/staged/retiring keys under current_key_id.",
+    )
+    rewrap_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Report counts without writing changes.",
+    )
     args = parser.parse_args()
     kid: str | None = args.kid if args.command == "retire" else None
-    asyncio.run(_run_cli(args.command, kid=kid))
+    dry_run: bool = bool(args.dry_run) if args.command == "rewrap" else False
+    asyncio.run(_run_cli(args.command, kid=kid, dry_run=dry_run))
 
 
 if __name__ == "__main__":

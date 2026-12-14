@@ -1360,8 +1360,9 @@ class LLMFederationSigningKey(TimestampMixin, Base):
 
     Keys move through ``staged`` -> ``active`` -> ``retiring`` -> ``retired`` so
     providers can cache a new public JWK before cutover and verify in-flight
-    assertions after it. Private keys are encrypted with the database
-    encryption key and cleared on retirement.
+    assertions after it. Private keys are wrapped and published rows are
+    MAC-authenticated under the API-only federation keyring, and all key
+    material is cleared on retirement.
     """
 
     __tablename__ = "llm_federation_signing_key"
@@ -1370,11 +1371,25 @@ class LLMFederationSigningKey(TimestampMixin, Base):
             "(status = 'retired') = (encrypted_private_key IS NULL)",
             name="private_key_cleared_on_retire",
         ),
+        CheckConstraint(
+            "(status = 'retired') = (public_jwk IS NULL)",
+            name="public_jwk_cleared_on_retire",
+        ),
+        CheckConstraint(
+            "(status = 'retired') = (integrity_mac IS NULL)",
+            name="integrity_mac_cleared_on_retire",
+        ),
         Index(
             "uq_llm_federation_signing_key_active",
             "status",
             unique=True,
             postgresql_where=text("status = 'active'"),
+        ),
+        Index(
+            "uq_llm_federation_signing_key_staged",
+            "status",
+            unique=True,
+            postgresql_where=text("status = 'staged'"),
         ),
         Index("ix_llm_federation_signing_key_status", "status"),
     )
@@ -1383,10 +1398,13 @@ class LLMFederationSigningKey(TimestampMixin, Base):
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
     )
     kid: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
-    public_jwk: Mapped[dict[str, str] | None] = mapped_column(JSONB, nullable=True)
+    public_jwk: Mapped[dict[str, str] | None] = mapped_column(
+        JSONB(none_as_null=True), nullable=True
+    )
     encrypted_private_key: Mapped[bytes | None] = mapped_column(
         LargeBinary, nullable=True
     )
+    integrity_mac: Mapped[str | None] = mapped_column(String(128), nullable=True)
     status: Mapped[str] = mapped_column(String(32), nullable=False)
     activated_at: Mapped[datetime | None] = mapped_column(
         TIMESTAMP(timezone=True), nullable=True

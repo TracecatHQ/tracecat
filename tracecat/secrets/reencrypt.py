@@ -39,7 +39,6 @@ from tracecat.db.models import (
     AgentChannelBot,
     AgentChannelToken,
     AgentCustomProvider,
-    LLMFederationSigningKey,
     MCPIntegration,
     MCPRefreshToken,
     OAuthIntegration,
@@ -86,7 +85,6 @@ ENCRYPTED_COLUMNS: Final[tuple[EncryptedColumn, ...]] = (
     EncryptedColumn(WorkspaceTunnel.encrypted_client_secret),
     EncryptedColumn(WorkspaceTunnel.encrypted_gateway_key),
     EncryptedColumn(TunnelCA.encrypted_private_key),
-    EncryptedColumn(LLMFederationSigningKey.encrypted_private_key),
     EncryptedColumn(
         OrganizationSetting.value, only_if=OrganizationSetting.is_encrypted.is_(True)
     ),

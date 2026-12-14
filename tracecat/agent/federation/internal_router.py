@@ -1,7 +1,8 @@
 """Internal route the LLM gateway calls to exchange federated credentials.
 
-The gateway delegates assertion minting and token exchange to this API route so
-OIDC signing and provider token exchanges stay centralized in the API.
+When ``TRACECAT__LLM_FEDERATION_KEYRING`` is set, only the API can decrypt or
+authenticate federation signing keys; the gateway delegates exchanges here via
+``TRACECAT__SERVICE_KEY``.
 """
 
 from __future__ import annotations

@@ -89,7 +89,9 @@ Saving workload identity removes the provider's stored API key, Entra token, and
 
 ### Rotating signing keys
 
-Tracecat generates an RS256 signing key automatically on first boot and stores it encrypted in PostgreSQL (no setup is required on a fresh install, and rotating `USER_AUTH_SECRET` does not change federation keys). To rotate the signing key with zero-downtime overlap, run the key management CLI with the API environment:
+Tracecat generates an RS256 signing key automatically on first boot and stores it in PostgreSQL wrapped and MAC-authenticated under the API-only `TRACECAT__LLM_FEDERATION_KEYRING` secret (see [LLM federation keyring](/self-hosting/security#llm-federation-keyring)). Single-tenant self-hosted installs work with zero setup by falling back to `TRACECAT__DB_ENCRYPTION_KEY` (logging a warning on startup); multi-tenant installs require `TRACECAT__LLM_FEDERATION_KEYRING` on the `api` service. Rotating `USER_AUTH_SECRET` or `TRACECAT__DB_ENCRYPTION_KEY` does not change federation signing keys when `TRACECAT__LLM_FEDERATION_KEYRING` is set.
+
+To rotate the OIDC signing keypair with zero-downtime overlap, run the key management CLI in the `api` environment:
 
 ```bash
 python -m tracecat.agent.federation.keys stage
@@ -99,7 +101,7 @@ python -m tracecat.agent.federation.keys promote
 python -m tracecat.agent.federation.keys retire
 ```
 
-Use `python -m tracecat.agent.federation.keys status` to inspect current keys. Retiring a key removes it from the JWKS and erases its stored private key.
+Use `python -m tracecat.agent.federation.keys status` to inspect current keys, and `python -m tracecat.agent.federation.keys rewrap` after rotating `TRACECAT__LLM_FEDERATION_KEYRING`. Retiring a key removes it from the JWKS and erases its stored private key, public JWK, and integrity MAC.
 
 <Warning>
   Any organization that pasted the key set manually into its provider using **Copy JWKS** must re-copy and paste the updated JWKS after `stage` and before `promote`, or its token exchanges will fail once the new key becomes active.

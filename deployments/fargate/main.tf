@@ -148,6 +148,9 @@ module "ecs" {
   smtp_user         = var.smtp_user
   email_from        = var.email_from
 
+  # LLM workload identity federation (API service only)
+  llm_federation_keyring_arn = var.llm_federation_keyring_arn
+
   # Temporal UI authentication
   temporal_auth_provider_url      = var.temporal_auth_provider_url
   temporal_auth_client_id_arn     = var.temporal_auth_client_id_arn
