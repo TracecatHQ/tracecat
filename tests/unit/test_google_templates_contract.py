@@ -15,7 +15,7 @@ silently in a single YAML file:
 from pathlib import Path
 
 import pytest
-from tracecat_registry import RegistryOAuthSecret, RegistrySecret
+from tracecat_registry._internal.models import RegistryOAuthSecret, RegistrySecret
 
 from tracecat.registry.actions.schemas import TemplateAction
 

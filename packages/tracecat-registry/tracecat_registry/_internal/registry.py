@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, ParamSpec, TypeVar
 from tracecat_registry._internal.constants import DEFAULT_NAMESPACE
 
 if TYPE_CHECKING:
-    from tracecat_registry._internal.models import RegistrySecretType
+    from tracecat_registry._internal.secret_types import RegistrySecretType
 
 P = ParamSpec("P")
 R = TypeVar("R")

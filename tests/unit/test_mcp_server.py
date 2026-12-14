@@ -40,7 +40,7 @@ from tracecat_ee.tunnels.schemas import (
     TunnelRead,
     TunnelStatusRead,
 )
-from tracecat_registry import RegistryOAuthSecret, RegistrySecret
+from tracecat_registry._internal.models import RegistryOAuthSecret, RegistrySecret
 
 import tracecat.mcp.auth as mcp_auth
 import tracecat.response_actions.check_runs as check_runs

@@ -5,7 +5,7 @@ from typing import Any
 
 import pytest
 import yaml
-from tracecat_registry import RegistryOAuthSecret, RegistrySecret
+from tracecat_registry._internal.models import RegistryOAuthSecret, RegistrySecret
 
 from tracecat.registry.actions.schemas import TemplateAction
 

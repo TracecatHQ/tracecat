@@ -24,7 +24,7 @@ from pydantic import (
 )
 from pydantic_core import to_jsonable_python
 from sqlalchemy.ext.asyncio import AsyncSession
-from tracecat_registry import RegistrySecretType
+from tracecat_registry._internal.models import RegistrySecretType
 from typing_extensions import Doc
 
 from tracecat import config

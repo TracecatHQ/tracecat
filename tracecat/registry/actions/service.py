@@ -23,7 +23,7 @@ from sqlalchemy import (
     union_all,
 )
 from sqlalchemy.ext.asyncio import AsyncSession
-from tracecat_registry import (
+from tracecat_registry._internal.models import (
     RegistryOAuthSecret,
     RegistrySecretType,
     RegistrySecretTypeValidator,

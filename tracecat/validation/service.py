@@ -10,7 +10,7 @@ from pydantic import (
 from sqlalchemy import select
 from sqlalchemy.exc import MultipleResultsFound
 from sqlalchemy.ext.asyncio import AsyncSession
-from tracecat_registry import (
+from tracecat_registry._internal.models import (
     RegistryOAuthSecret,
     RegistrySecret,
 )

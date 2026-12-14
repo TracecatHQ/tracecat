@@ -12,7 +12,7 @@ from collections.abc import Callable, Mapping
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
-from tracecat_registry import RegistrySecretType
+from tracecat_registry._internal.models import RegistrySecretType
 
 from tracecat.exceptions import RegistryActionError, RegistryValidationError
 from tracecat.expressions.expectations import create_expectation_model
