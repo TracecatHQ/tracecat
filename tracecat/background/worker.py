@@ -62,6 +62,7 @@ from tracecat.triggers.managed_sns.reconciler import (
     reconcile_managed_sns_batch,
     wait_for_managed_sns_work,
 )
+from tracecat.triggers.receipt_partitions import trigger_receipt_partitions_lifespan
 from tracecat.workflow.schedules.starter import (
     ScheduleTriggerWorkflow,
     start_schedule_targets,
@@ -148,6 +149,7 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
             row_change_partitions_lifespan(),
             case_duration_move_lifespan(client, config.TRACECAT__BACKGROUND_QUEUE),
             agent_usage_event_partitions_lifespan(),
+            trigger_receipt_partitions_lifespan(),
             response_activity_lifespan(client),
             case_trigger_dispatcher_lifespan(client, config.TRACECAT__BACKGROUND_QUEUE),
             trigger_event_dispatcher_lifespan(

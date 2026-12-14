@@ -2679,7 +2679,11 @@ class TriggerExtensionConfig(Base):
 
 
 class TriggerEmissionReceipt(Base):
-    """Idempotent receipt per ``(trigger_id, emission_key)`` queued by an extension."""
+    """Idempotent receipt per ``(trigger_id, emission_key)`` queued by an extension.
+
+    Never pruned. Superseded by ``TriggerReceipt``; dropped once no relay
+    version reads it.
+    """
 
     __tablename__ = "trigger_emission_receipt"
     __table_args__ = (
@@ -2709,6 +2713,41 @@ class TriggerEmissionReceipt(Base):
     created_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
     )
+
+
+class TriggerReceipt(Base):
+    """Idempotent receipt per emission an extension queued, kept for a bounded time.
+
+    Partitioned by day on ``emitted_at``; ``tracecat.triggers.receipt_partitions``
+    adds days ahead and drops expired ones. Replaces ``TriggerEmissionReceipt``.
+    """
+
+    __tablename__ = "trigger_receipt"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["trigger_id", "workspace_id"],
+            ["trigger.id", "trigger.workspace_id"],
+            ondelete="CASCADE",
+        ),
+        # Leads with trigger_id so the cascade from trigger deletes uses it.
+        PrimaryKeyConstraint("trigger_id", "emission_key", "emitted_at"),
+        {"postgresql_partition_by": "RANGE (emitted_at)"},
+    )
+
+    trigger_id: Mapped[uuid.UUID] = mapped_column(UUID, nullable=False)
+    workspace_id: Mapped[WorkspaceID] = mapped_column(UUID, nullable=False)
+    emitted_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True),
+        nullable=False,
+        doc=(
+            "When the event queue wrote the emission. Every retry, takeover and "
+            "redrive of it carries the same value, so repeats share a partition."
+        ),
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
+    )
+    emission_key: Mapped[str] = mapped_column(String(128), nullable=False)
 
 
 TRIGGER_DISPATCH_OUTCOME_STATUS_CHECK = "status = 'dropped'"

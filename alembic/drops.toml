@@ -26,3 +26,8 @@
 revision = "c4e7a2d91b05"
 table = "agent_usage_event_pYYYYMM"
 reason = "maintain_agent_usage_event_partitions drops expired monthly partitions at runtime; never a live table."
+
+[[drop]]
+revision = "ad0bdfe0d0e8"
+table = "trigger_receipt_pYYYYMMDD"
+reason = "maintain_trigger_receipt_partitions drops daily partitions past retention at runtime; never a live table."

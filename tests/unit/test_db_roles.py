@@ -253,7 +253,11 @@ def test_app_has_dml_but_no_ownership_in_public(topology: Topology) -> None:
 
 @pytest.mark.parametrize(
     "function",
-    ["maintain_table_row_change_partitions", "maintain_agent_usage_event_partitions"],
+    [
+        "maintain_table_row_change_partitions",
+        "maintain_agent_usage_event_partitions",
+        "maintain_trigger_receipt_partitions",
+    ],
 )
 def test_only_app_may_run_partition_maintenance(
     topology: Topology, function: str
