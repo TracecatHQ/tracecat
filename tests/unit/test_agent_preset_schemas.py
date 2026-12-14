@@ -184,17 +184,18 @@ def test_internal_agent_preset_request_schemas_reject_invalid_catalog_id(
 
 
 @pytest.mark.parametrize(
-    ("thinking_fields", "expected"),
+    ("reasoning_effort", "expected_effort", "expected_thinking"),
     [
-        ({"reasoning_effort": "xhigh"}, ReasoningLevel.XHIGH),
-        # Rows written before reasoning_effort carry only the legacy flag.
-        ({"enable_thinking": True}, ReasoningLevel.HIGH),
-        ({"enable_thinking": False}, ReasoningLevel.OFF),
+        ("xhigh", ReasoningLevel.XHIGH, True),
+        ("off", ReasoningLevel.OFF, False),
+        (None, None, True),
     ],
-    ids=["current", "legacy-on", "legacy-off"],
+    ids=["xhigh", "off", "model-default"],
 )
 def test_agent_preset_read_schema_accepts_legacy_whitespace_model_fields(
-    thinking_fields: dict[str, object], expected: ReasoningLevel
+    reasoning_effort: str | None,
+    expected_effort: ReasoningLevel | None,
+    expected_thinking: bool,
 ) -> None:
     payload = AgentPresetRead.model_validate(
         {
@@ -213,7 +214,7 @@ def test_agent_preset_read_schema_accepts_legacy_whitespace_model_fields(
             "tool_approvals": None,
             "mcp_integrations": None,
             "retries": 3,
-            **thinking_fields,
+            "reasoning_effort": reasoning_effort,
             "enable_internet_access": False,
             "current_version_id": None,
             "created_at": "2026-03-09T00:00:00Z",
@@ -223,8 +224,8 @@ def test_agent_preset_read_schema_accepts_legacy_whitespace_model_fields(
 
     assert payload.model_name == "   "
     assert payload.model_provider == "   "
-    assert payload.reasoning_effort == expected
-    assert payload.enable_thinking is (expected != ReasoningLevel.OFF)
+    assert payload.reasoning_effort == expected_effort
+    assert payload.enable_thinking is expected_thinking
 
 
 def test_agent_preset_read_minimal_exposes_capabilities_and_eligibility() -> None:
