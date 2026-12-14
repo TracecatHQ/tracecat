@@ -1298,12 +1298,19 @@ class IntegrationService(BaseWorkspaceService):
         parsed_right = urlparse(right)
         left_scheme = parsed_left.scheme.lower()
         right_scheme = parsed_right.scheme.lower()
-        left_port = parsed_left.port or (
-            443 if left_scheme == "https" else 80 if left_scheme == "http" else None
-        )
-        right_port = parsed_right.port or (
-            443 if right_scheme == "https" else 80 if right_scheme == "http" else None
-        )
+        try:
+            left_port = parsed_left.port or (
+                443 if left_scheme == "https" else 80 if left_scheme == "http" else None
+            )
+            right_port = parsed_right.port or (
+                443
+                if right_scheme == "https"
+                else 80
+                if right_scheme == "http"
+                else None
+            )
+        except ValueError:
+            return False
         return (
             left_scheme,
             (parsed_left.hostname or "").lower(),

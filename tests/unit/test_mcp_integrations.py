@@ -5772,6 +5772,17 @@ class TestMCPProviderOAuth:
         )
         assert callback_state.token_auth_method == "client_secret_post"
 
+    def test_same_oauth_endpoint_returns_false_on_invalid_port(self) -> None:
+        """Malformed ports in saved or discovered URLs return False instead of raising."""
+        assert not IntegrationService._same_oauth_endpoint(
+            "https://auth.example.test:99999/oauth/token",
+            "https://auth.example.test/oauth/token",
+        )
+        assert not IntegrationService._same_oauth_endpoint(
+            "https://auth.example.test/oauth/token",
+            "https://auth.example.test:notaport/oauth/token",
+        )
+
     async def _store_expired_mcp_integration(
         self,
         integration_service: IntegrationService,
