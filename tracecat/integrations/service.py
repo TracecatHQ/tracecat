@@ -19,6 +19,7 @@ import sqlalchemy as sa
 from authlib.integrations.base_client.errors import OAuthError
 from authlib.integrations.httpx_client import AsyncOAuth2Client
 from authlib.oauth2.rfc7636 import create_s256_code_challenge
+from cryptography.fernet import InvalidToken
 from pydantic import SecretStr
 from slugify import slugify
 from sqlalchemy import and_, delete, or_, select, update
@@ -221,6 +222,7 @@ class MCPOAuthDiscoveryEndpoints:
     registration_endpoint: str | None
     resource: str
     scopes_supported: list[str] = field(default_factory=list)
+    from_stored_endpoints: bool = False
 
 
 @dataclass(frozen=True)
@@ -582,6 +584,7 @@ class IntegrationService(BaseWorkspaceService):
         *,
         params: CustomOAuthProviderCreate,
         allow_reserved_id: bool = False,
+        token_endpoint_auth_method: str | None = None,
     ) -> WorkspaceOAuthProvider:
         """Create a new custom OAuth provider for the workspace."""
         provider_id = await self._generate_custom_provider_id(
@@ -621,6 +624,7 @@ class IntegrationService(BaseWorkspaceService):
             authorization_endpoint=provider.authorization_endpoint,
             token_endpoint=provider.token_endpoint,
             requested_scopes=scopes,
+            token_endpoint_auth_method=token_endpoint_auth_method,
         )
 
         self.logger.info(
@@ -1232,6 +1236,7 @@ class IntegrationService(BaseWorkspaceService):
                 token_methods=[],
                 registration_endpoint=None,
                 resource=self._mcp_resource_uri(oauth_resource or server_uri),
+                from_stored_endpoints=True,
             )
         if oauth_resource is not None:
             return await self._discover_mcp_oauth_endpoints(
@@ -1249,17 +1254,11 @@ class IntegrationService(BaseWorkspaceService):
         persisted_auth_method: str | None,
         oauth_resource: str | None = None,
     ) -> list[str]:
-        """Recover advertised token auth methods for legacy rows lacking a saved method.
-
-        When an integration has stored endpoints and a client secret but no
-        persisted ``token_endpoint_auth_method``, ``_resolve_mcp_oauth_endpoints``
-        skips discovery and returns ``token_methods=[]``, which would otherwise
-        fall back to ``client_secret_basic`` and fail on servers that only
-        accept ``client_secret_post``. Best-effort discovery keeps static
-        providers without ``.well-known`` metadata working.
-        """
+        """Recover advertised token auth methods for legacy rows with stored endpoints.
+        Falls back to existing methods when discovery fails or mismatches."""
         if (
-            persisted_auth_method is not None
+            not endpoints.from_stored_endpoints
+            or persisted_auth_method is not None
             or not client_secret
             or endpoints.token_methods
         ):
@@ -1278,9 +1277,24 @@ class IntegrationService(BaseWorkspaceService):
                 oauth_resource=oauth_resource,
                 allowed_endpoint_hosts=stored_hosts,
             )
-        except (httpx.HTTPError, InsecureOAuthEndpointError, ValueError) as exc:
+        except InsecureOAuthEndpointError as exc:
+            self.logger.warning(
+                "Rejected insecure OAuth endpoint during legacy MCP auth method discovery",
+                failure_kind="insecure_endpoint",
+                error_type=type(exc).__name__,
+            )
+            return endpoints.token_methods
+        except httpx.HTTPError as exc:
             self.logger.debug(
-                "Could not discover token auth methods for stored MCP OAuth endpoints",
+                "HTTP failure during legacy MCP auth method discovery",
+                failure_kind="http_error",
+                error_type=type(exc).__name__,
+            )
+            return endpoints.token_methods
+        except ValueError as exc:
+            self.logger.debug(
+                "Invalid metadata during legacy MCP auth method discovery",
+                failure_kind="invalid_metadata",
                 error_type=type(exc).__name__,
             )
             return endpoints.token_methods
@@ -1299,18 +1313,32 @@ class IntegrationService(BaseWorkspaceService):
         left_scheme = parsed_left.scheme.lower()
         right_scheme = parsed_right.scheme.lower()
         try:
-            left_port = parsed_left.port or (
+            raw_left_port = parsed_left.port
+            raw_right_port = parsed_right.port
+        except ValueError:
+            return False
+        # Port 0 is invalid, not default; equivalent forms (trailing dot/slash,
+        # punycode) intentionally do not match and fall back to the heuristic.
+        if raw_left_port == 0 or raw_right_port == 0:
+            return False
+        left_port = (
+            raw_left_port
+            if raw_left_port is not None
+            else (
                 443 if left_scheme == "https" else 80 if left_scheme == "http" else None
             )
-            right_port = parsed_right.port or (
+        )
+        right_port = (
+            raw_right_port
+            if raw_right_port is not None
+            else (
                 443
                 if right_scheme == "https"
                 else 80
                 if right_scheme == "http"
                 else None
             )
-        except ValueError:
-            return False
+        )
         return (
             left_scheme,
             (parsed_left.hostname or "").lower(),
@@ -1451,8 +1479,14 @@ class IntegrationService(BaseWorkspaceService):
         scopes: list[str] | None,
     ) -> OAuthIntegration:
         provider_id = await self._generate_custom_mcp_provider_id(name=name)
+        token_auth_method = self._mcp_token_auth_method(
+            methods=endpoints.token_methods,
+            client_secret=registration.client_secret,
+            registered_auth_method=registration.auth_method,
+        )
         await self.create_custom_provider(
             allow_reserved_id=True,
+            token_endpoint_auth_method=token_auth_method,
             params=CustomOAuthProviderCreate(
                 provider_id=provider_id,
                 name=name,
@@ -1473,16 +1507,6 @@ class IntegrationService(BaseWorkspaceService):
         integration = await self.get_integration(provider_key=provider_key)
         if integration is None:
             raise ValueError("Failed to create MCP OAuth integration")
-        token_auth_method = self._mcp_token_auth_method(
-            methods=endpoints.token_methods,
-            client_secret=registration.client_secret,
-            registered_auth_method=registration.auth_method,
-        )
-        if token_auth_method is not None:
-            integration.token_endpoint_auth_method = token_auth_method
-            self.session.add(integration)
-            await self.session.commit()
-            await self.session.refresh(integration)
         return integration
 
     async def _start_custom_mcp_oauth_authorization(
@@ -2150,26 +2174,20 @@ class IntegrationService(BaseWorkspaceService):
         if mcp_integration is None or not mcp_integration.server_uri:
             return integration
 
-        oauth_resource = self._catalog_mcp_oauth_resource(mcp_integration.catalog_slug)
         endpoints = await self._resolve_mcp_oauth_endpoints(
             server_uri=mcp_integration.server_uri,
             provider_config=provider_config,
-            oauth_resource=oauth_resource,
+            oauth_resource=self._catalog_mcp_oauth_resource(
+                mcp_integration.catalog_slug
+            ),
         )
         client_secret = (
             provider_config.client_secret.get_secret_value()
             if provider_config.client_secret
             else None
         )
-        token_methods = await self._resolve_mcp_token_methods_when_unpersisted(
-            server_uri=mcp_integration.server_uri,
-            endpoints=endpoints,
-            client_secret=client_secret,
-            persisted_auth_method=integration.token_endpoint_auth_method,
-            oauth_resource=oauth_resource,
-        )
         token_auth_method = self._mcp_token_auth_method(
-            methods=token_methods,
+            methods=endpoints.token_methods,
             client_secret=client_secret,
             registered_auth_method=integration.token_endpoint_auth_method,
         )
@@ -2786,6 +2804,7 @@ class IntegrationService(BaseWorkspaceService):
         authorization_endpoint: str | None = None,
         token_endpoint: str | None = None,
         requested_scopes: list[str] | None = None,
+        token_endpoint_auth_method: str | None = None,
     ) -> OAuthIntegration:
         """Store or update provider configuration (client credentials) for a workspace."""
         # Check if integration configuration already exists for this provider
@@ -2806,20 +2825,29 @@ class IntegrationService(BaseWorkspaceService):
                 and authorization_endpoint is None
                 and token_endpoint is None
                 and requested_scopes is None
+                and token_endpoint_auth_method is None
             ):
                 return integration
 
-            previous_client_id = (
-                self._decrypt_token(integration.encrypted_client_id)
-                if integration.encrypted_client_id is not None
-                else None
-            )
-            previous_client_secret = (
-                self._decrypt_token(integration.encrypted_client_secret)
-                if integration.encrypted_client_secret is not None
-                else None
-            )
             previous_token_endpoint = integration.token_endpoint
+            client_id_changed = False
+            if (
+                client_id is not None
+                and integration.token_endpoint_auth_method is not None
+            ):
+                if integration.encrypted_client_id is None:
+                    client_id_changed = True
+                else:
+                    try:
+                        previous_client_id = self._decrypt_token(
+                            integration.encrypted_client_id
+                        )
+                    except (InvalidToken, ValueError):
+                        # Undecryptable credentials count as changed so re-saving
+                        # recovers the row instead of failing the update.
+                        client_id_changed = True
+                    else:
+                        client_id_changed = client_id != previous_client_id
 
             if client_id is not None:
                 integration.encrypted_client_id = self.encrypt_client_credential(
@@ -2851,17 +2879,12 @@ class IntegrationService(BaseWorkspaceService):
                 field_name="token_endpoint",
             )
 
-            client_id_changed = (
-                client_id is not None and client_id != previous_client_id
+            token_endpoint_changed = (
+                integration.token_endpoint != previous_token_endpoint
             )
-            client_secret_changed = (
-                client_secret is not None
-                and client_secret.get_secret_value() != previous_client_secret
-            )
-            token_endpoint_changed = not self._same_oauth_endpoint(
-                integration.token_endpoint, previous_token_endpoint
-            )
-            if client_id_changed or client_secret_changed or token_endpoint_changed:
+            if token_endpoint_auth_method is not None:
+                integration.token_endpoint_auth_method = token_endpoint_auth_method
+            elif client_id_changed or token_endpoint_changed:
                 integration.token_endpoint_auth_method = None
 
             if requested_scopes is not None:
@@ -2906,6 +2929,7 @@ class IntegrationService(BaseWorkspaceService):
                     resolved_token,
                     field_name="token_endpoint",
                 ),
+                token_endpoint_auth_method=token_endpoint_auth_method,
                 requested_scopes=(
                     " ".join(normalized_scopes)
                     if requested_scopes is not None
@@ -3634,8 +3658,7 @@ class IntegrationService(BaseWorkspaceService):
             persisted_auth_method=oauth_integration.token_endpoint_auth_method,
             oauth_resource=oauth_resource,
         )
-        if token_methods != endpoints.token_methods:
-            endpoints = replace(endpoints, token_methods=token_methods)
+        endpoints = replace(endpoints, token_methods=token_methods)
         # Reconnect reuses the registered client, so stored scopes go out
         # verbatim; legacy NULL rows still expand with offline_access.
         requested_scopes = mcp_requested_scopes(
