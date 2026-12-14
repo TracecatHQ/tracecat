@@ -1575,8 +1575,21 @@ async def test_custom_model_match_lifecycle_and_refresh_preservation(
         assert AgentCatalogRead.model_validate(cleared).suggested_match is None
         await session.commit()
 
-        # Unknown and path-traversal match_ids are rejected cleanly as validation errors.
-        for invalid_match_id in ("not-a-lab/nonexistent-model", "../base_models:x"):
+        # Unknown, path-traversal, and non-chat (embedding/image) match_ids are rejected cleanly.
+        for non_chat_id in (
+            "alibaba/gte-large-en-v1.5",
+            "302ai:gemini-2.5-flash-image",
+        ):
+            non_chat_profile = resolve_match_target_profile(non_chat_id)
+            assert (
+                non_chat_profile is not None and non_chat_profile.facts.type != "chat"
+            )
+        for invalid_match_id in (
+            "not-a-lab/nonexistent-model",
+            "../base_models:x",
+            "alibaba/gte-large-en-v1.5",
+            "302ai:gemini-2.5-flash-image",
+        ):
             with pytest.raises(TracecatValidationError, match="Unknown bundled"):
                 await match_service.set_catalog_model_match(
                     org_id=svc_organization.id,

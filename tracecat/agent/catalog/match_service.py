@@ -6,12 +6,12 @@ from uuid import UUID
 
 from sqlalchemy import and_, select
 
-from tracecat.agent.catalog.cloud_matching import is_cloud_catalog_provider
 from tracecat.agent.catalog.custom_matching import (
     resolve_match_candidate,
     suggest_custom_base_model_candidates,
 )
 from tracecat.agent.catalog.schemas import CatalogModelMatchRead
+from tracecat.agent.catalog.server_facts import is_custom_catalog_row
 from tracecat.agent.catalog.snapshot import resolve_match_target_profile
 from tracecat.audit.logger import audit_log
 from tracecat.authz.controls import require_scope
@@ -34,7 +34,7 @@ class AgentCatalogMatchService(BaseService):
         row = (await self.session.execute(stmt)).scalar_one_or_none()
         if row is None:
             raise TracecatNotFoundError(f"Catalog entry {catalog_id} not found")
-        if is_cloud_catalog_provider(row.model_provider):
+        if not is_custom_catalog_row(row.organization_id, row.model_provider):
             raise TracecatValidationError(
                 f"Cloud provider {row.model_provider!r} rows are matched automatically "
                 "and cannot be manually linked"
@@ -81,7 +81,7 @@ class AgentCatalogMatchService(BaseService):
         """Confirm or change a custom-provider row's bundled model match (sets limits, levels, and price)."""
         row = await self._get_custom_matchable_row(org_id=org_id, catalog_id=catalog_id)
         profile = resolve_match_target_profile(match_id)
-        if profile is None:
+        if profile is None or profile.facts.type != "chat":
             raise TracecatValidationError(f"Unknown bundled model match: {match_id!r}")
         row.matched_model_id = profile.match_id
         row.match_suggestions_dismissed = False
