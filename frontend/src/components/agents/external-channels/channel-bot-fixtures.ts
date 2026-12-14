@@ -176,7 +176,6 @@ export function serveBots(bots: AgentChannelBotRead[]): void {
   api.listChannels.mockResolvedValue(channelPage([]))
   api.listRoutableChannels.mockResolvedValue(channelPage([]))
   api.listPresets.mockResolvedValue(AGENTS)
-  api.listLegacyTokens.mockResolvedValue([])
 }
 
 /** A legacy Slack channel token for `PRESET`, active by default. */

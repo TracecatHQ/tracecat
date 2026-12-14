@@ -40,6 +40,7 @@ beforeEach(() => {
   mockUseScopeCheck.mockImplementation(() => true)
   serveEntitlements()
   serveBots([])
+  serveLegacyTokens([])
 })
 
 afterEach(() => {
