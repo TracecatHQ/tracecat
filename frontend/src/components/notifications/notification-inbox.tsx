@@ -96,7 +96,12 @@ export function NotificationInbox() {
   function update(item: NotificationRead, change: NotificationUpdate) {
     updateNotification(
       { notificationId: item.id, update: change },
-      { onSuccess: (updated) => setSelected(updated) }
+      {
+        // The user may have picked another item or changed the filter while
+        // this was in flight: refresh the selection only if it is unchanged.
+        onSuccess: (updated) =>
+          setSelected((prev) => (prev?.id === updated.id ? updated : prev)),
+      }
     )
   }
 

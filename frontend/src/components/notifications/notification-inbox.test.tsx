@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react"
+import { act, fireEvent, render, screen } from "@testing-library/react"
 import type { NotificationRead } from "@/client"
 import { NotificationInbox } from "@/components/notifications/notification-inbox"
 import { TooltipProvider } from "@/components/ui/tooltip"
@@ -17,16 +17,35 @@ const unreadItem: NotificationRead = {
   created_at: "2026-12-11T10:00:00Z",
 }
 
+const readItem: NotificationRead = {
+  ...unreadItem,
+  id: "n-2",
+  title: "Weekly summary",
+  body: "Nothing new this week.",
+  read_at: "2026-12-10T09:00:00Z",
+  created_at: "2026-12-10T08:00:00Z",
+}
+
 // The list the server returns; marking the item read empties the Unread tab.
 let listed: NotificationRead[] = [unreadItem]
+// When set, updates wait here until the test completes them.
+let deferUpdates = false
+let pendingUpdates: (() => void)[] = []
 const updateNotification = jest.fn(
   (
     variables: { notificationId: string },
     options?: { onSuccess?: (updated: NotificationRead) => void }
   ) => {
-    const updated = { ...unreadItem, read_at: "2026-12-11T10:01:00Z" }
-    listed = []
-    options?.onSuccess?.(updated)
+    const complete = () => {
+      const updated = { ...unreadItem, read_at: "2026-12-11T10:01:00Z" }
+      listed = listed.filter((item) => item.id !== variables.notificationId)
+      options?.onSuccess?.(updated)
+    }
+    if (deferUpdates) {
+      pendingUpdates.push(complete)
+    } else {
+      complete()
+    }
     return variables
   }
 )
@@ -53,7 +72,26 @@ jest.mock("@/hooks/use-notifications", () => ({
   useMarkAllNotificationsRead: () => ({ mutate: jest.fn(), isPending: false }),
 }))
 
+function renderInbox() {
+  return render(
+    <TooltipProvider>
+      <NotificationInbox />
+    </TooltipProvider>
+  )
+}
+
+function detailTitle(): string | undefined {
+  return screen.queryByRole("heading", { level: 3 })?.textContent ?? undefined
+}
+
 describe("NotificationInbox", () => {
+  beforeEach(() => {
+    listed = [unreadItem]
+    deferUpdates = false
+    pendingUpdates = []
+    updateNotification.mockClear()
+  })
+
   it("keeps showing an item after reading it removes it from the list", () => {
     const { rerender } = render(
       <TooltipProvider>
@@ -76,5 +114,30 @@ describe("NotificationInbox", () => {
     expect(
       screen.getByRole("button", { name: "Mark unread" })
     ).toBeInTheDocument()
+  })
+
+  it("keeps a newer selection when an earlier mark-read finishes", () => {
+    listed = [unreadItem, readItem]
+    deferUpdates = true
+    renderInbox()
+
+    fireEvent.click(screen.getByText("Please review case 42"))
+    fireEvent.click(screen.getByText("Weekly summary"))
+    act(() => pendingUpdates.forEach((complete) => complete()))
+
+    expect(updateNotification).toHaveBeenCalledTimes(1)
+    expect(detailTitle()).toBe("Weekly summary")
+  })
+
+  it("keeps the selection cleared after a filter change", () => {
+    deferUpdates = true
+    renderInbox()
+
+    fireEvent.click(screen.getByText("Please review case 42"))
+    fireEvent.click(screen.getByRole("button", { name: "Unread" }))
+    act(() => pendingUpdates.forEach((complete) => complete()))
+
+    expect(detailTitle()).toBeUndefined()
+    expect(screen.getByText("No notification selected")).toBeInTheDocument()
   })
 })
