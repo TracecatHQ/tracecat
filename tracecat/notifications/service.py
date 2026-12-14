@@ -22,7 +22,6 @@ from tracecat.exceptions import (
 )
 from tracecat.notifications.access import require_user_id
 from tracecat.notifications.builtin import MESSAGE, MessagePayload
-from tracecat.notifications.enums import NotificationChannel
 from tracecat.notifications.outbox import enqueue_notification
 from tracecat.notifications.rate_limit import check_message_rate
 from tracecat.notifications.registry import get_type, registered_types
@@ -172,7 +171,6 @@ class NotificationPreferencesService(BaseOrgService):
             select(NotificationPreference.type, NotificationPreference.enabled).where(
                 NotificationPreference.organization_id == self.organization_id,
                 NotificationPreference.user_id == require_user_id(self.role),
-                NotificationPreference.channel == NotificationChannel.IN_APP,
             )
         )
         choices = dict(rows.tuples().all())
@@ -204,11 +202,10 @@ class NotificationPreferencesService(BaseOrgService):
                 organization_id=self.organization_id,
                 user_id=require_user_id(self.role),
                 type=type_key,
-                channel=NotificationChannel.IN_APP,
                 enabled=enabled,
             )
             .on_conflict_do_update(
-                index_elements=["organization_id", "user_id", "type", "channel"],
+                index_elements=["organization_id", "user_id", "type"],
                 set_={"enabled": enabled, "updated_at": func.now()},
             )
         )

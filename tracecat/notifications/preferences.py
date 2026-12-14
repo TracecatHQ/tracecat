@@ -9,7 +9,6 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.db.models import NotificationPreference
-from tracecat.notifications.enums import NotificationChannel
 from tracecat.notifications.registry import AnyNotificationType
 
 
@@ -30,7 +29,6 @@ async def users_with_type_disabled(
         select(NotificationPreference.user_id, NotificationPreference.enabled).where(
             NotificationPreference.organization_id == organization_id,
             NotificationPreference.type == notification_type.key,
-            NotificationPreference.channel == NotificationChannel.IN_APP,
             NotificationPreference.user_id.in_(list(user_ids)),
         )
     )

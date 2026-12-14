@@ -38,7 +38,6 @@ def upgrade() -> None:
         sa.Column("actor_type", sa.String(length=32), nullable=False),
         sa.Column("actor_id", postgresql.UUID(as_uuid=True), nullable=True),
         sa.Column("actor_via", sa.String(length=16), nullable=True),
-        sa.Column("audience", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
         sa.Column(
             "next_attempt_at",
             sa.TIMESTAMP(timezone=True),

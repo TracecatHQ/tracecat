@@ -417,7 +417,6 @@ async def test_an_unknown_type_stops_retrying(
             type="test.not_registered",
             payload={},
             actor_type=ChangeActorType.SYSTEM,
-            audience=[{"kind": "workspace"}],
         )
     )
     await session.flush()
@@ -439,7 +438,6 @@ async def test_a_row_out_of_attempts_stops_instead_of_being_claimed(
             type=WORKSPACE.key,
             payload={"title": "Never"},
             actor_type=ChangeActorType.SYSTEM,
-            audience=[{"kind": "workspace"}],
             attempts=dispatch.MAX_ATTEMPTS,
         )
     )

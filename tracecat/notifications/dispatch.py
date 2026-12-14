@@ -23,7 +23,6 @@ from enum import StrEnum
 from typing import Final
 
 from opentelemetry import metrics
-from pydantic import ValidationError
 from sqlalchemy import ColumnElement, and_, delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -46,7 +45,6 @@ from tracecat.db.models import (
 )
 from tracecat.logger import logger
 from tracecat.notifications.enums import SubscriptionState
-from tracecat.notifications.outbox import AUDIENCES_ADAPTER
 from tracecat.notifications.preferences import users_with_type_disabled
 from tracecat.notifications.registry import (
     BODY_MAX_LENGTH,
@@ -126,10 +124,9 @@ class ClaimedRow:
     workspace_id: uuid.UUID
     type: str
     # Raw JSONB as stored; the shape depends on the type, so it is validated
-    # against the type's payload model and the audience union at fan-out.
+    # against the type's payload model at fan-out.
     payload: dict[str, object]
     actor: Actor
-    audience: list[dict[str, object]]
     attempts: int
     lease_until: datetime
 
@@ -215,7 +212,6 @@ async def claim_rows(
             NotificationOutbox.actor_type,
             NotificationOutbox.actor_id,
             NotificationOutbox.actor_via,
-            NotificationOutbox.audience,
             NotificationOutbox.attempts,
             NotificationOutbox.next_attempt_at,
         )
@@ -231,7 +227,6 @@ async def claim_rows(
                 id=actor_id,
                 via=ChangeVia(actor_via) if actor_via else None,
             ),
-            audience=audience,
             attempts=attempts,
             lease_until=lease_until,
         )
@@ -243,7 +238,6 @@ async def claim_rows(
             actor_type,
             actor_id,
             actor_via,
-            audience,
             attempts,
             lease_until,
         ) in result.tuples().all()
@@ -389,18 +383,13 @@ async def _deliver(session: AsyncSession, row: ClaimedRow) -> int | None:
         notification_type, payload = parse_payload(row.type, row.payload)
     except (UnknownNotificationTypeError, InvalidNotificationPayloadError) as e:
         raise PermanentFanOutError(str(e)) from e
-    try:
-        audiences = AUDIENCES_ADAPTER.validate_python(row.audience)
-    except ValidationError as e:
-        raise PermanentFanOutError(
-            f"Invalid notification audience: {e.error_count()} errors"
-        ) from e
     organization_id = await session.scalar(
         select(Workspace.organization_id).where(Workspace.id == row.workspace_id)
     )
     if organization_id is None:
         raise PermanentFanOutError("The workspace no longer exists")
     resource = notification_type.resource(payload)
+    audiences = notification_type.audiences(payload)
     recipients = await resolve_recipients(
         session,
         workspace_id=row.workspace_id,

@@ -4,14 +4,12 @@ from __future__ import annotations
 
 import uuid
 
-from pydantic import BaseModel, TypeAdapter
+from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.db.models import NotificationOutbox
 from tracecat.notifications.registry import NotificationType, get_type
-from tracecat.notifications.types import Actor, Audience, SubscribersAudience
-
-AUDIENCES_ADAPTER: TypeAdapter[list[Audience]] = TypeAdapter(list[Audience])
+from tracecat.notifications.types import Actor, SubscribersAudience
 
 
 async def enqueue_notification[P: BaseModel](
@@ -53,6 +51,5 @@ async def enqueue_notification[P: BaseModel](
             actor_type=actor.type,
             actor_id=actor.id,
             actor_via=actor.via,
-            audience=AUDIENCES_ADAPTER.dump_python(audiences, mode="json"),
         )
     )

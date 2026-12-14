@@ -42,9 +42,6 @@ def upgrade() -> None:
         sa.Column("organization_id", postgresql.UUID(as_uuid=True), nullable=False),
         sa.Column("user_id", postgresql.UUID(as_uuid=True), nullable=False),
         sa.Column("type", sa.String(length=64), nullable=False),
-        sa.Column(
-            "channel", sa.String(length=16), server_default="in_app", nullable=False
-        ),
         sa.Column("enabled", sa.Boolean(), nullable=False),
         sa.ForeignKeyConstraint(
             ["organization_id"],
@@ -65,8 +62,7 @@ def upgrade() -> None:
             "organization_id",
             "user_id",
             "type",
-            "channel",
-            name="uq_notification_preference_user_type_channel",
+            name="uq_notification_preference_user_type",
         ),
     )
     op.create_index(

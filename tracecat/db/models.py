@@ -109,7 +109,6 @@ from tracecat.managed_resources.enums import (
     ManagedTargetStatus,
 )
 from tracecat.notifications.enums import (
-    NotificationChannel,
     NotificationResourceType,
     SubscriptionReason,
     SubscriptionState,
@@ -4066,9 +4065,6 @@ class NotificationOutbox(Base):
     actor_type: Mapped[ChangeActorType] = mapped_column(String(32), nullable=False)
     actor_id: Mapped[uuid.UUID | None] = mapped_column(UUID, nullable=True)
     actor_via: Mapped[ChangeVia | None] = mapped_column(String(16), nullable=True)
-    audience: Mapped[list[dict[str, Any]]] = mapped_column(
-        JSONB, nullable=False, doc="Serialized audiences, resolved at fan-out."
-    )
     next_attempt_at: Mapped[datetime | None] = mapped_column(
         TIMESTAMP(timezone=True), server_default=func.now(), nullable=True
     )
@@ -4145,7 +4141,7 @@ class Notification(WorkspaceModel):
 
 
 class NotificationPreference(OrganizationModel):
-    """One user's on/off switch for one notification type and channel.
+    """One user's on/off switch for one notification type.
 
     A missing row means the type's default. Preferences belong to the
     organization, so they apply in every workspace.
@@ -4157,8 +4153,7 @@ class NotificationPreference(OrganizationModel):
             "organization_id",
             "user_id",
             "type",
-            "channel",
-            name="uq_notification_preference_user_type_channel",
+            name="uq_notification_preference_user_type",
         ),
         # Deleting a user cascades to their rows.
         Index("ix_notification_preference_user_id", "user_id"),
@@ -4172,13 +4167,6 @@ class NotificationPreference(OrganizationModel):
     )
     type: Mapped[str] = mapped_column(
         String(64), nullable=False, doc="Registered notification type key."
-    )
-    channel: Mapped[NotificationChannel] = mapped_column(
-        String(16),
-        nullable=False,
-        default=NotificationChannel.IN_APP,
-        server_default=NotificationChannel.IN_APP.value,
-        doc="Delivery channel. Only in_app exists today.",
     )
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False)
 
