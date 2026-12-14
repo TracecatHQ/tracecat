@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import http.cookiejar
+import math
 import os
 import random
 import re
@@ -75,7 +76,6 @@ from tracecat.agent.metrics import UNKNOWN_LABEL, record_llm_ttft
 from tracecat.agent.observability import get_load_tracker
 from tracecat.agent.retry_after import (
     clamp_retry_after_seconds,
-    parse_retry_after,
     parse_retry_after_headers,
 )
 from tracecat.agent.sandbox.llm_usage_meter import (
@@ -192,7 +192,8 @@ _RATE_LIMIT_MAX_ATTEMPTS = 4
 # backoff cannot outlast the window. Bound managed retries by attempts and by
 # cumulative wait instead.
 _MANAGED_RATE_LIMIT_MAX_ATTEMPTS = 8
-_MANAGED_RATE_LIMIT_MAX_WAIT_SECONDS = 60.0
+# Cumulative wait cap for in-proxy rate-limit retries across managed and direct routes.
+_RATE_LIMIT_MAX_WAIT_SECONDS = 60.0
 _RATE_LIMIT_BASE_DELAY_SECONDS = 1.0
 # Caps exponential backoff when the upstream gives no Retry-After hint.
 _RATE_LIMIT_MAX_DELAY_SECONDS = 20.0
@@ -344,8 +345,8 @@ def _error_object_message(body: bytes) -> str | None:
     return message if isinstance(message, str) else None
 
 
-def _error_object_retry_after(body: bytes) -> str | None:
-    """Read the managed gateway's numeric ``error.retry_after`` hint, if present."""
+def _error_object_retry_after(body: bytes) -> float | None:
+    """Read the managed gateway's positive finite ``error.retry_after`` seconds."""
     payload = parse_bounded_error_body(body)
     if not isinstance(payload, dict):
         return None
@@ -355,7 +356,10 @@ def _error_object_retry_after(body: bytes) -> str | None:
     retry_after = error.get("retry_after")
     if isinstance(retry_after, bool) or not isinstance(retry_after, int | float):
         return None
-    return str(retry_after)
+    seconds = float(retry_after)
+    if not math.isfinite(seconds) or seconds <= 0:
+        return None
+    return seconds
 
 
 def _managed_unclassified(status_code: int, body: bytes) -> RuntimeErrorClassification:
@@ -461,7 +465,7 @@ def _response_retry_after_seconds(
         return hint
     if route_is_direct:
         return None
-    return parse_retry_after(_error_object_retry_after(error_body))
+    return _error_object_retry_after(error_body)
 
 
 def _rate_limit_delay(
@@ -1578,7 +1582,7 @@ class LLMSocketProxy:
         direct_client: httpx.AsyncClient | None = None,
         max_concurrent_requests: int | None = None,
         usage_recorder: LLMUsageRecorder | None = None,
-        max_rate_limit_wait_seconds: float = _MANAGED_RATE_LIMIT_MAX_WAIT_SECONDS,
+        max_rate_limit_wait_seconds: float = _RATE_LIMIT_MAX_WAIT_SECONDS,
     ):
         """Initialize the LLM socket proxy.
 

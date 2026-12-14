@@ -304,10 +304,10 @@ async def test_egress_denial_is_not_provider_auth(
 @pytest.mark.parametrize(
     ("provider_headers", "expected"),
     [
-        ({"retry-after": "37"}, "37"),
-        ({"retry-after": "1.2"}, "2"),
-        ({"retry-after-ms": "1500", "retry-after": "60"}, "2"),
-        ({"retry-after": "86400"}, "300"),
+        ({"retry-after": "37"}, 37.0),
+        ({"retry-after": "1.2"}, 2.0),
+        ({"retry-after-ms": "1500", "retry-after": "60"}, 2.0),
+        ({"retry-after": "86400"}, 300.0),
         ({"retry-after": "Wed, 21 Oct 2015 07:28:00 GMT"}, None),
         ({"retry-after": "0"}, None),
         ({"retry-after": "nan"}, None),
@@ -317,7 +317,7 @@ async def test_egress_denial_is_not_provider_auth(
 async def test_provider_rate_limit_carries_numeric_retry_after(
     monkeypatch: pytest.MonkeyPatch,
     provider_headers: dict[str, str],
-    expected: str | None,
+    expected: float | None,
 ) -> None:
     response = httpx.Response(
         429,
@@ -364,7 +364,7 @@ async def test_mid_stream_wrapped_rate_limit_carries_retry_after(
     assert failure.status_code == 429
     body = bytes(failure.body)
     assert orjson.loads(body)["error"]["type"] == "throttling_error"
-    assert _error_object_retry_after(body) == "9"
+    assert _error_object_retry_after(body) == 9.0
 
 
 @pytest.mark.anyio
@@ -949,7 +949,7 @@ async def test_anthropic_429_reads_litellm_response_headers_and_quota_omits_hint
     failure = await _anthropic_failure(error, monkeypatch)
     assert failure.status_code == 429
     assert "retry-after" not in failure.headers
-    assert _error_object_retry_after(bytes(failure.body)) == "19"
+    assert _error_object_retry_after(bytes(failure.body)) == 19.0
 
     quota_response = httpx.Response(
         429,

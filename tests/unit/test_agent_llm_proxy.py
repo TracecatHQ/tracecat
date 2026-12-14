@@ -2531,6 +2531,8 @@ async def test_forward_request_retries_connection_drop_after_rate_limit_wait(
         ({}, 7, 7.0),
         ({}, 2.5, 2.5),
         ({"Retry-After": "3"}, 7, 3.0),
+        ({}, 0, None),
+        ({}, -5, None),
         ({}, "7", None),
         ({}, True, None),
         ({}, None, None),
