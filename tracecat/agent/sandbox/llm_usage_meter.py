@@ -180,11 +180,11 @@ class LLMUsageMeter:
 
 
 class LLMUsageRecorder:
-    """Record direct calls' usage against one agent session, off the response path.
+    """Record direct calls' usage against the calling agent's session, off the response path.
 
     Args:
-        attribution: Agent session, and who and what ran it, that calls count against.
-        subagent_presets: Each subagent's preset, by the request model it sends.
+        attribution: Root agent session fallback, and who and what ran it.
+        subagent_presets: Fallback subagent presets, by the request model they send.
     """
 
     def __init__(
@@ -193,14 +193,20 @@ class LLMUsageRecorder:
         subagent_presets: Mapping[str, AgentPresetVersionRef],
     ) -> None:
         self._attribution = attribution
-        self.subagent_presets = subagent_presets
+        self._subagent_presets = subagent_presets
         self._tasks: set[asyncio.Task[None]] = set()
 
     @property
     def attribution(self) -> LLMUsageAttribution:
         return self._attribution
 
-    def _fallback(self, reason: UsageAttributionFallbackReason) -> None:
+    @property
+    def subagent_presets(self) -> Mapping[str, AgentPresetVersionRef]:
+        return self._subagent_presets
+
+    def _record_attribution_fallback(
+        self, reason: UsageAttributionFallbackReason
+    ) -> None:
         record_usage_attribution_fallback(reason=reason)
         logger.warning(
             "Direct LLM call token fell back to root attribution",
@@ -214,27 +220,29 @@ class LLMUsageRecorder:
             None,
         )
         if authorization is None:
-            self._fallback(UsageAttributionFallbackReason.MISSING)
+            self._record_attribution_fallback(UsageAttributionFallbackReason.MISSING)
             return None
         scheme, _, raw_token = authorization.strip().partition(" ")
         if scheme.lower() != "bearer":
-            self._fallback(UsageAttributionFallbackReason.UNSUPPORTED_SCHEME)
-            return None
-        token = raw_token.strip()
-        if not token:
-            self._fallback(UsageAttributionFallbackReason.INVALID_OR_EXPIRED)
+            self._record_attribution_fallback(
+                UsageAttributionFallbackReason.UNSUPPORTED_SCHEME
+            )
             return None
         try:
-            claims = verify_llm_token(token)
+            claims = verify_llm_token(raw_token.strip())
         except ValueError:
-            self._fallback(UsageAttributionFallbackReason.INVALID_OR_EXPIRED)
+            self._record_attribution_fallback(
+                UsageAttributionFallbackReason.INVALID_OR_EXPIRED
+            )
             return None
         root = self._attribution
         if (
             claims.workspace_id != root.workspace_id
             or claims.organization_id != root.organization_id
         ):
-            self._fallback(UsageAttributionFallbackReason.TENANT_MISMATCH)
+            self._record_attribution_fallback(
+                UsageAttributionFallbackReason.TENANT_MISMATCH
+            )
             return None
         return claims
 
@@ -268,7 +276,7 @@ class LLMUsageRecorder:
             subagent_preset = route.agent_preset if route is not None else None
         else:
             attribution = self._attribution
-            subagent_preset = self.subagent_presets.get(str(request_model))
+            subagent_preset = self._subagent_presets.get(str(request_model))
         return self._relay(
             chunks,
             meter,

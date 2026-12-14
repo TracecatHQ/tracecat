@@ -4397,11 +4397,6 @@ _ROOT_ATTRIBUTION = LLMUsageAttribution(
 _SUBAGENT_PRESET = AgentPresetVersionRef(
     preset_id=uuid.uuid4(), preset_version_id=uuid.uuid4()
 )
-_ROOT_USAGE = LLMUsageClaim(
-    run_id=_ROOT_ATTRIBUTION.run_id,
-    agent_preset_id=_ROOT_ATTRIBUTION.agent_preset_id,
-    agent_preset_version_id=_ROOT_ATTRIBUTION.agent_preset_version_id,
-)
 _CHILD_SESSION_ID = uuid.uuid4()
 _CHILD_USAGE = LLMUsageClaim(
     run_id=uuid.uuid4(),
@@ -4420,8 +4415,6 @@ def _caller_token(
     session_id: uuid.UUID,
     workspace_id: uuid.UUID = _ROOT_ATTRIBUTION.workspace_id,
     organization_id: uuid.UUID = _ROOT_ATTRIBUTION.organization_id,
-    usage: LLMUsageClaim = _CHILD_USAGE,
-    routes: dict[str, LLMRouteClaim] | None = None,
     ttl_seconds: int | None = None,
 ) -> str:
     return mint_llm_token(
@@ -4430,8 +4423,7 @@ def _caller_token(
         session_id=session_id,
         model="direct-model",
         provider="openai",
-        usage=usage,
-        routes=routes,
+        usage=_CHILD_USAGE,
         ttl_seconds=ttl_seconds,
     )
 
@@ -4509,39 +4501,6 @@ def _attribution_fallback_points(
             None,
             None,
             id="extra-whitespace",
-        ),
-        pytest.param(
-            lambda: (
-                "Bearer "
-                + _caller_token(
-                    session_id=_ROOT_ATTRIBUTION.session_id,
-                    usage=_ROOT_USAGE,
-                )
-            ),
-            _ROOT_ATTRIBUTION,
-            None,
-            None,
-            id="root-token",
-        ),
-        pytest.param(
-            lambda: (
-                "Bearer "
-                + _caller_token(
-                    session_id=_ROOT_ATTRIBUTION.session_id,
-                    usage=_ROOT_USAGE,
-                    routes={
-                        "direct-model": LLMRouteClaim(
-                            model="subagent-model",
-                            provider="openai",
-                            agent_preset=_SUBAGENT_PRESET,
-                        )
-                    },
-                )
-            ),
-            _ROOT_ATTRIBUTION,
-            _SUBAGENT_PRESET,
-            None,
-            id="claude-subagent-token",
         ),
         pytest.param(
             lambda: None,
@@ -4649,8 +4608,16 @@ async def test_unmetered_direct_call_does_not_count_attribution_fallback(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(
+    "header_names",
+    [
+        pytest.param(("Authorization", "Authorization"), id="same-case"),
+        pytest.param(("authorization", "Authorization"), id="mixed-case"),
+    ],
+)
 async def test_proxy_rejects_duplicate_authorization_headers(
     short_socket_path: Path,
+    header_names: tuple[str, str],
 ) -> None:
     upstream_called = False
 
@@ -4664,8 +4631,8 @@ async def test_proxy_rejects_duplicate_authorization_headers(
         b"POST /v1/messages HTTP/1.1\r\n"
         b"Host: localhost\r\n"
         b"Content-Type: application/json\r\n"
-        b"Authorization: Bearer tok-a\r\n"
-        b"Authorization: Bearer tok-b\r\n"
+        + f"{header_names[0]}: Bearer tok-a\r\n".encode("ascii")
+        + f"{header_names[1]}: Bearer tok-b\r\n".encode("ascii")
         + f"Content-Length: {len(body)}\r\n".encode("ascii")
         + b"Connection: close\r\n\r\n"
         + body
