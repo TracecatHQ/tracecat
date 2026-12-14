@@ -495,7 +495,14 @@ async def test_store_provider_config_clears_token_endpoint_auth_method_on_creden
     )
     assert existing.token_endpoint_auth_method == "client_secret_post"
 
-    # Replacing client credentials clears the stale auth method.
+    # Rotating only client_secret preserves the saved auth method for the same client.
+    await svc.store_provider_config(
+        provider_key=provider_key,
+        client_secret=SecretStr("rotated-client-secret"),
+    )
+    assert existing.token_endpoint_auth_method == "client_secret_post"
+
+    # Replacing client_id clears the stale auth method.
     await svc.store_provider_config(
         provider_key=provider_key,
         client_id="replacement-client-id",
