@@ -25,7 +25,9 @@ def _positive_finite_float(value: str | None) -> float | None:
 
 def parse_retry_after_headers(headers: Mapping[str, str]) -> float | None:
     """Parse ``retry-after-ms`` then ``retry-after`` case-insensitively."""
-    lowered = {key.lower(): value for key, value in headers.items()}
+    lowered: dict[str, str] = {}
+    for key, value in headers.items():
+        lowered.setdefault(key.lower(), value)
     if (millis := _positive_finite_float(lowered.get("retry-after-ms"))) is not None:
         return millis / 1000.0
     return _positive_finite_float(lowered.get("retry-after"))

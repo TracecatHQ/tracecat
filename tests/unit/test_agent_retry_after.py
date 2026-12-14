@@ -28,6 +28,12 @@ from tracecat.agent.retry_after import (
             3,
             id="case-insensitive-headers",
         ),
+        pytest.param(
+            {"Retry-After": "12", "retry-after": "99"},
+            12.0,
+            12,
+            id="duplicate-case-first-wins",
+        ),
         pytest.param({"retry-after": "86400"}, 86400.0, 300, id="clamped-at-300"),
         pytest.param({"retry-after": "0"}, None, None, id="zero-seconds"),
         pytest.param({"retry-after": "0.0"}, None, None, id="zero-float"),

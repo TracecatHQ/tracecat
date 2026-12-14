@@ -497,31 +497,34 @@ def _error_response_headers(
     *,
     classification_kind: RuntimeErrorKind,
     retry_after_seconds: float | None,
-    proxy_owns_rate_limit_retries: bool,
+    retry_rate_limits: bool,
 ) -> dict[str, str]:
-    """Sanitize wait and retry headers on terminal 429 error responses."""
-    if classification_kind is RuntimeErrorKind.AGENT_LLM_BUDGET_EXCEEDED:
-        response_headers = {
+    """Sanitize wait and retry headers on terminal error responses."""
+    is_budget = classification_kind is RuntimeErrorKind.AGENT_LLM_BUDGET_EXCEEDED
+    is_rate_limit = classification_kind is RuntimeErrorKind.AGENT_LLM_RATE_LIMITED
+    disable_client_retry = is_budget or (is_rate_limit and retry_rate_limits)
+    drop_headers: set[str] = set()
+    if is_budget:
+        drop_headers.update(_RETRY_AFTER_HEADERS)
+    if disable_client_retry:
+        drop_headers.add("x-should-retry")
+    response_headers = (
+        {
             key: value
             for key, value in headers.items()
-            if key.lower() not in _RETRY_AFTER_HEADERS
-            and key.lower() != "x-should-retry"
+            if key.lower() not in drop_headers
         }
+        if drop_headers
+        else dict(headers)
+    )
+    if is_rate_limit and not any(
+        key.lower() in _RETRY_AFTER_HEADERS for key in response_headers
+    ):
+        clamped = clamp_retry_after_seconds(retry_after_seconds)
+        if clamped is not None:
+            response_headers["Retry-After"] = str(clamped)
+    if disable_client_retry:
         response_headers["x-should-retry"] = "false"
-        return response_headers
-    response_headers = dict(headers)
-    if classification_kind is RuntimeErrorKind.AGENT_LLM_RATE_LIMITED:
-        if not any(key.lower() in _RETRY_AFTER_HEADERS for key in response_headers):
-            clamped = clamp_retry_after_seconds(retry_after_seconds)
-            if clamped is not None:
-                response_headers["Retry-After"] = str(clamped)
-        if proxy_owns_rate_limit_retries:
-            response_headers = {
-                key: value
-                for key, value in response_headers.items()
-                if key.lower() != "x-should-retry"
-            }
-            response_headers["x-should-retry"] = "false"
     return response_headers
 
 
@@ -1587,7 +1590,7 @@ class LLMSocketProxy:
         direct_client: httpx.AsyncClient | None = None,
         max_concurrent_requests: int | None = None,
         usage_recorder: LLMUsageRecorder | None = None,
-        max_rate_limit_wait_seconds: float = _RATE_LIMIT_MAX_WAIT_SECONDS,
+        retry_rate_limits: bool = True,
     ):
         """Initialize the LLM socket proxy.
 
@@ -1618,8 +1621,8 @@ class LLMSocketProxy:
             usage_recorder: Records direct calls' token usage against the
                 agent session. Unset records nothing; the gateway records
                 managed calls.
-            max_rate_limit_wait_seconds: Cumulative wait cap for in-proxy
-                rate-limit retries (``0`` disables proxy rate-limit retries).
+            retry_rate_limits: Whether the proxy retries upstream HTTP 429s.
+                Turn off when the runtime owns its own durable retry loop.
         """
         if managed_client is not None:
             _validate_shared_client(managed_client, is_direct=False)
@@ -1636,7 +1639,7 @@ class LLMSocketProxy:
         self._owns_client = managed_client is None
         self._owns_direct_client = direct_client is None
         self._max_concurrent_requests = max_concurrent_requests
-        self._max_rate_limit_wait_seconds = max_rate_limit_wait_seconds
+        self._retry_rate_limits = retry_rate_limits
         self._active_upstream_requests = 0
         self._server: asyncio.Server | None = None
         self._client: httpx.AsyncClient | None = None
@@ -1959,13 +1962,18 @@ class LLMSocketProxy:
     ) -> float | None:
         """Return wait seconds for the next 429 retry, or None when stopping."""
         rate_limit_attempt = retry_state.attempt_number - int(connection_drop_retried)
-        if self._stopping or rate_limit_attempt >= max_attempts:
+        if (
+            not self._retry_rate_limits
+            or self._stopping
+            or rate_limit_attempt >= max_attempts
+        ):
             return None
+        # Keep retry_state.attempt_number for backoff (matches main; drops count toward exponent).
         delay = _rate_limit_delay(
             retry_state,
             retry_after_seconds=retry_after_seconds,
         )
-        if delay > self._max_rate_limit_wait_seconds - retry_state.idle_for:
+        if delay > _RATE_LIMIT_MAX_WAIT_SECONDS - retry_state.idle_for:
             return None
         return delay
 
@@ -2265,9 +2273,7 @@ class LLMSocketProxy:
                                     response.headers,
                                     classification_kind=classification.kind,
                                     retry_after_seconds=retry_after_seconds,
-                                    proxy_owns_rate_limit_retries=(
-                                        self._max_rate_limit_wait_seconds > 0
-                                    ),
+                                    retry_rate_limits=self._retry_rate_limits,
                                 )
                             else:
                                 (
