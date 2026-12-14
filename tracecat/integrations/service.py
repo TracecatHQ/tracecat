@@ -3510,7 +3510,7 @@ class IntegrationService(BaseWorkspaceService):
             registration=MCPOAuthRegistrationResult(
                 client_id=provider_config.client_id,
                 client_secret=client_secret,
-                auth_method=None,
+                auth_method=oauth_integration.token_endpoint_auth_method,
             ),
             requested_scopes=requested_scopes,
             authorize_params=self._catalog_mcp_authorize_params(
