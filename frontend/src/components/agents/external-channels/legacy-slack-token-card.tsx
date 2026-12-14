@@ -105,7 +105,7 @@ export function LegacySlackTokenCard({
               type="button"
               size="sm"
               variant="link"
-              className="h-auto px-0 text-xs text-muted-foreground"
+              className="h-auto px-0 text-xs text-destructive hover:text-destructive"
               disabled={disabled}
             >
               Disconnect
