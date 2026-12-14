@@ -11,7 +11,7 @@ from __future__ import annotations
 import copy
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass, fields
+from dataclasses import MISSING, dataclass, field, fields
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, Self
 
 if TYPE_CHECKING:
@@ -100,6 +100,10 @@ class _LazyModelFields:
 class _PydanticCompat:
     """Shared lazy Pydantic fallback and compatibility shims for secret dataclasses."""
 
+    _fields_set: frozenset[str] = field(
+        default=frozenset(), repr=False, compare=False, init=False
+    )
+
     if TYPE_CHECKING:
         model_fields: ClassVar[dict[str, FieldInfo]]
     else:
@@ -110,29 +114,58 @@ class _PydanticCompat:
         raise NotImplementedError
 
     @classmethod
-    def _extract_fields(cls, source: object) -> dict[str, Any]:
+    def _extract_fields(
+        cls, source: object, *, only: frozenset[str] | None = None
+    ) -> dict[str, Any]:
         values: dict[str, Any] = {}
         for f in fields(cls):
-            # getattr: read each dataclass field generically from self or a Pydantic model.
+            if not f.init or (only is not None and f.name not in only):
+                continue
+            # getattr: read each public dataclass field generically across subclasses.
             val = getattr(source, f.name)
             values[f.name] = list(val) if type(val) is list else val
         return values
 
+    def _infer_fields_set(self) -> frozenset[str]:
+        present: set[str] = set()
+        for f in fields(self):
+            if not f.init:
+                continue
+            # getattr: inspect field values against defaults to track set fields.
+            val = getattr(self, f.name)
+            if (
+                f.default is MISSING
+                or type(val) is not type(f.default)
+                or val != f.default
+            ):
+                present.add(f.name)
+        return frozenset(present)
+
     def _to_pydantic(self) -> BaseModel:
-        return self._pydantic_model()(**self._extract_fields(self))
+        return self._pydantic_model()(
+            **self._extract_fields(self, only=self._fields_set)
+        )
 
     def _sync_from_pydantic(self) -> None:
-        for name, val in self._extract_fields(self._to_pydantic()).items():
+        validated = self._to_pydantic()
+        for name, val in self._extract_fields(validated).items():
             object.__setattr__(self, name, val)
+        object.__setattr__(self, "_fields_set", frozenset(validated.model_fields_set))
 
     @classmethod
     def _from_pydantic(cls, model: BaseModel) -> Self:
-        return cls(**cls._extract_fields(model))
+        instance = cls(**cls._extract_fields(model))
+        object.__setattr__(instance, "_fields_set", frozenset(model.model_fields_set))
+        return instance
 
     @classmethod
     def model_validate(cls, obj: object, **kwargs: object) -> Self:
         """Validate input via the Pydantic model and return a dataclass instance."""
-        payload = cls._extract_fields(obj) if isinstance(obj, cls) else obj
+        payload = (
+            cls._extract_fields(obj, only=obj._fields_set)
+            if isinstance(obj, cls)
+            else obj
+        )
         validated = cls._pydantic_model().model_validate(
             payload,
             **kwargs,  # ty: ignore[invalid-argument-type] -- forwarded verbatim to Pydantic
@@ -143,7 +176,7 @@ class _PydanticCompat:
         self, *, update: Mapping[str, Any] | None = None, deep: bool = False
     ) -> Self:
         """Return a re-validated copy with optional field updates."""
-        data = self._extract_fields(self)
+        data = self._extract_fields(self, only=self._fields_set)
         if update:
             data.update(update)
         return type(self).model_validate(copy.deepcopy(data) if deep else data)
@@ -190,6 +223,7 @@ class RegistrySecret(_PydanticCompat):
         return models.RegistrySecret
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "_fields_set", self._infer_fields_set())
         if not self._is_well_formed():
             self._sync_from_pydantic()
             return
@@ -236,7 +270,7 @@ class RegistrySecret(_PydanticCompat):
         )
 
 
-@dataclass(frozen=True, slots=True, kw_only=True)
+@dataclass(frozen=True, slots=True, kw_only=True, init=False)
 class RegistryOAuthSecret(_PydanticCompat):
     """OAuth secret declaration for a provider."""
 
@@ -245,6 +279,27 @@ class RegistryOAuthSecret(_PydanticCompat):
     grant_type: OAuthGrantType
     optional: bool = False
 
+    def __init__(
+        self,
+        *,
+        type: Literal["oauth"] = "oauth",
+        provider_id: str,
+        grant_type: OAuthGrantType,
+        optional: bool = False,
+        name: str | None = None,
+    ) -> None:
+        object.__setattr__(self, "type", type)
+        object.__setattr__(self, "provider_id", provider_id)
+        object.__setattr__(self, "grant_type", grant_type)
+        object.__setattr__(self, "optional", optional)
+        object.__setattr__(self, "_fields_set", self._infer_fields_set())
+        if not self._is_well_formed():
+            self._sync_from_pydantic()
+        if name is not None and name != self.name:
+            raise ValueError(
+                f"RegistryOAuthSecret name {name!r} does not match {self.name!r}"
+            )
+
     @classmethod
     def _pydantic_model(cls) -> type[BaseModel]:
         # Lazy import: sandboxed actions declare secrets without loading pydantic.
@@ -252,16 +307,15 @@ class RegistryOAuthSecret(_PydanticCompat):
 
         return models.RegistryOAuthSecret
 
-    def __post_init__(self) -> None:
-        if not (
+    def _is_well_formed(self) -> bool:
+        return (
             type(self.type) is str
             and self.type == "oauth"
             and type(self.provider_id) is str
             and type(self.grant_type) is str
             and self.grant_type in VALID_OAUTH_GRANT_TYPES
             and type(self.optional) is bool
-        ):
-            self._sync_from_pydantic()
+        )
 
     @property
     def name(self) -> str:

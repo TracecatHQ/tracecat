@@ -162,6 +162,9 @@ def _validate_registry_secret_type(value: Any) -> Any:
     4. Modern secrets with explicit 'type' field are passed through unchanged
     """
     if isinstance(value, (SDKRegistrySecret, SDKRegistryOAuthSecret)):
+        # Convert untrusted SDK dataclass declarations to plain dicts so the
+        # discriminated-union validation below always runs on the result; never
+        # return the dataclass directly or bypass validation via model_construct.
         return value.model_dump()
     if isinstance(value, dict) and "type" not in value:
         if "keys" in value or "optional_keys" in value:

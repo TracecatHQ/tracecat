@@ -465,6 +465,77 @@ class TestCompatibilityShimsParity:
                 mode=mode
             ) == PydanticRegistryOAuthSecret.model_json_schema(mode=mode)
 
+    def test_model_dump_exclude_unset_matches_pydantic(self) -> None:
+        sdk = RegistrySecret(name="ssh", keys=["PRIVATE_KEY"])
+        pyd = PydanticRegistrySecret(name="ssh", keys=["PRIVATE_KEY"])
+
+        assert sdk.model_dump(exclude_unset=True) == pyd.model_dump(exclude_unset=True)
+        assert sdk.model_dump(exclude_unset=True) == {
+            "name": "ssh",
+            "keys": ["PRIVATE_KEY"],
+        }
+        assert sdk.model_dump_json(exclude_unset=True) == pyd.model_dump_json(
+            exclude_unset=True
+        )
+
+        # Explicit default passed through model_validate or model_copy is preserved.
+        validated = RegistrySecret.model_validate(
+            {"name": "ssh", "keys": ["PRIVATE_KEY"], "secret_type": "custom"}
+        )
+        assert validated.model_dump(exclude_unset=True) == {
+            "name": "ssh",
+            "keys": ["PRIVATE_KEY"],
+            "secret_type": "custom",
+        }
+        copied = sdk.model_copy(update={"secret_type": "custom"})
+        assert copied.model_dump(exclude_unset=True) == {
+            "name": "ssh",
+            "keys": ["PRIVATE_KEY"],
+            "secret_type": "custom",
+        }
+
+        sdk_oauth = RegistryOAuthSecret(
+            provider_id="slack", grant_type="authorization_code"
+        )
+        pyd_oauth = PydanticRegistryOAuthSecret(
+            provider_id="slack", grant_type="authorization_code"
+        )
+        assert sdk_oauth.model_dump(exclude_unset=True) == pyd_oauth.model_dump(
+            exclude_unset=True
+        )
+        assert sdk_oauth.model_dump(
+            exclude_unset=True, exclude_computed_fields=True
+        ) == pyd_oauth.model_dump(exclude_unset=True, exclude_computed_fields=True)
+
+    def test_oauth_round_trip_through_model_dump_and_name_check(self) -> None:
+        secret = RegistryOAuthSecret(
+            provider_id="example", grant_type="authorization_code"
+        )
+        rebuilt = RegistryOAuthSecret(**secret.model_dump())
+        assert rebuilt == secret
+        assert rebuilt.name == "example_oauth"
+        assert "name" not in {f.name for f in dataclasses.fields(RegistryOAuthSecret)}
+
+        with pytest.raises(ValueError, match="does not match"):
+            RegistryOAuthSecret(
+                provider_id="example",
+                grant_type="authorization_code",
+                name="other_oauth",
+            )
+
+        proc = _run_fresh_python(
+            """
+import sys
+from tracecat_registry import RegistryOAuthSecret
+
+secret = RegistryOAuthSecret(provider_id="example", grant_type="authorization_code")
+rebuilt = RegistryOAuthSecret(**secret.model_dump())
+assert rebuilt == secret
+assert "pydantic" not in sys.modules
+"""
+        )
+        assert proc.returncode == 0, proc.stderr
+
 
 class TestServerValidationLegacyAndManifests:
     """Server validator handles SDK dataclasses, legacy records, and manifests."""
