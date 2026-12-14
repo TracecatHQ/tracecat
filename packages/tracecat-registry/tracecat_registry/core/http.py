@@ -100,7 +100,30 @@ for _lazy_name in _LAZY_SECRET_NAMES | _LAZY_CONFIG_NAMES:
 
 
 def _http_tls_secret_records() -> list[dict[str, Any]]:
-    """Return fresh serialized secret records for HTTP mTLS and custom CA secrets."""
+    """Return fresh serialized secret records for HTTP mTLS and custom CA secrets.
+
+    HTTP mTLS certificate secret.
+
+    By default, the HTTP action uses the CA bundle from Certifi.
+    This optional secret allows you to specify a client certificate and key for mTLS.
+
+    - name: `mtls`
+    - keys:
+        - `TLS_CERTIFICATE`
+        - `TLS_PRIVATE_KEY`
+
+    Note: `TLS_CERTIFICATE` and `TLS_PRIVATE_KEY` are PEM text values.
+
+    HTTP CA certificate secret.
+
+    This optional secret allows you to specify a custom CA bundle for server verification.
+
+    - name: `ca_cert`
+    - keys:
+        - `CA_CERTIFICATE`
+
+    Note: `CA_CERTIFICATE` is a PEM text value.
+    """
     return [
         {
             "type": "custom",
