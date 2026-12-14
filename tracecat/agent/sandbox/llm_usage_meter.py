@@ -179,8 +179,50 @@ class LLMUsageMeter:
                 pass
 
 
+class _UntrustedCallerToken(Exception):
+    """The request's token cannot say whose call this is."""
+
+    def __init__(self, reason: UsageAttributionFallbackReason) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+def _bearer_token(headers: Mapping[str, str]) -> str:
+    """Extract the bearer token from request headers, or raise ``_UntrustedCallerToken``."""
+    for name, value in headers.items():
+        if name.lower() == "authorization":
+            scheme, _, token = value.strip().partition(" ")
+            if scheme.lower() != "bearer":
+                raise _UntrustedCallerToken(
+                    UsageAttributionFallbackReason.UNSUPPORTED_SCHEME
+                )
+            return token.strip()
+    raise _UntrustedCallerToken(UsageAttributionFallbackReason.MISSING)
+
+
+def _verified_caller_claims(
+    headers: Mapping[str, str], *, root: LLMUsageAttribution
+) -> LLMTokenClaims:
+    """Claims of the agent that sent this request; raises when its token cannot be trusted."""
+    token = _bearer_token(headers)
+    try:
+        claims = verify_llm_token(token)
+    except ValueError:
+        raise _UntrustedCallerToken(
+            UsageAttributionFallbackReason.INVALID_OR_EXPIRED
+        ) from None
+    if (claims.workspace_id, claims.organization_id) != (
+        root.workspace_id,
+        root.organization_id,
+    ):
+        raise _UntrustedCallerToken(UsageAttributionFallbackReason.TENANT_MISMATCH)
+    return claims
+
+
 class LLMUsageRecorder:
-    """Record direct calls' usage against the calling agent's session, off the response path.
+    """Charge each direct call to the agent whose token is on the request, off the response path.
+
+    When that token cannot be trusted, charge the root session and count the fallback.
 
     Args:
         attribution: Root agent session fallback, and who and what ran it.
@@ -214,37 +256,24 @@ class LLMUsageRecorder:
             root_session_id=str(self._attribution.session_id),
         )
 
-    def _caller_claims(self, headers: Mapping[str, str]) -> LLMTokenClaims | None:
-        authorization = next(
-            (value for key, value in headers.items() if key.lower() == "authorization"),
-            None,
-        )
-        if authorization is None:
-            self._record_attribution_fallback(UsageAttributionFallbackReason.MISSING)
-            return None
-        scheme, _, raw_token = authorization.strip().partition(" ")
-        if scheme.lower() != "bearer":
-            self._record_attribution_fallback(
-                UsageAttributionFallbackReason.UNSUPPORTED_SCHEME
-            )
-            return None
+    def _usage_owner(
+        self, headers: Mapping[str, str], request_model: object
+    ) -> tuple[LLMUsageAttribution, AgentPresetVersionRef | None]:
+        """Who this call is charged to: the calling agent when its token is trusted, else the root."""
         try:
-            claims = verify_llm_token(raw_token.strip())
-        except ValueError:
-            self._record_attribution_fallback(
-                UsageAttributionFallbackReason.INVALID_OR_EXPIRED
-            )
-            return None
-        root = self._attribution
-        if (
-            claims.workspace_id != root.workspace_id
-            or claims.organization_id != root.organization_id
-        ):
-            self._record_attribution_fallback(
-                UsageAttributionFallbackReason.TENANT_MISMATCH
-            )
-            return None
-        return claims
+            claims = _verified_caller_claims(headers, root=self._attribution)
+        except _UntrustedCallerToken as untrusted:
+            self._record_attribution_fallback(untrusted.reason)
+            return self._attribution, self._subagent_presets.get(str(request_model))
+        route = claims.routes.get(str(request_model))
+        return (
+            claims.usage.attribution(
+                session_id=claims.session_id,
+                workspace_id=claims.workspace_id,
+                organization_id=claims.organization_id,
+            ),
+            route.agent_preset if route is not None else None,
+        )
 
     def metered(
         self,
@@ -266,17 +295,7 @@ class LLMUsageRecorder:
         )
         if meter is None:
             return chunks
-        if (claims := self._caller_claims(headers)) is not None:
-            attribution = claims.usage.attribution(
-                session_id=claims.session_id,
-                workspace_id=claims.workspace_id,
-                organization_id=claims.organization_id,
-            )
-            route = claims.routes.get(str(request_model))
-            subagent_preset = route.agent_preset if route is not None else None
-        else:
-            attribution = self._attribution
-            subagent_preset = self._subagent_presets.get(str(request_model))
+        attribution, subagent_preset = self._usage_owner(headers, request_model)
         return self._relay(
             chunks,
             meter,
