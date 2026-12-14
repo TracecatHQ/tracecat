@@ -88,7 +88,10 @@ from tracecat.agent.channels.users.router import (
 from tracecat.agent.channels.users.router import router as agent_channel_users_router
 from tracecat.agent.exceptions import FederationSigningKeyError
 from tracecat.agent.federation.internal_router import (
-    router as llm_federation_internal_router,
+    router as workload_identity_internal_router,
+)
+from tracecat.agent.federation.issuer import (
+    ISSUER_PATH_PREFIX as WORKLOAD_IDENTITY_ISSUER_PREFIX,
 )
 from tracecat.agent.federation.keys import (
     warm_signing_key_on_startup as warm_workload_identity_signing_key,
@@ -741,7 +744,12 @@ def federation_signing_key_exception_handler(
         path=redact_url_secrets(request.url.path),
         **build_request_log_context(request),
     )
-    detail = FederatedErrorDetail(kind="signing_key_unavailable", message=str(exc))
+    message = (
+        "Workload identity signing key is unavailable."
+        if request.url.path.startswith(WORKLOAD_IDENTITY_ISSUER_PREFIX)
+        else str(exc)
+    )
+    detail = FederatedErrorDetail(kind="signing_key_unavailable", message=message)
     return ORJSONResponse(
         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
         content={"detail": detail.model_dump()},
@@ -1258,7 +1266,7 @@ def create_app(**kwargs) -> FastAPI:
     _include_workspace_scoped_router(app, mcp_router)
     app.include_router(mcp_oidc_router)
     app.include_router(workload_identity_router)
-    app.include_router(llm_federation_internal_router)
+    app.include_router(workload_identity_internal_router)
     app.include_router(feature_flags_router)
     app.include_router(vcs_router)
     # RBAC routers - user scopes + role listing + user role assignments are always included (OSS)

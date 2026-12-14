@@ -52,7 +52,6 @@ from tracecat.agent.federation.credentials import (
     parse_federation_settings,
     stored_auth_method,
 )
-from tracecat.agent.federation.types import KeyedSingleFlight
 from tracecat.agent.gateway_credentials import (
     get_catalog_credentials,
     get_workspace_runtime_provider_credentials,
@@ -82,6 +81,7 @@ from tracecat.agent.usage.service import record_llm_usage
 from tracecat.agent.usage.types import LLMCallTarget, LLMUsageClaim, LLMUsageRoute
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
+from tracecat.concurrency import KeyedSingleFlight
 from tracecat.contexts import ctx_role
 from tracecat.db.engine import get_async_session_context_manager
 from tracecat.exceptions import AgentModelNotEnabledError, TracecatValidationError

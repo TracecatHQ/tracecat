@@ -9,6 +9,7 @@ from typing import Any
 import jwt
 import orjson
 import pytest
+from aiocache import Cache
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
 from jwt.algorithms import RSAAlgorithm
 
@@ -18,6 +19,7 @@ from tests.unit.test_agent_management_service import (
 from tracecat.agent.federation import credentials, issuer, keys
 from tracecat.agent.federation.types import OpenAIFederation
 from tracecat.auth.types import InternalServiceID, Role
+from tracecat.concurrency import KeyedSingleFlight
 
 ORG_ID = uuid.UUID("00000000-0000-4000-8000-000000000001")
 WORKSPACE_ID = uuid.UUID("00000000-0000-4000-8000-000000000002")
@@ -42,12 +44,13 @@ AZURE_FEDERATED: dict[str, str] = {
 
 
 @pytest.fixture(autouse=True)
-def _clear_federation_caches() -> Iterator[None]:
+def _clear_federation_caches(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     keys.clear_signing_key_cache()
-    credentials.clear_token_cache()
+    token_cache = Cache(Cache.MEMORY)
+    monkeypatch.setattr(credentials, "_token_cache", token_cache)
+    monkeypatch.setattr(credentials, "_inflight_tokens", KeyedSingleFlight())
     yield
     keys.clear_signing_key_cache()
-    credentials.clear_token_cache()
 
 
 async def decode_assertion(token: str, audience: str) -> dict[str, Any]:

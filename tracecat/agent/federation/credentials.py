@@ -27,10 +27,10 @@ from tracecat.agent.federation.types import (
     AzureFederation,
     ExchangedToken,
     FederationSettings,
-    KeyedSingleFlight,
     OpenAIFederation,
 )
 from tracecat.agent.schemas import JwksPasteFormat, ProviderAuthMethod
+from tracecat.concurrency import KeyedSingleFlight
 from tracecat.identifiers import OrganizationID
 
 _AZURE_REGISTRATION_HINT = (
@@ -52,15 +52,6 @@ _token_cache: Any = Cache(Cache.MEMORY)
 _inflight_tokens: KeyedSingleFlight[_TokenCacheKey, FederatedCredentialsResponse] = (
     KeyedSingleFlight()
 )
-
-
-def clear_token_cache() -> None:
-    """Drop all cached and in-flight exchanged tokens (tests)."""
-    global _token_cache
-    for handle in _token_cache._handlers.values():
-        handle.cancel()
-    _token_cache = Cache(Cache.MEMORY)
-    _inflight_tokens.clear()
 
 
 @dataclass(frozen=True, slots=True)

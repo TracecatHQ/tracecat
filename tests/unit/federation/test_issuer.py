@@ -320,9 +320,18 @@ async def test_federation_routes_return_typed_503_without_hitting_generic_handle
     assert generic_calls == 0
     for resp in (jwks_resp, setup_resp, exchange_resp):
         assert resp.status_code == 503
-        detail = resp.json()["detail"]
-        assert detail["kind"] == "signing_key_unavailable"
-        assert "TRACECAT__WORKLOAD_IDENTITY_KEYRING" in detail["message"]
+        assert resp.json()["detail"]["kind"] == "signing_key_unavailable"
+    # Unauthenticated JWKS hides internal keyring/config names.
+    assert (
+        "TRACECAT__WORKLOAD_IDENTITY_KEYRING"
+        not in jwks_resp.json()["detail"]["message"]
+    )
+    assert (
+        jwks_resp.json()["detail"]["message"]
+        == "Workload identity signing key is unavailable."
+    )
+    for resp in (setup_resp, exchange_resp):
+        assert "TRACECAT__WORKLOAD_IDENTITY_KEYRING" in resp.json()["detail"]["message"]
 
 
 @pytest.mark.anyio

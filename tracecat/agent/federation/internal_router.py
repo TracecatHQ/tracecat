@@ -23,7 +23,7 @@ from tracecat.exceptions import (
     TracecatValidationError,
 )
 
-router = APIRouter(tags=["internal-llm-federation"], include_in_schema=False)
+router = APIRouter(tags=["internal-workload-identity"], include_in_schema=False)
 
 
 def _error_response(exc: Exception) -> tuple[int, dict[str, object] | str] | None:

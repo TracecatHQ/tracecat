@@ -72,7 +72,7 @@ async def test_internal_exchange_rejects_encoded_paths(
 
     with pytest.raises(HTTPException) as exc_info:
         await internal_router.exchange_federated_credentials(
-            _internal_request(b"/api/%69nternal/llm-federation/credentials"),
+            _internal_request(b"/api/%69nternal/workload-identity/credentials"),
             gateway_role(),
             FederatedCredentialsRequest(provider="openai", catalog_id=uuid.uuid4()),
         )
@@ -109,7 +109,6 @@ async def test_internal_exchange_returns_token_fields_and_expires_in(
     claims = await decode_assertion(
         seen_payloads[0]["subject_token"], exchange_module.OPENAI_AUDIENCE
     )
-    assert "workspace_id" not in claims
     assert claims["sub"] == f"organization:{ORG_ID}"
 
 

@@ -7,7 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-FEDERATED_CREDENTIALS_PATH = "/internal/llm-federation/credentials"
+FEDERATED_CREDENTIALS_PATH = "/internal/workload-identity/credentials"
 
 type FederatedErrorKind = Literal[
     "model_not_enabled",

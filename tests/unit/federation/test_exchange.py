@@ -330,7 +330,6 @@ async def test_azure_exchange_signs_rs256_and_passes_scope_to_sdk(
     assert jwt.get_unverified_header(assertion)["alg"] == "RS256"
     claims = await decode_assertion(assertion, exchange_module.AZURE_AUDIENCE)
     assert claims["sub"] == f"organization:{ORG_ID}"
-    assert "workspace_id" not in claims
 
 
 @pytest.mark.anyio

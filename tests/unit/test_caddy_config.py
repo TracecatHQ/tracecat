@@ -69,7 +69,7 @@ def test_fargate_alb_traffic_bypasses_service_connect_proxy() -> None:
 
 
 def test_api_internal_routes_are_not_exposed_through_caddy() -> None:
-    """Service-key routes such as LLM federation must stay off the public edge."""
+    """Service-key routes such as workload identity must stay off the public edge."""
     block = "@internal path /internal /internal/*\n"
     for path, upstream in (
         ("Caddyfile", "reverse_proxy http://api:8000"),
