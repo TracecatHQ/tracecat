@@ -13,6 +13,7 @@ from tracecat.auth.credentials import compute_attributed_principal_scopes
 from tracecat.auth.types import Role
 from tracecat.authz.controls import has_scope
 from tracecat.change_sets.actors import current_provenance
+from tracecat.change_sets.enums import ChangeActorType
 from tracecat.db.models import Membership, Notification, NotificationPreference
 from tracecat.exceptions import (
     ScopeDeniedError,
@@ -288,13 +289,20 @@ class NotificationSendService(BaseWorkspaceService):
 def _sender_key(role: Role, actor: Actor) -> str:
     """A stable key for the per-sender rate limit.
 
+    An agent is keyed on whoever it acts for: each agent session has its own
+    ID, so keying on the session would give every new session a fresh budget.
     A run that acts as nobody is keyed on its workflow, so one looping
     schedule cannot spend the budget of every other workflow.
     """
-    if actor.id is not None:
+    if actor.id is not None and actor.type != ChangeActorType.AGENT:
         return f"{actor.type.value}:{actor.id}"
     if role.user_id is not None:
         return f"user:{role.user_id}"
-    if (provenance := current_provenance(role)) is not None:
+    provenance = current_provenance(role)
+    if service_account_id := (
+        provenance.service_account_id if provenance else role.service_account_id
+    ):
+        return f"service_account:{service_account_id}"
+    if provenance is not None:
         return f"workflow:{provenance.wf_id}"
     return f"{actor.type.value}:{role.service_id}"
