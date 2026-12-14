@@ -7,7 +7,17 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from tracecat.change_sets.enums import OverrideKind
+from tracecat.change_sets.enums import ChangeActorType, ChangeVia, OverrideKind
+
+
+@dataclass(frozen=True, slots=True)
+class ActorIdentity:
+    """The actor of a request, and how it acted."""
+
+    type: ChangeActorType
+    id: uuid.UUID | None = None
+    via: ChangeVia | None = None
+    on_behalf_of_user_id: uuid.UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)

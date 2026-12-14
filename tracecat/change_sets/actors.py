@@ -3,26 +3,16 @@
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass
 
 from tracecat.auth.types import Role
 from tracecat.change_sets.enums import ChangeActorType, ChangeVia
+from tracecat.change_sets.types import ActorIdentity
 from tracecat.contexts import (
     ExecutorProvenance,
     ctx_agent_session_id,
     ctx_executor_provenance,
     ctx_run,
 )
-
-
-@dataclass(frozen=True, slots=True)
-class ActorIdentity:
-    """The actor of a request, and how it acted."""
-
-    type: ChangeActorType
-    id: uuid.UUID | None = None
-    via: ChangeVia | None = None
-    on_behalf_of_user_id: uuid.UUID | None = None
 
 
 def current_provenance(role: Role | None) -> ExecutorProvenance | None:

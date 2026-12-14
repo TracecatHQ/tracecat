@@ -2,7 +2,7 @@
 
 1. Claim ready outbox rows by moving ``next_attempt_at`` ahead (a lease) and
    counting the attempt, then commit.
-2. For each row, in one transaction: expand its audiences, drop the actor,
+2. For each row, in one transaction: expand its audiences, drop the acting user,
    keep current members who can read the resource, apply mute and
    preferences, render the text once, insert the inbox rows, and delete the
    outbox row. The inbox rows and the delete commit together, so each event
@@ -30,8 +30,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import tracecat.notifications.builtin  # noqa: F401  (registers built-in types)
 from tracecat.authz.controls import has_scope
 from tracecat.authz.service import query_effective_scopes_by_user
-from tracecat.change_sets.actors import ActorIdentity
 from tracecat.change_sets.enums import ChangeActorType, ChangeVia
+from tracecat.change_sets.types import ActorIdentity
 from tracecat.db.engine import get_async_session_bypass_rls_context_manager
 from tracecat.db.models import (
     AgentPreset,
@@ -333,6 +333,8 @@ async def resolve_recipients(
                     )
                 )
     candidates = direct | subscribed
+    # Only a user actor is left out: an agent acting for a user can still
+    # notify that user.
     if actor.type == ChangeActorType.USER and actor.id is not None:
         candidates.discard(actor.id)
     if not candidates:

@@ -27,8 +27,8 @@ from tests._forms_utils import create_org_user
 from tests._notification_utils import INTAKE_SCOPES, create_workspace_member
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import ADMIN_SCOPES
-from tracecat.change_sets.actors import ActorIdentity
 from tracecat.change_sets.enums import ChangeActorType
+from tracecat.change_sets.types import ActorIdentity
 from tracecat.db.models import (
     Notification,
     NotificationOutbox,

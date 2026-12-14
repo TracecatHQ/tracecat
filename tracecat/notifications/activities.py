@@ -21,8 +21,8 @@ from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
 import tracecat.notifications.builtin  # noqa: F401  (registers built-in types)
-from tracecat.change_sets.actors import ActorIdentity
 from tracecat.change_sets.enums import ChangeActorType, ChangeVia
+from tracecat.change_sets.types import ActorIdentity
 from tracecat.db.engine import get_async_session_tenant_context_manager
 from tracecat.notifications.outbox import enqueue_notification
 from tracecat.notifications.registry import (
