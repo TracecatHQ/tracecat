@@ -1,7 +1,7 @@
 """Tracecat managed actions and integrations registry."""
 
-__version__ = "1.4.0"
-__pep440_version__ = "1.4.0"
+__version__ = "1.4.1"
+__pep440_version__ = "1.4.1"
 
 from typing import TYPE_CHECKING
 
