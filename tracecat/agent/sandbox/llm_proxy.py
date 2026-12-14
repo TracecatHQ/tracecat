@@ -12,7 +12,6 @@ import asyncio
 import http.cookiejar
 import math
 import os
-import random
 import re
 import ssl
 import time
@@ -34,6 +33,7 @@ from tenacity import (
     AsyncRetrying,
     RetryCallState,
     retry_if_exception_type,
+    wait_exponential_jitter,
 )
 
 from tracecat import config as app_config
@@ -197,8 +197,12 @@ _RATE_LIMIT_MAX_WAIT_SECONDS = 60.0
 _RATE_LIMIT_BASE_DELAY_SECONDS = 1.0
 # Caps exponential backoff when the upstream gives no Retry-After hint.
 _RATE_LIMIT_MAX_DELAY_SECONDS = 20.0
-# Slack for float addition rounding when exact multiples hit the wait cap.
-_WAIT_BUDGET_EPSILON_SECONDS = 1e-9
+_RATE_LIMIT_BACKOFF = wait_exponential_jitter(
+    initial=_RATE_LIMIT_BASE_DELAY_SECONDS,
+    max=_RATE_LIMIT_MAX_DELAY_SECONDS,
+    jitter=_RATE_LIMIT_BASE_DELAY_SECONDS / 2,
+)
+_RETRY_AFTER_HEADERS = frozenset({"retry-after", "retry-after-ms"})
 # Expire pooled managed connections before LiteLLM's uvicorn keep-alive (5s)
 # closes them, so a request is never sent on a socket the gateway is closing.
 _MANAGED_KEEPALIVE_EXPIRY_SECONDS = 4.0
@@ -469,18 +473,14 @@ def _response_retry_after_seconds(
 
 
 def _rate_limit_delay(
+    retry_state: RetryCallState,
     *,
-    attempt_number: int,
-    retry_after_seconds: float | None = None,
+    retry_after_seconds: float | None,
 ) -> float:
     """Honor a positive upstream hint (floored at base delay), else jittered backoff."""
     if retry_after_seconds is not None:
         return max(retry_after_seconds, _RATE_LIMIT_BASE_DELAY_SECONDS)
-    exp_delay = _RATE_LIMIT_BASE_DELAY_SECONDS * (2 ** max(0, attempt_number - 1))
-    return min(
-        exp_delay + random.uniform(0.0, _RATE_LIMIT_BASE_DELAY_SECONDS / 2),
-        _RATE_LIMIT_MAX_DELAY_SECONDS,
-    )
+    return _RATE_LIMIT_BACKOFF(retry_state)
 
 
 def _rate_limit_wait(retry_state: RetryCallState) -> float:
@@ -496,27 +496,32 @@ def _error_response_headers(
     headers: Mapping[str, str],
     *,
     classification_kind: RuntimeErrorKind,
-    route_is_direct: bool,
     retry_after_seconds: float | None,
+    proxy_owns_rate_limit_retries: bool,
 ) -> dict[str, str]:
-    """Strip wait headers from quota denials; synthesize Retry-After on managed 429s."""
-    response_headers = dict(headers)
+    """Sanitize wait and retry headers on terminal 429 error responses."""
     if classification_kind is RuntimeErrorKind.AGENT_LLM_BUDGET_EXCEEDED:
-        return {
+        response_headers = {
             key: value
-            for key, value in response_headers.items()
-            if key.lower() not in {"retry-after", "retry-after-ms"}
+            for key, value in headers.items()
+            if key.lower() not in _RETRY_AFTER_HEADERS
+            and key.lower() != "x-should-retry"
         }
-    if (
-        classification_kind is RuntimeErrorKind.AGENT_LLM_RATE_LIMITED
-        and not route_is_direct
-        and not any(
-            key.lower() in {"retry-after", "retry-after-ms"} for key in response_headers
-        )
-    ):
-        clamped = clamp_retry_after_seconds(retry_after_seconds)
-        if clamped is not None:
-            response_headers["Retry-After"] = str(clamped)
+        response_headers["x-should-retry"] = "false"
+        return response_headers
+    response_headers = dict(headers)
+    if classification_kind is RuntimeErrorKind.AGENT_LLM_RATE_LIMITED:
+        if not any(key.lower() in _RETRY_AFTER_HEADERS for key in response_headers):
+            clamped = clamp_retry_after_seconds(retry_after_seconds)
+            if clamped is not None:
+                response_headers["Retry-After"] = str(clamped)
+        if proxy_owns_rate_limit_retries:
+            response_headers = {
+                key: value
+                for key, value in response_headers.items()
+                if key.lower() != "x-should-retry"
+            }
+            response_headers["x-should-retry"] = "false"
     return response_headers
 
 
@@ -1946,27 +1951,21 @@ class LLMSocketProxy:
 
     def _next_rate_limit_delay(
         self,
+        retry_state: RetryCallState,
         *,
-        classification_kind: RuntimeErrorKind,
-        attempt_number: int,
-        rate_limit_attempt: int,
+        connection_drop_retried: bool,
         max_attempts: int,
-        idle_for: float,
         retry_after_seconds: float | None,
     ) -> float | None:
         """Return wait seconds for the next 429 retry, or None when stopping."""
-        if (
-            classification_kind is not RuntimeErrorKind.AGENT_LLM_RATE_LIMITED
-            or self._stopping
-            or rate_limit_attempt >= max_attempts
-        ):
+        rate_limit_attempt = retry_state.attempt_number - int(connection_drop_retried)
+        if self._stopping or rate_limit_attempt >= max_attempts:
             return None
         delay = _rate_limit_delay(
-            attempt_number=attempt_number,
+            retry_state,
             retry_after_seconds=retry_after_seconds,
         )
-        remaining_wait = self._max_rate_limit_wait_seconds - idle_for
-        if delay > remaining_wait + _WAIT_BUDGET_EPSILON_SECONDS:
+        if delay > self._max_rate_limit_wait_seconds - retry_state.idle_for:
             return None
         return delay
 
@@ -2224,23 +2223,25 @@ class LLMSocketProxy:
                                         else None
                                     ),
                                 )
-                                retry_after_seconds = _response_retry_after_seconds(
-                                    response.headers,
-                                    error_body,
-                                    route_is_direct=route.is_direct,
-                                )
+                                retry_after_seconds: float | None = None
                                 if (
-                                    delay := self._next_rate_limit_delay(
-                                        classification_kind=classification.kind,
-                                        attempt_number=attempt_number,
-                                        rate_limit_attempt=attempt_number
-                                        - int(connection_drop_retried),
-                                        max_attempts=max_rate_limit_attempts,
-                                        idle_for=attempt.retry_state.idle_for,
-                                        retry_after_seconds=retry_after_seconds,
+                                    classification.kind
+                                    is RuntimeErrorKind.AGENT_LLM_RATE_LIMITED
+                                ):
+                                    retry_after_seconds = _response_retry_after_seconds(
+                                        response.headers,
+                                        error_body,
+                                        route_is_direct=route.is_direct,
                                     )
-                                ) is not None:
-                                    raise _UpstreamRateLimited(delay)
+                                    if (
+                                        delay := self._next_rate_limit_delay(
+                                            attempt.retry_state,
+                                            connection_drop_retried=connection_drop_retried,
+                                            max_attempts=max_rate_limit_attempts,
+                                            retry_after_seconds=retry_after_seconds,
+                                        )
+                                    ) is not None:
+                                        raise _UpstreamRateLimited(delay)
                                 # Error bodies may echo credentials, budgets or request data.
                                 # Keep durable failure text source-owned and privacy-safe.
                                 # This stack is the local response check, not the remote provider.
@@ -2263,8 +2264,10 @@ class LLMSocketProxy:
                                 response_headers = _error_response_headers(
                                     response.headers,
                                     classification_kind=classification.kind,
-                                    route_is_direct=route.is_direct,
                                     retry_after_seconds=retry_after_seconds,
+                                    proxy_owns_rate_limit_retries=(
+                                        self._max_rate_limit_wait_seconds > 0
+                                    ),
                                 )
                             else:
                                 (

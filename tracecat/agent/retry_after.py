@@ -23,30 +23,12 @@ def _positive_finite_float(value: str | None) -> float | None:
     return parsed
 
 
-def parse_retry_after_ms(value: str | None) -> float | None:
-    """Strictly positive ``retry-after-ms`` converted to seconds; else None."""
-    millis = _positive_finite_float(value)
-    return millis / 1000.0 if millis is not None else None
-
-
-def parse_retry_after(value: str | None) -> float | None:
-    """Strictly positive numeric ``Retry-After`` seconds; never dates or text."""
-    return _positive_finite_float(value)
-
-
 def parse_retry_after_headers(headers: Mapping[str, str]) -> float | None:
     """Parse ``retry-after-ms`` then ``retry-after`` case-insensitively."""
-    retry_after_ms: str | None = None
-    retry_after: str | None = None
-    for key, value in headers.items():
-        lowered = key.lower()
-        if lowered == "retry-after-ms" and retry_after_ms is None:
-            retry_after_ms = value
-        elif lowered == "retry-after" and retry_after is None:
-            retry_after = value
-    if (seconds := parse_retry_after_ms(retry_after_ms)) is not None:
-        return seconds
-    return parse_retry_after(retry_after)
+    lowered = {key.lower(): value for key, value in headers.items()}
+    if (millis := _positive_finite_float(lowered.get("retry-after-ms"))) is not None:
+        return millis / 1000.0
+    return _positive_finite_float(lowered.get("retry-after"))
 
 
 def clamp_retry_after_seconds(seconds: float | None) -> int | None:

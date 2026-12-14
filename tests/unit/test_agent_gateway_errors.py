@@ -1,6 +1,7 @@
 """Failure classification through the managed gateway's actual endpoint."""
 
 import asyncio
+from collections.abc import AsyncIterable
 from pathlib import Path
 from typing import Literal
 from unittest.mock import AsyncMock
@@ -803,22 +804,21 @@ async def test_provider_timeout_is_not_relabelled_as_outage(
         ("messages", "anthropic/claude-sonnet-4-5", 529, 3),
         ("completion", "openai/gpt-4o-mini", 429, 1),
         ("completion", "openai/gpt-4o-mini", 500, 3),
+        ("responses_stream", "openai/gpt-4o-mini", 429, 1),
     ],
 )
 async def test_litellm_config_disables_only_rate_limit_retries(
-    route: Literal["messages", "completion"],
+    route: Literal["messages", "completion", "responses_stream"],
     model: str,
     status: int,
     expected_calls: int,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    config_path = (
-        Path(__file__).resolve().parents[2]
-        / "tracecat"
-        / "agent"
-        / "litellm_config.yaml"
+    config = yaml.safe_load(
+        (
+            Path(__file__).resolve().parents[2] / "tracecat/agent/litellm_config.yaml"
+        ).read_text(encoding="utf-8")
     )
-    config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
     router = Router(
         model_list=config["model_list"], **(config.get("router_settings") or {})
     )
@@ -831,6 +831,18 @@ async def test_litellm_config_disables_only_rate_limit_retries(
     def respond(request: httpx.Request) -> httpx.Response:
         nonlocal calls
         calls += 1
+        if route == "responses_stream":
+            payload = (
+                b'event: response.failed\ndata: {"type":"response.failed",'
+                b'"response":{"status":"failed","error":{"code":'
+                b'"rate_limit_exceeded","message":"rate limited"}}}\n\n'
+            )
+            return httpx.Response(
+                200,
+                request=request,
+                headers={"content-type": "text/event-stream"},
+                content=payload,
+            )
         headers = {"retry-after": "3"} if status == 429 else {}
         return httpx.Response(
             status,
@@ -872,6 +884,17 @@ async def test_litellm_config_disables_only_rate_limit_retries(
                     api_key="synthetic-key",
                     api_base="https://synthetic.invalid",
                 )
+            elif route == "responses_stream":
+                stream = await router.aresponses(
+                    model=model,
+                    input="synthetic prompt",
+                    stream=True,
+                    api_key="synthetic-key",
+                    api_base="https://synthetic.invalid",
+                )
+                assert isinstance(stream, AsyncIterable)
+                async for _ in stream:
+                    pass
             else:
                 await router.acompletion(
                     model=model,
@@ -935,13 +958,12 @@ async def test_anthropic_429_reads_litellm_response_headers_and_quota_omits_hint
     gateway_callbacks: ProxyLogging,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    req = httpx.Request("POST", "https://provider.invalid/v1/messages")
     error = RateLimitError(
-        message="synthetic-sensitive-detail",
-        llm_provider="anthropic",
-        model="synthetic-model",
-        response=httpx.Response(
-            429, request=httpx.Request("POST", "https://provider.invalid/v1/messages")
-        ),
+        "synthetic-sensitive",
+        "anthropic",
+        "synthetic-model",
+        httpx.Response(429, request=req),
     )
     monkeypatch.setattr(
         error, "litellm_response_headers", {"retry-after": "19"}, raising=False
@@ -951,26 +973,21 @@ async def test_anthropic_429_reads_litellm_response_headers_and_quota_omits_hint
     assert "retry-after" not in failure.headers
     assert _error_object_retry_after(bytes(failure.body)) == 19.0
 
-    quota_response = httpx.Response(
+    quota_resp = httpx.Response(
         429,
-        request=httpx.Request("POST", "https://provider.invalid/v1/chat"),
+        request=req,
         headers={"retry-after": "45"},
         json={"error": {"code": "insufficient_quota"}},
     )
-    quota_error = RateLimitError(
-        message="synthetic-sensitive-detail",
-        llm_provider="openai",
-        model="synthetic-model",
-        response=quota_response,
+    quota_err = RateLimitError(
+        "synthetic-sensitive", "openai", "synthetic-model", quota_resp
     )
-    quota_error.__cause__ = httpx.HTTPStatusError(
-        "synthetic-sensitive-detail",
-        request=quota_response.request,
-        response=quota_response,
+    quota_err.__cause__ = httpx.HTTPStatusError(
+        "synthetic-sensitive", request=req, response=quota_resp
     )
     for endpoint in ("anthropic", "openai"):
         quota_failure = await _gateway_failure(
-            quota_error,
+            quota_err,
             endpoint=endpoint,
             proxy_logging=gateway_callbacks,
             monkeypatch=monkeypatch,

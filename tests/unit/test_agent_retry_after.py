@@ -6,9 +6,7 @@ import pytest
 
 from tracecat.agent.retry_after import (
     clamp_retry_after_seconds,
-    parse_retry_after,
     parse_retry_after_headers,
-    parse_retry_after_ms,
 )
 
 
@@ -50,6 +48,12 @@ from tracecat.agent.retry_after import (
             id="http-date-rejected",
         ),
         pytest.param({"retry-after": "junk"}, None, None, id="junk"),
+        pytest.param(
+            {"retry-after": "   ", "retry-after-ms": "  "},
+            None,
+            None,
+            id="blank",
+        ),
         pytest.param({}, None, None, id="empty"),
     ],
 )
@@ -61,10 +65,3 @@ def test_parse_and_clamp_retry_after_headers(
     parsed = parse_retry_after_headers(headers)
     assert parsed == expected_seconds
     assert clamp_retry_after_seconds(parsed) == expected_clamped
-
-
-def test_parse_retry_after_and_ms_reject_none_and_blank() -> None:
-    assert parse_retry_after(None) is None
-    assert parse_retry_after("   ") is None
-    assert parse_retry_after_ms(None) is None
-    assert parse_retry_after_ms("   ") is None
