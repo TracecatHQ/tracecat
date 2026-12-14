@@ -393,7 +393,6 @@ def test_litellm_still_omits_flash_lite_minimal_effort_flags_and_patch_sets_them
         *_VERTEX_GEMINI_MINIMAL_EFFORT_ALIASES,
     ):
         assert litellm.model_cost[key]["supports_minimal_reasoning_effort"] is True
-    model_cost_table.changed_in_place()
 
 
 def test_normalize_reasoning_effort_uses_base_model_for_custom_deployment(

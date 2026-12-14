@@ -10,13 +10,10 @@ consistency across gateway and passthrough paths.
 
 from __future__ import annotations
 
-import json
 from collections.abc import Callable
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
-import orjson
 import pytest
 from litellm.router import Router
 from tracecat_ee.agent.workflows.durable import _subagent_litellm_route_model
@@ -30,9 +27,9 @@ from tests.unit._reasoning_delivery_harness import (
 )
 from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.catalog.loader import get_platform_catalog_models
-from tracecat.agent.catalog.reasoning import routes_to_claude
+from tracecat.agent.catalog.reasoning import read_reasoning_levels, routes_to_claude
 from tracecat.agent.catalog.service import PlatformCatalogEntry
-from tracecat.agent.catalog.snapshot import lookup_provider_profile
+from tracecat.agent.catalog.snapshot import load_provider_matching_models
 from tracecat.agent.common.types import SandboxAgentConfig, SandboxSubagentConfig
 from tracecat.agent.llm_routing import get_litellm_route_model
 from tracecat.agent.sandbox.llm_proxy import LLMRoute, build_llm_routing_plan
@@ -72,13 +69,6 @@ _PROVIDER_OWNED_KEYS: dict[str, frozenset[str]] = {
     "azure_openai": frozenset({"reasoning", "reasoning_effort"}),
     "azure_ai": frozenset({"thinking", "output_config", "reasoning_effort"}),
 }
-_CLOUD_PROVIDERS_DIR = (
-    Path(__file__).resolve().parents[2]
-    / "tracecat"
-    / "agent"
-    / "platform_catalog_matching"
-    / "providers"
-)
 
 # Bundled cloud snapshot rows that LiteLLM 1.112.1 cannot deliver faithfully yet.
 _UNSUPPORTED_CLOUD_REASONING_DELIVERY: dict[str, str] = {
@@ -173,11 +163,21 @@ def _catalog_entry_id(entry: PlatformCatalogEntry) -> str:
 
 
 def _reasoning_levels(entry: PlatformCatalogEntry) -> tuple[ReasoningLevel, ...]:
-    levels = entry.metadata.get("reasoning_levels")
-    assert isinstance(levels, list) and levels, (
+    levels = read_reasoning_levels(entry.metadata)
+    assert levels is not None, (
         f"{_catalog_entry_id(entry)} is missing metadata.reasoning_levels"
     )
-    return tuple(ReasoningLevel(level) for level in levels)
+    return levels
+
+
+def _adaptive_body(model: str) -> dict[str, Any]:
+    return {
+        "model": model,
+        "max_tokens": 32000,
+        "messages": [{"role": "user", "content": "hi"}],
+        "thinking": {"type": "adaptive"},
+        "output_config": {"effort": "high"},
+    }
 
 
 def _is_azure_openai_model(model_id: str) -> bool:
@@ -197,23 +197,13 @@ def _all_bundled_cloud_rows() -> list[_CloudRow]:
         ),
     )
     for slug, provider_for in specs:
-        doc = json.loads((_CLOUD_PROVIDERS_DIR / f"{slug}.json").read_text())
-        raw_models = doc["models"]
-        model_ids = (
-            sorted(raw_models.keys())
-            if isinstance(raw_models, dict)
-            else sorted(item["id"] for item in raw_models)
-        )
-        for model_id in model_ids:
+        for model_id, profile in sorted(load_provider_matching_models(slug).items()):
             provider = provider_for(model_id)
             row_id = f"{provider}/{model_id}"
             if row_id in seen_ids:
                 continue
-            profile = lookup_provider_profile(slug, model_id)
-            if profile is None or not profile.facts.reasoning_levels:
-                continue
             levels = profile.facts.reasoning_levels
-            if set(levels) <= {ReasoningLevel.OFF}:
+            if not levels or set(levels) <= {ReasoningLevel.OFF}:
                 continue
             seen_ids.add(row_id)
             credentials = {
@@ -354,13 +344,8 @@ def _check_openai_responses_level(
 
 
 def _check_reasoning_effort_level(
-    model_id: str, level: str, body: dict[str, Any], *, supports_reasoning: bool
+    model_id: str, level: str, body: dict[str, Any]
 ) -> int | None:
-    if not supports_reasoning:
-        assert "reasoning_effort" not in body, (
-            f"Non-reasoning {model_id} at {level!r} emitted reasoning_effort={body['reasoning_effort']!r}"
-        )
-        return None
     expected = "none" if level == "off" else level
     assert body.get("reasoning_effort") == expected, (
         f"{model_id} at {level!r} sent reasoning_effort={body.get('reasoning_effort')!r}, expected {expected!r}"
@@ -422,7 +407,7 @@ def _check_vertex_level(model_id: str, level: str, body: dict[str, Any]) -> int 
         return _check_claude_level(model_id, level, body)
     if "generationConfig" in body:
         return _check_gemini_level(model_id, level, body)
-    return _check_reasoning_effort_level(model_id, level, body, supports_reasoning=True)
+    return _check_reasoning_effort_level(model_id, level, body)
 
 
 def _check_azure_openai_level(
@@ -430,7 +415,7 @@ def _check_azure_openai_level(
 ) -> int | None:
     if "reasoning" in body:
         return _check_openai_responses_level(model_id, level, body)
-    return _check_reasoning_effort_level(model_id, level, body, supports_reasoning=True)
+    return _check_reasoning_effort_level(model_id, level, body)
 
 
 def _check_azure_ai_level(
@@ -438,24 +423,20 @@ def _check_azure_ai_level(
 ) -> int | None:
     if routes_to_claude(model_id):
         return _check_claude_level(model_id, level, body)
-    return _check_reasoning_effort_level(model_id, level, body, supports_reasoning=True)
+    return _check_reasoning_effort_level(model_id, level, body)
 
 
 _PROVIDER_LEVEL_CHECKERS: dict[
-    str, Callable[[str, str, dict[str, Any], bool], int | None]
+    str, Callable[[str, str, dict[str, Any]], int | None]
 ] = {
-    "anthropic": lambda mid, lvl, body, _sr: _check_claude_level(mid, lvl, body),
-    "gemini": lambda mid, lvl, body, _sr: _check_gemini_level(mid, lvl, body),
-    "openai": lambda mid, lvl, body, _sr: _check_openai_responses_level(mid, lvl, body),
-    "mistral": lambda mid, lvl, body, sr: _check_reasoning_effort_level(
-        mid, lvl, body, supports_reasoning=sr
-    ),
-    "bedrock": lambda mid, lvl, body, _sr: _check_bedrock_level(mid, lvl, body),
-    "vertex_ai": lambda mid, lvl, body, _sr: _check_vertex_level(mid, lvl, body),
-    "azure_openai": lambda mid, lvl, body, _sr: _check_azure_openai_level(
-        mid, lvl, body
-    ),
-    "azure_ai": lambda mid, lvl, body, _sr: _check_azure_ai_level(mid, lvl, body),
+    "anthropic": _check_claude_level,
+    "gemini": _check_gemini_level,
+    "openai": _check_openai_responses_level,
+    "mistral": _check_reasoning_effort_level,
+    "bedrock": _check_bedrock_level,
+    "vertex_ai": _check_vertex_level,
+    "azure_openai": _check_azure_openai_level,
+    "azure_ai": _check_azure_ai_level,
 }
 
 
@@ -470,10 +451,16 @@ def _assert_provider_payloads(
     assert checker is not None, f"Unhandled provider {provider!r} for {model_id}"
     budgets: list[tuple[str, int]] = []
     for level, body in payloads.items():
+        if not supports_reasoning:
+            leaked = sorted(_ALL_REASONING_KEYS & body.keys())
+            assert not leaked, (
+                f"Non-reasoning {model_id} at {level!r} emitted reasoning fields: {leaked}"
+            )
+            continue
         _assert_no_foreign_reasoning_fields(
             body, provider=provider, model_id=model_id, level=level
         )
-        budget = checker(model_id, level, body, supports_reasoning)
+        budget = checker(model_id, level, body)
         if budget is not None:
             budgets.append((level, budget))
     _assert_strictly_increasing_budgets(model_id, "thinking budget", budgets)
@@ -530,13 +517,7 @@ async def test_every_platform_catalog_row_delivers_every_reasoning_level(
             provider=entry.model_provider,
             model_name=entry.model_name,
             level=level,
-            inbound_body={
-                "model": route_model,
-                "max_tokens": 32000,
-                "messages": [{"role": "user", "content": "hi"}],
-                "thinking": {"type": "adaptive"},
-                "output_config": {"effort": "high"},
-            },
+            inbound_body=_adaptive_body(route_model),
         )
     _assert_provider_payloads(
         provider=entry.model_provider,
@@ -582,13 +563,7 @@ async def test_anthropic_budget_requests_match_adaptive_delivery(
             provider=entry.model_provider,
             model_name=entry.model_name,
             level=level,
-            inbound_body={
-                "model": route_model,
-                "max_tokens": 32000,
-                "messages": [{"role": "user", "content": "hi"}],
-                "thinking": {"type": "adaptive"},
-                "output_config": {"effort": "high"},
-            },
+            inbound_body=_adaptive_body(route_model),
         )
     _assert_provider_payloads(
         provider=entry.model_provider,
@@ -657,13 +632,7 @@ async def test_bundled_cloud_row_delivers_every_reasoning_level(
             provider=row.provider,
             model_name=row.model_name,
             level=level,
-            inbound_body={
-                "model": route_model,
-                "max_tokens": 32000,
-                "messages": [{"role": "user", "content": "hi"}],
-                "thinking": {"type": "adaptive"},
-                "output_config": {"effort": "high"},
-            },
+            inbound_body=_adaptive_body(route_model),
             credentials=row.credentials,
         )
     _assert_provider_payloads(
@@ -703,13 +672,7 @@ async def test_azure_openai_custom_deployment_delivers_base_model_levels(
         provider="azure_openai",
         model_name="custom-prod-gpt55",
         level=level,
-        inbound_body={
-            "model": route_model,
-            "max_tokens": 32000,
-            "messages": [{"role": "user", "content": "hi"}],
-            "thinking": {"type": "adaptive"},
-            "output_config": {"effort": "high"},
-        },
+        inbound_body=_adaptive_body(route_model),
         credentials={
             "AZURE_DEPLOYMENT_NAME": "my-custom-deploy",
             "AZURE_MODEL_ID": "gpt-5.5",
@@ -848,38 +811,14 @@ async def test_subagent_alias_overrides_root_effort_end_to_end_through_proxy_and
         }
     }
 
-    cli_root_body = {
-        "model": root_route_model,
-        "max_tokens": 32000,
-        "messages": [{"role": "user", "content": "hi"}],
-        "thinking": {"type": "adaptive"},
-        "output_config": {"effort": "high"},
-    }
-    cli_sub_body = {
-        "model": sub_route_model,
-        "max_tokens": 32000,
-        "messages": [{"role": "user", "content": "hi"}],
-        "thinking": {"type": "adaptive"},
-        "output_config": {"effort": "high"},
-    }
+    cli_root_body = _adaptive_body(root_route_model)
+    cli_sub_body = _adaptive_body(sub_route_model)
 
-    forwarded_root = orjson.loads(
-        plan.managed_route.prepare_forward_request(
-            path="/v1/messages",
-            headers={"Content-Type": "application/json"},
-            body=orjson.dumps(cli_root_body),
-            data=cli_root_body,
-            reasoning=plan.reasoning_for(root_route_model),
-        ).body
+    forwarded_root = proxy_forwarded(
+        plan.managed_route, cli_root_body, plan.reasoning_for(root_route_model)
     )
-    forwarded_sub = orjson.loads(
-        plan.managed_route.prepare_forward_request(
-            path="/v1/messages",
-            headers={"Content-Type": "application/json"},
-            body=orjson.dumps(cli_sub_body),
-            data=cli_sub_body,
-            reasoning=plan.reasoning_for(sub_route_model),
-        ).body
+    forwarded_sub = proxy_forwarded(
+        plan.managed_route, cli_sub_body, plan.reasoning_for(sub_route_model)
     )
 
     root_upstream = await gateway_upstream(

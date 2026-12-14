@@ -10,6 +10,7 @@ without calling any external provider.
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from functools import cache
 from pathlib import Path
 from typing import Any, cast
 
@@ -38,6 +39,7 @@ from tracecat.agent.gateway import TracecatCallbackHandler
 from tracecat.agent.llm_routing import get_litellm_route_model
 from tracecat.agent.runtime.claude_code.reasoning import claude_code_reasoning_options
 from tracecat.agent.sandbox.llm_proxy import LLMRoute
+from tracecat.agent.sandbox.llm_reasoning import ForwardReasoning
 
 LITELLM_CONFIG: dict[str, Any] = yaml.safe_load(
     (
@@ -139,8 +141,20 @@ def cli_request(
     return body
 
 
+@cache
+def _platform_catalog_facts() -> dict[tuple[str, str], CatalogModelFacts]:
+    models = read_platform_catalog_document().get("models")
+    assert isinstance(models, list)
+    return {
+        (entry["model_provider"], entry["model_name"]): CatalogModelFacts.from_metadata(
+            entry["metadata"]
+        )
+        for entry in models
+    }
+
+
 def proxy_forwarded(
-    route: LLMRoute, body: dict[str, Any], level: ReasoningLevel
+    route: LLMRoute, body: dict[str, Any], level: ForwardReasoning | None
 ) -> dict[str, Any]:
     """The body the host LLM proxy forwards for an agent at ``level``."""
     request = route.prepare_forward_request(
@@ -259,25 +273,14 @@ async def gateway_upstream(
         *, organization_id: object, selections: list[Any]
     ) -> list[CatalogModelFacts]:
         del organization_id
-        models = read_platform_catalog_document().get("models")
-        assert isinstance(models, list)
-        results: list[CatalogModelFacts] = []
-        for selection in selections:
-            row = next(
-                (
-                    entry
-                    for entry in models
-                    if entry["model_provider"] == selection.model_provider
-                    and entry["model_name"] == selection.model_name
-                ),
-                None,
+        facts_by_key = _platform_catalog_facts()
+        return [
+            facts_by_key.get(
+                (selection.model_provider, selection.model_name),
+                CatalogModelFacts(),
             )
-            results.append(
-                CatalogModelFacts.from_metadata(row["metadata"])
-                if row is not None
-                else CatalogModelFacts()
-            )
-        return results
+            for selection in selections
+        ]
 
     monkeypatch.setattr(
         "tracecat.agent.gateway.get_provider_credentials", provider_credentials

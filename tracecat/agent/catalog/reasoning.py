@@ -4,8 +4,6 @@ from collections.abc import Collection, Mapping, Sequence
 from enum import StrEnum
 from typing import Any
 
-from litellm.llms.anthropic.chat.transformation import AnthropicConfig
-from litellm.llms.anthropic.common_utils import AnthropicModelInfo
 from pydantic import TypeAdapter, ValidationError
 
 from tracecat.agent.catalog.enums import ReasoningLevel
@@ -80,6 +78,10 @@ def claude_thinking_mode(model: str, provider: str) -> ClaudeThinkingMode:
     model_name = model.removeprefix(f"{provider}/") if provider else model
     if not model_name or not routes_to_claude(f"{provider}/{model_name}"):
         return ClaudeThinkingMode.PRESERVE
+    # Import LiteLLM lazily so non-gateway services importing catalog types do not load it.
+    from litellm.llms.anthropic.chat.transformation import AnthropicConfig
+    from litellm.llms.anthropic.common_utils import AnthropicModelInfo
+
     if AnthropicConfig.is_adaptive_thinking_model(model_name, provider):
         return ClaudeThinkingMode.ADAPTIVE
     if AnthropicModelInfo.supports_model_capability(
