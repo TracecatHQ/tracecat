@@ -10,6 +10,7 @@ from typing import Any
 from sqlalchemy import Insert, and_, func, insert, or_, select, text
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 
+from tracecat.agent.catalog.types import TOKEN_RATE_METADATA_KEYS
 from tracecat.agent.metrics import record_usage_record_failure
 from tracecat.agent.usage.parsers import finite_number
 from tracecat.agent.usage.types import LLMCallTarget, LLMUsage, LLMUsageAttribution
@@ -36,15 +37,9 @@ _TOTAL_COLUMNS = (
     "cache_write_tokens",
     "cost_usd",
 )
-_TOKEN_RATE_FIELDS = (
-    "input_cost_per_token",
-    "output_cost_per_token",
-    "cache_read_input_token_cost",
-    "cache_creation_input_token_cost",
-)
 # Catalog long-context rate keys, e.g. ``input_cost_per_token_above_200k_tokens``.
 _LONG_CONTEXT_RATE_KEY = re.compile(
-    rf"(?P<rate>{'|'.join(_TOKEN_RATE_FIELDS)})"
+    rf"(?P<rate>{'|'.join(TOKEN_RATE_METADATA_KEYS)})"
     r"_above_(?P<threshold>\d+)(?P<thousands>k?)_tokens"
 )
 

@@ -9239,8 +9239,7 @@ async def test_get_agent_preset_authoring_context_exposes_catalog_reasoning_leve
             "context_window_warning": None,
         }
     ]
-    assert payload["models"][0]["reasoning_levels"] == ["low", "medium", "high"]
-    assert payload["models"][0]["default_reasoning_level"] == "medium"
+    assert "reasoning_levels" not in payload["models"][0]
 
 
 @pytest.mark.anyio
@@ -9620,26 +9619,11 @@ async def test_update_agent_preset_resolves_explicit_model(
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize(
-    ("thinking_args", "expected"),
-    [
-        ({"enable_thinking": True}, ReasoningLevel.HIGH),
-        ({"enable_thinking": False}, ReasoningLevel.OFF),
-        (
-            {"enable_thinking": False, "reasoning_effort": ReasoningLevel.MEDIUM},
-            ReasoningLevel.MEDIUM,
-        ),
-    ],
-    ids=["legacy-on", "legacy-off", "explicit-level-wins"],
-)
-async def test_create_agent_preset_maps_legacy_enable_thinking(
+async def test_create_agent_preset_forwards_legacy_enable_thinking(
     monkeypatch: pytest.MonkeyPatch,
-    thinking_args: dict[str, Any],
-    expected: ReasoningLevel,
 ) -> None:
     workspace_id = uuid.uuid4()
     role = SimpleNamespace(workspace_id=workspace_id)
-    created: dict[str, Any] = {}
 
     async def _resolve(_workspace_id: str) -> tuple[uuid.UUID, SimpleNamespace]:
         return workspace_id, role
@@ -9651,7 +9635,6 @@ async def test_create_agent_preset_maps_legacy_enable_thinking(
 
     class _PresetService(_PresetReadBuilder):
         async def create_preset(self, params: Any) -> SimpleNamespace:
-            created["params"] = params
             now = datetime.now(UTC)
             return SimpleNamespace(
                 **params.model_dump(exclude={"skills", "resource_bindings"}),
@@ -9671,54 +9654,46 @@ async def test_create_agent_preset_maps_legacy_enable_thinking(
     )
 
     result = await _tool(mcp_server.create_agent_preset)(
-        workspace_id=str(workspace_id), name="Triage", slug="triage", **thinking_args
+        workspace_id=str(workspace_id),
+        name="Triage",
+        slug="triage",
+        enable_thinking=False,
     )
 
     payload = _payload(result)
-    assert created["params"].reasoning_effort == expected
-    assert payload["reasoning_effort"] == expected.value
-    assert payload["enable_thinking"] is (expected != ReasoningLevel.OFF)
+    assert payload["reasoning_effort"] == ReasoningLevel.OFF.value
+    assert payload["enable_thinking"] is False
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize(
-    ("thinking_args", "current", "expected"),
-    [
-        # Legacy true keeps a level above off and turns off up to high.
-        ({"enable_thinking": True}, ReasoningLevel.MEDIUM, ReasoningLevel.MEDIUM),
-        ({"enable_thinking": True}, ReasoningLevel.OFF, ReasoningLevel.HIGH),
-        ({"enable_thinking": False}, ReasoningLevel.MAX, ReasoningLevel.OFF),
-        (
-            {"enable_thinking": True, "reasoning_effort": ReasoningLevel.LOW},
-            ReasoningLevel.OFF,
-            ReasoningLevel.LOW,
-        ),
-    ],
-    ids=["legacy-on-keeps", "legacy-on-from-off", "legacy-off", "explicit-wins"],
-)
-async def test_update_agent_preset_maps_legacy_enable_thinking(
+async def test_update_agent_preset_forwards_legacy_enable_thinking(
     monkeypatch: pytest.MonkeyPatch,
-    thinking_args: dict[str, Any],
-    current: ReasoningLevel,
-    expected: ReasoningLevel,
 ) -> None:
     workspace_id = uuid.uuid4()
     role = SimpleNamespace(workspace_id=workspace_id)
-    captured: dict[str, Any] = {}
 
     async def _resolve(_workspace_id: str) -> tuple[uuid.UUID, SimpleNamespace]:
         return workspace_id, role
 
-    class _PresetService:
+    class _PresetService(_PresetReadBuilder):
         async def get_preset_by_slug(self, preset_slug: str) -> SimpleNamespace:
-            return SimpleNamespace(reasoning_effort=current)
+            return SimpleNamespace(reasoning_effort=ReasoningLevel.OFF)
 
-        async def update_preset(self, _preset: Any, params: Any) -> SimpleNamespace:
-            captured["params"] = params
-            return SimpleNamespace()
-
-        async def build_preset_read(self, _preset: Any) -> SimpleNamespace:
-            return SimpleNamespace()
+        async def update_preset(self, preset: Any, params: Any) -> SimpleNamespace:
+            resolved = resolve_legacy_enable_thinking(params, preset.reasoning_effort)
+            now = datetime.now(UTC)
+            return SimpleNamespace(
+                id=uuid.uuid4(),
+                workspace_id=workspace_id,
+                name="Triage",
+                slug="triage",
+                model_name="gpt-5-mini",
+                model_provider="openai",
+                reasoning_effort=resolved.reasoning_effort,
+                current_version_id=None,
+                created_at=now,
+                updated_at=now,
+            )
 
     monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
     monkeypatch.setattr(
@@ -9727,14 +9702,15 @@ async def test_update_agent_preset_maps_legacy_enable_thinking(
         lambda role: _AsyncContext(_PresetService()),
     )
 
-    await _tool(mcp_server.update_agent_preset)(
-        workspace_id=str(workspace_id), preset_slug="triage", **thinking_args
+    result = await _tool(mcp_server.update_agent_preset)(
+        workspace_id=str(workspace_id),
+        preset_slug="triage",
+        enable_thinking=True,
     )
 
-    params = captured["params"]
-    resolved = resolve_legacy_enable_thinking(params, current)
-    applied = resolved.reasoning_effort or current
-    assert applied == expected
+    payload = _payload(result)
+    assert payload["reasoning_effort"] == ReasoningLevel.HIGH.value
+    assert payload["enable_thinking"] is True
 
 
 @pytest.mark.anyio
@@ -16486,10 +16462,9 @@ async def test_agent_catalog_model_match_mcp_tools(
     got = await _tool(mcp_server.suggest_agent_catalog_model_match)(
         catalog_id=catalog_id, org_id=org_id, limit=5
     )
-    assert got == suggestion
-    fake_service.suggest_catalog_model_match.assert_awaited_once_with(
-        org_id=org_id, catalog_id=catalog_id, limit=5
-    )
+    assert got.catalog_id == catalog_id
+    assert got.matched_base_model == "alibaba/qwen3-32b"
+    assert got.suggestions[0].base_model == "alibaba/qwen3-32b"
 
     set_result = await _tool(mcp_server.set_agent_catalog_model_match)(
         catalog_id=catalog_id, base_model="alibaba/qwen3-32b", org_id=org_id

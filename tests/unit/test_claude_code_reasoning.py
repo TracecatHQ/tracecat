@@ -37,6 +37,7 @@ from tracecat.agent.catalog.reasoning import (
     resolve_reasoning_effort,
     routes_to_claude,
 )
+from tracecat.agent.catalog.types import CatalogModelFacts
 from tracecat.agent.common.types import SandboxAgentConfig, SandboxSubagentConfig
 from tracecat.agent.gateway import TracecatCallbackHandler
 from tracecat.agent.llm_routing import get_litellm_route_model
@@ -246,8 +247,32 @@ async def _gateway_upstream(
     async def provider_credentials(**_: object) -> dict[str, str]:
         return {**_CREDENTIALS[provider], **(credentials or {})}
 
+    async def platform_facts(
+        *, organization_id: object, selections: list[Any]
+    ) -> list[CatalogModelFacts]:
+        del organization_id
+        results: list[CatalogModelFacts] = []
+        for selection in selections:
+            row = next(
+                (
+                    entry
+                    for entry in _platform_models(selection.model_provider)
+                    if entry["model_name"] == selection.model_name
+                ),
+                None,
+            )
+            results.append(
+                CatalogModelFacts.from_metadata(row["metadata"])
+                if row is not None
+                else CatalogModelFacts()
+            )
+        return results
+
     monkeypatch.setattr(
         "tracecat.agent.gateway.get_provider_credentials", provider_credentials
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.gateway.load_selected_model_facts", platform_facts
     )
     data = await TracecatCallbackHandler().async_pre_call_hook(
         user_api_key_dict=UserAPIKeyAuth(
@@ -576,6 +601,43 @@ _MANAGED_CASES = [
         },
         id="openrouter-claude-low",
     ),
+    # A runtime without per-model effort knowledge sends every model a budget.
+    pytest.param(
+        "gemini", "gemini-3-pro-preview", None, ReasoningLevel.LOW,
+        {"thinkingConfig": {"thinkingLevel": "low", "includeThoughts": True}},
+        id="budget-gemini-3-low",
+    ),
+    pytest.param(
+        "gemini", "gemini-2.5-pro", None, ReasoningLevel.HIGH,
+        {"thinkingConfig": {"thinkingBudget": 4096, "includeThoughts": True}},
+        id="budget-gemini-2.5-high",
+    ),
+    pytest.param(
+        "mistral", "magistral-medium-latest", None, ReasoningLevel.HIGH,
+        {"reasoning_effort": "high"},
+        id="budget-mistral-high",
+    ),
+    pytest.param(
+        "anthropic", "claude-haiku-4-5", None, ReasoningLevel.MEDIUM,
+        {"thinking": {"type": "enabled", "budget_tokens": 2048, "display": "summarized"}},
+        id="budget-anthropic-medium",
+    ),
+    pytest.param(
+        "bedrock", "us.anthropic.claude-sonnet-4-6", _BEDROCK_CLAUDE,
+        ReasoningLevel.LOW,
+        {"thinking": {"type": "enabled", "budget_tokens": 1024, "display": "summarized"}},
+        id="budget-bedrock-claude-low",
+    ),
+    # A catalog row without levels lets an agent pick minimal; Claude sends low.
+    pytest.param(
+        "bedrock", "us.anthropic.claude-sonnet-4-6", _BEDROCK_CLAUDE,
+        ReasoningLevel.MINIMAL,
+        {
+            "thinking": {"type": "adaptive", "display": "summarized"},
+            "output_config": {"effort": "low"},
+        },
+        id="minimal-bedrock-claude-as-low",
+    ),
 ]  # fmt: skip
 
 
@@ -584,6 +646,7 @@ _MANAGED_CASES = [
     ("provider", "model_name", "credentials", "level", "expected"), _MANAGED_CASES
 )
 async def test_gateway_sends_level_as_provider_parameter(
+    request: pytest.FixtureRequest,
     monkeypatch: pytest.MonkeyPatch,
     upstream_requests: list[dict],
     provider: str,
@@ -595,9 +658,26 @@ async def test_gateway_sends_level_as_provider_parameter(
     managed_route = build_llm_routing_plan(
         SandboxAgentConfig(model_name=model_name, model_provider=provider)
     ).managed_route
-    body = _proxy_forwarded(
-        managed_route, _cli_request(provider, model_name, level), level
-    )
+    case_id = request.node.callspec.id
+    if case_id.startswith("budget-"):
+        incoming: dict[str, Any] = {
+            "model": get_litellm_route_model(
+                model_provider=provider, model_name=model_name
+            ),
+            "max_tokens": 32000,
+            "messages": [{"role": "user", "content": "hi"}],
+            "thinking": {
+                "type": "enabled",
+                "budget_tokens": 16384,
+                "display": "summarized",
+            },
+        }
+    else:
+        cli_level = (
+            ReasoningLevel.LOW if case_id == "minimal-bedrock-claude-as-low" else level
+        )
+        incoming = _cli_request(provider, model_name, cli_level)
+    body = _proxy_forwarded(managed_route, incoming, level)
 
     upstream = await _gateway_upstream(
         monkeypatch,
@@ -609,108 +689,6 @@ async def test_gateway_sends_level_as_provider_parameter(
     )
 
     assert _reasoning_fields(upstream) == expected
-
-
-_BUDGET_REQUEST_CASES = [
-    # (provider, model, extra credentials, level, upstream reasoning fields)
-    pytest.param(
-        "gemini", "gemini-3-pro-preview", None, ReasoningLevel.LOW,
-        {"thinkingConfig": {"thinkingLevel": "low", "includeThoughts": True}},
-        id="gemini-3-low",
-    ),
-    pytest.param(
-        "gemini", "gemini-2.5-pro", None, ReasoningLevel.HIGH,
-        {"thinkingConfig": {"thinkingBudget": 4096, "includeThoughts": True}},
-        id="gemini-2.5-high",
-    ),
-    pytest.param(
-        "mistral", "magistral-medium-latest", None, ReasoningLevel.HIGH,
-        {"reasoning_effort": "high"},
-        id="mistral-high",
-    ),
-    pytest.param(
-        "anthropic", "claude-haiku-4-5", None, ReasoningLevel.MEDIUM,
-        {"thinking": {"type": "enabled", "budget_tokens": 2048, "display": "summarized"}},
-        id="anthropic-budget-medium",
-    ),
-    pytest.param(
-        "bedrock", "us.anthropic.claude-sonnet-4-6", _BEDROCK_CLAUDE,
-        ReasoningLevel.LOW,
-        {"thinking": {"type": "enabled", "budget_tokens": 1024, "display": "summarized"}},
-        id="bedrock-claude-budget-low",
-    ),
-]  # fmt: skip
-
-
-@pytest.mark.anyio
-@pytest.mark.parametrize(
-    ("provider", "model_name", "credentials", "level", "expected"),
-    _BUDGET_REQUEST_CASES,
-)
-async def test_gateway_sends_level_of_budget_requests_as_provider_parameter(
-    monkeypatch: pytest.MonkeyPatch,
-    upstream_requests: list[dict],
-    provider: str,
-    model_name: str,
-    credentials: dict[str, str] | None,
-    level: ReasoningLevel,
-    expected: dict[str, Any],
-) -> None:
-    # A runtime without per-model effort knowledge sends every model a budget.
-    managed_route = build_llm_routing_plan(
-        SandboxAgentConfig(model_name=model_name, model_provider=provider)
-    ).managed_route
-    budget_request = {
-        "model": get_litellm_route_model(
-            model_provider=provider, model_name=model_name
-        ),
-        "max_tokens": 32000,
-        "messages": [{"role": "user", "content": "hi"}],
-        "thinking": {
-            "type": "enabled",
-            "budget_tokens": 16384,
-            "display": "summarized",
-        },
-    }
-    body = _proxy_forwarded(managed_route, budget_request, level)
-
-    upstream = await _gateway_upstream(
-        monkeypatch,
-        upstream_requests,
-        provider=provider,
-        model_name=model_name,
-        body=body,
-        credentials=credentials,
-    )
-
-    assert _reasoning_fields(upstream) == expected
-
-
-@pytest.mark.anyio
-async def test_gateway_sends_minimal_to_claude_as_low(
-    monkeypatch: pytest.MonkeyPatch, upstream_requests: list[dict]
-) -> None:
-    # A catalog row without levels lets an agent pick minimal for any model.
-    provider, model_name = "bedrock", "us.anthropic.claude-sonnet-4-6"
-    managed_route = build_llm_routing_plan(
-        SandboxAgentConfig(model_name=model_name, model_provider=provider)
-    ).managed_route
-    body = _proxy_forwarded(
-        managed_route,
-        _cli_request(provider, model_name, ReasoningLevel.LOW),
-        ReasoningLevel.MINIMAL,
-    )
-
-    upstream = await _gateway_upstream(
-        monkeypatch,
-        upstream_requests,
-        provider=provider,
-        model_name=model_name,
-        body=body,
-        credentials=_BEDROCK_CLAUDE,
-    )
-
-    assert _reasoning_fields(upstream)["output_config"] == {"effort": "low"}
 
 
 @pytest.mark.parametrize(
@@ -978,11 +956,17 @@ def test_mistral_reasoning_rows_match_litellm(model: dict[str, Any]) -> None:
     )
 
 
-@pytest.mark.parametrize(("model_name", "level"), _platform_levels("anthropic"))
+@pytest.mark.parametrize(
+    ("model_name", "level"),
+    [
+        *_platform_levels("anthropic"),
+        pytest.param("claude-sonnet-4-5", None, id="no-level"),
+    ],
+)
 def test_anthropic_models_send_cli_thinking_flags(
-    model_name: str, level: ReasoningLevel
+    model_name: str, level: ReasoningLevel | None
 ) -> None:
-    options = claude_code_reasoning_options(
+    resolved = (
         resolve_reasoning_effort(
             level,
             None,
@@ -990,9 +974,12 @@ def test_anthropic_models_send_cli_thinking_flags(
             runtime_supported=claude_code_reasoning_levels(
                 model_provider="anthropic", model_name=model_name
             ),
-        ),
-        model_provider="anthropic",
-        model_name=model_name,
+        )
+        if level is not None
+        else None
+    )
+    options = claude_code_reasoning_options(
+        resolved, model_provider="anthropic", model_name=model_name
     )
 
     args = SubprocessCLITransport(
@@ -1001,6 +988,11 @@ def test_anthropic_models_send_cli_thinking_flags(
             thinking=options.thinking, effort=options.effort, cli_path="claude"
         ),
     )._build_command()
+
+    if level is None:
+        for flag in ("--thinking", "--max-thinking-tokens", "--effort"):
+            assert flag not in args
+        return
 
     expected: dict[ReasoningLevel, list[str]] = {
         ReasoningLevel.OFF: ["--thinking", "disabled"],
@@ -1018,18 +1010,26 @@ def test_anthropic_models_send_cli_thinking_flags(
         assert "--effort" not in args
 
 
-def test_claude_models_cannot_send_minimal() -> None:
-    assert ReasoningLevel.MINIMAL not in claude_code_reasoning_levels(
-        model_provider="bedrock", model_name="us.anthropic.claude-sonnet-4-5"
-    )
-    assert ReasoningLevel.MINIMAL in claude_code_reasoning_levels(
-        model_provider="openai", model_name="gpt-5"
-    )
-
-
 _SYNTHETIC_PROFILE_ARN = (
     "arn:aws:bedrock:us-east-1:000000000000:application-inference-profile/synthetic"
 )
+
+
+@pytest.mark.parametrize(
+    ("provider", "model_name", "allows_minimal"),
+    [
+        ("bedrock", "us.anthropic.claude-sonnet-4-5", False),
+        ("bedrock", _SYNTHETIC_PROFILE_ARN, False),
+        ("openai", "gpt-5", True),
+    ],
+)
+def test_claude_models_cannot_send_minimal(
+    provider: str, model_name: str, allows_minimal: bool
+) -> None:
+    assert (
+        ReasoningLevel.MINIMAL
+        in claude_code_reasoning_levels(model_provider=provider, model_name=model_name)
+    ) is allows_minimal
 
 
 @pytest.mark.parametrize(
@@ -1061,9 +1061,3 @@ def test_bedrock_arn_naming_another_model_is_not_claude(model: str) -> None:
     # LiteLLM counts every Bedrock ARN as Claude; one that names its model need not.
     assert LiteLLMAnthropicMessagesAdapter.is_bedrock_arn_model(model)
     assert not routes_to_claude(model)
-
-
-def test_bedrock_profile_arn_models_cannot_send_minimal() -> None:
-    assert ReasoningLevel.MINIMAL not in claude_code_reasoning_levels(
-        model_provider="bedrock", model_name=_SYNTHETIC_PROFILE_ARN
-    )

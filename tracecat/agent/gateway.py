@@ -41,6 +41,7 @@ if TYPE_CHECKING:
     from types_boto3_sts.client import STSClient
 
 from tracecat import config as app_config
+from tracecat.agent.catalog.cloud_matching import is_cloud_catalog_provider
 from tracecat.agent.catalog.model_lookup import load_selected_model_facts
 from tracecat.agent.catalog.reasoning import keep_only_output_config_effort
 from tracecat.agent.catalog.types import CatalogModelFacts, ModelSelection
@@ -91,7 +92,6 @@ from tracecat.contexts import ctx_role
 from tracecat.db.engine import get_async_session_context_manager
 from tracecat.exceptions import (
     AgentModelNotEnabledError,
-    TracecatNotFoundError,
     TracecatValidationError,
 )
 from tracecat.identifiers import OrganizationID, WorkspaceID
@@ -266,22 +266,24 @@ _model_facts_cache: Any = Cache(
 async def _get_gateway_model_facts(
     *,
     organization_id: OrganizationID,
-    catalog_id: uuid.UUID,
+    catalog_id: uuid.UUID | None,
     provider: str,
     model: str,
-) -> CatalogModelFacts | None:
-    """Resolve one catalog row's facts via the same loader run start uses, TTL-cached."""
-    cache_key = f"{organization_id}:{catalog_id}"
+) -> CatalogModelFacts:
+    """Resolve one model's facts via the same loader run start uses, TTL-cached."""
+    catalog_model_name = model.removeprefix(f"{provider}/")
+    cache_key = (
+        f"{organization_id}:{catalog_id}"
+        if catalog_id is not None
+        else f"{organization_id}:{provider}:{catalog_model_name}"
+    )
     cached = await _model_facts_cache.get(key=cache_key)
     if isinstance(cached, CatalogModelFacts):
         return cached
-    try:
-        [facts] = await load_selected_model_facts(
-            organization_id=organization_id,
-            selections=[ModelSelection(catalog_id, provider, model)],
-        )
-    except TracecatNotFoundError:
-        return None
+    [facts] = await load_selected_model_facts(
+        organization_id=organization_id,
+        selections=[ModelSelection(catalog_id, provider, catalog_model_name)],
+    )
     await _model_facts_cache.set(cache_key, facts)
     return facts
 
@@ -1002,21 +1004,21 @@ class TracecatCallbackHandler(CustomLogger):
             model_settings.pop("reasoning_effort", None)
         data.update(model_settings)
         if call_type == "anthropic_messages":
-            target_model = (
-                creds.get("AWS_FOUNDATION_MODEL_ID")
-                or creds.get("AWS_INFERENCE_PROFILE_ID")
-                or creds.get("AWS_MODEL_ID")
-                or creds.get("AZURE_MODEL_ID")
+            model_facts = await _get_gateway_model_facts(
+                organization_id=organization_id,
+                catalog_id=catalog_id,
+                provider=provider,
+                model=model,
             )
-            model_facts = (
-                await _get_gateway_model_facts(
-                    organization_id=organization_id,
-                    catalog_id=catalog_id,
-                    provider=provider,
-                    model=model,
+            target_model = (
+                model_facts.target_model_name
+                if is_cloud_catalog_provider(provider) and model_facts.target_model_name
+                else (
+                    creds.get("AWS_FOUNDATION_MODEL_ID")
+                    or creds.get("AWS_INFERENCE_PROFILE_ID")
+                    or creds.get("AWS_MODEL_ID")
+                    or creds.get("AZURE_MODEL_ID")
                 )
-                if catalog_id is not None
-                else None
             )
             send_reasoning_level_as_provider_parameter(
                 data,

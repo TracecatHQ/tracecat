@@ -12,6 +12,8 @@ from pydantic import (
     ConfigDict,
     Field,
     StringConstraints,
+    TypeAdapter,
+    ValidationError,
     computed_field,
     model_validator,
 )
@@ -21,7 +23,6 @@ from tracecat.agent.catalog.enums import (
 )
 from tracecat.agent.catalog.types import ModelContextWindowWarning
 from tracecat.agent.common.types import (
-    ENABLE_THINKING_ON_LEVEL,
     read_enable_thinking_as_reasoning_effort,
 )
 from tracecat.agent.resources.enums import ResourceAccess
@@ -36,6 +37,8 @@ from tracecat.tags.schemas import TagRead
 if TYPE_CHECKING:
     from tracecat.agent.preset.types import EffectivePresetTools
     from tracecat.db.models import AgentPreset
+
+_LEGACY_BOOL_ADAPTER = TypeAdapter(bool)
 
 
 type AgentPresetCapability = Literal["approvals", "subagents", "internet_access"]
@@ -231,12 +234,6 @@ class AgentPresetExecutionConfig(Schema):
             self.model_provider = None
         return self
 
-    @model_validator(mode="before")
-    @classmethod
-    def read_enable_thinking(cls, data: object) -> object:
-        """Accept the deprecated ``enable_thinking`` flag from older callers."""
-        return read_enable_thinking_as_reasoning_effort(data)
-
     @computed_field(json_schema_extra={"deprecated": True})
     @property
     def enable_thinking(self) -> bool:
@@ -364,16 +361,18 @@ class AgentPresetUpdate(BaseModel):
     @classmethod
     def read_enable_thinking(cls, data: object) -> object:
         """Accept the deprecated ``enable_thinking`` flag from older callers."""
-        normalized = read_enable_thinking_as_reasoning_effort(data)
-        # Older builders echo ``true`` on every save; it must not reset the level.
-        if (
-            isinstance(data, dict)
-            and isinstance(normalized, dict)
-            and "reasoning_effort" not in data
-            and normalized.get("reasoning_effort") == ENABLE_THINKING_ON_LEVEL
-        ):
-            return {**data, "enable_thinking": True}
-        return normalized
+        if not isinstance(data, dict) or "enable_thinking" not in data:
+            return data
+        cleaned = {k: v for k, v in data.items() if k != "enable_thinking"}
+        if "reasoning_effort" in data or data["enable_thinking"] is None:
+            return cleaned
+        try:
+            flag = _LEGACY_BOOL_ADAPTER.validate_python(data["enable_thinking"])
+        except ValidationError:
+            return data
+        if not flag:
+            return {**cleaned, "reasoning_effort": ReasoningLevel.OFF}
+        return {**cleaned, "enable_thinking": True}
 
     @model_validator(mode="after")
     def reject_null_required_fields(self) -> AgentPresetUpdate:

@@ -100,31 +100,21 @@ def test_reasoning_effort_backfill_and_bidirectional_trigger() -> None:
         _alembic_ok(mig_url, "upgrade", _TARGET_REVISION)
 
         with mig_engine.begin() as conn:
+
+            def _state(table: str, row_id: uuid.UUID) -> tuple[bool, str | None]:
+                row = conn.execute(
+                    text(
+                        f"SELECT enable_thinking, reasoning_effort FROM {table} WHERE id = :id"
+                    ),
+                    {"id": row_id},
+                ).one()
+                return (row[0], row[1])
+
             # 1. Backfill agrees on both tables.
-            assert conn.execute(
-                text(
-                    "SELECT enable_thinking, reasoning_effort FROM agent_preset WHERE id = :id"
-                ),
-                {"id": p_true},
-            ).one() == (True, "high")
-            assert conn.execute(
-                text(
-                    "SELECT enable_thinking, reasoning_effort FROM agent_preset WHERE id = :id"
-                ),
-                {"id": p_false},
-            ).one() == (False, "off")
-            assert conn.execute(
-                text(
-                    "SELECT enable_thinking, reasoning_effort FROM agent_preset_version WHERE id = :id"
-                ),
-                {"id": v_true},
-            ).one() == (True, "high")
-            assert conn.execute(
-                text(
-                    "SELECT enable_thinking, reasoning_effort FROM agent_preset_version WHERE id = :id"
-                ),
-                {"id": v_false},
-            ).one() == (False, "off")
+            assert _state("agent_preset", p_true) == (True, "high")
+            assert _state("agent_preset", p_false) == (False, "off")
+            assert _state("agent_preset_version", v_true) == (True, "high")
+            assert _state("agent_preset_version", v_false) == (False, "off")
 
             # 2. Old-pod INSERTs (omitting reasoning_effort) match backfill on both tables.
             old_p_true = uuid.uuid4()
@@ -155,30 +145,10 @@ def test_reasoning_effort_backfill_and_bidirectional_trigger() -> None:
                     ),
                     {"id": vid, "ws": ws_id, "pid": pid, "thinking": thinking},
                 )
-            assert conn.execute(
-                text(
-                    "SELECT enable_thinking, reasoning_effort FROM agent_preset WHERE id = :id"
-                ),
-                {"id": old_p_true},
-            ).one() == (True, "high")
-            assert conn.execute(
-                text(
-                    "SELECT enable_thinking, reasoning_effort FROM agent_preset WHERE id = :id"
-                ),
-                {"id": old_p_false},
-            ).one() == (False, "off")
-            assert conn.execute(
-                text(
-                    "SELECT enable_thinking, reasoning_effort FROM agent_preset_version WHERE id = :id"
-                ),
-                {"id": old_v_true},
-            ).one() == (True, "high")
-            assert conn.execute(
-                text(
-                    "SELECT enable_thinking, reasoning_effort FROM agent_preset_version WHERE id = :id"
-                ),
-                {"id": old_v_false},
-            ).one() == (False, "off")
+            assert _state("agent_preset", old_p_true) == (True, "high")
+            assert _state("agent_preset", old_p_false) == (False, "off")
+            assert _state("agent_preset_version", old_v_true) == (True, "high")
+            assert _state("agent_preset_version", old_v_false) == (False, "off")
 
             # 3. New-pod INSERTs (explicit reasoning_effort, default enable_thinking) sync enable_thinking.
             new_default = uuid.uuid4()
@@ -197,69 +167,31 @@ def test_reasoning_effort_backfill_and_bidirectional_trigger() -> None:
                     ),
                     {"id": pid, "ws": ws_id, "slug": slug, "effort": effort},
                 )
-            assert conn.execute(
-                text(
-                    "SELECT enable_thinking, reasoning_effort FROM agent_preset WHERE id = :id"
-                ),
-                {"id": new_default},
-            ).one() == (True, None)
-            assert conn.execute(
-                text(
-                    "SELECT enable_thinking, reasoning_effort FROM agent_preset WHERE id = :id"
-                ),
-                {"id": new_off},
-            ).one() == (False, "off")
-            assert conn.execute(
-                text(
-                    "SELECT enable_thinking, reasoning_effort FROM agent_preset WHERE id = :id"
-                ),
-                {"id": new_low},
-            ).one() == (True, "low")
+            assert _state("agent_preset", new_default) == (True, None)
+            assert _state("agent_preset", new_off) == (False, "off")
+            assert _state("agent_preset", new_low) == (True, "low")
 
             # 4. Bidirectional UPDATEs: new-pod updates reasoning_effort; old-pod updates enable_thinking.
-            conn.execute(
-                text("UPDATE agent_preset SET reasoning_effort = 'off' WHERE id = :id"),
-                {"id": new_low},
-            )
-            assert conn.execute(
-                text(
-                    "SELECT enable_thinking, reasoning_effort FROM agent_preset WHERE id = :id"
+            for sql, expected in (
+                (
+                    "UPDATE agent_preset SET reasoning_effort = 'off' WHERE id = :id",
+                    (False, "off"),
                 ),
-                {"id": new_low},
-            ).one() == (False, "off")
-
-            conn.execute(
-                text("UPDATE agent_preset SET reasoning_effort = NULL WHERE id = :id"),
-                {"id": new_low},
-            )
-            assert conn.execute(
-                text(
-                    "SELECT enable_thinking, reasoning_effort FROM agent_preset WHERE id = :id"
+                (
+                    "UPDATE agent_preset SET reasoning_effort = NULL WHERE id = :id",
+                    (True, None),
                 ),
-                {"id": new_low},
-            ).one() == (True, None)
-
-            conn.execute(
-                text("UPDATE agent_preset SET enable_thinking = false WHERE id = :id"),
-                {"id": new_low},
-            )
-            assert conn.execute(
-                text(
-                    "SELECT enable_thinking, reasoning_effort FROM agent_preset WHERE id = :id"
+                (
+                    "UPDATE agent_preset SET enable_thinking = false WHERE id = :id",
+                    (False, "off"),
                 ),
-                {"id": new_low},
-            ).one() == (False, "off")
-
-            conn.execute(
-                text("UPDATE agent_preset SET enable_thinking = true WHERE id = :id"),
-                {"id": new_low},
-            )
-            assert conn.execute(
-                text(
-                    "SELECT enable_thinking, reasoning_effort FROM agent_preset WHERE id = :id"
+                (
+                    "UPDATE agent_preset SET enable_thinking = true WHERE id = :id",
+                    (True, "high"),
                 ),
-                {"id": new_low},
-            ).one() == (True, "high")
+            ):
+                conn.execute(text(sql), {"id": new_low})
+                assert _state("agent_preset", new_low) == expected
 
             # 5. agent_catalog model-match columns are present after upgrade.
             match_columns = set(

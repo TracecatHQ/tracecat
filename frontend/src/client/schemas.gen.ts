@@ -1565,6 +1565,19 @@ export const $AgentCatalogRead = {
         "Reasoning efforts the model accepts; ``None`` when unknown.",
       readOnly: true,
     },
+    default_reasoning_level: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ReasoningLevel",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Default reasoning effort for the model; ``None`` when unstated.",
+      readOnly: true,
+    },
     context_window_warning: {
       anyOf: [
         {
@@ -1589,6 +1602,7 @@ export const $AgentCatalogRead = {
     "model_metadata",
     "lifecycle",
     "reasoning_levels",
+    "default_reasoning_level",
     "context_window_warning",
   ],
   title: "AgentCatalogRead",
@@ -62910,6 +62924,19 @@ export const $WorkspaceAgentModelCandidate = {
         "Reasoning efforts the model accepts; ``None`` when unknown.",
       readOnly: true,
     },
+    default_reasoning_level: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ReasoningLevel",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Default reasoning effort for the model; ``None`` when unstated.",
+      readOnly: true,
+    },
     context_window_warning: {
       anyOf: [
         {
@@ -62934,6 +62961,7 @@ export const $WorkspaceAgentModelCandidate = {
     "model_metadata",
     "lifecycle",
     "reasoning_levels",
+    "default_reasoning_level",
     "context_window_warning",
   ],
   title: "WorkspaceAgentModelCandidate",
@@ -63109,6 +63137,19 @@ export const $WorkspaceAgentModelRead = {
         "Reasoning efforts the model accepts; ``None`` when unknown.",
       readOnly: true,
     },
+    default_reasoning_level: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ReasoningLevel",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Default reasoning effort for the model; ``None`` when unstated.",
+      readOnly: true,
+    },
     context_window_warning: {
       anyOf: [
         {
@@ -63133,6 +63174,7 @@ export const $WorkspaceAgentModelRead = {
     "model_metadata",
     "lifecycle",
     "reasoning_levels",
+    "default_reasoning_level",
     "context_window_warning",
   ],
   title: "WorkspaceAgentModelRead",

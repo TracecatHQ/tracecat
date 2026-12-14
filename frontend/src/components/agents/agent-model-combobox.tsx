@@ -187,14 +187,6 @@ export function getModelContextWindowNote(
   return `${warning.max_input_tokens.toLocaleString()} tokens · below ${warning.recommended_min_tokens.toLocaleString()} recommended`
 }
 
-/** Short context-window warning tag for single-line triggers. */
-export function getModelContextWindowLabel(
-  warning: ModelContextWindowWarning | null | undefined
-): string | null {
-  if (!warning) return null
-  return "Small context"
-}
-
 function normalizeOptional(value: string | null | undefined) {
   const trimmed = value?.trim()
   return trimmed ? trimmed : null
@@ -276,13 +268,12 @@ function ModelLabel({
       {lifecycleLabel}
     </span>
   ) : null
-  const contextWindowLabel = getModelContextWindowLabel(contextWindowWarning)
-  const contextWindowTag = contextWindowLabel ? (
+  const contextWindowTag = contextWindowWarning ? (
     <span
       className="shrink-0 text-amber-600 dark:text-amber-400"
-      title={contextWindowWarning?.message ?? undefined}
+      title={contextWindowWarning.message}
     >
-      {contextWindowLabel}
+      Small context
     </span>
   ) : null
   if (inline) {

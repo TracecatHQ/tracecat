@@ -80,6 +80,12 @@ class AgentCatalogRead(BaseModel):
 
     @computed_field
     @property
+    def default_reasoning_level(self) -> ReasoningLevel | None:
+        """Default reasoning effort for the model; ``None`` when unstated."""
+        return self._resolved_facts().default_reasoning_level
+
+    @computed_field
+    @property
     def context_window_warning(self) -> ModelContextWindowWarning | None:
         """Advisory warning when the model's context window is below the recommended minimum."""
         return get_context_window_warning(self.model_name, self._resolved_facts())

@@ -478,6 +478,10 @@ export type AgentCatalogRead = {
    */
   readonly reasoning_levels: Array<ReasoningLevel> | null
   /**
+   * Default reasoning effort for the model; ``None`` when unstated.
+   */
+  readonly default_reasoning_level: ReasoningLevel | null
+  /**
    * Advisory warning when the model's context window is below the recommended minimum.
    */
   readonly context_window_warning: ModelContextWindowWarning | null
@@ -19815,6 +19819,10 @@ export type WorkspaceAgentModelCandidate = {
    */
   readonly reasoning_levels: Array<ReasoningLevel> | null
   /**
+   * Default reasoning effort for the model; ``None`` when unstated.
+   */
+  readonly default_reasoning_level: ReasoningLevel | null
+  /**
    * Advisory warning when the model's context window is below the recommended minimum.
    */
   readonly context_window_warning: ModelContextWindowWarning | null
@@ -19863,6 +19871,10 @@ export type WorkspaceAgentModelRead = {
    * Reasoning efforts the model accepts; ``None`` when unknown.
    */
   readonly reasoning_levels: Array<ReasoningLevel> | null
+  /**
+   * Default reasoning effort for the model; ``None`` when unstated.
+   */
+  readonly default_reasoning_level: ReasoningLevel | null
   /**
    * Advisory warning when the model's context window is below the recommended minimum.
    */

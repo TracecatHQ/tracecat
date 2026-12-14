@@ -909,17 +909,18 @@ class LLMRoutingPlan:
             },
         )
 
+    def _lookup_by_model[T](
+        self, mapping: dict[str, T], request_model: object
+    ) -> T | None:
+        return mapping.get(request_model) if isinstance(request_model, str) else None
+
     def max_input_tokens_for(self, request_model: object) -> int | None:
         """Return the context window of the agent that sends ``request_model``."""
-        if not isinstance(request_model, str):
-            return None
-        return self.max_input_tokens_by_model.get(request_model)
+        return self._lookup_by_model(self.max_input_tokens_by_model, request_model)
 
     def reasoning_for(self, request_model: object) -> ForwardReasoning | None:
         """Return the reasoning of the agent that sends ``request_model``."""
-        if not isinstance(request_model, str):
-            return None
-        return self.reasoning_by_model.get(request_model)
+        return self._lookup_by_model(self.reasoning_by_model, request_model)
 
     def resolve(self, request_model: object) -> LLMRoute:
         """Return the route for one request model.
@@ -1013,6 +1014,9 @@ def build_llm_routing_plan(
     """
     # Keep all root/subagent semantics on the caller side. The proxy only
     # receives model-key routes and does not know which agent emitted them.
+    max_input_tokens_by_model, reasoning_by_model = _per_model_agent_facts(
+        config, subagents
+    )
     return LLMRoutingPlan(
         managed_route=LLMRoute(
             base_url=app_config.TRACECAT__LITELLM_BASE_URL.rstrip("/"),
@@ -1023,20 +1027,19 @@ def build_llm_routing_plan(
             local_provider_cleanup=not subagents,
         ),
         direct_routes=_direct_passthrough_routes(config, subagents),
-        max_input_tokens_by_model=_max_input_tokens_by_model(config, subagents),
-        reasoning_by_model=_reasoning_by_model(config, subagents),
+        max_input_tokens_by_model=max_input_tokens_by_model,
+        reasoning_by_model=reasoning_by_model,
     )
 
 
-def _reasoning_by_model(
+def _per_model_agent_facts(
     config: SandboxAgentConfig,
     subagents: Sequence[SandboxSubagentConfig],
-) -> dict[str, ForwardReasoning]:
-    """Key the reasoning of each agent by the model string its requests send.
+) -> tuple[dict[str, int], dict[str, ForwardReasoning]]:
+    """Key each agent's context window and reasoning by the model string its requests send.
 
-    Agents sharing a request model at different levels are told apart only by their
-    runtime, so the proxy leaves that model's thinking fields as the runtime sent them.
-    An agent without a level sharing a request model runs the others' level.
+    Agents sharing a request model share a route: the window keeps the smallest limit,
+    and conflicting reasoning levels leave thinking fields as the runtime sent them.
     """
     agents = [(get_agent_request_model(config), config)] + [
         (get_subagent_request_model(subagent), subagent.config)
@@ -1047,9 +1050,14 @@ def _reasoning_by_model(
         claude_code_thinking_level([agent.reasoning_effort for _, agent in agents])
         is not None
     )
+    windows: dict[str, int] = {}
     levels: dict[str, set[ReasoningLevel]] = {}
     reasoning: dict[str, ForwardReasoning] = {}
     for request_model, agent_config in agents:
+        if (max_input_tokens := agent_config.max_input_tokens) is not None:
+            windows[request_model] = min(
+                windows.get(request_model, max_input_tokens), max_input_tokens
+            )
         if (level := agent_config.reasoning_effort) is not None:
             levels.setdefault(request_model, set()).add(level)
         elif not reads_anthropic_thinking(
@@ -1065,28 +1073,7 @@ def _reasoning_by_model(
             reasoning[request_model] = next(iter(model_levels))
         else:
             reasoning.pop(request_model, None)
-    return reasoning
-
-
-def _max_input_tokens_by_model(
-    config: SandboxAgentConfig,
-    subagents: Sequence[SandboxSubagentConfig],
-) -> dict[str, int]:
-    """Key each agent's context window by the model string its requests send.
-
-    Agents sharing a request model share a route, so it keeps the smallest window.
-    """
-    sized = [(get_agent_request_model(config), config.max_input_tokens)] + [
-        (get_subagent_request_model(subagent), subagent.config.max_input_tokens)
-        for subagent in subagents
-    ]
-    windows: dict[str, int] = {}
-    for request_model, max_input_tokens in sized:
-        if max_input_tokens is not None:
-            windows[request_model] = min(
-                windows.get(request_model, max_input_tokens), max_input_tokens
-            )
-    return windows
+    return windows, reasoning
 
 
 def _direct_passthrough_routes(

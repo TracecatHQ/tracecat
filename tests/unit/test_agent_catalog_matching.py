@@ -277,117 +277,38 @@ async def test_save_time_bedrock_application_profile_arn_resolves_foundation_mod
 
 @pytest.mark.anyio
 @pytest.mark.usefixtures("db")
-async def test_save_time_azure_openai_deployment_probes_data_plane(
-    session: AsyncSession,
-    svc_organization: Organization,
-    encryption_key: str,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    await _seed_org_provider_secret(
-        session,
-        organization_id=svc_organization.id,
-        provider="azure_openai",
-        values={
-            "AZURE_API_BASE": "https://synthetic.openai.azure.com",
-            "AZURE_API_VERSION": "2024-06-01",
-            "AZURE_API_KEY": "synthetic-key",
-        },
-        encryption_key=encryption_key,
-    )
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
-            200,
-            json={"id": "my-custom-prod", "model": "gpt-5.4"},
-            request=request,
-        )
-
-    monkeypatch.setattr(
-        cloud_resolution,
-        "create_outbound_http_client",
-        lambda **kwargs: httpx.AsyncClient(
-            transport=httpx.MockTransport(handler),
-            timeout=kwargs.get("timeout", 10.0),
+@pytest.mark.parametrize(
+    ("deployment", "existing_metadata", "expect_probe", "model_name"),
+    [
+        pytest.param("my-custom-prod", None, True, None, id="custom-deployment"),
+        pytest.param(
+            "gpt-4o", None, True, "gpt-4o", id="probes-even-when-name-matches"
         ),
-    )
-
-    metadata: dict[str, Any] = {"deployment_name": "my-custom-prod"}
-    probe = await cloud_resolution.load_cloud_model_probe(
-        session,
-        role=_org_admin_role(svc_organization.id),
-        model_provider="azure_openai",
-        metadata=metadata,
-    )
-    assert probe is not None
-    resolved = await cloud_resolution.probe_cloud_customer_model_id(probe)
-    assert resolved == (AZURE_MODEL_ID_METADATA_KEY, "gpt-5.4")
-    metadata[resolved[0]] = resolved[1]
-    enriched = enrich_cloud_catalog_metadata("azure_openai", metadata)
-    assert enriched["base_model"] == "openai/gpt-5.4"
-    assert enriched["input_cost_per_token"] > 0
-    assert "input_cost_per_token_above_272k_tokens" in enriched
-
-
-@pytest.mark.anyio
-@pytest.mark.usefixtures("db")
-async def test_save_time_azure_openai_probes_even_when_deployment_name_matches_another_model(
-    session: AsyncSession,
-    svc_organization: Organization,
-    encryption_key: str,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    await _seed_org_provider_secret(
-        session,
-        organization_id=svc_organization.id,
-        provider="azure_openai",
-        values={
-            "AZURE_API_BASE": "https://synthetic.openai.azure.com",
-            "AZURE_API_VERSION": "2024-06-01",
-            "AZURE_API_KEY": "synthetic-key",
-        },
-        encryption_key=encryption_key,
-    )
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
-            200,
-            json={"id": "gpt-4o", "model": "gpt-5.4"},
-            request=request,
-        )
-
-    monkeypatch.setattr(
-        cloud_resolution,
-        "create_outbound_http_client",
-        lambda **kwargs: httpx.AsyncClient(
-            transport=httpx.MockTransport(handler),
-            timeout=kwargs.get("timeout", 10.0),
+        pytest.param(
+            "gpt-4o",
+            {"deployment_name": "gpt-4o", "azure_model_id": "gpt-5.4"},
+            False,
+            "gpt-4o",
+            id="skips-when-deployment-unchanged",
         ),
-    )
-
-    metadata: dict[str, Any] = {"deployment_name": "gpt-4o"}
-    probe = await cloud_resolution.load_cloud_model_probe(
-        session,
-        role=_org_admin_role(svc_organization.id),
-        model_provider="azure_openai",
-        metadata=metadata,
-    )
-    assert probe is not None
-    resolved = await cloud_resolution.probe_cloud_customer_model_id(probe)
-    assert resolved == (AZURE_MODEL_ID_METADATA_KEY, "gpt-5.4")
-    metadata[resolved[0]] = resolved[1]
-    enriched = enrich_cloud_catalog_metadata(
-        "azure_openai", metadata, model_name="gpt-4o"
-    )
-    assert enriched["base_model"] == "openai/gpt-5.4"
-
-
-@pytest.mark.anyio
-@pytest.mark.usefixtures("db")
-async def test_save_time_azure_openai_skips_probe_when_deployment_unchanged(
+        pytest.param(
+            "new-dep",
+            {"deployment_name": "gpt-4o", "azure_model_id": "gpt-5.4"},
+            True,
+            None,
+            id="probes-when-deployment-changed",
+        ),
+    ],
+)
+async def test_save_time_azure_openai_deployment_probe(
     session: AsyncSession,
     svc_organization: Organization,
     encryption_key: str,
     monkeypatch: pytest.MonkeyPatch,
+    deployment: str,
+    existing_metadata: dict[str, Any] | None,
+    expect_probe: bool,
+    model_name: str | None,
 ) -> None:
     await _seed_org_provider_secret(
         session,
@@ -406,7 +327,7 @@ async def test_save_time_azure_openai_skips_probe_when_deployment_unchanged(
         probed_urls.append(str(request.url))
         return httpx.Response(
             200,
-            json={"id": "new-dep", "model": "gpt-5.4"},
+            json={"id": deployment, "model": "gpt-5.4"},
             request=request,
         )
 
@@ -418,31 +339,31 @@ async def test_save_time_azure_openai_skips_probe_when_deployment_unchanged(
             timeout=kwargs.get("timeout", 10.0),
         ),
     )
-    role = _org_admin_role(svc_organization.id)
 
-    # Unchanged deployment_name with existing azure_model_id skips probing completely.
-    unchanged_probe = await cloud_resolution.load_cloud_model_probe(
+    metadata: dict[str, Any] = {"deployment_name": deployment}
+    probe = await cloud_resolution.load_cloud_model_probe(
         session,
-        role=role,
+        role=_org_admin_role(svc_organization.id),
         model_provider="azure_openai",
-        metadata={"deployment_name": "gpt-4o"},
-        existing_metadata={"deployment_name": "gpt-4o", "azure_model_id": "gpt-5.4"},
+        metadata=metadata,
+        existing_metadata=existing_metadata,
     )
-    assert unchanged_probe is None
-    assert probed_urls == []
+    if not expect_probe:
+        assert probe is None
+        assert probed_urls == []
+        return
 
-    # Changed deployment_name prepares a probe without touching the caller's transaction.
-    changed_probe = await cloud_resolution.load_cloud_model_probe(
-        session,
-        role=role,
-        model_provider="azure_openai",
-        metadata={"deployment_name": "new-dep"},
-        existing_metadata={"deployment_name": "gpt-4o", "azure_model_id": "gpt-5.4"},
-    )
-    assert changed_probe is not None
-    resolved = await cloud_resolution.probe_cloud_customer_model_id(changed_probe)
+    assert probe is not None
+    resolved = await cloud_resolution.probe_cloud_customer_model_id(probe)
     assert resolved == (AZURE_MODEL_ID_METADATA_KEY, "gpt-5.4")
     assert len(probed_urls) == 1
+    metadata[resolved[0]] = resolved[1]
+    enriched = enrich_cloud_catalog_metadata(
+        "azure_openai", metadata, model_name=model_name
+    )
+    assert enriched["base_model"] == "openai/gpt-5.4"
+    assert enriched["input_cost_per_token"] > 0
+    assert "input_cost_per_token_above_272k_tokens" in enriched
 
 
 def test_bedrock_us_gov_and_inference_profile_arn_and_stored_base_model_resolve() -> (

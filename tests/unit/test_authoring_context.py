@@ -189,14 +189,19 @@ class TestBuildEnabledModels:
             workspace_id=workspace_id,
         )
 
+        from tracecat.agent.catalog.schemas import WorkspaceAgentModelRead
+
         class _AccessService:
             async def get_workspace_models(self, ws_id: uuid.UUID) -> list[Any]:
                 assert ws_id == workspace_id
                 return [
-                    SimpleNamespace(
+                    WorkspaceAgentModelRead(
                         id=catalog_id,
-                        model_name="claude-opus-4-8",
+                        custom_provider_id=None,
+                        organization_id=None,
                         model_provider="anthropic",
+                        model_name="claude-opus-4-8",
+                        model_metadata=None,
                     )
                 ]
 

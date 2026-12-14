@@ -48,6 +48,7 @@ const ACCESS: WorkspaceAgentModelAccessRead = {
       model_metadata: {},
       lifecycle: null,
       reasoning_levels: null,
+      default_reasoning_level: null,
       context_window_warning: null,
     },
     {
@@ -59,6 +60,7 @@ const ACCESS: WorkspaceAgentModelAccessRead = {
       model_metadata: {},
       lifecycle: null,
       reasoning_levels: null,
+      default_reasoning_level: null,
       context_window_warning: null,
       custom_provider_name: "Synthetic gateway",
     },

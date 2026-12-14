@@ -13892,17 +13892,6 @@ async def _build_agent_preset_authoring_context(
 
     workspace_inventory = await load_secret_inventory(role)
     enabled_models = await build_enabled_models(role=role)
-    enabled_reasoning_by_key = {
-        (item.model_provider, item.model_name): (
-            [level.value for level in item.reasoning_levels]
-            if item.reasoning_levels is not None
-            else None,
-            item.default_reasoning_level.value
-            if item.default_reasoning_level is not None
-            else None,
-        )
-        for item in enabled_models
-    }
     models_by_provider: dict[str, list[str]] = defaultdict(list)
     for model_name, model in sorted(models.items(), key=lambda item: item[0]):
         models_by_provider[model.provider].append(model_name)
@@ -13938,15 +13927,7 @@ async def _build_agent_preset_authoring_context(
     truncated_sections, truncation = _truncate_named_sections(
         {
             "models": [
-                {
-                    **model.model_dump(mode="json"),
-                    "reasoning_levels": enabled_reasoning_by_key.get(
-                        (model.provider, model.name), (None, None)
-                    )[0],
-                    "default_reasoning_level": enabled_reasoning_by_key.get(
-                        (model.provider, model.name), (None, None)
-                    )[1],
-                }
+                model.model_dump(mode="json")
                 for _, model in sorted(models.items(), key=lambda item: item[0])
             ],
             "enabled_models": enabled_models,

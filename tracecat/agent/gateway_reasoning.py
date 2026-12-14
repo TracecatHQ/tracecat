@@ -13,7 +13,6 @@ branches below hold only LiteLLM 1.112.1 translation workarounds.
 from __future__ import annotations
 
 from tracecat.agent.catalog.cloud_matching import (
-    AZURE_MODEL_ID_METADATA_KEY,
     is_cloud_catalog_provider,
     resolve_cloud_model_profile,
 )
@@ -23,32 +22,13 @@ from tracecat.agent.catalog.reasoning import (
     fit_thinking_budget_to_max_tokens,
     routes_to_claude,
 )
-from tracecat.agent.catalog.snapshot import lookup_provider_profile
-from tracecat.agent.catalog.types import (
-    MODEL_REFERENCE_METADATA_KEYS,
-    CatalogModelFacts,
-)
+from tracecat.agent.catalog.types import CatalogModelFacts
 
 # LiteLLM 1.112.1 reads minimal/xhigh/max as off on Ollama gpt-oss and sends "none".
 _GPT_OSS_THINK_LEVELS = {
     ReasoningLevel.MINIMAL: ReasoningLevel.LOW,
     ReasoningLevel.XHIGH: ReasoningLevel.HIGH,
     ReasoningLevel.MAX: ReasoningLevel.HIGH,
-}
-_PROVIDER_SNAPSHOT_SLUGS = {
-    "anthropic": "anthropic",
-    "openai": "openai",
-    "gemini": "google",
-    "mistral": "mistral",
-    "openrouter": "openrouter",
-}
-_CLOUD_TARGET_METADATA_KEY = {
-    **{
-        provider: keys[0]
-        for provider, keys in MODEL_REFERENCE_METADATA_KEYS.items()
-        if keys
-    },
-    "azure_openai": AZURE_MODEL_ID_METADATA_KEY,
 }
 
 
@@ -58,22 +38,13 @@ def _bundled_reasoning_levels(
     *,
     target_model: str | None,
 ) -> tuple[ReasoningLevel, ...] | None:
-    """Resolve reasoning levels from the bundled snapshot for runs with no catalog row."""
-    if is_cloud_catalog_provider(provider):
-        meta: dict[str, str] = {}
-        target_key = _CLOUD_TARGET_METADATA_KEY.get(provider)
-        if target_key and (target_model or model_name):
-            meta[target_key] = target_model or model_name
-        if provider == "bedrock":
-            meta["model_id"] = model_name
-        elif provider == "azure_openai":
-            meta["deployment_name"] = model_name
-        profile = resolve_cloud_model_profile(provider, meta, model_name=model_name)
-        return profile.facts.reasoning_levels if profile is not None else None
-    if slug := _PROVIDER_SNAPSHOT_SLUGS.get(provider):
-        profile = lookup_provider_profile(slug, target_model or model_name)
-        return profile.facts.reasoning_levels if profile is not None else None
-    return None
+    """Resolve reasoning levels from bundled cloud snapshots when no catalog row exists."""
+    if not is_cloud_catalog_provider(provider):
+        return None
+    profile = resolve_cloud_model_profile(
+        provider, {}, model_name=target_model or model_name
+    )
+    return profile.facts.reasoning_levels if profile is not None else None
 
 
 def _extract_reasoning_level(data: dict) -> tuple[ReasoningLevel | None, bool]:

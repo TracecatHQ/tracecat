@@ -9,8 +9,6 @@ import sqlalchemy as sa
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tracecat.agent.bedrock import BEDROCK_FOUNDATION_MODEL_METADATA_KEY
-from tracecat.agent.catalog.cloud_matching import AZURE_MODEL_ID_METADATA_KEY
 from tracecat.agent.catalog.server_facts import resolve_catalog_row_facts
 from tracecat.agent.catalog.types import (
     MODEL_REFERENCE_METADATA_KEYS,
@@ -99,19 +97,8 @@ def log_context_window_warnings(
 def catalog_target_model_name(
     model_provider: str, metadata: Mapping[str, Any] | None
 ) -> str | None:
-    """Return the provider model a cloud row's requests reach, if its metadata names one.
-
-    A Bedrock row's foundation model comes first, since an application inference
-    profile ARN does not name its model.
-    """
-    keys = MODEL_REFERENCE_METADATA_KEYS.get(model_provider, ())
-    if model_provider == "bedrock":
-        keys = (BEDROCK_FOUNDATION_MODEL_METADATA_KEY, "base_model", *keys)
-    elif model_provider == "azure_openai":
-        keys = (AZURE_MODEL_ID_METADATA_KEY, "base_model", *keys)
-    elif keys:
-        keys = (*keys, "base_model")
-    for key in keys:
+    """Return the provider model a cloud row's requests reach, if its metadata names one."""
+    for key in MODEL_REFERENCE_METADATA_KEYS.get(model_provider, ()):
         match (metadata or {}).get(key):
             case str(value) if value:
                 return value

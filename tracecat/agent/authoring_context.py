@@ -19,9 +19,6 @@ from tracecat_registry._internal.models import RegistryOAuthSecret, RegistrySecr
 
 from tracecat.agent.access.service import AgentModelAccessService
 from tracecat.agent.catalog.enums import ReasoningLevel
-from tracecat.agent.catalog.model_lookup import get_context_window_warning
-from tracecat.agent.catalog.schemas import AgentCatalogRead
-from tracecat.agent.catalog.server_facts import resolve_catalog_row_facts
 from tracecat.agent.catalog.types import ModelContextWindowWarning
 from tracecat.agent.tools import create_tool_from_registry
 from tracecat.auth.types import Role
@@ -478,34 +475,14 @@ async def build_enabled_models(
         return []
     async with AgentModelAccessService.with_session(role=role, session=session) as svc:
         models = await svc.get_workspace_models(role.workspace_id)
-    results: list[EnabledModelInfo] = []
-    for model in models:
-        facts = (
-            resolve_catalog_row_facts(
-                model.model_metadata,
-                matched_base_model=model.matched_base_model,
-            )
-            if isinstance(model, AgentCatalogRead)
-            else None
+    return [
+        EnabledModelInfo(
+            catalog_id=str(model.id),
+            model_name=model.model_name,
+            model_provider=model.model_provider,
+            reasoning_levels=model.reasoning_levels,
+            default_reasoning_level=model.default_reasoning_level,
+            context_window_warning=model.context_window_warning,
         )
-        results.append(
-            EnabledModelInfo(
-                catalog_id=str(model.id),
-                model_name=model.model_name,
-                model_provider=model.model_provider,
-                reasoning_levels=(
-                    list(facts.reasoning_levels)
-                    if facts is not None and facts.reasoning_levels is not None
-                    else None
-                ),
-                default_reasoning_level=(
-                    facts.default_reasoning_level if facts is not None else None
-                ),
-                context_window_warning=(
-                    get_context_window_warning(model.model_name, facts)
-                    if facts is not None
-                    else None
-                ),
-            )
-        )
-    return results
+        for model in models
+    ]

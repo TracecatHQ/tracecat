@@ -1560,14 +1560,19 @@ def catalog_metadata(
     release_date: str | None,
 ) -> dict[str, object]:
     """A row's display name, release date, and LiteLLM-keyed facts and rates."""
-    return catalog_metadata_from_facts(
+    metadata = catalog_metadata_from_facts(
         facts,
-        model_provider=model_provider,
         prices=prices.flat_rates() if prices is not None else None,
-        release_date=release_date,
-        include_display_name=True,
-        include_null_limits=True,
     )
+    metadata.setdefault("max_input_tokens", max_input_tokens(facts))
+    metadata.setdefault("max_output_tokens", facts.output_limit)
+    metadata.setdefault("max_tokens", facts.output_limit)
+    metadata["provider"] = model_provider
+    if facts.name is not None:
+        metadata["display_name"] = facts.name
+    if release_date is not None:
+        metadata["release_date"] = release_date
+    return metadata
 
 
 def _with_lifecycle(

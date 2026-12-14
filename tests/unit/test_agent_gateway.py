@@ -990,9 +990,18 @@ async def test_pre_call_hook_routes_custom_provider_models_through_hosted_vllm(
             "CUSTOM_MODEL_PROVIDER_BASE_URL": "https://provider.example.invalid/v1",
         }
 
+    async def mock_load_facts(**_: object) -> list[object]:
+        from tracecat.agent.catalog.types import CatalogModelFacts
+
+        return [CatalogModelFacts()]
+
     monkeypatch.setattr(
         "tracecat.agent.gateway.get_provider_credentials",
         mock_get_provider_credentials,
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.gateway.load_selected_model_facts",
+        mock_load_facts,
     )
 
     result = await TracecatCallbackHandler().async_pre_call_hook(
@@ -1094,9 +1103,18 @@ async def test_pre_call_hook_sends_thinking_level_as_reasoning_effort(
             "AWS_MODEL_ID": model,
         }
 
+    async def mock_load_facts(**_: object) -> list[object]:
+        from tracecat.agent.catalog.types import CatalogModelFacts
+
+        return [CatalogModelFacts()]
+
     monkeypatch.setattr(
         "tracecat.agent.gateway.get_provider_credentials",
         mock_get_provider_credentials,
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.gateway.load_selected_model_facts",
+        mock_load_facts,
     )
 
     result = await TracecatCallbackHandler().async_pre_call_hook(
@@ -1210,9 +1228,18 @@ async def test_pre_call_hook_preset_reasoning_wins_over_workflow_model_settings(
     async def mock_get_provider_credentials(**_: object) -> dict[str, str]:
         return {"OPENAI_API_KEY": "test-openai-key"}
 
+    async def mock_load_facts(**_: object) -> list[object]:
+        from tracecat.agent.catalog.types import CatalogModelFacts
+
+        return [CatalogModelFacts()]
+
     monkeypatch.setattr(
         "tracecat.agent.gateway.get_provider_credentials",
         mock_get_provider_credentials,
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.gateway.load_selected_model_facts",
+        mock_load_facts,
     )
     user_api_key_dict = UserAPIKeyAuth(
         metadata={
@@ -1242,34 +1269,38 @@ async def test_pre_call_hook_preset_reasoning_wins_over_workflow_model_settings(
 
 
 @pytest.mark.anyio
-async def test_get_gateway_model_facts_catches_not_found_and_raises_other_errors(
+async def test_get_gateway_model_facts_loads_without_catalog_id_and_raises_errors(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from tracecat.agent.catalog.enums import ReasoningLevel
+    from tracecat.agent.catalog.types import CatalogModelFacts
     from tracecat.agent.gateway import _get_gateway_model_facts
-    from tracecat.exceptions import TracecatNotFoundError
 
     org_id = uuid.uuid4()
-    not_found_catalog_id = uuid.uuid4()
     broken_catalog_id = uuid.uuid4()
+    platform_facts = CatalogModelFacts(reasoning_levels=(ReasoningLevel.OFF,))
 
     async def fake_load(
         *, organization_id: uuid.UUID, selections: list[object]
-    ) -> list[object]:
+    ) -> list[CatalogModelFacts]:
         del organization_id
         selection = selections[0]
-        if getattr(selection, "catalog_id", None) == not_found_catalog_id:
-            raise TracecatNotFoundError("Row deleted")
-        raise RuntimeError("database connection lost")
+        if getattr(selection, "catalog_id", None) == broken_catalog_id:
+            raise RuntimeError("database connection lost")
+        if getattr(selection, "catalog_id", None) is None:
+            assert getattr(selection, "model_name", None) == "gpt-4o"
+            return [platform_facts]
+        return [CatalogModelFacts()]
 
     monkeypatch.setattr("tracecat.agent.gateway.load_selected_model_facts", fake_load)
 
-    missing = await _get_gateway_model_facts(
+    loaded = await _get_gateway_model_facts(
         organization_id=org_id,
-        catalog_id=not_found_catalog_id,
-        provider="bedrock",
-        model="us.anthropic.claude-sonnet-4-6",
+        catalog_id=None,
+        provider="openai",
+        model="openai/gpt-4o",
     )
-    assert missing is None
+    assert loaded == platform_facts
 
     with pytest.raises(RuntimeError, match="database connection lost"):
         await _get_gateway_model_facts(

@@ -51,35 +51,50 @@ def warning_caplog(
 
 
 @pytest.mark.parametrize(
-    ("requested", "supported", "expected"),
+    ("requested", "supported", "runtime_supported", "expected", "expect_warning"),
     [
         # Supported levels pass through.
-        (HIGH, (OFF, LOW, MEDIUM, HIGH), HIGH),
-        (OFF, (OFF, LOW, MEDIUM, HIGH), OFF),
+        (HIGH, (OFF, LOW, MEDIUM, HIGH), None, HIGH, False),
+        (OFF, (OFF, LOW, MEDIUM, HIGH), None, OFF, False),
         # Unsupported levels drop to the nearest lower one.
-        (MAX, (OFF, LOW, MEDIUM, HIGH), HIGH),
-        (XHIGH, (OFF, LOW, MEDIUM, HIGH, MAX), HIGH),
-        (MEDIUM, (MINIMAL, LOW, HIGH), LOW),
+        (MAX, (OFF, LOW, MEDIUM, HIGH), None, HIGH, True),
+        (XHIGH, (OFF, LOW, MEDIUM, HIGH, MAX), None, HIGH, True),
+        (MEDIUM, (MINIMAL, LOW, HIGH), None, LOW, True),
         # Nothing lower: the model's lowest level, as for off on always-on models.
-        (OFF, (LOW, MEDIUM, HIGH, XHIGH, MAX), LOW),
-        (LOW, (MEDIUM, HIGH, XHIGH), MEDIUM),
-        (MINIMAL, (HIGH,), HIGH),
+        (OFF, (LOW, MEDIUM, HIGH, XHIGH, MAX), None, LOW, True),
+        (LOW, (MEDIUM, HIGH, XHIGH), None, MEDIUM, True),
+        (MINIMAL, (HIGH,), None, HIGH, True),
         # A level above off never drops to off on a reasoning model.
-        (MINIMAL, (OFF, LOW, HIGH), LOW),
-        (LOW, (OFF, HIGH), HIGH),
-        (MEDIUM, (OFF, LOW, HIGH), LOW),
+        (MINIMAL, (OFF, LOW, HIGH), None, LOW, True),
+        (LOW, (OFF, HIGH), None, HIGH, True),
+        (MEDIUM, (OFF, LOW, HIGH), None, LOW, True),
+        # Non-reasoning models silently run off.
+        *((level, (OFF,), None, OFF, False) for level in ReasoningLevel),
+        # Unknown model levels pass through silently.
+        *((level, None, None, level, False) for level in ReasoningLevel),
+        # Runtime limits narrow model levels without dropping minimal to off.
+        (MINIMAL, (OFF, MINIMAL, LOW, MEDIUM, HIGH), CLAUDE_CODE_LEVELS, LOW, True),
+        (MINIMAL, (MINIMAL, LOW, MEDIUM, HIGH), CLAUDE_CODE_LEVELS, LOW, True),
+        (MINIMAL, None, CLAUDE_CODE_LEVELS, LOW, True),
     ],
 )
-def test_unsupported_level_falls_back_and_warns(
+def test_resolve_reasoning_effort_fallback_and_warnings(
     requested: ReasoningLevel,
-    supported: Sequence[ReasoningLevel],
+    supported: Sequence[ReasoningLevel] | None,
+    runtime_supported: frozenset[ReasoningLevel] | None,
     expected: ReasoningLevel,
+    expect_warning: bool,
     warning_caplog: pytest.LogCaptureFixture,
 ) -> None:
-    resolved = resolve_reasoning_effort(requested, supported, model_name="model-x")
+    resolved = resolve_reasoning_effort(
+        requested,
+        supported,
+        model_name="model-x",
+        runtime_supported=runtime_supported,
+    )
 
     assert resolved == expected
-    if requested == expected:
+    if not expect_warning:
         assert warning_caplog.records == []
     else:
         assert len(warning_caplog.records) == 1
@@ -87,22 +102,6 @@ def test_unsupported_level_falls_back_and_warns(
         assert "'model_name': 'model-x'" in message
         assert f"'requested_reasoning_effort': '{requested.value}'" in message
         assert f"'reasoning_effort': '{expected.value}'" in message
-
-
-@pytest.mark.parametrize("requested", list(ReasoningLevel))
-def test_non_reasoning_model_runs_off_silently(
-    requested: ReasoningLevel, warning_caplog: pytest.LogCaptureFixture
-) -> None:
-    assert resolve_reasoning_effort(requested, (OFF,), model_name="m") == OFF
-    assert warning_caplog.records == []
-
-
-@pytest.mark.parametrize("requested", list(ReasoningLevel))
-def test_unknown_model_levels_pass_through(
-    requested: ReasoningLevel, warning_caplog: pytest.LogCaptureFixture
-) -> None:
-    assert resolve_reasoning_effort(requested, None, model_name="m") == requested
-    assert warning_caplog.records == []
 
 
 @pytest.mark.parametrize(
@@ -142,90 +141,51 @@ def test_model_default_request_resolves_catalog_default(
 
 
 @pytest.mark.parametrize(
-    "supported",
+    ("metadata", "expected_levels", "expected_default"),
     [
-        # gpt-5.1 can turn reasoning off, but minimal still reasons.
-        (OFF, MINIMAL, LOW, MEDIUM, HIGH),
-        (MINIMAL, LOW, MEDIUM, HIGH),
-        None,
+        (None, None, None),
+        ({}, None, None),
+        ({"reasoning_levels": [], "default_reasoning_level": None}, None, None),
+        (
+            {"reasoning_levels": ["unknown"], "default_reasoning_level": "unknown"},
+            None,
+            None,
+        ),
+        ({"reasoning_levels": "high", "default_reasoning_level": ["high"]}, None, None),
+        (
+            {"reasoning_levels": ["off", "high"], "default_reasoning_level": "medium"},
+            (OFF, HIGH),
+            MEDIUM,
+        ),
+        (
+            {"reasoning_levels": ["low", "high"], "default_reasoning_level": "high"},
+            (LOW, HIGH),
+            HIGH,
+        ),
     ],
 )
-def test_runtime_levels_narrow_the_model_levels(
-    supported: tuple[ReasoningLevel, ...] | None,
-    warning_caplog: pytest.LogCaptureFixture,
-) -> None:
-    resolved = resolve_reasoning_effort(
-        MINIMAL,
-        supported,
-        model_name="m",
-        runtime_supported=CLAUDE_CODE_LEVELS,
-    )
-
-    assert resolved == LOW
-    assert len(warning_caplog.records) == 1
-
-
-@pytest.mark.parametrize(
-    ("metadata", "expected"),
-    [
-        (None, None),
-        ({}, None),
-        ({"reasoning_levels": []}, None),
-        ({"reasoning_levels": ["unknown"]}, None),
-        ({"reasoning_levels": "high"}, None),
-        ({"reasoning_levels": ["off", "high"]}, (OFF, HIGH)),
-    ],
-)
-def test_read_reasoning_levels(
+def test_read_catalog_reasoning_facts(
     metadata: dict[str, object] | None,
-    expected: tuple[ReasoningLevel, ...] | None,
+    expected_levels: tuple[ReasoningLevel, ...] | None,
+    expected_default: ReasoningLevel | None,
 ) -> None:
-    assert read_reasoning_levels(metadata) == expected
-
-
-@pytest.mark.parametrize(
-    ("metadata", "expected"),
-    [
-        (None, None),
-        ({}, None),
-        ({"default_reasoning_level": None}, None),
-        ({"default_reasoning_level": "unknown"}, None),
-        ({"default_reasoning_level": ["high"]}, None),
-        ({"default_reasoning_level": "medium"}, MEDIUM),
-    ],
-)
-def test_read_default_reasoning_level(
-    metadata: dict[str, object] | None, expected: ReasoningLevel | None
-) -> None:
-    assert read_default_reasoning_level(metadata) == expected
-
-
-def test_catalog_facts_expose_default_reasoning_level() -> None:
-    facts = CatalogModelFacts.from_metadata(
-        {"reasoning_levels": ["low", "high"], "default_reasoning_level": "high"}
+    assert read_reasoning_levels(metadata) == expected_levels
+    assert read_default_reasoning_level(metadata) == expected_default
+    facts = CatalogModelFacts.from_metadata(metadata)
+    assert facts.reasoning_levels == expected_levels
+    assert facts.default_reasoning_level == expected_default
+    read = AgentCatalogRead(
+        id=uuid.uuid4(),
+        custom_provider_id=None,
+        organization_id=None,
+        model_provider="openai",
+        model_name="gpt-5",
+        model_metadata=metadata,
     )
-
-    assert facts.reasoning_levels == (LOW, HIGH)
-    assert facts.default_reasoning_level == HIGH
-    assert CatalogModelFacts.from_metadata({}).default_reasoning_level is None
-
-
-def test_catalog_read_exposes_reasoning_levels() -> None:
-    def read(metadata: dict[str, object]) -> AgentCatalogRead:
-        return AgentCatalogRead(
-            id=uuid.uuid4(),
-            custom_provider_id=None,
-            organization_id=None,
-            model_provider="openai",
-            model_name="gpt-5",
-            model_metadata=metadata,
-        )
-
-    assert read({"reasoning_levels": ["minimal", "high"]}).reasoning_levels == [
-        MINIMAL,
-        HIGH,
-    ]
-    assert read({}).reasoning_levels is None
+    assert read.reasoning_levels == (
+        list(expected_levels) if expected_levels is not None else None
+    )
+    assert read.default_reasoning_level == expected_default
 
 
 @pytest.fixture
@@ -249,16 +209,59 @@ def _catalog_row(
     levels: list[str],
     *,
     model_name: str,
+    model_provider: str = "openai",
     default_level: str | None = None,
+    extra_metadata: dict[str, object] | None = None,
 ) -> AgentCatalog:
-    metadata: dict[str, object] = {"reasoning_levels": levels}
+    metadata: dict[str, object] = {"reasoning_levels": levels, **(extra_metadata or {})}
     if default_level is not None:
         metadata["default_reasoning_level"] = default_level
     return AgentCatalog(
         organization_id=organization_id,
-        model_provider="openai",
+        model_provider=model_provider,
         model_name=f"{model_name}-{uuid.uuid4().hex[:6]}",
         model_metadata=metadata,
+    )
+
+
+def _executor_for(
+    svc_role: Role,
+    *,
+    root_row: AgentCatalog,
+    subagent_row: AgentCatalog,
+    root_effort: ReasoningLevel | None = None,
+    subagent_effort: ReasoningLevel | None = None,
+) -> SandboxedAgentExecutor:
+    assert svc_role.workspace_id is not None
+    return SandboxedAgentExecutor(
+        input=AgentExecutorInput(
+            session_id=uuid.uuid4(),
+            workspace_id=svc_role.workspace_id,
+            user_prompt="hi",
+            config=AgentConfig(
+                model_name=root_row.model_name,
+                model_provider=root_row.model_provider,
+                catalog_id=root_row.id,
+                reasoning_effort=root_effort,
+            ),
+            role=svc_role,
+            mcp_auth_token="mcp",
+            llm_gateway_auth_token="llm",
+            subagents=[
+                SandboxSubagentConfig(
+                    alias="analyst",
+                    description="Analyze.",
+                    prompt="Analyze.",
+                    config=SandboxAgentConfig(
+                        model_name=subagent_row.model_name,
+                        model_provider=subagent_row.model_provider,
+                        catalog_id=subagent_row.id,
+                        reasoning_effort=subagent_effort,
+                    ),
+                    mcp_auth_token="sub",
+                )
+            ],
+        )
     )
 
 
@@ -318,45 +321,18 @@ async def test_executor_resolves_root_and_subagent_efforts(
     session.add_all([root_row, subagent_row])
     await session.flush()
 
-    assert svc_role.workspace_id is not None
-    executor = SandboxedAgentExecutor(
-        input=AgentExecutorInput(
-            session_id=uuid.uuid4(),
-            workspace_id=svc_role.workspace_id,
-            user_prompt="hi",
-            config=AgentConfig(
-                model_name=root_row.model_name,
-                model_provider="openai",
-                catalog_id=root_row.id,
-                reasoning_effort=OFF,
-            ),
-            role=svc_role,
-            mcp_auth_token="mcp",
-            llm_gateway_auth_token="llm",
-            subagents=[
-                SandboxSubagentConfig(
-                    alias="analyst",
-                    description="Analyze.",
-                    prompt="Analyze.",
-                    config=SandboxAgentConfig(
-                        model_name=subagent_row.model_name,
-                        model_provider="openai",
-                        catalog_id=subagent_row.id,
-                        reasoning_effort=MAX,
-                    ),
-                    mcp_auth_token="sub",
-                )
-            ],
-        )
+    executor = _executor_for(
+        svc_role,
+        root_row=root_row,
+        subagent_row=subagent_row,
+        root_effort=OFF,
+        subagent_effort=MAX,
     )
-
     payload = await executor._with_catalog_model_facts(
         executor._build_runtime_init_payload()
     )
 
-    # Off runs the root model's lowest level.
     assert payload.config.reasoning_effort == MINIMAL
-    # Each subagent resolves against its own model.
     assert payload.subagents[0].config.reasoning_effort == HIGH
     assert len(warning_caplog.records) == 2
 
@@ -376,36 +352,7 @@ async def test_executor_resolves_model_default_efforts(
     session.add_all([root_row, subagent_row])
     await session.flush()
 
-    assert svc_role.workspace_id is not None
-    executor = SandboxedAgentExecutor(
-        input=AgentExecutorInput(
-            session_id=uuid.uuid4(),
-            workspace_id=svc_role.workspace_id,
-            user_prompt="hi",
-            config=AgentConfig(
-                model_name=root_row.model_name,
-                model_provider="openai",
-                catalog_id=root_row.id,
-            ),
-            role=svc_role,
-            mcp_auth_token="mcp",
-            llm_gateway_auth_token="llm",
-            subagents=[
-                SandboxSubagentConfig(
-                    alias="analyst",
-                    description="Analyze.",
-                    prompt="Analyze.",
-                    config=SandboxAgentConfig(
-                        model_name=subagent_row.model_name,
-                        model_provider="openai",
-                        catalog_id=subagent_row.id,
-                    ),
-                    mcp_auth_token="sub",
-                )
-            ],
-        )
-    )
-
+    executor = _executor_for(svc_role, root_row=root_row, subagent_row=subagent_row)
     payload = await executor._with_catalog_model_facts(
         executor._build_runtime_init_payload()
     )
@@ -457,58 +404,33 @@ async def test_executor_classes_cloud_rows_by_their_target(
     svc_role: Role,
 ) -> None:
     levels = ["minimal", "low", "medium", "high"]
-    # Display names are free text on cloud rows.
-    bedrock_claude = AgentCatalog(
-        organization_id=svc_role.organization_id,
+    bedrock_claude = _catalog_row(
+        svc_role.organization_id,
+        levels,
+        model_name="prod-assistant",
         model_provider="bedrock",
-        model_name=f"prod-assistant-{uuid.uuid4().hex[:6]}",
-        model_metadata={
-            "reasoning_levels": levels,
+        extra_metadata={
             "inference_profile_id": _SYNTHETIC_PROFILE_ARN,
             "foundation_model_id": "anthropic.claude-sonnet-4-5-20250929-v1:0",
         },
     )
-    vertex_gemini = AgentCatalog(
-        organization_id=svc_role.organization_id,
+    vertex_gemini = _catalog_row(
+        svc_role.organization_id,
+        levels,
+        model_name="claude-alt",
         model_provider="vertex_ai",
-        model_name=f"claude-alt-{uuid.uuid4().hex[:6]}",
-        model_metadata={"reasoning_levels": levels, "vertex_model": "gemini-2.5-pro"},
+        extra_metadata={"vertex_model": "gemini-2.5-pro"},
     )
     session.add_all([bedrock_claude, vertex_gemini])
     await session.flush()
 
-    assert svc_role.workspace_id is not None
-    executor = SandboxedAgentExecutor(
-        input=AgentExecutorInput(
-            session_id=uuid.uuid4(),
-            workspace_id=svc_role.workspace_id,
-            user_prompt="hi",
-            config=AgentConfig(
-                model_name=bedrock_claude.model_name,
-                model_provider="bedrock",
-                catalog_id=bedrock_claude.id,
-                reasoning_effort=MINIMAL,
-            ),
-            role=svc_role,
-            mcp_auth_token="mcp",
-            llm_gateway_auth_token="llm",
-            subagents=[
-                SandboxSubagentConfig(
-                    alias="analyst",
-                    description="Analyze.",
-                    prompt="Analyze.",
-                    config=SandboxAgentConfig(
-                        model_name=vertex_gemini.model_name,
-                        model_provider="vertex_ai",
-                        catalog_id=vertex_gemini.id,
-                        reasoning_effort=MINIMAL,
-                    ),
-                    mcp_auth_token="sub",
-                )
-            ],
-        )
+    executor = _executor_for(
+        svc_role,
+        root_row=bedrock_claude,
+        subagent_row=vertex_gemini,
+        root_effort=MINIMAL,
+        subagent_effort=MINIMAL,
     )
-
     payload = await executor._with_catalog_model_facts(
         executor._build_runtime_init_payload()
     )

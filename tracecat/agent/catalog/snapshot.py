@@ -12,7 +12,7 @@ import orjson
 from pydantic import BaseModel, ConfigDict
 
 from tracecat.agent.catalog.enums import ReasoningLevel
-from tracecat.agent.catalog.types import CatalogModelFacts
+from tracecat.agent.catalog.types import CatalogModelFacts, has_image_input_modality
 
 _MATCHING_DIR = Path(__file__).resolve().parents[1] / "platform_catalog_matching"
 _BASE_MODELS_PATH = _MATCHING_DIR / "base_models.json"
@@ -75,10 +75,7 @@ def catalog_facts_from_model_facts(facts: ModelFacts) -> CatalogModelFacts:
         max_input_tokens=max_input_tokens(facts),
         max_output_tokens=facts.output_limit,
         supports_reasoning=facts.supports_reasoning,
-        supports_vision=any(
-            modality == "image" or modality.startswith("image/")
-            for modality in facts.input_modalities
-        ),
+        supports_vision=has_image_input_modality(facts.input_modalities),
         reasoning_levels=facts.reasoning_levels,
         default_reasoning_level=facts.default_reasoning_level,
     )
@@ -106,23 +103,13 @@ def catalog_metadata_from_facts(
     facts: ModelFacts,
     *,
     prices: Mapping[str, float] | None = None,
-    model_provider: str | None = None,
     base_model: str | None = None,
-    release_date: str | None = None,
-    include_display_name: bool = False,
-    include_null_limits: bool = False,
 ) -> dict[str, Any]:
     """Convert ``ModelFacts`` into LiteLLM-keyed catalog metadata."""
     core = catalog_facts_from_model_facts(facts)
     metadata = catalog_facts_to_metadata(core)
-    if include_null_limits:
-        metadata["max_input_tokens"] = core.max_input_tokens
-        metadata["max_output_tokens"] = core.max_output_tokens
+    if core.max_output_tokens is not None and core.max_output_tokens > 0:
         metadata["max_tokens"] = core.max_output_tokens
-    elif core.max_output_tokens is not None and core.max_output_tokens > 0:
-        metadata["max_tokens"] = core.max_output_tokens
-    if model_provider is not None:
-        metadata["provider"] = model_provider
     metadata.update(
         {
             "supports_function_calling": facts.supports_tools,
@@ -131,10 +118,6 @@ def catalog_metadata_from_facts(
             "supports_tool_choice": facts.supports_tool_choice,
         }
     )
-    if include_display_name and facts.name is not None:
-        metadata["display_name"] = facts.name
-    if release_date is not None:
-        metadata["release_date"] = release_date
     if base_model is not None:
         metadata["base_model"] = base_model
     if prices:

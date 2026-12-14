@@ -163,8 +163,3 @@ class AgentConfigPayload(BaseModel):
     resolved_skills: list[ResolvedSkillRefPayload] | None = Field(default=None)
     builtin_skills: list[str] | None = Field(default=None)
     resource_bindings: list[ResourceBinding] | None = Field(default=None)
-
-    @property
-    def enable_thinking(self) -> bool:
-        """Deprecated: runtimes pinned before ``reasoning_effort`` still read it."""
-        return self.reasoning_effort != ReasoningLevel.OFF

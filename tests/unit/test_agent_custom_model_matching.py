@@ -72,22 +72,8 @@ def test_vllm_unrecognized_local_root_falls_back_to_served_model_name() -> None:
     assert suggested == "alibaba/qwen3-32b"
 
 
-@pytest.mark.parametrize(
-    ("ollama_name", "expected_base"),
-    [
-        ("qwen3:32b", "alibaba/qwen3-32b"),
-        ("gpt-oss:120b", "openai/gpt-oss-120b"),
-        ("llama3.3:70b", "meta/llama-3.3-70b-instruct"),
-    ],
-)
-def test_ollama_tag_suggests_base_model(ollama_name: str, expected_base: str) -> None:
-    assert (
-        suggest_custom_base_model("ollama", ollama_name, {"id": ollama_name})
-        == expected_base
-    )
-
-
 _AUTO_MATCH_BATTERY: tuple[tuple[str, str, str | None], ...] = (
+    ("ollama", "qwen3:32b", "alibaba/qwen3-32b"),
     ("ollama", "llama3:8b", None),
     ("ollama", "llama3", None),
     ("ollama", "llama3:latest", None),
@@ -443,79 +429,69 @@ def test_candidates_are_ranked_and_bounded() -> None:
     assert candidates[0].base_model == "alibaba/qwen3-32b"
 
 
-def test_openrouter_server_reported_facts_fallback() -> None:
-    metadata = {
-        "id": "custom-lab/unmapped-model",
-        "context_length": 131_072,
-        "top_provider": {"max_completion_tokens": 16_384},
-        "architecture": {"input_modalities": ["text", "image"]},
-        "reasoning": {"supported_efforts": ["low", "medium", "high"]},
-    }
-
+@pytest.mark.parametrize(
+    ("metadata", "expected"),
+    [
+        pytest.param(
+            {
+                "id": "custom-lab/unmapped-model",
+                "context_length": 131_072,
+                "top_provider": {"max_completion_tokens": 16_384},
+                "architecture": {"input_modalities": ["text", "image"]},
+                "reasoning": {"supported_efforts": ["low", "medium", "high"]},
+            },
+            {
+                "max_input_tokens": 131_072,
+                "max_output_tokens": 16_384,
+                "supports_vision": True,
+                "supports_reasoning": True,
+                "reasoning_levels": (
+                    ReasoningLevel.LOW,
+                    ReasoningLevel.MEDIUM,
+                    ReasoningLevel.HIGH,
+                ),
+            },
+            id="openrouter-raw-fallback",
+        ),
+        pytest.param(
+            {"id": "internal/custom", "max_model_len": 98_304},
+            {"max_input_tokens": 98_304, "max_output_tokens": None},
+            id="vllm-max-model-len-fallback",
+        ),
+        pytest.param(
+            {
+                "id": "corporate-gateway-model",
+                "max_input_tokens": 200_000,
+                "max_output_tokens": 32_768,
+                "supports_vision": True,
+                "supports_reasoning": True,
+            },
+            {
+                "max_input_tokens": 200_000,
+                "max_output_tokens": 32_768,
+                "supports_vision": True,
+                "supports_reasoning": True,
+            },
+            id="standard-decoded-facts",
+        ),
+        pytest.param(
+            {"id": "internal-finetune-v1"},
+            {
+                "max_input_tokens": None,
+                "max_output_tokens": None,
+                "reasoning_levels": None,
+                "default_reasoning_level": None,
+            },
+            id="unmapped-empty-facts",
+        ),
+    ],
+)
+def test_server_reported_facts_extraction(
+    metadata: dict[str, object], expected: dict[str, object]
+) -> None:
     facts = extract_server_reported_facts(metadata)
-    assert facts.max_input_tokens == 131_072
-    assert facts.max_output_tokens == 16_384
-    assert facts.supports_vision is True
-    assert facts.supports_reasoning is True
-    assert facts.reasoning_levels == (
-        ReasoningLevel.LOW,
-        ReasoningLevel.MEDIUM,
-        ReasoningLevel.HIGH,
-    )
-
-
-def test_vllm_server_reported_max_model_len_fallback() -> None:
-    facts = extract_server_reported_facts(
-        {"id": "internal/custom", "max_model_len": 98_304}
-    )
-
-    assert facts.max_input_tokens == 98_304
-    assert facts.max_output_tokens is None
-
-
-def test_litellm_model_info_server_reported_facts_fallback() -> None:
-    metadata = {
-        "id": "corporate-gateway-model",
-        "model_info": {
-            "max_input_tokens": 200_000,
-            "max_output_tokens": 32_768,
-            "supports_vision": True,
-            "supports_reasoning": True,
-        },
-    }
-
-    facts = extract_server_reported_facts(metadata)
-    assert facts.max_input_tokens == 200_000
-    assert facts.max_output_tokens == 32_768
-    assert facts.supports_vision is True
-    assert facts.supports_reasoning is True
-
-
-def test_ollama_api_show_server_reported_facts_fallback() -> None:
-    metadata = {
-        "id": "local-custom:latest",
-        "ollama_show": {
-            "capabilities": ["completion", "tools", "thinking", "vision"],
-            "model_info": {"qwen3.context_length": 65_536},
-        },
-    }
-
-    facts = extract_server_reported_facts(metadata)
-    assert facts.max_input_tokens == 65_536
-    assert facts.supports_reasoning is True
-    assert facts.supports_vision is True
-
-
-def test_generic_unmapped_model_falls_back_to_empty_facts() -> None:
-    facts = resolve_catalog_row_facts(
-        {"id": "internal-finetune-v1"},
-        matched_base_model=None,
-    )
-
-    assert facts.max_input_tokens is None
-    assert facts.max_output_tokens is None
-    assert facts.reasoning_levels is None
-    assert facts.default_reasoning_level is None
+    for field, value in expected.items():
+        assert getattr(facts, field) == value
 
 
 def test_server_reported_limits_win_over_matched_base_model() -> None:
@@ -545,7 +521,11 @@ def test_server_reported_limits_win_over_matched_base_model() -> None:
 def test_server_reported_wins_for_limits_only_and_base_model_wins_for_capabilities_and_reasoning() -> (
     None
 ):
-    from tracecat.agent.catalog.server_facts import decode_discovered_model_metadata
+    from tracecat.agent.catalog.server_facts import (
+        decode_discovered_model_metadata,
+        decode_litellm_facts,
+    )
+    from tracecat.agent.catalog.snapshot import catalog_facts_to_metadata
 
     # OpenRouter reports one reasoning effort and text-only vision, plus bad/non-positive limits;
     # matched openai/gpt-5 supplies full reasoning levels, vision flag, and fallback limits.
@@ -556,7 +536,7 @@ def test_server_reported_wins_for_limits_only_and_base_model_wins_for_capabiliti
         "reasoning": {"supported_efforts": ["high"]},
         "architecture": {"input_modalities": ["text"]},
     }
-    openrouter_meta = decode_discovered_model_metadata("openrouter", openrouter_raw)
+    openrouter_meta = decode_discovered_model_metadata(openrouter_raw)
     openrouter_facts = resolve_catalog_row_facts(
         openrouter_meta, matched_base_model="openai/gpt-5"
     )
@@ -568,17 +548,18 @@ def test_server_reported_wins_for_limits_only_and_base_model_wins_for_capabiliti
 
     # LiteLLM reports a lower max_input_tokens and False capability flags;
     # server limit wins (8,000) while matched base model keeps its reasoning/vision capabilities.
-    litellm_meta = decode_discovered_model_metadata(
-        "litellm",
-        {
-            "id": "corp-gpt5",
-            "model_info": {
-                "max_input_tokens": 8_000,
-                "supports_reasoning": False,
-                "supports_vision": False,
-            },
-        },
-    )
+    litellm_meta = {
+        "id": "corp-gpt5",
+        **catalog_facts_to_metadata(
+            decode_litellm_facts(
+                {
+                    "max_input_tokens": 8_000,
+                    "supports_reasoning": False,
+                    "supports_vision": False,
+                }
+            )
+        ),
+    }
     litellm_facts = resolve_catalog_row_facts(
         litellm_meta, matched_base_model="openai/gpt-5"
     )

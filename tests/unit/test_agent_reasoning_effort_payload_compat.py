@@ -243,19 +243,3 @@ def test_constructor_keeps_thinking_choice(
     config = config_type(**required, **config_keys)
 
     assert config.reasoning_effort == expected
-
-
-@pytest.mark.parametrize(
-    ("level", "enable_thinking"),
-    [(ReasoningLevel.OFF, False), (ReasoningLevel.MINIMAL, True)],
-)
-def test_payload_still_exposes_enable_thinking(
-    level: ReasoningLevel, enable_thinking: bool
-) -> None:
-    # Runtimes pinned to an older release read the flag off the payload.
-    payload = AgentConfigPayload(
-        model_name="m", model_provider="p", retries=1, reasoning_effort=level
-    )
-
-    assert payload.enable_thinking is enable_thinking
-    assert "enable_thinking" not in payload.model_dump()

@@ -1,6 +1,6 @@
 """Domain types for the agent model catalog."""
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Any, Literal, NamedTuple, NotRequired, Self, TypedDict
@@ -117,12 +117,58 @@ class PlatformCatalogDocument(TypedDict):
     retired: NotRequired[object]
 
 
-# Metadata keys naming the provider model behind a cloud row, by provider.
+BEDROCK_FOUNDATION_MODEL_METADATA_KEY = "foundation_model_id"
+AZURE_MODEL_ID_METADATA_KEY = "azure_model_id"
+
+# Ordered metadata keys naming the underlying provider model for each cloud provider.
+# Resolved foundation / model IDs come first because ARNs and Azure deployments can be aliases.
 MODEL_REFERENCE_METADATA_KEYS: dict[str, tuple[str, ...]] = {
-    "bedrock": ("inference_profile_id", "model_id"),
-    "azure_ai": ("azure_ai_model_name",),
-    "vertex_ai": ("vertex_model",),
+    "bedrock": (
+        BEDROCK_FOUNDATION_MODEL_METADATA_KEY,
+        "base_model",
+        "inference_profile_id",
+        "model_id",
+    ),
+    "azure_openai": (AZURE_MODEL_ID_METADATA_KEY, "base_model"),
+    "azure_ai": ("azure_ai_model_name", "base_model"),
+    "vertex_ai": ("vertex_model", "base_model"),
 }
+
+# Standard LiteLLM-keyed fact columns written at discovery and preserved when enrichment fails.
+STANDARD_SERVER_FACT_KEYS: tuple[str, ...] = (
+    "max_input_tokens",
+    "max_output_tokens",
+    "supports_reasoning",
+    "supports_vision",
+    "reasoning_levels",
+    "default_reasoning_level",
+)
+
+# Per-token pricing key prefixes stored on catalog metadata (base and ``_above_<N>k_tokens`` tiers).
+TOKEN_RATE_METADATA_KEYS: tuple[str, ...] = (
+    "input_cost_per_token",
+    "output_cost_per_token",
+    "cache_read_input_token_cost",
+    "cache_creation_input_token_cost",
+)
+
+
+def positive_int(value: object) -> int | None:
+    """Return ``value`` if it is a positive non-bool ``int``, else ``None``."""
+    return (
+        value
+        if isinstance(value, int) and not isinstance(value, bool) and value > 0
+        else None
+    )
+
+
+def has_image_input_modality(modalities: Iterable[object]) -> bool:
+    """Whether an input-modality collection declares image / vision support."""
+    return any(
+        isinstance(modality, str)
+        and (modality == "image" or modality.startswith("image/"))
+        for modality in modalities
+    )
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -146,20 +192,13 @@ class CatalogModelFacts:
     def from_metadata(cls, metadata: Mapping[str, Any] | None) -> Self:
         row = metadata or {}
 
-        def positive_int(key: str) -> int | None:
-            match row.get(key):
-                case int(value) if not isinstance(value, bool) and value > 0:
-                    return value
-                case _:
-                    return None
-
         def flag(key: str) -> bool | None:
             value = row.get(key)
             return value if isinstance(value, bool) else None
 
         return cls(
-            max_input_tokens=positive_int("max_input_tokens"),
-            max_output_tokens=positive_int("max_output_tokens"),
+            max_input_tokens=positive_int(row.get("max_input_tokens")),
+            max_output_tokens=positive_int(row.get("max_output_tokens")),
             supports_reasoning=flag("supports_reasoning"),
             supports_vision=flag("supports_vision"),
             reasoning_levels=read_reasoning_levels(metadata),

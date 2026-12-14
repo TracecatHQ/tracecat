@@ -8,7 +8,7 @@ import pytest
 from litellm.litellm_core_utils.llm_cost_calc.utils import generic_cost_per_token
 from litellm.types.utils import ModelInfo, PromptTokensDetailsWrapper, Usage
 
-from tracecat.agent.catalog.bundled import read_platform_catalog_document
+from tests.unit.test_claude_code_reasoning import _platform_models
 from tracecat.agent.usage import service as usage_service
 from tracecat.agent.usage.service import cost_at_catalog_rates
 from tracecat.agent.usage.types import LLMUsage
@@ -17,12 +17,10 @@ _BASE = {"input_cost_per_token": 1e-6, "output_cost_per_token": 2e-6}
 
 
 def _platform_metadata(model_provider: str, model_name: str) -> dict[str, Any]:
-    models = cast(list[dict[str, Any]], read_platform_catalog_document().get("models"))
     [entry] = [
         entry
-        for entry in models
-        if (entry["model_provider"], entry["model_name"])
-        == (model_provider, model_name)
+        for entry in _platform_models(model_provider)
+        if entry["model_name"] == model_name
     ]
     return entry["metadata"]
 

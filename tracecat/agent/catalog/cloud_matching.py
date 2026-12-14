@@ -6,10 +6,7 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
-from tracecat.agent.bedrock import (
-    BEDROCK_FOUNDATION_MODEL_METADATA_KEY,
-    resolve_foundation_model_id,
-)
+from tracecat.agent.bedrock import resolve_foundation_model_id
 from tracecat.agent.catalog.snapshot import (
     ResolvedModelProfile,
     base_models_by_suffix,
@@ -17,29 +14,23 @@ from tracecat.agent.catalog.snapshot import (
     lookup_provider_profile,
     non_empty_str,
 )
+from tracecat.agent.catalog.types import (
+    AZURE_MODEL_ID_METADATA_KEY,
+    BEDROCK_FOUNDATION_MODEL_METADATA_KEY,
+    STANDARD_SERVER_FACT_KEYS,
+    TOKEN_RATE_METADATA_KEYS,
+)
 
 # Metadata keys populated from a resolved models.dev profile (stripped on retarget).
-_DERIVED_FACT_KEYS = frozenset(
+_DERIVED_FACT_KEYS = frozenset(STANDARD_SERVER_FACT_KEYS) | frozenset(
     {
         "base_model",
-        "max_input_tokens",
-        "max_output_tokens",
         "max_tokens",
-        "reasoning_levels",
-        "default_reasoning_level",
         "supports_function_calling",
         "supports_pdf_input",
-        "supports_reasoning",
         "supports_response_schema",
         "supports_tool_choice",
-        "supports_vision",
     }
-)
-_RATE_KEY_PREFIXES = (
-    "input_cost_per_token",
-    "output_cost_per_token",
-    "cache_read_input_token_cost",
-    "cache_creation_input_token_cost",
 )
 # Cross-region Bedrock inference profile prefixes (e.g. ``us.``, ``us-gov.``, ``eu.``, ``global.``).
 _BEDROCK_REGION_PREFIX_RE = re.compile(r"^(?:us-gov|us|eu|apac|global|jp|au|ca)\.")
@@ -51,8 +42,6 @@ _VERTEX_PUBLISHER_PREFIX_RE = re.compile(r"^publishers/[^/]+/models/")
 # Version suffix with dash vs Vertex ``@`` (e.g. ``-20251001`` <-> ``@20251001``).
 _DATE_SUFFIX_DASH_RE = re.compile(r"-(\d{8})$")
 _DATE_SUFFIX_AT_RE = re.compile(r"@(\d{8})$")
-# Azure OpenAI metadata key for a deployment's resolved underlying model ID.
-AZURE_MODEL_ID_METADATA_KEY = "azure_model_id"
 _CLOUD_CATALOG_PROVIDERS = frozenset(
     {"bedrock", "vertex_ai", "azure_ai", "azure_openai"}
 )
@@ -83,6 +72,8 @@ def needs_bedrock_profile_resolution(metadata: Mapping[str, Any]) -> bool:
 
 def _resolve_bedrock_profile(
     metadata: Mapping[str, Any],
+    *,
+    model_name: str | None = None,
 ) -> ResolvedModelProfile | None:
     """Resolve a Bedrock row: regional profile first (for regional pricing), else foundation ID."""
     candidates: list[str] = []
@@ -93,6 +84,8 @@ def _resolve_bedrock_profile(
     ):
         if value := non_empty_str(raw):
             candidates.append(value)
+    if not candidates and (value := non_empty_str(model_name)):
+        candidates.append(value)
     expanded: list[str] = []
     for candidate in candidates:
         if arn_match := _BEDROCK_ARN_PROFILE_SUFFIX_RE.match(candidate):
@@ -125,8 +118,12 @@ def _vertex_candidates(raw_id: str) -> list[str]:
 
 def _resolve_vertex_profile(
     metadata: Mapping[str, Any],
+    *,
+    model_name: str | None = None,
 ) -> ResolvedModelProfile | None:
-    vertex_model = non_empty_str(metadata.get("vertex_model"))
+    vertex_model = non_empty_str(metadata.get("vertex_model")) or non_empty_str(
+        model_name
+    )
     if vertex_model is None:
         return None
     candidates = _vertex_candidates(vertex_model)
@@ -157,7 +154,9 @@ def _resolve_azure_profile(
 ) -> ResolvedModelProfile | None:
     candidates: list[str] = []
     if model_provider == "azure_ai":
-        if ref := non_empty_str(metadata.get("azure_ai_model_name")):
+        if ref := non_empty_str(metadata.get("azure_ai_model_name")) or non_empty_str(
+            model_name
+        ):
             candidates.append(ref)
     elif model_provider == "azure_openai":
         for raw in (
@@ -182,9 +181,9 @@ def resolve_cloud_model_profile(
     """Resolve a Bedrock, Vertex AI, or Azure catalog row to its bundled models.dev profile."""
     match model_provider:
         case "bedrock":
-            return _resolve_bedrock_profile(metadata)
+            return _resolve_bedrock_profile(metadata, model_name=model_name)
         case "vertex_ai":
-            return _resolve_vertex_profile(metadata)
+            return _resolve_vertex_profile(metadata, model_name=model_name)
         case "azure_ai" | "azure_openai":
             return _resolve_azure_profile(
                 model_provider, metadata, model_name=model_name
@@ -195,7 +194,7 @@ def resolve_cloud_model_profile(
 
 def is_derived_catalog_fact_key(key: str) -> bool:
     """Whether ``key`` is a platform-derived model fact or pricing key."""
-    return key in _DERIVED_FACT_KEYS or key.startswith(_RATE_KEY_PREFIXES)
+    return key in _DERIVED_FACT_KEYS or key.startswith(TOKEN_RATE_METADATA_KEYS)
 
 
 def strip_derived_catalog_facts(metadata: Mapping[str, Any]) -> dict[str, Any]:

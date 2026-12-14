@@ -790,7 +790,7 @@ class AgentCatalogService(BaseService):
             model_name = raw.get("id") or raw.get("model_name")
             if not isinstance(model_name, str):
                 continue
-            raw_metadata = decode_discovered_model_metadata(model_provider, raw)
+            raw_metadata = decode_discovered_model_metadata(raw)
             suggested = suggest_custom_base_model(
                 model_provider, model_name, raw_metadata
             )
