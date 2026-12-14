@@ -14,27 +14,20 @@ from tracecat_registry._internal.exceptions import (
     SecretNotFoundError,
 )
 from tracecat_registry._internal.logger import logger
+from tracecat_registry._internal.secret_types import (
+    RegistryOAuthSecret,
+    RegistrySecret,
+    RegistrySecretType,
+)
 
 if TYPE_CHECKING:
     from tracecat_registry import types as types
-    from tracecat_registry._internal.models import (
-        RegistryOAuthSecret,
-        RegistrySecret,
-        RegistrySecretType,
-        RegistrySecretTypeValidator,
-    )
+    from tracecat_registry._internal.models import RegistrySecretTypeValidator
 
-# Building the secret models costs ~75 ms of pydantic schema work, and
-# types.py defines 1,000+ lines of SDK TypedDicts (+ uuid/datetime) unused by
-# built-in actions. Defer both to first access.
-_LAZY_MODEL_NAMES = frozenset(
-    {
-        "RegistryOAuthSecret",
-        "RegistrySecret",
-        "RegistrySecretType",
-        "RegistrySecretTypeValidator",
-    }
-)
+# RegistrySecretTypeValidator is a Pydantic TypeAdapter (~75 ms of pydantic
+# schema work), and types.py defines 1,000+ lines of SDK TypedDicts
+# (+ uuid/datetime) unused by built-in actions. Defer both to first access.
+_LAZY_MODEL_NAMES = frozenset({"RegistrySecretTypeValidator"})
 
 
 def __getattr__(name: str) -> object:

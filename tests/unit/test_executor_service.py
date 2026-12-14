@@ -14,7 +14,7 @@ from sqlalchemy import event
 from sqlalchemy.engine import Engine
 from tracecat_ee.tunnels import routing as tunnel_routing
 from tracecat_ee.tunnels.routing import TunnelTarget
-from tracecat_registry import (
+from tracecat_registry._internal.models import (
     RegistryOAuthSecret,
     RegistrySecret,
     RegistrySecretType,

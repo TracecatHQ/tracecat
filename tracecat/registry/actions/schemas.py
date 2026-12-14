@@ -15,7 +15,7 @@ from pydantic import (
     computed_field,
     model_validator,
 )
-from tracecat_registry import RegistrySecret, RegistrySecretType
+from tracecat_registry._internal.models import RegistrySecret, RegistrySecretType
 
 from tracecat.exceptions import TracecatValidationError
 from tracecat.expressions.schemas import ExpectedField

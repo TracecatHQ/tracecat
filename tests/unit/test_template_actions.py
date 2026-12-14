@@ -15,7 +15,7 @@ from pydantic import BaseModel, SecretStr, TypeAdapter
 from pytest import MonkeyPatch
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from tracecat_registry import RegistrySecret
+from tracecat_registry._internal.models import RegistrySecret
 
 from tests.shared import TEST_WF_ID, generate_test_exec_id
 from tests.support.executor_backend import TestBackend
@@ -923,7 +923,7 @@ def test_aggregate_secrets_from_manifest_collects_nested_secrets():
 
     This tests the API response path (not execution) to ensure the UI displays all required secrets.
     """
-    from tracecat_registry import RegistrySecret
+    from tracecat_registry._internal.models import RegistrySecret
 
     from tracecat.registry.actions.service import RegistryActionsService
     from tracecat.registry.versions.schemas import (

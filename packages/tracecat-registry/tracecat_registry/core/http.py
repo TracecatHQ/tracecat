@@ -19,10 +19,10 @@ from typing import (
 )
 
 import httpx
-from pydantic import HttpUrl
 from typing_extensions import Doc
 
 from tracecat_registry import RegistrySecret, registry, secrets
+from tracecat_registry._internal.annotations import HTTP_URL
 from tracecat_registry._internal.exceptions import TracecatException
 from tracecat_registry._internal.jsonpath import eval_jsonpath
 from tracecat_registry._internal.logger import logger
@@ -112,7 +112,7 @@ Note: `CA_CERTIFICATE` is a PEM text value.
 Url = Annotated[
     str,
     Doc("The destination of the HTTP request"),
-    HttpUrl,
+    HTTP_URL,
 ]
 Method = Annotated[
     RequestMethods,

@@ -68,6 +68,9 @@ def test_core_http_import_budget() -> None:
     loaded = _imported_modules_in_subprocess(
         "import tracecat_registry.core.http",
         [
+            "pydantic",
+            "pydantic_core",
+            "tracecat_registry._internal.models",
             "tracecat_registry.types",
             "yaml",
             "tenacity",

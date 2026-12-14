@@ -17,7 +17,7 @@ from aiocache import Cache, cached
 from async_lru import alru_cache
 from sqlalchemy import Text, cast, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from tracecat_registry import RegistrySecretType
+from tracecat_registry._internal.models import RegistrySecretType
 
 from tracecat.db.engine import (
     get_async_session_context_manager,
