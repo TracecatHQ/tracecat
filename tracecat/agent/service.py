@@ -47,7 +47,6 @@ from tracecat.agent.exceptions import (
 )
 from tracecat.agent.federation.credentials import (
     FEDERATED_PROVIDERS,
-    invalidate_cached_provider_tokens,
     prepare_credentials_for_save,
     require_federated_provider,
     stored_auth_method,
@@ -370,7 +369,6 @@ class AgentManagementService(BaseOrgService):
             tags={"provider": params.provider, "type": "agent-credentials"},
         )
         await self.secrets_service.create_org_secret(create_params)
-        invalidate_cached_provider_tokens(self.organization_id, params.provider)
         await self._refresh_gateway_provider_catalog_best_effort(params.provider)
         await self._auto_grant_provider_access(params.provider)
         return await self.secrets_service.get_org_secret_by_name(secret_name)
@@ -401,7 +399,6 @@ class AgentManagementService(BaseOrgService):
             submitted=params.credentials if params.auth_method is None else None,
         )
         await self.secrets_service.update_org_secret(secret, SecretUpdate(keys=keys))
-        invalidate_cached_provider_tokens(self.organization_id, provider)
         await self._refresh_gateway_provider_catalog_best_effort(provider)
         await self._auto_grant_provider_access(provider)
         return secret
@@ -723,7 +720,6 @@ class AgentManagementService(BaseOrgService):
         try:
             secret = await self.secrets_service.get_org_secret_by_name(secret_name)
             await self.secrets_service.delete_org_secret(secret)
-            invalidate_cached_provider_tokens(self.organization_id, provider)
             await self._auto_revoke_provider_access(provider)
         except TracecatNotFoundError:
             logger.warning(

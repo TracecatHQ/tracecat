@@ -52,6 +52,7 @@ from tracecat.agent.federation.credentials import (
     parse_federation_settings,
     stored_auth_method,
 )
+from tracecat.agent.federation.types import KeyedSingleFlight
 from tracecat.agent.gateway_credentials import (
     get_catalog_credentials,
     get_workspace_runtime_provider_credentials,
@@ -196,7 +197,9 @@ _credential_cache: Any = Cache(
     ttl=app_config.TRACECAT__LLM_GATEWAY_CREDENTIAL_CACHE_TTL_SECONDS,
 )
 _FEDERATED_CACHE_EXPIRY_MARGIN_SECONDS = 10
-_inflight_credential_fetches: dict[str, asyncio.Task[dict[str, str] | None]] = {}
+_inflight_credential_fetches: KeyedSingleFlight[str, dict[str, str] | None] = (
+    KeyedSingleFlight()
+)
 
 
 def _credential_cache_ttl(
@@ -212,16 +215,6 @@ def _credential_cache_ttl(
     if remaining <= 0:
         return None
     return min(configured_ttl, float(remaining))
-
-
-def _release_inflight_fetch(
-    cache_key: str, task: asyncio.Task[dict[str, str] | None]
-) -> None:
-    if _inflight_credential_fetches.get(cache_key) is task:
-        _inflight_credential_fetches.pop(cache_key, None)
-    if not task.cancelled():
-        # Consume unhandled exceptions if all shielded callers cancelled.
-        task.exception()
 
 
 async def _resolve_federated_overlay(
@@ -526,22 +519,16 @@ async def get_provider_credentials(
     if cached is not None:
         return cached
 
-    task = _inflight_credential_fetches.get(cache_key)
-    if task is None:
-        task = asyncio.create_task(
-            _load_and_cache_provider_credentials(
-                cache_key=cache_key,
-                workspace_id=workspace_id,
-                organization_id=organization_id,
-                provider=provider,
-                catalog_id=catalog_id,
-            )
-        )
-        _inflight_credential_fetches[cache_key] = task
-        task.add_done_callback(
-            lambda done, key=cache_key: _release_inflight_fetch(key, done)
-        )
-    return await asyncio.shield(task)
+    return await _inflight_credential_fetches.run(
+        cache_key,
+        lambda: _load_and_cache_provider_credentials(
+            cache_key=cache_key,
+            workspace_id=workspace_id,
+            organization_id=organization_id,
+            provider=provider,
+            catalog_id=catalog_id,
+        ),
+    )
 
 
 async def user_api_key_auth(request: Request, api_key: str | None) -> UserAPIKeyAuth:

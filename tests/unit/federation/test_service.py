@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import httpx
 import pytest
 from cryptography.fernet import Fernet, InvalidToken
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -24,7 +23,6 @@ from tracecat.agent.exceptions import (
     ProviderKeyCheckError,
     ProviderKeyCheckErrorCode,
 )
-from tracecat.agent.federation import credentials as credentials_module
 from tracecat.agent.federation import exchange as exchange_module
 from tracecat.agent.federation import issuer, keys
 from tracecat.agent.schemas import (
@@ -237,81 +235,6 @@ async def test_update_provider_credentials_switches_and_preserves_auth_method(
 
     assert checked == ([expected] if expect_check else [])
     assert await _stored_provider_credentials(service, provider) == expected
-
-
-@pytest.mark.anyio
-@pytest.mark.usefixtures("db")
-async def test_updating_or_deleting_provider_credentials_invalidates_cached_token(
-    session: AsyncSession,
-    svc_organization: Organization,
-    svc_workspace: Workspace,
-    encryption_key: str,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    await _seed_org_secret(
-        session,
-        org_id=svc_organization.id,
-        name="agent-openai-credentials",
-        values=OPENAI_FEDERATED,
-        encryption_key=encryption_key,
-    )
-    await session.commit()
-    exchanges = 0
-
-    def _handler(_: httpx.Request) -> httpx.Response:
-        nonlocal exchanges
-        exchanges += 1
-        return httpx.Response(
-            200, json={"access_token": f"tok-{exchanges}", "expires_in": 3600}
-        )
-
-    async def _mint(**_: object) -> str:
-        return "jwt"
-
-    monkeypatch.setattr(credentials_module, "mint_assertion", _mint)
-    monkeypatch.setattr(
-        exchange_module,
-        "create_outbound_http_client",
-        lambda **_: httpx.AsyncClient(transport=httpx.MockTransport(_handler)),
-    )
-    spec = credentials_module.require_federated_provider("openai")
-    service = _db_service(session, svc_organization, svc_workspace)
-
-    first = await spec.resolve(
-        "openai",
-        OPENAI_FEDERATED,
-        organization_id=svc_organization.id,
-        workspace_id=svc_workspace.id,
-    )
-    assert first.credentials == {"OPENAI_API_KEY": "tok-1"}
-    assert exchanges == 1
-
-    # Updating settings drops the cached token immediately.
-    await service.update_provider_credentials(
-        "openai",
-        ModelCredentialUpdate(
-            credentials=OPENAI_FEDERATED, auth_method="workload_identity"
-        ),
-    )
-    after_update = await spec.resolve(
-        "openai",
-        OPENAI_FEDERATED,
-        organization_id=svc_organization.id,
-        workspace_id=svc_workspace.id,
-    )
-    assert after_update.credentials == {"OPENAI_API_KEY": "tok-2"}
-    assert exchanges == 2
-
-    # Deleting credentials also drops the cached token.
-    await service.delete_provider_credentials("openai")
-    after_delete = await spec.resolve(
-        "openai",
-        OPENAI_FEDERATED,
-        organization_id=svc_organization.id,
-        workspace_id=svc_workspace.id,
-    )
-    assert after_delete.credentials == {"OPENAI_API_KEY": "tok-3"}
-    assert exchanges == 3
 
 
 @pytest.mark.anyio

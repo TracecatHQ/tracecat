@@ -8,7 +8,7 @@ import hashlib
 import hmac
 import os
 from collections.abc import Mapping
-from typing import Final, Self
+from typing import Final, Self, TypeGuard
 
 import orjson
 from cryptography.exceptions import InvalidTag
@@ -256,12 +256,21 @@ def compute_row_mac(
     return f"{MAC_ENVELOPE_PREFIX}{key_id}:{digest}"
 
 
+def is_valid_public_jwk(value: object) -> TypeGuard[Mapping[str, str]]:
+    """Return whether ``value`` is a non-empty string-to-string JWK mapping."""
+    return (
+        isinstance(value, Mapping)
+        and bool(value)
+        and all(isinstance(k, str) and isinstance(v, str) for k, v in value.items())
+    )
+
+
 def is_row_authentic(
     *,
     kid: str,
     status: str,
-    public_jwk: Mapping[str, str] | None,
-    integrity_mac: str | None,
+    public_jwk: object,
+    integrity_mac: object,
     keyring: FederationWrappingKeyring,
 ) -> bool:
     """Return whether ``integrity_mac`` authenticates ``(kid, status, public_jwk)``.
@@ -270,7 +279,11 @@ def is_row_authentic(
     HMAC-SHA256 subkey for the envelope's wrapping key id, without reading or
     decrypting the private key ciphertext.
     """
-    if public_jwk is None or integrity_mac is None:
+    if (
+        not is_valid_public_jwk(public_jwk)
+        or not isinstance(integrity_mac, str)
+        or not integrity_mac.isascii()
+    ):
         return False
     try:
         key_id, expected_hex = parse_envelope(integrity_mac, prefix=MAC_ENVELOPE_PREFIX)
@@ -287,7 +300,7 @@ def require_authentic_row(
     """Verify ``row`` has key material and a valid MAC, or log and raise."""
     if (
         row.encrypted_private_key is None
-        or row.public_jwk is None
+        or not is_valid_public_jwk(row.public_jwk)
         or not is_row_authentic(
             kid=row.kid,
             status=row.status,

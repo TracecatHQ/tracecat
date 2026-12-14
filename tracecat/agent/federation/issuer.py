@@ -1,9 +1,4 @@
-"""OIDC issuer whose JWTs model providers exchange for short-lived credentials.
-
-Separate from the MCP issuer: its own DB-backed RS256 key and ``iss``, so
-provider trust rules never accept MCP user tokens and MCP never accepts
-provider assertions.
-"""
+"""OIDC issuer whose RS256 JWTs model providers exchange for short-lived tokens."""
 
 from __future__ import annotations
 

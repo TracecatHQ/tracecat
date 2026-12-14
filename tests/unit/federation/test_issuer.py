@@ -619,15 +619,33 @@ async def test_attacker_injected_row_is_ignored_and_tampered_active_rejected(
     attacker_jwk = keys.build_rsa_public_jwk(attacker_private.public_key())
 
     async def _inject_attacker(db: AsyncSession) -> None:
-        db.add(
-            LLMFederationSigningKey(
-                id=uuid.uuid4(),
-                kid=attacker_jwk["kid"],
-                public_jwk=attacker_jwk,
-                encrypted_private_key=b"fed1:v1:attacker-dummy-ciphertext",
-                integrity_mac="fedmac1:v1:" + "0" * 64,
-                status=keys.SigningKeyStatus.RETIRING,
-            )
+        db.add_all(
+            [
+                LLMFederationSigningKey(
+                    id=uuid.uuid4(),
+                    kid=attacker_jwk["kid"],
+                    public_jwk=attacker_jwk,
+                    encrypted_private_key=b"fed1:v1:attacker-dummy-ciphertext",
+                    integrity_mac="fedmac1:v1:" + "0" * 64,
+                    status=keys.SigningKeyStatus.RETIRING,
+                ),
+                LLMFederationSigningKey(
+                    id=uuid.uuid4(),
+                    kid="non-ascii-mac-row",
+                    public_jwk=attacker_jwk,
+                    encrypted_private_key=b"fed1:v1:abc",
+                    integrity_mac="fedmac1:v1:\u00e9" + "0" * 63,
+                    status=keys.SigningKeyStatus.RETIRING,
+                ),
+                LLMFederationSigningKey(
+                    id=uuid.uuid4(),
+                    kid="list-jwk-row",
+                    public_jwk=["not", "a", "dict"],  # type: ignore[arg-type] -- corrupt JSONB payload
+                    encrypted_private_key=b"fed1:v1:abc",
+                    integrity_mac="fedmac1:v1:" + "0" * 64,
+                    status=keys.SigningKeyStatus.RETIRING,
+                ),
+            ]
         )
 
     await _commit_with_db(_inject_attacker)
@@ -660,6 +678,48 @@ async def test_attacker_injected_row_is_ignored_and_tampered_active_rejected(
     await _commit_with_db(_tamper_promote)
     keys.clear_signing_key_cache()
 
+    with pytest.raises(FederationSigningKeyError):
+        await keys.get_active_signing_key()
+    with pytest.raises(FederationSigningKeyError):
+        await keys.get_published_jwks()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("bad_public_jwk", "bad_mac"),
+    [
+        ({"kty": "RSA", "kid": "x"}, "fedmac1:v1:\u00e9" + "0" * 63),
+        (["not-a-mapping"], "fedmac1:v1:" + "0" * 64),
+        ("not-a-mapping", "fedmac1:v1:" + "0" * 64),
+    ],
+)
+async def test_startup_survives_malformed_active_row_mac_or_jwk_shape(
+    monkeypatch: pytest.MonkeyPatch,
+    bad_public_jwk: object,
+    bad_mac: str,
+) -> None:
+    await _reset_signing_keys()
+    monkeypatch.setattr(
+        tracecat_config, "TRACECAT__LLM_FEDERATION_KEYRING", _TEST_KEYRING_V1
+    )
+
+    async def _seed_malformed_active(db: AsyncSession) -> None:
+        db.add(
+            LLMFederationSigningKey(
+                id=uuid.uuid4(),
+                kid=f"malformed-{uuid.uuid4().hex}",
+                public_jwk=bad_public_jwk,  # type: ignore[arg-type] -- corrupt JSONB payload
+                encrypted_private_key=b"fed1:v1:abc",
+                integrity_mac=bad_mac,
+                status=keys.SigningKeyStatus.ACTIVE,
+            )
+        )
+
+    await _commit_with_db(_seed_malformed_active)
+    keys.clear_signing_key_cache()
+
+    # Must not raise TypeError/ValueError or crash API startup.
+    await keys.warm_signing_key_on_startup()
     with pytest.raises(FederationSigningKeyError):
         await keys.get_active_signing_key()
     with pytest.raises(FederationSigningKeyError):
@@ -741,6 +801,13 @@ async def test_multi_tenant_requires_keyring_and_fallback_migration_requires_key
     monkeypatch.setattr(
         tracecat_config, "TRACECAT__LLM_FEDERATION_KEYRING", migration_keyring
     )
+    startup_errors: list[str] = []
+    monkeypatch.setattr(
+        keys.logger, "error", lambda msg, **_: startup_errors.append(msg)
+    )
+    keys.clear_signing_key_cache()
+    await keys.warm_signing_key_on_startup()
+    assert any("db-fallback" in msg for msg in startup_errors)
     with pytest.raises(FederationSigningKeyError, match="db-fallback"):
         await _commit_with_db(keys.rewrap_signing_keys)
 

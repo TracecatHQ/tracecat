@@ -16,13 +16,12 @@ import asyncio
 import sys
 from collections.abc import Awaitable, Callable, Sequence
 
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.agent.exceptions import FederationSigningKeyError
-from tracecat.agent.federation.keyring import WRAP_ENVELOPE_PREFIX, parse_envelope
 from tracecat.agent.federation.keys import (
     clear_signing_key_cache,
+    list_signing_key_statuses,
     promote_staged_signing_key,
     retire_signing_key,
     rewrap_signing_keys,
@@ -32,34 +31,13 @@ from tracecat.db.engine import (
     get_async_engine,
     get_async_session_bypass_rls_context_manager,
 )
-from tracecat.db.models import LLMFederationSigningKey
 
 type _CommandHandler = Callable[[AsyncSession, argparse.Namespace], Awaitable[int]]
 
 
 async def _cmd_status(session: AsyncSession, _args: argparse.Namespace) -> int:
-    rows = (
-        (
-            await session.execute(
-                select(LLMFederationSigningKey).order_by(
-                    LLMFederationSigningKey.created_at.asc()
-                )
-            )
-        )
-        .scalars()
-        .all()
-    )
-    for row in rows:
-        if row.encrypted_private_key is not None:
-            try:
-                wrap_id, _ = parse_envelope(
-                    row.encrypted_private_key, prefix=WRAP_ENVELOPE_PREFIX
-                )
-            except FederationSigningKeyError:
-                wrap_id = "invalid"
-        else:
-            wrap_id = "-"
-        print(f"{row.status:9s} {row.kid} (wrap={wrap_id})")
+    for status, kid, wrap_id in await list_signing_key_statuses(session):
+        print(f"{status:9s} {kid} (wrap={wrap_id})")
     return 0
 
 

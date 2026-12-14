@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import asyncio
 import time
-from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
-from typing import Final
+from dataclasses import dataclass, field
+from typing import Any, Final
 
 import httpx
+from aiocache import Cache
 
 from tracecat.agent.config import PROVIDER_CREDENTIAL_CONFIGS, PROVIDER_KEY_CHECKS
 from tracecat.agent.exceptions import ProviderFederationSettingsError
@@ -28,6 +27,7 @@ from tracecat.agent.federation.types import (
     AzureFederation,
     ExchangedToken,
     FederationSettings,
+    KeyedSingleFlight,
     OpenAIFederation,
 )
 from tracecat.agent.schemas import JwksPasteFormat, ProviderAuthMethod
@@ -38,48 +38,29 @@ _AZURE_REGISTRATION_HINT = (
     "Federated credentials and add an Other issuer credential with these values."
 )
 _TOKEN_EXPIRY_MARGIN_SECONDS: Final[float] = 30.0
-_MAX_TOKEN_CACHE_ENTRIES: Final[int] = 1024
 
 type _TokenCacheKey = tuple[OrganizationID, str, FederationSettings]
 
 
 @dataclass(frozen=True, slots=True)
 class _CachedToken:
-    token: str
+    token: str = field(repr=False)
     expires_at: float
 
 
-_token_cache: OrderedDict[_TokenCacheKey, _CachedToken] = OrderedDict()
-_inflight_tokens: dict[_TokenCacheKey, asyncio.Task[FederatedCredentialsResponse]] = {}
-_token_cache_generation: dict[tuple[OrganizationID, str], int] = {}
-
-
-def invalidate_cached_provider_tokens(
-    organization_id: OrganizationID, provider: str
-) -> None:
-    """Drop cached exchanged tokens for ``(organization_id, provider)``."""
-    scope = (organization_id, provider)
-    _token_cache_generation[scope] = _token_cache_generation.get(scope, 0) + 1
-    for key in [
-        k for k in _token_cache if k[0] == organization_id and k[1] == provider
-    ]:
-        _token_cache.pop(key, None)
+_token_cache: Any = Cache(Cache.MEMORY)
+_inflight_tokens: KeyedSingleFlight[_TokenCacheKey, FederatedCredentialsResponse] = (
+    KeyedSingleFlight()
+)
 
 
 def clear_token_cache() -> None:
     """Drop all cached and in-flight exchanged tokens (tests)."""
-    _token_cache.clear()
+    global _token_cache
+    for handle in _token_cache._handlers.values():
+        handle.cancel()
+    _token_cache = Cache(Cache.MEMORY)
     _inflight_tokens.clear()
-    _token_cache_generation.clear()
-
-
-def _release_inflight_token(
-    key: _TokenCacheKey, task: asyncio.Task[FederatedCredentialsResponse]
-) -> None:
-    if _inflight_tokens.get(key) is task:
-        _inflight_tokens.pop(key, None)
-    if not task.cancelled():
-        task.exception()
 
 
 @dataclass(frozen=True, slots=True)
@@ -141,7 +122,6 @@ class FederatedProviderSpec[S: FederationSettings]:
         *,
         organization_id: OrganizationID,
         workspace_id: WorkspaceID | None,
-        generation: int,
     ) -> FederatedCredentialsResponse:
         assertion = await mint_assertion(
             organization_id=organization_id,
@@ -151,17 +131,16 @@ class FederatedProviderSpec[S: FederationSettings]:
         exchanged = await self.exchange(settings, assertion)
         if (
             exchanged.expires_in is not None
-            and exchanged.expires_in > _TOKEN_EXPIRY_MARGIN_SECONDS
-            and _token_cache_generation.get((organization_id, cache_key[1]), 0)
-            == generation
+            and (cache_ttl := exchanged.expires_in - _TOKEN_EXPIRY_MARGIN_SECONDS) > 0
         ):
-            _token_cache[cache_key] = _CachedToken(
-                token=exchanged.token,
-                expires_at=time.monotonic() + exchanged.expires_in,
+            await _token_cache.set(
+                key=cache_key,
+                value=_CachedToken(
+                    token=exchanged.token,
+                    expires_at=time.monotonic() + exchanged.expires_in,
+                ),
+                ttl=cache_ttl,
             )
-            _token_cache.move_to_end(cache_key)
-            while len(_token_cache) > _MAX_TOKEN_CACHE_ENTRIES:
-                _token_cache.popitem(last=False)
         return FederatedCredentialsResponse(
             credentials={self.token_field: exchanged.token},
             expires_in=exchanged.expires_in,
@@ -183,33 +162,21 @@ class FederatedProviderSpec[S: FederationSettings]:
             )
         settings = self.validate_and_parse(provider, credentials)
         cache_key: _TokenCacheKey = (organization_id, provider, settings)
-        now = time.monotonic()
-        if (cached := _token_cache.get(cache_key)) is not None:
-            if now < cached.expires_at - _TOKEN_EXPIRY_MARGIN_SECONDS:
-                _token_cache.move_to_end(cache_key)
-                return FederatedCredentialsResponse(
-                    credentials={self.token_field: cached.token},
-                    expires_in=max(1, int(cached.expires_at - now)),
-                )
-            _token_cache.pop(cache_key, None)
-
-        task = _inflight_tokens.get(cache_key)
-        if task is None or task.done():
-            generation = _token_cache_generation.get((organization_id, provider), 0)
-            task = asyncio.create_task(
-                self._exchange_and_cache(
-                    cache_key,
-                    settings,
-                    organization_id=organization_id,
-                    workspace_id=workspace_id,
-                    generation=generation,
-                )
+        cached: _CachedToken | None = await _token_cache.get(key=cache_key)
+        if cached is not None:
+            return FederatedCredentialsResponse(
+                credentials={self.token_field: cached.token},
+                expires_in=max(1, int(cached.expires_at - time.monotonic())),
             )
-            _inflight_tokens[cache_key] = task
-            task.add_done_callback(
-                lambda done, k=cache_key: _release_inflight_token(k, done)
-            )
-        return await asyncio.shield(task)
+        return await _inflight_tokens.run(
+            cache_key,
+            lambda: self._exchange_and_cache(
+                cache_key,
+                settings,
+                organization_id=organization_id,
+                workspace_id=workspace_id,
+            ),
+        )
 
 
 type AnyFederatedProviderSpec = (

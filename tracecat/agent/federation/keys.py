@@ -29,6 +29,7 @@ from tracecat.agent.federation.keyring import (
     FederationWrappingKeyring,
     compute_row_mac,
     is_row_authentic,
+    is_valid_public_jwk,
     parse_envelope,
     require_authentic_row,
     resolve_wrapping_keyring,
@@ -58,13 +59,6 @@ class SigningKeyStatus(StrEnum):
     RETIRED = "retired"
 
 
-PUBLISHED_SIGNING_KEY_STATUSES: Final[tuple[SigningKeyStatus, ...]] = (
-    SigningKeyStatus.STAGED,
-    SigningKeyStatus.ACTIVE,
-    SigningKeyStatus.RETIRING,
-)
-
-
 @dataclass(frozen=True, slots=True)
 class SigningKey:
     """An active or staged RS256 signing key loaded into memory."""
@@ -84,7 +78,7 @@ class SigningKey:
 
 
 # Avoids re-decrypting and re-parsing the RSA PEM when the active row is unchanged.
-_last_loaded_active: tuple[str, str, bytes, SigningKey] | None = None
+_last_loaded_active: tuple[str, str | None, bytes, SigningKey] | None = None
 
 
 def _base64url_encode(data: bytes) -> str:
@@ -192,17 +186,12 @@ def _decrypt_private_key(
 
 
 async def _load_signing_key_from_row(
-    row: LLMFederationSigningKey,
-    *,
-    keyring: FederationWrappingKeyring,
-    reuse_cached: bool = False,
+    row: LLMFederationSigningKey, *, keyring: FederationWrappingKeyring
 ) -> SigningKey:
     global _last_loaded_active
     encrypted_private_key, public_jwk = require_authentic_row(row, keyring=keyring)
     if (
-        reuse_cached
-        and _last_loaded_active is not None
-        and row.integrity_mac is not None
+        _last_loaded_active is not None
         and (row.kid, row.integrity_mac, encrypted_private_key)
         == _last_loaded_active[:3]
     ):
@@ -215,13 +204,7 @@ async def _load_signing_key_from_row(
         _decrypt_private_key, row.kid, public_jwk, encrypted_private_key, keyring
     )
     loaded = SigningKey(kid=row.kid, private_key=private_key, public_jwk=public_jwk)
-    if reuse_cached and row.integrity_mac is not None:
-        _last_loaded_active = (
-            row.kid,
-            row.integrity_mac,
-            encrypted_private_key,
-            loaded,
-        )
+    _last_loaded_active = (row.kid, row.integrity_mac, encrypted_private_key, loaded)
     return loaded
 
 
@@ -246,10 +229,7 @@ async def _query_published_jwks(
                 LLMFederationSigningKey.public_jwk,
                 LLMFederationSigningKey.integrity_mac,
             )
-            .where(
-                LLMFederationSigningKey.status.in_(PUBLISHED_SIGNING_KEY_STATUSES),
-                LLMFederationSigningKey.public_jwk.is_not(None),
-            )
+            .where(LLMFederationSigningKey.status != SigningKeyStatus.RETIRED)
             .order_by(
                 LLMFederationSigningKey.created_at.asc(),
                 LLMFederationSigningKey.kid.asc(),
@@ -262,7 +242,7 @@ async def _query_published_jwks(
     for kid, status, public_jwk, integrity_mac in rows:
         if status == SigningKeyStatus.ACTIVE:
             saw_active_row = True
-        if not is_row_authentic(
+        if not is_valid_public_jwk(public_jwk) or not is_row_authentic(
             kid=kid,
             status=status,
             public_jwk=public_jwk,
@@ -275,7 +255,7 @@ async def _query_published_jwks(
                 status=status,
             )
             continue
-        jwk = dict(public_jwk or {})
+        jwk = dict(public_jwk)
         if status == SigningKeyStatus.ACTIVE:
             active_jwk = jwk
         else:
@@ -293,13 +273,10 @@ async def _create_initial_signing_key_locked(
     keyring: FederationWrappingKeyring,
 ) -> SigningKey:
     """Create a new active signing key in a short locked transaction."""
-    global _last_loaded_active
     async with get_async_session_bypass_rls_context_manager() as writer:
         await pg_advisory_xact_lock(writer, _SIGNING_KEY_LOCK_KEY)
         if (existing := await _query_active_row(writer)) is not None:
-            return await _load_signing_key_from_row(
-                existing, keyring=keyring, reuse_cached=True
-            )
+            return await _load_signing_key_from_row(existing, keyring=keyring)
         private_key, public_jwk, pem_bytes = await asyncio.to_thread(
             _generate_rsa_keypair
         )
@@ -313,13 +290,6 @@ async def _create_initial_signing_key_locked(
         )
         writer.add(row)
         await writer.commit()
-        if row.integrity_mac is not None and row.encrypted_private_key is not None:
-            _last_loaded_active = (
-                row.kid,
-                row.integrity_mac,
-                row.encrypted_private_key,
-                signing_key,
-            )
         logger.error(
             "No active LLM federation signing key found; generated new active signing key",
             kid=signing_key.kid,
@@ -334,7 +304,7 @@ async def get_active_signing_key() -> SigningKey:
     async with get_async_session_bypass_rls_context_manager() as reader:
         row = await _query_active_row(reader)
     if row is not None:
-        return await _load_signing_key_from_row(row, keyring=keyring, reuse_cached=True)
+        return await _load_signing_key_from_row(row, keyring=keyring)
     return await _create_initial_signing_key_locked(keyring)
 
 
@@ -347,9 +317,7 @@ async def get_published_jwks() -> tuple[dict[str, str], ...]:
     if published is not None:
         return published
     created = await _create_initial_signing_key_locked(keyring)
-    async with get_async_session_bypass_rls_context_manager() as reader:
-        published = await _query_published_jwks(reader, keyring=keyring)
-    return published if published is not None else (created.public_jwk,)
+    return (created.public_jwk,)
 
 
 def clear_signing_key_cache() -> None:
@@ -373,6 +341,17 @@ async def warm_signing_key_on_startup() -> None:
             "API service to isolate federation signing keys from other services."
         )
     try:
+        keyring = resolve_wrapping_keyring()
+        if (
+            config.TRACECAT__LLM_FEDERATION_KEYRING
+            and DB_FALLBACK_KEY_ID in keyring.keys
+        ):
+            logger.error(
+                "TRACECAT__LLM_FEDERATION_KEYRING still contains 'db-fallback'; "
+                "other services holding TRACECAT__DB_ENCRYPTION_KEY can forge "
+                "signing key row MACs until you finish rotating and remove it.",
+                key_id=DB_FALLBACK_KEY_ID,
+            )
         await get_active_signing_key()
         await get_published_jwks()
     except FederationSigningKeyError:
@@ -380,6 +359,36 @@ async def warm_signing_key_on_startup() -> None:
             "Failed to load LLM federation signing key on startup; "
             "federated credential exchanges will fail until repaired"
         )
+
+
+async def list_signing_key_statuses(
+    session: AsyncSession,
+) -> list[tuple[str, str, str]]:
+    """Return ``(status, kid, wrap_key_id)`` rows in creation order."""
+    rows = (
+        (
+            await session.execute(
+                select(LLMFederationSigningKey).order_by(
+                    LLMFederationSigningKey.created_at.asc()
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    entries: list[tuple[str, str, str]] = []
+    for row in rows:
+        if row.encrypted_private_key is not None:
+            try:
+                wrap_id, _ = parse_envelope(
+                    row.encrypted_private_key, prefix=WRAP_ENVELOPE_PREFIX
+                )
+            except FederationSigningKeyError:
+                wrap_id = "invalid"
+        else:
+            wrap_id = "-"
+        entries.append((row.status, row.kid, wrap_id))
+    return entries
 
 
 async def stage_signing_key(session: AsyncSession) -> SigningKey:
@@ -496,9 +505,7 @@ async def rewrap_signing_keys(
         (
             await session.execute(
                 select(LLMFederationSigningKey)
-                .where(
-                    LLMFederationSigningKey.status.in_(PUBLISHED_SIGNING_KEY_STATUSES)
-                )
+                .where(LLMFederationSigningKey.status != SigningKeyStatus.RETIRED)
                 .order_by(LLMFederationSigningKey.created_at.asc())
             )
         )

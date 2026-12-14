@@ -5,7 +5,6 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException, Request, status
 
 from tracecat.agent.exceptions import (
-    FederationSigningKeyError,
     ProviderFederationSettingsError,
     ProviderTokenExchangeError,
 )
@@ -50,10 +49,6 @@ def _error_response(exc: Exception) -> tuple[int, dict[str, object] | str] | Non
                 message=exc.reason,
                 provider=exc.provider,
                 retryable=exc.retryable,
-            ).model_dump()
-        case FederationSigningKeyError():
-            return status.HTTP_503_SERVICE_UNAVAILABLE, FederatedErrorDetail(
-                kind="signing_key_unavailable", message=str(exc)
             ).model_dump()
         case _:
             return None

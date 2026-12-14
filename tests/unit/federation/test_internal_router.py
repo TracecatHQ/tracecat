@@ -19,10 +19,7 @@ from tests.unit.federation.conftest import (
     decode_assertion,
     gateway_role,
 )
-from tracecat.agent.exceptions import (
-    FederationSigningKeyError,
-    ProviderTokenExchangeError,
-)
+from tracecat.agent.exceptions import ProviderTokenExchangeError
 from tracecat.agent.federation import exchange as exchange_module
 from tracecat.agent.federation import internal_router
 from tracecat.agent.federation.schemas import (
@@ -144,13 +141,6 @@ async def test_internal_exchange_returns_token_fields_and_expires_in(
             TracecatValidationError("Catalog row is for azure_openai, not azure_ai"),
             400,
             "invalid_settings",
-        ),
-        (
-            gateway_role(),
-            None,
-            FederationSigningKeyError("corrupt key"),
-            503,
-            "signing_key_unavailable",
         ),
         (
             gateway_role(),

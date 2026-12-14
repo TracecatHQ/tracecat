@@ -95,7 +95,7 @@ To rotate the OIDC signing keypair with zero-downtime overlap, run the key CLI i
 
 ```bash
 python -m tracecat.agent.federation.cli stage
-# Wait for API caches (60s) and provider JWKS caches to pick up the staged key.
+# Wait at least 2 minutes (60s API cache + 60s Cache-Control header) plus provider JWKS caches.
 python -m tracecat.agent.federation.cli promote
 # Wait past the 5-minute assertion lifetime and provider JWKS caches.
 python -m tracecat.agent.federation.cli retire
