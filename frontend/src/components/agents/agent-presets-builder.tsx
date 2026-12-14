@@ -186,6 +186,7 @@ import {
   buildAgentPresetUpdatePayload,
   buildSkillCommandItemValue,
   canOfferWorkspaceDefaultModel,
+  getActiveReasoningLevels,
   isInheritedDefaultModelReady,
   MODEL_DEFAULT_REASONING_LABEL,
   parseReasoningLevel,
@@ -2812,6 +2813,11 @@ function AgentPresetSettingsRows({
       (savedPresetModelMatchesForm
         ? (preset.context_window_warning ?? null)
         : null))
+  const activeReasoningLevels = getActiveReasoningLevels({
+    inheritDefaultModel,
+    defaultModelOption,
+    selectedModel,
+  })
   const reasoningEffort = useWatch({
     control: form.control,
     name: "reasoningEffort",
@@ -2932,7 +2938,7 @@ function AgentPresetSettingsRows({
               {MODEL_DEFAULT_REASONING_LABEL}
             </DropdownMenuRadioItem>
             {selectableReasoningLevels(
-              selectedModel?.reasoningLevels ?? null,
+              activeReasoningLevels,
               reasoningEffort
             ).map((level) => (
               <DropdownMenuRadioItem

@@ -7,6 +7,7 @@ import {
   buildSkillCommandItemValue,
   canOfferWorkspaceDefaultModel,
   canSubmitAgentPresetForm,
+  getActiveReasoningLevels,
   getAgentPresetErrorMessage,
   isInheritedDefaultModelReady,
   REASONING_LEVELS,
@@ -368,5 +369,23 @@ describe("selectableReasoningLevels", () => {
       "high",
       "max",
     ])
+  })
+
+  it("uses the inherited default model's reasoning levels when Workspace default is selected", () => {
+    const levels = getActiveReasoningLevels({
+      inheritDefaultModel: true,
+      defaultModelOption: { reasoningLevels: ["off"] },
+      selectedModel: null,
+    })
+    expect(levels).toEqual(["off"])
+    expect(selectableReasoningLevels(levels, null)).toEqual(["off"])
+
+    expect(
+      getActiveReasoningLevels({
+        inheritDefaultModel: false,
+        defaultModelOption: { reasoningLevels: ["off"] },
+        selectedModel: { reasoningLevels: ["low", "high"] },
+      })
+    ).toEqual(["low", "high"])
   })
 })

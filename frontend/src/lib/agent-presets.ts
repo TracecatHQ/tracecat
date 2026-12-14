@@ -236,6 +236,22 @@ export function parseReasoningLevel(value: string): ReasoningLevel | null {
   return REASONING_LEVELS.find((level) => level === value) ?? null
 }
 
+/** Return the reasoning levels supported by the preset's active model (inherited default or explicit). */
+export function getActiveReasoningLevels({
+  inheritDefaultModel,
+  defaultModelOption,
+  selectedModel,
+}: {
+  inheritDefaultModel: boolean
+  defaultModelOption: Pick<EnabledModelOption, "reasoningLevels"> | null
+  selectedModel: Pick<EnabledModelOption, "reasoningLevels"> | null
+}): ReasoningLevel[] | null {
+  if (inheritDefaultModel) {
+    return defaultModelOption?.reasoningLevels ?? null
+  }
+  return selectedModel?.reasoningLevels ?? null
+}
+
 /**
  * Levels the editor offers: the model's own when known, plus the saved level
  * so it stays visible. Runs round an unsupported level down.
