@@ -481,7 +481,7 @@ def build_gateway_auth_headers(
     """Build outbound auth/custom headers for an OpenAI-compatible gateway request."""
     headers = custom_headers.copy() if custom_headers else {}
     if api_key:
-        if not api_key_header or api_key_header.lower() == "authorization":
+        if not api_key_header:
             headers["Authorization"] = f"Bearer {api_key}"
         else:
             headers[api_key_header] = api_key
