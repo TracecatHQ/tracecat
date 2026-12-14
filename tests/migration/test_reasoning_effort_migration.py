@@ -200,15 +200,15 @@ def test_reasoning_effort_backfill_and_bidirectional_trigger() -> None:
                         "SELECT column_name FROM information_schema.columns "
                         "WHERE table_schema = 'public' "
                         "AND table_name = 'agent_catalog' "
-                        "AND column_name IN ('matched_base_model', 'matched_base_model_source')"
+                        "AND column_name IN ('matched_model_id', 'match_suggestions_dismissed')"
                     )
                 )
                 .scalars()
                 .all()
             )
             assert match_columns == {
-                "matched_base_model",
-                "matched_base_model_source",
+                "matched_model_id",
+                "match_suggestions_dismissed",
             }
 
         # 6. Downgrade removes reasoning_effort, triggers, function, and catalog match columns.
@@ -219,7 +219,7 @@ def test_reasoning_effort_backfill_and_bidirectional_trigger() -> None:
                     "SELECT count(*) FROM information_schema.columns "
                     "WHERE table_schema = 'public' AND ("
                     "  (table_name IN ('agent_preset', 'agent_preset_version') AND column_name = 'reasoning_effort')"
-                    "  OR (table_name = 'agent_catalog' AND column_name IN ('matched_base_model', 'matched_base_model_source'))"
+                    "  OR (table_name = 'agent_catalog' AND column_name IN ('matched_model_id', 'match_suggestions_dismissed'))"
                     ")"
                 )
             ).scalar_one()

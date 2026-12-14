@@ -68,10 +68,7 @@ from sqlalchemy.orm import (
 from tracecat import config
 from tracecat.agent.approvals.enums import ApprovalStatus
 from tracecat.agent.approvals.types import PersistedApprovalDecision
-from tracecat.agent.catalog.enums import (
-    ModelMatchSource,
-    ReasoningLevel,
-)
+from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.channels.enums import ChannelAccessPolicy
 from tracecat.agent.control.enums import CommandState, CommandType
 from tracecat.agent.resources.enums import ResourceAccess
@@ -5815,15 +5812,17 @@ class AgentCatalog(Base, TimestampMixin):
     model_provider: Mapped[str] = mapped_column(String(120), nullable=False)
     model_name: Mapped[str] = mapped_column(String(500), nullable=False)
     model_metadata: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
-    matched_base_model: Mapped[str | None] = mapped_column(
+    matched_model_id: Mapped[str | None] = mapped_column(
         String(255),
         nullable=True,
         doc="User-confirmed bundled models.dev match ID (provider:model or lab/model)",
     )
-    matched_base_model_source: Mapped[ModelMatchSource | None] = mapped_column(
-        String(16),
-        nullable=True,
-        doc="How matched_base_model was set: manual or cleared",
+    match_suggestions_dismissed: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=text("false"),
+        doc="Whether default bundled match suggestions were dismissed for this row",
     )
     encrypted_config: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     last_refreshed_at: Mapped[datetime | None] = mapped_column(

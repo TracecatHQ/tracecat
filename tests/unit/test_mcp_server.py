@@ -16387,7 +16387,6 @@ async def test_agent_catalog_model_match_mcp_tools(
 ) -> None:
     from contextlib import asynccontextmanager
 
-    from tracecat.agent.catalog.enums import ModelMatchSource
     from tracecat.agent.catalog.schemas import (
         CatalogModelMatchRead,
         ModelMatchCandidateRead,
@@ -16413,8 +16412,8 @@ async def test_agent_catalog_model_match_mcp_tools(
         catalog_id=catalog_id,
         model_provider="vllm",
         model_name="prod-qwen",
-        matched_base_model=None,
-        matched_base_model_source=None,
+        matched_model_id=None,
+        match_suggestions_dismissed=False,
         matched_entry=None,
         suggestions=[
             ModelMatchCandidateRead(
@@ -16438,8 +16437,8 @@ async def test_agent_catalog_model_match_mcp_tools(
         model_provider="vllm",
         model_name="prod-qwen",
         model_metadata={"max_model_len": 65_536},
-        matched_base_model="deepinfra:Qwen/Qwen3-32B",
-        matched_base_model_source=ModelMatchSource.MANUAL.value,
+        matched_model_id="deepinfra:Qwen/Qwen3-32B",
+        match_suggestions_dismissed=False,
         last_refreshed_at=now,
         created_at=now,
         updated_at=now,
@@ -16451,8 +16450,8 @@ async def test_agent_catalog_model_match_mcp_tools(
         model_provider="vllm",
         model_name="prod-qwen",
         model_metadata={"max_model_len": 65_536},
-        matched_base_model=None,
-        matched_base_model_source=ModelMatchSource.CLEARED.value,
+        matched_model_id=None,
+        match_suggestions_dismissed=True,
         last_refreshed_at=now,
         created_at=now,
         updated_at=now,
@@ -16473,7 +16472,8 @@ async def test_agent_catalog_model_match_mcp_tools(
         catalog_id=catalog_id, org_id=org_id, query="qwen3", limit=5
     )
     assert got.catalog_id == catalog_id
-    assert got.matched_base_model is None
+    assert got.matched_model_id is None
+    assert got.match_suggestions_dismissed is False
     assert got.suggestions[0].match_id == "deepinfra:Qwen/Qwen3-32B"
     fake_service.suggest_catalog_model_match.assert_awaited_once_with(
         org_id=org_id, catalog_id=catalog_id, query="qwen3", limit=5
@@ -16482,15 +16482,15 @@ async def test_agent_catalog_model_match_mcp_tools(
     set_result = await _tool(mcp_server.set_agent_catalog_model_match)(
         catalog_id=catalog_id, match_id="deepinfra:Qwen/Qwen3-32B", org_id=org_id
     )
-    assert set_result.matched_base_model == "deepinfra:Qwen/Qwen3-32B"
-    assert set_result.matched_base_model_source == ModelMatchSource.MANUAL
+    assert set_result.matched_model_id == "deepinfra:Qwen/Qwen3-32B"
+    assert set_result.match_suggestions_dismissed is False
     assert session.commit.await_count == 1
 
     cleared_result = await _tool(mcp_server.clear_agent_catalog_model_match)(
         catalog_id=catalog_id, org_id=org_id
     )
-    assert cleared_result.matched_base_model is None
-    assert cleared_result.matched_base_model_source == ModelMatchSource.CLEARED
+    assert cleared_result.matched_model_id is None
+    assert cleared_result.match_suggestions_dismissed is True
     assert session.commit.await_count == 2
 
     # Unknown match_id surfaces as ToolError.

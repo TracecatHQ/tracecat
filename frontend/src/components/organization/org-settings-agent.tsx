@@ -19,7 +19,6 @@ import {
   agentSubscribeBedrockModel,
   type BedrockCatalogCreate,
   type BedrockSubscriptionRead,
-  clearCatalogModelMatch,
   createCatalogEntry,
   createCustomProvider,
   deleteCatalogEntry,
@@ -29,10 +28,7 @@ import {
   listCatalog,
   listCustomProviders,
   listEnabledModels,
-  type ModelMatchCandidateRead,
-  type ModelMatchSource,
   refreshCustomProviderCatalog,
-  setCatalogModelMatch,
   updateCatalogEntry,
   updateCustomProvider,
   type VertexAICatalogCreate,
@@ -46,10 +42,12 @@ import { ProviderIcon } from "@/components/icons"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { AlertNotification } from "@/components/notifications"
 import {
-  formatMatchPricingSummary,
-  getMatchCandidateLabel,
+  type CatalogMatchFields,
   type MatchableCatalogRow,
   ModelMatchPickerDialog,
+  ModelMatchStatusRow,
+  pickCatalogMatchFields,
+  useCatalogModelMatch,
 } from "@/components/organization/model-match-picker-dialog"
 import { AgentCredentialsDialog } from "@/components/organization/org-agent-credentials-dialog"
 import { getProviderIconId } from "@/components/organization/org-settings-agent-utils"
@@ -422,7 +420,7 @@ type ModelSelection = {
   model_name: string
 }
 
-interface ModelCatalogEntry {
+interface ModelCatalogEntry extends Partial<CatalogMatchFields> {
   id: string
   source_id: string | null
   source_name: string | null
@@ -432,11 +430,6 @@ interface ModelCatalogEntry {
   metadata: Record<string, unknown> | null
   base_url: string | null
   enabled: boolean
-  organization_id?: string | null
-  matched_base_model?: string | null
-  matched_base_model_source?: ModelMatchSource | null
-  matched_entry?: ModelMatchCandidateRead | null
-  suggested_match?: ModelMatchCandidateRead | null
   readiness_message?: string | null
   runtime_target_configured?: boolean
 }
@@ -1255,142 +1248,6 @@ function CustomProviderDialog({
   )
 }
 
-function ModelMatchStatusRow({
-  disabled,
-  model,
-  onClearMatch,
-  onConfirmMatch,
-  onOpenMatchPicker,
-}: {
-  disabled: boolean
-  model: ModelCatalogEntry
-  onClearMatch?: (model: ModelCatalogEntry) => Promise<void>
-  onConfirmMatch?: (model: ModelCatalogEntry, matchId: string) => Promise<void>
-  onOpenMatchPicker?: (model: ModelCatalogEntry) => void
-}) {
-  const [confirmPending, setConfirmPending] = useState(false)
-  const [clearPending, setClearPending] = useState(false)
-
-  if (model.matched_base_model) {
-    const matchLabel = model.matched_entry
-      ? getMatchCandidateLabel(model.matched_entry)
-      : model.matched_base_model
-    const pricingSummary = model.matched_entry
-      ? formatMatchPricingSummary(model.matched_entry)
-      : null
-    return (
-      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-        <span>
-          Matched:{" "}
-          <span className="font-medium text-foreground">{matchLabel}</span>
-          {pricingSummary ? ` · ${pricingSummary}` : ""}
-        </span>
-        {onOpenMatchPicker ? (
-          <Button
-            className="h-6 px-2 text-xs"
-            disabled={disabled || clearPending}
-            onClick={() => onOpenMatchPicker(model)}
-            size="sm"
-            type="button"
-            variant="outline"
-          >
-            Change match
-          </Button>
-        ) : null}
-        {onClearMatch ? (
-          <Button
-            className="h-6 px-2 text-xs"
-            disabled={disabled || clearPending}
-            onClick={async () => {
-              setClearPending(true)
-              try {
-                await onClearMatch(model)
-              } finally {
-                setClearPending(false)
-              }
-            }}
-            size="sm"
-            type="button"
-            variant="ghost"
-          >
-            {clearPending ? (
-              <Loader2 className="mr-1 size-3 animate-spin" />
-            ) : null}
-            Clear
-          </Button>
-        ) : null}
-      </div>
-    )
-  }
-
-  if (model.suggested_match) {
-    const suggestion = model.suggested_match
-    return (
-      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-        <span>
-          Suggested:{" "}
-          <span className="font-medium text-foreground">
-            {getMatchCandidateLabel(suggestion)}
-          </span>{" "}
-          · {formatMatchPricingSummary(suggestion)}
-        </span>
-        {onConfirmMatch ? (
-          <Button
-            className="h-6 px-2 text-xs"
-            disabled={disabled || confirmPending}
-            onClick={async () => {
-              setConfirmPending(true)
-              try {
-                await onConfirmMatch(model, suggestion.match_id)
-              } finally {
-                setConfirmPending(false)
-              }
-            }}
-            size="sm"
-            type="button"
-            variant="secondary"
-          >
-            {confirmPending ? (
-              <Loader2 className="mr-1 size-3 animate-spin" />
-            ) : null}
-            Confirm
-          </Button>
-        ) : null}
-        {onOpenMatchPicker ? (
-          <Button
-            className="h-6 px-2 text-xs"
-            disabled={disabled || confirmPending}
-            onClick={() => onOpenMatchPicker(model)}
-            size="sm"
-            type="button"
-            variant="outline"
-          >
-            Choose
-          </Button>
-        ) : null}
-      </div>
-    )
-  }
-
-  return (
-    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-      <span>Unmatched · unpriced</span>
-      {onOpenMatchPicker ? (
-        <Button
-          className="h-6 px-2 text-xs"
-          disabled={disabled}
-          onClick={() => onOpenMatchPicker(model)}
-          size="sm"
-          type="button"
-          variant="outline"
-        >
-          Match model
-        </Button>
-      ) : null}
-    </div>
-  )
-}
-
 function CustomSourceModelRow({
   disabled,
   model,
@@ -1401,9 +1258,9 @@ function CustomSourceModelRow({
 }: {
   disabled: boolean
   model: ModelCatalogEntry
-  onClearMatch: (model: ModelCatalogEntry) => Promise<void>
-  onConfirmMatch: (model: ModelCatalogEntry, matchId: string) => Promise<void>
-  onOpenMatchPicker: (model: ModelCatalogEntry) => void
+  onClearMatch: (model: MatchableCatalogRow) => Promise<void>
+  onConfirmMatch: (model: MatchableCatalogRow, matchId: string) => Promise<void>
+  onOpenMatchPicker: (model: MatchableCatalogRow) => void
   onToggle: (model: ModelCatalogEntry) => Promise<void>
 }) {
   const title = getCustomSourceModelTitle(model)
@@ -1469,22 +1326,6 @@ function CustomSourceModelRow({
             {model.enabled ? "Disable" : "Enable"}
           </DropdownMenuItem>
           <DropdownMenuItem
-            onSelect={() => {
-              onOpenMatchPicker(model)
-            }}
-          >
-            {model.matched_base_model ? "Change match..." : "Match model..."}
-          </DropdownMenuItem>
-          {model.matched_base_model ? (
-            <DropdownMenuItem
-              onSelect={() => {
-                void onClearMatch(model)
-              }}
-            >
-              Clear match
-            </DropdownMenuItem>
-          ) : null}
-          <DropdownMenuItem
             onSelect={async () => {
               try {
                 await navigator.clipboard.writeText(model.id)
@@ -1529,9 +1370,12 @@ function ProviderAllowlistModelRow({
   label: string
   model: BuiltInCatalogEntry
   showCapabilityColumns: boolean
-  onClearMatch?: (model: ModelCatalogEntry) => Promise<void>
-  onConfirmMatch?: (model: ModelCatalogEntry, matchId: string) => Promise<void>
-  onOpenMatchPicker?: (model: ModelCatalogEntry) => void
+  onClearMatch?: (model: MatchableCatalogRow) => Promise<void>
+  onConfirmMatch?: (
+    model: MatchableCatalogRow,
+    matchId: string
+  ) => Promise<void>
+  onOpenMatchPicker?: (model: MatchableCatalogRow) => void
   onToggle: (model: ModelCatalogEntry) => Promise<void>
   onEdit?: (model: BuiltInCatalogEntry) => void
   onDelete?: (model: BuiltInCatalogEntry) => void
@@ -1552,8 +1396,7 @@ function ProviderAllowlistModelRow({
   const isOrgScoped = model.organization_id != null
   const supportsModelMatch = isOrgScoped && !isCloudCatalogModel
   const showOverflowMenu =
-    (isOrgScoped && isCloudCatalogModel && (onEdit || onDelete)) ||
-    (supportsModelMatch && canManageModels && onOpenMatchPicker !== undefined)
+    isOrgScoped && isCloudCatalogModel && (onEdit || onDelete)
 
   return (
     <div className="border-b border-border/40 py-3 last:border-b-0">
@@ -1663,24 +1506,6 @@ function ProviderAllowlistModelRow({
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                {supportsModelMatch && onOpenMatchPicker ? (
-                  <DropdownMenuItem onSelect={() => onOpenMatchPicker(model)}>
-                    {model.matched_base_model
-                      ? "Change match..."
-                      : "Match model..."}
-                  </DropdownMenuItem>
-                ) : null}
-                {supportsModelMatch &&
-                model.matched_base_model &&
-                onClearMatch ? (
-                  <DropdownMenuItem
-                    onSelect={() => {
-                      void onClearMatch(model)
-                    }}
-                  >
-                    Clear match
-                  </DropdownMenuItem>
-                ) : null}
                 {onEdit ? (
                   <DropdownMenuItem onSelect={() => onEdit(model)}>
                     Edit
@@ -1727,10 +1552,10 @@ function ProviderConnectionItem({
   enabledCount: number
   isExpanded: boolean
   onAddCatalogModel?: (provider: string) => void
-  onClearModelMatch?: (model: ModelCatalogEntry) => Promise<void>
+  onClearModelMatch?: (model: MatchableCatalogRow) => Promise<void>
   onConfigureProvider: (provider: string) => void
   onConfirmModelMatch?: (
-    model: ModelCatalogEntry,
+    model: MatchableCatalogRow,
     matchId: string
   ) => Promise<void>
   onRefreshModels?: (provider: string) => void
@@ -1742,7 +1567,7 @@ function ProviderConnectionItem({
   onEditCatalogModel?: (model: BuiltInCatalogEntry) => void
   onEnableAllModels: (provider: string, label: string) => Promise<void>
   onExpandedChange: (expanded: boolean) => void
-  onOpenModelMatchPicker?: (model: ModelCatalogEntry) => void
+  onOpenModelMatchPicker?: (model: MatchableCatalogRow) => void
   onToggleModel: (model: ModelCatalogEntry) => Promise<void>
   provider: BuiltInProviderConnection
 }) {
@@ -2541,11 +2366,7 @@ export function OrgSettingsAgentForm() {
               credentials_configured: credentialsConfigured,
               credential_provider: providerConfig.provider,
               credential_label: providerConfig.label,
-              organization_id: entry.organization_id,
-              matched_base_model: entry.matched_base_model,
-              matched_base_model_source: entry.matched_base_model_source,
-              matched_entry: entry.matched_entry,
-              suggested_match: entry.suggested_match,
+              ...pickCatalogMatchFields(entry),
               metadata_display_name: getCatalogMetadataString(
                 entry.model_metadata,
                 "display_name"
@@ -2624,11 +2445,7 @@ export function OrgSettingsAgentForm() {
               metadata: entry.model_metadata,
               base_url: provider.base_url,
               enabled: enabledCatalogIdToAccess.has(entry.id),
-              organization_id: entry.organization_id,
-              matched_base_model: entry.matched_base_model,
-              matched_base_model_source: entry.matched_base_model_source,
-              matched_entry: entry.matched_entry,
-              suggested_match: entry.suggested_match,
+              ...pickCatalogMatchFields(entry),
             })
           )
 
@@ -2790,97 +2607,10 @@ export function OrgSettingsAgentForm() {
       })
     },
   })
-  const setModelMatchMutation = useMutation({
-    mutationFn: async ({
-      catalogId,
-      matchId,
-    }: {
-      catalogId: string
-      matchId: string
-    }) => {
-      return await setCatalogModelMatch({
-        catalogId,
-        requestBody: { match_id: matchId },
-      })
-    },
-    meta: { suppressErrorToast: true },
-    onSuccess: (_data, variables) => {
-      void queryClient.invalidateQueries({
-        queryKey: ["organization", "agent-catalog"],
-      })
-      void queryClient.invalidateQueries({
-        queryKey: ["organization", "agent-model-access"],
-      })
-      void queryClient.invalidateQueries({
-        queryKey: [
-          "organization",
-          "agent-catalog",
-          variables.catalogId,
-          "model-match",
-        ],
-      })
-    },
-  })
-  const clearModelMatchMutation = useMutation({
-    mutationFn: async (catalogId: string) => {
-      return await clearCatalogModelMatch({ catalogId })
-    },
-    meta: { suppressErrorToast: true },
-    onSuccess: (_data, catalogId) => {
-      void queryClient.invalidateQueries({
-        queryKey: ["organization", "agent-catalog"],
-      })
-      void queryClient.invalidateQueries({
-        queryKey: ["organization", "agent-model-access"],
-      })
-      void queryClient.invalidateQueries({
-        queryKey: ["organization", "agent-catalog", catalogId, "model-match"],
-      })
-    },
-  })
-
-  async function handleConfirmModelMatch(catalogId: string, matchId: string) {
-    try {
-      const updated = await setModelMatchMutation.mutateAsync({
-        catalogId,
-        matchId,
-      })
-      const matchLabel = updated.matched_entry
-        ? getMatchCandidateLabel(updated.matched_entry)
-        : matchId
-      toast({
-        title: "Model match confirmed",
-        description: `${updated.model_name} now uses ${matchLabel} for pricing and fallback limits.`,
-      })
-    } catch (error) {
-      toast({
-        title: "Match failed",
-        description:
-          getApiErrorDetail(error) ?? "Unable to save the bundled model match.",
-        variant: "destructive",
-      })
-      throw error
-    }
-  }
-
-  async function handleClearModelMatch(catalogId: string, modelName?: string) {
-    try {
-      const updated = await clearModelMatchMutation.mutateAsync(catalogId)
-      toast({
-        title: "Model match cleared",
-        description: `${modelName ?? updated.model_name} no longer inherits bundled pricing or limits.`,
-      })
-    } catch (error) {
-      toast({
-        title: "Clear failed",
-        description:
-          getApiErrorDetail(error) ??
-          "Unable to clear the bundled model match.",
-        variant: "destructive",
-      })
-      throw error
-    }
-  }
+  const {
+    confirmMatch: handleConfirmModelMatch,
+    clearMatch: handleClearModelMatch,
+  } = useCatalogModelMatch()
 
   async function handleDeleteBuiltInCredentials(
     provider: string,

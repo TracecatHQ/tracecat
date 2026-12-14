@@ -11,11 +11,7 @@ from tracecat.agent.catalog.custom_matching import (
     resolve_match_candidate,
     suggest_custom_base_model_candidates,
 )
-from tracecat.agent.catalog.enums import ModelMatchSource
-from tracecat.agent.catalog.schemas import (
-    CatalogModelMatchRead,
-    ModelMatchCandidateRead,
-)
+from tracecat.agent.catalog.schemas import CatalogModelMatchRead
 from tracecat.agent.catalog.snapshot import resolve_match_target_profile
 from tracecat.audit.logger import audit_log
 from tracecat.authz.controls import require_scope
@@ -63,23 +59,14 @@ class AgentCatalogMatchService(BaseService):
             query=query,
             limit=limit,
         )
-        matched_candidate = (
-            resolve_match_candidate(row.matched_base_model)
-            if row.matched_base_model
-            else None
-        )
         return CatalogModelMatchRead(
             catalog_id=row.id,
             model_provider=row.model_provider,
             model_name=row.model_name,
-            matched_base_model=row.matched_base_model,
-            matched_base_model_source=row.matched_base_model_source,
-            matched_entry=(
-                ModelMatchCandidateRead.from_candidate(matched_candidate)
-                if matched_candidate is not None
-                else None
-            ),
-            suggestions=[ModelMatchCandidateRead.from_candidate(c) for c in candidates],
+            matched_model_id=row.matched_model_id,
+            match_suggestions_dismissed=row.match_suggestions_dismissed,
+            matched_entry=resolve_match_candidate(row.matched_model_id),
+            suggestions=candidates,
         )
 
     @require_scope("agent:update")
@@ -96,8 +83,8 @@ class AgentCatalogMatchService(BaseService):
         profile = resolve_match_target_profile(match_id)
         if profile is None:
             raise TracecatValidationError(f"Unknown bundled model match: {match_id!r}")
-        row.matched_base_model = profile.match_id
-        row.matched_base_model_source = ModelMatchSource.MANUAL
+        row.matched_model_id = profile.match_id
+        row.match_suggestions_dismissed = False
         await self.session.flush()
         return row
 
@@ -111,7 +98,7 @@ class AgentCatalogMatchService(BaseService):
     ) -> AgentCatalog:
         """Clear a custom-provider row's bundled model match, removing inherited facts and pricing."""
         row = await self._get_custom_matchable_row(org_id=org_id, catalog_id=catalog_id)
-        row.matched_base_model = None
-        row.matched_base_model_source = ModelMatchSource.CLEARED
+        row.matched_model_id = None
+        row.match_suggestions_dismissed = True
         await self.session.flush()
         return row

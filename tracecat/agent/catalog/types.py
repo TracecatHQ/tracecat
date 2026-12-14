@@ -1,6 +1,5 @@
 """Domain types for the agent model catalog."""
 
-import math
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
@@ -172,6 +171,24 @@ def has_image_input_modality(modalities: Iterable[object]) -> bool:
     )
 
 
+class ModelMatchCandidateRead(BaseModel):
+    """One bundled model entry (confirmed match or ranked suggestion) for a custom row."""
+
+    match_id: str
+    base_model: str | None = Field(default=None)
+    provider_slug: str | None = Field(default=None)
+    provider_name: str | None = Field(default=None)
+    provider_model_id: str | None = Field(default=None)
+    name: str | None = Field(default=None)
+    score: float | None = Field(default=None)
+    input_cost_per_token: float | None = Field(default=None)
+    output_cost_per_token: float | None = Field(default=None)
+    has_long_context_pricing: bool = Field(default=False)
+    max_input_tokens: int | None = Field(default=None)
+    max_output_tokens: int | None = Field(default=None)
+    reasoning_levels: list[ReasoningLevel] | None = Field(default=None)
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class CatalogModelFacts:
     """What a model's catalog row says of it: its limits, whether it reasons and
@@ -187,7 +204,7 @@ class CatalogModelFacts:
     reasoning_levels: tuple[ReasoningLevel, ...] | None = None
     default_reasoning_level: ReasoningLevel | None = None
     target_model_name: str | None = None
-    """Provider model a cloud row's requests reach, when its metadata names one."""
+    """Provider model a cloud row reaches, or canonical base model for a confirmed match."""
     price_rates: Mapping[str, float] | None = None
     """Per-token list rates (including ``_above_<N>k_tokens`` tiers), or ``None`` if unpriced."""
 
@@ -199,18 +216,6 @@ class CatalogModelFacts:
             value = row.get(key)
             return value if isinstance(value, bool) else None
 
-        rates: dict[str, float] = {}
-        for key, value in row.items():
-            if (
-                isinstance(key, str)
-                and key.startswith(TOKEN_RATE_METADATA_KEYS)
-                and isinstance(value, int | float)
-                and not isinstance(value, bool)
-                and math.isfinite(value)
-                and value >= 0
-            ):
-                rates[key] = float(value)
-
         return cls(
             max_input_tokens=positive_int(row.get("max_input_tokens")),
             max_output_tokens=positive_int(row.get("max_output_tokens")),
@@ -218,5 +223,4 @@ class CatalogModelFacts:
             supports_vision=flag("supports_vision"),
             reasoning_levels=read_reasoning_levels(metadata),
             default_reasoning_level=read_default_reasoning_level(metadata),
-            price_rates=rates or None,
         )

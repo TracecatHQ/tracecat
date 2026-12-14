@@ -11,10 +11,3 @@ class ReasoningLevel(StrEnum):
     HIGH = "high"
     XHIGH = "xhigh"
     MAX = "max"
-
-
-class ModelMatchSource(StrEnum):
-    """How a custom-provider catalog row's bundled model match was set."""
-
-    MANUAL = "manual"
-    CLEARED = "cleared"

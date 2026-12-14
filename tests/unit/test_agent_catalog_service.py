@@ -1427,9 +1427,10 @@ async def test_custom_model_match_lifecycle_and_refresh_preservation(
     session: AsyncSession,
     svc_organization: Organization,
 ) -> None:
-    from tracecat.agent.catalog.enums import ModelMatchSource, ReasoningLevel
+    from tracecat.agent.catalog.enums import ReasoningLevel
     from tracecat.agent.catalog.model_lookup import query_selected_model_facts
     from tracecat.agent.catalog.schemas import AgentCatalogRead
+    from tracecat.agent.catalog.snapshot import resolve_match_target_profile
     from tracecat.agent.catalog.types import ModelSelection
     from tracecat.exceptions import TracecatValidationError
 
@@ -1480,10 +1481,10 @@ async def test_custom_model_match_lifecycle_and_refresh_preservation(
         )
     ).scalar_one()
 
-    assert or_row.matched_base_model is None
-    assert or_row.matched_base_model_source is None
-    assert vllm_row.matched_base_model is None
-    assert vllm_row.matched_base_model_source is None
+    assert or_row.matched_model_id is None
+    assert or_row.match_suggestions_dismissed is False
+    assert vllm_row.matched_model_id is None
+    assert vllm_row.match_suggestions_dismissed is False
 
     # Read schema surfaces the top suggestion without applying it.
     or_read = AgentCatalogRead.model_validate(or_row)
@@ -1513,8 +1514,8 @@ async def test_custom_model_match_lifecycle_and_refresh_preservation(
             catalog_id=vllm_row.id,
             limit=5,
         )
-        assert suggested.matched_base_model is None
-        assert suggested.matched_base_model_source is None
+        assert suggested.matched_model_id is None
+        assert suggested.match_suggestions_dismissed is False
         assert len(suggested.suggestions) >= 1
         assert suggested.suggestions[0].base_model == "alibaba/qwen3-32b"
 
@@ -1532,13 +1533,15 @@ async def test_custom_model_match_lifecycle_and_refresh_preservation(
 
         # Admin confirms a provider-specific match on the vLLM row: server limit still wins,
         # while fallback output limit and provider price rates come from the confirmed match.
+        deepinfra_profile = resolve_match_target_profile("deepinfra:Qwen/Qwen3-32B")
+        assert deepinfra_profile is not None and deepinfra_profile.price is not None
         confirmed_vllm = await match_service.set_catalog_model_match(
             org_id=svc_organization.id,
             catalog_id=vllm_row.id,
             match_id="deepinfra:Qwen/Qwen3-32B",
         )
-        assert confirmed_vllm.matched_base_model == "deepinfra:Qwen/Qwen3-32B"
-        assert confirmed_vllm.matched_base_model_source == ModelMatchSource.MANUAL
+        assert confirmed_vllm.matched_model_id == "deepinfra:Qwen/Qwen3-32B"
+        assert confirmed_vllm.match_suggestions_dismissed is False
         (confirmed_vllm_facts,) = await query_selected_model_facts(
             session,
             org_id=svc_organization.id,
@@ -1546,10 +1549,7 @@ async def test_custom_model_match_lifecycle_and_refresh_preservation(
         )
         assert confirmed_vllm_facts.max_input_tokens == 65_536
         assert confirmed_vllm_facts.max_output_tokens == 16_384
-        assert confirmed_vllm_facts.price_rates is not None
-        assert confirmed_vllm_facts.price_rates[
-            "input_cost_per_token"
-        ] == pytest.approx(8e-8)
+        assert confirmed_vllm_facts.price_rates == dict(deepinfra_profile.price)
 
         # Admin confirms a provider-specific match on the OpenRouter row.
         confirmed = await match_service.set_catalog_model_match(
@@ -1557,11 +1557,12 @@ async def test_custom_model_match_lifecycle_and_refresh_preservation(
             catalog_id=or_row.id,
             match_id="anthropic:claude-opus-4-6",
         )
-        assert confirmed.matched_base_model == "anthropic:claude-opus-4-6"
-        assert confirmed.matched_base_model_source == ModelMatchSource.MANUAL
+        assert confirmed.matched_model_id == "anthropic:claude-opus-4-6"
+        assert confirmed.match_suggestions_dismissed is False
         confirmed_read = AgentCatalogRead.model_validate(confirmed)
         assert confirmed_read.matched_entry is not None
         assert confirmed_read.matched_entry.provider_slug == "anthropic"
+        assert confirmed_read.matched_entry.score is None
         assert confirmed_read.suggested_match is None
 
         # Admin clears the vLLM match; clearing suppresses suggestions.
@@ -1569,18 +1570,19 @@ async def test_custom_model_match_lifecycle_and_refresh_preservation(
             org_id=svc_organization.id,
             catalog_id=vllm_row.id,
         )
-        assert cleared.matched_base_model is None
-        assert cleared.matched_base_model_source == ModelMatchSource.CLEARED
+        assert cleared.matched_model_id is None
+        assert cleared.match_suggestions_dismissed is True
         assert AgentCatalogRead.model_validate(cleared).suggested_match is None
         await session.commit()
 
-        # Unknown match_id is rejected.
-        with pytest.raises(TracecatValidationError, match="Unknown bundled"):
-            await match_service.set_catalog_model_match(
-                org_id=svc_organization.id,
-                catalog_id=vllm_row.id,
-                match_id="not-a-lab/nonexistent-model",
-            )
+        # Unknown and path-traversal match_ids are rejected cleanly as validation errors.
+        for invalid_match_id in ("not-a-lab/nonexistent-model", "../base_models:x"):
+            with pytest.raises(TracecatValidationError, match="Unknown bundled"):
+                await match_service.set_catalog_model_match(
+                    org_id=svc_organization.id,
+                    catalog_id=vllm_row.id,
+                    match_id=invalid_match_id,
+                )
 
         # Platform and cloud rows are rejected.
         cloud_row = await service.create_catalog_entry(
@@ -1627,13 +1629,13 @@ async def test_custom_model_match_lifecycle_and_refresh_preservation(
 
     assert or_row.model_metadata is not None
     assert or_row.model_metadata["refreshed"] is True
-    assert or_row.matched_base_model == "anthropic:claude-opus-4-6"
-    assert or_row.matched_base_model_source == ModelMatchSource.MANUAL.value
+    assert or_row.matched_model_id == "anthropic:claude-opus-4-6"
+    assert or_row.match_suggestions_dismissed is False
 
     assert vllm_row.model_metadata is not None
     assert vllm_row.model_metadata["max_model_len"] == 98_304
-    assert vllm_row.matched_base_model is None
-    assert vllm_row.matched_base_model_source == ModelMatchSource.CLEARED.value
+    assert vllm_row.matched_model_id is None
+    assert vllm_row.match_suggestions_dismissed is True
 
     # Cleared row falls back to server-reported max_model_len and has no pricing.
     (cleared_facts, manual_facts) = await query_selected_model_facts(

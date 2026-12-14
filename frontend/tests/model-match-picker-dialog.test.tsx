@@ -5,6 +5,7 @@ import {
   formatMatchPricingSummary,
   type MatchableCatalogRow,
   ModelMatchPickerDialog,
+  ModelMatchStatusRow,
 } from "@/components/organization/model-match-picker-dialog"
 import { QueryClient, QueryClientProvider } from "@/lib/query"
 
@@ -82,15 +83,15 @@ beforeEach(() => {
     catalog_id: "cat-1",
     model_provider: "custom-model-provider",
     model_name: "claude-sonnet-4-6",
-    matched_base_model: null,
-    matched_base_model_source: null,
+    matched_model_id: null,
+    match_suggestions_dismissed: false,
     matched_entry: null,
     suggestions: [ANTHROPIC_CANDIDATE, BEDROCK_CANDIDATE],
   } as never)
 })
 
 describe("ModelMatchPickerDialog", () => {
-  it("formats per-million pricing summaries and unpriced entries", () => {
+  it("formats per-million pricing summaries and shows No price when unpriceable", () => {
     expect(formatMatchPricingSummary(ANTHROPIC_CANDIDATE)).toBe(
       "$3.00 in / $15 out per 1M"
     )
@@ -99,7 +100,13 @@ describe("ModelMatchPickerDialog", () => {
         input_cost_per_token: null,
         output_cost_per_token: null,
       })
-    ).toBe("Unpriced")
+    ).toBe("No price")
+    expect(
+      formatMatchPricingSummary({
+        input_cost_per_token: 3e-6,
+        output_cost_per_token: null,
+      })
+    ).toBe("No price")
   })
 
   it("preselects the top suggestion without confirming until clicked", async () => {
@@ -108,8 +115,8 @@ describe("ModelMatchPickerDialog", () => {
       id: "cat-1",
       model_provider: "custom-model-provider",
       model_name: "claude-sonnet-4-6",
-      matched_base_model: null,
-      matched_base_model_source: null,
+      matched_model_id: null,
+      match_suggestions_dismissed: false,
       matched_entry: null,
       suggested_match: ANTHROPIC_CANDIDATE,
     })
@@ -130,14 +137,34 @@ describe("ModelMatchPickerDialog", () => {
     })
   })
 
+  it("does not preselect or badge a suggestion on a cleared row", async () => {
+    renderPicker({
+      id: "cat-1",
+      model_provider: "custom-model-provider",
+      model_name: "claude-sonnet-4-6",
+      matched_model_id: null,
+      match_suggestions_dismissed: true,
+      matched_entry: null,
+      suggested_match: null,
+    })
+
+    const options = await screen.findAllByRole("option")
+    expect(options).toHaveLength(2)
+    for (const option of options) {
+      expect(option).toHaveAttribute("aria-selected", "false")
+    }
+    expect(screen.queryByText("Suggested")).toBeNull()
+    expect(screen.getByRole("button", { name: "Confirm match" })).toBeDisabled()
+  })
+
   it("filters by provider rail and confirms a different provider entry", async () => {
     const user = userEvent.setup()
     const { onConfirm } = renderPicker({
       id: "cat-1",
       model_provider: "custom-model-provider",
       model_name: "claude-sonnet-4-6",
-      matched_base_model: null,
-      matched_base_model_source: null,
+      matched_model_id: null,
+      match_suggestions_dismissed: false,
       matched_entry: null,
       suggested_match: ANTHROPIC_CANDIDATE,
     })
@@ -167,8 +194,8 @@ describe("ModelMatchPickerDialog", () => {
       id: "cat-1",
       model_provider: "custom-model-provider",
       model_name: "claude-sonnet-4-6",
-      matched_base_model: "anthropic:claude-sonnet-4-6",
-      matched_base_model_source: "manual",
+      matched_model_id: "anthropic:claude-sonnet-4-6",
+      match_suggestions_dismissed: false,
       matched_entry: ANTHROPIC_CANDIDATE,
       suggested_match: null,
     })
@@ -180,5 +207,44 @@ describe("ModelMatchPickerDialog", () => {
     await waitFor(() => {
       expect(onClear).toHaveBeenCalledWith("cat-1")
     })
+  })
+
+  it("shows an unavailable stored match clearly in both the row and dialog", async () => {
+    const onOpenMatchPicker = jest.fn()
+    const unavailableRow: MatchableCatalogRow = {
+      id: "cat-gone",
+      model_provider: "custom-model-provider",
+      model_name: "legacy-alias",
+      matched_model_id: "retired-provider:retired-model",
+      match_suggestions_dismissed: false,
+      matched_entry: null,
+      suggested_match: null,
+    }
+
+    render(
+      <ModelMatchStatusRow
+        disabled={false}
+        model={unavailableRow}
+        onOpenMatchPicker={onOpenMatchPicker}
+      />
+    )
+    expect(
+      screen.getByText(/Matched model unavailable.*no price or inherited facts/)
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole("button", { name: "Choose match" })
+    ).toBeInTheDocument()
+
+    renderPicker(unavailableRow)
+    await screen.findByRole("option", { name: /Anthropic/ })
+    expect(
+      screen.getByText(
+        /Previously matched entry \(retired-provider:retired-model\) is no longer in the bundled catalog/
+      )
+    ).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Confirm match" })).toBeDisabled()
+    expect(
+      screen.getByRole("button", { name: "Clear match" })
+    ).not.toBeDisabled()
   })
 })

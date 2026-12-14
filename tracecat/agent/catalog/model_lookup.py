@@ -9,7 +9,10 @@ import sqlalchemy as sa
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tracecat.agent.catalog.server_facts import resolve_catalog_row_facts
+from tracecat.agent.catalog.server_facts import (
+    resolve_catalog_row_facts,
+    uses_catalog_metadata_prices,
+)
 from tracecat.agent.catalog.types import (
     MODEL_REFERENCE_METADATA_KEYS,
     CatalogModelFacts,
@@ -146,7 +149,7 @@ async def query_selected_model_facts(
             AgentCatalog.model_provider,
             AgentCatalog.model_name,
             AgentCatalog.model_metadata,
-            AgentCatalog.matched_base_model,
+            AgentCatalog.matched_model_id,
         ).where(
             sa.or_(*(selected_model_row(key) for key in dict.fromkeys(keys))),
             visible_to_organization(org_id),
@@ -160,14 +163,17 @@ async def query_selected_model_facts(
         provider,
         name,
         metadata,
-        matched_base_model,
+        matched_model_id,
     ) in rows.tuples().all():
-        facts = replace(
-            resolve_catalog_row_facts(metadata, matched_base_model=matched_base_model),
-            target_model_name=(
-                catalog_target_model_name(provider, metadata) or matched_base_model
+        facts = resolve_catalog_row_facts(
+            metadata,
+            matched_model_id=matched_model_id,
+            uses_metadata_prices=uses_catalog_metadata_prices(
+                organization_id, provider
             ),
         )
+        if cloud_target := catalog_target_model_name(provider, metadata):
+            facts = replace(facts, target_model_name=cloud_target)
         facts_by_id[row_id] = facts
         if organization_id is None:
             platform_facts_by_model[ModelKey(provider, name)] = facts

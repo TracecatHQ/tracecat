@@ -1514,7 +1514,7 @@ export const $AgentCatalogRead = {
       ],
       title: "Model Metadata",
     },
-    matched_base_model: {
+    matched_model_id: {
       anyOf: [
         {
           type: "string",
@@ -1523,17 +1523,12 @@ export const $AgentCatalogRead = {
           type: "null",
         },
       ],
-      title: "Matched Base Model",
+      title: "Matched Model Id",
     },
-    matched_base_model_source: {
-      anyOf: [
-        {
-          $ref: "#/components/schemas/ModelMatchSource",
-        },
-        {
-          type: "null",
-        },
-      ],
+    match_suggestions_dismissed: {
+      type: "boolean",
+      title: "Match Suggestions Dismissed",
+      default: false,
     },
     lifecycle: {
       anyOf: [
@@ -18997,7 +18992,7 @@ export const $CatalogModelMatchRead = {
       type: "string",
       title: "Model Name",
     },
-    matched_base_model: {
+    matched_model_id: {
       anyOf: [
         {
           type: "string",
@@ -19006,17 +19001,12 @@ export const $CatalogModelMatchRead = {
           type: "null",
         },
       ],
-      title: "Matched Base Model",
+      title: "Matched Model Id",
     },
-    matched_base_model_source: {
-      anyOf: [
-        {
-          $ref: "#/components/schemas/ModelMatchSource",
-        },
-        {
-          type: "null",
-        },
-      ],
+    match_suggestions_dismissed: {
+      type: "boolean",
+      title: "Match Suggestions Dismissed",
+      default: false,
     },
     matched_entry: {
       anyOf: [
@@ -34913,7 +34903,14 @@ export const $ModelMatchCandidateRead = {
       title: "Name",
     },
     score: {
-      type: "number",
+      anyOf: [
+        {
+          type: "number",
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Score",
     },
     input_cost_per_token: {
@@ -34981,18 +34978,10 @@ export const $ModelMatchCandidateRead = {
     },
   },
   type: "object",
-  required: ["match_id", "score"],
+  required: ["match_id"],
   title: "ModelMatchCandidateRead",
   description:
-    "One ranked bundled model suggestion (provider-specific when available) for a custom row.",
-} as const
-
-export const $ModelMatchSource = {
-  type: "string",
-  enum: ["manual", "cleared"],
-  title: "ModelMatchSource",
-  description:
-    "How a custom-provider catalog row's bundled model match was set.",
+    "One bundled model entry (confirmed match or ranked suggestion) for a custom row.",
 } as const
 
 export const $ModelSecretConfig = {
@@ -63007,7 +62996,7 @@ export const $WorkspaceAgentModelCandidate = {
       ],
       title: "Model Metadata",
     },
-    matched_base_model: {
+    matched_model_id: {
       anyOf: [
         {
           type: "string",
@@ -63016,17 +63005,12 @@ export const $WorkspaceAgentModelCandidate = {
           type: "null",
         },
       ],
-      title: "Matched Base Model",
+      title: "Matched Model Id",
     },
-    matched_base_model_source: {
-      anyOf: [
-        {
-          $ref: "#/components/schemas/ModelMatchSource",
-        },
-        {
-          type: "null",
-        },
-      ],
+    match_suggestions_dismissed: {
+      type: "boolean",
+      title: "Match Suggestions Dismissed",
+      default: false,
     },
     custom_provider_name: {
       anyOf: [
@@ -63237,7 +63221,7 @@ export const $WorkspaceAgentModelRead = {
       ],
       title: "Model Metadata",
     },
-    matched_base_model: {
+    matched_model_id: {
       anyOf: [
         {
           type: "string",
@@ -63246,17 +63230,12 @@ export const $WorkspaceAgentModelRead = {
           type: "null",
         },
       ],
-      title: "Matched Base Model",
+      title: "Matched Model Id",
     },
-    matched_base_model_source: {
-      anyOf: [
-        {
-          $ref: "#/components/schemas/ModelMatchSource",
-        },
-        {
-          type: "null",
-        },
-      ],
+    match_suggestions_dismissed: {
+      type: "boolean",
+      title: "Match Suggestions Dismissed",
+      default: false,
     },
     custom_provider_name: {
       anyOf: [

@@ -467,8 +467,8 @@ export type AgentCatalogRead = {
   model_metadata: {
     [key: string]: unknown
   } | null
-  matched_base_model?: string | null
-  matched_base_model_source?: ModelMatchSource | null
+  matched_model_id?: string | null
+  match_suggestions_dismissed?: boolean
   /**
    * Deprecation of a platform model; ``None`` while it is current.
    */
@@ -5482,8 +5482,8 @@ export type CatalogModelMatchRead = {
   catalog_id: string
   model_provider: string
   model_name: string
-  matched_base_model?: string | null
-  matched_base_model_source?: ModelMatchSource | null
+  matched_model_id?: string | null
+  match_suggestions_dismissed?: boolean
   matched_entry?: ModelMatchCandidateRead | null
   suggestions?: Array<ModelMatchCandidateRead>
 }
@@ -11049,7 +11049,7 @@ export type ModelLifecycleRead = {
 export type ModelLifecycleStatus = "deprecated" | "retired"
 
 /**
- * One ranked bundled model suggestion (provider-specific when available) for a custom row.
+ * One bundled model entry (confirmed match or ranked suggestion) for a custom row.
  */
 export type ModelMatchCandidateRead = {
   match_id: string
@@ -11058,7 +11058,7 @@ export type ModelMatchCandidateRead = {
   provider_name?: string | null
   provider_model_id?: string | null
   name?: string | null
-  score: number
+  score?: number | null
   input_cost_per_token?: number | null
   output_cost_per_token?: number | null
   has_long_context_pricing?: boolean
@@ -11066,11 +11066,6 @@ export type ModelMatchCandidateRead = {
   max_output_tokens?: number | null
   reasoning_levels?: Array<ReasoningLevel> | null
 }
-
-/**
- * How a custom-provider catalog row's bundled model match was set.
- */
-export type ModelMatchSource = "manual" | "cleared"
 
 export type ModelSecretConfig = {
   required?: Array<string>
@@ -19826,8 +19821,8 @@ export type WorkspaceAgentModelCandidate = {
   model_metadata: {
     [key: string]: unknown
   } | null
-  matched_base_model?: string | null
-  matched_base_model_source?: ModelMatchSource | null
+  matched_model_id?: string | null
+  match_suggestions_dismissed?: boolean
   custom_provider_name?: string | null
   /**
    * Deprecation of a platform model; ``None`` while it is current.
@@ -19886,8 +19881,8 @@ export type WorkspaceAgentModelRead = {
   model_metadata: {
     [key: string]: unknown
   } | null
-  matched_base_model?: string | null
-  matched_base_model_source?: ModelMatchSource | null
+  matched_model_id?: string | null
+  match_suggestions_dismissed?: boolean
   custom_provider_name?: string | null
   custom_provider_base_url?: string | null
   /**

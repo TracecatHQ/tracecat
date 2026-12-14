@@ -9,8 +9,12 @@ from litellm.litellm_core_utils.llm_cost_calc.utils import generic_cost_per_toke
 from litellm.types.utils import ModelInfo, PromptTokensDetailsWrapper, Usage
 
 from tests.unit.test_claude_code_reasoning import _platform_models
-from tracecat.agent.usage import service as usage_service
-from tracecat.agent.usage.service import cost_at_catalog_rates
+from tracecat.agent.usage import pricing as usage_pricing
+from tracecat.agent.usage.pricing import (
+    cost_at_catalog_rates,
+    has_long_context_tier,
+    is_priceable_rates,
+)
 from tracecat.agent.usage.types import LLMUsage
 
 _BASE = {"input_cost_per_token": 1e-6, "output_cost_per_token": 2e-6}
@@ -101,7 +105,7 @@ def test_cost_applies_tier_rates_and_falls_back_missing_tier_fields_to_base() ->
     )
 
 
-def test_cost_rejects_metadata_with_two_thresholds_and_warns(
+def test_cost_rejects_metadata_with_two_thresholds_and_logs_debug(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     metadata = {
@@ -109,14 +113,26 @@ def test_cost_rejects_metadata_with_two_thresholds_and_warns(
         **_TIER_KEYS,
         "input_cost_per_token_above_200k_tokens": 4e-6,
     }
-    warning = MagicMock()
-    monkeypatch.setattr(usage_service.logger, "warning", warning)
+    debug_log = MagicMock()
+    monkeypatch.setattr(usage_pricing.logger, "debug", debug_log)
 
+    assert is_priceable_rates(metadata) is False
+    assert has_long_context_tier(metadata) is False
     assert (
         cost_at_catalog_rates(LLMUsage(input_tokens=10, output_tokens=5), metadata)
         is None
     )
-    warning.assert_called_once()
+    debug_log.assert_called_once()
+
+
+def test_is_priceable_rates_matches_cost_requirements() -> None:
+    assert is_priceable_rates(_BASE) is True
+    assert has_long_context_tier(_BASE) is False
+    assert is_priceable_rates({**_BASE, **_TIER_KEYS}) is True
+    assert has_long_context_tier({**_BASE, **_TIER_KEYS}) is True
+    assert is_priceable_rates({"input_cost_per_token": 1e-6}) is False
+    assert is_priceable_rates({"output_cost_per_token": 2e-6}) is False
+    assert is_priceable_rates(None) is False
 
 
 def test_cost_ignores_threshold_without_an_input_rate() -> None:

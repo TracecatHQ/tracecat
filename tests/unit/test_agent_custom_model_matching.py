@@ -4,29 +4,35 @@ import httpx
 import pytest
 
 from tracecat.agent.catalog.custom_matching import (
-    suggest_custom_base_model,
+    candidate_from_profile,
     suggest_custom_base_model_candidates,
     suggest_top_custom_model_match,
 )
 from tracecat.agent.catalog.enums import ReasoningLevel
+from tracecat.agent.catalog.reasoning import reads_anthropic_thinking
 from tracecat.agent.catalog.server_facts import (
     extract_server_reported_facts,
     resolve_catalog_row_facts,
+)
+from tracecat.agent.catalog.snapshot import (
+    load_provider_matching_models,
+    resolve_match_target_profile,
 )
 from tracecat.agent.provider.discovery import enrich_discovered_gateway_models
 
 
 def test_openrouter_slug_matches_known_model_without_admin_input() -> None:
-    suggested = suggest_custom_base_model(
+    suggested = suggest_top_custom_model_match(
         "openrouter",
         "anthropic/claude-sonnet-4.6",
         {"id": "anthropic/claude-sonnet-4.6"},
     )
-    assert suggested == "anthropic/claude-sonnet-4-6"
+    assert suggested is not None
+    assert suggested.base_model == "anthropic/claude-sonnet-4-6"
 
     facts = resolve_catalog_row_facts(
         {"id": "anthropic/claude-sonnet-4.6"},
-        matched_base_model=suggested,
+        matched_model_id=suggested.match_id,
     )
     assert facts.max_input_tokens is not None and facts.max_input_tokens >= 200_000
     assert facts.max_output_tokens is not None and facts.max_output_tokens > 0
@@ -39,10 +45,11 @@ def test_openrouter_slug_matches_known_model_without_admin_input() -> None:
 def test_vllm_root_hf_repo_suggests_base_model() -> None:
     metadata = {"id": "prod-qwen", "root": "Qwen/Qwen3-32B", "max_model_len": 32_768}
 
-    suggested = suggest_custom_base_model("vllm", "prod-qwen", metadata)
-    assert suggested == "alibaba/qwen3-32b"
+    suggested = suggest_top_custom_model_match("vllm", "prod-qwen", metadata)
+    assert suggested is not None
+    assert suggested.base_model == "alibaba/qwen3-32b"
 
-    facts = resolve_catalog_row_facts(metadata, matched_base_model=suggested)
+    facts = resolve_catalog_row_facts(metadata, matched_model_id=suggested.match_id)
     assert facts.max_input_tokens == 32_768
     assert facts.max_output_tokens == 16_384
 
@@ -50,16 +57,18 @@ def test_vllm_root_hf_repo_suggests_base_model() -> None:
 def test_vllm_recognized_root_takes_precedence_over_compatibility_alias() -> None:
     metadata = {"id": "gpt-4o", "root": "Qwen/Qwen3-32B", "max_model_len": 32_768}
 
-    suggested = suggest_custom_base_model("vllm", "gpt-4o", metadata)
-    assert suggested == "alibaba/qwen3-32b"
+    suggested = suggest_top_custom_model_match("vllm", "gpt-4o", metadata)
+    assert suggested is not None
+    assert suggested.base_model == "alibaba/qwen3-32b"
 
     candidates = suggest_custom_base_model_candidates(
         "vllm", "gpt-4o", metadata, limit=5
     )
     assert candidates[0].base_model == "alibaba/qwen3-32b"
+    assert candidates[0] == suggested
     assert all(c.base_model != "openai/gpt-4o" for c in candidates)
 
-    facts = resolve_catalog_row_facts(metadata, matched_base_model=suggested)
+    facts = resolve_catalog_row_facts(metadata, matched_model_id=suggested.match_id)
     assert facts.supports_reasoning is True
     assert facts.reasoning_levels != (ReasoningLevel.OFF,)
     assert facts.max_input_tokens == 32_768
@@ -69,11 +78,12 @@ def test_vllm_recognized_root_takes_precedence_over_compatibility_alias() -> Non
 def test_vllm_unrecognized_local_root_falls_back_to_served_model_name() -> None:
     metadata = {"id": "qwen3-32b", "root": "/models/v2"}
 
-    suggested = suggest_custom_base_model("vllm", "qwen3-32b", metadata)
-    assert suggested == "alibaba/qwen3-32b"
+    suggested = suggest_top_custom_model_match("vllm", "qwen3-32b", metadata)
+    assert suggested is not None
+    assert suggested.base_model == "alibaba/qwen3-32b"
 
 
-_AUTO_MATCH_BATTERY: tuple[tuple[str, str, str | None], ...] = (
+_SUGGESTION_MATCH_BATTERY: tuple[tuple[str, str, str | None], ...] = (
     ("ollama", "qwen3:32b", "alibaba/qwen3-32b"),
     ("ollama", "llama3:8b", None),
     ("ollama", "llama3", None),
@@ -403,14 +413,13 @@ _AUTO_MATCH_BATTERY: tuple[tuple[str, str, str | None], ...] = (
 
 @pytest.mark.parametrize(
     ("provider", "model_name", "expected"),
-    _AUTO_MATCH_BATTERY,
+    _SUGGESTION_MATCH_BATTERY,
 )
-def test_custom_auto_match_battery(
+def test_custom_model_suggestion_battery(
     provider: str, model_name: str, expected: str | None
 ) -> None:
-    assert (
-        suggest_custom_base_model(provider, model_name, {"id": model_name}) == expected
-    )
+    top = suggest_top_custom_model_match(provider, model_name, {"id": model_name})
+    assert (top.base_model if top is not None else None) == expected
 
 
 def test_partial_variant_names_remain_manual_suggestions() -> None:
@@ -430,6 +439,13 @@ def test_candidates_are_ranked_and_bounded() -> None:
     assert candidates[0].base_model == "alibaba/qwen3-32b"
     assert candidates[0].match_id != ""
     assert candidates[0].provider_slug is not None
+    # Default top suggestion always matches the first entry of the ranked candidate list.
+    assert (
+        suggest_top_custom_model_match(
+            "vllm", "Qwen/Qwen3-32B", {"id": "Qwen/Qwen3-32B"}
+        )
+        == candidates[0]
+    )
 
 
 def test_top_suggestion_and_provider_search_query() -> None:
@@ -460,32 +476,110 @@ def test_top_suggestion_and_provider_search_query() -> None:
 
 
 def test_resolve_catalog_row_facts_prices_only_confirmed_provider_matches() -> None:
-    # Unmatched custom row is unpriced even when its name resembles a known model.
+    # Unmatched custom row is unpriced even when server metadata includes rate keys,
+    # and rate keys in metadata do not block raw vLLM limit extraction.
     unmatched = resolve_catalog_row_facts(
-        {"id": "gpt-5.4", "max_model_len": 100_000},
-        matched_base_model=None,
+        {
+            "id": "gpt-5.4",
+            "max_model_len": 100_000,
+            "input_cost_per_token": 0.5,
+            "output_cost_per_token": 0.5,
+        },
+        matched_model_id=None,
     )
     assert unmatched.price_rates is None
     assert unmatched.max_input_tokens == 100_000
 
+    # A stored match that no longer exists in the bundled snapshot gives no price.
+    vanished = resolve_catalog_row_facts(
+        {"id": "gpt-5.4", "input_cost_per_token": 0.5, "output_cost_per_token": 0.5},
+        matched_model_id="gone:model",
+    )
+    assert vanished.price_rates is None
+    assert vanished.target_model_name is None
+
     # Provider-specific matches carry distinct provider rates and long-context tiers.
+    openai_profile = resolve_match_target_profile("openai:gpt-5.4")
+    bedrock_profile = resolve_match_target_profile("amazon-bedrock:openai.gpt-5.4")
+    assert openai_profile is not None and openai_profile.price is not None
+    assert bedrock_profile is not None and bedrock_profile.price is not None
+
     openai_facts = resolve_catalog_row_facts(
         {"id": "corp-gpt54", "max_model_len": 100_000},
-        matched_base_model="openai:gpt-5.4",
+        matched_model_id="openai:gpt-5.4",
     )
     bedrock_facts = resolve_catalog_row_facts(
         {"id": "corp-gpt54", "max_model_len": 100_000},
-        matched_base_model="amazon-bedrock:openai.gpt-5.4",
+        matched_model_id="amazon-bedrock:openai.gpt-5.4",
     )
-    assert openai_facts.price_rates is not None
-    assert bedrock_facts.price_rates is not None
-    assert openai_facts.price_rates["input_cost_per_token"] == pytest.approx(2.5e-6)
-    assert bedrock_facts.price_rates["input_cost_per_token"] == pytest.approx(2.75e-6)
-    assert "input_cost_per_token_above_272k_tokens" in openai_facts.price_rates
-    assert "input_cost_per_token_above_272k_tokens" in bedrock_facts.price_rates
+    assert openai_facts.price_rates == dict(openai_profile.price)
+    assert bedrock_facts.price_rates == dict(bedrock_profile.price)
     # Server-reported limit still wins over matched provider entry.
     assert openai_facts.max_input_tokens == 100_000
     assert bedrock_facts.max_input_tokens == 100_000
+
+
+def test_claude_detection_uses_matched_profile_base_model() -> None:
+    # Reseller entry whose model ID does not say "claude" but whose base model is Claude.
+    duo_facts = resolve_catalog_row_facts(
+        {"id": "corp-duo"},
+        matched_model_id="gitlab:duo-chat-sonnet-4-6",
+    )
+    assert duo_facts.target_model_name == "anthropic/claude-sonnet-4-6"
+    assert reads_anthropic_thinking(
+        model_provider="custom-model-provider",
+        model_name=duo_facts.target_model_name or "corp-duo",
+    )
+
+    # Non-Claude match or vanished match containing "claude" is not treated as Claude.
+    non_claude = resolve_catalog_row_facts(
+        {"id": "corp-alias"},
+        matched_model_id="amazon-bedrock:qwen.qwen3-32b-v1:0",
+    )
+    assert non_claude.target_model_name == "alibaba/qwen3-32b"
+    assert not reads_anthropic_thinking(
+        model_provider="custom-model-provider",
+        model_name=non_claude.target_model_name or "corp-alias",
+    )
+
+    vanished_claude_slug = resolve_catalog_row_facts(
+        {"id": "corp-alias"},
+        matched_model_id="anthropic-proxy:not-a-real-model",
+    )
+    assert vanished_claude_slug.target_model_name is None
+    assert not reads_anthropic_thinking(
+        model_provider="custom-model-provider",
+        model_name=vanished_claude_slug.target_model_name or "corp-alias",
+    )
+
+
+def test_match_id_validation_rejects_traversal_and_preserves_cache_size() -> None:
+    before_size = load_provider_matching_models.cache_info().currsize
+    for bad_id in (
+        "../base_models:x",
+        "../../../../../../../../etc/passwd:y",
+        "/etc/x:y",
+        "../../catalog/__init__:z",
+        "unknown-provider-slug:model-1",
+    ):
+        assert resolve_match_target_profile(bad_id) is None
+    assert load_provider_matching_models.cache_info().currsize == before_size
+
+
+def test_unpriceable_multi_threshold_entry_shows_no_price_and_resolves_no_rates() -> (
+    None
+):
+    profile = resolve_match_target_profile("302ai:qwen3-max-2025-09-23")
+    assert profile is not None
+    candidate = candidate_from_profile(profile, score=1.0)
+    assert candidate.input_cost_per_token is None
+    assert candidate.output_cost_per_token is None
+    assert candidate.has_long_context_pricing is False
+
+    facts = resolve_catalog_row_facts(
+        {"id": "qwen3-max"}, matched_model_id=profile.match_id
+    )
+    assert facts.price_rates is None
 
 
 @pytest.mark.parametrize(
@@ -559,7 +653,7 @@ def test_server_reported_limits_win_over_matched_base_model() -> None:
         "max_model_len": 32_768,
     }
     linked_with_limit = resolve_catalog_row_facts(
-        vllm_with_limit, matched_base_model="alibaba/qwen3-32b"
+        vllm_with_limit, matched_model_id="alibaba/qwen3-32b"
     )
     assert linked_with_limit.max_input_tokens == 32_768
     # Unreported facts (such as output limit) still come from the matched base model.
@@ -567,12 +661,12 @@ def test_server_reported_limits_win_over_matched_base_model() -> None:
 
     vllm_without_limit = {"id": "custom/qwen3-32b"}
     linked_without_limit = resolve_catalog_row_facts(
-        vllm_without_limit, matched_base_model="alibaba/qwen3-32b"
+        vllm_without_limit, matched_model_id="alibaba/qwen3-32b"
     )
     assert linked_without_limit.max_input_tokens == 131_072
     assert linked_without_limit.max_output_tokens == 16_384
 
-    cleared = resolve_catalog_row_facts(vllm_with_limit, matched_base_model=None)
+    cleared = resolve_catalog_row_facts(vllm_with_limit, matched_model_id=None)
     assert cleared.max_input_tokens == 32_768
     assert cleared.max_output_tokens is None
 
@@ -597,7 +691,7 @@ def test_server_reported_wins_for_limits_only_and_base_model_wins_for_capabiliti
     }
     openrouter_meta = decode_discovered_model_metadata(openrouter_raw)
     openrouter_facts = resolve_catalog_row_facts(
-        openrouter_meta, matched_base_model="openai/gpt-5"
+        openrouter_meta, matched_model_id="openai/gpt-5"
     )
     assert openrouter_facts.reasoning_levels is not None
     assert len(openrouter_facts.reasoning_levels) >= 4
@@ -620,7 +714,7 @@ def test_server_reported_wins_for_limits_only_and_base_model_wins_for_capabiliti
         ),
     }
     litellm_facts = resolve_catalog_row_facts(
-        litellm_meta, matched_base_model="openai/gpt-5"
+        litellm_meta, matched_model_id="openai/gpt-5"
     )
     assert litellm_facts.max_input_tokens == 8_000
     assert litellm_facts.supports_reasoning is True
@@ -629,7 +723,7 @@ def test_server_reported_wins_for_limits_only_and_base_model_wins_for_capabiliti
     assert len(litellm_facts.reasoning_levels) >= 4
 
     # Without a matched base model, server-reported capability flags apply directly.
-    unmatched = resolve_catalog_row_facts(litellm_meta, matched_base_model=None)
+    unmatched = resolve_catalog_row_facts(litellm_meta, matched_model_id=None)
     assert unmatched.max_input_tokens == 8_000
     assert unmatched.supports_reasoning is False
     assert unmatched.supports_vision is False

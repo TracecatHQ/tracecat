@@ -9,14 +9,12 @@ import functools
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, NamedTuple
 
-from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.catalog.snapshot import (
     ResolvedModelProfile,
     load_all_chat_provider_profiles,
     load_base_models,
-    load_provider_matching_models,
     lookup_provider_profile,
     max_input_tokens,
     non_empty_str,
@@ -24,9 +22,14 @@ from tracecat.agent.catalog.snapshot import (
     resolve_base_model_profile,
     resolve_match_target_profile,
 )
+from tracecat.agent.catalog.types import ModelMatchCandidateRead
+from tracecat.agent.usage.pricing import has_long_context_tier, is_priceable_rates
 
+_EXACT_MATCH_SCORE = 1.0
 _CANDIDATE_MIN_SCORE = 0.45
 _PARTIAL_MATCH_SCORE_CAP = 0.80
+_SEARCH_PARTIAL_SCORE = 0.75
+_SECONDARY_BASE_PROVIDER_LIMIT = 3
 
 _SIZE_TOKEN_RE = re.compile(r"^\d+(?:\.\d+)?[bm]$")
 _DATE_TOKEN_RE = re.compile(r"^\d{8}$")
@@ -48,23 +51,20 @@ _LAB_TO_PROVIDER_SLUG: dict[str, str] = {
 }
 
 
-@dataclass(frozen=True, slots=True)
-class ModelMatchCandidate:
-    """One ranked bundled model suggestion (provider-specific when available)."""
+class _ProviderRank(NamedTuple):
+    unpriced: int
+    preferred_provider: int
+    exact_model_id: int
+    provider_slug: str
+    provider_model_id: str
 
-    match_id: str
-    base_model: str | None
-    name: str | None
-    score: float
-    provider_slug: str | None = None
-    provider_name: str | None = None
-    provider_model_id: str | None = None
-    input_cost_per_token: float | None = None
-    output_cost_per_token: float | None = None
-    has_long_context_pricing: bool = False
-    max_input_tokens: int | None = None
-    max_output_tokens: int | None = None
-    reasoning_levels: tuple[ReasoningLevel, ...] | None = None
+
+class _SearchRank(NamedTuple):
+    exact_hit: int
+    pricing_tier: int
+    provider_hit: int
+    provider_slug: str
+    entry_id: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,31 +81,41 @@ class _BaseModelIndex:
 
 
 def candidate_from_profile(
-    profile: ResolvedModelProfile, *, score: float = 1.0
-) -> ModelMatchCandidate:
-    """Build a display/API ``ModelMatchCandidate`` from a resolved bundled profile."""
-    price = profile.price or {}
-    return ModelMatchCandidate(
+    profile: ResolvedModelProfile, *, score: float | None = None
+) -> ModelMatchCandidateRead:
+    """Build a ``ModelMatchCandidateRead`` from a resolved bundled profile.
+
+    Pricing fields are populated only when ``is_priceable_rates`` passes so the
+    shown rates always match what ``cost_at_catalog_rates`` will charge.
+    """
+    price = profile.price if is_priceable_rates(profile.price) else None
+    return ModelMatchCandidateRead(
         match_id=profile.match_id,
         base_model=profile.base_model,
         name=profile.facts.name,
-        score=round(score, 4),
+        score=round(score, 4) if score is not None else None,
         provider_slug=profile.provider_slug,
         provider_name=profile.provider_name,
         provider_model_id=profile.provider_model_id,
-        input_cost_per_token=price.get("input_cost_per_token"),
-        output_cost_per_token=price.get("output_cost_per_token"),
-        has_long_context_pricing=any("_above_" in key for key in price),
+        input_cost_per_token=price.get("input_cost_per_token") if price else None,
+        output_cost_per_token=price.get("output_cost_per_token") if price else None,
+        has_long_context_pricing=has_long_context_tier(price),
         max_input_tokens=max_input_tokens(profile.facts),
         max_output_tokens=profile.facts.output_limit,
-        reasoning_levels=profile.facts.reasoning_levels,
+        reasoning_levels=(
+            list(profile.facts.reasoning_levels)
+            if profile.facts.reasoning_levels is not None
+            else None
+        ),
     )
 
 
-def resolve_match_candidate(match_id: str) -> ModelMatchCandidate | None:
-    """Resolve a stored ``match_id`` into its display candidate with provider and rates."""
+def resolve_match_candidate(match_id: str | None) -> ModelMatchCandidateRead | None:
+    """Resolve a stored ``match_id`` into its display entry with provider and rates."""
+    if not match_id:
+        return None
     profile = resolve_match_target_profile(match_id)
-    return candidate_from_profile(profile, score=1.0) if profile is not None else None
+    return candidate_from_profile(profile) if profile is not None else None
 
 
 def _strip_quant_and_tag_parts(raw: str) -> str:
@@ -296,74 +306,20 @@ def _candidate_queries(
 
 def _preferred_provider_slugs(model_provider: str, base_model: str) -> tuple[str, ...]:
     lab = base_model.partition("/")[0]
-    canonical_lab_slug = _LAB_TO_PROVIDER_SLUG.get(lab, lab)
-    ordered: list[str] = []
-    if model_provider == "openrouter":
-        ordered.append("openrouter")
-    if canonical_lab_slug not in ordered:
-        ordered.append(canonical_lab_slug)
-    if "openrouter" not in ordered:
-        ordered.append("openrouter")
-    return tuple(ordered)
-
-
-def _find_entry_in_provider(
-    provider_slug: str,
-    base_model: str,
-    *,
-    preferred_model_id: str | None = None,
-) -> ResolvedModelProfile | None:
-    """Find the best entry for ``base_model`` inside one bundled provider file."""
-    models = load_provider_matching_models(provider_slug)
-    if not models:
-        return None
-    if preferred_model_id:
-        direct = lookup_provider_profile(provider_slug, preferred_model_id)
-        if direct is not None and direct.base_model == base_model:
-            return direct
-    suffix = base_model.partition("/")[2].lower()
-    matching = [p for p in models.values() if p.base_model == base_model]
-    if not matching:
-        return None
-    matching.sort(
-        key=lambda p: (
-            p.price is None,
-            (p.provider_model_id or "").lower() != suffix,
-            p.provider_model_id or "",
-        )
+    canonical = _LAB_TO_PROVIDER_SLUG.get(lab, lab)
+    candidates = (
+        "openrouter" if model_provider == "openrouter" else None,
+        canonical,
+        "openrouter",
     )
-    return matching[0]
-
-
-def _pick_preferred_profile_for_base(
-    model_provider: str,
-    base_model: str,
-    *,
-    raw_model_name: str | None = None,
-) -> ResolvedModelProfile | None:
-    """Choose the best provider-specific bundled profile for ``base_model`` without scanning all files first."""
-    for slug in _preferred_provider_slugs(model_provider, base_model):
-        preferred_id = raw_model_name if slug == model_provider else None
-        entry = _find_entry_in_provider(
-            slug, base_model, preferred_model_id=preferred_id
-        )
-        if entry is not None and entry.price is not None:
-            return entry
-    # Fall back to any priced provider entry in the full bundled catalog.
-    all_entries = provider_profiles_by_base_model().get(base_model, ())
-    priced = [entry for entry in all_entries if entry.price is not None]
-    if priced:
-        priced.sort(key=lambda p: (p.provider_slug or "", p.provider_model_id or ""))
-        return priced[0]
-    # No priced provider entry exists: fall back to canonical base model (limits/reasoning only).
-    return resolve_base_model_profile(base_model)
+    return tuple(dict.fromkeys(slug for slug in candidates if slug))
 
 
 def _provider_sort_key(
     profile: ResolvedModelProfile,
     preferred_slugs: tuple[str, ...],
     raw_model_name: str | None,
-) -> tuple[int, int, int, str, str]:
+) -> _ProviderRank:
     slug = profile.provider_slug or ""
     try:
         pref_rank = preferred_slugs.index(slug)
@@ -376,50 +332,13 @@ def _provider_sort_key(
         and profile.provider_model_id.lower() == raw_model_name.lower()
         else 1
     )
-    return (
-        0 if profile.price is not None else 1,
-        pref_rank,
-        exact_id,
-        slug,
-        profile.provider_model_id or "",
+    return _ProviderRank(
+        unpriced=0 if is_priceable_rates(profile.price) else 1,
+        preferred_provider=pref_rank,
+        exact_model_id=exact_id,
+        provider_slug=slug,
+        provider_model_id=profile.provider_model_id or "",
     )
-
-
-def suggest_custom_base_model(
-    model_provider: str,
-    model_name: str,
-    metadata: Mapping[str, Any] | None = None,
-) -> str | None:
-    """Return a unique high-confidence canonical ``base_model`` suggestion, else None.
-
-    Suggestions are advisory only and are never applied automatically.
-    """
-    meta = metadata or {}
-    root_query, alias_queries = _candidate_queries(model_name, meta)
-    if root_query and (root_match := _exact_match_query(model_provider, root_query)):
-        return root_match
-    matches = [
-        found
-        for query in alias_queries
-        if (found := _exact_match_query(model_provider, query)) is not None
-    ]
-    unique = list(dict.fromkeys(matches))
-    return unique[0] if len(unique) == 1 else None
-
-
-def suggest_top_custom_model_match(
-    model_provider: str,
-    model_name: str,
-    metadata: Mapping[str, Any] | None = None,
-) -> ModelMatchCandidate | None:
-    """Return the top high-confidence provider-specific suggestion for an unmatched row, else None."""
-    base_model = suggest_custom_base_model(model_provider, model_name, metadata)
-    if base_model is None:
-        return None
-    profile = _pick_preferred_profile_for_base(
-        model_provider, base_model, raw_model_name=model_name
-    )
-    return candidate_from_profile(profile, score=1.0) if profile is not None else None
 
 
 def _search_bundled_match_candidates(
@@ -427,13 +346,13 @@ def _search_bundled_match_candidates(
     *,
     model_provider: str,
     limit: int,
-) -> list[ModelMatchCandidate]:
+) -> list[ModelMatchCandidateRead]:
     """Search across all bundled provider entries and unpriced base models."""
     needle = query.strip().lower()
     if not needle:
         return []
     terms = [term for term in re.split(r"\s+", needle) if term]
-    matches: list[tuple[tuple[int, int, int, str, str], ResolvedModelProfile]] = []
+    matches: list[tuple[_SearchRank, ResolvedModelProfile]] = []
 
     by_base = provider_profiles_by_base_model()
     for profile in load_all_chat_provider_profiles():
@@ -462,16 +381,14 @@ def _search_bundled_match_candidates(
             )
             else 1
         )
-        provider_hit = 0 if profile.provider_slug == model_provider else 1
-        priced_rank = 0 if profile.price is not None else 1
         matches.append(
             (
-                (
-                    exact_hit,
-                    priced_rank,
-                    provider_hit,
-                    profile.provider_slug or "",
-                    profile.provider_model_id or "",
+                _SearchRank(
+                    exact_hit=exact_hit,
+                    pricing_tier=0 if is_priceable_rates(profile.price) else 1,
+                    provider_hit=0 if profile.provider_slug == model_provider else 1,
+                    provider_slug=profile.provider_slug or "",
+                    entry_id=profile.provider_model_id or "",
                 ),
                 profile,
             )
@@ -487,13 +404,26 @@ def _search_bundled_match_candidates(
         profile = resolve_base_model_profile(base_id)
         if profile is None:
             continue
-        exact_hit = 0 if needle == base_id.lower() else 1
-        matches.append(((exact_hit, 2, 1, "", base_id), profile))
+        matches.append(
+            (
+                _SearchRank(
+                    exact_hit=0 if needle == base_id.lower() else 1,
+                    pricing_tier=2,
+                    provider_hit=1,
+                    provider_slug="",
+                    entry_id=base_id,
+                ),
+                profile,
+            )
+        )
 
     matches.sort(key=lambda item: item[0])
     return [
-        candidate_from_profile(profile, score=1.0 if key[0] == 0 else 0.75)
-        for key, profile in matches[:limit]
+        candidate_from_profile(
+            profile,
+            score=_EXACT_MATCH_SCORE if rank.exact_hit == 0 else _SEARCH_PARTIAL_SCORE,
+        )
+        for rank, profile in matches[:limit]
     ]
 
 
@@ -504,7 +434,7 @@ def suggest_custom_base_model_candidates(
     *,
     query: str | None = None,
     limit: int = 20,
-) -> list[ModelMatchCandidate]:
+) -> list[ModelMatchCandidateRead]:
     """Return ranked provider-specific bundled model suggestions for a custom-provider row."""
     if query and query.strip():
         return _search_bundled_match_candidates(
@@ -523,10 +453,12 @@ def suggest_custom_base_model_candidates(
         else ([root_query] if root_query else []) + alias_queries
     )
 
+    exact_hits: list[str] = []
     best_scores: dict[str, float] = {}
     for q in queries:
         if exact_id := _exact_match_query(model_provider, q):
-            best_scores[exact_id] = 1.0
+            if exact_id not in exact_hits:
+                exact_hits.append(exact_id)
         q_tokens, q_sizes = _tokenize_model_name(q)
         if not q_tokens:
             continue
@@ -535,12 +467,21 @@ def suggest_custom_base_model_candidates(
             if score >= _CANDIDATE_MIN_SCORE and score > best_scores.get(base_id, 0.0):
                 best_scores[base_id] = score
 
+    # Only a unique unambiguous exact match earns ``_EXACT_MATCH_SCORE`` (1.0).
+    if len(exact_hits) == 1:
+        best_scores[exact_hits[0]] = _EXACT_MATCH_SCORE
+    else:
+        for exact_id in exact_hits:
+            best_scores[exact_id] = max(
+                best_scores.get(exact_id, 0.0), _PARTIAL_MATCH_SCORE_CAP
+            )
+
     if not best_scores:
         return []
 
     ranked_bases = sorted(best_scores.items(), key=lambda item: (-item[1], item[0]))
     by_base = provider_profiles_by_base_model()
-    results: list[ModelMatchCandidate] = []
+    results: list[ModelMatchCandidateRead] = []
     seen_match_ids: set[str] = set()
 
     for idx, (base_id, score) in enumerate(ranked_bases):
@@ -557,9 +498,12 @@ def suggest_custom_base_model_candidates(
         provider_entries.sort(
             key=lambda p: _provider_sort_key(p, preferred_slugs, model_name)
         )
-        # For the top matched base model (especially high-confidence), expose multiple
-        # provider entries so the user can choose their billing provider's rates.
-        per_base_cap = max(1, limit - len(results)) if idx == 0 and score >= 1.0 else 3
+        # Expose multiple provider entries for the top exact match so users can pick billing rates.
+        per_base_cap = (
+            max(1, limit - len(results))
+            if idx == 0 and score >= _EXACT_MATCH_SCORE
+            else _SECONDARY_BASE_PROVIDER_LIMIT
+        )
         for profile in provider_entries[:per_base_cap]:
             if len(results) >= limit:
                 break
@@ -568,3 +512,16 @@ def suggest_custom_base_model_candidates(
             seen_match_ids.add(profile.match_id)
             results.append(candidate_from_profile(profile, score=score))
     return results
+
+
+def suggest_top_custom_model_match(
+    model_provider: str,
+    model_name: str,
+    metadata: Mapping[str, Any] | None = None,
+) -> ModelMatchCandidateRead | None:
+    """Return the first ranked candidate when it is a unique exact match, else None."""
+    candidates = suggest_custom_base_model_candidates(
+        model_provider, model_name, metadata, limit=1
+    )
+    top = candidates[0] if candidates else None
+    return top if top is not None and top.score == _EXACT_MATCH_SCORE else None

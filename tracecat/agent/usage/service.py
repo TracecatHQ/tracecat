@@ -1,19 +1,23 @@
 """Record LLM calls in the agent usage ledger and their sessions' totals."""
 
 import asyncio
-import re
 import uuid
-from collections.abc import Mapping
 from decimal import Decimal
-from typing import Any
 
 from sqlalchemy import Insert, and_, func, insert, or_, select, text
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 
-from tracecat.agent.catalog.server_facts import resolve_catalog_row_facts
-from tracecat.agent.catalog.types import TOKEN_RATE_METADATA_KEYS
+from tracecat.agent.catalog.server_facts import (
+    resolve_catalog_row_facts,
+    uses_catalog_metadata_prices,
+)
 from tracecat.agent.metrics import record_usage_record_failure
-from tracecat.agent.usage.parsers import finite_number
+from tracecat.agent.usage.pricing import (
+    cost_at_catalog_rates,
+)
+from tracecat.agent.usage.pricing import (
+    long_context_tiers as _long_context_tiers,
+)
 from tracecat.agent.usage.types import LLMCallTarget, LLMUsage, LLMUsageAttribution
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
@@ -38,89 +42,13 @@ _TOTAL_COLUMNS = (
     "cache_write_tokens",
     "cost_usd",
 )
-# Catalog long-context rate keys, e.g. ``input_cost_per_token_above_200k_tokens``.
-_LONG_CONTEXT_RATE_KEY = re.compile(
-    rf"(?P<rate>{'|'.join(TOKEN_RATE_METADATA_KEYS)})"
-    r"_above_(?P<threshold>\d+)(?P<thousands>k?)_tokens"
-)
 
-
-def _rate_value(raw: object) -> Decimal | None:
-    number = finite_number(raw)
-    return Decimal(str(number)) if number is not None and number >= 0 else None
-
-
-def _rate(metadata: Mapping[str, Any], key: str) -> Decimal | None:
-    return _rate_value(metadata.get(key))
-
-
-def _long_context_tiers(
-    metadata: Mapping[str, Any],
-) -> dict[int, dict[str, Decimal]]:
-    """Collect valid long-context rate tiers keyed by threshold token count."""
-    tiers: dict[int, dict[str, Decimal]] = {}
-    for key, raw in metadata.items():
-        if (
-            not isinstance(key, str)
-            or (match := _LONG_CONTEXT_RATE_KEY.fullmatch(key)) is None
-        ):
-            continue
-        rate = _rate_value(raw)
-        if rate is None:
-            continue
-        threshold = int(match["threshold"]) * (1000 if match["thousands"] else 1)
-        if threshold <= 0:
-            continue
-        tiers.setdefault(threshold, {})[match["rate"]] = rate
-    return {
-        threshold: tier
-        for threshold, tier in tiers.items()
-        if "input_cost_per_token" in tier
-    }
-
-
-def cost_at_catalog_rates(
-    usage: LLMUsage, model_metadata: Mapping[str, Any]
-) -> Decimal | None:
-    """Price ``usage`` at a catalog row's per-token list rates.
-
-    A call whose total input exceeds the row's long-context threshold is priced
-    entirely at tier rates, falling back per token type to the base rate. A
-    missing cache rate falls back to the input rate in effect. Rows with more
-    than one threshold, or without both base input and output rates, return None.
-    """
-    tiers = _long_context_tiers(model_metadata)
-    if len(tiers) > 1:
-        logger.warning(
-            "Rejected catalog rates with more than one long-context threshold",
-            thresholds=sorted(tiers),
-        )
-        return None
-    input_rate = _rate(model_metadata, "input_cost_per_token")
-    output_rate = _rate(model_metadata, "output_cost_per_token")
-    if input_rate is None or output_rate is None:
-        return None
-    cache_read_rate = _rate(model_metadata, "cache_read_input_token_cost")
-    cache_write_rate = _rate(model_metadata, "cache_creation_input_token_cost")
-    if tiers:
-        threshold_tokens, tier_rates = next(iter(tiers.items()))
-        if usage.total_input_tokens > threshold_tokens:
-            input_rate = tier_rates.get("input_cost_per_token", input_rate)
-            output_rate = tier_rates.get("output_cost_per_token", output_rate)
-            cache_read_rate = tier_rates.get(
-                "cache_read_input_token_cost", cache_read_rate
-            )
-            cache_write_rate = tier_rates.get(
-                "cache_creation_input_token_cost", cache_write_rate
-            )
-    return (
-        usage.input_tokens * input_rate
-        + usage.output_tokens * output_rate
-        + usage.cache_read_tokens
-        * (input_rate if cache_read_rate is None else cache_read_rate)
-        + usage.cache_write_tokens
-        * (input_rate if cache_write_rate is None else cache_write_rate)
-    )
+__all__ = [
+    "AgentUsageService",
+    "_long_context_tiers",
+    "cost_at_catalog_rates",
+    "record_llm_usage",
+]
 
 
 def _add_to_session_usage(ledger_insert: Insert) -> Insert:
@@ -226,8 +154,10 @@ class AgentUsageService(BaseWorkspaceService):
         row = (
             await self.session.execute(
                 select(
+                    AgentCatalog.organization_id,
+                    AgentCatalog.model_provider,
                     AgentCatalog.model_metadata,
-                    AgentCatalog.matched_base_model,
+                    AgentCatalog.matched_model_id,
                 ).where(
                     AgentCatalog.id == catalog_id,
                     or_(
@@ -239,9 +169,13 @@ class AgentUsageService(BaseWorkspaceService):
         ).one_or_none()
         if row is None:
             return None
-        metadata, matched_base_model = row
+        organization_id, model_provider, metadata, matched_model_id = row
         facts = resolve_catalog_row_facts(
-            metadata, matched_base_model=matched_base_model
+            metadata,
+            matched_model_id=matched_model_id,
+            uses_metadata_prices=uses_catalog_metadata_prices(
+                organization_id, model_provider
+            ),
         )
         return (
             None

@@ -1,0 +1,131 @@
+"""Catalog per-token rate validation, long-context tiers, and LLM call cost calculation."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+from decimal import Decimal
+from typing import Any
+
+from tracecat.agent.catalog.types import TOKEN_RATE_METADATA_KEYS
+from tracecat.agent.usage.parsers import finite_number
+from tracecat.agent.usage.types import LLMUsage
+from tracecat.logger import logger
+
+# Catalog long-context rate keys, e.g. ``input_cost_per_token_above_200k_tokens``.
+_LONG_CONTEXT_RATE_KEY = re.compile(
+    rf"(?P<rate>{'|'.join(TOKEN_RATE_METADATA_KEYS)})"
+    r"_above_(?P<threshold>\d+)(?P<thousands>k?)_tokens"
+)
+
+
+def validate_rate_value(raw: object) -> Decimal | None:
+    """Validate a single non-negative finite per-token USD rate."""
+    number = finite_number(raw)
+    return Decimal(str(number)) if number is not None and number >= 0 else None
+
+
+def _rate(rates: Mapping[str, Any], key: str) -> Decimal | None:
+    return validate_rate_value(rates.get(key))
+
+
+def extract_catalog_rates(
+    metadata: Mapping[str, Any] | None,
+) -> dict[str, float] | None:
+    """Extract valid non-negative finite token-rate keys from catalog metadata."""
+    if not metadata:
+        return None
+    extracted: dict[str, float] = {}
+    for key, raw in metadata.items():
+        if not isinstance(key, str) or not key.startswith(TOKEN_RATE_METADATA_KEYS):
+            continue
+        if (rate := validate_rate_value(raw)) is not None:
+            extracted[key] = float(rate)
+    return extracted or None
+
+
+def long_context_tiers(rates: Mapping[str, Any]) -> dict[int, dict[str, Decimal]]:
+    """Collect valid long-context rate tiers keyed by threshold token count."""
+    tiers: dict[int, dict[str, Decimal]] = {}
+    for key, raw in rates.items():
+        if (
+            not isinstance(key, str)
+            or (match := _LONG_CONTEXT_RATE_KEY.fullmatch(key)) is None
+        ):
+            continue
+        rate = validate_rate_value(raw)
+        if rate is None:
+            continue
+        threshold = int(match["threshold"]) * (1000 if match["thousands"] else 1)
+        if threshold <= 0:
+            continue
+        tiers.setdefault(threshold, {})[match["rate"]] = rate
+    return {
+        threshold: tier
+        for threshold, tier in tiers.items()
+        if "input_cost_per_token" in tier
+    }
+
+
+def is_priceable_rates(rates: Mapping[str, Any] | None) -> bool:
+    """Whether ``cost_at_catalog_rates`` can price calls from ``rates``.
+
+    Requires both base input and output rates and at most one long-context tier.
+    """
+    if not rates:
+        return False
+    if (
+        _rate(rates, "input_cost_per_token") is None
+        or _rate(rates, "output_cost_per_token") is None
+    ):
+        return False
+    return len(long_context_tiers(rates)) <= 1
+
+
+def has_long_context_tier(rates: Mapping[str, Any] | None) -> bool:
+    """Whether ``rates`` has a single usable long-context pricing tier."""
+    if not rates or not is_priceable_rates(rates):
+        return False
+    return len(long_context_tiers(rates)) == 1
+
+
+def cost_at_catalog_rates(usage: LLMUsage, rates: Mapping[str, Any]) -> Decimal | None:
+    """Price ``usage`` at a catalog row's per-token list rates.
+
+    A call whose total input exceeds the row's long-context threshold is priced
+    entirely at tier rates, falling back per token type to the base rate. A
+    missing cache rate falls back to the input rate in effect. Rows with more
+    than one threshold, or without both base input and output rates, return None.
+    """
+    tiers = long_context_tiers(rates)
+    if len(tiers) > 1:
+        logger.debug(
+            "Skipped catalog rates with more than one long-context threshold",
+            thresholds=sorted(tiers),
+        )
+        return None
+    input_rate = _rate(rates, "input_cost_per_token")
+    output_rate = _rate(rates, "output_cost_per_token")
+    if input_rate is None or output_rate is None:
+        return None
+    cache_read_rate = _rate(rates, "cache_read_input_token_cost")
+    cache_write_rate = _rate(rates, "cache_creation_input_token_cost")
+    if tiers:
+        threshold_tokens, tier_rates = next(iter(tiers.items()))
+        if usage.total_input_tokens > threshold_tokens:
+            input_rate = tier_rates.get("input_cost_per_token", input_rate)
+            output_rate = tier_rates.get("output_cost_per_token", output_rate)
+            cache_read_rate = tier_rates.get(
+                "cache_read_input_token_cost", cache_read_rate
+            )
+            cache_write_rate = tier_rates.get(
+                "cache_creation_input_token_cost", cache_write_rate
+            )
+    return (
+        usage.input_tokens * input_rate
+        + usage.output_tokens * output_rate
+        + usage.cache_read_tokens
+        * (input_rate if cache_read_rate is None else cache_read_rate)
+        + usage.cache_write_tokens
+        * (input_rate if cache_write_rate is None else cache_write_rate)
+    )

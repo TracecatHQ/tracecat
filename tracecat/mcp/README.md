@@ -674,10 +674,12 @@ then the action, then the registry default.
 ### Agent catalog model matching
 
 Custom-provider catalog rows (OpenRouter, LiteLLM, vLLM, Ollama, and generic
-custom providers) are matched against the bundled `models.dev` snapshot at
-discovery time, with the link stored separately from `model_metadata` so
-refreshes never overwrite an admin's confirmed or cleared choice.
+custom providers) are never matched automatically at discovery time; they start
+unmatched and unpriced until an admin explicitly confirms a bundled `models.dev`
+match. The confirmed match (`matched_model_id`) and dismissal flag
+(`match_suggestions_dismissed`) are stored separately from `model_metadata` so
+refreshes never overwrite an admin's choice.
 
-- `suggest_agent_catalog_model_match(catalog_id, org_id=None, query=None, limit=20)` returns the row's current confirmed match (`matched_base_model`, `matched_base_model_source` as `manual`, `cleared`, or null, and `matched_entry`) and ranked provider-specific bundled suggestions with per-token rates; matches are never applied automatically; needs `agent:read`
-- `set_agent_catalog_model_match(catalog_id, match_id, org_id=None)` confirms or changes the row's bundled match (`matched_base_model_source="manual"`), setting its pricing (using the matched provider entry's per-token and long-context rates), reasoning levels, capabilities, and fallback limits when the server reports none; needs `agent:update`
-- `clear_agent_catalog_model_match(catalog_id, org_id=None)` clears the confirmed match (`matched_base_model=None`, `matched_base_model_source="cleared"`), removing inherited facts and stopping pricing for future runs while leaving past ledger rows unchanged; needs `agent:update`
+- `suggest_agent_catalog_model_match(catalog_id, org_id=None, query=None, limit=20)` returns the row's current confirmed match (`matched_model_id`, `match_suggestions_dismissed`, and `matched_entry`) and ranked provider-specific bundled suggestions with per-token rates; matches are never applied automatically; needs `agent:read`
+- `set_agent_catalog_model_match(catalog_id, match_id, org_id=None)` confirms or changes the row's bundled match (`matched_model_id`), setting its pricing (using the matched provider entry's per-token and long-context rates when priceable), reasoning levels, capabilities, and fallback limits when the server reports none; needs `agent:update`
+- `clear_agent_catalog_model_match(catalog_id, org_id=None)` clears the confirmed match (`matched_model_id=None`, `match_suggestions_dismissed=True`), removing inherited facts and stopping pricing for future runs while leaving past ledger rows unchanged; needs `agent:update`

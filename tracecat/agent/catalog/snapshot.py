@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict
 
 from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.catalog.types import CatalogModelFacts, has_image_input_modality
+from tracecat.agent.usage.pricing import validate_rate_value
 
 _MATCHING_DIR = Path(__file__).resolve().parents[1] / "platform_catalog_matching"
 _BASE_MODELS_PATH = _MATCHING_DIR / "base_models.json"
@@ -56,7 +57,7 @@ class ResolvedModelProfile:
 
     @property
     def match_id(self) -> str:
-        """Stable identifier stored on ``agent_catalog.matched_base_model``."""
+        """Stable identifier stored on ``agent_catalog.matched_model_id``."""
         if self.provider_slug and self.provider_model_id:
             return f"{self.provider_slug}:{self.provider_model_id}"
         if self.base_model is None:
@@ -87,6 +88,7 @@ def catalog_facts_from_model_facts(
     facts: ModelFacts,
     *,
     price_rates: Mapping[str, float] | None = None,
+    target_model_name: str | None = None,
 ) -> CatalogModelFacts:
     """Project bundled ``ModelFacts`` into runtime ``CatalogModelFacts``."""
     return CatalogModelFacts(
@@ -96,6 +98,7 @@ def catalog_facts_from_model_facts(
         supports_vision=has_image_input_modality(facts.input_modalities),
         reasoning_levels=facts.reasoning_levels,
         default_reasoning_level=facts.default_reasoning_level,
+        target_model_name=target_model_name,
         price_rates=dict(price_rates) if price_rates else None,
     )
 
@@ -172,15 +175,12 @@ def _parse_price(raw: object) -> dict[str, float] | None:
         if key in _NON_FLAT_PRICE_KEYS:
             # Time-of-day schedules and nested modality/thinking sub-tables are not flat per-token rates.
             continue
-        if (
-            not isinstance(key, str)
-            or not isinstance(value, int | float)
-            or isinstance(value, bool)
-        ):
+        validated = validate_rate_value(value) if isinstance(key, str) else None
+        if validated is None:
             raise ValueError(
                 f"Malformed price entry {key!r}: {value!r} in bundled snapshot"
             )
-        prices[key] = float(value)
+        prices[key] = float(validated)
     return prices or None
 
 
@@ -270,10 +270,23 @@ def _with_first_party_reasoning_fallback(
 
 
 @functools.cache
+def list_provider_slugs() -> tuple[str, ...]:
+    """All bundled provider file slugs in deterministic order."""
+    return tuple(sorted(path.stem for path in _PROVIDERS_DIR.glob("*.json")))
+
+
+@functools.cache
+def _provider_slug_set() -> frozenset[str]:
+    return frozenset(list_provider_slugs())
+
+
+@functools.cache
 def load_provider_matching_models(
     provider_slug: str,
 ) -> Mapping[str, ResolvedModelProfile]:
     """Load bundled provider matching rows keyed by provider model ID."""
+    if provider_slug not in _provider_slug_set():
+        return {}
     path = _PROVIDERS_DIR / f"{provider_slug}.json"
     if not path.is_file():
         return {}
@@ -313,12 +326,6 @@ def load_provider_matching_models(
 
 
 @functools.cache
-def list_provider_slugs() -> tuple[str, ...]:
-    """All bundled provider file slugs in deterministic order."""
-    return tuple(sorted(path.stem for path in _PROVIDERS_DIR.glob("*.json")))
-
-
-@functools.cache
 def load_all_chat_provider_profiles() -> tuple[ResolvedModelProfile, ...]:
     """All bundled chat provider entries across every provider file."""
     profiles: list[ResolvedModelProfile] = []
@@ -346,7 +353,11 @@ def resolve_match_target_profile(match_id: str) -> ResolvedModelProfile | None:
         return None
     if ":" in text:
         provider_slug, _, provider_model_id = text.partition(":")
-        if not provider_slug or not provider_model_id:
+        if (
+            not provider_slug
+            or not provider_model_id
+            or provider_slug not in _provider_slug_set()
+        ):
             return None
         return lookup_provider_profile(provider_slug, provider_model_id)
     return resolve_base_model_profile(text)
@@ -356,6 +367,8 @@ def resolve_match_target_profile(match_id: str) -> ResolvedModelProfile | None:
 def _provider_models_lower_index(
     provider_slug: str,
 ) -> Mapping[str, ResolvedModelProfile]:
+    if provider_slug not in _provider_slug_set():
+        return {}
     return {
         model_id.lower(): profile
         for model_id, profile in load_provider_matching_models(provider_slug).items()
@@ -391,6 +404,8 @@ def resolve_base_model_profile(base_model_id: str) -> ResolvedModelProfile | Non
 def lookup_provider_profile(
     provider_slug: str, candidate: str
 ) -> ResolvedModelProfile | None:
+    if provider_slug not in _provider_slug_set():
+        return None
     exact = load_provider_matching_models(provider_slug).get(candidate)
     if exact is not None:
         return exact

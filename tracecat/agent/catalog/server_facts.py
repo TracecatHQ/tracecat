@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from dataclasses import asdict, replace
 from typing import Any
 
+from tracecat.agent.catalog.cloud_matching import is_cloud_catalog_provider
 from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.catalog.reasoning import read_reasoning_levels
 from tracecat.agent.catalog.snapshot import (
@@ -20,6 +21,7 @@ from tracecat.agent.catalog.types import (
     has_image_input_modality,
     positive_int,
 )
+from tracecat.agent.usage.pricing import extract_catalog_rates, is_priceable_rates
 
 __all__ = [
     "STANDARD_SERVER_FACT_KEYS",
@@ -31,6 +33,7 @@ __all__ = [
     "extract_server_reported_facts",
     "merge_catalog_facts",
     "resolve_catalog_row_facts",
+    "uses_catalog_metadata_prices",
 ]
 
 _OPENROUTER_RAW_KEYS = frozenset(
@@ -159,6 +162,13 @@ def extract_server_reported_facts(
     return _sniff_raw_provider_facts(metadata)
 
 
+def uses_catalog_metadata_prices(
+    organization_id: object | None, model_provider: str
+) -> bool:
+    """Platform and cloud catalog rows store trusted list prices in ``model_metadata``."""
+    return organization_id is None or is_cloud_catalog_provider(model_provider)
+
+
 def _base_model_facts(base_model: str) -> CatalogModelFacts | None:
     profile = resolve_base_model_profile(base_model)
     if profile is None:
@@ -166,60 +176,55 @@ def _base_model_facts(base_model: str) -> CatalogModelFacts | None:
     return catalog_facts_from_model_facts(profile.facts)
 
 
-def _matched_entry_facts(match_id: str) -> CatalogModelFacts | None:
-    profile = resolve_match_target_profile(match_id)
-    if profile is None:
-        return None
-    return catalog_facts_from_model_facts(profile.facts, price_rates=profile.price)
-
-
 def resolve_catalog_row_facts(
     metadata: Mapping[str, Any] | None,
     *,
-    matched_base_model: str | None = None,
+    matched_model_id: str | None = None,
+    uses_metadata_prices: bool = False,
 ) -> CatalogModelFacts:
     """Resolve effective model facts from catalog metadata and any confirmed match.
 
-    For confirmed custom-provider matches (``matched_base_model`` set): server-reported
-    values win for limits (``max_input_tokens``, ``max_output_tokens``), while the
-    confirmed match owns reasoning levels, capability flags, and pricing rates
-    (falling back to server-reported values only when the matched entry omits
-    capabilities/reasoning; prices never come from the custom server).
-
-    For enriched cloud rows (``metadata["base_model"]`` set without an explicit
-    custom match): stored provider-specific cloud facts win on every field, and the
-    canonical base model fills only missing fields.
+    For custom rows with a confirmed match (``matched_model_id`` set): facts and
+    Claude target identity come from the matched bundled profile, with
+    server-reported values winning for the two token limits only and pricing
+    coming solely from the matched entry (or ``None`` if unpriceable or gone).
+    Otherwise: server-reported facts apply without pricing (enriched cloud and
+    platform rows opt into ``uses_metadata_prices=True`` for their stored rates).
     """
-    stored_facts = extract_server_reported_facts(metadata)
-    if matched_base_model:
-        matched_facts = _matched_entry_facts(matched_base_model)
-        if matched_facts is None:
-            return replace(stored_facts, price_rates=None)
-        limits_from_server = replace(
-            matched_facts,
+    server_facts = extract_server_reported_facts(metadata)
+    if matched_model_id:
+        profile = resolve_match_target_profile(matched_model_id)
+        if profile is None:
+            return server_facts
+        price_rates = profile.price if is_priceable_rates(profile.price) else None
+        matched_facts = catalog_facts_from_model_facts(
+            profile.facts,
+            price_rates=price_rates,
+            target_model_name=profile.base_model,
+        )
+        merged = merge_catalog_facts(matched_facts, server_facts)
+        return replace(
+            merged,
             max_input_tokens=(
-                stored_facts.max_input_tokens
-                if stored_facts.max_input_tokens is not None
+                server_facts.max_input_tokens
+                if server_facts.max_input_tokens is not None
                 else matched_facts.max_input_tokens
             ),
             max_output_tokens=(
-                stored_facts.max_output_tokens
-                if stored_facts.max_output_tokens is not None
+                server_facts.max_output_tokens
+                if server_facts.max_output_tokens is not None
                 else matched_facts.max_output_tokens
-            ),
-        )
-        # Never take price rates from a custom server row; price comes solely from the confirmed match.
-        return replace(
-            merge_catalog_facts(
-                limits_from_server, replace(stored_facts, price_rates=None)
             ),
             price_rates=matched_facts.price_rates,
         )
+    facts = server_facts
     stored_base_model = (
         metadata["base_model"]
         if metadata and isinstance(metadata.get("base_model"), str)
         else None
     )
     if stored_base_model and (fallback := _base_model_facts(stored_base_model)):
-        return merge_catalog_facts(stored_facts, fallback)
-    return stored_facts
+        facts = merge_catalog_facts(facts, fallback)
+    if uses_metadata_prices and (rates := extract_catalog_rates(metadata)):
+        facts = replace(facts, price_rates=rates)
+    return facts
