@@ -21109,6 +21109,13 @@ export const $ConnectionRead = {
       type: "array",
       title: "Unlocks Workflows",
     },
+    unlocks_response_actions: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Unlocks Response Actions",
+    },
     last_test: {
       anyOf: [
         {
@@ -21299,6 +21306,13 @@ export const $ContentPackRead = {
       },
       type: "array",
       title: "Workflows",
+    },
+    response_actions: {
+      items: {
+        $ref: "#/components/schemas/ResponseActionStatusRead",
+      },
+      type: "array",
+      title: "Response Actions",
     },
     tables: {
       items: {
@@ -30016,6 +30030,14 @@ export const $InstallStatusRead = {
       },
       type: "object",
       title: "Workflow Ids",
+    },
+    response_action_ids: {
+      additionalProperties: {
+        type: "string",
+        format: "uuid",
+      },
+      type: "object",
+      title: "Response Action Ids",
     },
     table_ids: {
       additionalProperties: {
@@ -41149,6 +41171,96 @@ export const $ResponseActionSortBy = {
   type: "string",
   enum: ["name", "created_at", "updated_at"],
   title: "ResponseActionSortBy",
+} as const
+
+export const $ResponseActionStatusRead = {
+  properties: {
+    ref: {
+      type: "string",
+      title: "Ref",
+    },
+    title: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Title",
+    },
+    description: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Description",
+    },
+    workflow_alias: {
+      type: "string",
+      title: "Workflow Alias",
+    },
+    revert_workflow_alias: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Revert Workflow Alias",
+    },
+    classification: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ResponseActionClassification",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    installed: {
+      type: "boolean",
+      title: "Installed",
+      default: false,
+    },
+    active: {
+      type: "boolean",
+      title: "Active",
+      default: false,
+    },
+    ready: {
+      type: "boolean",
+      title: "Ready",
+      default: false,
+    },
+    requires: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Requires",
+    },
+    missing_connections: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Missing Connections",
+    },
+  },
+  type: "object",
+  required: ["ref", "workflow_alias"],
+  title: "ResponseActionStatusRead",
+  description:
+    "One builtin response action and its target workflow availability.",
 } as const
 
 export const $ResponseActionUpdate = {

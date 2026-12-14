@@ -1,0 +1,120 @@
+type: workflow
+version: 1
+alias: tc_vercel_waf_enforce_rule
+definition:
+  title: Vercel Response — Enforce Rule
+  description: 'Switches one custom firewall rule from log to deny on one Vercel project, then reads the live firewall again
+    to confirm. Takes effect immediately. Check what the rule matched in the Vercel Firewall dashboard first. Keeps the conditions
+    unchanged. A bypass rule above this one can still let requests through. Undo: Vercel Response — Return Rule to Log, set
+    as Revert. D3FEND: D3-ITF Inbound Traffic Filtering.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        default: null
+        description: Sent by the case task. Not used.
+      rule_id:
+        type: str
+        description: Vercel rule ID, from the rule_id that Add Rule (Log Mode) returned.
+      task_id:
+        type: str | None
+        default: null
+        description: Sent by the case task. Not used.
+      vercel_team_id:
+        type: str | None
+        default: null
+        description: Vercel team ID, starting with team_. Leave empty only for a personal account. Typed in by the analyst.
+      vercel_project_id:
+        type: str
+        description: Vercel project ID, starting with prj_. Typed in by the analyst.
+    expects_order:
+    - vercel_project_id
+    - vercel_team_id
+    - rule_id
+    - case_id
+    - task_id
+  actions:
+  - ref: check_target
+    action: core.require
+    description: Stop the run unless the rule ID, project ID and team ID are well formed.
+    args:
+      conditions:
+      - ${{ FN.regex_match('^[A-Za-z0-9_-]+$', TRIGGER.rule_id) }}
+      - ${{ FN.regex_match('^prj_[A-Za-z0-9]+$', TRIGGER.vercel_project_id) }}
+      - ${{ FN.regex_match('^(team_[A-Za-z0-9]+)?$', TRIGGER.vercel_team_id || '') }}
+  - ref: read_before
+    action: tools.vercel_security.read_firewall_configuration
+    description: Read the live firewall configuration of this project.
+    depends_on:
+    - check_target
+    args:
+      teamId: ${{ TRIGGER.vercel_team_id || None }}
+      projectId: ${{ TRIGGER.vercel_project_id }}
+      configVersion: active
+  - ref: apply_change
+    action: tools.vercel_security.update_firewall_configuration
+    description: Switch this rule from log to deny, once. Skipped unless the firewall is on and the rule is active, valid
+      and in log mode.
+    depends_on:
+    - read_before
+    run_if: ${{ ACTIONS.read_before.result.data.firewallEnabled == True && FN.lookup(FN.zip_map(ACTIONS.read_before.result.data.rules[*].id,
+      ACTIONS.read_before.result.data.rules[*].active), TRIGGER.rule_id) == True && FN.lookup(FN.zip_map(ACTIONS.read_before.result.data.rules[*].id,
+      ACTIONS.read_before.result.data.rules[*].valid), TRIGGER.rule_id) == True && FN.lookup(FN.lookup(FN.lookup(FN.zip_map(ACTIONS.read_before.result.data.rules[*].id,
+      ACTIONS.read_before.result.data.rules[*].action), TRIGGER.rule_id) || FN.zip_map(FN.range(0, 0), FN.range(0, 0)), 'mitigate')
+      || FN.zip_map(FN.range(0, 0), FN.range(0, 0)), 'action') == 'log' }}
+    args:
+      teamId: ${{ TRIGGER.vercel_team_id || None }}
+      payload:
+        id: ${{ TRIGGER.rule_id }}
+        value:
+          name: ${{ FN.lookup(FN.zip_map(ACTIONS.read_before.result.data.rules[*].id, ACTIONS.read_before.result.data.rules[*].name),
+            TRIGGER.rule_id) }}
+          action: ${{ FN.merge([FN.lookup(FN.zip_map(ACTIONS.read_before.result.data.rules[*].id, ACTIONS.read_before.result.data.rules[*].action),
+            TRIGGER.rule_id), FN.zip_map(['mitigate'], [FN.merge([FN.lookup(FN.lookup(FN.zip_map(ACTIONS.read_before.result.data.rules[*].id,
+            ACTIONS.read_before.result.data.rules[*].action), TRIGGER.rule_id) || FN.zip_map(FN.range(0, 0), FN.range(0, 0)),
+            'mitigate'), FN.zip_map(['action'], ['deny'])])])]) }}
+          active: true
+          description: ${{ FN.lookup(FN.lookup(FN.zip_map(ACTIONS.read_before.result.data.rules[*].id, ACTIONS.read_before.result.data.rules[*]),
+            TRIGGER.rule_id) || FN.zip_map(FN.range(0, 0), FN.range(0, 0)), 'description') || '' }}
+          conditionGroup: ${{ FN.lookup(FN.zip_map(ACTIONS.read_before.result.data.rules[*].id, ACTIONS.read_before.result.data.rules[*].conditionGroup),
+            TRIGGER.rule_id) }}
+        action: rules.update
+      projectId: ${{ TRIGGER.vercel_project_id }}
+  - ref: verify_state
+    action: tools.vercel_security.read_firewall_configuration
+    description: Wait 5 seconds, then read the live firewall configuration again. If this read fails, the change may still
+      be live. Check Vercel.
+    depends_on:
+    - apply_change
+    start_delay: 5.0
+    args:
+      teamId: ${{ TRIGGER.vercel_team_id || None }}
+      projectId: ${{ TRIGGER.vercel_project_id }}
+      configVersion: active
+  returns:
+    rule: ${{ FN.lookup(FN.zip_map(ACTIONS.verify_state.result.data.rules[*].id, ACTIONS.verify_state.result.data.rules[*]),
+      TRIGGER.rule_id) }}
+    before: ${{ FN.lookup(FN.zip_map(ACTIONS.read_before.result.data.rules[*].id, ACTIONS.read_before.result.data.rules[*]),
+      TRIGGER.rule_id) }}
+    status: ${{ (('verified' if (FN.lookup(FN.lookup(FN.lookup(FN.zip_map(ACTIONS.verify_state.result.data.rules[*].id, ACTIONS.verify_state.result.data.rules[*].action),
+      TRIGGER.rule_id) || FN.zip_map(FN.range(0, 0), FN.range(0, 0)), 'mitigate') || FN.zip_map(FN.range(0, 0), FN.range(0,
+      0)), 'action') == 'deny' && FN.lookup(FN.zip_map(ACTIONS.verify_state.result.data.rules[*].id, ACTIONS.verify_state.result.data.rules[*].active),
+      TRIGGER.rule_id) == True && FN.lookup(FN.zip_map(ACTIONS.verify_state.result.data.rules[*].id, ACTIONS.verify_state.result.data.rules[*].conditionGroup),
+      TRIGGER.rule_id) == FN.lookup(FN.zip_map(ACTIONS.read_before.result.data.rules[*].id, ACTIONS.read_before.result.data.rules[*].conditionGroup),
+      TRIGGER.rule_id) && FN.lookup(FN.zip_map(ACTIONS.verify_state.result.data.rules[*].id, ACTIONS.verify_state.result.data.rules[*].name),
+      TRIGGER.rule_id) == FN.lookup(FN.zip_map(ACTIONS.read_before.result.data.rules[*].id, ACTIONS.read_before.result.data.rules[*].name),
+      TRIGGER.rule_id)) else 'unverified') if ACTIONS.apply_change.result != None else ('already_in_state' if (ACTIONS.read_before.result.data.firewallEnabled
+      == True && FN.lookup(FN.zip_map(ACTIONS.read_before.result.data.rules[*].id, ACTIONS.read_before.result.data.rules[*].active),
+      TRIGGER.rule_id) == True && FN.lookup(FN.lookup(FN.lookup(FN.zip_map(ACTIONS.read_before.result.data.rules[*].id, ACTIONS.read_before.result.data.rules[*].action),
+      TRIGGER.rule_id) || FN.zip_map(FN.range(0, 0), FN.range(0, 0)), 'mitigate') || FN.zip_map(FN.range(0, 0), FN.range(0,
+      0)), 'action') == 'deny') else 'refused')) }}
+    changed: ${{ ACTIONS.apply_change.result != None }}
+    rule_id: ${{ TRIGGER.rule_id }}
+    rule_name: ${{ FN.lookup(FN.zip_map(ACTIONS.read_before.result.data.rules[*].id, ACTIONS.read_before.result.data.rules[*].name),
+      TRIGGER.rule_id) }}
+    vercel_team_id: ${{ TRIGGER.vercel_team_id }}
+    vercel_project_id: ${{ TRIGGER.vercel_project_id }}
+    bypass_rule_exists: ${{ FN.contains('"action":"bypass"', FN.serialize_json(ACTIONS.read_before.result.data.rules[*].action))
+      }}
+    config_version_after: ${{ ACTIONS.verify_state.result.data.version }}
+    config_version_before: ${{ ACTIONS.read_before.result.data.version }}

@@ -16,6 +16,7 @@ from tracecat.exceptions import TracecatConflictError, TracecatValidationError
 from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.response_actions.enums import ResponseActionErrorCode
 from tracecat.workspace_sync.adapters.base import SyncMappingService
+from tracecat.workspace_sync.adapters.case_type import _local_response_action_id
 from tracecat.workspace_sync.adapters.response_action import ResponseActionAdapter
 from tracecat.workspace_sync.schemas import (
     MANIFEST_FILENAME,
@@ -67,9 +68,18 @@ def test_spec_requires_a_uuid_id_and_exactly_one_target() -> None:
         id="0B8D7E31-4A2F-4D0C-9C65-7F3A1E52D840", action=ACTION_NAME
     )
     assert spec.id == "0b8d7e31-4a2f-4d0c-9c65-7f3a1e52d840"
+    pack_spec = ResponseActionResourceSpec(
+        id="content_pack:tc_contain_host", workflow_alias="tc_contain_host"
+    )
+    assert pack_spec.id == "content_pack:tc_contain_host"
 
     with pytest.raises(ValidationError, match="UUID"):
         ResponseActionResourceSpec(id="isolate-endpoint", action=ACTION_NAME)
+    with pytest.raises(ValidationError, match="UUID"):
+        ResponseActionResourceSpec(
+            id="content_pack:not_a_valid_source_ref",
+            workflow_alias="tc_contain_host",
+        )
     with pytest.raises(ValidationError, match="exactly one"):
         ResponseActionResourceSpec(id=str(uuid.uuid4()))
     with pytest.raises(ValidationError, match="exactly one"):
@@ -99,6 +109,17 @@ def test_spec_classification_checks_format_but_allows_newer_catalog_ids() -> Non
     for invalid in ({"defend": ["d3-pt"]}, {"unknown_framework": ["X-1"]}):
         with pytest.raises(ValidationError):
             spec(invalid)
+
+
+async def test_content_pack_source_ids_skip_uuid_row_fallbacks(
+    session: AsyncSession,
+    svc_role: Role,
+) -> None:
+    service = _SyncService(session=session, role=svc_role)
+    source_id = "content_pack:tc_test_response_action"
+
+    assert await ResponseActionAdapter()._row_for_source_id(service, source_id) is None
+    assert await _local_response_action_id(service, source_id) is None
 
 
 async def test_projection_writes_alias_else_workflow_id_and_kebab_paths(

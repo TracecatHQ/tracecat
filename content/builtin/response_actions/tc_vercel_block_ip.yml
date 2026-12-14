@@ -1,0 +1,14 @@
+version: 1
+type: response_action
+ref: tc_vercel_block_ip
+workflow_alias: tc_vercel_waf_block_ip
+classification:
+  defend:
+  - D3-ITF
+revert:
+  workflow_alias: tc_vercel_waf_unblock_ip
+  args:
+    original_entry: ${{ RUN.result.entry }}
+    vercel_team_id: ${{ TRIGGER.vercel_team_id }}
+    original_changed: ${{ RUN.result.changed }}
+    vercel_project_id: ${{ TRIGGER.vercel_project_id }}

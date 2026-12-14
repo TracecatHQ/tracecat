@@ -1,0 +1,14 @@
+version: 1
+type: response_action
+ref: tc_fleet_lock_host
+description: 'Locks one Fleet host through MDM, then reads it again to confirm. Makes no change if it is already locked. An
+  offline host returns pending. Revert: Endpoint Response — Fleet Unlock Host. Windows/Linux are unlocked remotely. On a Mac,
+  Revert fetches the 6-digit unlock PIN, returns it and posts it as a case comment; someone must type it on the Mac. No direct
+  D3FEND mapping.'
+workflow_alias: tc_fleetdm_lock_host
+revert:
+  workflow_alias: tc_fleetdm_unlock_host
+  args:
+    case_id: ${{ TRIGGER.case_id }}
+    fleet_host_id: ${{ TRIGGER.fleet_host_id }}
+    original_changed: ${{ RUN.result.changed }}

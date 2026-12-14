@@ -1,0 +1,100 @@
+type: workflow
+version: 1
+alias: tc_crowdstrike_detect_ip_address
+definition:
+  title: Endpoint Response — Falcon Detect IP Address
+  description: 'Creates one Falcon custom IOC for a public IPv4 or IPv6 address in detect mode, then reads it again to confirm.
+    Falcon cannot block IPs with custom IOCs: hosts that connect to it raise an alert. Applies to every Windows, Mac and Linux
+    host and does not expire. Refuses private, loopback, link-local, CGNAT, multicast and reserved IPs. An existing IOC for
+    the address is never changed. Undo: Endpoint Response — Falcon Remove Network Indicator, set as Revert. D3FEND D3-NTA.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        default: null
+        description: Sent by the case task. Written in the IOC description.
+      task_id:
+        type: str | None
+        default: null
+        description: Sent by the case task. Not used.
+      indicator_type:
+        enum:
+        - ipv4
+        - ipv6
+        type: str
+        description: ipv4 or ipv6. Preset to ipv4 by the response action.
+      indicator_value:
+        type: str
+        description: One public IP address, such as 203.0.113.10. No ranges, ports or spaces. Typed in by the analyst.
+    expects_order:
+    - indicator_type
+    - indicator_value
+    - case_id
+    - task_id
+  actions:
+  - ref: check_target
+    action: core.require
+    description: Stop unless the value is one exact public IP of the given type. Refuses private, loopback, link-local, CGNAT,
+      multicast and reserved IPs, which would flood alerts.
+    args:
+      conditions:
+      - ${{ TRIGGER.indicator_type == 'ipv4' || TRIGGER.indicator_type == 'ipv6' }}
+      - ${{ TRIGGER.indicator_type != 'ipv4' || FN.regex_match('^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])[.]){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$',
+        TRIGGER.indicator_value) }}
+      - ${{ TRIGGER.indicator_type != 'ipv4' || FN.regex_match('^(0[.]|10[.]|127[.]|169[.]254[.]|192[.]168[.]|172[.](1[6-9]|2[0-9]|3[01])[.]|100[.](6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])[.]|22[4-9][.]|2[3-5][0-9][.])',
+        TRIGGER.indicator_value) != True }}
+      - ${{ TRIGGER.indicator_type != 'ipv6' || (FN.regex_match('^[0-9a-f:]+$', FN.lowercase(TRIGGER.indicator_value)) &&
+        FN.regex_match(':', TRIGGER.indicator_value) && FN.regex_match('^(::1?$|fe[89ab]|f[cd]|ff)', FN.lowercase(TRIGGER.indicator_value))
+        != True) }}
+      raise_error: true
+      require_all: true
+  - ref: read_before
+    action: tools.crowdstrike.list_iocs
+    description: Look for an existing Falcon custom IOC for this value.
+    depends_on:
+    - check_target
+    args:
+      filter: type:'${{ TRIGGER.indicator_type }}'+value:'${{ FN.lowercase(TRIGGER.indicator_value) }}'
+  - ref: apply_change
+    action: tools.crowdstrike.create_iocs
+    description: Create one detect IOC, once. Skipped when the read failed or any IOC for this value already exists.
+    depends_on:
+    - read_before
+    run_if: ${{ ACTIONS.read_before.result.status_code == 200 && ACTIONS.read_before.result.body.resources[0].id == None }}
+    args:
+      indicators:
+      - tags:
+        - tracecat_ir
+        type: ${{ TRIGGER.indicator_type }}
+        value: ${{ FN.lowercase(TRIGGER.indicator_value) }}
+        action: detect
+        severity: high
+        platforms:
+        - windows
+        - mac
+        - linux
+        description: Created by Tracecat response action for case ${{ TRIGGER.case_id }}.
+        applied_globally: true
+      ignore_warnings: false
+  - ref: verify_state
+    action: tools.crowdstrike.list_iocs
+    description: Wait 2 seconds, then look for the IOC again.
+    depends_on:
+    - apply_change
+    start_delay: 2.0
+    args:
+      filter: type:'${{ TRIGGER.indicator_type }}'+value:'${{ FN.lowercase(TRIGGER.indicator_value) }}'
+  returns:
+    after: ${{ ACTIONS.verify_state.result.body.resources[0].action }}
+    before: ${{ ACTIONS.read_before.result.body.resources[0].action }}
+    ioc_id: ${{ ACTIONS.apply_change.result.body.resources[0].id }}
+    status: ${{ 'failed' if ACTIONS.read_before.result.status_code != 200 else ('already_in_state' if ACTIONS.read_before.result.body.resources[0].action
+      == 'detect' else ('refused' if ACTIONS.read_before.result.body.resources[0].id != None else ('failed' if (ACTIONS.apply_change.result.status_code
+      != 200 && ACTIONS.apply_change.result.status_code != 201) else ('verified' if (ACTIONS.verify_state.result.body.resources[0].id
+      == ACTIONS.apply_change.result.body.resources[0].id && ACTIONS.verify_state.result.body.resources[0].action == 'detect')
+      else 'unverified')))) }}
+    changed: ${{ ACTIONS.apply_change.result.status_code == 200 || ACTIONS.apply_change.result.status_code == 201 }}
+    create_errors: ${{ ACTIONS.apply_change.result.body.errors }}
+    indicator_type: ${{ TRIGGER.indicator_type }}
+    existing_ioc_id: ${{ ACTIONS.read_before.result.body.resources[0].id }}
+    indicator_value: ${{ FN.lowercase(TRIGGER.indicator_value) }}

@@ -14937,6 +14937,7 @@ async def test_get_content_pack_status_includes_workflows_and_last_test(
         "tc_inventory_crowdstrike",
         "tc_inventory_sentinelone",
     }
+    assert pack_payload["response_actions"] == []
     cs = next(
         item for item in pack_payload["connections"] if item["id"] == "crowdstrike"
     )

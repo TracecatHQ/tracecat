@@ -15,13 +15,18 @@ from tracecat.content_pack.types import (
     BUILTIN_SLUG_PREFIX,
     Connection,
     ContentPackManifest,
+    ContentPackResponseAction,
     ContentPackSkill,
     ContentPackWorkflow,
     content_pack_source_id,
     parse_pack_version,
 )
 from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
-from tracecat.workspace_sync.schemas import WorkflowResourceSpec
+from tracecat.workspace_sync.schemas import (
+    ResponseActionCallSpec,
+    ResponseActionResourceSpec,
+    WorkflowResourceSpec,
+)
 
 MANIFEST_FILENAME = "manifest.yml"
 SKILL_FILENAME = "SKILL.md"
@@ -113,6 +118,35 @@ def load_workflow_spec(workflow: ContentPackWorkflow) -> WorkflowResourceSpec:
         "id": raw.get("id") or content_pack_source_id(workflow.alias),
     }
     return WorkflowResourceSpec.model_validate(payload)
+
+
+def response_action_yaml_path(response_action: ContentPackResponseAction) -> Path:
+    """Return the YAML path for a builtin response action."""
+    return pack_dir() / "response_actions" / f"{response_action.ref}.yml"
+
+
+def read_response_action_yaml(response_action: ContentPackResponseAction) -> str:
+    """Read a builtin response action's YAML file."""
+    path = response_action_yaml_path(response_action)
+    if not path.is_file():
+        raise ContentPackManifestError(
+            f"response action {response_action.ref!r}: missing {path.name}"
+        )
+    return path.read_text(encoding="utf-8")
+
+
+def load_response_action_spec(
+    response_action: ContentPackResponseAction,
+) -> ResponseActionResourceSpec:
+    """Parse a builtin response-action YAML into a workspace-sync spec."""
+    raw = yaml.safe_load(read_response_action_yaml(response_action))
+    if not isinstance(raw, dict):
+        raise ContentPackManifestError(
+            f"response action {response_action.ref!r}: YAML root must be a mapping"
+        )
+    return ResponseActionResourceSpec.model_validate(
+        {**raw, "id": content_pack_source_id(response_action.ref)}
+    )
 
 
 def validate_manifest(
@@ -287,6 +321,55 @@ def validate_manifest(
                 problems.append(
                     f"workflow {workflow.alias!r}: packaged schedules must ship offline"
                 )
+
+    workflow_aliases = seen_workflows
+    seen_response_actions: set[str] = set()
+    for response_action in manifest.response_actions:
+        ref = str(response_action.ref)
+        if ref in seen_response_actions:
+            problems.append(f"response action {ref!r}: duplicate ref")
+        seen_response_actions.add(ref)
+        if not ref.startswith(BUILTIN_NAME_PREFIX):
+            problems.append(
+                f"response action {ref!r}: ref needs {BUILTIN_NAME_PREFIX!r}"
+            )
+        if not response_action_yaml_path(response_action).is_file():
+            problems.append(f"response action {ref!r}: missing {ref}.yml")
+            continue
+        try:
+            spec = load_response_action_spec(response_action)
+        except (ContentPackManifestError, yaml.YAMLError, ValidationError) as exc:
+            problems.append(f"response action {ref!r}: invalid YAML: {exc}")
+            continue
+        if spec.ref != ref:
+            problems.append(f"response action {ref!r}: YAML ref is {spec.ref!r}")
+
+        def validate_workflow_target(
+            target: ResponseActionCallSpec | ResponseActionResourceSpec | None,
+            target_name: str,
+            response_action_ref: str = ref,
+        ) -> None:
+            if target is None:
+                return
+            if (
+                target.workflow_alias is None
+                or target.action is not None
+                or target.workflow_id is not None
+                or target.agent is not None
+            ):
+                problems.append(
+                    f"response action {response_action_ref!r}: "
+                    f"{target_name} must target a workflow_alias"
+                )
+            elif target.workflow_alias not in workflow_aliases:
+                problems.append(
+                    f"response action {response_action_ref!r}: {target_name} workflow "
+                    f"{target.workflow_alias!r} is not in the manifest"
+                )
+
+        validate_workflow_target(spec, "target")
+        validate_workflow_target(spec.revert, "revert")
+        validate_workflow_target(spec.check, "check")
 
     for table in manifest.tables:
         if not table.name.startswith(BUILTIN_NAME_PREFIX):

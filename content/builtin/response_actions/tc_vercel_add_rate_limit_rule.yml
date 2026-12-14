@@ -1,0 +1,14 @@
+version: 1
+type: response_action
+ref: tc_vercel_add_rate_limit_rule
+workflow_alias: tc_vercel_waf_add_rate_limit_rule
+classification:
+  defend:
+  - D3-ITF
+revert:
+  workflow_alias: tc_vercel_waf_remove_rule
+  args:
+    original_rule: ${{ RUN.result.rule }}
+    vercel_team_id: ${{ TRIGGER.vercel_team_id }}
+    original_changed: ${{ RUN.result.changed }}
+    vercel_project_id: ${{ TRIGGER.vercel_project_id }}

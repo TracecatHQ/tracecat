@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import shutil
 import uuid
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
+import yaml
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from tracecat_ee.admin.managed_resources.schemas import (
@@ -44,6 +47,7 @@ from tracecat.db.models import (
     ManagedResource,
     Organization,
     PlatformSetting,
+    ResponseAction,
     Skill,
     SkillBlob,
     SkillVersion,
@@ -552,6 +556,136 @@ async def test_collision_blocks_atomically_with_zero_writes_and_retries_after_re
         colliding_table, TableUpdate(name="legacy_devices")
     )
     assert (await svc.install()).install.installed is True
+
+
+async def test_response_action_ref_collision_install_and_retirement(
+    session: AsyncSession,
+    svc_organization: Organization,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    source_dir = Path(config.TRACECAT__CONTENT_PACK_DIR)
+    pack_dir = tmp_path / "pack"
+    shutil.copytree(source_dir, pack_dir)
+    manifest = load_manifest()
+    workflow_alias = manifest.workflows[0].alias
+    action_ref = "tc_test_response_action"
+    manifest_data = manifest.model_dump(mode="json")
+    manifest_data["response_actions"] = [{"ref": action_ref}]
+    (pack_dir / "manifest.yml").write_text(
+        yaml.safe_dump(manifest_data, sort_keys=False), encoding="utf-8"
+    )
+    response_actions_dir = pack_dir / "response_actions"
+    response_actions_dir.mkdir(exist_ok=True)
+    (response_actions_dir / f"{action_ref}.yml").write_text(
+        yaml.safe_dump(
+            {
+                "version": 1,
+                "type": "response_action",
+                "ref": action_ref,
+                "title": "Test response action",
+                "workflow_alias": workflow_alias,
+            },
+            sort_keys=False,
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(config, "TRACECAT__CONTENT_PACK_DIR", str(pack_dir))
+    load_manifest.cache_clear()
+
+    workspace = await _new_workspace(
+        session, svc_organization, name="response-action-collision-ws"
+    )
+    role = _oss_role(workspace)
+    legacy_workflow = Workflow(
+        title="Legacy response action target",
+        description="",
+        status="offline",
+        workspace_id=workspace.id,
+        alias="legacy_response_action_target",
+    )
+    session.add(legacy_workflow)
+    await session.flush()
+    with managed_write_bypass():
+        legacy_action = ResponseAction(
+            workspace_id=workspace.id,
+            kind="workflow",
+            workflow_id=legacy_workflow.id,
+            ref=action_ref,
+        )
+        session.add(legacy_action)
+        await session.flush()
+
+    service = ContentPackService(session, role=role)
+    with pytest.raises(TracecatConflictError) as exc_info:
+        await service.install()
+    assert exc_info.value.detail is not None
+    assert exc_info.value.detail["code"] == "content_pack_name_collision"
+    assert (
+        await session.scalar(
+            select(func.count(ManagedResource.id)).where(
+                ManagedResource.workspace_id == workspace.id
+            )
+        )
+        == 0
+    )
+
+    with managed_write_bypass():
+        legacy_action.ref = "legacy_response_action"
+        await session.flush()
+    installed = await service.install()
+    assert installed.install.response_action_ids.keys() == {action_ref}
+    assert installed.install.installed is True
+    installed_action = await session.scalar(
+        select(ResponseAction).where(
+            ResponseAction.workspace_id == workspace.id,
+            ResponseAction.ref == action_ref,
+        )
+    )
+    assert installed_action is not None
+
+    retired_manifest = load_manifest().model_dump(mode="json")
+    retired_manifest["version"] = "99.99.99"
+    retired_manifest["response_actions"] = []
+    (pack_dir / "manifest.yml").write_text(
+        yaml.safe_dump(retired_manifest, sort_keys=False), encoding="utf-8"
+    )
+    load_manifest.cache_clear()
+    retired = await ContentPackService(session, role=role).install()
+    assert retired.install.response_action_ids == {}
+    assert (
+        await session.scalar(
+            select(ResponseAction.id).where(
+                ResponseAction.workspace_id == workspace.id,
+                ResponseAction.id == installed_action.id,
+            )
+        )
+        == installed_action.id
+    )
+    assert (
+        await session.scalar(
+            select(ManagedResource.id).where(
+                ManagedResource.workspace_id == workspace.id,
+                ManagedResource.resource_type == SyncResourceType.RESPONSE_ACTION.value,
+                ManagedResource.source_id
+                == f"{CONTENT_PACK_SOURCE_ID_PREFIX}{action_ref}",
+            )
+        )
+        is None
+    )
+    assert (
+        await session.scalar(
+            select(WorkspaceSyncResourceMapping.id).where(
+                WorkspaceSyncResourceMapping.workspace_id == workspace.id,
+                WorkspaceSyncResourceMapping.provider == CONTENT_PACK_MAPPING_NAMESPACE,
+                WorkspaceSyncResourceMapping.resource_type
+                == SyncResourceType.RESPONSE_ACTION.value,
+                WorkspaceSyncResourceMapping.source_id
+                == f"{CONTENT_PACK_SOURCE_ID_PREFIX}{action_ref}",
+            )
+        )
+        is None
+    )
 
 
 async def test_spec_13a_mutual_exclusion_in_both_directions(

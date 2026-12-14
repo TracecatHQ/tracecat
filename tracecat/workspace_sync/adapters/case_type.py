@@ -14,6 +14,7 @@ from tracecat.case_types.schemas import (
 )
 from tracecat.case_types.service import CaseTypesService
 from tracecat.cases.service import CaseFieldsService
+from tracecat.content_pack.constants import CONTENT_PACK_SOURCE_ID_PREFIX
 from tracecat.db.models import CaseType, CaseTypeVersion, ResponseAction, Table
 from tracecat.exceptions import TracecatValidationError
 from tracecat.sync import PullDiagnostic
@@ -134,9 +135,18 @@ class CaseTypeAdapter(FlatManifestAdapter):
         for action_source_id, response_action in spec.response_actions.items():
             if response_action.ref is None:
                 continue
-            local_id = await _local_response_action_id(
-                workspace_service, uuid.UUID(action_source_id)
+            local_id = await _RESPONSE_ACTION_MAPPINGS.local_id_for_source_id(
+                workspace_service, action_source_id
             )
+            if local_id is None and not action_source_id.startswith(
+                CONTENT_PACK_SOURCE_ID_PREFIX
+            ):
+                try:
+                    local_id = await _local_response_action_id(
+                        workspace_service, uuid.UUID(action_source_id)
+                    )
+                except ValueError:
+                    local_id = None
             if local_id is not None:
                 renamed.add(local_id)
         local_fields = {
@@ -272,6 +282,21 @@ async def _local_response_action_id(
     mints, before any mapping exists.
     """
     if isinstance(name, str):
+        if name.startswith(CONTENT_PACK_SOURCE_ID_PREFIX):
+            if local_id := await _RESPONSE_ACTION_MAPPINGS.local_id_for_source_id(
+                workspace_service, name
+            ):
+                return local_id
+            try:
+                name = uuid.UUID(name)
+            except ValueError:
+                return None
+            return await workspace_service.session.scalar(
+                select(ResponseAction.id).where(
+                    ResponseAction.workspace_id == workspace_service.workspace_id,
+                    ResponseAction.id == name,
+                )
+            )
         return await workspace_service.session.scalar(
             select(ResponseAction.id).where(
                 ResponseAction.workspace_id == workspace_service.workspace_id,

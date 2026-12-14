@@ -23,7 +23,7 @@ from tracecat.content_pack.connection_test import run_connection_test
 from tracecat.content_pack.evaluate import evaluate_content_pack
 from tracecat.content_pack.facts import ContentPackFactsService
 from tracecat.content_pack.flag import content_pack_enabled
-from tracecat.content_pack.manifest import load_manifest
+from tracecat.content_pack.manifest import load_manifest, load_response_action_spec
 from tracecat.content_pack.schemas import (
     ConnectionTestOutcome,
     ConnectionTestRead,
@@ -62,6 +62,7 @@ from tracecat.db.models import (
     ManagedPresetSkillBinding,
     ManagedResource,
     ManagedTarget,
+    ResponseAction,
     Schedule,
     Skill,
     SkillVersion,
@@ -104,6 +105,7 @@ _PACK_RESOURCE_TYPES: tuple[SyncResourceType, ...] = (
     SyncResourceType.SKILL,
     SyncResourceType.AGENT_PRESET,
     SyncResourceType.WORKFLOW,
+    SyncResourceType.RESPONSE_ACTION,
     SyncResourceType.TABLE,
 )
 _LAST_TESTS_SETTINGS_KEY = "content_pack_last_tests"
@@ -318,11 +320,15 @@ class ContentPackService(BaseWorkspaceService):
         manifest_skills = {skill.slug for skill in manifest.skills}
         manifest_agents = {agent.slug for agent in manifest.agents}
         manifest_workflows = {workflow.alias for workflow in manifest.workflows}
+        manifest_response_actions = {
+            response_action.ref for response_action in manifest.response_actions
+        }
         manifest_tables = {table.name for table in manifest.tables}
 
         skill_ids: dict[str, uuid.UUID] = {}
         agent_ids: dict[str, uuid.UUID] = {}
         workflow_ids: dict[str, uuid.UUID] = {}
+        response_action_ids: dict[str, uuid.UUID] = {}
         table_ids: dict[str, uuid.UUID] = {}
         for row in managed_rows:
             identity = content_pack_identity_from_source_id(row.source_id)
@@ -346,6 +352,11 @@ class ContentPackService(BaseWorkspaceService):
             ):
                 workflow_ids[identity] = row.local_id
             elif (
+                row.resource_type == SyncResourceType.RESPONSE_ACTION.value
+                and identity in manifest_response_actions
+            ):
+                response_action_ids[identity] = row.local_id
+            elif (
                 row.resource_type == SyncResourceType.TABLE.value
                 and identity in manifest_tables
             ):
@@ -355,6 +366,7 @@ class ContentPackService(BaseWorkspaceService):
             len(skill_ids) == len(manifest.skills)
             and len(agent_ids) == len(manifest.agents)
             and len(workflow_ids) == len(manifest.workflows)
+            and len(response_action_ids) == len(manifest.response_actions)
             and len(table_ids) == len(manifest.tables)
         )
         return InstallStatusRead(
@@ -365,6 +377,7 @@ class ContentPackService(BaseWorkspaceService):
             agent_ids=agent_ids,
             skill_ids=skill_ids,
             workflow_ids=workflow_ids,
+            response_action_ids=response_action_ids,
             table_ids=table_ids,
         )
 
@@ -474,7 +487,7 @@ class ContentPackService(BaseWorkspaceService):
         return rollout_row is not None
 
     async def _has_any_workspace_resources(self) -> bool:
-        """Return True if any skill, agent preset, table, or workflow exists.
+        """Return True if any resource exists in the workspace.
 
         Includes soft-deleted skills and presets so an untouched-workspace
         check never auto-installs over a workspace that already had resources.
@@ -492,10 +505,35 @@ class ContentPackService(BaseWorkspaceService):
             select(Workflow.id)
             .where(Workflow.workspace_id == self.workspace_id)
             .limit(1),
+            select(ResponseAction.id)
+            .where(ResponseAction.workspace_id == self.workspace_id)
+            .limit(1),
         ):
             if (await self.session.execute(stmt)).scalar_one_or_none() is not None:
                 return True
         return False
+
+    async def _find_response_action_ref_collisions(
+        self,
+        manifest: ContentPackManifest,
+        managed_rows: Sequence[ManagedResource],
+    ) -> list[str]:
+        """Find requested refs already used by non-pack response actions."""
+        refs = [str(item.ref) for item in manifest.response_actions]
+        if not refs:
+            return []
+        owned_ids = [
+            row.local_id
+            for row in managed_rows
+            if row.resource_type == SyncResourceType.RESPONSE_ACTION.value
+        ]
+        stmt = select(ResponseAction.ref).where(
+            ResponseAction.workspace_id == self.workspace_id,
+            ResponseAction.ref.in_(refs),
+        )
+        if owned_ids:
+            stmt = stmt.where(ResponseAction.id.not_in(owned_ids))
+        return list(await self.session.scalars(stmt))
 
     async def auto_apply(self) -> bool:
         """Startup path: install into an untouched workspace or upgrade the pack.
@@ -567,7 +605,12 @@ class ContentPackService(BaseWorkspaceService):
         ):
             return False
 
-        if collisions := _find_collisions(manifest, managed_rows, live_identities):
+        collisions = _find_collisions(manifest, managed_rows, live_identities)
+        collisions.extend(
+            await self._find_response_action_ref_collisions(manifest, managed_rows)
+        )
+        if collisions:
+            collisions = sorted(set(collisions))
             raise TracecatConflictError(
                 "Cannot install built-in content pack because existing workspace "
                 f"resources use reserved names: {', '.join(collisions)}. Rename or "
@@ -588,6 +631,10 @@ class ContentPackService(BaseWorkspaceService):
             | {
                 (SyncResourceType.WORKFLOW.value, source_id)
                 for source_id in snapshot.spec.workflows
+            }
+            | {
+                (SyncResourceType.RESPONSE_ACTION.value, source_id)
+                for source_id in snapshot.spec.response_actions
             }
             | {
                 (SyncResourceType.TABLE.value, source_id)
@@ -1167,6 +1214,16 @@ def _is_complete_and_current_or_newer(
             for workflow in manifest.workflows
         }
         | {
+            (
+                SyncResourceType.RESPONSE_ACTION.value,
+                content_pack_source_id(response_action.ref),
+            ): (
+                "workflow_alias",
+                load_response_action_spec(response_action).workflow_alias,
+            )
+            for response_action in manifest.response_actions
+        }
+        | {
             (SyncResourceType.TABLE.value, content_pack_source_id(table.name)): (
                 table.name,
             )
@@ -1211,6 +1268,23 @@ def _find_collisions(
         if local_id in owned_ids_by_type.get(resource_type.value, ()):
             continue
         collisions.append(identity)
+    for response_action in manifest.response_actions:
+        spec = load_response_action_spec(response_action)
+        if spec.workflow_alias is None:
+            continue
+        local_id = live_identities.get(
+            (
+                SyncResourceType.RESPONSE_ACTION.value,
+                ("workflow_alias", spec.workflow_alias),
+            )
+        )
+        if local_id is None:
+            continue
+        if local_id in owned_ids_by_type.get(
+            SyncResourceType.RESPONSE_ACTION.value, ()
+        ):
+            continue
+        collisions.append(str(response_action.ref))
     return collisions
 
 

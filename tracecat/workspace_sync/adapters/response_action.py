@@ -636,10 +636,14 @@ class ResponseActionAdapter(FlatManifestAdapter):
             model=ResponseAction,
         ):
             return row
+        try:
+            response_action_id = uuid.UUID(source_id)
+        except ValueError:
+            return None
         return await workspace_service.session.scalar(
             select(ResponseAction).where(
                 ResponseAction.workspace_id == workspace_service.workspace_id,
-                ResponseAction.id == uuid.UUID(source_id),
+                ResponseAction.id == response_action_id,
             )
         )
 

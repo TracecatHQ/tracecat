@@ -1,0 +1,100 @@
+type: workflow
+version: 1
+alias: tc_gmail_restore_message
+definition:
+  title: Email Response — Gmail Restore Message
+  description: Undo for Email Response — Gmail Trash Message. Takes the same message out of Trash, then reads it again to
+    confirm. Runs as Revert and stops unless the original run moved it. Returns unverified if the message was in the inbox
+    before and is not there after. D3FEND D3-RE.
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        default: null
+        description: Sent by the case task. Not used.
+      task_id:
+        type: str | None
+        default: null
+        description: Sent by the case task. Not used.
+      gws_user_email:
+        type: str
+        description: 'Mailbox from the original run. Revert mapping: RUN.inputs.gws_user_email.'
+      original_labels:
+        type: list[str]
+        description: 'Gmail labels before the original run. Revert mapping: RUN.result.before.'
+      gmail_message_id:
+        type: str
+        description: 'Gmail message ID from the original run. Revert mapping: RUN.inputs.gmail_message_id.'
+      original_changed:
+        type: bool
+        description: 'Whether the original run moved the message to Trash. Revert mapping: RUN.result.changed.'
+    expects_order:
+    - gws_user_email
+    - gmail_message_id
+    - original_changed
+    - original_labels
+    - case_id
+    - task_id
+  actions:
+  - ref: check_target
+    action: core.require
+    description: Stop unless the original run moved the message and both IDs are exact. This prevents restoring a message
+      that someone else deleted.
+    args:
+      conditions:
+      - ${{ TRIGGER.original_changed == True }}
+      - ${{ FN.regex_match('^[^@ ]+@[^@ ]+[.][^@ ]+$', TRIGGER.gws_user_email) }}
+      - ${{ FN.regex_match('^[0-9a-f]+$', TRIGGER.gmail_message_id) }}
+      raise_error: true
+      require_all: true
+  - ref: read_before
+    action: tools.gmail.get_message
+    description: Read the message headers and labels. Fails if the message was permanently deleted.
+    depends_on:
+    - check_target
+    args:
+      format: metadata
+      user_id: ${{ TRIGGER.gws_user_email }}
+      message_id: ${{ TRIGGER.gmail_message_id }}
+  - ref: apply_change
+    action: tools.gmail.untrash_message
+    description: Take the message out of Trash, once. Skipped unless Gmail returned this exact message and it is in Trash.
+    depends_on:
+    - read_before
+    run_if: ${{ ACTIONS.read_before.result.id == TRIGGER.gmail_message_id && FN.contains('TRASH', ACTIONS.read_before.result.labelIds[*])
+      == True }}
+    args:
+      id: ${{ TRIGGER.gmail_message_id }}
+      user_id: ${{ TRIGGER.gws_user_email }}
+  - ref: restore_inbox
+    action: tools.gmail.modify_message
+    description: Put the INBOX label back if the message had it before the original run. Gmail's untrash does not restore
+      it. Runs only after apply_change took the message out of Trash.
+    depends_on:
+    - apply_change
+    run_if: ${{ ACTIONS.apply_change.result.id == TRIGGER.gmail_message_id }}
+    args:
+      id: ${{ TRIGGER.gmail_message_id }}
+      user_id: ${{ TRIGGER.gws_user_email }}
+      add_label_ids: ${{ ['INBOX'] if FN.contains('INBOX', TRIGGER.original_labels) else None }}
+  - ref: verify_state
+    action: tools.gmail.get_message
+    description: Wait 2 seconds, then read the same message again.
+    depends_on:
+    - restore_inbox
+    start_delay: 2.0
+    args:
+      format: metadata
+      user_id: ${{ TRIGGER.gws_user_email }}
+      message_id: ${{ TRIGGER.gmail_message_id }}
+  returns:
+    after: ${{ ACTIONS.verify_state.result.labelIds }}
+    before: ${{ ACTIONS.read_before.result.labelIds[*] }}
+    status: ${{ 'refused' if ACTIONS.read_before.result.id != TRIGGER.gmail_message_id else ('already_in_state' if FN.contains('TRASH',
+      ACTIONS.read_before.result.labelIds[*]) != True else ('verified' if (ACTIONS.verify_state.result.id == TRIGGER.gmail_message_id
+      && FN.contains('TRASH', ACTIONS.verify_state.result.labelIds[*]) != True && FN.contains('INBOX', ACTIONS.verify_state.result.labelIds[*])
+      == FN.contains('INBOX', TRIGGER.original_labels)) else 'unverified')) }}
+    changed: ${{ ACTIONS.apply_change.result.id == TRIGGER.gmail_message_id }}
+    gws_user_email: ${{ TRIGGER.gws_user_email }}
+    original_labels: ${{ TRIGGER.original_labels }}
+    gmail_message_id: ${{ TRIGGER.gmail_message_id }}

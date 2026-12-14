@@ -1,0 +1,14 @@
+version: 1
+type: response_action
+ref: tc_vercel_enforce_rule
+workflow_alias: tc_vercel_waf_enforce_rule
+classification:
+  defend:
+  - D3-ITF
+revert:
+  workflow_alias: tc_vercel_waf_return_rule_to_log
+  args:
+    original_rule: ${{ RUN.result.rule }}
+    vercel_team_id: ${{ TRIGGER.vercel_team_id }}
+    original_changed: ${{ RUN.result.changed }}
+    vercel_project_id: ${{ TRIGGER.vercel_project_id }}

@@ -12,7 +12,9 @@ from typing import Annotated, Literal, Protocol, runtime_checkable
 from pydantic import BaseModel, ConfigDict, Field
 
 from tracecat.agent.skill.schemas import SkillName
+from tracecat.content_pack.constants import CONTENT_PACK_SOURCE_ID_PREFIX
 from tracecat.integrations.enums import IntegrationStatus
+from tracecat.response_actions.refs import ResponseActionRef
 from tracecat.tables.enums import SqlType
 
 BUILTIN_SLUG_PREFIX = "tc-"
@@ -20,9 +22,6 @@ BUILTIN_SLUG_PREFIX = "tc-"
 
 BUILTIN_NAME_PREFIX = "tc_"
 """Reserved prefix for builtin table names and workflow aliases."""
-
-CONTENT_PACK_SOURCE_ID_PREFIX = "content_pack:"
-"""Prefix on every ``managed_resource.source_id`` owned by the content pack."""
 
 
 def content_pack_source_id(identity: str) -> str:
@@ -171,6 +170,12 @@ class ContentPackWorkflow(_Model):
     dynamic_child_overrides: list[str] = Field(default_factory=list)
 
 
+class ContentPackResponseAction(_Model):
+    """A builtin response action backed by packaged workflow aliases."""
+
+    ref: ResponseActionRef
+
+
 class ContentPackTableColumn(_Model):
     name: str
     type: SqlType
@@ -194,6 +199,7 @@ class ContentPackManifest(_Model):
     skills: list[ContentPackSkill]
     agents: list[ContentPackAgent]
     workflows: list[ContentPackWorkflow]
+    response_actions: list[ContentPackResponseAction] = Field(default_factory=list)
     tables: list[ContentPackTable]
 
 
@@ -287,7 +293,6 @@ class WorkflowDependencyErrorCode(StrEnum):
     UNDECLARED_CONNECTION = "undeclared_connection"
     NOT_DERIVED_CONNECTION = "not_derived_connection"
     REQUIRES_DRIFT = "requires_drift"
-    MULTIPLE_VENDOR_CONNECTIONS = "multiple_vendor_connections"
 
 
 @dataclass(frozen=True, slots=True)
@@ -303,6 +308,7 @@ class RegistryTemplateSummary:
     """Dependency-relevant fields extracted from one registry YAML template."""
 
     secrets: frozenset[str] = frozenset()
+    oauth_provider_ids: frozenset[str] = frozenset()
     step_actions: tuple[str, ...] = ()
 
 

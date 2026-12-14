@@ -1,0 +1,94 @@
+type: workflow
+version: 1
+alias: tc_crowdstrike_detect_domain
+definition:
+  title: Endpoint Response — Falcon Detect Domain
+  description: 'Creates one Falcon custom IOC for a domain in detect mode, then reads it again to confirm. Falcon cannot block
+    domains with custom IOCs: hosts that look it up raise an alert. Applies to every Windows, Mac and Linux host and does
+    not expire. An existing IOC for the domain is never changed. Undo: Endpoint Response — Falcon Remove Network Indicator,
+    set as Revert. D3FEND D3-DNSTA.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        default: null
+        description: Sent by the case task. Written in the IOC description.
+      task_id:
+        type: str | None
+        default: null
+        description: Sent by the case task. Not used.
+      indicator_type:
+        enum:
+        - domain
+        type: str
+        default: domain
+        description: Always domain. Preset by the response action.
+      indicator_value:
+        type: str
+        description: One domain, such as bad.example.com. No URLs, ports, wildcards or spaces. Typed in by the analyst.
+    expects_order:
+    - indicator_type
+    - indicator_value
+    - case_id
+    - task_id
+  actions:
+  - ref: check_target
+    action: core.require
+    description: Stop unless the value is one exact domain name.
+    args:
+      conditions:
+      - ${{ TRIGGER.indicator_type == 'domain' }}
+      - ${{ FN.regex_match('^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?[.])+[a-z]{2,63}$', FN.lowercase(TRIGGER.indicator_value))
+        }}
+      raise_error: true
+      require_all: true
+  - ref: read_before
+    action: tools.crowdstrike.list_iocs
+    description: Look for an existing Falcon custom IOC for this domain.
+    depends_on:
+    - check_target
+    args:
+      filter: type:'domain'+value:'${{ FN.lowercase(TRIGGER.indicator_value) }}'
+  - ref: apply_change
+    action: tools.crowdstrike.create_iocs
+    description: Create one detect IOC, once. Skipped when the read failed or any IOC for this domain already exists.
+    depends_on:
+    - read_before
+    run_if: ${{ ACTIONS.read_before.result.status_code == 200 && ACTIONS.read_before.result.body.resources[0].id == None }}
+    args:
+      indicators:
+      - tags:
+        - tracecat_ir
+        type: domain
+        value: ${{ FN.lowercase(TRIGGER.indicator_value) }}
+        action: detect
+        severity: high
+        platforms:
+        - windows
+        - mac
+        - linux
+        description: Created by Tracecat response action for case ${{ TRIGGER.case_id }}.
+        applied_globally: true
+      ignore_warnings: false
+  - ref: verify_state
+    action: tools.crowdstrike.list_iocs
+    description: Wait 2 seconds, then look for the IOC again.
+    depends_on:
+    - apply_change
+    start_delay: 2.0
+    args:
+      filter: type:'domain'+value:'${{ FN.lowercase(TRIGGER.indicator_value) }}'
+  returns:
+    after: ${{ ACTIONS.verify_state.result.body.resources[0].action }}
+    before: ${{ ACTIONS.read_before.result.body.resources[0].action }}
+    ioc_id: ${{ ACTIONS.apply_change.result.body.resources[0].id }}
+    status: ${{ 'failed' if ACTIONS.read_before.result.status_code != 200 else ('already_in_state' if ACTIONS.read_before.result.body.resources[0].action
+      == 'detect' else ('refused' if ACTIONS.read_before.result.body.resources[0].id != None else ('failed' if (ACTIONS.apply_change.result.status_code
+      != 200 && ACTIONS.apply_change.result.status_code != 201) else ('verified' if (ACTIONS.verify_state.result.body.resources[0].id
+      == ACTIONS.apply_change.result.body.resources[0].id && ACTIONS.verify_state.result.body.resources[0].action == 'detect')
+      else 'unverified')))) }}
+    changed: ${{ ACTIONS.apply_change.result.status_code == 200 || ACTIONS.apply_change.result.status_code == 201 }}
+    create_errors: ${{ ACTIONS.apply_change.result.body.errors }}
+    indicator_type: domain
+    existing_ioc_id: ${{ ACTIONS.read_before.result.body.resources[0].id }}
+    indicator_value: ${{ FN.lowercase(TRIGGER.indicator_value) }}

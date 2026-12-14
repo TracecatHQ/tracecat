@@ -1,0 +1,199 @@
+type: workflow
+version: 1
+alias: tc_azure_waf_add_rate_limit_rule
+definition:
+  title: Azure WAF Response — Add Rate Limit Rule
+  description: 'NOT INSTANT: allow 15 minutes for Azure to apply it, or about 30 if the policy was changed recently. Adds
+    one rate limit rule in log mode to one Azure Front Door WAF policy, then reads the policy again to confirm. Log mode blocks
+    nothing: requests over the limit are only logged. Run Enforce Rule to start blocking them. Front Door counts separately
+    at each location, so the limit is approximate and low limits let extra requests through. Never changes an existing rule.
+    Azure replaces the whole rule list on every change, so do not edit the policy while this runs. A 409 error means another
+    change is still being saved and nothing was changed: wait 2 minutes and run it again. Undo: Azure WAF Response — Remove
+    Rule, set as Revert. D3FEND once enforced: D3-ITF Inbound Traffic Filtering.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        default: null
+        description: Sent by the case task. Not used.
+      task_id:
+        type: str | None
+        default: null
+        description: Sent by the case task. Not used.
+      group_by:
+        enum:
+        - SocketAddr
+        - GeoLocation
+        - None
+        type: str
+        default: SocketAddr
+        description: SocketAddr counts per client IP. GeoLocation (per country) and None (all matching requests together)
+          are previews that need the Premium tier.
+      priority:
+        type: int
+        description: Rule priority, 100 to 199. Lower numbers run first. Each rule needs its own. If it is taken, the run
+          is refused and priorities_in_use lists the taken ones.
+      rule_name:
+        type: str
+        description: Rule name. Starts with Tracecat, then letters and numbers only, such as TracecatCVE202601Admin. TracecatBlockIP
+          is kept for Block IP.
+      waf_policy_name:
+        type: str
+        description: Name of the Front Door WAF policy. It covers every site attached to it.
+      match_conditions:
+        type: list[dict[str, any]]
+        description: 'Azure matchConditions, 1 to 10, all must match. Each needs matchVariable, operator and matchValue (a
+          list); selector, negateCondition and transforms are optional. Example: [{"matchVariable": "RequestUri", "operator":
+          "Contains", "matchValue": ["/admin"]}]'
+      azure_resource_group:
+        type: str
+        description: Resource group that holds the WAF policy.
+      rate_limit_threshold:
+        type: int
+        description: Requests allowed in each window, per group, 1 or more.
+      azure_subscription_id:
+        type: str
+        description: Azure subscription ID (a UUID).
+      rate_limit_duration_minutes:
+        type: int
+        default: 1
+        description: 'Window length: 1 or 5 minutes.'
+    expects_order:
+    - azure_subscription_id
+    - azure_resource_group
+    - waf_policy_name
+    - rule_name
+    - priority
+    - match_conditions
+    - rate_limit_threshold
+    - rate_limit_duration_minutes
+    - group_by
+    - case_id
+    - task_id
+  actions:
+  - ref: check_target
+    action: core.require
+    description: Stop the run unless the name, priority and conditions are well formed, the threshold is 1 or more, and the
+      window is 1 or 5 minutes.
+    args:
+      conditions:
+      - ${{ FN.regex_match('^Tracecat(?!BlockIP)[A-Za-z0-9]{1,120}$', TRIGGER.rule_name) }}
+      - ${{ TRIGGER.priority >= 100 && TRIGGER.priority <= 199 }}
+      - ${{ FN.length(TRIGGER.match_conditions) >= 1 && FN.length(TRIGGER.match_conditions) <= 10 }}
+      - ${{ FN.length(TRIGGER.match_conditions[*].matchVariable) == FN.length(TRIGGER.match_conditions) }}
+      - ${{ FN.length(TRIGGER.match_conditions[*].operator) == FN.length(TRIGGER.match_conditions) }}
+      - ${{ FN.length(TRIGGER.match_conditions[*].matchValue) == FN.length(TRIGGER.match_conditions) }}
+      - ${{ TRIGGER.rate_limit_threshold >= 1 }}
+      - ${{ TRIGGER.rate_limit_duration_minutes in [1, 5] }}
+      - ${{ TRIGGER.group_by in ['SocketAddr', 'GeoLocation', 'None'] }}
+      - ${{ FN.regex_match('^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$', TRIGGER.azure_subscription_id) }}
+      - ${{ FN.regex_match('^[A-Za-z0-9_.()-]{1,90}$', TRIGGER.azure_resource_group) }}
+      - ${{ FN.regex_match('^[A-Za-z][A-Za-z0-9]{0,127}$', TRIGGER.waf_policy_name) }}
+  - ref: read_before
+    action: tools.azure_waf.get_front_door_waf_policy
+    description: Read the whole WAF policy. Nothing runs between this and the change.
+    depends_on:
+    - check_target
+    args:
+      policyName: ${{ TRIGGER.waf_policy_name }}
+      api_version: '2026-04-01'
+      subscriptionId: ${{ TRIGGER.azure_subscription_id }}
+      resourceGroupName: ${{ TRIGGER.azure_resource_group }}
+  - ref: apply_change
+    action: tools.azure_waf.create_or_update_front_door_waf_policy
+    description: Add the rate limit rule in log mode with every existing rule, once. Skipped if the policy is disabled, the
+      name is in use or the priority is taken.
+    depends_on:
+    - read_before
+    run_if: ${{ ACTIONS.read_before.result.data.properties.customRules.rules != None && FN.length(FN.zip_map(ACTIONS.read_before.result.data.properties.customRules.rules[*].name,
+      ACTIONS.read_before.result.data.properties.customRules.rules[*])) == FN.length(ACTIONS.read_before.result.data.properties.customRules.rules[*])
+      && ACTIONS.read_before.result.data.properties.policySettings.enabledState == 'Enabled' && not (FN.lookup(FN.zip_map(ACTIONS.read_before.result.data.properties.customRules.rules[*].name,
+      ACTIONS.read_before.result.data.properties.customRules.rules[*]), TRIGGER.rule_name) != None) && not (TRIGGER.priority
+      in ACTIONS.read_before.result.data.properties.customRules.rules[*].priority) }}
+    args:
+      payload:
+        sku: ${{ ACTIONS.read_before.result.data.sku }}
+        tags: ${{ ACTIONS.read_before.result.data.tags }}
+        location: ${{ ACTIONS.read_before.result.data.location }}
+        properties:
+          customRules:
+            rules: '${{ ACTIONS.read_before.result.data.properties.customRules.rules[*] + [FN.merge([{"name": TRIGGER.rule_name,
+              "priority": TRIGGER.priority, "enabledState": ''Enabled'', "ruleType": ''RateLimitRule'', "action": ''Log'',
+              "rateLimitThreshold": TRIGGER.rate_limit_threshold, "rateLimitDurationInMinutes": TRIGGER.rate_limit_duration_minutes,
+              "groupBy": [{"variableName": TRIGGER.group_by}]}, {"matchConditions": TRIGGER.match_conditions}])] }}'
+          managedRules: ${{ ACTIONS.read_before.result.data.properties.managedRules }}
+          policySettings: ${{ ACTIONS.read_before.result.data.properties.policySettings }}
+      policyName: ${{ TRIGGER.waf_policy_name }}
+      api_version: '2026-04-01'
+      subscriptionId: ${{ TRIGGER.azure_subscription_id }}
+      resourceGroupName: ${{ TRIGGER.azure_resource_group }}
+  - ref: verify_state
+    action: tools.azure_waf.get_front_door_waf_policy
+    description: Wait 5 seconds, then read the policy again. If this read fails, the change may still be live. Check Azure.
+    depends_on:
+    - apply_change
+    start_delay: 5.0
+    args:
+      policyName: ${{ TRIGGER.waf_policy_name }}
+      api_version: '2026-04-01'
+      subscriptionId: ${{ TRIGGER.azure_subscription_id }}
+      resourceGroupName: ${{ TRIGGER.azure_resource_group }}
+  returns:
+    rule: ${{ FN.lookup(FN.zip_map(ACTIONS.verify_state.result.data.properties.customRules.rules[*].name, ACTIONS.verify_state.result.data.properties.customRules.rules[*]),
+      TRIGGER.rule_name) }}
+    reason: ${{ None if ACTIONS.apply_change.result != None else ('A custom rule has no name or shares one' if not (ACTIONS.read_before.result.data.properties.customRules.rules
+      != None && FN.length(FN.zip_map(ACTIONS.read_before.result.data.properties.customRules.rules[*].name, ACTIONS.read_before.result.data.properties.customRules.rules[*]))
+      == FN.length(ACTIONS.read_before.result.data.properties.customRules.rules[*])) else ('The policy is disabled' if not
+      (ACTIONS.read_before.result.data.properties.policySettings.enabledState == 'Enabled') else ('A rule with this name already
+      exists, see existing_rule' if FN.lookup(FN.zip_map(ACTIONS.read_before.result.data.properties.customRules.rules[*].name,
+      ACTIONS.read_before.result.data.properties.customRules.rules[*]), TRIGGER.rule_name) != None else 'This priority is
+      taken'))) }}
+    status: '${{ (''verified'' if ((FN.merge([FN.lookup(FN.zip_map(ACTIONS.verify_state.result.data.properties.customRules.rules[*].name,
+      ACTIONS.verify_state.result.data.properties.customRules.rules[*]), TRIGGER.rule_name) || FN.zip_map(FN.range(0, 0),
+      FN.range(0, 0)), {"name": TRIGGER.rule_name, "priority": TRIGGER.priority, "enabledState": ''Enabled'', "ruleType":
+      ''RateLimitRule'', "action": ''Log'', "rateLimitThreshold": TRIGGER.rate_limit_threshold, "rateLimitDurationInMinutes":
+      TRIGGER.rate_limit_duration_minutes, "groupBy": [{"variableName": TRIGGER.group_by}]}]) == FN.lookup(FN.zip_map(ACTIONS.verify_state.result.data.properties.customRules.rules[*].name,
+      ACTIONS.verify_state.result.data.properties.customRules.rules[*]), TRIGGER.rule_name) && (FN.lookup(FN.zip_map(ACTIONS.verify_state.result.data.properties.customRules.rules[*].name,
+      ACTIONS.verify_state.result.data.properties.customRules.rules[*]), TRIGGER.rule_name) != None && FN.length((FN.lookup(FN.lookup(FN.zip_map(ACTIONS.verify_state.result.data.properties.customRules.rules[*].name,
+      ACTIONS.verify_state.result.data.properties.customRules.rules[*]), TRIGGER.rule_name) || FN.zip_map(FN.range(0, 0),
+      FN.range(0, 0)), ''matchConditions'') || FN.range(0, 0))) == FN.length(TRIGGER.match_conditions) && FN.merge([FN.flatten_dict((FN.lookup(FN.lookup(FN.zip_map(ACTIONS.verify_state.result.data.properties.customRules.rules[*].name,
+      ACTIONS.verify_state.result.data.properties.customRules.rules[*]), TRIGGER.rule_name) || FN.zip_map(FN.range(0, 0),
+      FN.range(0, 0)), ''matchConditions'') || FN.range(0, 0))), FN.flatten_dict(TRIGGER.match_conditions)]) == FN.flatten_dict((FN.lookup(FN.lookup(FN.zip_map(ACTIONS.verify_state.result.data.properties.customRules.rules[*].name,
+      ACTIONS.verify_state.result.data.properties.customRules.rules[*]), TRIGGER.rule_name) || FN.zip_map(FN.range(0, 0),
+      FN.range(0, 0)), ''matchConditions'') || FN.range(0, 0))) && FN.regex_match(''^( ?[[][0-9]+[]][.](selector|negateCondition))*$'',
+      FN.join(FN.difference(FN.to_keys(FN.flatten_dict((FN.lookup(FN.lookup(FN.zip_map(ACTIONS.verify_state.result.data.properties.customRules.rules[*].name,
+      ACTIONS.verify_state.result.data.properties.customRules.rules[*]), TRIGGER.rule_name) || FN.zip_map(FN.range(0, 0),
+      FN.range(0, 0)), ''matchConditions'') || FN.range(0, 0)))), FN.to_keys(FN.flatten_dict(TRIGGER.match_conditions))),
+      '' '')))) && FN.merge([FN.zip_map(ACTIONS.read_before.result.data.properties.customRules.rules[*].name, ACTIONS.read_before.result.data.properties.customRules.rules[*]),
+      FN.zip_map([TRIGGER.rule_name], [FN.lookup(FN.zip_map(ACTIONS.verify_state.result.data.properties.customRules.rules[*].name,
+      ACTIONS.verify_state.result.data.properties.customRules.rules[*]), TRIGGER.rule_name)])]) == FN.zip_map(ACTIONS.verify_state.result.data.properties.customRules.rules[*].name,
+      ACTIONS.verify_state.result.data.properties.customRules.rules[*]) && ACTIONS.verify_state.result.data.properties.policySettings
+      == ACTIONS.read_before.result.data.properties.policySettings && ACTIONS.verify_state.result.data.properties.managedRules
+      == ACTIONS.read_before.result.data.properties.managedRules) else ''unverified'') if ACTIONS.apply_change.result != None
+      else (''already_in_state'' if (ACTIONS.read_before.result.data.properties.customRules.rules != None && FN.length(FN.zip_map(ACTIONS.read_before.result.data.properties.customRules.rules[*].name,
+      ACTIONS.read_before.result.data.properties.customRules.rules[*])) == FN.length(ACTIONS.read_before.result.data.properties.customRules.rules[*])
+      && ACTIONS.read_before.result.data.properties.policySettings.enabledState == ''Enabled'' && (FN.merge([FN.lookup(FN.zip_map(ACTIONS.read_before.result.data.properties.customRules.rules[*].name,
+      ACTIONS.read_before.result.data.properties.customRules.rules[*]), TRIGGER.rule_name) || FN.zip_map(FN.range(0, 0), FN.range(0,
+      0)), {"name": TRIGGER.rule_name, "priority": TRIGGER.priority, "enabledState": ''Enabled'', "ruleType": ''RateLimitRule'',
+      "action": ''Log'', "rateLimitThreshold": TRIGGER.rate_limit_threshold, "rateLimitDurationInMinutes": TRIGGER.rate_limit_duration_minutes,
+      "groupBy": [{"variableName": TRIGGER.group_by}]}]) == FN.lookup(FN.zip_map(ACTIONS.read_before.result.data.properties.customRules.rules[*].name,
+      ACTIONS.read_before.result.data.properties.customRules.rules[*]), TRIGGER.rule_name) && (FN.lookup(FN.zip_map(ACTIONS.read_before.result.data.properties.customRules.rules[*].name,
+      ACTIONS.read_before.result.data.properties.customRules.rules[*]), TRIGGER.rule_name) != None && FN.length((FN.lookup(FN.lookup(FN.zip_map(ACTIONS.read_before.result.data.properties.customRules.rules[*].name,
+      ACTIONS.read_before.result.data.properties.customRules.rules[*]), TRIGGER.rule_name) || FN.zip_map(FN.range(0, 0), FN.range(0,
+      0)), ''matchConditions'') || FN.range(0, 0))) == FN.length(TRIGGER.match_conditions) && FN.merge([FN.flatten_dict((FN.lookup(FN.lookup(FN.zip_map(ACTIONS.read_before.result.data.properties.customRules.rules[*].name,
+      ACTIONS.read_before.result.data.properties.customRules.rules[*]), TRIGGER.rule_name) || FN.zip_map(FN.range(0, 0), FN.range(0,
+      0)), ''matchConditions'') || FN.range(0, 0))), FN.flatten_dict(TRIGGER.match_conditions)]) == FN.flatten_dict((FN.lookup(FN.lookup(FN.zip_map(ACTIONS.read_before.result.data.properties.customRules.rules[*].name,
+      ACTIONS.read_before.result.data.properties.customRules.rules[*]), TRIGGER.rule_name) || FN.zip_map(FN.range(0, 0), FN.range(0,
+      0)), ''matchConditions'') || FN.range(0, 0))) && FN.regex_match(''^( ?[[][0-9]+[]][.](selector|negateCondition))*$'',
+      FN.join(FN.difference(FN.to_keys(FN.flatten_dict((FN.lookup(FN.lookup(FN.zip_map(ACTIONS.read_before.result.data.properties.customRules.rules[*].name,
+      ACTIONS.read_before.result.data.properties.customRules.rules[*]), TRIGGER.rule_name) || FN.zip_map(FN.range(0, 0), FN.range(0,
+      0)), ''matchConditions'') || FN.range(0, 0)))), FN.to_keys(FN.flatten_dict(TRIGGER.match_conditions))), '' ''))))) else
+      ''refused'') }}'
+    changed: ${{ ACTIONS.apply_change.result != None }}
+    rule_name: ${{ TRIGGER.rule_name }}
+    existing_rule: ${{ FN.lookup(FN.zip_map(ACTIONS.read_before.result.data.properties.customRules.rules[*].name, ACTIONS.read_before.result.data.properties.customRules.rules[*]),
+      TRIGGER.rule_name) }}
+    waf_policy_name: ${{ TRIGGER.waf_policy_name }}
+    priorities_in_use: ${{ ACTIONS.read_before.result.data.properties.customRules.rules[*].priority }}
+    azure_resource_group: ${{ TRIGGER.azure_resource_group }}
+    azure_subscription_id: ${{ TRIGGER.azure_subscription_id }}

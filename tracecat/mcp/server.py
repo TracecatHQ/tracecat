@@ -13440,9 +13440,9 @@ async def get_content_pack_status(workspace_id: uuid.UUID) -> ContentPackRead:
 
     Returns every connection (with separate configured status and advisory
     `last_test` result), skill, agent, workflow (with schedule state and
-    readiness), and table in the content pack, whether the default model is
-    usable, and install status including deployed version and managed-rollout
-    ownership. Refused unless the built-in content pack is enabled
+    readiness), response action, and table in the content pack, whether the
+    default model is usable, and install status including deployed version and
+    managed-rollout ownership. Refused unless the built-in content pack is enabled
     (single-tenant with the `builtin-content-pack` feature flag).
     """
     try:
@@ -13466,7 +13466,7 @@ async def install_content_pack(workspace_id: uuid.UUID) -> ContentPackRead:
 
     Single-tenant (OSS) deployments with the `builtin-content-pack` feature
     flag only; refuses workspaces owned by managed rollouts. Installs built-in skills, agents, workflows (with paused default
-    schedules), and tables atomically as managed resources, upgrades pack-owned
+    schedules), response actions, and tables atomically as managed resources, upgrades pack-owned
     rows when a newer pack version ships (while preserving customer-added skill
     bindings and user-enabled schedules), and blocks with zero writes on name
     collisions with non-pack resources. Those deployments also apply the pack
