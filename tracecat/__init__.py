@@ -1,4 +1,4 @@
 """Tracecat is open source AI automation platform for mission critical workflows."""
 
-__version__ = "1.3.1"
-__pep440_version__ = "1.3.1"
+__version__ = "1.3.2"
+__pep440_version__ = "1.3.2"
