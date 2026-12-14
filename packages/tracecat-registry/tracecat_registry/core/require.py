@@ -9,6 +9,7 @@ from tracecat_registry import registry
     default_title="Require",
     description="Evaluate a conditional expression and returns the boolean result.",
     namespace="core",
+    requires_network=False,
 )
 def require(
     conditions: Annotated[

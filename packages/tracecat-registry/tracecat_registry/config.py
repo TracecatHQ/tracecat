@@ -1,23 +1,6 @@
 """Configuration for tracecat-registry package."""
 
 import os
-from typing import Any
-
-
-def to_jsonable_python(value: Any) -> Any:
-    """Convert a value to a JSONable Python object.
-
-    Drop nulls and use fallback for unknown values.
-    """
-    # Lazy import: keep pydantic_core off sandbox startup for actions that only read config constants.
-    from pydantic_core import to_jsonable_python as _to_jsonable_python
-
-    def fallback(x: Any) -> Any:
-        """Fallback for unknown values."""
-        return None
-
-    return _to_jsonable_python(value, fallback=fallback, exclude_none=True)
-
 
 # API list/search limits (mirror tracecat/config.py where relevant)
 TRACECAT__LIMIT_MIN = 1

@@ -4,16 +4,18 @@ This module provides a lightweight JSONPath evaluation function that avoids
 importing heavy tracecat modules during SDK-style invocation.
 """
 
+from __future__ import annotations
+
 import threading
 from collections import OrderedDict
-from typing import Any
-
-import jsonpath_ng.jsonpath as jsonpath_nodes
-from jsonpath_ng.exceptions import JsonPathParserError
-from jsonpath_ng.ext.parser import ExtentedJsonPathParser
+from typing import TYPE_CHECKING, Any
 
 from tracecat_registry._internal.exceptions import TracecatExpressionError
 from tracecat_registry._internal.logger import logger
+
+if TYPE_CHECKING:
+    import jsonpath_ng.jsonpath as jsonpath_nodes
+    from jsonpath_ng.ext.parser import ExtentedJsonPathParser
 
 # jsonpath_ng builds a new PLY parser per parse() call, and without a shipped
 # parsetab module every call re-imports the missing table module and regenerates
@@ -60,6 +62,10 @@ def _jsonpath_parser() -> ExtentedJsonPathParser:
     """Return the process-wide parser, building it once. Hold the parser lock."""
     global _JSONPATH_PARSER
     if _JSONPATH_PARSER is None:
+        from jsonpath_ng.ext.parser import (  # Lazy import: jsonpath_ng/PLY is only needed when evaluating a JSONPath
+            ExtentedJsonPathParser,
+        )
+
         _JSONPATH_PARSER = ExtentedJsonPathParser()
     return _JSONPATH_PARSER
 
@@ -98,6 +104,11 @@ def eval_jsonpath(
         raise TracecatExpressionError(
             f"A dict or list operand is required as jsonpath target. Got {type(operand)}"
         )
+    import jsonpath_ng.jsonpath as jsonpath_nodes  # Lazy import: jsonpath_ng/PLY is only needed when evaluating a JSONPath
+    from jsonpath_ng.exceptions import (  # Lazy import: jsonpath_ng/PLY is only needed when evaluating a JSONPath
+        JsonPathParserError,
+    )
+
     try:
         # Try to evaluate the expression
         jsonpath_expr = _parse_jsonpath(expr)

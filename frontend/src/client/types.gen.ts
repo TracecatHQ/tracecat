@@ -12348,6 +12348,7 @@ export type RegistryActionOptions = {
   include_in_schema?: boolean
   requires_approval?: boolean
   required_entitlements?: Array<string> | null
+  requires_network?: boolean
 }
 
 /**

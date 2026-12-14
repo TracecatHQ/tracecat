@@ -3,9 +3,9 @@
 __version__ = "1.0.0"
 __pep440_version__ = "1.0.0"
 
+import importlib
 from typing import TYPE_CHECKING
 
-from tracecat_registry import types
 from tracecat_registry import ctx as ctx
 from tracecat_registry._internal import exceptions, registry, secrets
 from tracecat_registry._internal.exceptions import (
@@ -21,11 +21,12 @@ from tracecat_registry._internal.secret_types import (
 )
 
 if TYPE_CHECKING:
+    from tracecat_registry import types as types
     from tracecat_registry._internal.models import RegistrySecretTypeValidator
 
 # RegistrySecretTypeValidator is a Pydantic TypeAdapter (~75 ms of pydantic
-# schema work). Keep it lazy so sandboxed actions never import pydantic unless
-# they explicitly ask for the server-side validator.
+# schema work), and types.py defines 1,000+ lines of SDK TypedDicts
+# (+ uuid/datetime) unused by built-in actions. Defer both to first access.
 _LAZY_MODEL_NAMES = frozenset({"RegistrySecretTypeValidator"})
 
 
@@ -35,6 +36,10 @@ def __getattr__(name: str) -> object:
 
         # getattr: the name is only known at runtime (PEP 562 lazy export).
         return getattr(models, name)
+    if name == "types":
+        mod = importlib.import_module("tracecat_registry.types")
+        globals()["types"] = mod
+        return mod
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 

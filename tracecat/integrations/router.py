@@ -19,7 +19,7 @@ from tracecat.auth.types import Role
 from tracecat.authz.controls import require_scope
 from tracecat.contexts import ctx_role
 from tracecat.db.dependencies import AsyncDBSession
-from tracecat.db.models import MCPIntegration, OAuthStateDB
+from tracecat.db.models import MCPIntegration, OAuthIntegration, OAuthStateDB
 from tracecat.db.rls import set_rls_context_from_role
 from tracecat.integrations.catalog.service import PlatformMCPCatalogService
 from tracecat.integrations.dependencies import (
@@ -261,6 +261,51 @@ async def _exchange_oauth_code_for_token(
     raise error
 
 
+async def _complete_custom_mcp_oauth_callback(
+    *,
+    svc: IntegrationService,
+    provider_id: str,
+    code: str,
+    state: str,
+    code_verifier: str | None,
+) -> OAuthIntegration:
+    """Translate expected custom MCP OAuth callback failures without leaking provider details."""
+    try:
+        return await svc.complete_mcp_oauth_discovery_callback(
+            provider_id=provider_id,
+            code=code,
+            state=state,
+            code_verifier=code_verifier,
+        )
+    except (InsecureOAuthEndpointError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+    except OAuthError:
+        logger.warning(
+            "OAuth provider rejected token exchange",
+            provider=provider_id,
+            grant_type=OAuthGrantType.AUTHORIZATION_CODE,
+        )
+        error = HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="OAuth provider rejected authorization. Check the integration credentials and reconnect.",
+        )
+    except httpx.HTTPError:
+        logger.warning(
+            "OAuth token endpoint request failed",
+            provider=provider_id,
+            grant_type=OAuthGrantType.AUTHORIZATION_CODE,
+        )
+        error = HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Could not reach MCP OAuth server",
+        )
+    # Raise outside the handler so provider errors cannot leak via __context__.
+    raise error
+
+
 @oauth_router.get("/callback")
 async def oauth_callback(
     *,
@@ -333,28 +378,13 @@ async def oauth_callback(
     await session.commit()
 
     if svc._is_custom_mcp_oauth_provider(oauth_state_db.provider_id):
-        try:
-            oauth_integration = await svc.complete_mcp_oauth_discovery_callback(
-                provider_id=oauth_state_db.provider_id,
-                code=code,
-                state=str(state),
-                code_verifier=code_verifier,
-            )
-        except InsecureOAuthEndpointError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=str(exc),
-            ) from exc
-        except ValueError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=str(exc),
-            ) from exc
-        except httpx.HTTPError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail="Could not reach MCP OAuth server",
-            ) from exc
+        oauth_integration = await _complete_custom_mcp_oauth_callback(
+            svc=svc,
+            provider_id=oauth_state_db.provider_id,
+            code=code,
+            state=str(state),
+            code_verifier=code_verifier,
+        )
 
         if role.workspace_id is None:
             raise HTTPException(

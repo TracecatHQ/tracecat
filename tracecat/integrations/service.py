@@ -2715,6 +2715,15 @@ class IntegrationService(BaseWorkspaceService):
                     client_secret.get_secret_value()
                 )
 
+            if client_id is not None or (
+                client_secret is not None
+                and integration.token_endpoint_auth_method == "none"
+            ):
+                # Replacing the OAuth client (or promoting a public client to
+                # confidential) invalidates the saved auth method; rotating only
+                # client_secret preserves it.
+                integration.token_endpoint_auth_method = None
+
             integration.authorization_endpoint = self._validate_https_endpoint(
                 authorization_endpoint
                 or integration.authorization_endpoint
@@ -3510,7 +3519,7 @@ class IntegrationService(BaseWorkspaceService):
             registration=MCPOAuthRegistrationResult(
                 client_id=provider_config.client_id,
                 client_secret=client_secret,
-                auth_method=None,
+                auth_method=oauth_integration.token_endpoint_auth_method,
             ),
             requested_scopes=requested_scopes,
             authorize_params=self._catalog_mcp_authorize_params(
