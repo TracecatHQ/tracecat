@@ -100,6 +100,18 @@ def _only_touched_tables(
     return type_ != "table" or name in TOUCHED_TABLES
 
 
+# ``trigger_emission_receipt`` indexes added by later revisions (d47282d4c0a0),
+# so revision 3c1877c71824's schema differs from the current models there.
+_LATER_INDEXES = frozenset({"ix_trigger_emission_receipt_created_at"})
+
+
+def _changed_later(diff: Any) -> bool:
+    match diff:
+        case ("add_index", item):
+            return item.name in _LATER_INDEXES
+    return False
+
+
 def _model_drift(engine: Engine) -> list[Any]:
     with engine.connect() as conn:
         context = MigrationContext.configure(
@@ -114,6 +126,7 @@ def _model_drift(engine: Engine) -> list[Any]:
             diff
             for diff in compare_metadata(context, Base.metadata)
             if not (isinstance(diff, tuple) and diff[0] in _POSTGRESQL_ENUM_DIFFS)
+            and not _changed_later(diff)
         ]
 
 
