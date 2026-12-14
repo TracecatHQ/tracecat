@@ -25,7 +25,7 @@ from pydantic import BaseModel
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.exceptions import HTTPException
-from starlette.routing import BaseRoute, compile_path
+from starlette.routing import BaseRoute, compile_path, get_route_path
 from temporalio.service import RPCError
 from tracecat_ee.admin.router import router as admin_router
 from tracecat_ee.agent.approvals.router import router as approvals_router
@@ -746,7 +746,7 @@ def federation_signing_key_exception_handler(
     )
     message = (
         "Workload identity signing key is unavailable."
-        if request.url.path.startswith(WORKLOAD_IDENTITY_ISSUER_PREFIX)
+        if get_route_path(request.scope).startswith(WORKLOAD_IDENTITY_ISSUER_PREFIX)
         else str(exc)
     )
     detail = FederatedErrorDetail(kind="signing_key_unavailable", message=message)

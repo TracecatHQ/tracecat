@@ -316,20 +316,28 @@ async def test_federation_routes_return_typed_503_without_hitting_generic_handle
             FEDERATED_CREDENTIALS_PATH,
             json={"provider": "openai", "catalog_id": str(uuid.uuid4())},
         )
+    # Helm/cloud ingress preserves /api with root_path="/api" on the ASGI scope.
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app, root_path="/api"), base_url="http://test"
+    ) as prefixed_client:
+        prefixed_jwks_resp = await prefixed_client.get(
+            "/api/oauth/workload-identity/.well-known/jwks.json"
+        )
 
     assert generic_calls == 0
-    for resp in (jwks_resp, setup_resp, exchange_resp):
+    for resp in (jwks_resp, prefixed_jwks_resp, setup_resp, exchange_resp):
         assert resp.status_code == 503
         assert resp.json()["detail"]["kind"] == "signing_key_unavailable"
-    # Unauthenticated JWKS hides internal keyring/config names.
-    assert (
-        "TRACECAT__WORKLOAD_IDENTITY_KEYRING"
-        not in jwks_resp.json()["detail"]["message"]
-    )
-    assert (
-        jwks_resp.json()["detail"]["message"]
-        == "Workload identity signing key is unavailable."
-    )
+    # Unauthenticated JWKS hides internal keyring/config names (with or without /api root_path).
+    for resp in (jwks_resp, prefixed_jwks_resp):
+        assert (
+            "TRACECAT__WORKLOAD_IDENTITY_KEYRING"
+            not in resp.json()["detail"]["message"]
+        )
+        assert (
+            resp.json()["detail"]["message"]
+            == "Workload identity signing key is unavailable."
+        )
     for resp in (setup_resp, exchange_resp):
         assert "TRACECAT__WORKLOAD_IDENTITY_KEYRING" in resp.json()["detail"]["message"]
 
