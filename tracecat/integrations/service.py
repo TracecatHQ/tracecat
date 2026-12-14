@@ -909,13 +909,16 @@ class IntegrationService(BaseWorkspaceService):
 
     @staticmethod
     def _select_mcp_token_auth_method(
-        *, methods: list[str], client_secret: str | None
+        *,
+        methods: list[str],
+        client_secret: str | None,
+        allow_default: bool = True,
     ) -> str | None:
         if client_secret:
             for method in ("client_secret_post", "client_secret_basic"):
                 if method in methods:
                     return method
-            return "client_secret_basic"
+            return "client_secret_basic" if allow_default else None
         if "none" in methods:
             return "none"
         return None
@@ -933,12 +936,14 @@ class IntegrationService(BaseWorkspaceService):
         methods: list[str],
         client_secret: str | None,
         registered_auth_method: str | None = None,
+        allow_default: bool = True,
     ) -> str | None:
         return cls._normalize_mcp_token_auth_method(
             registered_auth_method
         ) or cls._select_mcp_token_auth_method(
             methods=methods,
             client_secret=client_secret,
+            allow_default=allow_default,
         )
 
     @classmethod
@@ -1369,10 +1374,13 @@ class IntegrationService(BaseWorkspaceService):
         scopes: list[str] | None,
     ) -> OAuthIntegration:
         provider_id = await self._generate_custom_mcp_provider_id(name=name)
+        # Store only a known method (from registration or server metadata),
+        # never the secret-presence guess; callback persists whatever succeeds.
         token_auth_method = self._mcp_token_auth_method(
             methods=endpoints.token_methods,
             client_secret=registration.client_secret,
             registered_auth_method=registration.auth_method,
+            allow_default=False,
         )
         await self.create_custom_provider(
             allow_reserved_id=True,
@@ -2684,6 +2692,20 @@ class IntegrationService(BaseWorkspaceService):
             env[key] = value
         return env
 
+    def _client_id_changed(
+        self, integration: OAuthIntegration, client_id: str | None
+    ) -> bool:
+        if client_id is None or integration.token_endpoint_auth_method is None:
+            return False
+        if integration.encrypted_client_id is None:
+            return True
+        try:
+            previous_client_id = self._decrypt_token(integration.encrypted_client_id)
+        except (InvalidToken, ValueError):
+            # Undecryptable credentials count as changed so re-saving recovers the row.
+            return True
+        return client_id != previous_client_id
+
     @require_scope("integration:create", "integration:update", require_all=False)
     async def store_provider_config(
         self,
@@ -2723,24 +2745,7 @@ class IntegrationService(BaseWorkspaceService):
             had_client_secret = integration.encrypted_client_secret is not None and (
                 is_set(integration.encrypted_client_secret)
             )
-            client_id_changed = False
-            if (
-                client_id is not None
-                and integration.token_endpoint_auth_method is not None
-            ):
-                if integration.encrypted_client_id is None:
-                    client_id_changed = True
-                else:
-                    try:
-                        previous_client_id = self._decrypt_token(
-                            integration.encrypted_client_id
-                        )
-                    except (InvalidToken, ValueError):
-                        # Undecryptable credentials count as changed so re-saving
-                        # recovers the row instead of failing the update.
-                        client_id_changed = True
-                    else:
-                        client_id_changed = client_id != previous_client_id
+            client_id_changed = self._client_id_changed(integration, client_id)
 
             if client_id is not None:
                 integration.encrypted_client_id = self.encrypt_client_credential(
@@ -2772,13 +2777,13 @@ class IntegrationService(BaseWorkspaceService):
                 field_name="token_endpoint",
             )
 
-            token_endpoint_changed = (
-                integration.token_endpoint != previous_token_endpoint
-            )
-            client_secret_added = client_secret is not None and not had_client_secret
             if token_endpoint_auth_method is not None:
                 integration.token_endpoint_auth_method = token_endpoint_auth_method
-            elif client_id_changed or token_endpoint_changed or client_secret_added:
+            elif (
+                client_id_changed
+                or integration.token_endpoint != previous_token_endpoint
+                or (client_secret is not None and not had_client_secret)
+            ):
                 integration.token_endpoint_auth_method = None
 
             if requested_scopes is not None:
@@ -3514,6 +3519,36 @@ class IntegrationService(BaseWorkspaceService):
                 mcp_integration=mcp_integration
             )
 
+    async def _discover_mcp_token_methods(
+        self,
+        *,
+        server_uri: str,
+        oauth_resource: str | None,
+        authorization_endpoint: str,
+        token_endpoint: str,
+    ) -> list[str]:
+        # Reconnect trusts the row's stored endpoints; first connect trusts the catalog's.
+        allowed_hosts = frozenset(
+            hostname
+            for endpoint in (authorization_endpoint, token_endpoint)
+            if (hostname := urlparse(endpoint).hostname)
+        )
+        try:
+            discovered = await self._discover_mcp_oauth_endpoints(
+                server_uri=server_uri,
+                oauth_resource=oauth_resource,
+                allowed_endpoint_hosts=allowed_hosts,
+            )
+        except (httpx.HTTPError, ValueError) as exc:
+            self.logger.warning(
+                "Could not discover MCP OAuth token auth methods on reconnect",
+                error_type=type(exc).__name__,
+            )
+            return []
+        if discovered.token_endpoint != token_endpoint:
+            return []
+        return discovered.token_methods
+
     async def _start_existing_custom_mcp_oauth_via_tunnel(
         self, *, mcp_integration: MCPIntegration
     ) -> PlatformMCPCatalogConnectResult | None:
@@ -3546,49 +3581,23 @@ class IntegrationService(BaseWorkspaceService):
             if provider_config.client_secret
             else None
         )
+        uses_stored_endpoints = bool(
+            provider_config.authorization_endpoint and provider_config.token_endpoint
+        )
         if (
             oauth_integration.token_endpoint_auth_method is None
             and client_secret
-            and provider_config.authorization_endpoint
-            and provider_config.token_endpoint
+            and uses_stored_endpoints
         ):
-            stored_hosts = frozenset(
-                hostname
-                for endpoint in (
-                    endpoints.authorization_endpoint,
-                    endpoints.token_endpoint,
-                )
-                if (hostname := urlparse(endpoint).hostname)
-            )
-            try:
-                discovered = await self._discover_mcp_oauth_endpoints(
+            endpoints = replace(
+                endpoints,
+                token_methods=await self._discover_mcp_token_methods(
                     server_uri=mcp_integration.server_uri,
                     oauth_resource=oauth_resource,
-                    allowed_endpoint_hosts=stored_hosts,
-                )
-            except InsecureOAuthEndpointError as exc:
-                self.logger.warning(
-                    "Rejected insecure OAuth endpoint during reconnect auth method discovery",
-                    failure_kind="insecure_endpoint",
-                    error_type=type(exc).__name__,
-                )
-            except httpx.HTTPError as exc:
-                self.logger.debug(
-                    "HTTP failure during reconnect auth method discovery",
-                    failure_kind="http_error",
-                    error_type=type(exc).__name__,
-                )
-            except ValueError as exc:
-                self.logger.debug(
-                    "Invalid metadata during reconnect auth method discovery",
-                    failure_kind="invalid_metadata",
-                    error_type=type(exc).__name__,
-                )
-            else:
-                if discovered.token_endpoint == endpoints.token_endpoint:
-                    endpoints = replace(
-                        endpoints, token_methods=discovered.token_methods
-                    )
+                    authorization_endpoint=endpoints.authorization_endpoint,
+                    token_endpoint=endpoints.token_endpoint,
+                ),
+            )
         # Reconnect reuses the registered client, so stored scopes go out
         # verbatim; legacy NULL rows still expand with offline_access.
         requested_scopes = mcp_requested_scopes(
