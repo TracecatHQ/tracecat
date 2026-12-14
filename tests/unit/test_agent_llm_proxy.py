@@ -2431,7 +2431,7 @@ async def test_forward_request_emits_rate_limit_after_bounded_retries(
     response_text, errors = await _forward(tmp_path, handler)
 
     # The pre-header connection drop is retried without using rate-limit budget.
-    assert attempts == llm_proxy._MANAGED_RATE_LIMIT_MAX_ATTEMPTS + 1
+    assert attempts == llm_proxy._RATE_LIMIT_MAX_ATTEMPTS + 1
     assert response_text.startswith("HTTP/1.1 429 Too Many Requests")
     assert response_text.count("HTTP/1.1") == 1
     assert len(errors) == 1
@@ -2784,23 +2784,44 @@ async def test_forward_request_stops_when_retry_after_exceeds_remaining_wait(
 
 @pytest.mark.anyio
 @pytest.mark.usefixtures("real_rate_limit_backoff")
+@pytest.mark.parametrize("is_direct", [False, True], ids=["managed", "direct"])
 async def test_forward_request_backoff_never_overshoots_wait_budget(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    is_direct: bool,
 ) -> None:
     sleeps = _record_sleeps(monkeypatch)
-    monkeypatch.setattr(llm_proxy, "_RATE_LIMIT_MAX_WAIT_SECONDS", 20.0)
+    calls = 0
 
     async def handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
         return httpx.Response(
             429,
-            json={"error": {"type": "throttling_error", "message": "rate limited"}},
+            json={
+                "error": {
+                    "type": "rate_limit_error" if is_direct else "throttling_error",
+                    "message": "rate limited",
+                }
+            },
         )
 
-    response_text, errors = await _forward(tmp_path, handler)
+    request = (
+        _request({"model": "customer-alias", "messages": _HELLO}, headers=_LLM_HEADERS)
+        if is_direct
+        else _RATE_LIMIT_REQUEST
+    )
+    response_text, errors = await _forward(
+        tmp_path,
+        handler,
+        request,
+        routing_plan=_direct_plan() if is_direct else None,
+    )
 
     assert response_text.startswith("HTTP/1.1 429 Too Many Requests")
-    assert sum(sleeps) <= 20.0
+    assert calls == 7
+    assert 51.0 <= sum(sleeps) <= 53.5
+    assert sum(sleeps) <= llm_proxy._RATE_LIMIT_MAX_WAIT_SECONDS
     assert len(errors) == 1
 
 

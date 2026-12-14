@@ -186,13 +186,9 @@ _ERROR_MESSAGES = {
     529: "LLM provider is overloaded - please try again shortly",
 }
 _proxy_load_tracker = get_load_tracker("llm_socket_proxy")
-# Upstream throttling is retried before any response bytes reach the runtime.
-_RATE_LIMIT_MAX_ATTEMPTS = 4
-# Managed providers throttle per minute (e.g. Azure TPM), so a few seconds of
-# backoff cannot outlast the window. Bound managed retries by attempts and by
-# cumulative wait instead.
-_MANAGED_RATE_LIMIT_MAX_ATTEMPTS = 8
-# Cumulative wait cap for in-proxy rate-limit retries across managed and direct routes.
+# Providers throttle per minute (e.g. Azure TPM), so bound in-proxy rate-limit
+# retries across managed and direct routes by both attempts and cumulative wait.
+_RATE_LIMIT_MAX_ATTEMPTS = 8
 _RATE_LIMIT_MAX_WAIT_SECONDS = 60.0
 _RATE_LIMIT_BASE_DELAY_SECONDS = 1.0
 # Caps exponential backoff when the upstream gives no Retry-After hint.
@@ -1957,7 +1953,6 @@ class LLMSocketProxy:
         retry_state: RetryCallState,
         *,
         connection_drop_retried: bool,
-        max_attempts: int,
         retry_after_seconds: float | None,
     ) -> float | None:
         """Return wait seconds for the next 429 retry, or None when stopping."""
@@ -1965,7 +1960,7 @@ class LLMSocketProxy:
         if (
             not self._retry_rate_limits
             or self._stopping
-            or rate_limit_attempt >= max_attempts
+            or rate_limit_attempt >= _RATE_LIMIT_MAX_ATTEMPTS
         ):
             return None
         # Keep retry_state.attempt_number for backoff (matches main; drops count toward exponent).
@@ -2143,11 +2138,6 @@ class LLMSocketProxy:
             )
 
             connection_drop_retried = False
-            max_rate_limit_attempts = (
-                _RATE_LIMIT_MAX_ATTEMPTS
-                if route.is_direct
-                else _MANAGED_RATE_LIMIT_MAX_ATTEMPTS
-            )
 
             def log_rate_limit_retry(retry_state: RetryCallState) -> None:
                 outcome = retry_state.outcome
@@ -2164,7 +2154,7 @@ class LLMSocketProxy:
                 logger.warning(
                     "Retrying rate limited LLM request",
                     attempt=retry_state.attempt_number,
-                    max_attempts=max_rate_limit_attempts,
+                    max_attempts=_RATE_LIMIT_MAX_ATTEMPTS,
                     retry_delay_seconds=(
                         round(next_action.sleep, 2) if next_action else None
                     ),
@@ -2245,7 +2235,6 @@ class LLMSocketProxy:
                                         delay := self._next_rate_limit_delay(
                                             attempt.retry_state,
                                             connection_drop_retried=connection_drop_retried,
-                                            max_attempts=max_rate_limit_attempts,
                                             retry_after_seconds=retry_after_seconds,
                                         )
                                     ) is not None:
