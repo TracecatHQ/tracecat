@@ -469,7 +469,7 @@ async def test_a_sender_over_the_rate_limit_is_refused(
 )
 def test_a_message_link_must_be_an_app_path(link: str) -> None:
     """Only pages under /workspaces/ and /organization/ are allowed."""
-    with pytest.raises(ValidationError, match="link must be a path"):
+    with pytest.raises(ValidationError, match="link must be a Tracecat page path"):
         MessagePayload(title="Hi", link=link, to_workspace=True)
 
 

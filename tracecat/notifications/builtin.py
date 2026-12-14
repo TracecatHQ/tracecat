@@ -65,7 +65,8 @@ class MessagePayload(BaseModel):
     def _link_in_app(cls, link: str | None) -> str | None:
         if link is not None and not is_app_link(link):
             raise ValueError(
-                "link must be a path inside Tracecat that starts with a single /"
+                "link must be a Tracecat page path under /workspaces/ or "
+                "/organization/, for example /workspaces/<id>/cases"
             )
         return link
 
