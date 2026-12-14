@@ -4,6 +4,11 @@ A workflow has no database transaction to join, so the activity writes the
 outbox row in its own short transaction. Callers should run it with a short
 timeout and few retries, and swallow its failure, so a notification never
 changes a run's outcome.
+
+Only Tracecat's own workflow code calls it, for product notifications such
+as a failed run. It skips the checks ``core.notifications.send`` applies to
+user-written messages (the broadcast scope and the per-sender rate limit),
+because no user chooses its recipients or text.
 """
 
 from __future__ import annotations

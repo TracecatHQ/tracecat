@@ -14,6 +14,8 @@ from tracecat.change_sets.enums import ChangeActorType, ChangeVia
 from tracecat.contexts import ctx_agent_session_id
 from tracecat.notifications.enums import NotificationResourceType
 
+MAX_MESSAGE_RECIPIENTS = 1000
+
 
 @dataclass(frozen=True, slots=True)
 class ResourceRef:
@@ -76,7 +78,9 @@ class UsersAudience(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     kind: Literal["users"] = Field(default="users")
-    user_ids: tuple[uuid.UUID, ...] = Field(min_length=1, max_length=1000)
+    user_ids: tuple[uuid.UUID, ...] = Field(
+        min_length=1, max_length=MAX_MESSAGE_RECIPIENTS
+    )
 
 
 class WorkspaceAudience(BaseModel):

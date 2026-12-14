@@ -22,13 +22,12 @@ from tracecat.notifications.registry import (
     register,
 )
 from tracecat.notifications.types import (
+    MAX_MESSAGE_RECIPIENTS,
     Audience,
     Rendered,
     UsersAudience,
     WorkspaceAudience,
 )
-
-MAX_MESSAGE_RECIPIENTS = 1000
 
 
 class MessagePayload(BaseModel):

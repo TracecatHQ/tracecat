@@ -43,7 +43,7 @@ async def count_in_window(key_prefix: str, *, limit: int) -> int | None:
     except Exception as e:
         logger.warning(
             "Rate cap unavailable, allowing",
-            key_prefix=key_prefix.split(":", 1)[0],
+            key_prefix=key_prefix,
             error_type=type(e).__name__,
         )
         return None
