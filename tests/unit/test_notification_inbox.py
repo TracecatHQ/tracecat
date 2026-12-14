@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from pydantic import ValidationError
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tests._forms_utils import create_org_user
@@ -19,6 +19,17 @@ from tracecat.authz.scopes import ADMIN_SCOPES, ORG_ADMIN_SCOPES, ORG_OWNER_SCOP
 from tracecat.change_sets.enums import ChangeActorType
 from tracecat.contexts import ExecutorProvenance, ctx_executor_provenance
 from tracecat.db.models import Notification, NotificationOutbox, User, Workspace
+from tracecat.db.rls import set_rls_context
+from tracecat.db.tenant_rls import (
+    enable_group_member_table_rls,
+    enable_notification_special_rls,
+    enable_org_optional_workspace_table_rls,
+    enable_org_table_rls,
+    enable_parent_scoped_table_rls,
+    enable_scope_table_rls,
+    enable_workspace_special_rls,
+    enable_workspace_table_rls,
+)
 from tracecat.exceptions import (
     ScopeDeniedError,
     TracecatNotFoundError,
@@ -570,3 +581,93 @@ def test_org_admins_hold_every_workspace_admin_scope() -> None:
     admins from inviting or assigning workspace admins.
     """
     assert ADMIN_SCOPES <= ORG_ADMIN_SCOPES <= ORG_OWNER_SCOPES
+
+
+async def _enforce_rls(session: AsyncSession) -> str:
+    """Install the production policies the inbox reads through.
+
+    Covers ``notification`` and every table behind the derived ``Membership``
+    query, plus the legacy ``membership`` table with its workspace-only
+    policy. Returns a database role the policies apply to: it is neither a
+    superuser nor allowed to bypass row-level security. Everything rolls back
+    with the test transaction.
+    """
+    scripts = [
+        enable_notification_special_rls(),
+        enable_org_optional_workspace_table_rls("user_role_assignment"),
+        enable_org_optional_workspace_table_rls("group_role_assignment"),
+        enable_workspace_special_rls(),
+        enable_org_table_rls("role"),
+        enable_org_table_rls("group"),
+        enable_group_member_table_rls(),
+        enable_scope_table_rls(),
+        enable_parent_scoped_table_rls("role_scope"),
+        enable_workspace_table_rls("membership"),
+    ]
+    # Seeding left deferred FK checks queued; ALTER TABLE refuses to run past them.
+    await session.execute(text("SET CONSTRAINTS ALL IMMEDIATE"))
+    for script in scripts:
+        # asyncpg runs one statement per call; policy SQL has no inner semicolons.
+        for statement in filter(str.strip, script.split(";")):
+            await session.execute(text(statement))
+
+    db_role = f"rls_inbox_{uuid.uuid4().hex[:12]}"
+    await session.execute(text(f'CREATE ROLE "{db_role}" NOSUPERUSER NOBYPASSRLS'))
+    await session.execute(text(f'GRANT USAGE ON SCHEMA public TO "{db_role}"'))
+    await session.execute(
+        text(f'GRANT ALL ON ALL TABLES IN SCHEMA public TO "{db_role}"')
+    )
+    return db_role
+
+
+@contextlib.asynccontextmanager
+async def _as_org_user(
+    session: AsyncSession, db_role: str, workspace: Workspace, user: User
+) -> AsyncIterator[None]:
+    """Query as ``user`` in an organization session with no workspace set."""
+    await session.execute(text(f'SET ROLE "{db_role}"'))
+    try:
+        await set_rls_context(
+            session,
+            org_id=workspace.organization_id,
+            workspace_id=None,
+            user_id=user.id,
+            bypass=False,
+        )
+        yield
+    finally:
+        await session.execute(text("RESET ROLE"))
+
+
+@pytest.mark.anyio
+async def test_the_inbox_works_under_enforced_rls(
+    session: AsyncSession, svc_workspace: Workspace
+) -> None:
+    """Membership resolves from an organization session under enforced RLS.
+
+    The inbox runs with no workspace set. ``Membership`` is derived from role
+    assignments, whose policies allow any workspace's rows in the session's
+    organization, so the membership filter still finds the user's workspaces.
+    """
+    sender = await create_workspace_member(session, svc_workspace)
+    recipient = await create_workspace_member(session, svc_workspace)
+    bystander = await create_workspace_member(session, svc_workspace)
+    await _send(
+        session,
+        _user_role(svc_workspace, sender),
+        title="Visible under RLS",
+        user_ids=[str(recipient.id)],
+    )
+    db_role = await _enforce_rls(session)
+
+    async with _as_org_user(session, db_role, svc_workspace, recipient):
+        inbox = _inbox(session, svc_workspace, recipient)
+        page = await inbox.list_notifications(PageParams(limit=10))
+        assert [item.title for item in page.items] == ["Visible under RLS"]
+        assert await inbox.unread_count() == 1
+        assert await inbox.mark_all_read() == 1
+
+    # Control: the policies are live, so another user sees none of it.
+    async with _as_org_user(session, db_role, svc_workspace, bystander):
+        inbox = _inbox(session, svc_workspace, bystander)
+        assert (await inbox.list_notifications(PageParams(limit=10))).items == []
