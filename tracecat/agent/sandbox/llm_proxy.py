@@ -801,16 +801,19 @@ class LLMRoute:
         """Return rewritten request JSON, or None when the original can pass through."""
         # Each branch returns a copy.
         if reasoning is not None:
-            forward_data = (
-                with_reasoning_level(
+            if self.is_direct:
+                raw_model = data.get("model")
+                target_model = self.upstream_model_name or (
+                    raw_model if isinstance(raw_model, str) else ""
+                )
+                forward_data = with_reasoning_level(
                     data,
                     reasoning,
                     provider=self.model_provider,
-                    model=self.upstream_model_name,
+                    model=target_model,
                 )
-                if self.is_direct
-                else with_gateway_reasoning_level(data, reasoning)
-            )
+            else:
+                forward_data = with_gateway_reasoning_level(data, reasoning)
         else:
             forward_data = dict(data)
         if self.upstream_model_name is not None:

@@ -93,7 +93,7 @@ def apply_claude_reasoning_level(
     data: dict[str, Any],
     level: ReasoningLevel,
     *,
-    mode: ClaudeThinkingMode = ClaudeThinkingMode.PRESERVE,
+    mode: ClaudeThinkingMode,
 ) -> dict[str, Any]:
     """Return a copy of ``data`` with ``level`` written as Claude's Anthropic thinking fields."""
     rewritten = dict(data)

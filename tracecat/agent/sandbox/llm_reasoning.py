@@ -12,24 +12,18 @@ from typing import Any
 
 from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.catalog.reasoning import (
-    ClaudeThinkingMode,
     apply_claude_reasoning_level,
     claude_thinking_mode,
 )
 
 
 def _is_non_thinking_side_request(data: dict[str, Any], level: ReasoningLevel) -> bool:
-    """Side requests (such as title/compaction or forced tools) omit or disable thinking; leave them untouched."""
+    """Side requests (such as title or forced web search) omit or disable thinking; leave them untouched."""
     if level == ReasoningLevel.OFF:
         return False
     sent_thinking = data.get("thinking")
     thinking = sent_thinking if isinstance(sent_thinking, dict) else {}
-    tool_choice = data.get("tool_choice")
-    forced_tool_choice = isinstance(tool_choice, dict) and tool_choice.get("type") in {
-        "tool",
-        "any",
-    }
-    return thinking.get("type") not in {"adaptive", "enabled"} or forced_tool_choice
+    return thinking.get("type") not in {"adaptive", "enabled"}
 
 
 def with_gateway_reasoning_level(
@@ -48,20 +42,13 @@ def with_reasoning_level(
     data: dict[str, Any],
     level: ReasoningLevel,
     *,
-    provider: str | None = None,
-    model: str | None = None,
+    provider: str,
+    model: str,
 ) -> dict[str, Any]:
     """Rewrite a direct passthrough Messages request body to ask for ``level``."""
     if _is_non_thinking_side_request(data, level):
         forwarded = dict(data)
         forwarded.pop("reasoning_effort", None)
         return forwarded
-    target_model = model or (
-        raw_model if isinstance(raw_model := data.get("model"), str) else ""
-    )
-    mode = (
-        claude_thinking_mode(target_model, provider or "")
-        if target_model
-        else ClaudeThinkingMode.PRESERVE
-    )
+    mode = claude_thinking_mode(model, provider)
     return apply_claude_reasoning_level(data, level, mode=mode)

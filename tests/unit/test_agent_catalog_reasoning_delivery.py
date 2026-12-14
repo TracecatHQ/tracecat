@@ -186,6 +186,7 @@ def _is_azure_openai_model(model_id: str) -> bool:
 
 def _all_bundled_cloud_rows() -> list[_CloudRow]:
     rows: list[_CloudRow] = []
+    seen_ids: set[str] = set()
     specs: tuple[tuple[str, Callable[[str], str]], ...] = (
         ("amazon-bedrock", lambda _mid: "bedrock"),
         ("google-vertex", lambda _mid: "vertex_ai"),
@@ -204,13 +205,17 @@ def _all_bundled_cloud_rows() -> list[_CloudRow]:
             else sorted(item["id"] for item in raw_models)
         )
         for model_id in model_ids:
+            provider = provider_for(model_id)
+            row_id = f"{provider}/{model_id}"
+            if row_id in seen_ids:
+                continue
             profile = lookup_provider_profile(slug, model_id)
             if profile is None or not profile.facts.reasoning_levels:
                 continue
             levels = profile.facts.reasoning_levels
             if set(levels) <= {ReasoningLevel.OFF}:
                 continue
-            provider = provider_for(model_id)
+            seen_ids.add(row_id)
             credentials = {
                 "bedrock": {"AWS_MODEL_ID": model_id},
                 "vertex_ai": {"VERTEX_AI_MODEL": model_id},
