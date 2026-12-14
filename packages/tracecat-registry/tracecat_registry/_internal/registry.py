@@ -26,6 +26,9 @@ def register(
     include_in_schema: bool = True,
     requires_approval: bool = False,
     required_entitlements: list[str] | None = None,
+    # Performance hint that skips NSTUN setup. Not an egress boundary:
+    # the action gateway socket is still mounted, and the direct backend ignores it.
+    requires_network: bool = True,
 ) -> Callable[[Callable[P, R]], Callable[P, R]]:
     """Decorator factory to register a new UDF (User-Defined Function) with additional parameters.
 
@@ -112,6 +115,7 @@ def register(
                 "secrets": [s.model_dump() for s in secrets] if secrets else None,
                 "requires_approval": requires_approval,
                 "required_entitlements": required_entitlements,
+                "requires_network": requires_network,
             },
         )
         return fn

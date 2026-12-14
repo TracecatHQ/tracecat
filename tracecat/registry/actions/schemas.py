@@ -368,6 +368,7 @@ class RegistryActionCreate(RegistryActionBase):
                 include_in_schema=action.include_in_schema,
                 requires_approval=action.requires_approval,
                 required_entitlements=action.required_entitlements,
+                requires_network=action.requires_network,
             ),
         )
 
@@ -449,6 +450,7 @@ class RegistryActionUpdate(BaseModel):
                 include_in_schema=action.include_in_schema,
                 requires_approval=action.requires_approval,
                 required_entitlements=action.required_entitlements,
+                requires_network=action.requires_network,
             ),
             secrets=action.secrets,
         )
@@ -496,6 +498,9 @@ class RegistryActionOptions(BaseModel):
     include_in_schema: bool = True
     requires_approval: bool = False
     required_entitlements: list[str] | None = None
+    # Performance hint that skips NSTUN setup. Not an egress boundary:
+    # the action gateway socket is still mounted, and the direct backend ignores it.
+    requires_network: bool = Field(default=True)
 
 
 class RegistryActionInterface(TypedDict):

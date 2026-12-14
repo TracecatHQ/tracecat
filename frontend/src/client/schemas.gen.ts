@@ -39053,6 +39053,11 @@ export const $RegistryActionOptions = {
       ],
       title: "Required Entitlements",
     },
+    requires_network: {
+      type: "boolean",
+      title: "Requires Network",
+      default: true,
+    },
   },
   type: "object",
   title: "RegistryActionOptions",
