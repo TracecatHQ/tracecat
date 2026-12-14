@@ -23,10 +23,9 @@ from tracecat.agent.bedrock import (
     create_bedrock_client,
     resolve_profile_foundation_model_id,
 )
-from tracecat.agent.catalog.matching import (
+from tracecat.agent.catalog.cloud_matching import (
     AZURE_MODEL_ID_METADATA_KEY,
     needs_bedrock_profile_resolution,
-    resolve_cloud_model_profile,
 )
 from tracecat.agent.gateway_credentials import get_org_provider_credentials
 from tracecat.auth.types import Role
@@ -135,15 +134,12 @@ async def resolve_cloud_customer_model_id(
                 if foundation_id:
                     resolved[BEDROCK_FOUNDATION_MODEL_METADATA_KEY] = foundation_id
     elif model_provider == "azure_openai":
+        del model_name
         deployment_name = resolved.get("deployment_name")
         if (
             isinstance(deployment_name, str)
             and deployment_name
             and AZURE_MODEL_ID_METADATA_KEY not in resolved
-            and resolve_cloud_model_profile(
-                "azure_openai", resolved, model_name=model_name
-            )
-            is None
         ):
             creds = await get_org_provider_credentials(
                 session, role=role, provider="azure_openai"

@@ -963,8 +963,11 @@ class TracecatCallbackHandler(CustomLogger):
         )
         data.update(model_settings)
         if call_type == "anthropic_messages":
-            target_model = creds.get("AWS_FOUNDATION_MODEL_ID") or creds.get(
-                "AZURE_MODEL_ID"
+            target_model = (
+                creds.get("AWS_FOUNDATION_MODEL_ID")
+                or creds.get("AWS_INFERENCE_PROFILE_ID")
+                or creds.get("AWS_MODEL_ID")
+                or creds.get("AZURE_MODEL_ID")
             )
             send_reasoning_level_as_provider_parameter(
                 data, provider, target_model=target_model

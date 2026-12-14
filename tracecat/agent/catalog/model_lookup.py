@@ -10,10 +10,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.agent.bedrock import BEDROCK_FOUNDATION_MODEL_METADATA_KEY
-from tracecat.agent.catalog.matching import (
-    AZURE_MODEL_ID_METADATA_KEY,
-    resolve_catalog_row_facts,
-)
+from tracecat.agent.catalog.cloud_matching import AZURE_MODEL_ID_METADATA_KEY
+from tracecat.agent.catalog.server_facts import resolve_catalog_row_facts
 from tracecat.agent.catalog.types import (
     MODEL_REFERENCE_METADATA_KEYS,
     CatalogModelFacts,
@@ -154,9 +152,7 @@ async def query_selected_model_facts(
         matched_base_model,
     ) in rows.tuples().all():
         facts = replace(
-            resolve_catalog_row_facts(
-                provider, metadata, matched_base_model=matched_base_model
-            ),
+            resolve_catalog_row_facts(metadata, matched_base_model=matched_base_model),
             target_model_name=(
                 catalog_target_model_name(provider, metadata) or matched_base_model
             ),

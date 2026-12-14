@@ -4815,11 +4815,11 @@ async def test_proxy_rejects_duplicate_authorization_headers(
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
-    ("path", "expected_effort"),
-    [("/v1/messages", "minimal"), ("/v1/messages/count_tokens", "high")],
+    ("path", "expected_reasoning_effort"),
+    [("/v1/messages", "minimal"), ("/v1/messages/count_tokens", None)],
 )
 async def test_forward_request_restates_agent_reasoning_level_on_messages(
-    tmp_path: Path, path: str, expected_effort: str
+    tmp_path: Path, path: str, expected_reasoning_effort: str | None
 ) -> None:
     received: list[dict[str, Any]] = []
 
@@ -4849,8 +4849,7 @@ async def test_forward_request_restates_agent_reasoning_level_on_messages(
     )
 
     [payload] = received
-    assert payload["thinking"] == {"type": "adaptive"}
-    assert payload["output_config"] == {"effort": expected_effort}
+    assert payload.get("reasoning_effort") == expected_reasoning_effort
 
 
 @pytest.mark.anyio

@@ -16,6 +16,7 @@ from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.catalog.types import CatalogModelFacts
 from tracecat.agent.common.types import SandboxAgentConfig, SandboxSubagentConfig
 from tracecat.agent.executor.activity import _config_with_catalog_facts
+from tracecat.agent.gateway_reasoning import send_reasoning_level_as_provider_parameter
 from tracecat.agent.runtime.claude_code.reasoning import claude_code_reasoning_options
 from tracecat.agent.sandbox.llm_proxy import LLMRoutingPlan, build_llm_routing_plan
 from tracecat.agent.sandbox.llm_reasoning import (
@@ -98,8 +99,13 @@ def _claude_child(config: SandboxAgentConfig) -> SandboxSubagentConfig:
     )
 
 
-def _claude_forwarded(plan: LLMRoutingPlan, body: dict) -> dict:
-    """The reasoning fields the host LLM proxy forwards for a captured CLI body."""
+def _claude_forwarded(
+    plan: LLMRoutingPlan,
+    body: dict,
+    *,
+    reasoning_levels: tuple[ReasoningLevel, ...] | None = None,
+) -> dict:
+    """The reasoning fields reaching upstream after host proxy + gateway translation."""
     request = plan.managed_route.prepare_forward_request(
         path="/v1/messages",
         headers={"Content-Type": "application/json"},
@@ -107,7 +113,12 @@ def _claude_forwarded(plan: LLMRoutingPlan, body: dict) -> dict:
         data=body,
         reasoning=plan.reasoning_for(body["model"]),
     )
-    return _reasoning_fields({"body": orjson.loads(request.body)})
+    forwarded = orjson.loads(request.body)
+    provider = body["model"].partition("/")[0]
+    send_reasoning_level_as_provider_parameter(
+        forwarded, provider, reasoning_levels=reasoning_levels
+    )
+    return _reasoning_fields({"body": forwarded})
 
 
 # Bodies the bundled CLI sends under the runtime's flags in a mixed session.
@@ -123,7 +134,6 @@ _MIXED_SESSION_CASES = [
         },
         {
             "thinking": {"type": "enabled", "budget_tokens": 4096},
-            "output_config": {"effort": "high"},
         },
         id="catalog-default-budget-child",
     ),
@@ -137,7 +147,6 @@ _MIXED_SESSION_CASES = [
         },
         {
             "thinking": {"type": "enabled", "budget_tokens": 2047},
-            "output_config": {"effort": "high"},
         },
         id="catalog-default-budget-child-capped-by-max-tokens",
     ),
@@ -164,7 +173,6 @@ _MIXED_SESSION_CASES = [
         },
         {
             "thinking": {"type": "enabled", "budget_tokens": 4096},
-            "output_config": {"effort": "high"},
         },
         id="catalog-default-root",
     ),
@@ -192,8 +200,13 @@ def test_model_default_claude_agent_runs_the_catalog_default_in_mixed_sessions(
     expected: dict[str, Any],
 ) -> None:
     plan = build_llm_routing_plan(root, [_claude_child(child)])
+    levels = (
+        (ReasoningLevel.OFF, ReasoningLevel.LOW, ReasoningLevel.HIGH)
+        if sent["model"].startswith("bedrock/")
+        else None
+    )
 
-    assert _claude_forwarded(plan, sent) == expected
+    assert _claude_forwarded(plan, sent, reasoning_levels=levels) == expected
 
 
 def test_claude_agent_without_a_catalog_default_runs_high_in_mixed_sessions() -> None:
@@ -208,9 +221,12 @@ def test_claude_agent_without_a_catalog_default_runs_high_in_mixed_sessions() ->
         "output_config": {"effort": "low"},
     }
 
-    assert _claude_forwarded(plan, sent) == {
+    assert _claude_forwarded(
+        plan,
+        sent,
+        reasoning_levels=(ReasoningLevel.OFF, ReasoningLevel.LOW, ReasoningLevel.HIGH),
+    ) == {
         "thinking": {"type": "enabled", "budget_tokens": 4096},
-        "output_config": {"effort": "high"},
     }
 
 

@@ -69,6 +69,7 @@ from tracecat import config
 from tracecat.agent.approvals.enums import ApprovalStatus
 from tracecat.agent.approvals.types import PersistedApprovalDecision
 from tracecat.agent.catalog.enums import (
+    ModelMatchSource,
     ReasoningLevel,
 )
 from tracecat.agent.channels.enums import ChannelAccessPolicy
@@ -5819,7 +5820,7 @@ class AgentCatalog(Base, TimestampMixin):
         nullable=True,
         doc="Canonical models.dev base model ID linked to a custom-provider row",
     )
-    matched_base_model_source: Mapped[str | None] = mapped_column(
+    matched_base_model_source: Mapped[ModelMatchSource | None] = mapped_column(
         String(16),
         nullable=True,
         doc="How matched_base_model was set: auto, manual, or cleared",
@@ -7041,6 +7042,8 @@ class AgentPreset(SoftDeleteMixin, WorkspaceModel):
     reasoning_effort: Mapped[ReasoningLevel | None] = mapped_column(
         String(16),
         nullable=True,
+        default=lambda: None,
+        server_default=text("'high'"),
         doc="Reasoning effort agent runs request; NULL runs the model's default",
     )
 
@@ -7210,6 +7213,8 @@ class AgentPresetVersion(WorkspaceModel):
     reasoning_effort: Mapped[ReasoningLevel | None] = mapped_column(
         String(16),
         nullable=True,
+        default=lambda: None,
+        server_default=text("'high'"),
         doc="Reasoning effort agent runs request; NULL runs the model's default",
     )
 

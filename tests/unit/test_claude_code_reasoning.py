@@ -785,7 +785,6 @@ def test_thinking_budget_stays_within_the_output_limit(
             "thinking": {"type": "enabled", "budget_tokens": 1024},
         },
         ReasoningLevel.HIGH,
-        to_gateway=False,
     )
 
     assert body["thinking"] == thinking

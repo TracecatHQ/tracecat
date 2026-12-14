@@ -20,13 +20,12 @@ from tracecat import config
 from tracecat.agent.access.service import AgentModelAccessService
 from tracecat.agent.backends.registry import subagent_approvals_available
 from tracecat.agent.catalog.enums import ReasoningLevel
-from tracecat.agent.catalog.matching import resolve_catalog_row_facts
 from tracecat.agent.catalog.model_lookup import (
     MIN_AGENT_CONTEXT_WINDOW_TOKENS,
     query_selected_model_facts,
     require_context_window,
-    visible_to_organization,
 )
+from tracecat.agent.catalog.server_facts import resolve_catalog_row_facts
 from tracecat.agent.catalog.service import AgentCatalogService
 from tracecat.agent.catalog.types import ModelSelection
 from tracecat.agent.channels.bots.platform_app import is_live_platform_install
@@ -911,7 +910,6 @@ class AgentPresetService(BaseWorkspaceService):
         """
         if catalog_entry is not None:
             facts = resolve_catalog_row_facts(
-                catalog_entry.model_provider,
                 catalog_entry.model_metadata,
                 matched_base_model=catalog_entry.matched_base_model,
             )
@@ -937,7 +935,10 @@ class AgentPresetService(BaseWorkspaceService):
             )
         stmt = select(AgentCatalog).where(
             AgentCatalog.id == catalog_id,
-            visible_to_organization(self.organization_id),
+            sa.or_(
+                AgentCatalog.organization_id == self.organization_id,
+                AgentCatalog.organization_id.is_(None),
+            ),
         )
         catalog_entry = (await self.session.execute(stmt)).scalar_one_or_none()
         if catalog_entry is None:

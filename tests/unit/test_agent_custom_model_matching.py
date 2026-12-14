@@ -3,12 +3,14 @@
 import httpx
 import pytest
 
-from tracecat.agent.catalog.enums import ReasoningLevel
-from tracecat.agent.catalog.matching import (
-    extract_server_reported_facts,
-    resolve_catalog_row_facts,
+from tracecat.agent.catalog.custom_matching import (
     suggest_custom_base_model,
     suggest_custom_base_model_candidates,
+)
+from tracecat.agent.catalog.enums import ReasoningLevel
+from tracecat.agent.catalog.server_facts import (
+    extract_server_reported_facts,
+    resolve_catalog_row_facts,
 )
 from tracecat.agent.provider.service import enrich_discovered_gateway_models
 
@@ -22,7 +24,6 @@ def test_openrouter_slug_matches_known_model_without_admin_input() -> None:
     assert suggested == "anthropic/claude-sonnet-4-6"
 
     facts = resolve_catalog_row_facts(
-        "openrouter",
         {"id": "anthropic/claude-sonnet-4.6"},
         matched_base_model=suggested,
     )
@@ -40,7 +41,7 @@ def test_vllm_root_hf_repo_suggests_base_model() -> None:
     suggested = suggest_custom_base_model("vllm", "prod-qwen", metadata)
     assert suggested == "alibaba/qwen3-32b"
 
-    facts = resolve_catalog_row_facts("vllm", metadata, matched_base_model=suggested)
+    facts = resolve_catalog_row_facts(metadata, matched_base_model=suggested)
     assert facts.max_input_tokens is not None and facts.max_input_tokens > 32_768
 
 
@@ -56,7 +57,7 @@ def test_vllm_recognized_root_takes_precedence_over_compatibility_alias() -> Non
     assert candidates[0].base_model == "alibaba/qwen3-32b"
     assert all(c.base_model != "openai/gpt-4o" for c in candidates)
 
-    facts = resolve_catalog_row_facts("vllm", metadata, matched_base_model=suggested)
+    facts = resolve_catalog_row_facts(metadata, matched_base_model=suggested)
     assert facts.supports_reasoning is True
     assert facts.reasoning_levels != (ReasoningLevel.OFF,)
     assert facts.max_input_tokens == 131_072
@@ -84,6 +85,17 @@ def test_ollama_tag_suggests_base_model(ollama_name: str, expected_base: str) ->
     )
 
 
+@pytest.mark.parametrize(
+    "ollama_name",
+    ["llama3:8b", "qwen2.5-coder:7b", "qwen2.5-vl:7b"],
+)
+def test_partial_variant_names_do_not_auto_link(ollama_name: str) -> None:
+    assert suggest_custom_base_model("ollama", ollama_name, {"id": ollama_name}) is None
+    assert suggest_custom_base_model_candidates(
+        "ollama", ollama_name, {"id": ollama_name}, limit=5
+    )
+
+
 def test_candidates_are_ranked_and_bounded() -> None:
     candidates = suggest_custom_base_model_candidates(
         "vllm", "Qwen/Qwen3-32B", {"id": "Qwen/Qwen3-32B"}, limit=5
@@ -103,7 +115,7 @@ def test_openrouter_server_reported_facts_fallback() -> None:
         "reasoning": {"supported_efforts": ["low", "medium", "high"]},
     }
 
-    facts = extract_server_reported_facts("openrouter", metadata)
+    facts = extract_server_reported_facts(metadata)
     assert facts.max_input_tokens == 131_072
     assert facts.max_output_tokens == 16_384
     assert facts.supports_vision is True
@@ -117,7 +129,7 @@ def test_openrouter_server_reported_facts_fallback() -> None:
 
 def test_vllm_server_reported_max_model_len_fallback() -> None:
     facts = extract_server_reported_facts(
-        "vllm", {"id": "internal/custom", "max_model_len": 98_304}
+        {"id": "internal/custom", "max_model_len": 98_304}
     )
 
     assert facts.max_input_tokens == 98_304
@@ -135,7 +147,7 @@ def test_litellm_model_info_server_reported_facts_fallback() -> None:
         },
     }
 
-    facts = extract_server_reported_facts("litellm", metadata)
+    facts = extract_server_reported_facts(metadata)
     assert facts.max_input_tokens == 200_000
     assert facts.max_output_tokens == 32_768
     assert facts.supports_vision is True
@@ -151,7 +163,7 @@ def test_ollama_api_show_server_reported_facts_fallback() -> None:
         },
     }
 
-    facts = extract_server_reported_facts("ollama", metadata)
+    facts = extract_server_reported_facts(metadata)
     assert facts.max_input_tokens == 65_536
     assert facts.supports_reasoning is True
     assert facts.supports_vision is True
@@ -159,7 +171,6 @@ def test_ollama_api_show_server_reported_facts_fallback() -> None:
 
 def test_generic_unmapped_model_falls_back_to_empty_facts() -> None:
     facts = resolve_catalog_row_facts(
-        "custom-model-provider",
         {"id": "internal-finetune-v1"},
         matched_base_model=None,
     )
@@ -175,10 +186,8 @@ def test_linked_base_model_wins_over_server_reported_and_clearing_falls_back() -
         "id": "custom/qwen3-32b",
         "max_model_len": 65_536,
     }
-    linked = resolve_catalog_row_facts(
-        "vllm", metadata, matched_base_model="alibaba/qwen3-32b"
-    )
-    cleared = resolve_catalog_row_facts("vllm", metadata, matched_base_model=None)
+    linked = resolve_catalog_row_facts(metadata, matched_base_model="alibaba/qwen3-32b")
+    cleared = resolve_catalog_row_facts(metadata, matched_base_model=None)
 
     assert linked.max_input_tokens is not None and linked.max_input_tokens != 65_536
     assert cleared.max_input_tokens == 65_536
@@ -226,11 +235,15 @@ async def test_enrich_discovered_litellm_models_merges_model_info(
     )
 
     assert seen_urls == ["https://litellm.example.com/proxy/model/info"]
-    facts = extract_server_reported_facts("litellm", enriched[0])
+    assert enriched[0]["max_input_tokens"] == 200_000
+    assert enriched[0]["max_output_tokens"] == 32_768
+    assert enriched[0]["supports_vision"] is True
+    assert "model_info" not in enriched[0]
+    facts = extract_server_reported_facts(enriched[0])
     assert facts.max_input_tokens == 200_000
     assert facts.max_output_tokens == 32_768
     assert facts.supports_vision is True
-    assert "model_info" not in enriched[1]
+    assert "max_input_tokens" not in enriched[1]
 
 
 @pytest.mark.anyio
@@ -265,7 +278,10 @@ async def test_enrich_discovered_ollama_models_merges_api_show(
 
     assert len(seen_bodies) == 1
     assert '"local-qwen:32b"' in str(seen_bodies[0])
-    facts = extract_server_reported_facts("ollama", enriched[0])
+    assert enriched[0]["max_input_tokens"] == 65_536
+    assert enriched[0]["supports_reasoning"] is True
+    assert "ollama_show" not in enriched[0]
+    facts = extract_server_reported_facts(enriched[0])
     assert facts.max_input_tokens == 65_536
     assert facts.supports_reasoning is True
 

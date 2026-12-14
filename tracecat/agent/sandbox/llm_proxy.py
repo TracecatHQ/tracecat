@@ -86,6 +86,7 @@ from tracecat.agent.sandbox.llm_reasoning import (
     ForwardReasoning,
     StripReasoning,
     keep_only_output_config_effort,
+    with_gateway_reasoning_level,
     with_reasoning_level,
     without_reasoning_fields,
 )
@@ -785,8 +786,10 @@ class LLMRoute:
         # Each branch returns a copy.
         match reasoning:
             case ReasoningLevel():
-                forward_data = with_reasoning_level(
-                    data, reasoning, to_gateway=not self.is_direct
+                forward_data = (
+                    with_reasoning_level(data, reasoning)
+                    if self.is_direct
+                    else with_gateway_reasoning_level(data, reasoning)
                 )
             case StripReasoning.FIELDS:
                 forward_data = without_reasoning_fields(data)

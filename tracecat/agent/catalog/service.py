@@ -21,31 +21,16 @@ from tracecat.agent.bedrock import (
     BedrockSubscription,
     resolve_foundation_model_id,
 )
-from tracecat.agent.catalog.enums import ModelMatchSource
-from tracecat.agent.catalog.lifecycle import read_platform_model_lifecycle
-from tracecat.agent.catalog.matching import (
+from tracecat.agent.catalog.cloud_matching import (
     AZURE_MODEL_ID_METADATA_KEY,
     enrich_cloud_catalog_metadata,
-    is_cloud_catalog_provider,
-    load_base_models,
-    suggest_custom_base_model,
-    suggest_custom_base_model_candidates,
 )
-from tracecat.agent.catalog.model_lookup import (
-    selected_model_row,
-    visible_to_organization,
-)
-from tracecat.agent.catalog.schemas import (
-    AgentCatalogRead,
-    CatalogModelMatchRead,
-    ModelMatchCandidateRead,
-)
-from tracecat.agent.catalog.types import (
-    ModelKey,
-    ModelLifecycle,
-    ModelReplacement,
-    ModelSelection,
-)
+from tracecat.agent.catalog.custom_matching import suggest_custom_base_model
+from tracecat.agent.catalog.enums import ModelMatchSource
+from tracecat.agent.catalog.lifecycle import read_platform_model_lifecycle
+from tracecat.agent.catalog.schemas import AgentCatalogRead
+from tracecat.agent.catalog.server_facts import normalize_discovered_model_metadata
+from tracecat.agent.catalog.types import ModelKey, ModelLifecycle, ModelReplacement
 from tracecat.audit.logger import audit_log
 from tracecat.auth.types import Role
 from tracecat.authz.controls import require_scope
@@ -79,7 +64,20 @@ class _DiscoveredCatalogRowValues(_CatalogRowValues):
     """Row shape for discovered custom-provider rows carrying auto-matched base model."""
 
     matched_base_model: str | None
-    matched_base_model_source: str | None
+    matched_base_model_source: ModelMatchSource | None
+
+
+# Per-provider metadata keys whose change invalidates cached target/derived keys on update.
+_CLOUD_RETARGET_RESET_KEYS: dict[str, tuple[frozenset[str], tuple[str, ...]]] = {
+    "bedrock": (
+        frozenset({"inference_profile_id", "model_id"}),
+        (BEDROCK_FOUNDATION_MODEL_METADATA_KEY, BEDROCK_SUBSCRIPTION_METADATA_KEY),
+    ),
+    "azure_openai": (
+        frozenset({"deployment_name"}),
+        (AZURE_MODEL_ID_METADATA_KEY,),
+    ),
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -163,7 +161,13 @@ class AgentCatalogService(BaseService):
             TracecatNotFoundError: No matching row.
         """
         stmt = select(AgentCatalog).where(
-            and_(AgentCatalog.id == catalog_id, visible_to_organization(org_id))
+            and_(
+                AgentCatalog.id == catalog_id,
+                sa.or_(
+                    AgentCatalog.organization_id == org_id,
+                    AgentCatalog.organization_id.is_(None),
+                ),
+            )
         )
         row = (await self.session.execute(stmt)).scalar_one_or_none()
         if row is None:
@@ -190,7 +194,10 @@ class AgentCatalogService(BaseService):
             exists().where(
                 AgentCatalog.id == catalog_id,
                 AgentCatalog.id.in_(enabled_catalog_ids),
-                visible_to_organization(org_id),
+                sa.or_(
+                    AgentCatalog.organization_id == org_id,
+                    AgentCatalog.organization_id.is_(None),
+                ),
             )
         )
         return bool(await self.session.scalar(stmt))
@@ -221,7 +228,10 @@ class AgentCatalogService(BaseService):
             .where(
                 AgentCatalog.id.in_(catalog_ids),
                 AgentCatalog.id.in_(enabled_catalog_ids),
-                visible_to_organization(org_id),
+                sa.or_(
+                    AgentCatalog.organization_id == org_id,
+                    AgentCatalog.organization_id.is_(None),
+                ),
             )
             .order_by(AgentCatalog.id.asc())
         )
@@ -273,7 +283,10 @@ class AgentCatalogService(BaseService):
                     AgentCatalog.model_name,
                 ).in_(models),
                 AgentCatalog.id.in_(enabled_catalog_ids),
-                visible_to_organization(org_id),
+                sa.or_(
+                    AgentCatalog.organization_id == org_id,
+                    AgentCatalog.organization_id.is_(None),
+                ),
             )
             .order_by(
                 AgentCatalog.model_provider.asc(),
@@ -371,7 +384,10 @@ class AgentCatalogService(BaseService):
                 AgentCatalog.model_provider == model_provider,
                 AgentCatalog.model_name == model_name,
                 AgentCatalog.id.in_(enabled_catalog_ids),
-                visible_to_organization(org_id),
+                sa.or_(
+                    AgentCatalog.organization_id == org_id,
+                    AgentCatalog.organization_id.is_(None),
+                ),
             )
             # Org-owned rows win over platform rows (NULL org). ``id`` is the
             # tiebreaker so the choice is stable across calls/replays.
@@ -499,6 +515,15 @@ class AgentCatalogService(BaseService):
         catalog_id: UUID | None,
     ) -> tuple[ModelKey, ModelLifecycle] | None:
         """Return the platform model's identity and lifecycle, if it has one."""
+        row_filter = (
+            AgentCatalog.id == catalog_id
+            if catalog_id is not None
+            else and_(
+                AgentCatalog.organization_id.is_(None),
+                AgentCatalog.model_provider == model_provider,
+                AgentCatalog.model_name == model_name,
+            )
+        )
         row = (
             await self.session.execute(
                 select(
@@ -506,11 +531,7 @@ class AgentCatalogService(BaseService):
                     AgentCatalog.model_provider,
                     AgentCatalog.model_name,
                     AgentCatalog.model_metadata,
-                ).where(
-                    selected_model_row(
-                        ModelSelection(catalog_id, model_provider, model_name)
-                    )
-                )
+                ).where(row_filter)
             )
         ).one_or_none()
         if row is None:
@@ -535,7 +556,12 @@ class AgentCatalogService(BaseService):
         """List catalog entries with filtering and cursor pagination."""
         conditions: list[Any] = []
         if org_id is not None:
-            conditions.append(visible_to_organization(org_id))
+            conditions.append(
+                sa.or_(
+                    AgentCatalog.organization_id == org_id,
+                    AgentCatalog.organization_id.is_(None),
+                )
+            )
         return await self._list_catalog(
             conditions=conditions,
             provider_filter=provider_filter,
@@ -667,11 +693,9 @@ class AgentCatalogService(BaseService):
                 ``(org_id, model_provider, model_name)``.
         """
         now = datetime.now(UTC)
-        stored_metadata = dict(metadata or {})
-        if is_cloud_catalog_provider(model_provider):
-            stored_metadata = enrich_cloud_catalog_metadata(
-                model_provider, stored_metadata, model_name=model_name
-            )
+        stored_metadata = enrich_cloud_catalog_metadata(
+            model_provider, metadata or {}, model_name=model_name
+        )
         row = AgentCatalog(
             organization_id=org_id,
             custom_provider_id=None,
@@ -721,26 +745,19 @@ class AgentCatalogService(BaseService):
                 f"got {expected_provider!r}"
             )
         current_metadata = dict(row.model_metadata or {})
-        if (
-            row.model_provider == "bedrock"
-            and metadata
-            and ("inference_profile_id" in metadata or "model_id" in metadata)
+        if metadata and (
+            retarget := _CLOUD_RETARGET_RESET_KEYS.get(row.model_provider)
         ):
-            # A retargeted row must be re-resolved on the next Bedrock refresh.
-            current_metadata.pop(BEDROCK_FOUNDATION_MODEL_METADATA_KEY, None)
-            current_metadata.pop(BEDROCK_SUBSCRIPTION_METADATA_KEY, None)
-        if (
-            row.model_provider == "azure_openai"
-            and metadata
-            and "deployment_name" in metadata
-            and AZURE_MODEL_ID_METADATA_KEY not in metadata
-        ):
-            current_metadata.pop(AZURE_MODEL_ID_METADATA_KEY, None)
-        merged_metadata = {**current_metadata, **(metadata or {})}
-        if is_cloud_catalog_provider(row.model_provider):
-            merged_metadata = enrich_cloud_catalog_metadata(
-                row.model_provider, merged_metadata, model_name=row.model_name
-            )
+            trigger_keys, reset_keys = retarget
+            if any(key in metadata for key in trigger_keys):
+                for key in reset_keys:
+                    if key not in metadata:
+                        current_metadata.pop(key, None)
+        merged_metadata = enrich_cloud_catalog_metadata(
+            row.model_provider,
+            {**current_metadata, **(metadata or {})},
+            model_name=row.model_name,
+        )
         row.model_metadata = merged_metadata
         row.last_refreshed_at = datetime.now(UTC)
         await self.session.commit()
@@ -785,7 +802,7 @@ class AgentCatalogService(BaseService):
             model_name = raw.get("id") or raw.get("model_name")
             if not isinstance(model_name, str):
                 continue
-            raw_metadata = dict(raw)
+            raw_metadata = normalize_discovered_model_metadata(raw)
             suggested = suggest_custom_base_model(
                 model_provider, model_name, raw_metadata
             )
@@ -798,7 +815,7 @@ class AgentCatalogService(BaseService):
                     "model_metadata": raw_metadata,
                     "matched_base_model": suggested,
                     "matched_base_model_source": (
-                        ModelMatchSource.AUTO.value if suggested else None
+                        ModelMatchSource.AUTO if suggested else None
                     ),
                     "last_refreshed_at": now,
                 }
@@ -806,7 +823,7 @@ class AgentCatalogService(BaseService):
         if values:
             stmt = insert(AgentCatalog).values(values)
             preserve_match = AgentCatalog.matched_base_model_source.in_(
-                (ModelMatchSource.MANUAL.value, ModelMatchSource.CLEARED.value)
+                (ModelMatchSource.MANUAL, ModelMatchSource.CLEARED)
             )
             stmt = stmt.on_conflict_do_update(
                 index_elements=[
@@ -852,87 +869,6 @@ class AgentCatalogService(BaseService):
         await self.session.execute(delete_stmt)
         await self.session.commit()
         return len(values)
-
-    def _require_custom_matchable_row(self, row: AgentCatalog, *, org_id: UUID) -> None:
-        if row.organization_id is None or row.organization_id != org_id:
-            raise TracecatNotFoundError(f"Catalog entry {row.id} not found")
-        if is_cloud_catalog_provider(row.model_provider):
-            raise TracecatValidationError(
-                f"Cloud provider {row.model_provider!r} rows are matched automatically and cannot be manually linked"
-            )
-
-    @require_scope("agent:read")
-    async def suggest_catalog_model_match(
-        self,
-        *,
-        org_id: UUID,
-        catalog_id: UUID,
-        limit: int = 5,
-    ) -> CatalogModelMatchRead:
-        """Return a custom-provider row's current models.dev link and ranked suggestions."""
-        row = await self.get_catalog_entry(org_id=org_id, catalog_id=catalog_id)
-        self._require_custom_matchable_row(row, org_id=org_id)
-        candidates = suggest_custom_base_model_candidates(
-            row.model_provider,
-            row.model_name,
-            row.model_metadata,
-            limit=limit,
-        )
-        source = (
-            ModelMatchSource(row.matched_base_model_source)
-            if row.matched_base_model_source in ModelMatchSource
-            else None
-        )
-        return CatalogModelMatchRead(
-            catalog_id=row.id,
-            model_provider=row.model_provider,
-            model_name=row.model_name,
-            matched_base_model=row.matched_base_model,
-            matched_base_model_source=source,
-            suggestions=[
-                ModelMatchCandidateRead(
-                    base_model=c.base_model, name=c.name, score=c.score
-                )
-                for c in candidates
-            ],
-        )
-
-    @require_scope("agent:update")
-    @audit_log(resource_type="agent_catalog", action="update")
-    async def set_catalog_model_match(
-        self,
-        *,
-        org_id: UUID,
-        catalog_id: UUID,
-        base_model: str,
-    ) -> AgentCatalog:
-        """Confirm or change a custom-provider row's canonical models.dev base model link."""
-        row = await self.get_catalog_entry(org_id=org_id, catalog_id=catalog_id)
-        self._require_custom_matchable_row(row, org_id=org_id)
-        if base_model not in load_base_models():
-            raise TracecatValidationError(
-                f"Unknown canonical models.dev base model: {base_model!r}"
-            )
-        row.matched_base_model = base_model
-        row.matched_base_model_source = ModelMatchSource.MANUAL.value
-        await self.session.flush()
-        return row
-
-    @require_scope("agent:update")
-    @audit_log(resource_type="agent_catalog", action="update")
-    async def clear_catalog_model_match(
-        self,
-        *,
-        org_id: UUID,
-        catalog_id: UUID,
-    ) -> AgentCatalog:
-        """Clear a custom-provider row's models.dev link so refreshes do not re-suggest it."""
-        row = await self.get_catalog_entry(org_id=org_id, catalog_id=catalog_id)
-        self._require_custom_matchable_row(row, org_id=org_id)
-        row.matched_base_model = None
-        row.matched_base_model_source = ModelMatchSource.CLEARED.value
-        await self.session.flush()
-        return row
 
     async def list_bedrock_rows(self, *, org_id: UUID) -> Sequence[AgentCatalog]:
         """List the org's Bedrock catalog rows."""

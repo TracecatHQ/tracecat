@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validat
 
 from tracecat.agent.catalog.enums import ModelMatchSource, ReasoningLevel
 from tracecat.agent.catalog.lifecycle import read_platform_model_lifecycle
-from tracecat.agent.catalog.matching import resolve_catalog_row_facts
+from tracecat.agent.catalog.server_facts import resolve_catalog_row_facts
 from tracecat.agent.catalog.types import (
     ModelKey,
     ModelLifecycle,
@@ -55,7 +55,6 @@ class AgentCatalogRead(BaseModel):
     def reasoning_levels(self) -> list[ReasoningLevel] | None:
         """Reasoning efforts the model accepts; ``None`` when unknown."""
         facts = resolve_catalog_row_facts(
-            self.model_provider,
             self.model_metadata,
             matched_base_model=self.matched_base_model,
         )

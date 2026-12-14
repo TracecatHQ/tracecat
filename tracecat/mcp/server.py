@@ -97,8 +97,8 @@ from tracecat.agent.authoring_context import (
     WorkflowAuthoringContextResponse as SharedWorkflowAuthoringContextResponse,
 )
 from tracecat.agent.catalog.enums import ReasoningLevel
+from tracecat.agent.catalog.match_service import AgentCatalogMatchService
 from tracecat.agent.catalog.schemas import AgentCatalogRead, CatalogModelMatchRead
-from tracecat.agent.catalog.service import AgentCatalogService
 from tracecat.agent.common.stream_types import StreamEventType, UnifiedStreamEvent
 from tracecat.agent.folders.service import AgentFolderService
 from tracecat.agent.peers.constants import (
@@ -16161,7 +16161,7 @@ async def suggest_agent_catalog_model_match(
         token = ctx_role.set(role)
         try:
             async with get_async_session_context_manager() as session:
-                service = AgentCatalogService(session=session)
+                service = AgentCatalogMatchService(session=session)
                 return await service.suggest_catalog_model_match(
                     org_id=resolved_org_id,
                     catalog_id=resolved_catalog_id,
@@ -16201,7 +16201,7 @@ async def set_agent_catalog_model_match(
         token = ctx_role.set(role)
         try:
             async with get_async_session_context_manager() as session:
-                service = AgentCatalogService(session=session)
+                service = AgentCatalogMatchService(session=session)
                 updated = await service.set_catalog_model_match(
                     org_id=resolved_org_id,
                     catalog_id=resolved_catalog_id,
@@ -16240,7 +16240,7 @@ async def clear_agent_catalog_model_match(
         token = ctx_role.set(role)
         try:
             async with get_async_session_context_manager() as session:
-                service = AgentCatalogService(session=session)
+                service = AgentCatalogMatchService(session=session)
                 updated = await service.clear_catalog_model_match(
                     org_id=resolved_org_id,
                     catalog_id=resolved_catalog_id,

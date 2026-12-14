@@ -14,6 +14,11 @@ import sqlalchemy as sa
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
+from tracecat.agent.catalog.server_facts import (
+    catalog_facts_to_metadata,
+    extract_server_reported_facts,
+    normalize_discovered_model_metadata,
+)
 from tracecat.agent.catalog.service import AgentCatalogService
 from tracecat.agent.config import PROVIDER_CREDENTIAL_CONFIGS, PROVIDER_KEY_CHECKS
 from tracecat.agent.exceptions import ProviderKeyCheckError, ProviderKeyCheckErrorCode
@@ -543,22 +548,22 @@ async def enrich_discovered_gateway_models(
     if not models:
         return models
     if provider == "litellm":
-        return await _enrich_litellm_models(
+        models = await _enrich_litellm_models(
             base_url=base_url,
             models=models,
             api_key=api_key,
             api_key_header=api_key_header,
             custom_headers=custom_headers,
         )
-    if provider == "ollama":
-        return await _enrich_ollama_models(
+    elif provider == "ollama":
+        models = await _enrich_ollama_models(
             base_url=base_url,
             models=models,
             api_key=api_key,
             api_key_header=api_key_header,
             custom_headers=custom_headers,
         )
-    return models
+    return [normalize_discovered_model_metadata(item) for item in models]
 
 
 async def _enrich_litellm_models(
@@ -613,10 +618,12 @@ async def _enrich_litellm_models(
         model_id = item.get("id")
         if (
             isinstance(model_id, str)
-            and not isinstance(item.get("model_info"), dict)
             and (info := info_by_id.get(model_id.strip())) is not None
         ):
-            enriched.append({**item, "model_info": info})
+            decoded = catalog_facts_to_metadata(
+                extract_server_reported_facts({"model_info": info})
+            )
+            enriched.append({**decoded, **item})
         else:
             enriched.append(item)
     return enriched
@@ -699,7 +706,10 @@ async def _enrich_ollama_models(
             isinstance(model_id, str)
             and (show := show_by_id.get(model_id.strip())) is not None
         ):
-            enriched.append({**item, "ollama_show": show})
+            decoded = catalog_facts_to_metadata(
+                extract_server_reported_facts({"ollama_show": show})
+            )
+            enriched.append({**decoded, **item})
         else:
             enriched.append(item)
     return enriched

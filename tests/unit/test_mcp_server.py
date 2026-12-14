@@ -16374,7 +16374,7 @@ async def test_agent_catalog_model_match_mcp_tools(
     monkeypatch.setattr(mcp_server, "_resolve_org_role", AsyncMock(return_value=role))
     monkeypatch.setattr(mcp_server, "get_async_session_context_manager", _fake_session)
     monkeypatch.setattr(
-        mcp_server, "AgentCatalogService", lambda *, session: fake_service
+        mcp_server, "AgentCatalogMatchService", lambda *, session: fake_service
     )
 
     got = await _tool(mcp_server.suggest_agent_catalog_model_match)(

@@ -10,6 +10,7 @@ from tracecat.agent.access.schemas import (
 )
 from tracecat.agent.access.service import AgentModelAccessService
 from tracecat.agent.catalog.cloud_resolution import resolve_cloud_customer_model_id
+from tracecat.agent.catalog.match_service import AgentCatalogMatchService
 from tracecat.agent.catalog.schemas import (
     AgentCatalogCreate,
     AgentCatalogListResponse,
@@ -242,7 +243,7 @@ async def get_catalog_model_match(
 ) -> CatalogModelMatchRead:
     """Return a custom-provider catalog row's current models.dev link and suggestions."""
     assert role.organization_id is not None  # OrgUserRole guarantees this
-    service = AgentCatalogService(session=session)
+    service = AgentCatalogMatchService(session=session)
     try:
         return await service.suggest_catalog_model_match(
             org_id=role.organization_id,
@@ -275,7 +276,7 @@ async def set_catalog_model_match(
 ) -> AgentCatalogRead:
     """Confirm or change a custom-provider catalog row's models.dev base model link."""
     assert role.organization_id is not None  # OrgUserRole guarantees this
-    service = AgentCatalogService(session=session)
+    service = AgentCatalogMatchService(session=session)
     try:
         updated = await service.set_catalog_model_match(
             org_id=role.organization_id,
@@ -309,7 +310,7 @@ async def clear_catalog_model_match(
 ) -> AgentCatalogRead:
     """Clear a custom-provider catalog row's models.dev link."""
     assert role.organization_id is not None  # OrgUserRole guarantees this
-    service = AgentCatalogService(session=session)
+    service = AgentCatalogMatchService(session=session)
     try:
         updated = await service.clear_catalog_model_match(
             org_id=role.organization_id,

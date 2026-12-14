@@ -21,6 +21,7 @@ from tracecat.agent.bedrock import (
 )
 from tracecat.agent.catalog import model_lookup
 from tracecat.agent.catalog.enums import ReasoningLevel
+from tracecat.agent.catalog.match_service import AgentCatalogMatchService
 from tracecat.agent.catalog.schemas import (
     BedrockCatalogUpdate,
 )
@@ -1492,9 +1493,10 @@ async def test_custom_model_match_lifecycle_and_refresh_preservation(
     assert vllm_facts.max_input_tokens is not None
     assert vllm_facts.max_input_tokens != 65_536
 
+    match_service = AgentCatalogMatchService(session=session)
     with _acting_as(svc_organization.id):
         # Suggest returns current state + ranked candidates.
-        suggested = await service.suggest_catalog_model_match(
+        suggested = await match_service.suggest_catalog_model_match(
             org_id=svc_organization.id,
             catalog_id=vllm_row.id,
             limit=5,
@@ -1504,26 +1506,26 @@ async def test_custom_model_match_lifecycle_and_refresh_preservation(
         assert len(suggested.suggestions) >= 1
 
         # Admin confirms a different canonical model on the OpenRouter row.
-        confirmed = await service.set_catalog_model_match(
+        confirmed = await match_service.set_catalog_model_match(
             org_id=svc_organization.id,
             catalog_id=or_row.id,
             base_model="anthropic/claude-opus-4-6",
         )
         assert confirmed.matched_base_model == "anthropic/claude-opus-4-6"
-        assert confirmed.matched_base_model_source == ModelMatchSource.MANUAL.value
+        assert confirmed.matched_base_model_source == ModelMatchSource.MANUAL
 
         # Admin clears the vLLM link.
-        cleared = await service.clear_catalog_model_match(
+        cleared = await match_service.clear_catalog_model_match(
             org_id=svc_organization.id,
             catalog_id=vllm_row.id,
         )
         assert cleared.matched_base_model is None
-        assert cleared.matched_base_model_source == ModelMatchSource.CLEARED.value
+        assert cleared.matched_base_model_source == ModelMatchSource.CLEARED
         await session.commit()
 
         # Unknown base_model is rejected.
         with pytest.raises(TracecatValidationError, match="Unknown canonical"):
-            await service.set_catalog_model_match(
+            await match_service.set_catalog_model_match(
                 org_id=svc_organization.id,
                 catalog_id=vllm_row.id,
                 base_model="not-a-lab/nonexistent-model",
@@ -1537,7 +1539,7 @@ async def test_custom_model_match_lifecycle_and_refresh_preservation(
             metadata={"vertex_model": "claude-sonnet-4-6"},
         )
         with pytest.raises(TracecatValidationError, match="matched automatically"):
-            await service.set_catalog_model_match(
+            await match_service.set_catalog_model_match(
                 org_id=svc_organization.id,
                 catalog_id=cloud_row.id,
                 base_model="anthropic/claude-sonnet-4-6",

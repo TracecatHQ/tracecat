@@ -24,7 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.agent.access.effective import effective_catalog_ids
 from tracecat.agent.bedrock import BEDROCK_FOUNDATION_MODEL_METADATA_KEY
-from tracecat.agent.catalog.matching import AZURE_MODEL_ID_METADATA_KEY
+from tracecat.agent.catalog.cloud_matching import AZURE_MODEL_ID_METADATA_KEY
 from tracecat.agent.federation.credentials import (
     parse_federation_settings,
     reject_workspace_federation,

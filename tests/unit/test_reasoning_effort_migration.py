@@ -103,7 +103,7 @@ def test_upgrade_backfills_and_trigger_syncs_raw_sql_writes(
     assert level_of(existing_on) == "high"
     assert level_of(existing_off) == "off"
 
-    # Old app INSERT omitting reasoning_effort: false -> off, true -> NULL (model default).
+    # Old app INSERT omitting reasoning_effort agrees with backfill: false -> off, true -> high.
     old_insert_off = connection.execute(
         text(f"INSERT INTO {table} (enable_thinking) VALUES (false) RETURNING id")
     ).scalar_one()
@@ -111,9 +111,25 @@ def test_upgrade_backfills_and_trigger_syncs_raw_sql_writes(
         text(f"INSERT INTO {table} (enable_thinking) VALUES (true) RETURNING id")
     ).scalar_one()
     assert level_of(old_insert_off) == "off"
-    assert level_of(old_insert_on) is None
+    assert level_of(old_insert_on) == "high"
 
-    # Old app UPDATE flipping enable_thinking from NULL -> false sets off.
+    # New app INSERT setting reasoning_effort explicitly keeps NULL (model default) and syncs off.
+    new_insert_default = connection.execute(
+        text(f"INSERT INTO {table} (reasoning_effort) VALUES (NULL) RETURNING id")
+    ).scalar_one()
+    new_insert_off = connection.execute(
+        text(f"INSERT INTO {table} (reasoning_effort) VALUES ('off') RETURNING id")
+    ).scalar_one()
+    assert connection.execute(
+        text(f"SELECT enable_thinking, reasoning_effort FROM {table} WHERE id = :id"),
+        {"id": new_insert_default},
+    ).one() == (True, None)
+    assert connection.execute(
+        text(f"SELECT enable_thinking, reasoning_effort FROM {table} WHERE id = :id"),
+        {"id": new_insert_off},
+    ).one() == (False, "off")
+
+    # Old app UPDATE flipping enable_thinking true -> false sets off.
     connection.execute(
         text(f"UPDATE {table} SET enable_thinking = false WHERE id = :id"),
         {"id": old_insert_on},
@@ -127,14 +143,25 @@ def test_upgrade_backfills_and_trigger_syncs_raw_sql_writes(
     )
     assert level_of(old_insert_on) == "high"
 
-    # New app UPDATE resetting reasoning_effort to NULL (model default) is preserved.
+    # New app UPDATE changing reasoning_effort syncs enable_thinking in reverse.
     connection.execute(
-        text(
-            f"UPDATE {table} SET enable_thinking = true, reasoning_effort = NULL WHERE id = :id"
-        ),
+        text(f"UPDATE {table} SET reasoning_effort = 'off' WHERE id = :id"),
+        {"id": old_insert_on},
+    )
+    assert connection.execute(
+        text(f"SELECT enable_thinking, reasoning_effort FROM {table} WHERE id = :id"),
+        {"id": old_insert_on},
+    ).one() == (False, "off")
+
+    # New app UPDATE resetting reasoning_effort to NULL (model default) sets enable_thinking = true.
+    connection.execute(
+        text(f"UPDATE {table} SET reasoning_effort = NULL WHERE id = :id"),
         {"id": old_insert_off},
     )
-    assert level_of(old_insert_off) is None
+    assert connection.execute(
+        text(f"SELECT enable_thinking, reasoning_effort FROM {table} WHERE id = :id"),
+        {"id": old_insert_off},
+    ).one() == (True, None)
 
     # Old app no-op UPDATE keeping enable_thinking = true preserves NULL.
     connection.execute(

@@ -9,7 +9,7 @@ import httpx
 import pytest
 
 from tracecat.agent.catalog import cloud_resolution
-from tracecat.agent.catalog.matching import (
+from tracecat.agent.catalog.cloud_matching import (
     AZURE_MODEL_ID_METADATA_KEY,
     enrich_cloud_catalog_metadata,
     resolve_cloud_model_profile,
@@ -275,3 +275,61 @@ async def test_save_time_azure_openai_deployment_probes_data_plane(
     assert enriched["base_model"] == "openai/gpt-5.4"
     assert enriched["input_cost_per_token"] > 0
     assert "input_cost_per_token_above_272k_tokens" in enriched
+
+
+@pytest.mark.anyio
+async def test_save_time_azure_openai_probes_even_when_deployment_name_matches_another_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        cloud_resolution,
+        "get_org_provider_credentials",
+        AsyncMock(
+            return_value={
+                "AZURE_API_BASE": "https://synthetic.openai.azure.com",
+                "AZURE_API_VERSION": "2024-06-01",
+                "AZURE_API_KEY": "synthetic-key",
+            }
+        ),
+    )
+
+    class _FakeClient:
+        async def __aenter__(self) -> "_FakeClient":
+            return self
+
+        async def __aexit__(self, *_: object) -> None:
+            return None
+
+        async def get(self, url: str, **_: object) -> httpx.Response:
+            return httpx.Response(
+                200,
+                json={"id": "gpt-4o", "model": "gpt-5.4"},
+                request=httpx.Request("GET", url),
+            )
+
+    monkeypatch.setattr(
+        cloud_resolution,
+        "create_outbound_http_client",
+        lambda **_kwargs: _FakeClient(),
+    )
+    role = Role(
+        type="user",
+        user_id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        service_id="tracecat-api",
+        scopes=frozenset({"agent:create"}),
+    )
+
+    resolved = await cloud_resolution.resolve_cloud_customer_model_id(
+        MagicMock(),
+        role=role,
+        model_provider="azure_openai",
+        metadata={"deployment_name": "gpt-4o"},
+        model_name="gpt-4o",
+    )
+
+    assert resolved[AZURE_MODEL_ID_METADATA_KEY] == "gpt-5.4"
+    enriched = enrich_cloud_catalog_metadata(
+        "azure_openai", resolved, model_name="gpt-4o"
+    )
+    assert enriched["base_model"] == "openai/gpt-5.4"

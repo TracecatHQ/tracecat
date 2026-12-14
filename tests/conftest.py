@@ -192,6 +192,9 @@ def _trigger_installed(conn: Any, trigger_name: str, table_name: str) -> bool:
 
 TABLE_ROW_CHANGES_MIGRATION = _MIGRATIONS / "ac95f89a8d1d_add_table_row_changes.py"
 AGENT_USAGE_MIGRATION = _MIGRATIONS / "c4e7a2d91b05_add_agent_usage_ledger.py"
+REASONING_EFFORT_SYNC_MIGRATION = (
+    _MIGRATIONS / "2264bbb355b2_add_reasoning_effort_to_agent_presets.py"
+)
 
 
 def _install_partitioned_table(
@@ -248,6 +251,27 @@ def _install_partitioned_tables(conn: Any) -> None:
         enable_rls=enable_org_optional_workspace_table_rls,
         disable_rls=disable_org_optional_workspace_table_rls,
     )
+
+
+def _install_reasoning_effort_sync(conn: Any) -> None:
+    """Install the bidirectional reasoning_effort <-> enable_thinking trigger from its migration."""
+    spec = importlib.util.spec_from_file_location(
+        REASONING_EFFORT_SYNC_MIGRATION.stem, REASONING_EFFORT_SYNC_MIGRATION
+    )
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"Unable to load {REASONING_EFFORT_SYNC_MIGRATION}")
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    conn.execute(text(migration.SYNC_FUNCTION_SQL))
+    for table in migration.SYNC_TABLES:
+        if not _trigger_installed(conn, migration.SYNC_NAME, table):
+            conn.execute(
+                text(
+                    f"CREATE TRIGGER {migration.SYNC_NAME} "
+                    f"BEFORE INSERT OR UPDATE ON {table} "
+                    f"FOR EACH ROW EXECUTE FUNCTION {migration.SYNC_NAME}()"
+                )
+            )
 
 
 def _install_trigger_sync(conn: Any) -> None:
@@ -633,6 +657,7 @@ def db() -> Iterator[None]:
             Base.metadata.create_all(conn)
             _install_case_number_allocator(conn)
             _install_membership_token_revoker(conn)
+            _install_reasoning_effort_sync(conn)
             _install_trigger_sync(conn)
             _install_partitioned_tables(conn)
         yield
@@ -671,6 +696,7 @@ def default_org(db: None, env_sandbox: None) -> Iterator[None]:
             Base.metadata.create_all(conn)
             _install_case_number_allocator(conn)
             _install_membership_token_revoker(conn)
+            _install_reasoning_effort_sync(conn)
             _install_trigger_sync(conn)
             _install_partitioned_tables(conn)
 

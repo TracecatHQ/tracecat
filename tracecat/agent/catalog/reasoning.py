@@ -16,6 +16,33 @@ _REASONING_LEVEL_ADAPTER = TypeAdapter(ReasoningLevel)
 _LEVEL_ORDER = {level: rank for rank, level in enumerate(ReasoningLevel)}
 # Bedrock ARNs whose resource names the model they run.
 _BEDROCK_ARN_MODEL_RESOURCES = (":foundation-model/", ":inference-profile/")
+# Anthropic rejects a thinking budget below this.
+MIN_THINKING_BUDGET_TOKENS = 1024
+# Default thinking budget per effort for Claude models that take a token budget.
+THINKING_BUDGET_TOKENS = {
+    ReasoningLevel.MINIMAL: 1024,
+    ReasoningLevel.LOW: 1024,
+    ReasoningLevel.MEDIUM: 2048,
+    ReasoningLevel.HIGH: 4096,
+    ReasoningLevel.XHIGH: 8192,
+    ReasoningLevel.MAX: 16384,
+}
+
+
+def fit_thinking_budget_to_max_tokens(data: dict[str, Any]) -> None:
+    """Lower a thinking budget below ``max_tokens``, or turn thinking off when none fits."""
+    max_tokens = data.get("max_tokens")
+    match data.get("thinking"):
+        case {"type": "enabled", "budget_tokens": int(budget)} as thinking if (
+            isinstance(max_tokens, int) and budget >= max_tokens
+        ):
+            data["thinking"] = (
+                {"type": "disabled"}
+                if max_tokens - 1 < MIN_THINKING_BUDGET_TOKENS
+                else {**thinking, "budget_tokens": max_tokens - 1}
+            )
+        case _:
+            pass
 
 
 def routes_to_claude(model: str) -> bool:

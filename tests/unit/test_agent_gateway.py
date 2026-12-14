@@ -1154,6 +1154,27 @@ def test_non_claude_models_drop_an_effort_without_thinking(provider: str) -> Non
     assert data == {"model": f"{provider}/synthetic-model"}
 
 
+@pytest.mark.parametrize(
+    "model_id",
+    [
+        "anthropic.claude-3-haiku-20240307-v1:0",
+        "anthropic.claude-3-5-haiku-20241022-v1:0",
+    ],
+)
+def test_bedrock_claude_with_unknown_reasoning_levels_strips_thinking(
+    model_id: str,
+) -> None:
+    data: dict[str, Any] = {
+        "model": f"bedrock/{model_id}",
+        "thinking": {"type": "adaptive"},
+        "output_config": {"effort": "high"},
+    }
+
+    send_reasoning_level_as_provider_parameter(data, "bedrock")
+
+    assert data == {"model": f"bedrock/{model_id}"}
+
+
 def test_non_claude_bedrock_drops_thinking_without_a_level() -> None:
     data = {
         "model": "bedrock/amazon.nova-2-lite-v1:0",
