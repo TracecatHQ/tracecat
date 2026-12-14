@@ -37,7 +37,7 @@ from tracecat.agent.sandbox.llm_usage_meter import (
     prepare_metered_request,
 )
 from tracecat.agent.session.auto_title import AUTO_TITLE_SERVICE_ID
-from tracecat.agent.tokens import LLMRouteClaim, verify_llm_token
+from tracecat.agent.tokens import LLMRouteClaim, mint_llm_token, verify_llm_token
 from tracecat.agent.usage import service as usage_service
 from tracecat.agent.usage.parsers import (
     usage_from_chat_completions,
@@ -55,6 +55,7 @@ from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
 from tracecat.db.models import (
     AgentCatalog,
     AgentSession,
+    AgentSessionUsage,
     AgentUsageEvent,
     Organization,
     Workspace,
@@ -919,51 +920,135 @@ async def test_gateway_ledger_row_carries_token_attribution(
     }
 
 
+_ROOT_PRESET = AgentPresetVersionRef(
+    preset_id=uuid.uuid4(), preset_version_id=uuid.uuid4()
+)
+_CHILD_PRESET = AgentPresetVersionRef(
+    preset_id=uuid.uuid4(), preset_version_id=uuid.uuid4()
+)
+
+
+async def _forward_direct_messages(
+    tmp_path: Path,
+    *,
+    catalog_id: uuid.UUID,
+    token: str,
+    root_attribution: LLMUsageAttribution,
+    subagent_presets: dict[str, AgentPresetVersionRef],
+    upstream_model_name: str | None = None,
+) -> None:
+    plan = _routing_plan(
+        direct_routes={
+            "direct-model": LLMRoute(
+                base_url="https://provider.example",
+                model_provider="openai",
+                catalog_id=catalog_id,
+                upstream_model_name=upstream_model_name,
+            )
+        }
+    )
+    await _forward(
+        tmp_path,
+        lambda _: httpx.Response(
+            200, headers={"Content-Type": "text/event-stream"}, content=_MESSAGES_STREAM
+        ),
+        _request(
+            {"model": "direct-model", "stream": True},
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {token}",
+            },
+        ),
+        routing_plan=plan,
+        usage_attribution=root_attribution,
+        subagent_presets=subagent_presets,
+    )
+
+
+async def _session_totals(
+    session: AsyncSession, session_id: uuid.UUID
+) -> tuple[int, int, int, int, Decimal]:
+    return tuple(
+        (
+            await session.execute(
+                select(
+                    AgentSessionUsage.input_tokens,
+                    AgentSessionUsage.output_tokens,
+                    AgentSessionUsage.cache_read_tokens,
+                    AgentSessionUsage.cache_write_tokens,
+                    AgentSessionUsage.cost_usd,
+                ).where(AgentSessionUsage.session_id == session_id)
+            )
+        ).one()
+    )
+
+
 @pytest.mark.anyio
-@pytest.mark.parametrize("subagent", [False, True], ids=["root", "subagent"])
+@pytest.mark.parametrize(
+    ("subagent_presets", "upstream_model_name", "expected_preset"),
+    [
+        pytest.param({}, None, _ROOT_PRESET, id="root"),
+        pytest.param(
+            {"direct-model": _SUBAGENT_PRESET},
+            "subagent-model",
+            _SUBAGENT_PRESET,
+            id="subagent",
+        ),
+    ],
+)
 async def test_proxy_ledger_row_carries_attribution_and_subagent_preset(
     tmp_path: Path,
     session: AsyncSession,
     svc_workspace: Workspace,
     recorder_uses_test_session: None,
     mock_agent_session: AgentSession,
-    subagent: bool,
+    subagent_presets: dict[str, AgentPresetVersionRef],
+    upstream_model_name: str | None,
+    expected_preset: AgentPresetVersionRef,
 ) -> None:
     catalog = await _catalog(session, _LIST)
-    subagent_preset = AgentPresetVersionRef(
-        preset_id=uuid.uuid4(), preset_version_id=uuid.uuid4()
-    )
     attribution = LLMUsageAttribution(
         session_id=mock_agent_session.id,
         workspace_id=svc_workspace.id,
         organization_id=svc_workspace.organization_id,
         run_id=uuid.uuid4(),
         user_id=uuid.uuid4(),
-        agent_preset_id=uuid.uuid4(),
-        agent_preset_version_id=uuid.uuid4(),
+        agent_preset_id=_ROOT_PRESET.preset_id,
+        agent_preset_version_id=_ROOT_PRESET.preset_version_id,
         entity_type="workflow",
         entity_id=uuid.uuid4(),
     )
-    plan = _routing_plan(
-        direct_routes={
-            "direct-model": LLMRoute(
-                base_url="https://provider.example",
-                model_provider="openai",
-                catalog_id=catalog.id,
-                upstream_model_name="subagent-model" if subagent else None,
+    expected_model = upstream_model_name or "direct-model"
+    token = mint_llm_token(
+        workspace_id=svc_workspace.id,
+        organization_id=svc_workspace.organization_id,
+        session_id=mock_agent_session.id,
+        model="direct-model",
+        provider="openai",
+        routes={
+            request_model: LLMRouteClaim(
+                model=expected_model, provider="openai", agent_preset=preset
             )
+            for request_model, preset in subagent_presets.items()
         }
+        or None,
+        usage=LLMUsageClaim(
+            run_id=attribution.run_id,
+            user_id=attribution.user_id,
+            agent_preset_id=_ROOT_PRESET.preset_id,
+            agent_preset_version_id=_ROOT_PRESET.preset_version_id,
+            entity_type="workflow",
+            entity_id=attribution.entity_id,
+        ),
     )
 
-    await _forward(
+    await _forward_direct_messages(
         tmp_path,
-        lambda _: httpx.Response(
-            200, headers={"Content-Type": "text/event-stream"}, content=_MESSAGES_STREAM
-        ),
-        _request({"model": "direct-model", "stream": True}),
-        routing_plan=plan,
-        usage_attribution=attribution,
-        subagent_presets={"direct-model": subagent_preset} if subagent else {},
+        catalog_id=catalog.id,
+        token=token,
+        root_attribution=attribution,
+        subagent_presets=subagent_presets,
+        upstream_model_name=upstream_model_name,
     )
 
     [row] = await _ledger(session, mock_agent_session.id)
@@ -972,19 +1057,113 @@ async def test_proxy_ledger_row_carries_attribution_and_subagent_preset(
         "workspace_id": svc_workspace.id,
         "run_id": attribution.run_id,
         "user_id": attribution.user_id,
-        "agent_preset_id": subagent_preset.preset_id
-        if subagent
-        else attribution.agent_preset_id,
-        "agent_preset_version_id": subagent_preset.preset_version_id
-        if subagent
-        else attribution.agent_preset_version_id,
+        "agent_preset_id": expected_preset.preset_id,
+        "agent_preset_version_id": expected_preset.preset_version_id,
         "entity_type": "workflow",
         "entity_id": attribution.entity_id,
         "model_provider": "openai",
-        "model_name": "subagent-model" if subagent else "direct-model",
+        "model_name": expected_model,
         "catalog_id": catalog.id,
         "service_id": "tracecat-agent-executor",
     }
+    assert await _session_totals(session, mock_agent_session.id) == (
+        50,
+        30,
+        20,
+        10,
+        Decimal("0.00014"),
+    )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "child_preset",
+    [
+        pytest.param(_CHILD_PRESET, id="child-token"),
+        pytest.param(None, id="preset-less-child"),
+    ],
+)
+async def test_proxy_child_token_writes_child_ledger_row_and_totals(
+    tmp_path: Path,
+    session: AsyncSession,
+    svc_workspace: Workspace,
+    recorder_uses_test_session: None,
+    mock_agent_session: AgentSession,
+    child_preset: AgentPresetVersionRef | None,
+) -> None:
+    catalog = await _catalog(session, _LIST)
+    root_attribution = LLMUsageAttribution(
+        session_id=mock_agent_session.id,
+        workspace_id=svc_workspace.id,
+        organization_id=svc_workspace.organization_id,
+        run_id=uuid.uuid4(),
+        user_id=uuid.uuid4(),
+        agent_preset_id=_ROOT_PRESET.preset_id,
+        agent_preset_version_id=_ROOT_PRESET.preset_version_id,
+        entity_type="workflow",
+        entity_id=uuid.uuid4(),
+    )
+    child_session = AgentSession(
+        title="Child direct session",
+        workspace_id=svc_workspace.id,
+        entity_type="workflow",
+        entity_id=root_attribution.entity_id,
+        spawned_by_session_id=mock_agent_session.id,
+    )
+    session.add(child_session)
+    await session.commit()
+    child_run_id = uuid.uuid4()
+    token = mint_llm_token(
+        workspace_id=svc_workspace.id,
+        organization_id=svc_workspace.organization_id,
+        session_id=child_session.id,
+        model="direct-model",
+        provider="openai",
+        usage=LLMUsageClaim(
+            run_id=child_run_id,
+            user_id=root_attribution.user_id,
+            agent_preset_id=child_preset.preset_id if child_preset else None,
+            agent_preset_version_id=(
+                child_preset.preset_version_id if child_preset else None
+            ),
+            entity_type="workflow",
+            entity_id=root_attribution.entity_id,
+        ),
+    )
+
+    await _forward_direct_messages(
+        tmp_path,
+        catalog_id=catalog.id,
+        token=token,
+        root_attribution=root_attribution,
+        subagent_presets={"direct-model": _SUBAGENT_PRESET},
+    )
+
+    [row] = await _ledger(session, child_session.id)
+    assert _identifiers(row) == {
+        "organization_id": svc_workspace.organization_id,
+        "workspace_id": svc_workspace.id,
+        "run_id": child_run_id,
+        "user_id": root_attribution.user_id,
+        "agent_preset_id": child_preset.preset_id if child_preset else None,
+        "agent_preset_version_id": (
+            child_preset.preset_version_id if child_preset else None
+        ),
+        "entity_type": "workflow",
+        "entity_id": root_attribution.entity_id,
+        "model_provider": "openai",
+        "model_name": "direct-model",
+        "catalog_id": catalog.id,
+        "service_id": "tracecat-agent-executor",
+    }
+    assert await _session_totals(session, child_session.id) == (
+        50,
+        30,
+        20,
+        10,
+        Decimal("0.00014"),
+    )
+    assert await _ledger(session, mock_agent_session.id) == []
 
 
 def _auto_title_role(workspace: Workspace, user_id: uuid.UUID) -> Role:

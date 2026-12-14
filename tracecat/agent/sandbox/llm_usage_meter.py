@@ -5,15 +5,21 @@ from __future__ import annotations
 import asyncio
 import re
 from collections.abc import AsyncIterable, AsyncIterator, Callable, Mapping
+from dataclasses import replace
 from typing import Any
 
 import httpx
 import orjson
 
+from tracecat.agent.metrics import (
+    UsageAttributionFallbackReason,
+    record_usage_attribution_fallback,
+)
 from tracecat.agent.preset.types import AgentPresetVersionRef
 from tracecat.agent.sandbox.shim_entrypoint import LLM_MAX_BODY_SIZE
 from tracecat.agent.sandbox.sse import SSEFrameBuffer, sse_data
 from tracecat.agent.sandbox.tool_use_rewrite import MESSAGES_PATH
+from tracecat.agent.tokens import LLMTokenClaims, verify_llm_token
 from tracecat.agent.usage.parsers import (
     usage_from_chat_completions,
     usage_from_messages,
@@ -173,12 +179,54 @@ class LLMUsageMeter:
                 pass
 
 
+class _UntrustedCallerToken(Exception):
+    """The request's token cannot say whose call this is."""
+
+    def __init__(self, reason: UsageAttributionFallbackReason) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+def _bearer_token(headers: Mapping[str, str]) -> str:
+    """Extract the bearer token from request headers, or raise ``_UntrustedCallerToken``."""
+    for name, value in headers.items():
+        if name.lower() == "authorization":
+            scheme, _, token = value.strip().partition(" ")
+            if scheme.lower() != "bearer":
+                raise _UntrustedCallerToken(
+                    UsageAttributionFallbackReason.UNSUPPORTED_SCHEME
+                )
+            return token.strip()
+    raise _UntrustedCallerToken(UsageAttributionFallbackReason.MISSING)
+
+
+def _verified_caller_claims(
+    headers: Mapping[str, str], *, root: LLMUsageAttribution
+) -> LLMTokenClaims:
+    """Claims of the agent that sent this request; raises when its token cannot be trusted."""
+    token = _bearer_token(headers)
+    try:
+        claims = verify_llm_token(token)
+    except ValueError:
+        raise _UntrustedCallerToken(
+            UsageAttributionFallbackReason.INVALID_OR_EXPIRED
+        ) from None
+    if (claims.workspace_id, claims.organization_id) != (
+        root.workspace_id,
+        root.organization_id,
+    ):
+        raise _UntrustedCallerToken(UsageAttributionFallbackReason.TENANT_MISMATCH)
+    return claims
+
+
 class LLMUsageRecorder:
-    """Record direct calls' usage against one agent session, off the response path.
+    """Charge each direct call to the agent whose token is on the request, off the response path.
+
+    When that token cannot be trusted, charge the root session and count the fallback.
 
     Args:
-        attribution: Agent session, and who and what ran it, that calls count against.
-        subagent_presets: Each subagent's preset, by the request model it sends.
+        attribution: Root agent session fallback, and who and what ran it.
+        subagent_presets: Fallback subagent presets, by the request model they send.
     """
 
     def __init__(
@@ -187,12 +235,45 @@ class LLMUsageRecorder:
         subagent_presets: Mapping[str, AgentPresetVersionRef],
     ) -> None:
         self._attribution = attribution
-        self.subagent_presets = subagent_presets
+        self._subagent_presets = subagent_presets
         self._tasks: set[asyncio.Task[None]] = set()
 
     @property
     def attribution(self) -> LLMUsageAttribution:
         return self._attribution
+
+    @property
+    def subagent_presets(self) -> Mapping[str, AgentPresetVersionRef]:
+        return self._subagent_presets
+
+    def _record_attribution_fallback(
+        self, reason: UsageAttributionFallbackReason
+    ) -> None:
+        record_usage_attribution_fallback(reason=reason)
+        logger.warning(
+            "Direct LLM call token fell back to root attribution",
+            reason=reason,
+            root_session_id=str(self._attribution.session_id),
+        )
+
+    def _usage_owner(
+        self, headers: Mapping[str, str], request_model: object
+    ) -> tuple[LLMUsageAttribution, AgentPresetVersionRef | None]:
+        """Who this call is charged to: the calling agent when its token is trusted, else the root."""
+        try:
+            claims = _verified_caller_claims(headers, root=self._attribution)
+        except _UntrustedCallerToken as untrusted:
+            self._record_attribution_fallback(untrusted.reason)
+            return self._attribution, self._subagent_presets.get(str(request_model))
+        route = claims.routes.get(str(request_model))
+        return (
+            claims.usage.attribution(
+                session_id=claims.session_id,
+                workspace_id=claims.workspace_id,
+                organization_id=claims.organization_id,
+            ),
+            route.agent_preset if route is not None else None,
+        )
 
     def metered(
         self,
@@ -201,6 +282,8 @@ class LLMUsageRecorder:
         *,
         method: str,
         route_path: str,
+        headers: Mapping[str, str],
+        request_model: object,
         target: LLMCallTarget,
     ) -> AsyncIterable[bytes]:
         """Relay a direct response's body, metering it when it is inference."""
@@ -212,7 +295,13 @@ class LLMUsageRecorder:
         )
         if meter is None:
             return chunks
-        return self._relay(chunks, meter, target=target)
+        attribution, subagent_preset = self._usage_owner(headers, request_model)
+        return self._relay(
+            chunks,
+            meter,
+            target=replace(target, subagent_preset=subagent_preset),
+            attribution=attribution,
+        )
 
     async def _relay(
         self,
@@ -220,6 +309,7 @@ class LLMUsageRecorder:
         meter: LLMUsageMeter,
         *,
         target: LLMCallTarget,
+        attribution: LLMUsageAttribution,
     ) -> AsyncIterator[bytes]:
         async for chunk in chunks:
             meter.observe(chunk)
@@ -228,7 +318,7 @@ class LLMUsageRecorder:
             return
         task = asyncio.create_task(
             record_llm_usage(
-                self._attribution,
+                attribution,
                 service_id="tracecat-agent-executor",
                 target=target,
                 usage=usage,
