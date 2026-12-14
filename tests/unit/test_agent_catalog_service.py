@@ -1484,14 +1484,14 @@ async def test_custom_model_match_lifecycle_and_refresh_preservation(
     assert vllm_row.matched_base_model == "alibaba/qwen3-32b"
     assert vllm_row.matched_base_model_source == ModelMatchSource.AUTO.value
 
-    # Linked models.dev facts win over server-reported metadata.
+    # Server-reported limits win over the matched base model, which fills unreported fields.
     (vllm_facts,) = await query_selected_model_facts(
         session,
         org_id=svc_organization.id,
         selections=[ModelSelection(vllm_row.id, "vllm", "prod-qwen")],
     )
-    assert vllm_facts.max_input_tokens is not None
-    assert vllm_facts.max_input_tokens != 65_536
+    assert vllm_facts.max_input_tokens == 65_536
+    assert vllm_facts.max_output_tokens == 16_384
 
     match_service = AgentCatalogMatchService(session=session)
     with _acting_as(svc_organization.id):
