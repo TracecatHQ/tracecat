@@ -29,6 +29,7 @@ from tracecat.agent.provider_key.schemas import (
     AgentProviderKeyWorkspaceFallbackUpdate,
 )
 from tracecat.agent.provider_key.service import AgentProviderKeyService
+from tracecat.audit.enums import AuditEventStatus
 from tracecat.audit.service import AuditService
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import ORG_MEMBER_SCOPES
@@ -423,8 +424,14 @@ async def test_bind_maps_a_vanished_reference_to_not_found(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(
+    "operation", ["bind-workspace", "bind-preset", "unbind"], ids=str
+)
 async def test_binding_requires_org_level_agent_update(
-    service: AgentProviderKeyService, session: AsyncSession, svc_workspace: Workspace
+    service: AgentProviderKeyService,
+    session: AsyncSession,
+    svc_workspace: Workspace,
+    operation: str,
 ) -> None:
     preset = await _preset(session, svc_workspace)
     key = await _key(service, "guarded")
@@ -433,15 +440,16 @@ async def test_binding_requires_org_level_agent_update(
     member = AgentProviderKeyService(
         session, role=service.role.model_copy(update={"scopes": ORG_MEMBER_SCOPES})
     )
+    calls = {
+        "bind-workspace": lambda: member.create_binding(
+            AgentProviderKeyBindingCreate(key_id=key.id, workspace_id=svc_workspace.id)
+        ),
+        "bind-preset": lambda: member.create_binding(_bind_preset(key, preset)),
+        "unbind": lambda: member.delete_binding(binding.id),
+    }
 
     with pytest.raises(ScopeDeniedError):
-        await member.create_binding(
-            AgentProviderKeyBindingCreate(key_id=key.id, workspace_id=svc_workspace.id)
-        )
-    with pytest.raises(ScopeDeniedError):
-        await member.create_binding(_bind_preset(key, preset))
-    with pytest.raises(ScopeDeniedError):
-        await member.delete_binding(binding.id)
+        await calls[operation]()
 
 
 @pytest.fixture
@@ -592,24 +600,22 @@ async def test_soft_deleting_a_preset_removes_only_its_bindings(
 
 
 @pytest.mark.anyio
-async def test_deleting_a_preset_audits_each_removed_binding(
+@pytest.mark.parametrize("bound", [True, False], ids=["bound", "unbound"])
+async def test_deleting_a_preset_audits_its_binding_removal_once(
     service: AgentProviderKeyService,
     session: AsyncSession,
     svc_workspace: Workspace,
     monkeypatch: pytest.MonkeyPatch,
+    bound: bool,
 ) -> None:
     preset = await _preset(session, svc_workspace)
-    openai_binding = await service.create_binding(
-        _bind_preset(await _key(service, "openai-key"), preset)
-    )
-    anthropic_binding = await service.create_binding(
-        _bind_preset(await _key(service, "anthropic-key", "anthropic"), preset)
-    )
-    await service.create_binding(
-        AgentProviderKeyBindingCreate(
-            key_id=openai_binding.key_id, workspace_id=svc_workspace.id
+    if bound:
+        await service.create_binding(
+            _bind_preset(await _key(service, "openai-key"), preset)
         )
-    )
+        await service.create_binding(
+            _bind_preset(await _key(service, "anthropic-key", "anthropic"), preset)
+        )
     create_event = AsyncMock()
     monkeypatch.setattr(AuditService, "create_event", create_event)
     workspace_role = service.role.model_copy(update={"workspace_id": svc_workspace.id})
@@ -617,18 +623,15 @@ async def test_deleting_a_preset_audits_each_removed_binding(
     await AgentPresetService(session, role=workspace_role).delete_preset(preset)
 
     binding_events = [
-        call.kwargs
+        (call.kwargs["action"], call.kwargs["resource_id"], call.kwargs["status"])
         for call in create_event.await_args_list
         if call.kwargs["resource_type"] == "agent_provider_key_binding"
     ]
-    assert sorted(binding_events, key=lambda event: str(event["resource_id"])) == [
-        {
-            "resource_type": "agent_provider_key_binding",
-            "action": "delete",
-            "resource_id": binding_id,
-        }
-        for binding_id in sorted([openai_binding.id, anthropic_binding.id], key=str)
+    expected = [
+        ("delete", preset.id, AuditEventStatus.ATTEMPT),
+        ("delete", preset.id, AuditEventStatus.SUCCESS),
     ]
+    assert binding_events == (expected if bound else [])
 
 
 @pytest.mark.anyio

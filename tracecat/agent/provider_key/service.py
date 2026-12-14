@@ -28,7 +28,7 @@ from tracecat.agent.provider_key.schemas import (
     AgentProviderKeyWorkspaceFallbackRead,
     AgentProviderKeyWorkspaceFallbackUpdate,
 )
-from tracecat.audit.logger import audit_log
+from tracecat.audit.logger import AuditEventDetails, audit_log
 from tracecat.auth.secrets import get_db_encryption_key
 from tracecat.authz.controls import require_scope
 from tracecat.db.errors import is_foreign_key_violation, is_unique_violation
@@ -381,6 +381,36 @@ class AgentProviderKeyService(BaseOrgService):
             raise TracecatNotFoundError(f"Provider key binding {binding_id} not found")
         await self.session.delete(binding)
         await self.session.commit()
+
+    async def _preset_has_bindings(self, preset_id: UUID) -> AuditEventDetails:
+        """Audit a preset's binding removal only when it has bindings."""
+        bound = await self.session.scalar(
+            sa.select(
+                sa.exists().where(
+                    AgentProviderKeyBinding.organization_id == self.organization_id,
+                    AgentProviderKeyBinding.preset_id == preset_id,
+                )
+            )
+        )
+        return AuditEventDetails(emit=bool(bound))
+
+    @audit_log(
+        resource_type="agent_provider_key_binding",
+        action="delete",
+        resource_id_attr="preset_id",
+        attempt_metadata=_preset_has_bindings,
+    )
+    async def delete_preset_bindings(self, preset_id: UUID) -> None:
+        """Unbind every key from a preset being deleted, in the caller's transaction.
+
+        Authorized by the preset delete that calls it.
+        """
+        await self.session.execute(
+            sa.delete(AgentProviderKeyBinding).where(
+                AgentProviderKeyBinding.organization_id == self.organization_id,
+                AgentProviderKeyBinding.preset_id == preset_id,
+            )
+        )
 
     @require_scope("agent:read")
     async def get_workspace_fallback(
