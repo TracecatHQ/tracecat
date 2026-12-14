@@ -7,40 +7,37 @@ URL; the upstream request is read off LiteLLM's HTTP client, so no provider is
 called.
 """
 
-from collections.abc import AsyncIterator
-from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
-import httpx
 import litellm
 import orjson
 import pytest
-import yaml
-from aiohttp import web
 from claude_agent_sdk import ClaudeAgentOptions
 from claude_agent_sdk._internal.transport.subprocess_cli import SubprocessCLITransport
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
-from litellm.caching.dual_cache import DualCache
 from litellm.llms.anthropic.messages.adapters.transformation import (
     LiteLLMAnthropicMessagesAdapter,
 )
-from litellm.llms.vertex_ai.vertex_llm_base import VertexBase
-from litellm.proxy._types import UserAPIKeyAuth
 from litellm.router import Router
 
+from tests.unit._reasoning_delivery_harness import (
+    BEDROCK_CLAUDE,
+    cli_request,
+    gateway_upstream,
+    litellm_router,
+    proxy_forwarded,
+    reasoning_fields,
+    upstream_requests,
+)
 from tracecat.agent.catalog.bundled import read_platform_catalog_document
 from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.catalog.reasoning import (
     read_reasoning_levels,
-    reads_anthropic_thinking,
     resolve_reasoning_effort,
     routes_to_claude,
 )
 from tracecat.agent.catalog.types import CatalogModelFacts
 from tracecat.agent.common.types import SandboxAgentConfig, SandboxSubagentConfig
 from tracecat.agent.executor.activity import _config_with_catalog_facts
-from tracecat.agent.gateway import TracecatCallbackHandler
 from tracecat.agent.gateway_reasoning import send_reasoning_level_as_provider_parameter
 from tracecat.agent.llm_routing import get_litellm_route_model
 from tracecat.agent.runtime.claude_code.reasoning import (
@@ -52,313 +49,11 @@ from tracecat.agent.sandbox.llm_proxy import (
     build_llm_routing_plan,
 )
 from tracecat.agent.sandbox.llm_reasoning import (
+    with_gateway_reasoning_level,
     with_reasoning_level,
 )
 
-_LITELLM_CONFIG = yaml.safe_load(
-    (
-        Path(__file__).resolve().parents[2] / "tracecat/agent/litellm_config.yaml"
-    ).read_text()
-)
-
-_CREDENTIALS: dict[str, dict[str, str]] = {
-    "openai": {"OPENAI_API_KEY": "synthetic-key"},
-    "anthropic": {"ANTHROPIC_API_KEY": "synthetic-key"},
-    "gemini": {"GEMINI_API_KEY": "synthetic-key"},
-    "mistral": {"MISTRAL_API_KEY": "synthetic-key"},
-    "vertex_ai": {
-        "GOOGLE_API_CREDENTIALS": "{}",
-        "GOOGLE_CLOUD_PROJECT": "synthetic-project",
-        "GOOGLE_CLOUD_LOCATION": "us-central1",
-    },
-    "bedrock": {
-        "AWS_ACCESS_KEY_ID": "AKIDSYNTHETIC",
-        "AWS_SECRET_ACCESS_KEY": "synthetic-secret",
-        "AWS_REGION": "us-east-1",
-    },
-    "azure_openai": {
-        "AZURE_API_BASE": "https://synthetic.openai.azure.com",
-        "AZURE_API_VERSION": "2025-04-01-preview",
-        "AZURE_API_KEY": "synthetic-key",
-    },
-    "azure_ai": {
-        "AZURE_API_BASE": "https://synthetic.services.ai.azure.com",
-        "AZURE_API_KEY": "synthetic-key",
-    },
-    "openrouter": {"OPENROUTER_API_KEY": "synthetic-key"},
-    "ollama": {"OLLAMA_BASE_URL": "http://ollama.synthetic:11434"},
-    "vllm": {"VLLM_BASE_URL": "http://vllm.synthetic/v1"},
-    "litellm": {
-        "LITELLM_BASE_URL": "http://litellm.synthetic",
-        "LITELLM_PASSTHROUGH": "false",
-    },
-    "custom-model-provider": {
-        "CUSTOM_MODEL_PROVIDER_BASE_URL": "http://custom.synthetic/v1"
-    },
-}
-
-_BEDROCK_CLAUDE = {"AWS_MODEL_ID": "us.anthropic.claude-sonnet-4-6"}
-# Claude models older than 4.6 take a thinking budget; the CLI sends no effort.
-_BUDGET_CLAUDE_MODELS = ("claude-haiku-4-5",)
-
-
-def _cli_request(provider: str, model_name: str, level: ReasoningLevel) -> dict:
-    """The Messages body the bundled CLI sends for the runtime's options."""
-    options = claude_code_reasoning_options(
-        level, model_provider=provider, model_name=model_name
-    )
-    claude = reads_anthropic_thinking(model_provider=provider, model_name=model_name)
-    body: dict[str, Any] = {
-        "model": get_litellm_route_model(
-            model_provider=provider, model_name=model_name
-        ),
-        "max_tokens": 32000,
-        "messages": [{"role": "user", "content": "hi"}],
-        # The CLI sends its default effort whenever it has none to send.
-        "output_config": {"effort": options.effort or "high"},
-    }
-    match options.thinking:
-        case {"type": "disabled"}:
-            if claude:
-                body["thinking"] = {"type": "disabled"}
-        case {"type": "enabled"} if model_name.startswith(_BUDGET_CLAUDE_MODELS):
-            body["thinking"] = {**options.thinking, "display": "omitted"}
-            del body["output_config"]
-        case _:
-            body["thinking"] = {"type": "adaptive", "display": "omitted"}
-    return body
-
-
-def _proxy_forwarded(route: LLMRoute, body: dict, level: ReasoningLevel) -> dict:
-    """The body the host LLM proxy forwards for an agent at ``level``."""
-    request = route.prepare_forward_request(
-        path="/v1/messages",
-        headers={"Content-Type": "application/json"},
-        body=orjson.dumps(body),
-        data=body,
-        reasoning=level,
-    )
-    return orjson.loads(request.body)
-
-
-_SYNTHETIC_VERTEX_PRIVATE_KEY = (
-    rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    .private_bytes(
-        serialization.Encoding.PEM,
-        serialization.PrivateFormat.PKCS8,
-        serialization.NoEncryption(),
-    )
-    .decode()
-)
-
-
-def _synthetic_vertex_credentials(token_uri: str) -> str:
-    return orjson.dumps(
-        {
-            "type": "service_account",
-            "project_id": "synthetic-project",
-            "private_key_id": "synthetic-key-id",
-            "private_key": _SYNTHETIC_VERTEX_PRIVATE_KEY,
-            "client_email": "synthetic@synthetic-project.iam.gserviceaccount.com",
-            "client_id": "1234567890",
-            "token_uri": token_uri,
-        }
-    ).decode()
-
-
-@pytest.fixture
-async def upstream_requests(
-    monkeypatch: pytest.MonkeyPatch,
-) -> AsyncIterator[list[dict]]:
-    """Record each request LiteLLM sends upstream and answer it with a 400."""
-    sent: list[dict] = []
-
-    async def send(
-        _client: httpx.AsyncClient, request: httpx.Request, **_: object
-    ) -> httpx.Response:
-        sent.append({"url": str(request.url), "body": orjson.loads(request.content)})
-        return httpx.Response(
-            400,
-            json={"error": {"message": "captured", "type": "invalid_request_error"}},
-            request=request,
-        )
-
-    async def loopback_handler(request: web.Request) -> web.Response:
-        if request.path == "/token":
-            return web.json_response(
-                {"access_token": "synthetic-token", "expires_in": 3600}
-            )
-        sent.append(
-            {"url": str(request.url), "body": orjson.loads(await request.read())}
-        )
-        return web.json_response(
-            {"error": {"message": "captured", "type": "invalid_request_error"}},
-            status=400,
-        )
-
-    def vertex_token(*_: object, **__: object) -> tuple[str, str]:
-        return "synthetic-token", "synthetic-project"
-
-    async def vertex_token_async(*_: object, **__: object) -> tuple[str, str]:
-        return vertex_token()
-
-    app = web.Application()
-    app.router.add_route("*", "/{tail:.*}", loopback_handler)
-    runner = web.AppRunner(app)
-    await runner.setup()
-    site = web.TCPSite(runner, "127.0.0.1", 0)
-    await site.start()
-    assert runner.addresses
-    port = runner.addresses[0][1]
-    loopback_base = f"http://127.0.0.1:{port}"
-
-    monkeypatch.setattr(httpx.AsyncClient, "send", send)
-    monkeypatch.setattr(VertexBase, "_ensure_access_token", vertex_token)
-    monkeypatch.setattr(VertexBase, "_ensure_access_token_async", vertex_token_async)
-    monkeypatch.setitem(
-        _CREDENTIALS,
-        "vertex_ai",
-        {
-            **_CREDENTIALS["vertex_ai"],
-            "GOOGLE_API_CREDENTIALS": _synthetic_vertex_credentials(
-                f"{loopback_base}/token"
-            ),
-            "_LOOPBACK_API_BASE": loopback_base,
-        },
-    )
-    for setting, value in _LITELLM_CONFIG["litellm_settings"].items():
-        if setting != "callbacks":
-            monkeypatch.setattr(litellm, setting, value)
-    try:
-        yield sent
-    finally:
-        await runner.cleanup()
-
-
-async def _gateway_upstream(
-    monkeypatch: pytest.MonkeyPatch,
-    sent: list[dict],
-    *,
-    provider: str,
-    model_name: str,
-    body: dict,
-    credentials: dict[str, str] | None = None,
-) -> dict:
-    """Run a Messages body through the gateway hook and LiteLLM's router."""
-
-    async def provider_credentials(**_: object) -> dict[str, str]:
-        return {**_CREDENTIALS[provider], **(credentials or {})}
-
-    async def platform_facts(
-        *, organization_id: object, selections: list[Any]
-    ) -> list[CatalogModelFacts]:
-        from tracecat.agent.catalog.cloud_matching import is_cloud_catalog_provider
-        from tracecat.agent.catalog.server_facts import (
-            compute_stored_auto_match,
-            resolve_catalog_row_facts,
-        )
-
-        del organization_id
-        merged_creds = {**_CREDENTIALS[provider], **(credentials or {})}
-        cred_meta = {
-            k: v
-            for k, v in {
-                "foundation_model_id": merged_creds.get("AWS_FOUNDATION_MODEL_ID"),
-                "inference_profile_id": merged_creds.get("AWS_INFERENCE_PROFILE_ID"),
-                "model_id": merged_creds.get("AWS_MODEL_ID")
-                or merged_creds.get("AZURE_MODEL_ID"),
-                "vertex_ai_model": merged_creds.get("VERTEX_AI_MODEL"),
-                "azure_ai_model_name": merged_creds.get("AZURE_AI_MODEL_NAME"),
-            }.items()
-            if v
-        }
-        results: list[CatalogModelFacts] = []
-        for selection in selections:
-            row = next(
-                (
-                    entry
-                    for entry in _platform_models(selection.model_provider)
-                    if entry["model_name"] == selection.model_name
-                ),
-                None,
-            )
-            if row is not None:
-                results.append(CatalogModelFacts.from_metadata(row["metadata"]))
-            elif is_cloud_catalog_provider(selection.model_provider):
-                from uuid import UUID
-
-                assignment = compute_stored_auto_match(
-                    selection.model_provider, selection.model_name, cred_meta
-                )
-                results.append(
-                    resolve_catalog_row_facts(
-                        cred_meta,
-                        organization_id=UUID("00000000-0000-0000-0000-000000000002"),
-                        model_provider=selection.model_provider,
-                        matched_model_id=assignment.matched_model_id,
-                        match_source=assignment.match_source,
-                    )
-                )
-            else:
-                results.append(CatalogModelFacts())
-        return results
-
-    monkeypatch.setattr(
-        "tracecat.agent.gateway.get_provider_credentials", provider_credentials
-    )
-    monkeypatch.setattr(
-        "tracecat.agent.gateway.load_selected_model_facts", platform_facts
-    )
-    data = await TracecatCallbackHandler().async_pre_call_hook(
-        user_api_key_dict=UserAPIKeyAuth(
-            api_key="llm-token",
-            metadata={
-                "workspace_id": "00000000-0000-0000-0000-000000000001",
-                "organization_id": "00000000-0000-0000-0000-000000000002",
-                "session_id": "00000000-0000-0000-0000-000000000003",
-                "model": model_name,
-                "provider": provider,
-                "model_settings": {},
-                "use_workspace_credentials": True,
-            },
-        ),
-        cache=cast(DualCache, object()),
-        data=dict(body),
-        call_type="anthropic_messages",
-    )
-    data.pop("client", None)
-    if (
-        provider == "vertex_ai"
-        and routes_to_claude(data["model"])
-        and (loopback := _CREDENTIALS["vertex_ai"].get("_LOOPBACK_API_BASE"))
-    ):
-        data["api_base"] = loopback
-    router = Router(
-        model_list=_LITELLM_CONFIG["model_list"], num_retries=0, retry_after=0
-    )
-    sent.clear()
-    with pytest.raises(Exception):  # noqa: B017 - every upstream answers 400
-        await router.aanthropic_messages(**data)
-    [upstream] = sent
-    return upstream
-
-
-def _reasoning_fields(upstream: dict) -> dict[str, Any]:
-    """The reasoning-related fields of an upstream request body."""
-    body = upstream["body"]
-    fields = {
-        key: body[key]
-        for key in ("reasoning", "reasoning_effort", "thinking", "output_config")
-        if key in body
-    }
-    if body.get("think") is not None:
-        fields["think"] = body["think"]
-    if thinking_config := body.get("generationConfig", {}).get("thinkingConfig"):
-        fields["thinkingConfig"] = thinking_config
-    if extra := body.get("additionalModelRequestFields"):
-        fields["additionalModelRequestFields"] = extra
-    return fields
-
+__all__ = ["litellm_router", "upstream_requests"]
 
 _MANAGED_CASES = [
     # (provider, model, extra credentials, level, upstream reasoning fields)
@@ -373,6 +68,8 @@ _MANAGED_CASES = [
     pytest.param("mistral", "mistral-small-latest", None, ReasoningLevel.OFF, {"reasoning_effort": "none"}, id="mistral-off"),
     pytest.param("mistral", "codestral-latest", None, ReasoningLevel.HIGH, {}, id="mistral-non-reasoning-high"),
     pytest.param("mistral", "magistral-medium-latest", None, ReasoningLevel.OFF, {}, id="mistral-magistral-off"),
+    pytest.param("mistral", "mistral-medium-2508", None, ReasoningLevel.HIGH, {"reasoning_effort": "high"}, id="mistral-unmapped-high"),
+    pytest.param("mistral", "mistral-medium-2508", None, ReasoningLevel.OFF, {"reasoning_effort": "none"}, id="mistral-unmapped-off"),
     pytest.param("azure_openai", "gpt-5", {"AZURE_DEPLOYMENT_NAME": "gpt-5"}, ReasoningLevel.LOW, {"reasoning_effort": "low"}, id="azure-openai-low"),
     pytest.param("azure_openai", "gpt-5.2", {"AZURE_DEPLOYMENT_NAME": "gpt-5.2"}, ReasoningLevel.OFF, {"reasoning_effort": "none"}, id="azure-openai-off"),
     pytest.param("azure_openai", "gpt-5", {"AZURE_DEPLOYMENT_NAME": "gpt-5"}, ReasoningLevel.OFF, {}, id="azure-openai-off-rejected"),
@@ -396,17 +93,17 @@ _MANAGED_CASES = [
     pytest.param("custom-model-provider", "synthetic-model", None, ReasoningLevel.OFF, {"reasoning_effort": "none"}, id="custom-off"),
     pytest.param("anthropic", "claude-sonnet-4-6", None, ReasoningLevel.LOW, {"thinking": {"type": "adaptive", "display": "summarized"}, "output_config": {"effort": "low"}}, id="anthropic-low"),
     pytest.param("anthropic", "claude-haiku-4-5", None, ReasoningLevel.MEDIUM, {"thinking": {"type": "enabled", "budget_tokens": 2048, "display": "summarized"}}, id="anthropic-budget-medium"),
-    pytest.param("bedrock", "us.anthropic.claude-sonnet-4-6", _BEDROCK_CLAUDE, ReasoningLevel.LOW, {"thinking": {"type": "adaptive", "display": "summarized"}, "output_config": {"effort": "low"}}, id="bedrock-claude-low"),
-    pytest.param("bedrock", "us.anthropic.claude-sonnet-4-6", _BEDROCK_CLAUDE, ReasoningLevel.OFF, {"thinking": {"type": "disabled"}}, id="bedrock-claude-off"),
-    pytest.param("bedrock", "us.anthropic.claude-sonnet-4-6", {**_BEDROCK_CLAUDE, "AWS_BEDROCK_USE_CONVERSE": "true"}, ReasoningLevel.LOW, {"additionalModelRequestFields": {"thinking": {"type": "adaptive", "display": "omitted"}, "output_config": {"effort": "low"}}}, id="bedrock-converse-claude-low"),
+    pytest.param("bedrock", "us.anthropic.claude-sonnet-4-6", BEDROCK_CLAUDE, ReasoningLevel.LOW, {"thinking": {"type": "adaptive", "display": "summarized"}, "output_config": {"effort": "low"}}, id="bedrock-claude-low"),
+    pytest.param("bedrock", "us.anthropic.claude-sonnet-4-6", BEDROCK_CLAUDE, ReasoningLevel.OFF, {"thinking": {"type": "disabled"}}, id="bedrock-claude-off"),
+    pytest.param("bedrock", "us.anthropic.claude-sonnet-4-6", {**BEDROCK_CLAUDE, "AWS_BEDROCK_USE_CONVERSE": "true"}, ReasoningLevel.LOW, {"additionalModelRequestFields": {"thinking": {"type": "adaptive", "display": "omitted"}, "output_config": {"effort": "low"}}}, id="bedrock-converse-claude-low"),
     pytest.param("vertex_ai", "claude-sonnet-4-6", {"VERTEX_AI_MODEL": "claude-sonnet-4-6"}, ReasoningLevel.MEDIUM, {"thinking": {"type": "adaptive", "display": "summarized"}, "output_config": {"effort": "medium"}}, id="vertex-claude-medium"),
     pytest.param("azure_ai", "claude-sonnet-4-6", {"AZURE_AI_MODEL_NAME": "claude-sonnet-4-6"}, ReasoningLevel.LOW, {"thinking": {"type": "adaptive", "display": "summarized"}, "output_config": {"effort": "low"}}, id="azure-ai-claude-low"),
     pytest.param("openrouter", "anthropic/claude-sonnet-4.6", None, ReasoningLevel.LOW, {"reasoning_effort": "low", "thinking": {"type": "adaptive", "display": "omitted"}}, id="openrouter-claude-low"),
     # A runtime without per-model effort knowledge sends every model a budget.
     pytest.param("gemini", "gemini-3-pro-preview", None, ReasoningLevel.LOW, {"thinkingConfig": {"thinkingLevel": "low", "includeThoughts": True}}, id="budget-gemini-3-low"),
-    pytest.param("bedrock", "us.anthropic.claude-sonnet-4-6", _BEDROCK_CLAUDE, ReasoningLevel.LOW, {"thinking": {"type": "enabled", "budget_tokens": 1024, "display": "summarized"}}, id="budget-bedrock-claude-low"),
+    pytest.param("bedrock", "us.anthropic.claude-sonnet-4-6", BEDROCK_CLAUDE, ReasoningLevel.LOW, {"thinking": {"type": "adaptive", "display": "summarized"}, "output_config": {"effort": "low"}}, id="budget-bedrock-claude-low"),
     # A catalog row without levels lets an agent pick minimal; Claude sends low.
-    pytest.param("bedrock", "us.anthropic.claude-sonnet-4-6", _BEDROCK_CLAUDE, ReasoningLevel.MINIMAL, {"thinking": {"type": "adaptive", "display": "summarized"}, "output_config": {"effort": "low"}}, id="minimal-bedrock-claude-as-low"),
+    pytest.param("bedrock", "us.anthropic.claude-sonnet-4-6", BEDROCK_CLAUDE, ReasoningLevel.MINIMAL, {"thinking": {"type": "adaptive", "display": "summarized"}, "output_config": {"effort": "low"}}, id="minimal-bedrock-claude-as-low"),
 ]  # fmt: skip
 
 
@@ -417,6 +114,7 @@ _MANAGED_CASES = [
 async def test_gateway_sends_level_as_provider_parameter(
     request: pytest.FixtureRequest,
     monkeypatch: pytest.MonkeyPatch,
+    litellm_router: Router,
     upstream_requests: list[dict],
     provider: str,
     model_name: str,
@@ -445,19 +143,20 @@ async def test_gateway_sends_level_as_provider_parameter(
         cli_level = (
             ReasoningLevel.LOW if case_id == "minimal-bedrock-claude-as-low" else level
         )
-        incoming = _cli_request(provider, model_name, cli_level)
-    body = _proxy_forwarded(managed_route, incoming, level)
+        incoming = cli_request(provider, model_name, cli_level)
+    body = proxy_forwarded(managed_route, incoming, level)
 
-    upstream = await _gateway_upstream(
+    upstream = await gateway_upstream(
         monkeypatch,
         upstream_requests,
+        router=litellm_router,
         provider=provider,
         model_name=model_name,
         body=body,
         credentials=credentials,
     )
 
-    assert _reasoning_fields(upstream) == expected
+    assert reasoning_fields(upstream) == expected
 
 
 @pytest.mark.parametrize(
@@ -482,8 +181,8 @@ def test_passthrough_sends_level_in_anthropic_fields(
     # Ollama, vLLM, OpenRouter and LiteLLM read thinking and output_config.effort.
     route = LLMRoute(base_url="https://upstream.synthetic", model_provider=provider)
 
-    body = _proxy_forwarded(
-        route, _cli_request(provider, "synthetic-model", level), level
+    body = proxy_forwarded(
+        route, cli_request(provider, "synthetic-model", level), level
     )
 
     assert body["thinking"] == thinking
@@ -500,8 +199,8 @@ def test_passthrough_sends_level_as_budget_to_budget_claude_models(
 ) -> None:
     route = LLMRoute(base_url="https://upstream.synthetic", model_provider="litellm")
 
-    body = _proxy_forwarded(
-        route, _cli_request("litellm", "claude-haiku-4-5", level), level
+    body = proxy_forwarded(
+        route, cli_request("litellm", "claude-haiku-4-5", level), level
     )
 
     assert body["thinking"] == {
@@ -532,6 +231,8 @@ def test_thinking_budget_stays_within_the_output_limit(
             "thinking": {"type": "enabled", "budget_tokens": 1024},
         },
         ReasoningLevel.HIGH,
+        provider="anthropic",
+        model="claude-haiku-4-5",
     )
 
     assert body["thinking"] == thinking
@@ -551,6 +252,7 @@ def test_thinking_budget_stays_within_the_output_limit(
 )
 async def test_litellm_passthrough_upstream_reads_the_level(
     monkeypatch: pytest.MonkeyPatch,
+    litellm_router: Router,
     upstream_requests: list[dict],
     upstream_provider: str,
     upstream_model: str,
@@ -558,19 +260,18 @@ async def test_litellm_passthrough_upstream_reads_the_level(
 ) -> None:
     # A LiteLLM proxy behind passthrough runs the same Messages bridge.
     route = LLMRoute(base_url="https://upstream.synthetic", model_provider="litellm")
-    body = _proxy_forwarded(
+    body = proxy_forwarded(
         route,
-        _cli_request("litellm", upstream_model, ReasoningLevel.LOW),
+        cli_request("litellm", upstream_model, ReasoningLevel.LOW),
         ReasoningLevel.LOW,
     )
     body["model"] = f"{upstream_provider}/{upstream_model}"
-    router = Router(model_list=_LITELLM_CONFIG["model_list"], num_retries=0)
 
     with pytest.raises(Exception):  # noqa: B017 - every upstream answers 400
-        await router.aanthropic_messages(**body, api_key="synthetic-key")
+        await litellm_router.aanthropic_messages(**body, api_key="synthetic-key")
 
     [upstream] = upstream_requests
-    assert _reasoning_fields(upstream) == expected
+    assert reasoning_fields(upstream) == expected
 
 
 def _subagent(
@@ -623,14 +324,14 @@ def test_off_only_claude_model_sends_no_thinking_parameter() -> None:
         "thinking": {"type": "disabled"},
         "output_config": {"effort": "medium"},
     }
-    forwarded = _proxy_forwarded(
+    forwarded = proxy_forwarded(
         build_llm_routing_plan(config).managed_route, body, config.reasoning_effort
     )
     send_reasoning_level_as_provider_parameter(
         forwarded, "anthropic", model_facts=off_only
     )
 
-    assert _reasoning_fields({"body": forwarded}) == {}
+    assert reasoning_fields({"body": forwarded}) == {}
 
 
 @pytest.mark.parametrize(
@@ -682,6 +383,7 @@ _DEFAULT_MEDIUM_CASES = [
 )
 async def test_unset_agent_defaults_to_medium_and_keeps_off_only_off(
     monkeypatch: pytest.MonkeyPatch,
+    litellm_router: Router,
     upstream_requests: list[dict],
     provider: str,
     model_name: str,
@@ -690,25 +392,22 @@ async def test_unset_agent_defaults_to_medium_and_keeps_off_only_off(
 ) -> None:
     config = SandboxAgentConfig(model_name=model_name, model_provider=provider)
     plan = build_llm_routing_plan(config)
-    cli_body = _cli_request(provider, model_name, config.reasoning_effort)
-    request = plan.managed_route.prepare_forward_request(
-        path="/v1/messages",
-        headers={"Content-Type": "application/json"},
-        body=orjson.dumps(cli_body),
-        data=cli_body,
-        reasoning=plan.reasoning_for(cli_body["model"]),
+    cli_body = cli_request(provider, model_name, config.reasoning_effort)
+    body = proxy_forwarded(
+        plan.managed_route, cli_body, plan.reasoning_for(cli_body["model"])
     )
 
-    upstream = await _gateway_upstream(
+    upstream = await gateway_upstream(
         monkeypatch,
         upstream_requests,
+        router=litellm_router,
         provider=provider,
         model_name=model_name,
-        body=orjson.loads(request.body),
+        body=body,
         credentials=credentials,
     )
 
-    assert _reasoning_fields(upstream) == expected
+    assert reasoning_fields(upstream) == expected
 
 
 def _platform_models(provider: str) -> list[dict[str, Any]]:
@@ -840,3 +539,52 @@ def test_bedrock_arn_naming_another_model_is_not_claude(model: str) -> None:
     # LiteLLM counts every Bedrock ARN as Claude; one that names its model need not.
     assert LiteLLMAnthropicMessagesAdapter.is_bedrock_arn_model(model)
     assert not routes_to_claude(model)
+
+
+@pytest.mark.parametrize(
+    ("provider", "model", "level", "extra_fields"),
+    [
+        pytest.param(
+            "anthropic",
+            "claude-opus-4-7",
+            ReasoningLevel.LOW,
+            {"temperature": 0},
+            id="omitted-thinking-with-temperature",
+        ),
+        pytest.param(
+            "openai",
+            "gpt-5",
+            ReasoningLevel.HIGH,
+            {"thinking": {"type": "disabled"}},
+            id="explicit-disabled-thinking",
+        ),
+        pytest.param(
+            "openai",
+            "gpt-5",
+            ReasoningLevel.HIGH,
+            {"tool_choice": {"type": "tool", "name": "web_search"}},
+            id="forced-tool-without-thinking",
+        ),
+        pytest.param(
+            "openai",
+            "gpt-5",
+            ReasoningLevel.HIGH,
+            {"tool_choice": {"type": "any"}},
+            id="forced-any-tool-without-thinking",
+        ),
+    ],
+)
+def test_with_reasoning_level_leaves_non_thinking_side_requests_untouched(
+    provider: str,
+    model: str,
+    level: ReasoningLevel,
+    extra_fields: dict[str, Any],
+) -> None:
+    body: dict[str, Any] = {
+        "model": f"{provider}/{model}",
+        "max_tokens": 32000,
+        "messages": [{"role": "user", "content": "hi"}],
+        **extra_fields,
+    }
+    assert with_gateway_reasoning_level(body, level) == body
+    assert with_reasoning_level(body, level, provider=provider, model=model) == body

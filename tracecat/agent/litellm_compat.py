@@ -26,6 +26,9 @@ from typing import Any, cast
 import litellm
 from fastapi import HTTPException
 from litellm.litellm_core_utils import model_cost_table
+from litellm.llms.anthropic.messages.adapters.handler import (
+    LiteLLMMessagesToCompletionTransformationHandler,
+)
 from litellm.llms.anthropic.messages.adapters.transformation import (
     LiteLLMAnthropicMessagesAdapter,
 )
@@ -62,15 +65,19 @@ _UNCAPPED_TOOL_PROVIDERS = frozenset(
         "ollama_chat",
     }
 )
-# LiteLLM omits ``supports_minimal_reasoning_effort`` on the flash-lite alias even
-# though its underlying model accepts ``thinkingLevel: "minimal"``.
+# LiteLLM omits ``supports_minimal_reasoning_effort`` on the flash-lite alias
+# and has no Vertex entry for it, though the model accepts ``thinkingLevel: "minimal"``.
 _GEMINI_MINIMAL_EFFORT_ALIASES = (
     "gemini-flash-lite-latest",
     "gemini/gemini-flash-lite-latest",
 )
+_VERTEX_GEMINI_MINIMAL_EFFORT_ALIASES = {
+    "vertex_ai/gemini-flash-lite-latest": "gemini/gemini-flash-lite-latest",
+}
 _patched_chat_translate: Any = None
 _patched_responses_request: Any = None
 _patched_responses_messages: Any = None
+_patched_normalize_reasoning_effort: Any = None
 
 
 def truncate_tool_call_id(tool_id: str) -> str:
@@ -422,6 +429,19 @@ def _patch_model_cost_reasoning_capabilities() -> None:
         ):
             entry["supports_minimal_reasoning_effort"] = True
             updated = True
+    for vertex_key, source_key in _VERTEX_GEMINI_MINIMAL_EFFORT_ALIASES.items():
+        existing = litellm.model_cost.get(vertex_key)
+        if isinstance(existing, dict):
+            if not existing.get("supports_minimal_reasoning_effort"):
+                existing["supports_minimal_reasoning_effort"] = True
+                updated = True
+        elif isinstance(source := litellm.model_cost.get(source_key), dict):
+            litellm.model_cost[vertex_key] = {
+                **source,
+                "litellm_provider": "vertex_ai",
+                "supports_minimal_reasoning_effort": True,
+            }
+            updated = True
     if updated:
         model_cost_table.changed_in_place()
 
@@ -431,7 +451,8 @@ def apply_patch() -> None:
     global \
         _patched_chat_translate, \
         _patched_responses_request, \
-        _patched_responses_messages
+        _patched_responses_messages, \
+        _patched_normalize_reasoning_effort
     _patch_sse_stream_errors()
     _patch_model_cost_reasoning_capabilities()
 
@@ -512,6 +533,36 @@ def apply_patch() -> None:
         _patched_responses_messages = patched_translate_messages_to_responses_input
         LiteLLMAnthropicToResponsesAPIAdapter.translate_messages_to_responses_input = (
             patched_translate_messages_to_responses_input
+        )
+
+    if (
+        LiteLLMMessagesToCompletionTransformationHandler._normalize_reasoning_effort
+        is not _patched_normalize_reasoning_effort
+    ):
+        original_normalize_reasoning_effort = (
+            LiteLLMMessagesToCompletionTransformationHandler._normalize_reasoning_effort
+        )
+
+        def patched_normalize_reasoning_effort(
+            completion_kwargs: Any,
+        ) -> None:
+            # Wildcard Azure deployments carry empty model_info on the Router;
+            # resolve effort support from ``base_model`` when provided.
+            base_model = completion_kwargs.get("base_model")
+            if isinstance(base_model, str) and base_model:
+                original_model = completion_kwargs.get("model")
+                completion_kwargs["model"] = base_model
+                try:
+                    original_normalize_reasoning_effort(completion_kwargs)
+                finally:
+                    if original_model is not None:
+                        completion_kwargs["model"] = original_model
+                return
+            original_normalize_reasoning_effort(completion_kwargs)
+
+        _patched_normalize_reasoning_effort = patched_normalize_reasoning_effort
+        LiteLLMMessagesToCompletionTransformationHandler._normalize_reasoning_effort = (  # ty: ignore[invalid-assignment] -- staticmethod monkeypatch
+            staticmethod(patched_normalize_reasoning_effort)
         )
 
     logger.info("Applied LiteLLM Anthropic adapter compatibility patches")

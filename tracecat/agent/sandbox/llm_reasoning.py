@@ -11,11 +11,15 @@ from __future__ import annotations
 from typing import Any
 
 from tracecat.agent.catalog.enums import ReasoningLevel
-from tracecat.agent.catalog.reasoning import apply_claude_reasoning_level
+from tracecat.agent.catalog.reasoning import (
+    ClaudeThinkingMode,
+    apply_claude_reasoning_level,
+    claude_thinking_mode,
+)
 
 
 def _is_non_thinking_side_request(data: dict[str, Any], level: ReasoningLevel) -> bool:
-    """Side requests such as forced web search turn thinking off; keep them off."""
+    """Side requests (such as title/compaction or forced tools) omit or disable thinking; leave them untouched."""
     if level == ReasoningLevel.OFF:
         return False
     sent_thinking = data.get("thinking")
@@ -25,7 +29,7 @@ def _is_non_thinking_side_request(data: dict[str, Any], level: ReasoningLevel) -
         "tool",
         "any",
     }
-    return thinking.get("type") == "disabled" or forced_tool_choice
+    return thinking.get("type") not in {"adaptive", "enabled"} or forced_tool_choice
 
 
 def with_gateway_reasoning_level(
@@ -40,10 +44,24 @@ def with_gateway_reasoning_level(
     return forwarded
 
 
-def with_reasoning_level(data: dict[str, Any], level: ReasoningLevel) -> dict[str, Any]:
+def with_reasoning_level(
+    data: dict[str, Any],
+    level: ReasoningLevel,
+    *,
+    provider: str | None = None,
+    model: str | None = None,
+) -> dict[str, Any]:
     """Rewrite a direct passthrough Messages request body to ask for ``level``."""
     if _is_non_thinking_side_request(data, level):
         forwarded = dict(data)
         forwarded.pop("reasoning_effort", None)
         return forwarded
-    return apply_claude_reasoning_level(data, level)
+    target_model = model or (
+        raw_model if isinstance(raw_model := data.get("model"), str) else ""
+    )
+    mode = (
+        claude_thinking_mode(target_model, provider or "")
+        if target_model
+        else ClaudeThinkingMode.PRESERVE
+    )
+    return apply_claude_reasoning_level(data, level, mode=mode)

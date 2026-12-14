@@ -802,7 +802,12 @@ class LLMRoute:
         # Each branch returns a copy.
         if reasoning is not None:
             forward_data = (
-                with_reasoning_level(data, reasoning)
+                with_reasoning_level(
+                    data,
+                    reasoning,
+                    provider=self.model_provider,
+                    model=self.upstream_model_name,
+                )
                 if self.is_direct
                 else with_gateway_reasoning_level(data, reasoning)
             )

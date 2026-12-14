@@ -1,8 +1,11 @@
 """Reasoning effort a model runs with, from the level an agent asks for."""
 
 from collections.abc import Collection, Mapping, Sequence
+from enum import StrEnum
 from typing import Any
 
+from litellm.llms.anthropic.chat.transformation import AnthropicConfig
+from litellm.llms.anthropic.common_utils import AnthropicModelInfo
 from pydantic import TypeAdapter, ValidationError
 
 from tracecat.agent.catalog.enums import ReasoningLevel
@@ -60,8 +63,37 @@ def fit_thinking_budget_to_max_tokens(data: dict[str, Any]) -> None:
             pass
 
 
+class ClaudeThinkingMode(StrEnum):
+    """Thinking shape a Claude model accepts on the Anthropic Messages API."""
+
+    ADAPTIVE = "adaptive"
+    BUDGET = "budget"
+    PRESERVE = "preserve"
+
+
+def claude_thinking_mode(model: str, provider: str) -> ClaudeThinkingMode:
+    """Return whether ``model`` on ``provider`` takes adaptive thinking, a budget, or unknown.
+
+    Wraps LiteLLM's Anthropic capability map because catalog snapshots do not
+    distinguish adaptive Claude 4.6+ models from budget-only 4.5 models.
+    """
+    model_name = model.removeprefix(f"{provider}/") if provider else model
+    if not model_name or not routes_to_claude(f"{provider}/{model_name}"):
+        return ClaudeThinkingMode.PRESERVE
+    if AnthropicConfig.is_adaptive_thinking_model(model_name, provider):
+        return ClaudeThinkingMode.ADAPTIVE
+    if AnthropicModelInfo.supports_model_capability(
+        model_name, "supports_reasoning", provider
+    ):
+        return ClaudeThinkingMode.BUDGET
+    return ClaudeThinkingMode.PRESERVE
+
+
 def apply_claude_reasoning_level(
-    data: dict[str, Any], level: ReasoningLevel
+    data: dict[str, Any],
+    level: ReasoningLevel,
+    *,
+    mode: ClaudeThinkingMode = ClaudeThinkingMode.PRESERVE,
 ) -> dict[str, Any]:
     """Return a copy of ``data`` with ``level`` written as Claude's Anthropic thinking fields."""
     rewritten = dict(data)
@@ -71,17 +103,20 @@ def apply_claude_reasoning_level(
     output_config = without_output_config_effort(data.get("output_config"))
     max_tokens = data.get("max_tokens")
     budget_ceiling = max_tokens - 1 if isinstance(max_tokens, int) else None
+    use_budget = mode is ClaudeThinkingMode.BUDGET or (
+        mode is ClaudeThinkingMode.PRESERVE and thinking.get("type") == "enabled"
+    )
     if level == ReasoningLevel.OFF or (
-        thinking.get("type") == "enabled"
+        use_budget
         and budget_ceiling is not None
         and budget_ceiling < MIN_THINKING_BUDGET_TOKENS
     ):
         rewritten["thinking"] = {"type": "disabled"}
-    elif thinking.get("type") == "enabled":
+    elif use_budget:
         budget = THINKING_BUDGET_TOKENS[level]
         if budget_ceiling is not None:
             budget = min(budget, budget_ceiling)
-        rewritten["thinking"] = {**thinking, "budget_tokens": budget}
+        rewritten["thinking"] = {**thinking, "type": "enabled", "budget_tokens": budget}
     else:
         thinking.pop("budget_tokens", None)
         rewritten["thinking"] = {**thinking, "type": "adaptive"}
