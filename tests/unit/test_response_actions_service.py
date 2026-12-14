@@ -8,7 +8,7 @@ from tracecat.auth.types import Role
 from tracecat.cases.enums import CasePriority, CaseSeverity, CaseStatus
 from tracecat.cases.schemas import CaseCreate, CaseTaskCreate
 from tracecat.cases.service import CasesService, CaseTasksService
-from tracecat.db.models import ResponseAction, Workflow
+from tracecat.db.models import ManagedResource, ResponseAction, Workflow
 from tracecat.dsl.common import DSLInput
 from tracecat.exceptions import (
     TracecatConflictError,
@@ -16,6 +16,10 @@ from tracecat.exceptions import (
     TracecatValidationError,
 )
 from tracecat.identifiers.workflow import WorkflowUUID
+from tracecat.managed_resources.guard import (
+    ManagedResourceLockedError,
+    managed_write_bypass,
+)
 from tracecat.pagination import PageParams
 from tracecat.registry.lock.types import RegistryLock
 from tracecat.response_actions.enums import (
@@ -30,6 +34,7 @@ from tracecat.response_actions.schemas import (
     ResponseActionUpdate,
 )
 from tracecat.response_actions.service import ResponseActionsService
+from tracecat.workspace_sync.enums import SyncResourceType
 
 pytestmark = [pytest.mark.usefixtures("db"), pytest.mark.anyio]
 
@@ -88,6 +93,45 @@ async def test_create_workflow_response_action_and_reject_duplicate(
     assert exc_info.value.detail == {
         "code": ResponseActionErrorCode.ALREADY_EXISTS.value
     }
+
+
+async def test_managed_response_action_writes_require_bypass(
+    service: ResponseActionsService,
+    session: AsyncSession,
+    svc_role: Role,
+) -> None:
+    response_action = await service.create_response_action(
+        ResponseActionCreate(action_name=ACTION_NAME)
+    )
+    session.add(
+        ManagedResource(
+            workspace_id=svc_role.workspace_id,
+            resource_type=SyncResourceType.RESPONSE_ACTION.value,
+            local_id=response_action.id,
+            source_id="content_pack:tc_managed_response_action",
+            source_path="response_actions/tc_managed_response_action.yml",
+            deployed_tag="0.0.2",
+            deployed_commit_sha="0" * 40,
+        )
+    )
+    await session.commit()
+
+    with pytest.raises(ManagedResourceLockedError):
+        await service.update_response_action(
+            response_action.ref, ResponseActionUpdate(title="Updated")
+        )
+    with pytest.raises(ManagedResourceLockedError):
+        await service.delete_response_action(response_action.ref)
+    with pytest.raises(ManagedResourceLockedError):
+        await service.change_ref(response_action, "renamed-managed-action")
+
+    with managed_write_bypass():
+        updated = await service.update_response_action(
+            response_action.ref, ResponseActionUpdate(title="Updated")
+        )
+        await service.change_ref(updated, "renamed-managed-action")
+        await session.commit()
+        await service.delete_response_action("renamed-managed-action")
 
 
 async def test_create_rejects_unknown_workflow_and_unavailable_action(
