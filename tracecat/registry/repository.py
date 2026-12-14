@@ -4,7 +4,6 @@ import asyncio
 import importlib
 import inspect
 import json
-import operator
 import os
 import re
 import sys
@@ -19,7 +18,6 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
-    HttpUrl,
     TypeAdapter,
     ValidationError,
     create_model,
@@ -27,7 +25,6 @@ from pydantic import (
 from pydantic_core import to_jsonable_python
 from sqlalchemy.ext.asyncio import AsyncSession
 from tracecat_registry import RegistrySecretType
-from tracecat_registry._internal.annotations import HttpUrlMarker
 from typing_extensions import Doc
 
 from tracecat import config
@@ -954,14 +951,7 @@ def generate_model_from_function(
         manually_set_components: list[Component] = []
 
         if metadata := getattr(field_annotation, "__metadata__", None):
-            replaced_meta: list[Any] = []
-            meta_changed = False
             for meta in metadata:
-                if isinstance(meta, HttpUrlMarker):
-                    replaced_meta.append(HttpUrl)
-                    meta_changed = True
-                    continue
-                replaced_meta.append(meta)
                 match meta:
                     case Doc(documentation=doc):
                         field_info_kwargs["description"] = doc
@@ -975,10 +965,6 @@ def generate_model_from_function(
                     # can render specialized editors (code, textarea, etc).
                     case _ if isinstance(getattr(meta, "component_id", None), str):
                         manually_set_components.append(meta)
-            if meta_changed:
-                field_annotation = operator.getitem(
-                    Annotated, (raw_field_type, *replaced_meta)
-                )
 
         final_components = manually_set_components or components
         if final_components:

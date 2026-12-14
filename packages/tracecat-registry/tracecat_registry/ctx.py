@@ -19,24 +19,11 @@ namespace.
 
 from __future__ import annotations
 
+import inspect
 from collections.abc import Awaitable, Callable
-from types import CoroutineType, GeneratorType
 from typing import Any, TypeVar
 
 from tracecat_registry.context import get_context
-
-_CO_ITERABLE_COROUTINE = 0x100
-
-
-def _is_awaitable(value: Any) -> bool:
-    return (
-        isinstance(value, CoroutineType)
-        or (
-            isinstance(value, GeneratorType)
-            and bool(value.gi_code.co_flags & _CO_ITERABLE_COROUTINE)
-        )
-        or isinstance(value, Awaitable)
-    )
 
 
 T = TypeVar("T")
@@ -80,9 +67,9 @@ class _SyncCallable:
 
     def __call__(self, *args: Any, **kwargs: Any) -> Any:
         result = self._func(*args, **kwargs)
-        if _is_awaitable(result):
+        if inspect.isawaitable(result):
             if _is_in_running_loop():
-                if isinstance(result, CoroutineType):
+                if inspect.iscoroutine(result):
                     result.close()
                 raise RuntimeError(
                     "Cannot call a synchronous tracecat_registry.ctx SDK method "

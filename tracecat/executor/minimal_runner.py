@@ -16,7 +16,6 @@ import contextlib
 import errno
 import importlib
 import inspect
-import io
 import json
 import math
 import os
@@ -28,6 +27,7 @@ import threading
 import time
 import warnings
 from collections.abc import Callable, Coroutine, Mapping
+from pathlib import Path
 from types import ModuleType
 from typing import TYPE_CHECKING, Any, Literal, cast
 
@@ -35,11 +35,6 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
     from importlib.abc import Loader
     from importlib.machinery import ModuleSpec
-    from pathlib import Path
-
-# Capture io.open at import time so untrusted actions cannot monkeypatch
-# builtins.open or io.open to intercept result.json writes.
-_io_open = io.open
 
 # Only import what we absolutely need - no tracecat imports!
 # Prefer orjson for performance (4-12x faster), fall back to stdlib json
@@ -439,11 +434,7 @@ class _CappedTextBuffer:
 
 
 def _emit_suppressed_output_notice(
-    *,
-    stream_name: str,
-    output: str,
-    truncated: bool,
-    warn: Callable[..., Any] | None = None,
+    *, stream_name: str, output: str, truncated: bool
 ) -> None:
     truncation_text = " (truncated)" if truncated else ""
     message = (
@@ -452,7 +443,7 @@ def _emit_suppressed_output_notice(
     )
 
     try:
-        (warn or warnings.warn)(message, RuntimeWarning, stacklevel=2)
+        warnings.warn(message, RuntimeWarning, stacklevel=2)
     except Exception:
         try:
             sys.stderr.write(f"{message}\n")
@@ -566,7 +557,7 @@ def _run_udf(
         # Check if async without importing asyncio for sync UDFs; inspect is
         # already loaded by orjson/dataclasses.
         if inspect.iscoroutinefunction(fn):
-            import asyncio  # Lazy import: avoid event-loop startup cost on sync UDFs
+            import asyncio
 
             return asyncio.run(_await_with_timeout(fn(**args), timeout_seconds))
         else:
@@ -617,9 +608,6 @@ def _clear_env_secrets(secret_env: Mapping[str, Any]) -> None:
 def _collect_secret_mask_values(secret_env: Mapping[str, Any]) -> set[str]:
     """Normalize env values into mask candidates, failing closed on bad __str__."""
     mask_values: set[str] = set()
-    if not secret_env:
-        return mask_values
-
     for key, value in secret_env.items():
         if not (secret_str := _stringify_secret_env_value(key, value)):
             continue
@@ -654,11 +642,6 @@ def main_minimal(input_data: dict[str, Any]) -> dict[str, Any]:
     secret_env: dict[str, str] = input_data.get("secret_env", {})
     mask_values: set[str] = set()
     mask_pattern: re.Pattern[str] | None = None
-    # Capture redaction/warning callables before untrusted action code runs so
-    # an action cannot swap sys.modules["re"] or globals() to bypass masking.
-    re_compile = re.compile
-    re_escape = re.escape
-    warnings_warn = warnings.warn
 
     def redact(text: str) -> str:
         nonlocal mask_pattern
@@ -667,9 +650,9 @@ def main_minimal(input_data: dict[str, Any]) -> dict[str, Any]:
         if mask_pattern is None:
             # Successful, quiet actions never need a diagnostic matcher.
             # Include the replacement token to keep short-mask passes idempotent.
-            mask_pattern = re_compile(
+            mask_pattern = re.compile(
                 "|".join(
-                    re_escape(value)
+                    re.escape(value)
                     for value in sorted(mask_values | {"***"}, key=len, reverse=True)
                     if value
                 )
@@ -712,14 +695,12 @@ def main_minimal(input_data: dict[str, Any]) -> dict[str, Any]:
                 stream_name="stdout",
                 output=redact(captured_stdout),
                 truncated=action_stdout.truncated,
-                warn=warnings_warn,
             )
         if captured_stderr := action_stderr.getvalue().strip():
             _emit_suppressed_output_notice(
                 stream_name="stderr",
                 output=redact(captured_stderr),
                 truncated=action_stderr.truncated,
-                warn=warnings_warn,
             )
 
         return {"success": True, "result": result}
@@ -920,22 +901,14 @@ def _resource_limit_envelope(
     }
 
 
-def write_result_file(output_path: Path | str, result_bytes: bytes) -> None:
+def write_result_file(output_path: Path, result_bytes: bytes) -> None:
     """Replace a result that exceeds RLIMIT_FSIZE with a small error envelope."""
-
-    def _write(data: bytes) -> None:
-        if isinstance(output_path, str):
-            with _io_open(output_path, "wb") as handle:
-                handle.write(data)
-        else:
-            output_path.write_bytes(data)
-
     try:
-        _write(result_bytes)
+        output_path.write_bytes(result_bytes)
     except OSError as exc:
         if exc.errno != errno.EFBIG:
             raise
-        _write(
+        output_path.write_bytes(
             json_dumps(_resource_limit_envelope("file_size", action_name="<unknown>"))
         )
 
@@ -1009,17 +982,16 @@ if __name__ == "__main__":
     _enforce_nproc_limit()
 
     # Determine input source: file (sandbox) or stdin (direct)
-    input_path_str = "/work/input.json"
-    output_path_str = "/work/result.json"
+    input_path = Path("/work/input.json")
+    output_path = Path("/work/result.json")
 
     # A large enough payload can exhaust the cap while it is being read or
     # decoded, before main_minimal's handlers exist. Dying here would leave no
     # result.json and report a generic workload failure for what really was
     # the memory limit.
     try:
-        if os.path.exists(input_path_str):
-            with _io_open(input_path_str, "rb") as _f:
-                input_data = json_loads(_f.read())
+        if input_path.exists():
+            input_data = json_loads(input_path.read_bytes())
             use_file_io = True
         else:
             input_bytes = sys.stdin.buffer.read()
@@ -1035,9 +1007,8 @@ if __name__ == "__main__":
                 action_name="<unknown>",
             )
         )
-        if os.path.exists(input_path_str):
-            with _io_open(output_path_str, "wb") as _f:
-                _f.write(envelope)
+        if input_path.exists():
+            output_path.write_bytes(envelope)
         else:
             sys.stdout.buffer.write(envelope)
             sys.stdout.buffer.flush()
@@ -1055,7 +1026,7 @@ if __name__ == "__main__":
     result_bytes = serialize_result(result, input_data)
 
     if use_file_io:
-        write_result_file(output_path_str, result_bytes)
+        write_result_file(output_path, result_bytes)
     else:
         sys.stdout.buffer.write(result_bytes)
         sys.stdout.buffer.flush()
