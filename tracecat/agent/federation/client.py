@@ -39,6 +39,9 @@ _ERROR_MAP: dict[
     "provider_exchange_failed": lambda err, provider: ProviderTokenExchangeError(
         err.provider or provider, err.message, retryable=err.retryable
     ),
+    "signing_key_unavailable": lambda err, _: FederatedCredentialRouteError(
+        err.message
+    ),
 }
 
 

@@ -49,8 +49,8 @@ from tracecat.agent.exceptions import (
 from tracecat.agent.federation.client import fetch_federated_credentials
 from tracecat.agent.federation.credentials import (
     ensure_federated_base_url,
-    get_federated_provider,
     parse_federation_settings,
+    stored_auth_method,
 )
 from tracecat.agent.gateway_credentials import (
     get_catalog_credentials,
@@ -235,7 +235,7 @@ async def _resolve_federated_overlay(
     default_ttl: float = app_config.TRACECAT__LLM_GATEWAY_CREDENTIAL_CACHE_TTL_SECONDS
     if catalog_id is None or parse_federation_settings(provider, creds) is None:
         return creds, default_ttl
-    # Only the API holds the issuer key; it mints and exchanges for us.
+    # Delegate assertion minting and token exchange to the API's internal route.
     exchange_started = time.monotonic()
     exchanged = await fetch_federated_credentials(
         role=role, provider=provider, catalog_id=catalog_id
@@ -933,9 +933,7 @@ class TracecatCallbackHandler(CustomLogger):
 
         # Enforce official-host pinning once on the final outbound api_base
         # (covers both stored org base URLs and runtime preset overrides).
-        if (
-            fed_spec := get_federated_provider(provider)
-        ) is not None and fed_spec.is_opted_in(creds):
+        if stored_auth_method(provider, creds) == "workload_identity":
             try:
                 ensure_federated_base_url(provider, data.get("api_base"))
             except ProviderFederationSettingsError as exc:

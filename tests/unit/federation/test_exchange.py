@@ -29,11 +29,8 @@ from tracecat.agent.exceptions import (
 )
 from tracecat.agent.federation import credentials as credentials_module
 from tracecat.agent.federation import exchange as exchange_module
-from tracecat.agent.federation.types import (
-    AnthropicFederation,
-    ExchangedToken,
-    FederatedCredentialsResult,
-)
+from tracecat.agent.federation.schemas import FederatedCredentialsResponse
+from tracecat.agent.federation.types import AnthropicFederation, ExchangedToken
 from tracecat.network import DisallowedUrlError
 
 pytestmark = pytest.mark.usefixtures("db")
@@ -219,7 +216,7 @@ async def test_openai_and_anthropic_resolve_via_registry(
         organization_id=ORG_ID,
         workspace_id=WORKSPACE_ID,
     )
-    assert openai_res == FederatedCredentialsResult(
+    assert openai_res == FederatedCredentialsResponse(
         credentials={"OPENAI_API_KEY": "exchanged"}, expires_in=600
     )
     claims = await decode_assertion(
@@ -235,7 +232,7 @@ async def test_openai_and_anthropic_resolve_via_registry(
         organization_id=ORG_ID,
         workspace_id=None,
     )
-    assert anthropic_res == FederatedCredentialsResult(
+    assert anthropic_res == FederatedCredentialsResponse(
         credentials={"ANTHROPIC_API_KEY": "exchanged"}, expires_in=600
     )
     claims = await decode_assertion(

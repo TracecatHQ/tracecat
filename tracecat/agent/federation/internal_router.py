@@ -1,6 +1,7 @@
 """Internal route the LLM gateway calls to exchange federated credentials.
 
-Only the API holds the issuer key, so the gateway never mints assertions.
+The gateway delegates assertion minting and token exchange to this API route so
+OIDC signing and provider token exchanges stay centralized in the API.
 """
 
 from __future__ import annotations
@@ -8,6 +9,7 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException, Request, status
 
 from tracecat.agent.exceptions import (
+    FederationSigningKeyError,
     ProviderFederationSettingsError,
     ProviderTokenExchangeError,
 )
@@ -51,6 +53,10 @@ def _error_response(exc: Exception) -> tuple[int, FederatedErrorDetail]:
                 provider=exc.provider,
                 retryable=exc.retryable,
             )
+        case FederationSigningKeyError():
+            return status.HTTP_503_SERVICE_UNAVAILABLE, FederatedErrorDetail(
+                kind="signing_key_unavailable", message=str(exc)
+            )
         case _:
             raise exc
 
@@ -79,7 +85,7 @@ async def exchange_federated_credentials(
                 kind="credentials_not_found", message="No provider credentials"
             )
             raise HTTPException(status.HTTP_404_NOT_FOUND, detail.model_dump())
-        resolved = await resolve_federated_credentials(
+        return await resolve_federated_credentials(
             params.provider,
             credentials,
             organization_id=role.organization_id,
@@ -90,11 +96,9 @@ async def exchange_federated_credentials(
         ProviderFederationSettingsError,
         TracecatValidationError,
         ProviderTokenExchangeError,
+        FederationSigningKeyError,
     ) as exc:
         code, detail = _error_response(exc)
         raise HTTPException(code, detail.model_dump()) from exc
     except TracecatAuthorizationError as exc:
         raise HTTPException(status.HTTP_403_FORBIDDEN, str(exc)) from exc
-    return FederatedCredentialsResponse(
-        credentials=resolved.credentials, expires_in=resolved.expires_in
-    )

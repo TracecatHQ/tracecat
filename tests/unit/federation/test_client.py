@@ -125,6 +125,19 @@ def _refuse(_: httpx.Request) -> httpx.Response:
             AgentModelNotEnabledError,
             None,
         ),
+        (
+            lambda _: httpx.Response(
+                503,
+                json={
+                    "detail": {
+                        "kind": "signing_key_unavailable",
+                        "message": "Failed to decrypt LLM federation signing key.",
+                    }
+                },
+            ),
+            FederatedCredentialRouteError,
+            None,
+        ),
         # Untyped / malformed responses map to retryable route errors (e.g. rolling deploy 404).
         (
             lambda _: httpx.Response(404, json={"detail": "Not Found"}),

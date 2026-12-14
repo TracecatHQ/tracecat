@@ -14,6 +14,7 @@ type FederatedErrorKind = Literal[
     "credentials_not_found",
     "invalid_settings",
     "provider_exchange_failed",
+    "signing_key_unavailable",
 ]
 
 
@@ -23,7 +24,7 @@ class FederatedCredentialsRequest(BaseModel):
 
 
 class FederatedCredentialsResponse(BaseModel):
-    credentials: dict[str, str]
+    credentials: dict[str, str] = Field(repr=False)
     """Exchanged token fields to merge over the stored credentials."""
     expires_in: int | None = Field(default=None)
     """Token lifetime in seconds reported by the provider, when available."""

@@ -175,7 +175,6 @@ def test_prepare_credentials_for_save_rejects_implicit_method_conflict() -> None
             "workload_identity",
             {**OPENAI_FEDERATED, "OPENAI_API_KEY": "sk-new"},
             submitted={"OPENAI_API_KEY": "sk-new"},
-            explicit_auth_method=False,
         )
     assert exc.value.field == "OPENAI_API_KEY"
 

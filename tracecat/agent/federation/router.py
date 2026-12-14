@@ -6,12 +6,8 @@ from typing import Any
 
 from fastapi import APIRouter
 
-from tracecat.agent.federation.issuer import (
-    ISSUER_PATH_PREFIX,
-    get_issuer_url,
-    get_published_jwks,
-)
-from tracecat.agent.federation.keys import SIGNING_ALGORITHM
+from tracecat.agent.federation.issuer import ISSUER_PATH_PREFIX, get_issuer_url
+from tracecat.agent.federation.keys import SIGNING_ALGORITHM, get_published_jwks
 
 router = APIRouter(
     prefix=ISSUER_PATH_PREFIX, tags=["oauth-llm-federation"], include_in_schema=False

@@ -1,7 +1,7 @@
 """Add platform-wide LLM federation signing keys table.
 
 Expand-only: creates ``llm_federation_signing_key`` for persisting encrypted
-OIDC signing keys with rotation overlap (``staged`` -> ``active`` ->
+RS256 signing keys with rotation overlap (``staged`` -> ``active`` ->
 ``retiring`` -> ``retired``). Existing app versions do not read this table.
 
 Revision ID: a7c3e91f4b2d
@@ -27,13 +27,12 @@ def upgrade() -> None:
         "llm_federation_signing_key",
         sa.Column("id", postgresql.UUID(as_uuid=True), nullable=False),
         sa.Column("kid", sa.String(length=128), nullable=False),
-        sa.Column("algorithm", sa.String(length=32), nullable=False),
         sa.Column(
             "public_jwk",
             postgresql.JSONB(astext_type=sa.Text()),
-            nullable=False,
+            nullable=True,
         ),
-        sa.Column("encrypted_private_key", sa.LargeBinary(), nullable=False),
+        sa.Column("encrypted_private_key", sa.LargeBinary(), nullable=True),
         sa.Column("status", sa.String(length=32), nullable=False),
         sa.Column("activated_at", sa.TIMESTAMP(timezone=True), nullable=True),
         sa.Column("retired_at", sa.TIMESTAMP(timezone=True), nullable=True),
@@ -49,13 +48,17 @@ def upgrade() -> None:
             server_default=sa.text("now()"),
             nullable=False,
         ),
+        sa.CheckConstraint(
+            "(status = 'retired') = (encrypted_private_key IS NULL)",
+            name=op.f("ck_llm_federation_signing_key_private_key_cleared_on_retire"),
+        ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_llm_federation_signing_key")),
         sa.UniqueConstraint("kid", name=op.f("uq_llm_federation_signing_key_kid")),
     )
     op.create_index(
         "uq_llm_federation_signing_key_active",
         "llm_federation_signing_key",
-        ["algorithm"],
+        ["status"],
         unique=True,
         postgresql_where=sa.text("status = 'active'"),
     )

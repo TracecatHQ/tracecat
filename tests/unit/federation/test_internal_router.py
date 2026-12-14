@@ -19,8 +19,9 @@ from tests.unit.federation.conftest import (
     decode_assertion,
     gateway_role,
 )
+from tracecat.agent.exceptions import FederationSigningKeyError
 from tracecat.agent.federation import exchange as exchange_module
-from tracecat.agent.federation import internal_router
+from tracecat.agent.federation import internal_router, keys
 from tracecat.agent.federation.schemas import (
     FEDERATED_CREDENTIALS_PATH,
     FederatedCredentialsRequest,
@@ -200,3 +201,29 @@ async def test_internal_exchange_reports_provider_failure_in_unified_detail(
     assert detail.kind == "provider_exchange_failed"
     assert detail.provider == "OpenAI"
     assert detail.retryable is False
+
+
+@pytest.mark.anyio
+async def test_internal_exchange_maps_signing_key_failure_to_503(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch_catalog(monkeypatch, credentials=OPENAI_FEDERATED)
+
+    async def _broken_key() -> object:
+        raise FederationSigningKeyError("corrupt key")
+
+    monkeypatch.setattr(keys, "get_active_signing_key", _broken_key)
+    monkeypatch.setattr(
+        "tracecat.agent.federation.issuer.get_active_signing_key", _broken_key
+    )
+
+    with pytest.raises(HTTPException) as exc_info:
+        await internal_router.exchange_federated_credentials(
+            _internal_request(),
+            gateway_role(),
+            FederatedCredentialsRequest(provider="openai", catalog_id=uuid.uuid4()),
+        )
+    assert exc_info.value.status_code == 503
+    detail = FederatedErrorDetail.model_validate(exc_info.value.detail)
+    assert detail.kind == "signing_key_unavailable"
+    assert "corrupt key" in detail.message

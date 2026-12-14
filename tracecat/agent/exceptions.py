@@ -117,6 +117,10 @@ class FederatedCredentialRouteError(Exception):
     """The gateway could not get federated credentials from the Tracecat API."""
 
 
+class FederationSigningKeyError(RuntimeError):
+    """The persisted LLM federation signing key could not be decrypted or loaded."""
+
+
 class ProviderFederationSettingsError(ValueError):
     """Workload identity settings are incomplete or conflict with a static key."""
 

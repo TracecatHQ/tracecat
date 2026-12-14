@@ -48,7 +48,7 @@ def _clear_federation_key_cache() -> Iterator[None]:
 async def decode_assertion(token: str, audience: str) -> dict[str, Any]:
     """Verify ``token`` against the matching JWK currently published by the issuer."""
     header = jwt.get_unverified_header(token)
-    published = await issuer.get_published_jwks()
+    published = await keys.get_published_jwks()
     jwk = next(item for item in published if item["kid"] == header["kid"])
     public_key = RSAAlgorithm.from_jwk(orjson.dumps(jwk).decode())
     assert isinstance(public_key, RSAPublicKey)

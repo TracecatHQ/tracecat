@@ -34,11 +34,3 @@ class ExchangedToken:
 
     token: str = field(repr=False)
     expires_in: int | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class FederatedCredentialsResult:
-    """Exchanged token fields and reported lifetime returned to the gateway."""
-
-    credentials: dict[str, str] = field(repr=False)
-    expires_in: int | None = None

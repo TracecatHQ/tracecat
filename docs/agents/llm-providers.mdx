@@ -87,6 +87,24 @@ The provider's credentials dialog shows these values with copy buttons when you 
 
 Saving workload identity removes the provider's stored API key, Entra token, and client secret. Switching back to API key removes the OpenAI and Anthropic federation IDs; Azure tenant and client IDs stay because Entra client-secret auth uses them. Federated OpenAI and Anthropic tokens are only sent to the provider's official API host, so a custom base URL on the credentials or an agent preset is rejected. Semantic search does not use federated OpenAI credentials yet and falls back to the next configured embedding provider.
 
+### Rotating signing keys
+
+Tracecat generates an RS256 signing key automatically on first boot and stores it encrypted in PostgreSQL (no setup is required on a fresh install, and rotating `USER_AUTH_SECRET` does not change federation keys). To rotate the signing key with zero-downtime overlap, run the key management CLI with the API environment:
+
+```bash
+python -m tracecat.agent.federation.keys stage
+# Wait for API caches (60s) and provider JWKS caches to pick up the staged key.
+python -m tracecat.agent.federation.keys promote
+# Wait past the 5-minute assertion lifetime and provider JWKS caches.
+python -m tracecat.agent.federation.keys retire
+```
+
+Use `python -m tracecat.agent.federation.keys status` to inspect current keys. Retiring a key removes it from the JWKS and erases its stored private key.
+
+<Warning>
+  Any organization that pasted the key set manually into its provider using **Copy JWKS** must re-copy and paste the updated JWKS after `stage` and before `promote`, or its token exchanges will fail once the new key becomes active.
+</Warning>
+
 ## Private endpoints
 
 Tracecat resolves every provider base URL before it connects and rejects addresses that are private (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), loopback, link-local, or otherwise non-public. Saving credentials, Test connection, Refresh models, and agent runs against such an endpoint fail with `Failed to discover models: Host is not allowed` or `Host is not allowed`.

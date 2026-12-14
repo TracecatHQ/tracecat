@@ -19,11 +19,11 @@ from tracecat.agent.federation.exchange import (
     exchange_openai,
 )
 from tracecat.agent.federation.issuer import mint_assertion
+from tracecat.agent.federation.schemas import FederatedCredentialsResponse
 from tracecat.agent.federation.types import (
     AnthropicFederation,
     AzureFederation,
     ExchangedToken,
-    FederatedCredentialsResult,
     FederationSettings,
     OpenAIFederation,
 )
@@ -72,11 +72,53 @@ class FederatedProviderSpec[S: FederationSettings]:
             return "workload_identity"
         return None
 
-    async def exchange_for_token(
-        self, credentials: Mapping[str, str], assertion: str
-    ) -> ExchangedToken:
-        """Parse validated credentials into ``S`` and run the provider exchange."""
-        return await self.exchange(self.parse_settings(credentials), assertion)
+    def validate_and_parse(self, provider: str, credentials: Mapping[str, str]) -> S:
+        """Validate credentials and parse them into ``S`` once."""
+        label = _label(provider)
+        # A stored static credential must never silently win over federation.
+        if present := [key for key in self.static_fields if credentials.get(key)]:
+            raise ProviderFederationSettingsError(
+                f"{label} workload identity cannot be combined with {', '.join(present)}.",
+                field=present[0],
+            )
+        if missing := [key for key in self.required_fields if not credentials.get(key)]:
+            raise ProviderFederationSettingsError(
+                f"{label} workload identity requires {', '.join(missing)}.",
+                field=missing[0],
+            )
+        return self.parse_settings(credentials)
+
+    def require_opted_in_and_parse(
+        self, provider: str, credentials: Mapping[str, str]
+    ) -> S:
+        """Single runtime gate: require opt-in, validate, and parse into ``S``."""
+        if not self.is_opted_in(credentials):
+            raise ProviderFederationSettingsError(
+                f"{_label(provider)} credentials do not use workload identity.",
+                field=self.trigger_field,
+            )
+        return self.validate_and_parse(provider, credentials)
+
+    async def resolve(
+        self,
+        provider: str,
+        credentials: Mapping[str, str],
+        *,
+        organization_id: OrganizationID,
+        workspace_id: WorkspaceID | None,
+    ) -> FederatedCredentialsResponse:
+        """Validate once, mint an RS256 assertion, and exchange it for a token."""
+        settings = self.require_opted_in_and_parse(provider, credentials)
+        assertion = await mint_assertion(
+            organization_id=organization_id,
+            workspace_id=workspace_id,
+            audience=self.audience,
+        )
+        exchanged = await self.exchange(settings, assertion)
+        return FederatedCredentialsResponse(
+            credentials={self.token_field: exchanged.token},
+            expires_in=exchanged.expires_in,
+        )
 
 
 type AnyFederatedProviderSpec = (
@@ -217,25 +259,6 @@ def ensure_federated_base_url(provider: str, base_url: str | None) -> None:
         )
 
 
-def _validate_spec_fields(
-    provider: str,
-    spec: AnyFederatedProviderSpec,
-    credentials: Mapping[str, str],
-) -> None:
-    label = _label(provider)
-    # A stored static credential must never silently win over federation.
-    if present := [key for key in spec.static_fields if credentials.get(key)]:
-        raise ProviderFederationSettingsError(
-            f"{label} workload identity cannot be combined with {', '.join(present)}.",
-            field=present[0],
-        )
-    if missing := [key for key in spec.required_fields if not credentials.get(key)]:
-        raise ProviderFederationSettingsError(
-            f"{label} workload identity requires {', '.join(missing)}.",
-            field=missing[0],
-        )
-
-
 @overload
 def parse_federation_settings(
     provider: str,
@@ -270,17 +293,9 @@ def parse_federation_settings(
         if required
         else FEDERATED_PROVIDERS.get(provider)
     )
-    if spec is None:
+    if spec is None or (not required and not spec.is_opted_in(credentials)):
         return None
-    if not spec.is_opted_in(credentials):
-        if required:
-            raise ProviderFederationSettingsError(
-                f"{_label(provider)} credentials do not use workload identity.",
-                field=spec.trigger_field,
-            )
-        return None
-    _validate_spec_fields(provider, spec, credentials)
-    return spec.parse_settings(credentials)
+    return spec.require_opted_in_and_parse(provider, credentials)
 
 
 def prepare_credentials_for_save(
@@ -289,17 +304,17 @@ def prepare_credentials_for_save(
     credentials: Mapping[str, str],
     *,
     submitted: Mapping[str, str] | None = None,
-    explicit_auth_method: bool = True,
 ) -> dict[str, str]:
     """Keep the chosen method's fields and validate completeness for saving.
 
-    When ``explicit_auth_method`` is False, rejects non-empty submitted fields
-    that belong exclusively to the opposite auth method instead of dropping them.
+    Pass ``submitted`` only when the caller omitted ``auth_method``; any
+    non-empty submitted field belonging exclusively to the opposite auth method
+    is rejected instead of silently dropped.
     """
     if auth_method == "api_key" and provider not in FEDERATED_PROVIDERS:
         return dict(credentials)
     spec = require_federated_provider(provider)
-    if not explicit_auth_method and submitted is not None:
+    if submitted is not None:
         opposite: ProviderAuthMethod = (
             "api_key" if auth_method == "workload_identity" else "workload_identity"
         )
@@ -321,8 +336,7 @@ def prepare_credentials_for_save(
         )
 
     if auth_method == "workload_identity":
-        _validate_spec_fields(provider, spec, kept)
-        parse_federation_settings(provider, kept, required=True)
+        spec.validate_and_parse(provider, kept)
         if (check := PROVIDER_KEY_CHECKS.get(provider)) is not None:
             ensure_federated_base_url(provider, kept.get(check.base_url_field or ""))
     elif not any(kept.get(key) for key in spec.static_fields):
@@ -365,17 +379,12 @@ async def resolve_federated_credentials(
     *,
     organization_id: OrganizationID,
     workspace_id: WorkspaceID | None,
-) -> FederatedCredentialsResult:
-    """Validate stored settings, mint an RS256 assertion, and exchange it."""
+) -> FederatedCredentialsResponse:
+    """Validate stored settings once, mint an RS256 assertion, and exchange it."""
     spec = require_federated_provider(provider)
-    parse_federation_settings(provider, credentials, required=True)
-    assertion = await mint_assertion(
+    return await spec.resolve(
+        provider,
+        credentials,
         organization_id=organization_id,
         workspace_id=workspace_id,
-        audience=spec.audience,
-    )
-    exchanged = await spec.exchange_for_token(credentials, assertion)
-    return FederatedCredentialsResult(
-        credentials={spec.token_field: exchanged.token},
-        expires_in=exchanged.expires_in,
     )
