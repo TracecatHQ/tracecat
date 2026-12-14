@@ -14,8 +14,7 @@ class ReasoningLevel(StrEnum):
 
 
 class ModelMatchSource(StrEnum):
-    """How a custom-provider catalog row's canonical models.dev link was set."""
+    """How a custom-provider catalog row's bundled model match was set."""
 
-    AUTO = "auto"
     MANUAL = "manual"
     CLEARED = "cleared"

@@ -83,6 +83,8 @@ const catalogModels = [
     reasoning_levels: null,
     default_reasoning_level: null,
     context_window_warning: null,
+    matched_entry: null,
+    suggested_match: null,
     custom_provider_name: "Custom",
     custom_provider_base_url: "https://models.example.com/v1",
   },
@@ -97,6 +99,8 @@ const catalogModels = [
     reasoning_levels: null,
     default_reasoning_level: null,
     context_window_warning: null,
+    matched_entry: null,
+    suggested_match: null,
   },
 ]
 

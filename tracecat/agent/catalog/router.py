@@ -257,15 +257,17 @@ async def get_catalog_model_match(
     catalog_id: UUID,
     role: OrgUserRole,
     session: AsyncDBSession,
-    limit: int = Query(5, ge=1, le=20),
+    query: str | None = Query(None, max_length=200),
+    limit: int = Query(20, ge=1, le=100),
 ) -> CatalogModelMatchRead:
-    """Return a custom-provider catalog row's current models.dev link and suggestions."""
+    """Return a custom-provider catalog row's confirmed match and ranked suggestions."""
     assert role.organization_id is not None  # OrgUserRole guarantees this
     service = AgentCatalogMatchService(session=session)
     try:
         return await service.suggest_catalog_model_match(
             org_id=role.organization_id,
             catalog_id=catalog_id,
+            query=query,
             limit=limit,
         )
     except TracecatNotFoundError as e:
@@ -292,14 +294,14 @@ async def set_catalog_model_match(
     session: AsyncDBSession,
     params: CatalogModelMatchUpdate = Body(...),
 ) -> AgentCatalogRead:
-    """Confirm or change a custom-provider catalog row's models.dev base model link."""
+    """Confirm or change a custom-provider catalog row's bundled model match."""
     assert role.organization_id is not None  # OrgUserRole guarantees this
     service = AgentCatalogMatchService(session=session)
     try:
         updated = await service.set_catalog_model_match(
             org_id=role.organization_id,
             catalog_id=catalog_id,
-            base_model=params.base_model,
+            match_id=params.match_id,
         )
         await session.commit()
     except TracecatNotFoundError as e:

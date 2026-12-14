@@ -16118,23 +16118,28 @@ def _catalog_match_tool_error(exc: Exception, action: str) -> ToolError:
 async def suggest_agent_catalog_model_match(
     catalog_id: uuid.UUID,
     org_id: uuid.UUID | None = None,
-    limit: int = 5,
+    query: str | None = None,
+    limit: int = 20,
 ) -> CatalogModelMatchRead:
-    """Inspect a custom-provider model's models.dev link and ranked suggestions.
+    """Inspect a custom-provider model's confirmed match and ranked suggestions.
 
-    Applies to org-owned custom-provider catalog entries (OpenRouter, LiteLLM,
-    vLLM, Ollama, and generic custom providers). Requires the ``agent:read``
-    scope.
+    Matches are never applied automatically: this tool returns provider-specific
+    bundled candidates with their per-token rates so an admin can explicitly
+    confirm a choice via ``set_agent_catalog_model_match``. Applies to
+    org-owned custom-provider catalog entries (OpenRouter, LiteLLM, vLLM,
+    Ollama, and generic custom providers). Requires the ``agent:read`` scope.
 
     Args:
         catalog_id: Catalog entry ID.
         org_id: Organization ID. Required when the connection covers more than
             one organization; may be omitted for single-org connections.
-        limit: Maximum number of ranked suggestions to return (1-20, default 5).
+        query: Optional search string to filter across all bundled provider
+            models (matches provider name, model name, and base model ID).
+        limit: Maximum number of ranked suggestions to return (1-100, default 20).
     """
     try:
-        if not 1 <= limit <= 20:
-            raise ToolError("limit must be between 1 and 20")
+        if not 1 <= limit <= 100:
+            raise ToolError("limit must be between 1 and 100")
         role = await _resolve_org_role(org_id)
         resolved_org_id = _role_organization_id(role)
         check_scopes(role, "agent:read")
@@ -16146,6 +16151,7 @@ async def suggest_agent_catalog_model_match(
                 return await service.suggest_catalog_model_match(
                     org_id=resolved_org_id,
                     catalog_id=resolved_catalog_id,
+                    query=query,
                     limit=limit,
                 )
         finally:
@@ -16157,20 +16163,24 @@ async def suggest_agent_catalog_model_match(
 @mcp.tool()
 async def set_agent_catalog_model_match(
     catalog_id: uuid.UUID,
-    base_model: str,
+    match_id: str,
     org_id: uuid.UUID | None = None,
 ) -> AgentCatalogRead:
-    """Link a custom-provider catalog row to a canonical models.dev base model.
+    """Confirm a bundled models.dev match for a custom-provider catalog row.
 
-    Marks the link as manually confirmed so future provider refreshes update
-    ``model_metadata`` without overwriting or replacing the selection.
+    Confirming a match sets the model's pricing (using the matched provider
+    entry's per-token and long-context tier rates for future usage metering),
+    reasoning levels, capability flags, and fallback context/output limits when
+    the custom server reports none (server-reported limits still win). Matches
+    are never applied automatically and are preserved across provider refreshes.
     Requires the ``agent:update`` scope.
 
     Args:
         catalog_id: Catalog entry ID.
-        base_model: Canonical models.dev base model ID (e.g.
-            ``anthropic/claude-sonnet-4-6`` or ``alibaba/qwen3-32b``), as
-            returned by ``suggest_agent_catalog_model_match``.
+        match_id: Bundled match ID returned by ``suggest_agent_catalog_model_match``,
+            either a provider-specific entry (e.g. ``anthropic:claude-sonnet-4-6``
+            or ``deepinfra:Qwen/Qwen3-32B``) for provider-specific pricing, or a
+            canonical ``lab/model`` base model ID when no priced provider entry exists.
         org_id: Organization ID. Required when the connection covers more than
             one organization; may be omitted for single-org connections.
     """
@@ -16186,7 +16196,7 @@ async def set_agent_catalog_model_match(
                 updated = await service.set_catalog_model_match(
                     org_id=resolved_org_id,
                     catalog_id=resolved_catalog_id,
-                    base_model=base_model,
+                    match_id=match_id,
                 )
                 await session.commit()
                 return AgentCatalogRead.model_validate(updated)
@@ -16201,11 +16211,11 @@ async def clear_agent_catalog_model_match(
     catalog_id: uuid.UUID,
     org_id: uuid.UUID | None = None,
 ) -> AgentCatalogRead:
-    """Clear a custom-provider catalog row's models.dev link.
+    """Clear a custom-provider catalog row's confirmed bundled model match.
 
-    Marks the row as explicitly cleared so future provider refreshes do not
-    re-suggest a base model; limits and capabilities fall back to any
-    server-reported values and then runtime defaults. Easily reversible via
+    Removes inherited reasoning levels, capability flags, fallback limits, and
+    pricing (future usage records no cost; past ledger rows are unchanged), and
+    suppresses default match suggestions on this row. Easily reversible via
     ``set_agent_catalog_model_match``. Requires the ``agent:update`` scope.
 
     Args:

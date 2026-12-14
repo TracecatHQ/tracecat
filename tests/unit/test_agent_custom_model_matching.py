@@ -6,6 +6,7 @@ import pytest
 from tracecat.agent.catalog.custom_matching import (
     suggest_custom_base_model,
     suggest_custom_base_model_candidates,
+    suggest_top_custom_model_match,
 )
 from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.catalog.server_facts import (
@@ -427,6 +428,64 @@ def test_candidates_are_ranked_and_bounded() -> None:
     assert len(candidates) >= 1
     assert len(candidates) <= 5
     assert candidates[0].base_model == "alibaba/qwen3-32b"
+    assert candidates[0].match_id != ""
+    assert candidates[0].provider_slug is not None
+
+
+def test_top_suggestion_and_provider_search_query() -> None:
+    top = suggest_top_custom_model_match(
+        "openrouter",
+        "anthropic/claude-sonnet-4.6",
+        {"id": "anthropic/claude-sonnet-4.6"},
+    )
+    assert top is not None
+    assert top.base_model == "anthropic/claude-sonnet-4-6"
+    assert top.provider_slug == "openrouter"
+    assert top.input_cost_per_token is not None
+
+    bedrock_hits = suggest_custom_base_model_candidates(
+        "custom-model-provider",
+        "unrecognized-internal-alias",
+        {"id": "unrecognized-internal-alias"},
+        query="amazon-bedrock gpt-5.4",
+        limit=10,
+    )
+    assert any(c.match_id == "amazon-bedrock:openai.gpt-5.4" for c in bedrock_hits)
+
+    # Ambiguous / refused names do not produce a top suggestion.
+    assert (
+        suggest_top_custom_model_match("ollama", "llama3:8b", {"id": "llama3:8b"})
+        is None
+    )
+
+
+def test_resolve_catalog_row_facts_prices_only_confirmed_provider_matches() -> None:
+    # Unmatched custom row is unpriced even when its name resembles a known model.
+    unmatched = resolve_catalog_row_facts(
+        {"id": "gpt-5.4", "max_model_len": 100_000},
+        matched_base_model=None,
+    )
+    assert unmatched.price_rates is None
+    assert unmatched.max_input_tokens == 100_000
+
+    # Provider-specific matches carry distinct provider rates and long-context tiers.
+    openai_facts = resolve_catalog_row_facts(
+        {"id": "corp-gpt54", "max_model_len": 100_000},
+        matched_base_model="openai:gpt-5.4",
+    )
+    bedrock_facts = resolve_catalog_row_facts(
+        {"id": "corp-gpt54", "max_model_len": 100_000},
+        matched_base_model="amazon-bedrock:openai.gpt-5.4",
+    )
+    assert openai_facts.price_rates is not None
+    assert bedrock_facts.price_rates is not None
+    assert openai_facts.price_rates["input_cost_per_token"] == pytest.approx(2.5e-6)
+    assert bedrock_facts.price_rates["input_cost_per_token"] == pytest.approx(2.75e-6)
+    assert "input_cost_per_token_above_272k_tokens" in openai_facts.price_rates
+    assert "input_cost_per_token_above_272k_tokens" in bedrock_facts.price_rates
+    # Server-reported limit still wins over matched provider entry.
+    assert openai_facts.max_input_tokens == 100_000
+    assert bedrock_facts.max_input_tokens == 100_000
 
 
 @pytest.mark.parametrize(

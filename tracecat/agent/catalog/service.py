@@ -24,8 +24,6 @@ from tracecat.agent.bedrock import (
 )
 from tracecat.agent.catalog.cloud_matching import enrich_cloud_catalog_metadata
 from tracecat.agent.catalog.cloud_resolution import clear_stale_cloud_target_keys
-from tracecat.agent.catalog.custom_matching import suggest_custom_base_model
-from tracecat.agent.catalog.enums import ModelMatchSource
 from tracecat.agent.catalog.lifecycle import read_platform_model_lifecycle
 from tracecat.agent.catalog.schemas import AgentCatalogRead
 from tracecat.agent.catalog.server_facts import (
@@ -60,13 +58,6 @@ class _CatalogRowValues(TypedDict):
     model_name: str
     model_metadata: dict[str, Any]
     last_refreshed_at: datetime
-
-
-class _DiscoveredCatalogRowValues(_CatalogRowValues):
-    """Row shape for discovered custom-provider rows carrying auto-matched base model."""
-
-    matched_base_model: str | None
-    matched_base_model_source: ModelMatchSource | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -784,16 +775,13 @@ class AgentCatalogService(BaseService):
         ``preserve_facts_for`` keep their previously stored standard server-fact
         keys on refresh; all other models replace stored metadata cleanly.
         """
-        values: list[_DiscoveredCatalogRowValues] = []
+        values: list[_CatalogRowValues] = []
         now = datetime.now(UTC)
         for raw in models:
             model_name = raw.get("id") or raw.get("model_name")
             if not isinstance(model_name, str):
                 continue
             raw_metadata = decode_discovered_model_metadata(raw)
-            suggested = suggest_custom_base_model(
-                model_provider, model_name, raw_metadata
-            )
             values.append(
                 {
                     "organization_id": org_id,
@@ -801,18 +789,11 @@ class AgentCatalogService(BaseService):
                     "model_provider": model_provider,
                     "model_name": model_name,
                     "model_metadata": raw_metadata,
-                    "matched_base_model": suggested,
-                    "matched_base_model_source": (
-                        ModelMatchSource.AUTO if suggested else None
-                    ),
                     "last_refreshed_at": now,
                 }
             )
         if values:
             stmt = insert(AgentCatalog).values(values)
-            preserve_match = AgentCatalog.matched_base_model_source.in_(
-                (ModelMatchSource.MANUAL, ModelMatchSource.CLEARED)
-            )
             # Only preserve prior standard fact keys for models whose enrichment
             # failed or hit a probe cap; successful refreshes replace stale facts.
             if preserve_facts_for:
@@ -836,6 +817,7 @@ class AgentCatalogService(BaseService):
                 )
             else:
                 updated_metadata = stmt.excluded.model_metadata
+            # Discovery never auto-links or overwrites user-confirmed/cleared matches.
             stmt = stmt.on_conflict_do_update(
                 index_elements=[
                     "organization_id",
@@ -845,14 +827,6 @@ class AgentCatalogService(BaseService):
                 ],
                 set_={
                     "model_metadata": updated_metadata,
-                    "matched_base_model": sa.case(
-                        (preserve_match, AgentCatalog.matched_base_model),
-                        else_=stmt.excluded.matched_base_model,
-                    ),
-                    "matched_base_model_source": sa.case(
-                        (preserve_match, AgentCatalog.matched_base_model_source),
-                        else_=stmt.excluded.matched_base_model_source,
-                    ),
                     "last_refreshed_at": stmt.excluded.last_refreshed_at,
                 },
             )

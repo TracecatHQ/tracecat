@@ -255,6 +255,8 @@ function makeModel(
     reasoning_levels: null,
     default_reasoning_level: null,
     context_window_warning: null,
+    matched_entry: null,
+    suggested_match: null,
   }
 }
 

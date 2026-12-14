@@ -678,6 +678,6 @@ custom providers) are matched against the bundled `models.dev` snapshot at
 discovery time, with the link stored separately from `model_metadata` so
 refreshes never overwrite an admin's confirmed or cleared choice.
 
-- `suggest_agent_catalog_model_match(catalog_id, org_id=None, limit=5)` returns the row's current `matched_base_model`, `matched_base_model_source` (`auto`, `manual`, `cleared`, or null), and ranked `models.dev` base-model suggestions; needs `agent:read`
-- `set_agent_catalog_model_match(catalog_id, base_model, org_id=None)` confirms or changes the row's canonical `models.dev` base model (`matched_base_model_source="manual"`); needs `agent:update`
-- `clear_agent_catalog_model_match(catalog_id, org_id=None)` clears the link (`matched_base_model=None`, `matched_base_model_source="cleared"`) so future refreshes do not re-suggest it and facts fall back to server-reported metadata and defaults; needs `agent:update`
+- `suggest_agent_catalog_model_match(catalog_id, org_id=None, query=None, limit=20)` returns the row's current confirmed match (`matched_base_model`, `matched_base_model_source` as `manual`, `cleared`, or null, and `matched_entry`) and ranked provider-specific bundled suggestions with per-token rates; matches are never applied automatically; needs `agent:read`
+- `set_agent_catalog_model_match(catalog_id, match_id, org_id=None)` confirms or changes the row's bundled match (`matched_base_model_source="manual"`), setting its pricing (using the matched provider entry's per-token and long-context rates), reasoning levels, capabilities, and fallback limits when the server reports none; needs `agent:update`
+- `clear_agent_catalog_model_match(catalog_id, org_id=None)` clears the confirmed match (`matched_base_model=None`, `matched_base_model_source="cleared"`), removing inherited facts and stopping pricing for future runs while leaving past ledger rows unchanged; needs `agent:update`

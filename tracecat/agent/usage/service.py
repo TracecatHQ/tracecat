@@ -10,6 +10,7 @@ from typing import Any
 from sqlalchemy import Insert, and_, func, insert, or_, select, text
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 
+from tracecat.agent.catalog.server_facts import resolve_catalog_row_facts
 from tracecat.agent.catalog.types import TOKEN_RATE_METADATA_KEYS
 from tracecat.agent.metrics import record_usage_record_failure
 from tracecat.agent.usage.parsers import finite_number
@@ -219,19 +220,34 @@ class AgentUsageService(BaseWorkspaceService):
     async def _catalog_cost(
         self, catalog_id: uuid.UUID | None, usage: LLMUsage
     ) -> Decimal | None:
-        """Price ``usage`` at a visible catalog row's list rates."""
+        """Price ``usage`` at a visible catalog row's resolved list rates."""
         if catalog_id is None:
             return None
-        metadata = await self.session.scalar(
-            select(AgentCatalog.model_metadata).where(
-                AgentCatalog.id == catalog_id,
-                or_(
-                    AgentCatalog.organization_id == self.organization_id,
-                    AgentCatalog.organization_id.is_(None),
-                ),
+        row = (
+            await self.session.execute(
+                select(
+                    AgentCatalog.model_metadata,
+                    AgentCatalog.matched_base_model,
+                ).where(
+                    AgentCatalog.id == catalog_id,
+                    or_(
+                        AgentCatalog.organization_id == self.organization_id,
+                        AgentCatalog.organization_id.is_(None),
+                    ),
+                )
             )
+        ).one_or_none()
+        if row is None:
+            return None
+        metadata, matched_base_model = row
+        facts = resolve_catalog_row_facts(
+            metadata, matched_base_model=matched_base_model
         )
-        return None if metadata is None else cost_at_catalog_rates(usage, metadata)
+        return (
+            None
+            if not facts.price_rates
+            else cost_at_catalog_rates(usage, facts.price_rates)
+        )
 
 
 async def record_llm_usage(

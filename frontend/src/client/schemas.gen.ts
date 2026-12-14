@@ -1591,6 +1591,32 @@ export const $AgentCatalogRead = {
         "Advisory warning when the model's context window is below the recommended minimum.",
       readOnly: true,
     },
+    matched_entry: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ModelMatchCandidateRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Resolved details (provider and rates) for a user-confirmed custom-model match.",
+      readOnly: true,
+    },
+    suggested_match: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ModelMatchCandidateRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Top unconfirmed bundled suggestion for an unmatched custom-provider row.",
+      readOnly: true,
+    },
   },
   type: "object",
   required: [
@@ -1604,6 +1630,8 @@ export const $AgentCatalogRead = {
     "reasoning_levels",
     "default_reasoning_level",
     "context_window_warning",
+    "matched_entry",
+    "suggested_match",
   ],
   title: "AgentCatalogRead",
   description: "Single catalog model entry.",
@@ -18990,6 +19018,16 @@ export const $CatalogModelMatchRead = {
         },
       ],
     },
+    matched_entry: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ModelMatchCandidateRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
     suggestions: {
       items: {
         $ref: "#/components/schemas/ModelMatchCandidateRead",
@@ -19002,24 +19040,24 @@ export const $CatalogModelMatchRead = {
   required: ["catalog_id", "model_provider", "model_name"],
   title: "CatalogModelMatchRead",
   description:
-    "Current models.dev link and ranked suggestions for one custom-provider catalog row.",
+    "Current confirmed bundled match and ranked suggestions for one custom-provider row.",
 } as const
 
 export const $CatalogModelMatchUpdate = {
   properties: {
-    base_model: {
+    match_id: {
       type: "string",
       maxLength: 255,
       minLength: 1,
-      title: "Base Model",
+      title: "Match Id",
     },
   },
   additionalProperties: false,
   type: "object",
-  required: ["base_model"],
+  required: ["match_id"],
   title: "CatalogModelMatchUpdate",
   description:
-    "Confirm or change a custom-provider catalog row's canonical models.dev link.",
+    "Confirm or change a custom-provider catalog row's bundled model match.",
 } as const
 
 export const $CategoryRead = {
@@ -34815,9 +34853,53 @@ export const $ModelLifecycleStatus = {
 
 export const $ModelMatchCandidateRead = {
   properties: {
-    base_model: {
+    match_id: {
       type: "string",
+      title: "Match Id",
+    },
+    base_model: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Base Model",
+    },
+    provider_slug: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Provider Slug",
+    },
+    provider_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Provider Name",
+    },
+    provider_model_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Provider Model Id",
     },
     name: {
       anyOf: [
@@ -34834,20 +34916,83 @@ export const $ModelMatchCandidateRead = {
       type: "number",
       title: "Score",
     },
+    input_cost_per_token: {
+      anyOf: [
+        {
+          type: "number",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Input Cost Per Token",
+    },
+    output_cost_per_token: {
+      anyOf: [
+        {
+          type: "number",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Output Cost Per Token",
+    },
+    has_long_context_pricing: {
+      type: "boolean",
+      title: "Has Long Context Pricing",
+      default: false,
+    },
+    max_input_tokens: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Max Input Tokens",
+    },
+    max_output_tokens: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Max Output Tokens",
+    },
+    reasoning_levels: {
+      anyOf: [
+        {
+          items: {
+            $ref: "#/components/schemas/ReasoningLevel",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Reasoning Levels",
+    },
   },
   type: "object",
-  required: ["base_model", "score"],
+  required: ["match_id", "score"],
   title: "ModelMatchCandidateRead",
   description:
-    "One ranked models.dev base-model suggestion for a custom-provider catalog row.",
+    "One ranked bundled model suggestion (provider-specific when available) for a custom row.",
 } as const
 
 export const $ModelMatchSource = {
   type: "string",
-  enum: ["auto", "manual", "cleared"],
+  enum: ["manual", "cleared"],
   title: "ModelMatchSource",
   description:
-    "How a custom-provider catalog row's canonical models.dev link was set.",
+    "How a custom-provider catalog row's bundled model match was set.",
 } as const
 
 export const $ModelSecretConfig = {
@@ -62950,6 +63095,32 @@ export const $WorkspaceAgentModelCandidate = {
         "Advisory warning when the model's context window is below the recommended minimum.",
       readOnly: true,
     },
+    matched_entry: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ModelMatchCandidateRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Resolved details (provider and rates) for a user-confirmed custom-model match.",
+      readOnly: true,
+    },
+    suggested_match: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ModelMatchCandidateRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Top unconfirmed bundled suggestion for an unmatched custom-provider row.",
+      readOnly: true,
+    },
   },
   type: "object",
   required: [
@@ -62963,6 +63134,8 @@ export const $WorkspaceAgentModelCandidate = {
     "reasoning_levels",
     "default_reasoning_level",
     "context_window_warning",
+    "matched_entry",
+    "suggested_match",
   ],
   title: "WorkspaceAgentModelCandidate",
   description:
@@ -63163,6 +63336,32 @@ export const $WorkspaceAgentModelRead = {
         "Advisory warning when the model's context window is below the recommended minimum.",
       readOnly: true,
     },
+    matched_entry: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ModelMatchCandidateRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Resolved details (provider and rates) for a user-confirmed custom-model match.",
+      readOnly: true,
+    },
+    suggested_match: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ModelMatchCandidateRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Top unconfirmed bundled suggestion for an unmatched custom-provider row.",
+      readOnly: true,
+    },
   },
   type: "object",
   required: [
@@ -63176,6 +63375,8 @@ export const $WorkspaceAgentModelRead = {
     "reasoning_levels",
     "default_reasoning_level",
     "context_window_warning",
+    "matched_entry",
+    "suggested_match",
   ],
   title: "WorkspaceAgentModelRead",
   description:

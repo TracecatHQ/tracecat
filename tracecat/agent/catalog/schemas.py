@@ -12,6 +12,12 @@ from pydantic import (
     model_validator,
 )
 
+from tracecat.agent.catalog.cloud_matching import is_cloud_catalog_provider
+from tracecat.agent.catalog.custom_matching import (
+    ModelMatchCandidate,
+    resolve_match_candidate,
+    suggest_top_custom_model_match,
+)
 from tracecat.agent.catalog.enums import ModelMatchSource, ReasoningLevel
 from tracecat.agent.catalog.lifecycle import read_platform_model_lifecycle
 from tracecat.agent.catalog.model_lookup import get_context_window_warning
@@ -29,6 +35,48 @@ class ModelLifecycleRead(ModelLifecycle):
     """Provider deprecation of a platform model, as of the request."""
 
     status: ModelLifecycleStatus
+
+
+class ModelMatchCandidateRead(BaseModel):
+    """One ranked bundled model suggestion (provider-specific when available) for a custom row."""
+
+    match_id: str
+    base_model: str | None = Field(default=None)
+    provider_slug: str | None = Field(default=None)
+    provider_name: str | None = Field(default=None)
+    provider_model_id: str | None = Field(default=None)
+    name: str | None = Field(default=None)
+    score: float
+    input_cost_per_token: float | None = Field(default=None)
+    output_cost_per_token: float | None = Field(default=None)
+    has_long_context_pricing: bool = Field(default=False)
+    max_input_tokens: int | None = Field(default=None)
+    max_output_tokens: int | None = Field(default=None)
+    reasoning_levels: list[ReasoningLevel] | None = Field(default=None)
+
+    @classmethod
+    def from_candidate(
+        cls, candidate: ModelMatchCandidate
+    ) -> "ModelMatchCandidateRead":
+        return cls(
+            match_id=candidate.match_id,
+            base_model=candidate.base_model,
+            provider_slug=candidate.provider_slug,
+            provider_name=candidate.provider_name,
+            provider_model_id=candidate.provider_model_id,
+            name=candidate.name,
+            score=candidate.score,
+            input_cost_per_token=candidate.input_cost_per_token,
+            output_cost_per_token=candidate.output_cost_per_token,
+            has_long_context_pricing=candidate.has_long_context_pricing,
+            max_input_tokens=candidate.max_input_tokens,
+            max_output_tokens=candidate.max_output_tokens,
+            reasoning_levels=(
+                list(candidate.reasoning_levels)
+                if candidate.reasoning_levels is not None
+                else None
+            ),
+        )
 
 
 class AgentCatalogRead(BaseModel):
@@ -90,32 +138,58 @@ class AgentCatalogRead(BaseModel):
         """Advisory warning when the model's context window is below the recommended minimum."""
         return get_context_window_warning(self.model_name, self._resolved_facts())
 
+    @computed_field
+    @property
+    def matched_entry(self) -> ModelMatchCandidateRead | None:
+        """Resolved details (provider and rates) for a user-confirmed custom-model match."""
+        if not self.matched_base_model:
+            return None
+        candidate = resolve_match_candidate(self.matched_base_model)
+        return (
+            ModelMatchCandidateRead.from_candidate(candidate)
+            if candidate is not None
+            else None
+        )
 
-class ModelMatchCandidateRead(BaseModel):
-    """One ranked models.dev base-model suggestion for a custom-provider catalog row."""
-
-    base_model: str
-    name: str | None = Field(default=None)
-    score: float
+    @computed_field
+    @property
+    def suggested_match(self) -> ModelMatchCandidateRead | None:
+        """Top unconfirmed bundled suggestion for an unmatched custom-provider row."""
+        if (
+            self.organization_id is None
+            or is_cloud_catalog_provider(self.model_provider)
+            or self.matched_base_model is not None
+            or self.matched_base_model_source == ModelMatchSource.CLEARED
+        ):
+            return None
+        candidate = suggest_top_custom_model_match(
+            self.model_provider, self.model_name, self.model_metadata
+        )
+        return (
+            ModelMatchCandidateRead.from_candidate(candidate)
+            if candidate is not None
+            else None
+        )
 
 
 class CatalogModelMatchRead(BaseModel):
-    """Current models.dev link and ranked suggestions for one custom-provider catalog row."""
+    """Current confirmed bundled match and ranked suggestions for one custom-provider row."""
 
     catalog_id: UUID
     model_provider: str
     model_name: str
     matched_base_model: str | None = Field(default=None)
     matched_base_model_source: ModelMatchSource | None = Field(default=None)
+    matched_entry: ModelMatchCandidateRead | None = Field(default=None)
     suggestions: list[ModelMatchCandidateRead] = Field(default_factory=list)
 
 
 class CatalogModelMatchUpdate(BaseModel):
-    """Confirm or change a custom-provider catalog row's canonical models.dev link."""
+    """Confirm or change a custom-provider catalog row's bundled model match."""
 
     model_config = ConfigDict(extra="forbid")
 
-    base_model: str = Field(min_length=1, max_length=255)
+    match_id: str = Field(min_length=1, max_length=255)
 
 
 class AgentCatalogListResponse(BaseModel):

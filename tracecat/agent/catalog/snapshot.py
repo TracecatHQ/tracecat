@@ -45,12 +45,26 @@ _MODEL_FACT_KEYS = frozenset(ModelFacts.model_fields)
 
 @dataclass(frozen=True, slots=True)
 class ResolvedModelProfile:
-    """A resolved models.dev profile, optionally carrying provider-specific cloud prices."""
+    """A resolved models.dev profile, optionally carrying provider-specific rates."""
 
     base_model: str | None
     provider_model_id: str | None
     facts: ModelFacts
     price: Mapping[str, float] | None = None
+    provider_slug: str | None = None
+    provider_name: str | None = None
+
+    @property
+    def match_id(self) -> str:
+        """Stable identifier stored on ``agent_catalog.matched_base_model``."""
+        if self.provider_slug and self.provider_model_id:
+            return f"{self.provider_slug}:{self.provider_model_id}"
+        if self.base_model is None:
+            raise ValueError("ResolvedModelProfile requires provider or base_model ID")
+        return self.base_model
+
+
+_NON_FLAT_PRICE_KEYS = frozenset({"schedule", "input_image_rates", "thinking_rates"})
 
 
 def max_input_tokens(facts: ModelFacts) -> int | None:
@@ -69,7 +83,11 @@ def max_input_tokens(facts: ModelFacts) -> int | None:
     return min(input_limit, context - output)
 
 
-def catalog_facts_from_model_facts(facts: ModelFacts) -> CatalogModelFacts:
+def catalog_facts_from_model_facts(
+    facts: ModelFacts,
+    *,
+    price_rates: Mapping[str, float] | None = None,
+) -> CatalogModelFacts:
     """Project bundled ``ModelFacts`` into runtime ``CatalogModelFacts``."""
     return CatalogModelFacts(
         max_input_tokens=max_input_tokens(facts),
@@ -78,6 +96,7 @@ def catalog_facts_from_model_facts(facts: ModelFacts) -> CatalogModelFacts:
         supports_vision=has_image_input_modality(facts.input_modalities),
         reasoning_levels=facts.reasoning_levels,
         default_reasoning_level=facts.default_reasoning_level,
+        price_rates=dict(price_rates) if price_rates else None,
     )
 
 
@@ -150,8 +169,8 @@ def _parse_price(raw: object) -> dict[str, float] | None:
         )
     prices: dict[str, float] = {}
     for key, value in raw.items():
-        if key == "schedule":
-            # Time-of-day price schedules are not flat per-token rates.
+        if key in _NON_FLAT_PRICE_KEYS:
+            # Time-of-day schedules and nested modality/thinking sub-tables are not flat per-token rates.
             continue
         if (
             not isinstance(key, str)
@@ -262,6 +281,12 @@ def load_provider_matching_models(
     models = raw.get("models") if isinstance(raw, dict) else None
     if not isinstance(models, list):
         raise ValueError(f"Expected models list in {path}")
+    provider_info = raw.get("provider") if isinstance(raw, dict) else None
+    provider_name = (
+        non_empty_str(provider_info.get("name"))
+        if isinstance(provider_info, Mapping)
+        else None
+    ) or provider_slug
     base_models = load_base_models()
     resolved: dict[str, ResolvedModelProfile] = {}
     for entry in models:
@@ -281,8 +306,50 @@ def load_provider_matching_models(
             provider_model_id=model_id,
             facts=facts,
             price=_parse_price(entry.get("price")),
+            provider_slug=provider_slug,
+            provider_name=provider_name,
         )
     return resolved
+
+
+@functools.cache
+def list_provider_slugs() -> tuple[str, ...]:
+    """All bundled provider file slugs in deterministic order."""
+    return tuple(sorted(path.stem for path in _PROVIDERS_DIR.glob("*.json")))
+
+
+@functools.cache
+def load_all_chat_provider_profiles() -> tuple[ResolvedModelProfile, ...]:
+    """All bundled chat provider entries across every provider file."""
+    profiles: list[ResolvedModelProfile] = []
+    for slug in list_provider_slugs():
+        for profile in load_provider_matching_models(slug).values():
+            if profile.facts.type == "chat":
+                profiles.append(profile)
+    return tuple(profiles)
+
+
+@functools.cache
+def provider_profiles_by_base_model() -> Mapping[str, tuple[ResolvedModelProfile, ...]]:
+    """Map canonical ``lab/model`` to every bundled chat provider entry referencing it."""
+    grouped: dict[str, list[ResolvedModelProfile]] = {}
+    for profile in load_all_chat_provider_profiles():
+        if profile.base_model:
+            grouped.setdefault(profile.base_model, []).append(profile)
+    return {base_id: tuple(entries) for base_id, entries in grouped.items()}
+
+
+def resolve_match_target_profile(match_id: str) -> ResolvedModelProfile | None:
+    """Resolve a stored match target (``provider_slug:model_id`` or canonical ``lab/model``)."""
+    text = match_id.strip()
+    if not text:
+        return None
+    if ":" in text:
+        provider_slug, _, provider_model_id = text.partition(":")
+        if not provider_slug or not provider_model_id:
+            return None
+        return lookup_provider_profile(provider_slug, provider_model_id)
+    return resolve_base_model_profile(text)
 
 
 @functools.cache

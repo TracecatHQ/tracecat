@@ -9237,6 +9237,7 @@ async def test_get_agent_preset_authoring_context_exposes_catalog_reasoning_leve
             "reasoning_levels": ["low", "medium", "high"],
             "default_reasoning_level": "medium",
             "context_window_warning": None,
+            "suggested_match": None,
         }
     ]
     assert "reasoning_levels" not in payload["models"][0]
@@ -16412,11 +16413,20 @@ async def test_agent_catalog_model_match_mcp_tools(
         catalog_id=catalog_id,
         model_provider="vllm",
         model_name="prod-qwen",
-        matched_base_model="alibaba/qwen3-32b",
-        matched_base_model_source=ModelMatchSource.AUTO,
+        matched_base_model=None,
+        matched_base_model_source=None,
+        matched_entry=None,
         suggestions=[
             ModelMatchCandidateRead(
-                base_model="alibaba/qwen3-32b", name="Qwen3 32B", score=0.95
+                match_id="deepinfra:Qwen/Qwen3-32B",
+                base_model="alibaba/qwen3-32b",
+                provider_slug="deepinfra",
+                provider_name="Deep Infra",
+                provider_model_id="Qwen/Qwen3-32B",
+                name="Qwen3 32B",
+                score=1.0,
+                input_cost_per_token=8e-8,
+                output_cost_per_token=2.8e-7,
             )
         ],
     )
@@ -16428,7 +16438,7 @@ async def test_agent_catalog_model_match_mcp_tools(
         model_provider="vllm",
         model_name="prod-qwen",
         model_metadata={"max_model_len": 65_536},
-        matched_base_model="alibaba/qwen3-32b",
+        matched_base_model="deepinfra:Qwen/Qwen3-32B",
         matched_base_model_source=ModelMatchSource.MANUAL.value,
         last_refreshed_at=now,
         created_at=now,
@@ -16460,16 +16470,19 @@ async def test_agent_catalog_model_match_mcp_tools(
     )
 
     got = await _tool(mcp_server.suggest_agent_catalog_model_match)(
-        catalog_id=catalog_id, org_id=org_id, limit=5
+        catalog_id=catalog_id, org_id=org_id, query="qwen3", limit=5
     )
     assert got.catalog_id == catalog_id
-    assert got.matched_base_model == "alibaba/qwen3-32b"
-    assert got.suggestions[0].base_model == "alibaba/qwen3-32b"
+    assert got.matched_base_model is None
+    assert got.suggestions[0].match_id == "deepinfra:Qwen/Qwen3-32B"
+    fake_service.suggest_catalog_model_match.assert_awaited_once_with(
+        org_id=org_id, catalog_id=catalog_id, query="qwen3", limit=5
+    )
 
     set_result = await _tool(mcp_server.set_agent_catalog_model_match)(
-        catalog_id=catalog_id, base_model="alibaba/qwen3-32b", org_id=org_id
+        catalog_id=catalog_id, match_id="deepinfra:Qwen/Qwen3-32B", org_id=org_id
     )
-    assert set_result.matched_base_model == "alibaba/qwen3-32b"
+    assert set_result.matched_base_model == "deepinfra:Qwen/Qwen3-32B"
     assert set_result.matched_base_model_source == ModelMatchSource.MANUAL
     assert session.commit.await_count == 1
 
@@ -16480,13 +16493,13 @@ async def test_agent_catalog_model_match_mcp_tools(
     assert cleared_result.matched_base_model_source == ModelMatchSource.CLEARED
     assert session.commit.await_count == 2
 
-    # Unknown base model surfaces as ToolError.
+    # Unknown match_id surfaces as ToolError.
     fake_service.set_catalog_model_match.side_effect = TracecatValidationError(
-        "Unknown canonical models.dev base model: 'bad/model'"
+        "Unknown bundled model match: 'bad/model'"
     )
-    with pytest.raises(ToolError, match="Unknown canonical"):
+    with pytest.raises(ToolError, match="Unknown bundled"):
         await _tool(mcp_server.set_agent_catalog_model_match)(
-            catalog_id=catalog_id, base_model="bad/model", org_id=org_id
+            catalog_id=catalog_id, match_id="bad/model", org_id=org_id
         )
 
     # Missing agent:update scope is rejected before calling service.

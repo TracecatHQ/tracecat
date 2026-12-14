@@ -1318,3 +1318,188 @@ async def test_gateway_routes_managed_completion_and_records_catalog_model(
     assert data["model"] == "anthropic/claude-test"
     [row] = await _ledger(session, mock_agent_session.id)
     assert (row.model_name, row.user_id) == ("claude-test", user_id)
+
+
+@pytest.mark.anyio
+async def test_custom_model_match_pricing_lifecycle_and_provider_rates(
+    session: AsyncSession,
+    svc_workspace: Workspace,
+    recorder_uses_test_session: None,
+    mock_agent_session: AgentSession,
+) -> None:
+    """Confirmed custom matches price calls at provider rates (including long-context tiers);
+    unconfirmed suggestions and cleared matches record no cost without altering past rows.
+    """
+    from tracecat.agent.catalog.enums import ModelMatchSource
+
+    org_id = svc_workspace.organization_id
+    attribution = LLMUsageAttribution(
+        organization_id=org_id,
+        workspace_id=svc_workspace.id,
+        session_id=mock_agent_session.id,
+    )
+
+    # 1. Unconfirmed suggestion: custom row whose model_name strongly suggests a bundled model
+    #    starts unmatched and must record cost_usd=None.
+    custom_row = AgentCatalog(
+        organization_id=org_id,
+        model_provider="custom-model-provider",
+        model_name="claude-sonnet-4-6",
+        model_metadata={"id": "claude-sonnet-4-6", "max_model_len": 400_000},
+        matched_base_model=None,
+        matched_base_model_source=None,
+    )
+    session.add(custom_row)
+    await session.commit()
+
+    target = LLMCallTarget(
+        catalog_id=custom_row.id,
+        model_provider=custom_row.model_provider,
+        model_name=custom_row.model_name,
+    )
+    await record_llm_usage(
+        service_id="tracecat-agent-executor",
+        attribution=attribution,
+        target=target,
+        usage=LLMUsage(input_tokens=1_000, output_tokens=500),
+    )
+    [unmatched_event] = await _ledger(session, mock_agent_session.id)
+    assert unmatched_event.cost_usd is None
+
+    # 2. Confirmed match (openai:gpt-5.4) prices both base tier and long-context tier (>272k).
+    custom_row.matched_base_model = "openai:gpt-5.4"
+    custom_row.matched_base_model_source = ModelMatchSource.MANUAL
+    await session.commit()
+
+    await record_llm_usage(
+        service_id="tracecat-agent-executor",
+        attribution=attribution,
+        target=target,
+        usage=LLMUsage(input_tokens=1_000, output_tokens=500),
+    )
+    await record_llm_usage(
+        service_id="tracecat-agent-executor",
+        attribution=attribution,
+        target=target,
+        usage=LLMUsage(input_tokens=280_000, output_tokens=1_000),
+    )
+    events = await _ledger(session, mock_agent_session.id)
+    assert len(events) == 3
+    openai_base_cost = events[1].cost_usd
+    openai_long_cost = events[2].cost_usd
+    assert openai_base_cost == (1_000 * Decimal("2.5e-6") + 500 * Decimal("1.5e-5"))
+    assert openai_long_cost == (280_000 * Decimal("5e-6") + 1_000 * Decimal("2.25e-5"))
+
+    # 3. Changing match to another provider for the same base model (amazon-bedrock:openai.gpt-5.4)
+    #    re-prices new calls at Bedrock rates while leaving past ledger rows unchanged.
+    custom_row.matched_base_model = "amazon-bedrock:openai.gpt-5.4"
+    await session.commit()
+
+    await record_llm_usage(
+        service_id="tracecat-agent-executor",
+        attribution=attribution,
+        target=target,
+        usage=LLMUsage(input_tokens=1_000, output_tokens=500),
+    )
+    await record_llm_usage(
+        service_id="tracecat-agent-executor",
+        attribution=attribution,
+        target=target,
+        usage=LLMUsage(input_tokens=280_000, output_tokens=1_000),
+    )
+    events = await _ledger(session, mock_agent_session.id)
+    assert len(events) == 5
+    bedrock_base_cost = events[3].cost_usd
+    bedrock_long_cost = events[4].cost_usd
+    assert bedrock_base_cost == (1_000 * Decimal("2.75e-6") + 500 * Decimal("1.65e-5"))
+    assert bedrock_long_cost == (
+        280_000 * Decimal("5.5e-6") + 1_000 * Decimal("2.475e-5")
+    )
+    assert bedrock_base_cost != openai_base_cost
+    assert bedrock_long_cost != openai_long_cost
+    # Past rows unchanged.
+    assert events[0].cost_usd is None
+    assert events[1].cost_usd == openai_base_cost
+    assert events[2].cost_usd == openai_long_cost
+
+    # 4. Clearing the match stops pricing new calls while keeping past ledger rows intact.
+    custom_row.matched_base_model = None
+    custom_row.matched_base_model_source = ModelMatchSource.CLEARED
+    await session.commit()
+
+    await record_llm_usage(
+        service_id="tracecat-agent-executor",
+        attribution=attribution,
+        target=target,
+        usage=LLMUsage(input_tokens=1_000, output_tokens=500),
+    )
+    events = await _ledger(session, mock_agent_session.id)
+    assert len(events) == 6
+    assert events[5].cost_usd is None
+    assert events[1].cost_usd == openai_base_cost
+    assert events[3].cost_usd == bedrock_base_cost
+
+
+@pytest.mark.anyio
+async def test_same_base_model_different_provider_entries_price_differently(
+    session: AsyncSession,
+    svc_workspace: Workspace,
+    recorder_uses_test_session: None,
+    mock_agent_session: AgentSession,
+) -> None:
+    """Two custom rows matched to different providers of the same base model record distinct costs."""
+    from tracecat.agent.catalog.enums import ModelMatchSource
+
+    org_id = svc_workspace.organization_id
+    deepinfra_row = AgentCatalog(
+        organization_id=org_id,
+        model_provider="custom-model-provider",
+        model_name="qwen3-deepinfra",
+        model_metadata={"id": "qwen3-deepinfra"},
+        matched_base_model="deepinfra:Qwen/Qwen3-32B",
+        matched_base_model_source=ModelMatchSource.MANUAL,
+    )
+    bedrock_row = AgentCatalog(
+        organization_id=org_id,
+        model_provider="custom-model-provider",
+        model_name="qwen3-bedrock",
+        model_metadata={"id": "qwen3-bedrock"},
+        matched_base_model="amazon-bedrock:qwen.qwen3-32b-v1:0",
+        matched_base_model_source=ModelMatchSource.MANUAL,
+    )
+    session.add_all([deepinfra_row, bedrock_row])
+    await session.commit()
+
+    attribution = LLMUsageAttribution(
+        organization_id=org_id,
+        workspace_id=svc_workspace.id,
+        session_id=mock_agent_session.id,
+    )
+    usage = LLMUsage(input_tokens=10_000, output_tokens=2_000)
+
+    await record_llm_usage(
+        service_id="tracecat-agent-executor",
+        attribution=attribution,
+        target=LLMCallTarget(
+            catalog_id=deepinfra_row.id,
+            model_provider=deepinfra_row.model_provider,
+            model_name=deepinfra_row.model_name,
+        ),
+        usage=usage,
+    )
+    await record_llm_usage(
+        service_id="tracecat-agent-executor",
+        attribution=attribution,
+        target=LLMCallTarget(
+            catalog_id=bedrock_row.id,
+            model_provider=bedrock_row.model_provider,
+            model_name=bedrock_row.model_name,
+        ),
+        usage=usage,
+    )
+
+    events = await _ledger(session, mock_agent_session.id)
+    assert len(events) == 2
+    assert events[0].cost_usd == 10_000 * Decimal("8e-8") + 2_000 * Decimal("2.8e-7")
+    assert events[1].cost_usd == 10_000 * Decimal("1.5e-7") + 2_000 * Decimal("6e-7")
+    assert events[0].cost_usd != events[1].cost_usd

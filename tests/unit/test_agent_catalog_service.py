@@ -1429,12 +1429,13 @@ async def test_custom_model_match_lifecycle_and_refresh_preservation(
 ) -> None:
     from tracecat.agent.catalog.enums import ModelMatchSource, ReasoningLevel
     from tracecat.agent.catalog.model_lookup import query_selected_model_facts
+    from tracecat.agent.catalog.schemas import AgentCatalogRead
     from tracecat.agent.catalog.types import ModelSelection
     from tracecat.exceptions import TracecatValidationError
 
     service = AgentCatalogService(session=session)
 
-    # Initial discovery auto-suggests base models for OpenRouter and vLLM.
+    # Initial discovery never auto-applies a match; rows start unmatched and unpriced.
     await service.upsert_discovered_models(
         org_id=svc_organization.id,
         custom_provider_id=None,
@@ -1479,56 +1480,106 @@ async def test_custom_model_match_lifecycle_and_refresh_preservation(
         )
     ).scalar_one()
 
-    assert or_row.matched_base_model == "anthropic/claude-sonnet-4-6"
-    assert or_row.matched_base_model_source == ModelMatchSource.AUTO.value
-    assert vllm_row.matched_base_model == "alibaba/qwen3-32b"
-    assert vllm_row.matched_base_model_source == ModelMatchSource.AUTO.value
+    assert or_row.matched_base_model is None
+    assert or_row.matched_base_model_source is None
+    assert vllm_row.matched_base_model is None
+    assert vllm_row.matched_base_model_source is None
 
-    # Server-reported limits win over the matched base model, which fills unreported fields.
-    (vllm_facts,) = await query_selected_model_facts(
+    # Read schema surfaces the top suggestion without applying it.
+    or_read = AgentCatalogRead.model_validate(or_row)
+    vllm_read = AgentCatalogRead.model_validate(vllm_row)
+    assert or_read.matched_entry is None
+    assert or_read.suggested_match is not None
+    assert or_read.suggested_match.base_model == "anthropic/claude-sonnet-4-6"
+    assert or_read.suggested_match.provider_slug == "openrouter"
+    assert vllm_read.suggested_match is not None
+    assert vllm_read.suggested_match.base_model == "alibaba/qwen3-32b"
+
+    # Unmatched vLLM row uses only server-reported facts and has no pricing.
+    (unmatched_vllm_facts,) = await query_selected_model_facts(
         session,
         org_id=svc_organization.id,
         selections=[ModelSelection(vllm_row.id, "vllm", "prod-qwen")],
     )
-    assert vllm_facts.max_input_tokens == 65_536
-    assert vllm_facts.max_output_tokens == 16_384
+    assert unmatched_vllm_facts.max_input_tokens == 65_536
+    assert unmatched_vllm_facts.max_output_tokens is None
+    assert unmatched_vllm_facts.price_rates is None
 
     match_service = AgentCatalogMatchService(session=session)
     with _acting_as(svc_organization.id):
-        # Suggest returns current state + ranked candidates.
+        # Suggest returns current state (unmatched) + ranked provider-specific candidates.
         suggested = await match_service.suggest_catalog_model_match(
             org_id=svc_organization.id,
             catalog_id=vllm_row.id,
             limit=5,
         )
-        assert suggested.matched_base_model == "alibaba/qwen3-32b"
-        assert suggested.matched_base_model_source == ModelMatchSource.AUTO
+        assert suggested.matched_base_model is None
+        assert suggested.matched_base_model_source is None
         assert len(suggested.suggestions) >= 1
+        assert suggested.suggestions[0].base_model == "alibaba/qwen3-32b"
 
-        # Admin confirms a different canonical model on the OpenRouter row.
+        # Query search finds any provider entry across the bundled catalog.
+        queried = await match_service.suggest_catalog_model_match(
+            org_id=svc_organization.id,
+            catalog_id=vllm_row.id,
+            query="amazon-bedrock qwen3-32b",
+            limit=10,
+        )
+        assert any(
+            c.match_id == "amazon-bedrock:qwen.qwen3-32b-v1:0"
+            for c in queried.suggestions
+        )
+
+        # Admin confirms a provider-specific match on the vLLM row: server limit still wins,
+        # while fallback output limit and provider price rates come from the confirmed match.
+        confirmed_vllm = await match_service.set_catalog_model_match(
+            org_id=svc_organization.id,
+            catalog_id=vllm_row.id,
+            match_id="deepinfra:Qwen/Qwen3-32B",
+        )
+        assert confirmed_vllm.matched_base_model == "deepinfra:Qwen/Qwen3-32B"
+        assert confirmed_vllm.matched_base_model_source == ModelMatchSource.MANUAL
+        (confirmed_vllm_facts,) = await query_selected_model_facts(
+            session,
+            org_id=svc_organization.id,
+            selections=[ModelSelection(vllm_row.id, "vllm", "prod-qwen")],
+        )
+        assert confirmed_vllm_facts.max_input_tokens == 65_536
+        assert confirmed_vllm_facts.max_output_tokens == 16_384
+        assert confirmed_vllm_facts.price_rates is not None
+        assert confirmed_vllm_facts.price_rates[
+            "input_cost_per_token"
+        ] == pytest.approx(8e-8)
+
+        # Admin confirms a provider-specific match on the OpenRouter row.
         confirmed = await match_service.set_catalog_model_match(
             org_id=svc_organization.id,
             catalog_id=or_row.id,
-            base_model="anthropic/claude-opus-4-6",
+            match_id="anthropic:claude-opus-4-6",
         )
-        assert confirmed.matched_base_model == "anthropic/claude-opus-4-6"
+        assert confirmed.matched_base_model == "anthropic:claude-opus-4-6"
         assert confirmed.matched_base_model_source == ModelMatchSource.MANUAL
+        confirmed_read = AgentCatalogRead.model_validate(confirmed)
+        assert confirmed_read.matched_entry is not None
+        assert confirmed_read.matched_entry.provider_slug == "anthropic"
+        assert confirmed_read.suggested_match is None
 
-        # Admin clears the vLLM link.
+        # Admin clears the vLLM match; clearing suppresses suggestions.
         cleared = await match_service.clear_catalog_model_match(
             org_id=svc_organization.id,
             catalog_id=vllm_row.id,
         )
         assert cleared.matched_base_model is None
         assert cleared.matched_base_model_source == ModelMatchSource.CLEARED
+        assert AgentCatalogRead.model_validate(cleared).suggested_match is None
         await session.commit()
 
-        # Unknown base_model is rejected.
-        with pytest.raises(TracecatValidationError, match="Unknown canonical"):
+        # Unknown match_id is rejected.
+        with pytest.raises(TracecatValidationError, match="Unknown bundled"):
             await match_service.set_catalog_model_match(
                 org_id=svc_organization.id,
                 catalog_id=vllm_row.id,
-                base_model="not-a-lab/nonexistent-model",
+                match_id="not-a-lab/nonexistent-model",
             )
 
         # Platform and cloud rows are rejected.
@@ -1542,10 +1593,10 @@ async def test_custom_model_match_lifecycle_and_refresh_preservation(
             await match_service.set_catalog_model_match(
                 org_id=svc_organization.id,
                 catalog_id=cloud_row.id,
-                base_model="anthropic/claude-sonnet-4-6",
+                match_id="anthropic:claude-sonnet-4-6",
             )
 
-    # Refresh updates model_metadata but preserves manual and cleared links.
+    # Refresh updates model_metadata but preserves manual and cleared states.
     await service.upsert_discovered_models(
         org_id=svc_organization.id,
         custom_provider_id=None,
@@ -1576,7 +1627,7 @@ async def test_custom_model_match_lifecycle_and_refresh_preservation(
 
     assert or_row.model_metadata is not None
     assert or_row.model_metadata["refreshed"] is True
-    assert or_row.matched_base_model == "anthropic/claude-opus-4-6"
+    assert or_row.matched_base_model == "anthropic:claude-opus-4-6"
     assert or_row.matched_base_model_source == ModelMatchSource.MANUAL.value
 
     assert vllm_row.model_metadata is not None
@@ -1584,7 +1635,7 @@ async def test_custom_model_match_lifecycle_and_refresh_preservation(
     assert vllm_row.matched_base_model is None
     assert vllm_row.matched_base_model_source == ModelMatchSource.CLEARED.value
 
-    # Cleared row falls back to server-reported max_model_len.
+    # Cleared row falls back to server-reported max_model_len and has no pricing.
     (cleared_facts, manual_facts) = await query_selected_model_facts(
         session,
         org_id=svc_organization.id,
@@ -1595,10 +1646,12 @@ async def test_custom_model_match_lifecycle_and_refresh_preservation(
     )
     assert cleared_facts.max_input_tokens == 98_304
     assert cleared_facts.max_output_tokens is None
+    assert cleared_facts.price_rates is None
 
-    # Confirmed manual row inherits linked models.dev reasoning levels.
+    # Confirmed manual row inherits linked models.dev reasoning levels and provider rates.
     assert manual_facts.reasoning_levels is not None
     assert ReasoningLevel.HIGH in manual_facts.reasoning_levels
+    assert manual_facts.price_rates is not None
 
 
 @pytest.mark.anyio

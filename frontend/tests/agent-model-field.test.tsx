@@ -26,6 +26,8 @@ const models = [
     reasoning_levels: null,
     default_reasoning_level: null,
     context_window_warning: null,
+    matched_entry: null,
+    suggested_match: null,
   },
   {
     id: "catalog-two",
@@ -38,6 +40,8 @@ const models = [
     reasoning_levels: null,
     default_reasoning_level: null,
     context_window_warning: null,
+    matched_entry: null,
+    suggested_match: null,
   },
 ]
 
@@ -116,6 +120,8 @@ it("matches a saved model without a catalog id against a custom source", () => {
         reasoning_levels: null,
         default_reasoning_level: null,
         context_window_warning: null,
+        matched_entry: null,
+        suggested_match: null,
         custom_provider_name: "Synthetic source",
         custom_provider_base_url: "https://example.com/v1",
       },

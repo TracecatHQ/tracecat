@@ -485,6 +485,14 @@ export type AgentCatalogRead = {
    * Advisory warning when the model's context window is below the recommended minimum.
    */
   readonly context_window_warning: ModelContextWindowWarning | null
+  /**
+   * Resolved details (provider and rates) for a user-confirmed custom-model match.
+   */
+  readonly matched_entry: ModelMatchCandidateRead | null
+  /**
+   * Top unconfirmed bundled suggestion for an unmatched custom-provider row.
+   */
+  readonly suggested_match: ModelMatchCandidateRead | null
 }
 
 /**
@@ -5468,7 +5476,7 @@ export type CatalogMappingSelection = {
 }
 
 /**
- * Current models.dev link and ranked suggestions for one custom-provider catalog row.
+ * Current confirmed bundled match and ranked suggestions for one custom-provider row.
  */
 export type CatalogModelMatchRead = {
   catalog_id: string
@@ -5476,14 +5484,15 @@ export type CatalogModelMatchRead = {
   model_name: string
   matched_base_model?: string | null
   matched_base_model_source?: ModelMatchSource | null
+  matched_entry?: ModelMatchCandidateRead | null
   suggestions?: Array<ModelMatchCandidateRead>
 }
 
 /**
- * Confirm or change a custom-provider catalog row's canonical models.dev link.
+ * Confirm or change a custom-provider catalog row's bundled model match.
  */
 export type CatalogModelMatchUpdate = {
-  base_model: string
+  match_id: string
 }
 
 export type CategoryRead = {
@@ -11040,18 +11049,28 @@ export type ModelLifecycleRead = {
 export type ModelLifecycleStatus = "deprecated" | "retired"
 
 /**
- * One ranked models.dev base-model suggestion for a custom-provider catalog row.
+ * One ranked bundled model suggestion (provider-specific when available) for a custom row.
  */
 export type ModelMatchCandidateRead = {
-  base_model: string
+  match_id: string
+  base_model?: string | null
+  provider_slug?: string | null
+  provider_name?: string | null
+  provider_model_id?: string | null
   name?: string | null
   score: number
+  input_cost_per_token?: number | null
+  output_cost_per_token?: number | null
+  has_long_context_pricing?: boolean
+  max_input_tokens?: number | null
+  max_output_tokens?: number | null
+  reasoning_levels?: Array<ReasoningLevel> | null
 }
 
 /**
- * How a custom-provider catalog row's canonical models.dev link was set.
+ * How a custom-provider catalog row's bundled model match was set.
  */
-export type ModelMatchSource = "auto" | "manual" | "cleared"
+export type ModelMatchSource = "manual" | "cleared"
 
 export type ModelSecretConfig = {
   required?: Array<string>
@@ -19826,6 +19845,14 @@ export type WorkspaceAgentModelCandidate = {
    * Advisory warning when the model's context window is below the recommended minimum.
    */
   readonly context_window_warning: ModelContextWindowWarning | null
+  /**
+   * Resolved details (provider and rates) for a user-confirmed custom-model match.
+   */
+  readonly matched_entry: ModelMatchCandidateRead | null
+  /**
+   * Top unconfirmed bundled suggestion for an unmatched custom-provider row.
+   */
+  readonly suggested_match: ModelMatchCandidateRead | null
 }
 
 /**
@@ -19879,6 +19906,14 @@ export type WorkspaceAgentModelRead = {
    * Advisory warning when the model's context window is below the recommended minimum.
    */
   readonly context_window_warning: ModelContextWindowWarning | null
+  /**
+   * Resolved details (provider and rates) for a user-confirmed custom-model match.
+   */
+  readonly matched_entry: ModelMatchCandidateRead | null
+  /**
+   * Top unconfirmed bundled suggestion for an unmatched custom-provider row.
+   */
+  readonly suggested_match: ModelMatchCandidateRead | null
 }
 
 export type WorkspaceCreate = {
@@ -21048,6 +21083,7 @@ export type DeleteCatalogEntryResponse = void
 export type GetCatalogModelMatchData = {
   catalogId: string
   limit?: number
+  query?: string | null
 }
 
 export type GetCatalogModelMatchResponse = CatalogModelMatchRead

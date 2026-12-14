@@ -5818,12 +5818,12 @@ class AgentCatalog(Base, TimestampMixin):
     matched_base_model: Mapped[str | None] = mapped_column(
         String(255),
         nullable=True,
-        doc="Canonical models.dev base model ID linked to a custom-provider row",
+        doc="User-confirmed bundled models.dev match ID (provider:model or lab/model)",
     )
     matched_base_model_source: Mapped[ModelMatchSource | None] = mapped_column(
         String(16),
         nullable=True,
-        doc="How matched_base_model was set: auto, manual, or cleared",
+        doc="How matched_base_model was set: manual or cleared",
     )
     encrypted_config: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     last_refreshed_at: Mapped[datetime | None] = mapped_column(

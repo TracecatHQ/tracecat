@@ -402,6 +402,28 @@ def test_bedrock_us_gov_and_inference_profile_arn_and_stored_base_model_resolve(
     assert ReasoningLevel.HIGH in app_arn_facts.reasoning_levels
 
 
+def test_azure_openai_retarget_to_unresolved_deployment_does_not_fall_back_to_display_name() -> (
+    None
+):
+    # Retargeting an Azure row named "gpt-4o" to an unresolved deployment must leave facts unknown.
+    assert (
+        resolve_cloud_model_profile(
+            "azure_openai",
+            {"deployment_name": "unmapped-custom-deployment"},
+            model_name="gpt-4o",
+        )
+        is None
+    )
+    enriched = enrich_cloud_catalog_metadata(
+        "azure_openai",
+        {"deployment_name": "unmapped-custom-deployment"},
+        model_name="gpt-4o",
+    )
+    assert "input_cost_per_token" not in enriched
+    assert "reasoning_levels" not in enriched
+    assert "base_model" not in enriched
+
+
 def test_enriched_cloud_row_preserves_provider_specific_limits_over_base_model() -> (
     None
 ):

@@ -3865,9 +3865,10 @@ export const deleteCatalogEntry = (
 
 /**
  * Get Catalog Model Match
- * Return a custom-provider catalog row's current models.dev link and suggestions.
+ * Return a custom-provider catalog row's confirmed match and ranked suggestions.
  * @param data The data for the request.
  * @param data.catalogId
+ * @param data.query
  * @param data.limit
  * @returns CatalogModelMatchRead Successful Response
  * @throws ApiError
@@ -3882,6 +3883,7 @@ export const getCatalogModelMatch = (
       catalog_id: data.catalogId,
     },
     query: {
+      query: data.query,
       limit: data.limit,
     },
     errors: {
@@ -3892,7 +3894,7 @@ export const getCatalogModelMatch = (
 
 /**
  * Set Catalog Model Match
- * Confirm or change a custom-provider catalog row's models.dev base model link.
+ * Confirm or change a custom-provider catalog row's bundled model match.
  * @param data The data for the request.
  * @param data.catalogId
  * @param data.requestBody
