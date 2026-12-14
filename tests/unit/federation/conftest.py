@@ -12,7 +12,10 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
 from jwt.algorithms import RSAAlgorithm
 
-from tracecat.agent.federation import issuer, keys
+from tests.unit.test_agent_management_service import (
+    encryption_key as encryption_key,
+)
+from tracecat.agent.federation import credentials, issuer, keys
 from tracecat.agent.federation.types import OpenAIFederation
 from tracecat.auth.types import InternalServiceID, Role
 
@@ -39,10 +42,12 @@ AZURE_FEDERATED: dict[str, str] = {
 
 
 @pytest.fixture(autouse=True)
-def _clear_federation_key_cache() -> Iterator[None]:
+def _clear_federation_caches() -> Iterator[None]:
     keys.clear_signing_key_cache()
+    credentials.clear_token_cache()
     yield
     keys.clear_signing_key_cache()
+    credentials.clear_token_cache()
 
 
 async def decode_assertion(token: str, audience: str) -> dict[str, Any]:

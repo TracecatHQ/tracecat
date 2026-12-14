@@ -207,13 +207,14 @@ def test_prepare_credentials_for_save_keeps_shared_base_url_and_drops_opposite_f
 def test_field_auth_method_tags_every_provider_field() -> None:
     openai_fields = {f.key for f in PROVIDER_CREDENTIAL_CONFIGS["openai"].fields}
     assert "OPENAI_IDENTITY_PROVIDER_ID" in openai_fields
-    assert credentials_module.field_auth_method("openai", "OPENAI_API_KEY") == "api_key"
+    openai_spec = credentials_module.FEDERATED_PROVIDERS["openai"]
+    assert openai_spec.field_auth_method("OPENAI_API_KEY") == "api_key"
     assert (
-        credentials_module.field_auth_method("openai", "OPENAI_IDENTITY_PROVIDER_ID")
+        openai_spec.field_auth_method("OPENAI_IDENTITY_PROVIDER_ID")
         == "workload_identity"
     )
-    assert credentials_module.field_auth_method("openai", "OPENAI_BASE_URL") is None
-    assert credentials_module.field_auth_method("gemini", "GEMINI_API_KEY") is None
+    assert openai_spec.field_auth_method("OPENAI_BASE_URL") is None
+    assert "gemini" not in credentials_module.FEDERATED_PROVIDERS
 
 
 @pytest.mark.parametrize(

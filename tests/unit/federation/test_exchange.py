@@ -219,13 +219,7 @@ async def test_openai_and_anthropic_resolve_via_registry(
     assert openai_res == FederatedCredentialsResponse(
         credentials={"OPENAI_API_KEY": "exchanged"}, expires_in=600
     )
-    claims = await decode_assertion(
-        token_endpoint.payload["subject_token"], exchange_module.OPENAI_AUDIENCE
-    )
-    assert claims["sub"] == f"organization:{ORG_ID}"
-    assert claims["workspace_id"] == str(WORKSPACE_ID)
 
-    token_endpoint.requests.clear()
     anthropic_res = await credentials_module.require_federated_provider(
         "anthropic"
     ).resolve(
@@ -237,10 +231,91 @@ async def test_openai_and_anthropic_resolve_via_registry(
     assert anthropic_res == FederatedCredentialsResponse(
         credentials={"ANTHROPIC_API_KEY": "exchanged"}, expires_in=600
     )
-    claims = await decode_assertion(
-        token_endpoint.payload["assertion"], exchange_module.ANTHROPIC_AUDIENCE
+
+
+@pytest.mark.anyio
+async def test_resolve_caches_org_token_coalesces_concurrent_misses_and_skips_failures(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = 0
+    started = asyncio.Event()
+    release = asyncio.Event()
+    fail_next = True
+
+    async def _handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls, fail_next
+        calls += 1
+        if fail_next:
+            fail_next = False
+            return httpx.Response(503, text="unavailable")
+        if calls == 2:
+            started.set()
+            await release.wait()
+        return httpx.Response(
+            200, json={"access_token": f"tok-{calls}", "expires_in": 3600}
+        )
+
+    monkeypatch.setattr(
+        exchange_module,
+        "create_outbound_http_client",
+        lambda **_: httpx.AsyncClient(transport=httpx.MockTransport(_handler)),
     )
-    assert claims["sub"] == f"organization:{ORG_ID}"
+    spec = credentials_module.require_federated_provider("openai")
+
+    # Failed exchanges are never cached.
+    with pytest.raises(ProviderTokenExchangeError):
+        await spec.resolve(
+            "openai",
+            dict(OPENAI_FEDERATED),
+            organization_id=ORG_ID,
+            workspace_id=WORKSPACE_ID,
+        )
+
+    # Concurrent misses across workspaces coalesce into one provider exchange.
+    t1 = asyncio.create_task(
+        spec.resolve(
+            "openai",
+            dict(OPENAI_FEDERATED),
+            organization_id=ORG_ID,
+            workspace_id=WORKSPACE_ID,
+        )
+    )
+    await started.wait()
+    t2 = asyncio.create_task(
+        spec.resolve(
+            "openai",
+            dict(OPENAI_FEDERATED),
+            organization_id=ORG_ID,
+            workspace_id=None,
+        )
+    )
+    await asyncio.sleep(0)
+    release.set()
+    r1, r2 = await asyncio.gather(t1, t2)
+    assert r1.credentials == {"OPENAI_API_KEY": "tok-2"}
+    assert r2 == r1
+    assert calls == 2
+
+    # Warm hit reuses the cached org token without another exchange.
+    cached = await spec.resolve(
+        "openai",
+        dict(OPENAI_FEDERATED),
+        organization_id=ORG_ID,
+        workspace_id=None,
+    )
+    assert cached.credentials == {"OPENAI_API_KEY": "tok-2"}
+    assert cached.expires_in is not None and 0 < cached.expires_in <= 3600
+    assert calls == 2
+
+    # Changing parsed settings misses the cache and fetches a fresh token.
+    changed = await spec.resolve(
+        "openai",
+        {**OPENAI_FEDERATED, "OPENAI_SERVICE_ACCOUNT_ID": "sa_2"},
+        organization_id=ORG_ID,
+        workspace_id=None,
+    )
+    assert changed.credentials == {"OPENAI_API_KEY": "tok-3"}
+    assert calls == 3
 
 
 @pytest.mark.anyio

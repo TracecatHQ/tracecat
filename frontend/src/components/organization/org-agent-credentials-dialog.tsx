@@ -125,13 +125,14 @@ function WorkloadIdentityTrustPanel({
     { label: "Subject", value: workloadIdentitySetup.subject },
     { label: "Audience", value: workloadIdentitySetup.audience },
   ]
-  const hint = workloadIdentitySetup.registration_hint
 
   return (
     <div className="space-y-3 rounded-md border p-3">
       <div className="space-y-1">
         <p className="text-sm font-medium">Trust Tracecat in {providerLabel}</p>
-        {hint ? <p className="text-xs text-muted-foreground">{hint}</p> : null}
+        <p className="text-xs text-muted-foreground">
+          {workloadIdentitySetup.registration_hint}
+        </p>
         <p className="text-xs text-muted-foreground">
           Saving removes any stored API key or client secret.
         </p>
@@ -256,11 +257,20 @@ export function AgentCredentialsForm({
   onReadyChange,
 }: AgentCredentialsFormProps) {
   const [loading, setLoading] = useState(false)
-  const [authMethod, setAuthMethod] = useState<ProviderAuthMethod>("api_key")
+  const [selectedAuthMethod, setSelectedAuthMethod] = useState<{
+    provider: string
+    method: ProviderAuthMethod
+  } | null>(null)
   const queryClient = useQueryClient()
 
   const { providerConfig, providerConfigLoading, providerConfigError } =
     useProviderCredentialConfig(provider)
+  const authMethod: ProviderAuthMethod =
+    (selectedAuthMethod?.provider === provider
+      ? selectedAuthMethod.method
+      : null) ??
+    providerConfig?.auth_method ??
+    "api_key"
   const supportsWorkloadIdentity =
     providerConfig?.supports_workload_identity ?? false
   // Providers without workload identity have no tagged fields, so all show.
@@ -302,7 +312,6 @@ export function AgentCredentialsForm({
         providerConfig.fields.map((field) => [field.key, field.default ?? ""])
       )
       form.reset(defaults)
-      setAuthMethod(providerConfig.auth_method ?? "api_key")
     }
   }, [provider, providerConfig, form])
 
@@ -456,7 +465,6 @@ export function AgentCredentialsForm({
   )
   const layoutSections = getCredentialLayoutSections(provider)
   const fieldRows = getCredentialFieldRows(activeFields, layoutSections)
-  const providerLabel = providerConfig.label ?? provider
 
   const fieldsContent = (
     <>
@@ -467,7 +475,7 @@ export function AgentCredentialsForm({
             value={authMethod}
             onValueChange={(value) => {
               if (isProviderAuthMethod(value)) {
-                setAuthMethod(value)
+                setSelectedAuthMethod({ provider, method: value })
                 form.clearErrors()
               }
             }}
@@ -486,7 +494,7 @@ export function AgentCredentialsForm({
       {supportsWorkloadIdentity && authMethod === "workload_identity" ? (
         <WorkloadIdentityTrustPanel
           provider={provider}
-          providerLabel={providerLabel}
+          providerLabel={providerConfig.label}
         />
       ) : null}
       {fieldRows.map((section, sectionIndex) => (

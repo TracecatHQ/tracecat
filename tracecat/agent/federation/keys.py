@@ -5,15 +5,15 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
-import time
 import uuid
-from collections.abc import Callable, Coroutine, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any, Final
 
 import jwt
+from async_lru import alru_cache
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey, RSAPublicKey
@@ -63,9 +63,6 @@ PUBLISHED_SIGNING_KEY_STATUSES: Final[tuple[SigningKeyStatus, ...]] = (
     SigningKeyStatus.ACTIVE,
     SigningKeyStatus.RETIRING,
 )
-_PUBLISHED_STATUS_VALUES: Final[tuple[str, ...]] = tuple(
-    status.value for status in PUBLISHED_SIGNING_KEY_STATUSES
-)
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,7 +72,6 @@ class SigningKey:
     kid: str
     private_key: RSAPrivateKey
     public_jwk: dict[str, str]
-    status: SigningKeyStatus
 
     def sign(self, claims: Mapping[str, Any]) -> str:
         """Sign ``claims`` as a compact RS256 JWS carrying this key's ``kid``."""
@@ -87,26 +83,8 @@ class SigningKey:
         )
 
 
-@dataclass(frozen=True, slots=True)
-class _CacheEntry[T]:
-    value: T
-    expires_at: float
-
-
-_cached_active_key: _CacheEntry[SigningKey] | None = None
-_cached_jwks: _CacheEntry[tuple[dict[str, str], ...]] | None = None
-_inflight_active_key: dict[str, asyncio.Task[SigningKey]] = {}
-_inflight_jwks: dict[str, asyncio.Task[tuple[dict[str, str], ...]]] = {}
-_SINGLE_FLIGHT_KEY: Final[str] = "current"
-
-
-def clear_signing_key_cache() -> None:
-    """Drop in-process key caches so the next read queries Postgres."""
-    global _cached_active_key, _cached_jwks
-    _cached_active_key = None
-    _cached_jwks = None
-    _inflight_active_key.clear()
-    _inflight_jwks.clear()
+# Avoids re-decrypting and re-parsing the RSA PEM when the active row is unchanged.
+_last_loaded_active: tuple[str, str, bytes, SigningKey] | None = None
 
 
 def _base64url_encode(data: bytes) -> str:
@@ -164,16 +142,15 @@ def _build_key_row(
             pem_bytes, kid=kid, public_jwk=public_jwk, keyring=keyring
         ),
         integrity_mac=compute_row_mac(
-            kid=kid, status=status.value, public_jwk=public_jwk, keyring=keyring
+            kid=kid, status=status, public_jwk=public_jwk, keyring=keyring
         ),
-        status=status.value,
+        status=status,
         activated_at=activated_at,
     )
     signing_key = SigningKey(
         kid=kid,
         private_key=private_key,
         public_jwk=dict(public_jwk),
-        status=status,
     )
     return row, signing_key
 
@@ -186,11 +163,11 @@ def _set_row_status(
     keyring: FederationWrappingKeyring,
     activated_at: datetime | None = None,
 ) -> None:
-    row.status = status.value
+    row.status = status
     if activated_at is not None:
         row.activated_at = activated_at
     row.integrity_mac = compute_row_mac(
-        kid=row.kid, status=status.value, public_jwk=public_jwk, keyring=keyring
+        kid=row.kid, status=status, public_jwk=public_jwk, keyring=keyring
     )
 
 
@@ -215,25 +192,44 @@ def _decrypt_private_key(
 
 
 async def _load_signing_key_from_row(
-    row: LLMFederationSigningKey, *, keyring: FederationWrappingKeyring
+    row: LLMFederationSigningKey,
+    *,
+    keyring: FederationWrappingKeyring,
+    reuse_cached: bool = False,
 ) -> SigningKey:
+    global _last_loaded_active
     encrypted_private_key, public_jwk = require_authentic_row(row, keyring=keyring)
+    if (
+        reuse_cached
+        and _last_loaded_active is not None
+        and row.integrity_mac is not None
+        and (row.kid, row.integrity_mac, encrypted_private_key)
+        == _last_loaded_active[:3]
+    ):
+        wrap_key_id, _ = parse_envelope(
+            encrypted_private_key, prefix=WRAP_ENVELOPE_PREFIX
+        )
+        keyring.root_secret_for_key_id(wrap_key_id)
+        return _last_loaded_active[3]
     private_key = await asyncio.to_thread(
         _decrypt_private_key, row.kid, public_jwk, encrypted_private_key, keyring
     )
-    return SigningKey(
-        kid=row.kid,
-        private_key=private_key,
-        public_jwk=public_jwk,
-        status=SigningKeyStatus(row.status),
-    )
+    loaded = SigningKey(kid=row.kid, private_key=private_key, public_jwk=public_jwk)
+    if reuse_cached and row.integrity_mac is not None:
+        _last_loaded_active = (
+            row.kid,
+            row.integrity_mac,
+            encrypted_private_key,
+            loaded,
+        )
+    return loaded
 
 
 async def _query_active_row(session: AsyncSession) -> LLMFederationSigningKey | None:
     return (
         await session.execute(
             select(LLMFederationSigningKey).where(
-                LLMFederationSigningKey.status == SigningKeyStatus.ACTIVE.value,
+                LLMFederationSigningKey.status == SigningKeyStatus.ACTIVE,
             )
         )
     ).scalar_one_or_none()
@@ -251,7 +247,7 @@ async def _query_published_jwks(
                 LLMFederationSigningKey.integrity_mac,
             )
             .where(
-                LLMFederationSigningKey.status.in_(_PUBLISHED_STATUS_VALUES),
+                LLMFederationSigningKey.status.in_(PUBLISHED_SIGNING_KEY_STATUSES),
                 LLMFederationSigningKey.public_jwk.is_not(None),
             )
             .order_by(
@@ -264,9 +260,9 @@ async def _query_published_jwks(
     active_jwk: dict[str, str] | None = None
     others: list[dict[str, str]] = []
     for kid, status, public_jwk, integrity_mac in rows:
-        if status == SigningKeyStatus.ACTIVE.value:
+        if status == SigningKeyStatus.ACTIVE:
             saw_active_row = True
-        if public_jwk is None or not is_row_authentic(
+        if not is_row_authentic(
             kid=kid,
             status=status,
             public_jwk=public_jwk,
@@ -279,10 +275,11 @@ async def _query_published_jwks(
                 status=status,
             )
             continue
-        if status == SigningKeyStatus.ACTIVE.value:
-            active_jwk = dict(public_jwk)
+        jwk = dict(public_jwk or {})
+        if status == SigningKeyStatus.ACTIVE:
+            active_jwk = jwk
         else:
-            others.append(dict(public_jwk))
+            others.append(jwk)
     if active_jwk is None:
         if saw_active_row:
             raise FederationSigningKeyError(
@@ -296,10 +293,13 @@ async def _create_initial_signing_key_locked(
     keyring: FederationWrappingKeyring,
 ) -> SigningKey:
     """Create a new active signing key in a short locked transaction."""
+    global _last_loaded_active
     async with get_async_session_bypass_rls_context_manager() as writer:
         await pg_advisory_xact_lock(writer, _SIGNING_KEY_LOCK_KEY)
         if (existing := await _query_active_row(writer)) is not None:
-            return await _load_signing_key_from_row(existing, keyring=keyring)
+            return await _load_signing_key_from_row(
+                existing, keyring=keyring, reuse_cached=True
+            )
         private_key, public_jwk, pem_bytes = await asyncio.to_thread(
             _generate_rsa_keypair
         )
@@ -313,6 +313,13 @@ async def _create_initial_signing_key_locked(
         )
         writer.add(row)
         await writer.commit()
+        if row.integrity_mac is not None and row.encrypted_private_key is not None:
+            _last_loaded_active = (
+                row.kid,
+                row.integrity_mac,
+                row.encrypted_private_key,
+                signing_key,
+            )
         logger.error(
             "No active LLM federation signing key found; generated new active signing key",
             kid=signing_key.kid,
@@ -320,77 +327,37 @@ async def _create_initial_signing_key_locked(
         return signing_key
 
 
-def _release_inflight[T](
-    inflight: dict[str, asyncio.Task[T]], task: asyncio.Task[T]
-) -> None:
-    if inflight.get(_SINGLE_FLIGHT_KEY) is task:
-        inflight.pop(_SINGLE_FLIGHT_KEY, None)
-    if not task.cancelled():
-        task.exception()
-
-
-async def _single_flight[T](
-    inflight: dict[str, asyncio.Task[T]],
-    factory: Callable[[], Coroutine[Any, Any, T]],
-) -> T:
-    task = inflight.get(_SINGLE_FLIGHT_KEY)
-    if task is None or task.done():
-        task = asyncio.create_task(factory())
-        inflight[_SINGLE_FLIGHT_KEY] = task
-        task.add_done_callback(lambda done: _release_inflight(inflight, done))
-    return await asyncio.shield(task)
-
-
-async def _refresh_active_signing_key() -> SigningKey:
-    global _cached_active_key
+@alru_cache(ttl=_CACHE_TTL_SECONDS, maxsize=1)
+async def get_active_signing_key() -> SigningKey:
+    """Return the cached active RS256 signing key, refreshing off-loop on expiry."""
     keyring = resolve_wrapping_keyring()
     async with get_async_session_bypass_rls_context_manager() as reader:
         row = await _query_active_row(reader)
-    key = (
-        await _load_signing_key_from_row(row, keyring=keyring)
-        if row is not None
-        else await _create_initial_signing_key_locked(keyring)
-    )
-    _cached_active_key = _CacheEntry(
-        value=key, expires_at=time.monotonic() + _CACHE_TTL_SECONDS
-    )
-    return key
+    if row is not None:
+        return await _load_signing_key_from_row(row, keyring=keyring, reuse_cached=True)
+    return await _create_initial_signing_key_locked(keyring)
 
 
-async def _refresh_published_jwks() -> tuple[dict[str, str], ...]:
-    global _cached_jwks
+@alru_cache(ttl=_CACHE_TTL_SECONDS, maxsize=1)
+async def get_published_jwks() -> tuple[dict[str, str], ...]:
+    """Return verified published JWKs without private-key decryption."""
     keyring = resolve_wrapping_keyring()
     async with get_async_session_bypass_rls_context_manager() as reader:
         published = await _query_published_jwks(reader, keyring=keyring)
-    if published is None:
-        await _create_initial_signing_key_locked(keyring)
-        async with get_async_session_bypass_rls_context_manager() as reader:
-            published = await _query_published_jwks(reader, keyring=keyring)
-        if published is None:
-            raise FederationSigningKeyError(
-                "LLM federation signing key was not found after initialization."
-            )
-    _cached_jwks = _CacheEntry(
-        value=published, expires_at=time.monotonic() + _CACHE_TTL_SECONDS
-    )
-    return published
+    if published is not None:
+        return published
+    created = await _create_initial_signing_key_locked(keyring)
+    async with get_async_session_bypass_rls_context_manager() as reader:
+        published = await _query_published_jwks(reader, keyring=keyring)
+    return published if published is not None else (created.public_jwk,)
 
 
-async def get_active_signing_key() -> SigningKey:
-    """Return the cached active RS256 signing key, refreshing off-loop on expiry."""
-    if (
-        _cached_active_key is not None
-        and time.monotonic() < _cached_active_key.expires_at
-    ):
-        return _cached_active_key.value
-    return await _single_flight(_inflight_active_key, _refresh_active_signing_key)
-
-
-async def get_published_jwks() -> tuple[dict[str, str], ...]:
-    """Return verified published JWKs without private-key decryption."""
-    if _cached_jwks is not None and time.monotonic() < _cached_jwks.expires_at:
-        return _cached_jwks.value
-    return await _single_flight(_inflight_jwks, _refresh_published_jwks)
+def clear_signing_key_cache() -> None:
+    """Drop in-process key caches so the next read queries Postgres."""
+    global _last_loaded_active
+    _last_loaded_active = None
+    get_active_signing_key.cache_clear()
+    get_published_jwks.cache_clear()
 
 
 async def warm_signing_key_on_startup() -> None:
@@ -425,7 +392,7 @@ async def stage_signing_key(session: AsyncSession) -> SigningKey:
     existing_staged = (
         await session.execute(
             select(LLMFederationSigningKey.kid).where(
-                LLMFederationSigningKey.status == SigningKeyStatus.STAGED.value,
+                LLMFederationSigningKey.status == SigningKeyStatus.STAGED,
             )
         )
     ).scalar_one_or_none()
@@ -456,7 +423,7 @@ async def promote_staged_signing_key(session: AsyncSession) -> SigningKey:
     staged_row = (
         await session.execute(
             select(LLMFederationSigningKey).where(
-                LLMFederationSigningKey.status == SigningKeyStatus.STAGED.value,
+                LLMFederationSigningKey.status == SigningKeyStatus.STAGED,
             )
         )
     ).scalar_one_or_none()
@@ -482,12 +449,7 @@ async def promote_staged_signing_key(session: AsyncSession) -> SigningKey:
         activated_at=datetime.now(UTC),
     )
     await session.flush()
-    return SigningKey(
-        kid=promoted_key.kid,
-        private_key=promoted_key.private_key,
-        public_jwk=promoted_key.public_jwk,
-        status=SigningKeyStatus.ACTIVE,
-    )
+    return promoted_key
 
 
 async def retire_signing_key(
@@ -499,7 +461,7 @@ async def retire_signing_key(
     """
     await pg_advisory_xact_lock(session, _SIGNING_KEY_LOCK_KEY)
     stmt = select(LLMFederationSigningKey).where(
-        LLMFederationSigningKey.status == SigningKeyStatus.RETIRING.value,
+        LLMFederationSigningKey.status == SigningKeyStatus.RETIRING,
     )
     if kid is not None:
         stmt = stmt.where(LLMFederationSigningKey.kid == kid)
@@ -509,7 +471,7 @@ async def retire_signing_key(
     now = datetime.now(UTC)
     retired_kids: list[str] = []
     for row in rows:
-        row.status = SigningKeyStatus.RETIRED.value
+        row.status = SigningKeyStatus.RETIRED
         row.retired_at = now
         row.encrypted_private_key = None
         row.public_jwk = None
@@ -534,7 +496,9 @@ async def rewrap_signing_keys(
         (
             await session.execute(
                 select(LLMFederationSigningKey)
-                .where(LLMFederationSigningKey.status.in_(_PUBLISHED_STATUS_VALUES))
+                .where(
+                    LLMFederationSigningKey.status.in_(PUBLISHED_SIGNING_KEY_STATUSES)
+                )
                 .order_by(LLMFederationSigningKey.created_at.asc())
             )
         )

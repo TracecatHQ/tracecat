@@ -1,15 +1,4 @@
-"""API-only versioned wrapping keyring and row authentication for LLM federation.
-
-Mirrors ``TemporalPayloadKeyring``: a JSON keyring mapping key IDs to root
-secrets plus ``current_key_id``. Each keyring entry derives two domain-separated
-32-byte HKDF-SHA256 subkeys:
-
-- AES-256-GCM wrapping key for ``llm_federation_signing_key.encrypted_private_key``
-  (with AAD binding the envelope header, ``kid``, and ``public_jwk``).
-- HMAC-SHA256 key for ``llm_federation_signing_key.integrity_mac``, binding
-  ``(kid, status, public_jwk)`` so published JWKS can be verified without
-  touching private key bytes.
-"""
+"""API-only versioned wrapping keyring and row authentication for LLM federation."""
 
 from __future__ import annotations
 
@@ -107,18 +96,17 @@ class FederationWrappingKeyring(BaseModel):
         return secret.get_secret_value().encode("utf-8")
 
 
-def _parse_keyring_json(raw: str) -> FederationWrappingKeyring | None:
-    """Parse JSON keyring and swallow raw ValidationError before returning."""
-    try:
-        return FederationWrappingKeyring.model_validate_json(raw)
-    except ValidationError:
-        return None
-
-
 def resolve_wrapping_keyring() -> FederationWrappingKeyring:
     """Return the active wrapping keyring or fall back on single-tenant installs."""
     if config.TRACECAT__LLM_FEDERATION_KEYRING:
-        parsed = _parse_keyring_json(config.TRACECAT__LLM_FEDERATION_KEYRING)
+        parsed: FederationWrappingKeyring | None = None
+        try:
+            parsed = FederationWrappingKeyring.model_validate_json(
+                config.TRACECAT__LLM_FEDERATION_KEYRING
+            )
+        except ValidationError:
+            pass
+        # Raise after the handler exits so ValidationError is not chained as __context__.
         if parsed is None:
             raise FederationSigningKeyError(
                 "TRACECAT__LLM_FEDERATION_KEYRING is invalid."
@@ -244,6 +232,15 @@ def unwrap_private_key_pem(
         ) from exc
 
 
+def _row_mac_hex(
+    root_secret: bytes, kid: str, status: str, public_jwk: Mapping[str, str]
+) -> str:
+    mac_key = _derive_subkey(root_secret, info=_MAC_KEY_INFO)
+    return hmac.new(
+        mac_key, _row_mac_payload(kid, status, public_jwk), hashlib.sha256
+    ).hexdigest()
+
+
 def compute_row_mac(
     *,
     kid: str,
@@ -253,10 +250,9 @@ def compute_row_mac(
 ) -> str:
     """Return the HMAC-SHA256 tag binding ``(kid, status, public_jwk)``."""
     key_id = keyring.current_key_id
-    mac_key = _derive_subkey(keyring.root_secret_for_key_id(key_id), info=_MAC_KEY_INFO)
-    digest = hmac.new(
-        mac_key, _row_mac_payload(kid, status, public_jwk), hashlib.sha256
-    ).hexdigest()
+    digest = _row_mac_hex(
+        keyring.root_secret_for_key_id(key_id), kid, status, public_jwk
+    )
     return f"{MAC_ENVELOPE_PREFIX}{key_id}:{digest}"
 
 
@@ -281,10 +277,7 @@ def is_row_authentic(
         root_secret = keyring.root_secret_for_key_id(key_id)
     except FederationSigningKeyError:
         return False
-    mac_key = _derive_subkey(root_secret, info=_MAC_KEY_INFO)
-    actual_hex = hmac.new(
-        mac_key, _row_mac_payload(kid, status, public_jwk), hashlib.sha256
-    ).hexdigest()
+    actual_hex = _row_mac_hex(root_secret, kid, status, public_jwk)
     return hmac.compare_digest(actual_hex, expected_hex)
 
 

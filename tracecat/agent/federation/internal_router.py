@@ -1,11 +1,4 @@
-"""Internal route the LLM gateway calls to exchange federated credentials.
-
-When ``TRACECAT__LLM_FEDERATION_KEYRING`` is set, only the API can decrypt or
-authenticate federation signing keys; the gateway delegates exchanges here via
-``TRACECAT__SERVICE_KEY``. While live, a compromised gateway can still trigger
-online exchanges with ``TRACECAT__SERVICE_KEY`` and delete, corrupt, or replay
-previously saved key rows via its shared ``app`` database login.
-"""
+"""Internal route the LLM gateway calls to exchange federated credentials."""
 
 from __future__ import annotations
 
@@ -34,34 +27,36 @@ from tracecat.exceptions import (
 router = APIRouter(tags=["internal-llm-federation"], include_in_schema=False)
 
 
-def _error_response(exc: Exception) -> tuple[int, FederatedErrorDetail]:
-    """Map a typed federation exception to its HTTP status and unified detail."""
+def _error_response(exc: Exception) -> tuple[int, dict[str, object] | str] | None:
+    """Map a typed federation exception to its HTTP status and response detail."""
     match exc:
         case AgentModelNotEnabledError():
             return status.HTTP_403_FORBIDDEN, FederatedErrorDetail(
                 kind="model_not_enabled", message=str(exc)
-            )
+            ).model_dump()
+        case TracecatAuthorizationError():
+            return status.HTTP_403_FORBIDDEN, str(exc)
         case ProviderFederationSettingsError():
             return status.HTTP_400_BAD_REQUEST, FederatedErrorDetail(
                 kind="invalid_settings", message=str(exc), field=exc.field
-            )
+            ).model_dump()
         case TracecatValidationError():
             return status.HTTP_400_BAD_REQUEST, FederatedErrorDetail(
                 kind="invalid_settings", message=str(exc)
-            )
+            ).model_dump()
         case ProviderTokenExchangeError():
             return status.HTTP_502_BAD_GATEWAY, FederatedErrorDetail(
                 kind="provider_exchange_failed",
                 message=exc.reason,
                 provider=exc.provider,
                 retryable=exc.retryable,
-            )
+            ).model_dump()
         case FederationSigningKeyError():
             return status.HTTP_503_SERVICE_UNAVAILABLE, FederatedErrorDetail(
                 kind="signing_key_unavailable", message=str(exc)
-            )
+            ).model_dump()
         case _:
-            raise exc
+            return None
 
 
 @router.post(FEDERATED_CREDENTIALS_PATH)
@@ -94,14 +89,8 @@ async def exchange_federated_credentials(
             organization_id=role.organization_id,
             workspace_id=role.workspace_id,
         )
-    except (
-        AgentModelNotEnabledError,
-        ProviderFederationSettingsError,
-        TracecatValidationError,
-        ProviderTokenExchangeError,
-        FederationSigningKeyError,
-    ) as exc:
-        code, detail = _error_response(exc)
-        raise HTTPException(code, detail.model_dump()) from exc
-    except TracecatAuthorizationError as exc:
-        raise HTTPException(status.HTTP_403_FORBIDDEN, str(exc)) from exc
+    except Exception as exc:
+        if (mapped := _error_response(exc)) is None:
+            raise
+        code, detail = mapped
+        raise HTTPException(code, detail) from exc

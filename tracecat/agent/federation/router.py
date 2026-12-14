@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Response
 
 from tracecat.agent.federation.issuer import ISSUER_PATH_PREFIX, get_issuer_url
 from tracecat.agent.federation.keys import SIGNING_ALGORITHM, get_published_jwks
@@ -29,6 +29,7 @@ async def openid_configuration() -> dict[str, Any]:
 
 
 @router.get("/.well-known/jwks.json")
-async def jwks() -> dict[str, list[dict[str, str]]]:
+async def jwks(response: Response) -> dict[str, list[dict[str, str]]]:
     """Public key set providers use to verify Tracecat assertions."""
+    response.headers["Cache-Control"] = "public, max-age=60"
     return {"keys": list(await get_published_jwks())}

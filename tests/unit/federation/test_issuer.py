@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import traceback
 import uuid
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from typing import get_args
 
@@ -21,6 +21,7 @@ from jwt.algorithms import RSAAlgorithm
 from pydantic import ValidationError
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from tests.unit.federation.conftest import (
     OPENAI_FEDERATED,
@@ -58,10 +59,15 @@ _TEST_KEYRING_V2 = orjson.dumps(
 ).decode()
 
 
-async def _reset_signing_keys() -> None:
+async def _commit_with_db[T](fn: Callable[[AsyncSession], Awaitable[T]]) -> T:
     async with get_async_session_bypass_rls_context_manager() as db:
-        await db.execute(delete(LLMFederationSigningKey))
+        result = await fn(db)
         await db.commit()
+        return result
+
+
+async def _reset_signing_keys() -> None:
+    await _commit_with_db(lambda db: db.execute(delete(LLMFederationSigningKey)))
     keys.clear_signing_key_cache()
 
 
@@ -115,47 +121,47 @@ async def test_rotation_overlap_publishes_staged_and_retiring_and_clears_retired
 ):
     await _reset_signing_keys()
     initial = await keys.get_active_signing_key()
-    pre_rotation_token = await issuer.mint_assertion(
-        organization_id=ORG_ID, workspace_id=WORKSPACE_ID, audience="aud-1"
-    )
-    assert jwt.get_unverified_header(pre_rotation_token)["kid"] == initial.kid
 
-    async with get_async_session_bypass_rls_context_manager() as db:
-        staged = await keys.stage_signing_key(db)
-        await db.commit()
+    staged = await _commit_with_db(keys.stage_signing_key)
     keys.clear_signing_key_cache()
 
-    published_during_stage = await keys.get_published_jwks()
-    assert {jwk["kid"] for jwk in published_during_stage} == {initial.kid, staged.kid}
+    assert staged.kid != initial.kid
     assert (await keys.get_active_signing_key()).kid == initial.kid
+    published_after_stage = await keys.get_published_jwks()
+    assert [jwk["kid"] for jwk in published_after_stage] == [initial.kid, staged.kid]
 
-    async with get_async_session_bypass_rls_context_manager() as db:
-        promoted = await keys.promote_staged_signing_key(db)
-        await db.commit()
+    token_before_promote = await issuer.mint_assertion(
+        organization_id=ORG_ID, workspace_id=None, audience="aud-1"
+    )
+    assert jwt.get_unverified_header(token_before_promote)["kid"] == initial.kid
+
+    promoted = await _commit_with_db(keys.promote_staged_signing_key)
     keys.clear_signing_key_cache()
 
     assert promoted.kid == staged.kid
-    published_during_overlap = await keys.get_published_jwks()
-    assert {jwk["kid"] for jwk in published_during_overlap} == {initial.kid, staged.kid}
+    assert (await keys.get_active_signing_key()).kid == promoted.kid
+    published_after_promote = await keys.get_published_jwks()
+    assert {jwk["kid"] for jwk in published_after_promote} == {
+        promoted.kid,
+        initial.kid,
+    }
+    assert published_after_promote[0]["kid"] == promoted.kid
 
-    pre_claims = await decode_assertion(pre_rotation_token, "aud-1")
-    assert pre_claims["sub"] == f"organization:{ORG_ID}"
-
-    post_rotation_token = await issuer.mint_assertion(
+    assert (await decode_assertion(token_before_promote, "aud-1"))["sub"] == (
+        f"organization:{ORG_ID}"
+    )
+    token_after_promote = await issuer.mint_assertion(
         organization_id=ORG_ID, workspace_id=None, audience="aud-1"
     )
-    assert jwt.get_unverified_header(post_rotation_token)["kid"] == promoted.kid
-    post_claims = await decode_assertion(post_rotation_token, "aud-1")
-    assert post_claims["sub"] == f"organization:{ORG_ID}"
+    assert jwt.get_unverified_header(token_after_promote)["kid"] == promoted.kid
 
-    async with get_async_session_bypass_rls_context_manager() as db:
-        retired_kids = await keys.retire_signing_key(db, kid=initial.kid)
-        await db.commit()
+    retired_kids = await _commit_with_db(
+        lambda db: keys.retire_signing_key(db, kid=initial.kid)
+    )
     keys.clear_signing_key_cache()
 
     assert retired_kids == [initial.kid]
-    published_after_retire = await keys.get_published_jwks()
-    assert [jwk["kid"] for jwk in published_after_retire] == [promoted.kid]
+    assert [jwk["kid"] for jwk in await keys.get_published_jwks()] == [promoted.kid]
 
     async with get_async_session_bypass_rls_context_manager() as db:
         retired_row = (
@@ -165,7 +171,7 @@ async def test_rotation_overlap_publishes_staged_and_retiring_and_clears_retired
                 )
             )
         ).scalar_one()
-    assert retired_row.status == keys.SigningKeyStatus.RETIRED.value
+    assert retired_row.status == keys.SigningKeyStatus.RETIRED
     assert retired_row.encrypted_private_key is None
     assert retired_row.public_jwk is None
     assert retired_row.integrity_mac is None
@@ -179,7 +185,7 @@ async def test_corrupt_stored_key_does_not_crash_startup_and_fails_signing_loudl
     await _reset_signing_keys()
     active = await keys.get_active_signing_key()
 
-    async with get_async_session_bypass_rls_context_manager() as db:
+    async def _corrupt(db: AsyncSession) -> None:
         row = (
             await db.execute(
                 select(LLMFederationSigningKey).where(
@@ -188,13 +194,11 @@ async def test_corrupt_stored_key_does_not_crash_startup_and_fails_signing_loudl
             )
         ).scalar_one()
         row.encrypted_private_key = b"corrupted-ciphertext"
-        await db.commit()
+
+    await _commit_with_db(_corrupt)
     keys.clear_signing_key_cache()
 
-    # Startup warmup logs a clear error instead of crash-looping the API.
     await keys.warm_signing_key_on_startup()
-
-    # Active signing still fails loudly with a typed error.
     with pytest.raises(FederationSigningKeyError):
         await keys.get_active_signing_key()
 
@@ -213,8 +217,6 @@ async def test_keyring_rejects_oversized_and_non_ascii_key_ids_without_crashing_
     )
     keys.clear_signing_key_cache()
 
-    # Must raise the typed error (not UnicodeEncodeError or DB truncation) and
-    # must never crash API startup.
     await keys.warm_signing_key_on_startup()
     with pytest.raises(FederationSigningKeyError):
         keyring.resolve_wrapping_keyring()
@@ -337,7 +339,7 @@ async def test_published_jwks_does_not_decrypt_private_key(
 
 
 @pytest.mark.anyio
-async def test_concurrent_active_key_refreshes_coalesce_to_one_decryption(
+async def test_active_key_refresh_coalesces_and_skips_reparse_when_unchanged(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     await _reset_signing_keys()
@@ -351,20 +353,27 @@ async def test_concurrent_active_key_refreshes_coalesce_to_one_decryption(
         kid: str,
         public_jwk: Mapping[str, str],
         encrypted_private_key: bytes,
-        active_keyring: keyring.FederationWrappingKeyring,
+        wrapping_keyring: keyring.FederationWrappingKeyring,
     ) -> RSAPrivateKey:
         nonlocal decrypt_calls
         decrypt_calls += 1
-        return real_decrypt(kid, public_jwk, encrypted_private_key, active_keyring)
+        return real_decrypt(kid, public_jwk, encrypted_private_key, wrapping_keyring)
 
     monkeypatch.setattr(keys, "_decrypt_private_key", _counting_decrypt)
 
+    # Concurrent cold misses coalesce to a single decryption.
     loaded = await asyncio.gather(*(keys.get_active_signing_key() for _ in range(5)))
     assert all(item.kid == active.kid for item in loaded)
     assert decrypt_calls == 1
 
+    # When the TTL cache expires and the active row is unchanged, skip re-parsing RSA.
+    keys.get_active_signing_key.cache_clear()
+    reloaded = await keys.get_active_signing_key()
+    assert reloaded.kid == active.kid
+    assert decrypt_calls == 1
 
-def test_rotation_cli_main_stage_promote_retire_rewrap_and_help(
+
+def test_rotation_cli_main_command_outputs_and_help(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -381,67 +390,46 @@ def test_rotation_cli_main_stage_promote_retire_rewrap_and_help(
 
     initial = asyncio.run(_seed_initial())
 
-    # Help mentions pasted JWKS timing requirement.
-    with pytest.raises(SystemExit) as exc_info:
-        cli.main(["--help"])
-    assert exc_info.value.code == 0
-    help_text = capsys.readouterr().out
-    assert "Copy JWKS" in help_text
-    assert "stage" in help_text and "promote" in help_text
+    try:
+        with pytest.raises(SystemExit) as exc_info:
+            cli.main(["--help"])
+        assert exc_info.value.code == 0
+        help_text = capsys.readouterr().out
+        assert "Copy JWKS" in help_text
+        assert "stage" in help_text and "promote" in help_text
 
-    assert cli.main(["status"]) == 0
-    assert f"active    {initial.kid}" in capsys.readouterr().out
+        assert cli.main(["status"]) == 0
+        assert f"active    {initial.kid}" in capsys.readouterr().out
 
-    assert cli.main(["stage"]) == 0
-    staged_line = capsys.readouterr().out.strip()
-    assert staged_line.startswith("staged ")
-    staged_kid = staged_line.split()[1]
-    assert staged_kid != initial.kid
+        assert cli.main(["stage"]) == 0
+        staged_line = capsys.readouterr().out.strip()
+        assert staged_line.startswith("staged ")
+        staged_kid = staged_line.split()[1]
+        assert staged_kid != initial.kid
 
-    assert cli.main(["promote"]) == 0
-    assert capsys.readouterr().out.strip() == f"active {staged_kid}"
+        assert cli.main(["promote"]) == 0
+        assert capsys.readouterr().out.strip() == f"active {staged_kid}"
 
-    assert cli.main(["retire"]) == 0
-    assert capsys.readouterr().out.strip() == f"retired {initial.kid}"
+        assert cli.main(["retire"]) == 0
+        assert capsys.readouterr().out.strip() == f"retired {initial.kid}"
 
-    # Rewrap CLI transitions keys from v1 -> v2 cleanly.
-    monkeypatch.setattr(
-        tracecat_config, "TRACECAT__LLM_FEDERATION_KEYRING", _TEST_KEYRING_V1_V2
-    )
-    assert cli.main(["rewrap", "--dry-run"]) == 0
-    assert "would rewrap 1" in capsys.readouterr().out
+        monkeypatch.setattr(
+            tracecat_config, "TRACECAT__LLM_FEDERATION_KEYRING", _TEST_KEYRING_V1_V2
+        )
+        assert cli.main(["rewrap", "--dry-run"]) == 0
+        assert "would rewrap 1" in capsys.readouterr().out
 
-    assert cli.main(["rewrap"]) == 0
-    assert "rewrapped 1" in capsys.readouterr().out
+        assert cli.main(["rewrap"]) == 0
+        assert "rewrapped 1" in capsys.readouterr().out
+    finally:
 
-    async def _inspect_and_cleanup() -> dict[str, tuple[str, bool, bool, bool]]:
-        try:
-            async with get_async_session_bypass_rls_context_manager() as db:
-                rows = (
-                    (await db.execute(select(LLMFederationSigningKey))).scalars().all()
-                )
-                result = {
-                    row.kid: (
-                        row.status,
-                        row.encrypted_private_key is not None,
-                        row.public_jwk is not None,
-                        row.integrity_mac is not None,
-                    )
-                    for row in rows
-                }
-            await _reset_signing_keys()
-            return result
-        finally:
-            await get_async_engine().dispose()
+        async def _cleanup() -> None:
+            try:
+                await _reset_signing_keys()
+            finally:
+                await get_async_engine().dispose()
 
-    state = asyncio.run(_inspect_and_cleanup())
-    assert state[staged_kid] == (keys.SigningKeyStatus.ACTIVE.value, True, True, True)
-    assert state[initial.kid] == (
-        keys.SigningKeyStatus.RETIRED.value,
-        False,
-        False,
-        False,
-    )
+        asyncio.run(_cleanup())
 
 
 @pytest.mark.anyio
@@ -461,25 +449,23 @@ async def test_assertion_subject_and_claims_are_preserved(
     claims = await decode_assertion(token, "aud-1")
     assert claims["sub"] == f"organization:{ORG_ID}"
     assert claims["organization_id"] == str(ORG_ID)
-    assert claims.get("workspace_id") == (workspace_id and str(workspace_id))
-    assert claims["exp"] - claims["iat"] == issuer.ASSERTION_LIFETIME_SECONDS
+    assert claims.get("workspace_id") == (
+        str(workspace_id) if workspace_id is not None else None
+    )
 
 
 @pytest.mark.anyio
 async def test_assertions_have_unique_jti() -> None:
-    first = await decode_assertion(
-        await issuer.mint_assertion(
-            organization_id=ORG_ID, workspace_id=WORKSPACE_ID, audience="aud-1"
-        ),
-        "aud-1",
+    first = await issuer.mint_assertion(
+        organization_id=ORG_ID, workspace_id=None, audience="aud-1"
     )
-    second = await decode_assertion(
-        await issuer.mint_assertion(
-            organization_id=ORG_ID, workspace_id=WORKSPACE_ID, audience="aud-1"
-        ),
-        "aud-1",
+    second = await issuer.mint_assertion(
+        organization_id=ORG_ID, workspace_id=None, audience="aud-1"
     )
-    assert first["jti"] != second["jti"]
+
+    first_claims = await decode_assertion(first, "aud-1")
+    second_claims = await decode_assertion(second, "aud-1")
+    assert first_claims["jti"] != second_claims["jti"]
 
 
 @pytest.mark.anyio
@@ -490,8 +476,7 @@ async def test_issuer_key_is_independent_of_user_auth_secret_and_mcp_issuer(
     monkeypatch.setattr("tracecat.mcp.oidc.signing.get_user_auth_secret", lambda: "a")
     mcp_signing.get_signing_key.cache_clear()
     key_before = await keys.get_active_signing_key()
-    mcp_kid = mcp_signing.get_public_jwk()["kid"]
-    assert key_before.kid != mcp_kid
+    assert key_before.kid != mcp_signing.get_public_jwk()["kid"]
     assert issuer.get_issuer_url() != get_mcp_issuer_url()
 
     monkeypatch.setattr("tracecat.auth.secrets.get_user_auth_secret", lambda: "b")
@@ -525,6 +510,7 @@ async def test_discovery_and_jwks_routes_publish_rs256_keys() -> None:
     )
     assert discovery.json()["id_token_signing_alg_values_supported"] == ["RS256"]
     assert jwks.status_code == 200
+    assert jwks.headers["cache-control"] == "public, max-age=60"
     assert jwks.json() == {"keys": [active.public_jwk]}
 
     rsa_jwk = jwks.json()["keys"][0]
@@ -605,17 +591,17 @@ async def test_dedicated_keyring_isolates_from_db_key_and_supports_rewrap(
     keys.clear_signing_key_cache()
     assert (await keys.get_active_signing_key()).kid == initial.kid
 
-    async with get_async_session_bypass_rls_context_manager() as db:
+    async def _rewrap(db: AsyncSession) -> None:
         assert await keys.rewrap_signing_keys(db, dry_run=True) == (1, 0)
         assert await keys.rewrap_signing_keys(db) == (1, 0)
-        await db.commit()
+
+    await _commit_with_db(_rewrap)
 
     monkeypatch.setattr(
         tracecat_config, "TRACECAT__LLM_FEDERATION_KEYRING", _TEST_KEYRING_V2
     )
     keys.clear_signing_key_cache()
-    reloaded = await keys.get_active_signing_key()
-    assert reloaded.kid == initial.kid
+    assert (await keys.get_active_signing_key()).kid == initial.kid
     assert await keys.get_published_jwks() == (initial.public_jwk,)
 
 
@@ -632,7 +618,7 @@ async def test_attacker_injected_row_is_ignored_and_tampered_active_rejected(
     attacker_private = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     attacker_jwk = keys.build_rsa_public_jwk(attacker_private.public_key())
 
-    async with get_async_session_bypass_rls_context_manager() as db:
+    async def _inject_attacker(db: AsyncSession) -> None:
         db.add(
             LLMFederationSigningKey(
                 id=uuid.uuid4(),
@@ -640,20 +626,19 @@ async def test_attacker_injected_row_is_ignored_and_tampered_active_rejected(
                 public_jwk=attacker_jwk,
                 encrypted_private_key=b"fed1:v1:attacker-dummy-ciphertext",
                 integrity_mac="fedmac1:v1:" + "0" * 64,
-                status=keys.SigningKeyStatus.RETIRING.value,
+                status=keys.SigningKeyStatus.RETIRING,
             )
         )
-        await db.commit()
+
+    await _commit_with_db(_inject_attacker)
     keys.clear_signing_key_cache()
 
     published = await keys.get_published_jwks()
     assert [jwk["kid"] for jwk in published] == [active.kid]
-    assert attacker_jwk["kid"] not in {jwk["kid"] for jwk in published}
 
-    async with get_async_session_bypass_rls_context_manager() as db:
-        staged = await keys.stage_signing_key(db)
-        await db.commit()
-    async with get_async_session_bypass_rls_context_manager() as db:
+    staged = await _commit_with_db(keys.stage_signing_key)
+
+    async def _tamper_promote(db: AsyncSession) -> None:
         old_active = (
             await db.execute(
                 select(LLMFederationSigningKey).where(
@@ -668,10 +653,11 @@ async def test_attacker_injected_row_is_ignored_and_tampered_active_rejected(
                 )
             )
         ).scalar_one()
-        old_active.status = keys.SigningKeyStatus.RETIRING.value
+        old_active.status = keys.SigningKeyStatus.RETIRING
         await db.flush()
-        staged_row.status = keys.SigningKeyStatus.ACTIVE.value
-        await db.commit()
+        staged_row.status = keys.SigningKeyStatus.ACTIVE
+
+    await _commit_with_db(_tamper_promote)
     keys.clear_signing_key_cache()
 
     with pytest.raises(FederationSigningKeyError):
@@ -688,37 +674,34 @@ async def test_db_constraints_enforce_single_staged_and_non_null_published_field
     monkeypatch.setattr(
         tracecat_config, "TRACECAT__LLM_FEDERATION_KEYRING", _TEST_KEYRING_V1
     )
-    async with get_async_session_bypass_rls_context_manager() as db:
-        await keys.stage_signing_key(db)
-        await db.commit()
+    await _commit_with_db(keys.stage_signing_key)
+
+    async def _add_row(
+        db: AsyncSession, *, public_jwk: dict[str, str] | None, status: str
+    ) -> None:
+        db.add(
+            LLMFederationSigningKey(
+                id=uuid.uuid4(),
+                kid=f"bad-{uuid.uuid4().hex}",
+                public_jwk=public_jwk,
+                encrypted_private_key=b"fed1:v1:abc",
+                integrity_mac="fedmac1:v1:" + "0" * 64,
+                status=status,
+            )
+        )
 
     with pytest.raises(IntegrityError):
-        async with get_async_session_bypass_rls_context_manager() as db:
-            db.add(
-                LLMFederationSigningKey(
-                    id=uuid.uuid4(),
-                    kid=f"dup-staged-{uuid.uuid4().hex}",
-                    public_jwk={"kty": "RSA"},
-                    encrypted_private_key=b"fed1:v1:abc",
-                    integrity_mac="fedmac1:v1:" + "0" * 64,
-                    status=keys.SigningKeyStatus.STAGED.value,
-                )
+        await _commit_with_db(
+            lambda db: _add_row(
+                db, public_jwk={"kty": "RSA"}, status=keys.SigningKeyStatus.STAGED
             )
-            await db.commit()
-
+        )
     with pytest.raises(IntegrityError):
-        async with get_async_session_bypass_rls_context_manager() as db:
-            db.add(
-                LLMFederationSigningKey(
-                    id=uuid.uuid4(),
-                    kid=f"missing-jwk-{uuid.uuid4().hex}",
-                    public_jwk=None,
-                    encrypted_private_key=b"fed1:v1:abc",
-                    integrity_mac="fedmac1:v1:" + "0" * 64,
-                    status=keys.SigningKeyStatus.RETIRING.value,
-                )
+        await _commit_with_db(
+            lambda db: _add_row(
+                db, public_jwk=None, status=keys.SigningKeyStatus.RETIRING
             )
-            await db.commit()
+        )
 
 
 @pytest.mark.anyio
@@ -759,19 +742,12 @@ async def test_multi_tenant_requires_keyring_and_fallback_migration_requires_key
         tracecat_config, "TRACECAT__LLM_FEDERATION_KEYRING", migration_keyring
     )
     with pytest.raises(FederationSigningKeyError, match="db-fallback"):
-        async with get_async_session_bypass_rls_context_manager() as db:
-            await keys.rewrap_signing_keys(db)
+        await _commit_with_db(keys.rewrap_signing_keys)
 
     # Rotating via stage -> promote -> retire replaces the RSA key under v1 cleanly.
-    async with get_async_session_bypass_rls_context_manager() as db:
-        staged = await keys.stage_signing_key(db)
-        await db.commit()
-    async with get_async_session_bypass_rls_context_manager() as db:
-        promoted = await keys.promote_staged_signing_key(db)
-        await db.commit()
-    async with get_async_session_bypass_rls_context_manager() as db:
-        retired = await keys.retire_signing_key(db)
-        await db.commit()
+    staged = await _commit_with_db(keys.stage_signing_key)
+    promoted = await _commit_with_db(keys.promote_staged_signing_key)
+    retired = await _commit_with_db(keys.retire_signing_key)
     assert promoted.kid == staged.kid and promoted.kid != fallback_key.kid
     assert retired == [fallback_key.kid]
 

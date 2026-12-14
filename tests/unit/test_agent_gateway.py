@@ -1553,45 +1553,18 @@ async def test_federated_credential_route_failure_is_platform_owned(
     assert classification.owner is RuntimeErrorOwner.PLATFORM
 
 
-@pytest.mark.anyio
-async def test_concurrent_federated_cache_miss_coalesces_exchange(
+async def _run_concurrent_misses(
     monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Concurrent callers on a cold cache perform a single federated exchange."""
+    fetch: Callable[..., Awaitable[FederatedCredentialsResponse]],
+    *,
+    started: asyncio.Event,
+    release: asyncio.Event,
+    return_exceptions: bool = False,
+) -> tuple[uuid.UUID, uuid.UUID, uuid.UUID, list[Any]]:
     workspace_id = uuid.uuid4()
     organization_id = uuid.uuid4()
     catalog_id = uuid.uuid4()
-    exchange_calls = 0
-    started = asyncio.Event()
-    release = asyncio.Event()
-
-    @asynccontextmanager
-    async def _session() -> AsyncIterator[object]:
-        yield object()
-
-    async def _catalog_creds(
-        session: object, *, role: object, catalog_id: uuid.UUID
-    ) -> dict[str, str]:
-        del session, role, catalog_id
-        return dict(_OPENAI_FEDERATED)
-
-    async def _fetch(**_: object) -> FederatedCredentialsResponse:
-        nonlocal exchange_calls
-        exchange_calls += 1
-        started.set()
-        await release.wait()
-        return FederatedCredentialsResponse(
-            credentials={"OPENAI_API_KEY": "exchanged-once"}, expires_in=600
-        )
-
-    monkeypatch.setattr(
-        "tracecat.agent.gateway.get_async_session_context_manager", _session
-    )
-    monkeypatch.setattr(
-        "tracecat.agent.gateway.get_catalog_credentials", _catalog_creds
-    )
-    monkeypatch.setattr("tracecat.agent.gateway.fetch_federated_credentials", _fetch)
-
+    _patch_federated_exchange(monkeypatch, fetch)
     task_one = asyncio.create_task(
         get_provider_credentials(
             workspace_id=workspace_id,
@@ -1611,10 +1584,40 @@ async def test_concurrent_federated_cache_miss_coalesces_exchange(
     )
     await asyncio.sleep(0)
     release.set()
+    results = list(
+        await asyncio.gather(task_one, task_two, return_exceptions=return_exceptions)
+    )
+    return workspace_id, organization_id, catalog_id, results
 
-    first, second = await asyncio.gather(task_one, task_two)
-    assert first == {**_OPENAI_FEDERATED, "OPENAI_API_KEY": "exchanged-once"}
-    assert second == first
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("token_value", "expires_in"),
+    [("exchanged-once", 600), ("ephemeral", 0)],
+)
+async def test_concurrent_federated_cache_miss_coalesces_exchange(
+    monkeypatch: pytest.MonkeyPatch,
+    token_value: str,
+    expires_in: int,
+) -> None:
+    """Concurrent callers on a cold cache share one exchange (cached or ephemeral)."""
+    exchange_calls = 0
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def _fetch(**_: object) -> FederatedCredentialsResponse:
+        nonlocal exchange_calls
+        exchange_calls += 1
+        started.set()
+        await release.wait()
+        return FederatedCredentialsResponse(
+            credentials={"OPENAI_API_KEY": token_value}, expires_in=expires_in
+        )
+
+    _, _, _, results = await _run_concurrent_misses(
+        monkeypatch, _fetch, started=started, release=release
+    )
+    assert results == [{**_OPENAI_FEDERATED, "OPENAI_API_KEY": token_value}] * 2
     assert exchange_calls == 1
 
 
@@ -1682,9 +1685,6 @@ async def test_concurrent_cold_cache_failure_shares_one_exchange_and_recovers(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Concurrent callers share a failing exchange and a later call retries fresh."""
-    workspace_id = uuid.uuid4()
-    organization_id = uuid.uuid4()
-    catalog_id = uuid.uuid4()
     exchange_calls = 0
     started = asyncio.Event()
     release = asyncio.Event()
@@ -1702,29 +1702,9 @@ async def test_concurrent_cold_cache_failure_shares_one_exchange_and_recovers(
             credentials={"OPENAI_API_KEY": "recovered"}, expires_in=600
         )
 
-    _patch_federated_exchange(monkeypatch, _fetch)
-
-    task_one = asyncio.create_task(
-        get_provider_credentials(
-            workspace_id=workspace_id,
-            organization_id=organization_id,
-            provider="openai",
-            catalog_id=catalog_id,
-        )
+    workspace_id, organization_id, catalog_id, results = await _run_concurrent_misses(
+        monkeypatch, _fetch, started=started, release=release, return_exceptions=True
     )
-    await started.wait()
-    task_two = asyncio.create_task(
-        get_provider_credentials(
-            workspace_id=workspace_id,
-            organization_id=organization_id,
-            provider="openai",
-            catalog_id=catalog_id,
-        )
-    )
-    await asyncio.sleep(0)
-    release.set()
-
-    results = await asyncio.gather(task_one, task_two, return_exceptions=True)
     assert all(isinstance(r, ProxyException) and r.code == "503" for r in results)
     assert exchange_calls == 1
 
@@ -1737,52 +1717,3 @@ async def test_concurrent_cold_cache_failure_shares_one_exchange_and_recovers(
     )
     assert recovered == {**_OPENAI_FEDERATED, "OPENAI_API_KEY": "recovered"}
     assert exchange_calls == 2
-
-
-@pytest.mark.anyio
-async def test_concurrent_uncacheable_exchange_shares_single_result(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Concurrent callers share one exchange even when the token TTL is uncacheable."""
-    workspace_id = uuid.uuid4()
-    organization_id = uuid.uuid4()
-    catalog_id = uuid.uuid4()
-    exchange_calls = 0
-    started = asyncio.Event()
-    release = asyncio.Event()
-
-    async def _fetch(**_: object) -> FederatedCredentialsResponse:
-        nonlocal exchange_calls
-        exchange_calls += 1
-        started.set()
-        await release.wait()
-        return FederatedCredentialsResponse(
-            credentials={"OPENAI_API_KEY": "ephemeral"}, expires_in=0
-        )
-
-    _patch_federated_exchange(monkeypatch, _fetch)
-
-    task_one = asyncio.create_task(
-        get_provider_credentials(
-            workspace_id=workspace_id,
-            organization_id=organization_id,
-            provider="openai",
-            catalog_id=catalog_id,
-        )
-    )
-    await started.wait()
-    task_two = asyncio.create_task(
-        get_provider_credentials(
-            workspace_id=workspace_id,
-            organization_id=organization_id,
-            provider="openai",
-            catalog_id=catalog_id,
-        )
-    )
-    await asyncio.sleep(0)
-    release.set()
-
-    first, second = await asyncio.gather(task_one, task_two)
-    assert first == {**_OPENAI_FEDERATED, "OPENAI_API_KEY": "ephemeral"}
-    assert second == first
-    assert exchange_calls == 1

@@ -46,8 +46,8 @@ from tracecat.agent.exceptions import (
     ProviderKeyCheckErrorCode,
 )
 from tracecat.agent.federation.credentials import (
-    field_auth_method,
-    get_federated_provider,
+    FEDERATED_PROVIDERS,
+    invalidate_cached_provider_tokens,
     prepare_credentials_for_save,
     require_federated_provider,
     stored_auth_method,
@@ -143,9 +143,10 @@ _DEFAULT_MODEL_CATALOG_ID_SETTING_KEY = "agent_default_model_catalog_id"
 def _with_field_auth_methods(
     config: ProviderCredentialConfig,
 ) -> ProviderCredentialConfig:
+    spec = FEDERATED_PROVIDERS.get(config.provider)
     fields = [
         field.model_copy(
-            update={"auth_method": field_auth_method(config.provider, field.key)}
+            update={"auth_method": spec.field_auth_method(field.key) if spec else None}
         )
         for field in config.fields
     ]
@@ -258,7 +259,7 @@ class AgentManagementService(BaseOrgService):
         config = _with_field_auth_methods(PROVIDER_CREDENTIAL_CONFIGS[provider])
         return ProviderCredentialConfigRead(
             **config.model_dump(),
-            supports_workload_identity=get_federated_provider(provider) is not None,
+            supports_workload_identity=provider in FEDERATED_PROVIDERS,
             auth_method=await self._stored_auth_method_for_display(provider),
         )
 
@@ -266,7 +267,7 @@ class AgentManagementService(BaseOrgService):
         self, provider: str
     ) -> ProviderAuthMethod | None:
         """Return the stored method for dialog display; None if unset or unreadable."""
-        if get_federated_provider(provider) is None:
+        if provider not in FEDERATED_PROVIDERS:
             return None
         try:
             stored = await self.get_provider_credentials(provider)
@@ -282,7 +283,7 @@ class AgentManagementService(BaseOrgService):
         self, provider: str, secret: OrganizationSecret
     ) -> ProviderAuthMethod:
         """Infer the stored auth method on update; fails loudly if secret is corrupt."""
-        if get_federated_provider(provider) is None:
+        if provider not in FEDERATED_PROVIDERS:
             return "api_key"
         decrypted = self.secrets_service.decrypt_keys(secret.encrypted_keys)
         stored = {kv.key: kv.value.get_secret_value() for kv in decrypted}
@@ -369,6 +370,7 @@ class AgentManagementService(BaseOrgService):
             tags={"provider": params.provider, "type": "agent-credentials"},
         )
         await self.secrets_service.create_org_secret(create_params)
+        invalidate_cached_provider_tokens(self.organization_id, params.provider)
         await self._refresh_gateway_provider_catalog_best_effort(params.provider)
         await self._auto_grant_provider_access(params.provider)
         return await self.secrets_service.get_org_secret_by_name(secret_name)
@@ -399,6 +401,7 @@ class AgentManagementService(BaseOrgService):
             submitted=params.credentials if params.auth_method is None else None,
         )
         await self.secrets_service.update_org_secret(secret, SecretUpdate(keys=keys))
+        invalidate_cached_provider_tokens(self.organization_id, provider)
         await self._refresh_gateway_provider_catalog_best_effort(provider)
         await self._auto_grant_provider_access(provider)
         return secret
@@ -720,6 +723,7 @@ class AgentManagementService(BaseOrgService):
         try:
             secret = await self.secrets_service.get_org_secret_by_name(secret_name)
             await self.secrets_service.delete_org_secret(secret)
+            invalidate_cached_provider_tokens(self.organization_id, provider)
             await self._auto_revoke_provider_access(provider)
         except TracecatNotFoundError:
             logger.warning(

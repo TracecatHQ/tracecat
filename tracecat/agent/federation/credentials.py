@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
+import time
+from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
+from typing import Final
 
 import httpx
 
@@ -33,6 +37,49 @@ _AZURE_REGISTRATION_HINT = (
     "In Microsoft Entra, open your app registration › Certificates & secrets › "
     "Federated credentials and add an Other issuer credential with these values."
 )
+_TOKEN_EXPIRY_MARGIN_SECONDS: Final[float] = 30.0
+_MAX_TOKEN_CACHE_ENTRIES: Final[int] = 1024
+
+type _TokenCacheKey = tuple[OrganizationID, str, FederationSettings]
+
+
+@dataclass(frozen=True, slots=True)
+class _CachedToken:
+    token: str
+    expires_at: float
+
+
+_token_cache: OrderedDict[_TokenCacheKey, _CachedToken] = OrderedDict()
+_inflight_tokens: dict[_TokenCacheKey, asyncio.Task[FederatedCredentialsResponse]] = {}
+_token_cache_generation: dict[tuple[OrganizationID, str], int] = {}
+
+
+def invalidate_cached_provider_tokens(
+    organization_id: OrganizationID, provider: str
+) -> None:
+    """Drop cached exchanged tokens for ``(organization_id, provider)``."""
+    scope = (organization_id, provider)
+    _token_cache_generation[scope] = _token_cache_generation.get(scope, 0) + 1
+    for key in [
+        k for k in _token_cache if k[0] == organization_id and k[1] == provider
+    ]:
+        _token_cache.pop(key, None)
+
+
+def clear_token_cache() -> None:
+    """Drop all cached and in-flight exchanged tokens (tests)."""
+    _token_cache.clear()
+    _inflight_tokens.clear()
+    _token_cache_generation.clear()
+
+
+def _release_inflight_token(
+    key: _TokenCacheKey, task: asyncio.Task[FederatedCredentialsResponse]
+) -> None:
+    if _inflight_tokens.get(key) is task:
+        _inflight_tokens.pop(key, None)
+    if not task.cancelled():
+        task.exception()
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,16 +134,38 @@ class FederatedProviderSpec[S: FederationSettings]:
             )
         return self.parse_settings(credentials)
 
-    def require_opted_in_and_parse(
-        self, provider: str, credentials: Mapping[str, str]
-    ) -> S:
-        """Single runtime gate: require opt-in, validate, and parse into ``S``."""
-        if not self.is_opted_in(credentials):
-            raise ProviderFederationSettingsError(
-                f"{_label(provider)} credentials do not use workload identity.",
-                field=self.trigger_field,
+    async def _exchange_and_cache(
+        self,
+        cache_key: _TokenCacheKey,
+        settings: S,
+        *,
+        organization_id: OrganizationID,
+        workspace_id: WorkspaceID | None,
+        generation: int,
+    ) -> FederatedCredentialsResponse:
+        assertion = await mint_assertion(
+            organization_id=organization_id,
+            workspace_id=workspace_id,
+            audience=self.audience,
+        )
+        exchanged = await self.exchange(settings, assertion)
+        if (
+            exchanged.expires_in is not None
+            and exchanged.expires_in > _TOKEN_EXPIRY_MARGIN_SECONDS
+            and _token_cache_generation.get((organization_id, cache_key[1]), 0)
+            == generation
+        ):
+            _token_cache[cache_key] = _CachedToken(
+                token=exchanged.token,
+                expires_at=time.monotonic() + exchanged.expires_in,
             )
-        return self.validate_and_parse(provider, credentials)
+            _token_cache.move_to_end(cache_key)
+            while len(_token_cache) > _MAX_TOKEN_CACHE_ENTRIES:
+                _token_cache.popitem(last=False)
+        return FederatedCredentialsResponse(
+            credentials={self.token_field: exchanged.token},
+            expires_in=exchanged.expires_in,
+        )
 
     async def resolve(
         self,
@@ -106,18 +175,41 @@ class FederatedProviderSpec[S: FederationSettings]:
         organization_id: OrganizationID,
         workspace_id: WorkspaceID | None,
     ) -> FederatedCredentialsResponse:
-        """Validate once, mint an RS256 assertion, and exchange it for a token."""
-        settings = self.require_opted_in_and_parse(provider, credentials)
-        assertion = await mint_assertion(
-            organization_id=organization_id,
-            workspace_id=workspace_id,
-            audience=self.audience,
-        )
-        exchanged = await self.exchange(settings, assertion)
-        return FederatedCredentialsResponse(
-            credentials={self.token_field: exchanged.token},
-            expires_in=exchanged.expires_in,
-        )
+        """Validate once, returning a cached org token or exchanging on miss."""
+        if not self.is_opted_in(credentials):
+            raise ProviderFederationSettingsError(
+                f"{_label(provider)} credentials do not use workload identity.",
+                field=self.trigger_field,
+            )
+        settings = self.validate_and_parse(provider, credentials)
+        cache_key: _TokenCacheKey = (organization_id, provider, settings)
+        now = time.monotonic()
+        if (cached := _token_cache.get(cache_key)) is not None:
+            if now < cached.expires_at - _TOKEN_EXPIRY_MARGIN_SECONDS:
+                _token_cache.move_to_end(cache_key)
+                return FederatedCredentialsResponse(
+                    credentials={self.token_field: cached.token},
+                    expires_in=max(1, int(cached.expires_at - now)),
+                )
+            _token_cache.pop(cache_key, None)
+
+        task = _inflight_tokens.get(cache_key)
+        if task is None or task.done():
+            generation = _token_cache_generation.get((organization_id, provider), 0)
+            task = asyncio.create_task(
+                self._exchange_and_cache(
+                    cache_key,
+                    settings,
+                    organization_id=organization_id,
+                    workspace_id=workspace_id,
+                    generation=generation,
+                )
+            )
+            _inflight_tokens[cache_key] = task
+            task.add_done_callback(
+                lambda done, k=cache_key: _release_inflight_token(k, done)
+            )
+        return await asyncio.shield(task)
 
 
 type AnyFederatedProviderSpec = (
@@ -203,11 +295,6 @@ def _label(provider: str) -> str:
     return PROVIDER_CREDENTIAL_CONFIGS[provider].label
 
 
-def get_federated_provider(provider: str) -> AnyFederatedProviderSpec | None:
-    """Return the provider's federation spec, or None when unsupported."""
-    return FEDERATED_PROVIDERS.get(provider)
-
-
 def require_federated_provider(provider: str) -> AnyFederatedProviderSpec:
     """Return the provider's federation spec, or raise when unsupported."""
     if (spec := FEDERATED_PROVIDERS.get(provider)) is None:
@@ -217,40 +304,40 @@ def require_federated_provider(provider: str) -> AnyFederatedProviderSpec:
     return spec
 
 
-def field_auth_method(provider: str, key: str) -> ProviderAuthMethod | None:
-    """Return the auth method a credential field belongs to; None when shared."""
-    if (spec := FEDERATED_PROVIDERS.get(provider)) is None:
-        return None
-    return spec.field_auth_method(key)
-
-
-def _is_official_provider_base_url(provider: str, base_url: str) -> bool:
-    """Return whether ``base_url`` uses HTTPS on the provider's official host."""
-    if (check := PROVIDER_KEY_CHECKS.get(provider)) is None:
-        return False
-    try:
-        url = httpx.URL(base_url.strip())
-    except httpx.InvalidURL:
-        return False
-    host = url.host.lower()
-    if url.scheme != "https" or url.port is not None or not host:
-        return False
-    return any(
-        host == allowed or (allowed.startswith("*.") and host.endswith(allowed[1:]))
-        for allowed in check.official_hosts
-    )
-
-
-def ensure_federated_base_url(provider: str, base_url: str | None) -> None:
+def ensure_federated_base_url(
+    provider: str, base_url: str | Mapping[str, str] | None
+) -> None:
     """Federated tokens are only ever sent to the provider's own API host.
 
     Raises:
         ProviderFederationSettingsError: ``base_url`` is not an official host.
     """
     check = PROVIDER_KEY_CHECKS.get(provider)
-    if check is None or check.base_url_field is None or not base_url:
+    if check is None or check.base_url_field is None:
         return
-    if not _is_official_provider_base_url(provider, base_url):
+    resolved_url = (
+        base_url.get(check.base_url_field)
+        if isinstance(base_url, Mapping)
+        else base_url
+    )
+    if not resolved_url:
+        return
+    try:
+        url = httpx.URL(resolved_url.strip())
+    except httpx.InvalidURL:
+        url = None
+    host = url.host.lower() if url is not None else ""
+    is_official = (
+        url is not None
+        and url.scheme == "https"
+        and url.port is None
+        and bool(host)
+        and any(
+            host == allowed or (allowed.startswith("*.") and host.endswith(allowed[1:]))
+            for allowed in check.official_hosts
+        )
+    )
+    if not is_official:
         raise ProviderFederationSettingsError(
             f"{_label(provider)} workload identity requires the provider's "
             "official base URL.",
@@ -313,8 +400,7 @@ def prepare_credentials_for_save(
 
     if auth_method == "workload_identity":
         spec.validate_and_parse(provider, kept)
-        if (check := PROVIDER_KEY_CHECKS.get(provider)) is not None:
-            ensure_federated_base_url(provider, kept.get(check.base_url_field or ""))
+        ensure_federated_base_url(provider, kept)
     elif not any(kept.get(key) for key in spec.static_fields):
         alternatives = (
             "an API key, Entra token, or client secret"
