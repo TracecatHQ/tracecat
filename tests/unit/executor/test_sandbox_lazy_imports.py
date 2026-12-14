@@ -1,11 +1,9 @@
-"""Unit tests for lazy sandbox imports, PEP 562 shims, and schema parity."""
+"""Import-budget and regression tests for sandbox startup optimizations."""
 
 from __future__ import annotations
 
 import builtins
-import functools
 import importlib
-import inspect
 import json
 import subprocess
 import sys
@@ -15,7 +13,7 @@ from pathlib import Path
 from typing import Annotated, Any
 
 import pytest
-from pydantic import HttpUrl, ValidationError
+from pydantic import BaseModel, HttpUrl, ValidationError
 from typing_extensions import Doc
 
 from tracecat.executor import minimal_runner
@@ -48,39 +46,57 @@ def _imported_modules_in_subprocess(
     return json.loads(proc.stdout)
 
 
-def test_core_transform_defers_heavy_imports() -> None:
+def test_config_loads_no_pydantic_or_pydantic_core() -> None:
+    loaded = _imported_modules_in_subprocess(
+        "import tracecat_registry.config",
+        ["pydantic", "pydantic_core"],
+    )
+    assert loaded == {"pydantic": False, "pydantic_core": False}
+
+    from tracecat_registry.integrations.minio import _to_jsonable_python
+
+    class _Item(BaseModel):
+        a: int
+        b: str | None = None
+
+    assert _to_jsonable_python(_Item(a=1)) == {"a": 1}
+    assert _to_jsonable_python({"a": 1, "unknown": object()}) == {
+        "a": 1,
+        "unknown": None,
+    }
+
+
+def test_core_transform_import_budget() -> None:
     loaded = _imported_modules_in_subprocess(
         "import tracecat_registry.core.transform",
         [
             "pydantic",
-            "jsonpath_ng",
-            "meteorjson",
+            "pydantic_core",
             "tracecat_registry.types",
-            "tracecat_registry.ctx",
+            "yaml",
+            "jsonpath_ng",
             "tracecat_registry._internal.models",
-            "tracecat_registry._internal.safe_lambda",
-            "tracecat_registry._internal.flatten",
         ],
     )
     assert loaded == dict.fromkeys(loaded, False)
 
 
-def test_core_http_defers_heavy_imports() -> None:
+def test_core_http_import_budget() -> None:
+    # Note: pydantic and pydantic_core are still pulled in transitively via
+    # RegistrySecret(BaseModel) until #4670 converts secret models to dataclasses.
     loaded = _imported_modules_in_subprocess(
         "import tracecat_registry.core.http",
         [
+            "tracecat_registry.types",
             "yaml",
             "tenacity",
             "jsonpath_ng",
-            "tracecat_registry.types",
-            "tracecat_registry.ctx",
-            "tracecat_registry._internal.safe_lambda",
         ],
     )
     assert loaded == dict.fromkeys(loaded, False)
 
 
-def test_minimal_runner_defers_stdlib_imports() -> None:
+def test_minimal_runner_avoids_pathlib() -> None:
     runner_path = minimal_runner.__file__
     assert runner_path is not None
     # Load minimal_runner.py directly (as the sandbox executes it) without
@@ -90,12 +106,7 @@ def test_minimal_runner_defers_stdlib_imports() -> None:
         f"spec = importlib.util.spec_from_file_location('minimal_runner_standalone', {runner_path!r})\n"
         "mod = importlib.util.module_from_spec(spec)\n"
         "spec.loader.exec_module(mod)\n"
-        "probes = ['pathlib']\n"
-        "bound = ['inspect', 'pathlib']\n"
-        "print(json.dumps({\n"
-        "    'sys_modules': {name: (name in sys.modules) for name in probes},\n"
-        "    'module_dict': {name: (name in mod.__dict__) for name in bound},\n"
-        "}))\n"
+        "print(json.dumps({'pathlib': 'pathlib' in sys.modules}))\n"
     )
     proc = subprocess.run(
         [sys.executable, "-c", code],
@@ -103,18 +114,13 @@ def test_minimal_runner_defers_stdlib_imports() -> None:
         capture_output=True,
         text=True,
     )
-    data = json.loads(proc.stdout)
-    assert data["sys_modules"] == {"pathlib": False}
-    assert data["module_dict"] == dict.fromkeys(data["module_dict"], False)
+    assert json.loads(proc.stdout) == {"pathlib": False}
 
 
-def test_tracecat_registry_lazy_getattr_shims() -> None:
+def test_tracecat_registry_lazy_types_shim() -> None:
     import tracecat_registry
 
-    assert (
-        hasattr(tracecat_registry.types, "ActionType")
-        or tracecat_registry.types.__name__ == "tracecat_registry.types"
-    )
+    assert tracecat_registry.types.__name__ == "tracecat_registry.types"
     assert tracecat_registry.ctx.__name__ == "tracecat_registry.ctx"
     assert tracecat_registry.logger is not None
     assert tracecat_registry.RegistrySecret.__name__ == "RegistrySecret"
@@ -123,15 +129,19 @@ def test_tracecat_registry_lazy_getattr_shims() -> None:
         _ = tracecat_registry.definitely_nonexistent_attr  # type: ignore[attr-defined]  # reason: testing __getattr__ fallback
 
 
-def test_core_http_lazy_config_shims() -> None:
-    from tracecat_registry.core import http
+def test_ctx_sync_callable_dispatches_without_inspect() -> None:
+    import tracecat_registry.ctx as ctx_mod
 
-    assert isinstance(http.TRACECAT__MAX_UPLOAD_FILES_COUNT, int)
-    assert isinstance(http.TRACECAT__MAX_FILE_SIZE_BYTES, int)
-    assert isinstance(http.TRACECAT__MAX_AGGREGATE_UPLOAD_SIZE_BYTES, int)
+    sync_callable = ctx_mod._SyncCallable  # ty: ignore[missing-attribute]  # reason: private helper omitted from ctx.pyi stub
 
-    with pytest.raises(AttributeError):
-        _ = http.definitely_nonexistent_attr  # type: ignore[attr-defined]  # reason: testing __getattr__ fallback
+    async def async_add(a: int, b: int) -> int:
+        return a + b
+
+    def sync_add(a: int, b: int) -> int:
+        return a + b
+
+    assert sync_callable(async_add)(2, 3) == 5
+    assert sync_callable(sync_add)(2, 3) == 5
 
 
 def test_minimal_runner_redact_resists_sys_modules_and_global_poisoning(
@@ -185,40 +195,6 @@ def test_write_result_file_ignores_monkeypatched_builtins_open(
     minimal_runner.write_result_file(str(target), payload)
 
     assert target.read_bytes() == payload
-
-
-def test_is_coroutine_function_handles_plain_marked_wrapped_and_partial() -> None:
-    def plain_sync(x: int) -> int:
-        return x
-
-    async def plain_async(x: int) -> int:
-        return x
-
-    @inspect.markcoroutinefunction
-    def marked_fn(x: int) -> int:
-        return x
-
-    @functools.wraps(plain_async)
-    def wrapped_async(x: int):
-        return plain_async(x)
-
-    for candidate in (
-        plain_sync,
-        plain_async,
-        marked_fn,
-        wrapped_async,
-        functools.partial(plain_async, 1),
-        functools.partial(marked_fn, 1),
-        functools.partial(plain_sync, 1),
-    ):
-        assert minimal_runner._is_coroutine_function(
-            candidate
-        ) is inspect.iscoroutinefunction(candidate)
-    assert minimal_runner._is_coroutine_function(plain_async) is True
-    assert minimal_runner._is_coroutine_function(marked_fn) is True
-    assert (
-        minimal_runner._is_coroutine_function(functools.partial(marked_fn, 1)) is True
-    )
 
 
 def test_http_request_url_marker_resolves_to_pydantic_http_url() -> None:

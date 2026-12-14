@@ -6,10 +6,25 @@ from typing import Annotated, Any
 
 from minio import Minio
 from minio.commonconfig import CopySource
+from pydantic_core import to_jsonable_python as _pydantic_to_jsonable_python
 from typing_extensions import Doc
 
 from tracecat_registry import RegistrySecret, registry, secrets
-from tracecat_registry.config import TRACECAT__MAX_FILE_SIZE_BYTES, to_jsonable_python
+from tracecat_registry.config import TRACECAT__MAX_FILE_SIZE_BYTES
+
+
+def _to_jsonable_python(value: Any) -> Any:
+    """Convert a value to a JSONable Python object.
+
+    Drop nulls and use fallback for unknown values.
+    """
+
+    def fallback(x: Any) -> Any:
+        """Fallback for unknown values."""
+        return None
+
+    return _pydantic_to_jsonable_python(value, fallback=fallback, exclude_none=True)
+
 
 minio_secret = RegistrySecret(
     name="minio",
@@ -61,7 +76,8 @@ def call_method(
     ] = True,
 ) -> dict[str, Any]:
     client = _get_client(endpoint=endpoint, secure=secure, cert_check=cert_check)
-    return to_jsonable_python(getattr(client, method_name)(**params))
+    method = getattr(client, method_name)  # reason: dynamic MinIO SDK method dispatch
+    return _to_jsonable_python(method(**params))
 
 
 @registry.register(
@@ -109,7 +125,7 @@ def list_objects(
 ) -> list[dict[str, Any]]:
     client = _get_client(endpoint, cert_check, secure)
     objects = client.list_objects(bucket, prefix=prefix, recursive=recursive)
-    return to_jsonable_python(list(objects))
+    return _to_jsonable_python(list(objects))
 
 
 @registry.register(
@@ -140,7 +156,7 @@ def copy_objects(
             continue
         copy_source = CopySource(src_bucket, key)
         result = client.copy_object(dst_bucket, key, copy_source)
-        results.append(to_jsonable_python(result))
+        results.append(_to_jsonable_python(result))
 
     return results
 
@@ -210,7 +226,7 @@ def put_object(
     result = client.put_object(
         bucket, key, io.BytesIO(content_bytes), len(content_bytes)
     )
-    return to_jsonable_python(result)
+    return _to_jsonable_python(result)
 
 
 @registry.register(
@@ -232,7 +248,7 @@ def delete_object(
 ) -> dict[str, Any]:
     client = _get_client(endpoint, cert_check, secure)
     response = client.remove_object(bucket, key)
-    return to_jsonable_python(response)
+    return _to_jsonable_python(response)
 
 
 @registry.register(
@@ -251,4 +267,4 @@ def list_buckets(
     secure: Annotated[bool, Doc("Whether to use HTTPS connection.")] = True,
 ) -> list[dict[str, Any]]:
     client = _get_client(endpoint, cert_check, secure)
-    return to_jsonable_python(client.list_buckets())
+    return _to_jsonable_python(client.list_buckets())

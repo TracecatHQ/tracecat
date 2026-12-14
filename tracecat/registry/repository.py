@@ -1048,23 +1048,22 @@ def _udf_slug_camelcase(func: F, namespace: str) -> str:
 
 def _enforce_restrictions(fn: FunctionType) -> FunctionType:
     """
-        Ensure that a function does not access os.environ, os.getenv, or import operator
-    import os.
+    Ensure that a function does not access os.environ, os.getenv, or import os.
 
-        Parameters
-        ----------
-        fn : FunctionType
-            The function to be checked.
+    Parameters
+    ----------
+    fn : FunctionType
+        The function to be checked.
 
-        Returns
-        -------
-        FunctionType
-            The original function if no access to os.environ, os.getenv, or imports os is found.
+    Returns
+    -------
+    FunctionType
+        The original function if no access to os.environ, os.getenv, or imports os is found.
 
-        Raises
-        ------
-        ValueError
-            If the function accesses os.environ, os.getenv, or imports os.
+    Raises
+    ------
+    ValueError
+        If the function accesses os.environ, os.getenv, or imports os.
     """
     code = fn.__code__
     names = code.co_names

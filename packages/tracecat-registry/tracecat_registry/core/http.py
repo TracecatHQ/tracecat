@@ -10,7 +10,6 @@ from dataclasses import dataclass
 from json import JSONDecodeError
 from pathlib import Path
 from typing import (
-    TYPE_CHECKING,
     Annotated,
     Any,
     Literal,
@@ -24,13 +23,14 @@ from typing_extensions import Doc
 
 from tracecat_registry import RegistrySecret, registry, secrets
 from tracecat_registry._internal.exceptions import TracecatException
-
-if TYPE_CHECKING:
-    from tracecat_registry.config import (
-        TRACECAT__MAX_AGGREGATE_UPLOAD_SIZE_BYTES as TRACECAT__MAX_AGGREGATE_UPLOAD_SIZE_BYTES,
-        TRACECAT__MAX_FILE_SIZE_BYTES as TRACECAT__MAX_FILE_SIZE_BYTES,
-        TRACECAT__MAX_UPLOAD_FILES_COUNT as TRACECAT__MAX_UPLOAD_FILES_COUNT,
-    )
+from tracecat_registry._internal.jsonpath import eval_jsonpath
+from tracecat_registry._internal.logger import logger
+from tracecat_registry._internal.safe_lambda import build_safe_lambda
+from tracecat_registry.config import (
+    TRACECAT__MAX_AGGREGATE_UPLOAD_SIZE_BYTES,
+    TRACECAT__MAX_FILE_SIZE_BYTES,
+    TRACECAT__MAX_UPLOAD_FILES_COUNT,
+)
 
 RequestMethods = Literal["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]
 JSONObjectOrArray = dict[str, Any] | list[Any]
@@ -114,27 +114,6 @@ This optional secret allows you to specify a custom CA bundle for server verific
 
 Note: `CA_CERTIFICATE` is a PEM text value.
 """
-
-_LAZY_CONFIG_NAMES = frozenset(
-    {
-        "TRACECAT__MAX_AGGREGATE_UPLOAD_SIZE_BYTES",
-        "TRACECAT__MAX_FILE_SIZE_BYTES",
-        "TRACECAT__MAX_UPLOAD_FILES_COUNT",
-    }
-)
-
-
-def __getattr__(name: str) -> object:
-    if name in _LAZY_CONFIG_NAMES:
-        from tracecat_registry import (
-            config as _config,
-        )  # Lazy import: only load upload limit config on access
-
-        # getattr: the name is only known at runtime (PEP 562 lazy export).
-        value = getattr(_config, name)
-        globals()[name] = value
-        return value
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 Url = Annotated[
@@ -251,10 +230,6 @@ class TemporaryClientCertificate:
                 temp_file.close()  # Triggers file deletion due to delete=True
             except Exception:
                 # Log errors but continue cleanup for remaining files
-                from tracecat_registry._internal.logger import (
-                    logger,
-                )  # Lazy import: avoid logging overhead on success path
-
                 logger.error(
                     f"Error closing temporary certificate file {temp_file.name}",
                     exc_info=True,
@@ -278,10 +253,6 @@ class TemporaryCACertificate:
             try:
                 temp_file.close()
             except Exception:
-                from tracecat_registry._internal.logger import (
-                    logger,
-                )  # Lazy import: avoid logging overhead on success path
-
                 logger.error(
                     f"Error closing temporary CA certificate file {temp_file.name}",
                     exc_info=True,
@@ -538,10 +509,6 @@ def _validate_and_decode_file(
         ) from e
 
     # Decode and validate base64 content
-    from tracecat_registry.config import (  # Lazy import: only needed for multipart file uploads
-        TRACECAT__MAX_FILE_SIZE_BYTES,
-    )
-
     try:
         decoded_content = base64.b64decode(content_base64, validate=True)
     except binascii.Error as e:
@@ -578,11 +545,6 @@ def _process_file_uploads(
     """
     if not files:
         return None
-
-    from tracecat_registry.config import (  # Lazy import: only needed for multipart file uploads
-        TRACECAT__MAX_AGGREGATE_UPLOAD_SIZE_BYTES,
-        TRACECAT__MAX_UPLOAD_FILES_COUNT,
-    )
 
     if len(files) > TRACECAT__MAX_UPLOAD_FILES_COUNT:
         raise ValueError(
@@ -695,10 +657,6 @@ async def http_request(
         # Process and validate file uploads
         httpx_files_param = _process_file_uploads(files, action_name="http_request")
     except (ValueError, TypeError) as e:
-        from tracecat_registry._internal.logger import (
-            logger,
-        )  # Lazy import: avoid logging overhead on success path
-
         logger.error(f"File processing error in http_request: {str(e)}")
         raise TracecatException(str(e)) from e
 
@@ -740,20 +698,12 @@ async def http_request(
             ):
                 response.raise_for_status()
         except httpx.HTTPStatusError as e:
-            from tracecat_registry._internal.logger import (
-                logger,
-            )  # Lazy import: avoid logging overhead on success path
-
             error_message = _http_status_error_to_message(e)
             logger.error(
                 f"HTTP request failed with status {e.response.status_code}: {error_message}"
             )
             raise TracecatException(error_message) from e
         except httpx.ReadTimeout as e:
-            from tracecat_registry._internal.logger import (
-                logger,
-            )  # Lazy import: avoid logging overhead on success path
-
             logger.error(f"HTTP request timed out after {timeout} seconds.")
             raise e
         return httpx_to_response(
@@ -840,14 +790,7 @@ async def http_poll(
         wait_fixed,
     )
 
-    if poll_condition:
-        from tracecat_registry._internal.safe_lambda import (  # Lazy import: only needed when poll_condition is set
-            build_safe_lambda,
-        )
-
-        predicate = build_safe_lambda(poll_condition)
-    else:
-        predicate = None
+    predicate = build_safe_lambda(poll_condition) if poll_condition else None
 
     if not poll_condition and not retry_codes:
         raise ValueError(
@@ -926,10 +869,6 @@ async def http_poll(
                     )
                 return response
             except httpx.ReadTimeout as e:
-                from tracecat_registry._internal.logger import (
-                    logger,
-                )  # Lazy import: avoid logging overhead on success path
-
                 logger.error(f"HTTP request timed out after {timeout} seconds.")
                 raise e
 
@@ -985,10 +924,6 @@ async def http_paginate(
     returns a list of `HTTPResponse` objects (one per page), and `limit` applies per-page.
     """
 
-    from tracecat_registry._internal.safe_lambda import (  # Lazy import: only needed by http_paginate
-        build_safe_lambda,
-    )
-
     stop_condition_fn = build_safe_lambda(stop_condition)
     next_request_fn = build_safe_lambda(next_request)
     results: list[Any] = []
@@ -1015,10 +950,6 @@ async def http_paginate(
             # Apply jsonpath to either dict or list root. If not a dict/list, this will raise
             # a TracecatExpressionError, surfacing misuse clearly to users.
             if isinstance(data, dict):
-                from tracecat_registry._internal.jsonpath import (  # Lazy import: only needed by http_paginate
-                    eval_jsonpath,
-                )
-
                 items_value = eval_jsonpath(items_jsonpath, data)
             else:
                 items_value = data

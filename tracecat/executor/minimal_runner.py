@@ -15,6 +15,7 @@ from __future__ import annotations
 import contextlib
 import errno
 import importlib
+import inspect
 import io
 import json
 import math
@@ -562,10 +563,10 @@ def _run_udf(
         fn = getattr(mod, function_name)
         _phase_ns["imported"] = time.time_ns()
 
-        # Check if async without importing inspect (dis/opcode/tokenize) for
-        # plain functions; fall back to inspect for wrapped/partial callables.
-        if _is_coroutine_function(fn):
-            import asyncio  # Lazy import: only needed for async UDFs
+        # Check if async without importing asyncio for sync UDFs; inspect is
+        # already loaded by orjson/dataclasses.
+        if inspect.iscoroutinefunction(fn):
+            import asyncio  # Lazy import: avoid event-loop startup cost on sync UDFs
 
             return asyncio.run(_await_with_timeout(fn(**args), timeout_seconds))
         else:
@@ -577,22 +578,6 @@ def _run_udf(
             registry_secrets.reset_context(secrets_token)
         # Clean up environment variables
         _clear_env_secrets(secret_env)
-
-
-_CO_COROUTINE = 0x80
-
-
-def _is_coroutine_function(fn: Any) -> bool:
-    """Detect async UDFs (including marked/partial callables) without eager inspect."""
-    if hasattr(fn, "_is_coroutine_marker"):
-        return True
-    # getattr: arbitrary callables (partials, callable objects) may not expose __code__.
-    code = getattr(fn, "__code__", None)
-    if code is not None and not hasattr(fn, "__wrapped__"):
-        return bool(code.co_flags & _CO_COROUTINE)
-    import inspect  # Lazy import: fallback for wrapped or partial callables
-
-    return inspect.iscoroutinefunction(fn)
 
 
 def _stringify_secret_env_value(key: str, value: Any) -> str | None:
