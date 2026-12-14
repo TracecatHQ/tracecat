@@ -290,10 +290,11 @@ def _sender_key(role: Role) -> str:
     """A stable key for the per-sender rate limit.
 
     Charges whoever the send acts as, in the order ``_sender_scopes`` checks
-    their scopes: the run's service account, then the user. An agent shares
-    that budget, so a new agent session does not get a fresh one. An agent
-    that acts as nobody is keyed on its session: each agent tool call runs
-    under a new random workflow ID, so that ID would never repeat. Any other
+    their scopes: the run's service account, then the user. An agent acting
+    for a user shares that user's budget, so a new agent session does not get
+    a fresh one. Agent tokens carry no service account, so any other agent is
+    keyed on its session: each agent tool call runs under a new random
+    workflow ID, so that ID would never repeat. Any other
     run that acts as nobody is keyed on its workflow, so one looping schedule
     cannot spend every other workflow's budget.
     """

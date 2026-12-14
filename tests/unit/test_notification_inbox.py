@@ -574,23 +574,28 @@ async def test_runs_that_act_as_nobody_are_rate_limited_per_workflow(
 
 
 @pytest.mark.anyio
-async def test_agents_share_their_runs_rate_limit(svc_workspace: Workspace) -> None:
-    """A new agent session does not get a fresh budget.
-
-    An agent is charged like any other step of its run, to the service
-    account the run acts as, else its user.
-    """
+async def test_agents_share_their_users_rate_limit(svc_workspace: Workspace) -> None:
+    """A new agent session does not get its user's budget afresh."""
     user_id = uuid.uuid4()
-    service_account_id = uuid.uuid4()
     role = _executor_role(svc_workspace, user_id)
 
     assert {_rate_key(role, agent_session_id=uuid.uuid4()) for _ in range(2)} == {
         f"user:{user_id}"
     }
-    assert {
-        _rate_key(role, service_account_id=service_account_id, agent_session_id=s)
-        for s in (None, uuid.uuid4())
-    } == {f"service_account:{service_account_id}"}
+
+
+@pytest.mark.anyio
+async def test_a_service_account_run_is_charged_to_the_account(
+    svc_workspace: Workspace,
+) -> None:
+    """The run's service account is checked before its user, as scopes are."""
+    service_account_id = uuid.uuid4()
+    role = _executor_role(svc_workspace, uuid.uuid4())
+
+    assert (
+        _rate_key(role, service_account_id=service_account_id)
+        == f"service_account:{service_account_id}"
+    )
 
 
 @pytest.mark.anyio
