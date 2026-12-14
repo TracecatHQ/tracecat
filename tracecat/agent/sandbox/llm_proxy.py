@@ -84,7 +84,7 @@ from tracecat.agent.sandbox.tool_use_rewrite import (
     ToolUseStreamRewriter,
     sanitize_messages_response_body,
 )
-from tracecat.agent.tokens import parse_bearer_token, verify_llm_token
+from tracecat.agent.tokens import verify_llm_token
 from tracecat.agent.types import AgentConfig
 from tracecat.agent.usage.types import LLMCallTarget
 from tracecat.exceptions import TracecatAuthorizationError
@@ -857,8 +857,12 @@ class LLMRoutingPlan:
         route = self.resolve(request_model)
         if route.is_direct:
             return route.error_diagnostics
-        token = parse_bearer_token(headers)
-        if not isinstance(token, str):
+        authorization = next(
+            (value for key, value in headers.items() if key.lower() == "authorization"),
+            "",
+        )
+        scheme, _, token = authorization.partition(" ")
+        if scheme.lower() != "bearer":
             return LLMErrorDiagnostics(route="managed")
         try:
             claims = verify_llm_token(token)

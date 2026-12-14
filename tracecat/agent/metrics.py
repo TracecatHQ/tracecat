@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from enum import Enum, StrEnum
+from enum import StrEnum
 from typing import Final, Literal
 
 from opentelemetry import metrics
@@ -38,7 +38,7 @@ FIRST_TOKEN_EVENT_TYPES: Final = frozenset(
 type LLMRoute = Literal["managed", "direct"]
 
 
-class UsageAttributionFallbackReason(Enum):
+class UsageAttributionFallbackReason(StrEnum):
     """Why a direct LLM call fell back to the root session for usage."""
 
     MISSING = "missing"
@@ -263,4 +263,4 @@ def record_usage_attribution_fallback(
     *, reason: UsageAttributionFallbackReason
 ) -> None:
     """Count one direct LLM call that fell back to root usage attribution."""
-    _instruments.usage_attribution_fallbacks.add(1, {"reason": reason.value})
+    _instruments.usage_attribution_fallbacks.add(1, {"reason": reason})

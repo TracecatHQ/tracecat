@@ -16,7 +16,6 @@ Both tokens embed workspace_id so the jailed runtime never sees it directly.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
@@ -26,7 +25,6 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from tracecat import config
 from tracecat.agent.mcp.utils import canonical_mcp_tool_name
-from tracecat.agent.metrics import UsageAttributionFallbackReason
 from tracecat.agent.preset.types import AgentPresetVersionRef
 from tracecat.agent.resources.types import ResourceToolGrant
 from tracecat.agent.usage.types import LLMUsageClaim
@@ -479,25 +477,6 @@ def mint_llm_token(
     payload["usage"] = usage.model_dump(mode="json")
 
     return jwt.encode(payload, get_service_key(), algorithm="HS256")
-
-
-def parse_bearer_token(
-    headers: Mapping[str, str],
-) -> str | UsageAttributionFallbackReason:
-    """Return the Bearer token from ``headers``, or why it could not be used."""
-    authorization = next(
-        (value for key, value in headers.items() if key.lower() == "authorization"),
-        None,
-    )
-    if authorization is None:
-        return UsageAttributionFallbackReason.MISSING
-    scheme, _, raw_token = authorization.strip().partition(" ")
-    if scheme.lower() != "bearer":
-        return UsageAttributionFallbackReason.UNSUPPORTED_SCHEME
-    token = raw_token.strip()
-    if not token:
-        return UsageAttributionFallbackReason.INVALID_OR_EXPIRED
-    return token
 
 
 def verify_llm_token(token: str) -> LLMTokenClaims:

@@ -19,7 +19,7 @@ from tracecat.agent.preset.types import AgentPresetVersionRef
 from tracecat.agent.sandbox.shim_entrypoint import LLM_MAX_BODY_SIZE
 from tracecat.agent.sandbox.sse import SSEFrameBuffer, sse_data
 from tracecat.agent.sandbox.tool_use_rewrite import MESSAGES_PATH
-from tracecat.agent.tokens import LLMTokenClaims, parse_bearer_token, verify_llm_token
+from tracecat.agent.tokens import LLMTokenClaims, verify_llm_token
 from tracecat.agent.usage.parsers import (
     usage_from_chat_completions,
     usage_from_messages,
@@ -200,23 +200,41 @@ class LLMUsageRecorder:
     def attribution(self) -> LLMUsageAttribution:
         return self._attribution
 
-    def _verify_child(
-        self, headers: Mapping[str, str]
-    ) -> LLMTokenClaims | UsageAttributionFallbackReason | None:
-        token = parse_bearer_token(headers)
-        if isinstance(token, UsageAttributionFallbackReason):
-            return token
+    def _fallback(self, reason: UsageAttributionFallbackReason) -> None:
+        record_usage_attribution_fallback(reason=reason)
+        logger.warning(
+            "Direct LLM call token fell back to root attribution",
+            reason=reason,
+            root_session_id=str(self._attribution.session_id),
+        )
+
+    def _caller_claims(self, headers: Mapping[str, str]) -> LLMTokenClaims | None:
+        authorization = next(
+            (value for key, value in headers.items() if key.lower() == "authorization"),
+            None,
+        )
+        if authorization is None:
+            self._fallback(UsageAttributionFallbackReason.MISSING)
+            return None
+        scheme, _, raw_token = authorization.strip().partition(" ")
+        if scheme.lower() != "bearer":
+            self._fallback(UsageAttributionFallbackReason.UNSUPPORTED_SCHEME)
+            return None
+        token = raw_token.strip()
+        if not token:
+            self._fallback(UsageAttributionFallbackReason.INVALID_OR_EXPIRED)
+            return None
         try:
             claims = verify_llm_token(token)
         except ValueError:
-            return UsageAttributionFallbackReason.INVALID_OR_EXPIRED
+            self._fallback(UsageAttributionFallbackReason.INVALID_OR_EXPIRED)
+            return None
         root = self._attribution
         if (
             claims.workspace_id != root.workspace_id
             or claims.organization_id != root.organization_id
         ):
-            return UsageAttributionFallbackReason.TENANT_MISMATCH
-        if claims.session_id == root.session_id:
+            self._fallback(UsageAttributionFallbackReason.TENANT_MISMATCH)
             return None
         return claims
 
@@ -240,26 +258,17 @@ class LLMUsageRecorder:
         )
         if meter is None:
             return chunks
-        match self._verify_child(headers):
-            case LLMTokenClaims() as claims:
-                attribution = claims.usage.attribution(
-                    session_id=claims.session_id,
-                    workspace_id=claims.workspace_id,
-                    organization_id=claims.organization_id,
-                )
-                subagent_preset = None
-            case UsageAttributionFallbackReason() as reason:
-                record_usage_attribution_fallback(reason=reason)
-                logger.warning(
-                    "Direct LLM call token fell back to root attribution",
-                    reason=reason.value,
-                    root_session_id=str(self._attribution.session_id),
-                )
-                attribution = self._attribution
-                subagent_preset = self.subagent_presets.get(str(request_model))
-            case None:
-                attribution = self._attribution
-                subagent_preset = self.subagent_presets.get(str(request_model))
+        if (claims := self._caller_claims(headers)) is not None:
+            attribution = claims.usage.attribution(
+                session_id=claims.session_id,
+                workspace_id=claims.workspace_id,
+                organization_id=claims.organization_id,
+            )
+            route = claims.routes.get(str(request_model))
+            subagent_preset = route.agent_preset if route is not None else None
+        else:
+            attribution = self._attribution
+            subagent_preset = self.subagent_presets.get(str(request_model))
         return self._relay(
             chunks,
             meter,
