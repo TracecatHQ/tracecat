@@ -222,7 +222,6 @@ class MCPOAuthDiscoveryEndpoints:
     registration_endpoint: str | None
     resource: str
     scopes_supported: list[str] = field(default_factory=list)
-    from_stored_endpoints: bool = False
 
 
 @dataclass(frozen=True)
@@ -1236,7 +1235,6 @@ class IntegrationService(BaseWorkspaceService):
                 token_methods=[],
                 registration_endpoint=None,
                 resource=self._mcp_resource_uri(oauth_resource or server_uri),
-                from_stored_endpoints=True,
             )
         if oauth_resource is not None:
             return await self._discover_mcp_oauth_endpoints(
@@ -1244,114 +1242,6 @@ class IntegrationService(BaseWorkspaceService):
                 oauth_resource=oauth_resource,
             )
         return await self._discover_mcp_oauth_endpoints(server_uri=server_uri)
-
-    async def _resolve_mcp_token_methods_when_unpersisted(
-        self,
-        *,
-        server_uri: str,
-        endpoints: MCPOAuthDiscoveryEndpoints,
-        client_secret: str | None,
-        persisted_auth_method: str | None,
-        oauth_resource: str | None = None,
-    ) -> list[str]:
-        """Recover advertised token auth methods for legacy rows with stored endpoints.
-        Falls back to existing methods when discovery fails or mismatches."""
-        if (
-            not endpoints.from_stored_endpoints
-            or persisted_auth_method is not None
-            or not client_secret
-            or endpoints.token_methods
-        ):
-            return endpoints.token_methods
-        stored_hosts = frozenset(
-            hostname
-            for endpoint in (
-                endpoints.authorization_endpoint,
-                endpoints.token_endpoint,
-            )
-            if (hostname := urlparse(endpoint).hostname)
-        )
-        try:
-            discovered = await self._discover_mcp_oauth_endpoints(
-                server_uri=server_uri,
-                oauth_resource=oauth_resource,
-                allowed_endpoint_hosts=stored_hosts,
-            )
-        except InsecureOAuthEndpointError as exc:
-            self.logger.warning(
-                "Rejected insecure OAuth endpoint during legacy MCP auth method discovery",
-                failure_kind="insecure_endpoint",
-                error_type=type(exc).__name__,
-            )
-            return endpoints.token_methods
-        except httpx.HTTPError as exc:
-            self.logger.debug(
-                "HTTP failure during legacy MCP auth method discovery",
-                failure_kind="http_error",
-                error_type=type(exc).__name__,
-            )
-            return endpoints.token_methods
-        except ValueError as exc:
-            self.logger.debug(
-                "Invalid metadata during legacy MCP auth method discovery",
-                failure_kind="invalid_metadata",
-                error_type=type(exc).__name__,
-            )
-            return endpoints.token_methods
-        if not self._same_oauth_endpoint(
-            discovered.token_endpoint, endpoints.token_endpoint
-        ):
-            return endpoints.token_methods
-        return discovered.token_methods
-
-    @staticmethod
-    def _same_oauth_endpoint(left: str | None, right: str | None) -> bool:
-        if left is None or right is None:
-            return left == right
-        parsed_left = urlparse(left)
-        parsed_right = urlparse(right)
-        left_scheme = parsed_left.scheme.lower()
-        right_scheme = parsed_right.scheme.lower()
-        try:
-            raw_left_port = parsed_left.port
-            raw_right_port = parsed_right.port
-        except ValueError:
-            return False
-        # Port 0 is invalid, not default; equivalent forms (trailing dot/slash,
-        # punycode) intentionally do not match and fall back to the heuristic.
-        if raw_left_port == 0 or raw_right_port == 0:
-            return False
-        left_port = (
-            raw_left_port
-            if raw_left_port is not None
-            else (
-                443 if left_scheme == "https" else 80 if left_scheme == "http" else None
-            )
-        )
-        right_port = (
-            raw_right_port
-            if raw_right_port is not None
-            else (
-                443
-                if right_scheme == "https"
-                else 80
-                if right_scheme == "http"
-                else None
-            )
-        )
-        return (
-            left_scheme,
-            (parsed_left.hostname or "").lower(),
-            left_port,
-            parsed_left.path,
-            parsed_left.query,
-        ) == (
-            right_scheme,
-            (parsed_right.hostname or "").lower(),
-            right_port,
-            parsed_right.path,
-            parsed_right.query,
-        )
 
     async def _post_mcp_dcr_request(
         self,
@@ -2830,6 +2720,9 @@ class IntegrationService(BaseWorkspaceService):
                 return integration
 
             previous_token_endpoint = integration.token_endpoint
+            had_client_secret = integration.encrypted_client_secret is not None and (
+                is_set(integration.encrypted_client_secret)
+            )
             client_id_changed = False
             if (
                 client_id is not None
@@ -2882,9 +2775,10 @@ class IntegrationService(BaseWorkspaceService):
             token_endpoint_changed = (
                 integration.token_endpoint != previous_token_endpoint
             )
+            client_secret_added = client_secret is not None and not had_client_secret
             if token_endpoint_auth_method is not None:
                 integration.token_endpoint_auth_method = token_endpoint_auth_method
-            elif client_id_changed or token_endpoint_changed:
+            elif client_id_changed or token_endpoint_changed or client_secret_added:
                 integration.token_endpoint_auth_method = None
 
             if requested_scopes is not None:
@@ -3018,6 +2912,7 @@ class IntegrationService(BaseWorkspaceService):
         if is_set(integration.encrypted_access_token):
             integration.encrypted_client_id = None
             integration.encrypted_client_secret = None
+            integration.token_endpoint_auth_method = None
             integration.use_workspace_credentials = False
 
             self.session.add(integration)
@@ -3651,14 +3546,49 @@ class IntegrationService(BaseWorkspaceService):
             if provider_config.client_secret
             else None
         )
-        token_methods = await self._resolve_mcp_token_methods_when_unpersisted(
-            server_uri=mcp_integration.server_uri,
-            endpoints=endpoints,
-            client_secret=client_secret,
-            persisted_auth_method=oauth_integration.token_endpoint_auth_method,
-            oauth_resource=oauth_resource,
-        )
-        endpoints = replace(endpoints, token_methods=token_methods)
+        if (
+            oauth_integration.token_endpoint_auth_method is None
+            and client_secret
+            and provider_config.authorization_endpoint
+            and provider_config.token_endpoint
+        ):
+            stored_hosts = frozenset(
+                hostname
+                for endpoint in (
+                    endpoints.authorization_endpoint,
+                    endpoints.token_endpoint,
+                )
+                if (hostname := urlparse(endpoint).hostname)
+            )
+            try:
+                discovered = await self._discover_mcp_oauth_endpoints(
+                    server_uri=mcp_integration.server_uri,
+                    oauth_resource=oauth_resource,
+                    allowed_endpoint_hosts=stored_hosts,
+                )
+            except InsecureOAuthEndpointError as exc:
+                self.logger.warning(
+                    "Rejected insecure OAuth endpoint during reconnect auth method discovery",
+                    failure_kind="insecure_endpoint",
+                    error_type=type(exc).__name__,
+                )
+            except httpx.HTTPError as exc:
+                self.logger.debug(
+                    "HTTP failure during reconnect auth method discovery",
+                    failure_kind="http_error",
+                    error_type=type(exc).__name__,
+                )
+            except ValueError as exc:
+                self.logger.debug(
+                    "Invalid metadata during reconnect auth method discovery",
+                    failure_kind="invalid_metadata",
+                    error_type=type(exc).__name__,
+                )
+            else:
+                if discovered.token_endpoint == endpoints.token_endpoint:
+                    endpoints = replace(
+                        endpoints, token_methods=discovered.token_methods
+                    )
         # Reconnect reuses the registered client, so stored scopes go out
         # verbatim; legacy NULL rows still expand with offline_access.
         requested_scopes = mcp_requested_scopes(

@@ -5483,6 +5483,95 @@ class TestMCPProviderOAuth:
         assert form["code"] == ["auth-code"]
         assert stored.token_endpoint_auth_method == "client_secret_post"
 
+    async def test_reconnect_custom_mcp_oauth_unpersisted_row_heals_via_discovery_e2e(
+        self,
+        integration_service: IntegrationService,
+        session: AsyncSession,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Reconnect of a row with no stored method discovers client_secret_post and heals the row."""
+        (
+            provider_key,
+            integration,
+            mcp_integration,
+        ) = await self._seed_custom_mcp_oauth_integration(
+            session,
+            integration_service,
+            provider_id="custom_mcp_reconnect_e2e_heal",
+            server_uri="https://api.example.test/mcp",
+            authorization_endpoint="https://www-api.example.test/oauth/authorize",
+            token_endpoint="https://www-api.example.test/oauth/token",
+            persisted_auth_method=None,
+            client_id="legacy-client",
+            client_secret="legacy-secret",
+        )
+        assert integration.token_endpoint_auth_method is None
+
+        token_requests: list[httpx.Request] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            url = str(request.url)
+            if (
+                request.method == "GET"
+                and url
+                == "https://api.example.test/.well-known/oauth-authorization-server"
+            ):
+                return httpx.Response(
+                    200,
+                    json={
+                        "authorization_endpoint": "https://www-api.example.test/oauth/authorize",
+                        "token_endpoint": "https://www-api.example.test/oauth/token",
+                        "token_endpoint_auth_methods_supported": ["client_secret_post"],
+                    },
+                )
+            if (
+                request.method == "POST"
+                and url == "https://www-api.example.test/oauth/token"
+            ):
+                token_requests.append(request)
+                form = parse_qs(request.content.decode("utf-8"))
+                if "authorization" in request.headers or form.get("client_secret") != [
+                    "legacy-secret"
+                ]:
+                    return httpx.Response(401, json={"error": "invalid_client"})
+                return httpx.Response(
+                    200,
+                    json={
+                        "access_token": "healed-access-token",
+                        "refresh_token": "healed-refresh-token",
+                        "token_type": "Bearer",
+                        "expires_in": 3600,
+                    },
+                )
+            return httpx.Response(404)
+
+        self._patch_mcp_oauth_http_boundary(monkeypatch, handler)
+
+        result = await integration_service._start_existing_custom_mcp_oauth(
+            mcp_integration=mcp_integration
+        )
+        assert result is not None
+        assert result.oauth_connect is not None
+        state_id = uuid.UUID(
+            parse_qs(urlparse(result.oauth_connect.auth_url).query)["state"][0]
+        )
+        oauth_state = await session.get(OAuthStateDB, state_id)
+        assert oauth_state is not None
+
+        stored = await integration_service.complete_mcp_oauth_discovery_callback(
+            provider_id=provider_key.id,
+            code="auth-code",
+            state=str(state_id),
+            code_verifier=oauth_state.code_verifier,
+        )
+
+        assert len(token_requests) == 1
+        assert "authorization" not in token_requests[0].headers
+        form = parse_qs(token_requests[0].content.decode("utf-8"))
+        assert form["client_id"] == ["legacy-client"]
+        assert form["client_secret"] == ["legacy-secret"]
+        assert stored.token_endpoint_auth_method == "client_secret_post"
+
     @pytest.mark.parametrize(
         (
             "case_id",
@@ -5526,22 +5615,6 @@ class TestMCPProviderOAuth:
                 "client_secret_post",
                 1,
                 id="legacy-rediscovery-match",
-            ),
-            pytest.param(
-                "legacy_rediscovery_matches_default_port_and_host_case",
-                "https://api.example.test/mcp",
-                "https://auth.example.test:443/oauth/authorize",
-                "https://auth.example.test:443/oauth/token",
-                None,
-                "https://api.example.test/.well-known/oauth-authorization-server",
-                {
-                    "authorization_endpoint": "https://auth.example.test/oauth/authorize",
-                    "token_endpoint": "https://AUTH.example.test/oauth/token",
-                    "token_endpoint_auth_methods_supported": ["client_secret_post"],
-                },
-                "client_secret_post",
-                1,
-                id="legacy-rediscovery-default-port",
             ),
             pytest.param(
                 "legacy_rediscovery_ignores_mismatched_token_endpoint",
@@ -5785,6 +5858,8 @@ class TestMCPProviderOAuth:
     @pytest.mark.parametrize(
         (
             "case_id",
+            "initial_client_secret",
+            "initial_auth_method",
             "corrupt_field",
             "client_id",
             "client_secret",
@@ -5795,6 +5870,8 @@ class TestMCPProviderOAuth:
         [
             pytest.param(
                 "unchanged_client_id_and_scopes",
+                SecretStr("old-secret"),
+                "client_secret_post",
                 None,
                 "old-client",
                 None,
@@ -5805,6 +5882,8 @@ class TestMCPProviderOAuth:
             ),
             pytest.param(
                 "secret_only_rotation",
+                SecretStr("old-secret"),
+                "client_secret_post",
                 None,
                 None,
                 SecretStr("rotated-secret"),
@@ -5815,6 +5894,8 @@ class TestMCPProviderOAuth:
             ),
             pytest.param(
                 "same_client_id_with_new_secret",
+                SecretStr("old-secret"),
+                "client_secret_post",
                 None,
                 "old-client",
                 SecretStr("rotated-secret"),
@@ -5825,6 +5906,8 @@ class TestMCPProviderOAuth:
             ),
             pytest.param(
                 "changed_client_id",
+                SecretStr("old-secret"),
+                "client_secret_post",
                 None,
                 "new-client",
                 None,
@@ -5835,6 +5918,8 @@ class TestMCPProviderOAuth:
             ),
             pytest.param(
                 "changed_token_endpoint_string",
+                SecretStr("old-secret"),
+                "client_secret_post",
                 None,
                 None,
                 None,
@@ -5844,7 +5929,21 @@ class TestMCPProviderOAuth:
                 id="changed-token-endpoint-string-clears-method",
             ),
             pytest.param(
+                "adding_secret_to_public_row",
+                None,
+                "none",
+                None,
+                None,
+                SecretStr("added-secret"),
+                None,
+                None,
+                None,
+                id="adding-secret-to-public-row-clears-method",
+            ),
+            pytest.param(
                 "corrupt_client_id_recovered_and_cleared",
+                SecretStr("old-secret"),
+                "client_secret_post",
                 "encrypted_client_id",
                 "recovered-client",
                 None,
@@ -5855,6 +5954,8 @@ class TestMCPProviderOAuth:
             ),
             pytest.param(
                 "corrupt_client_secret_recovered_and_preserved",
+                SecretStr("old-secret"),
+                "client_secret_post",
                 "encrypted_client_secret",
                 None,
                 SecretStr("recovered-secret"),
@@ -5870,6 +5971,8 @@ class TestMCPProviderOAuth:
         integration_service: IntegrationService,
         session: AsyncSession,
         case_id: str,
+        initial_client_secret: SecretStr | None,
+        initial_auth_method: str,
         corrupt_field: str | None,
         client_id: str | None,
         client_secret: SecretStr | None,
@@ -5877,7 +5980,7 @@ class TestMCPProviderOAuth:
         requested_scopes: list[str] | None,
         expected_method: str | None,
     ) -> None:
-        """Config updates clear token_endpoint_auth_method only on client_id or token_endpoint change."""
+        """Config updates clear token_endpoint_auth_method on client_id, token_endpoint, or added secret."""
         provider_key = ProviderKey(
             id=f"custom_mcp_cfg_{case_id}",
             grant_type=OAuthGrantType.AUTHORIZATION_CODE,
@@ -5885,11 +5988,11 @@ class TestMCPProviderOAuth:
         integration = await integration_service.store_provider_config(
             provider_key=provider_key,
             client_id="old-client",
-            client_secret=SecretStr("old-secret"),
+            client_secret=initial_client_secret,
             authorization_endpoint="https://auth.example.test/oauth/authorize",
             token_endpoint="https://auth.example.test/oauth/token",
         )
-        integration.token_endpoint_auth_method = "client_secret_post"
+        integration.token_endpoint_auth_method = initial_auth_method
         if corrupt_field == "encrypted_client_id":
             integration.encrypted_client_id = b"not-valid-ciphertext"
         elif corrupt_field == "encrypted_client_secret":
@@ -5915,36 +6018,43 @@ class TestMCPProviderOAuth:
             assert recovered.client_secret is not None
             assert recovered.client_secret.get_secret_value() == "recovered-secret"
 
-    @pytest.mark.parametrize(
-        ("left", "right"),
-        [
-            pytest.param(
-                "https://auth.example.test:99999/oauth/token",
-                "https://auth.example.test/oauth/token",
-                id="out-of-range-port",
-            ),
-            pytest.param(
-                "https://auth.example.test/oauth/token",
-                "https://auth.example.test:notaport/oauth/token",
-                id="non-numeric-port",
-            ),
-            pytest.param(
-                "https://auth.example.test:0/oauth/token",
-                "https://auth.example.test/oauth/token",
-                id="port-0-vs-default",
-            ),
-            pytest.param(
-                "https://auth.example.test:0/oauth/token",
-                "https://auth.example.test:0/oauth/token",
-                id="port-0-vs-port-0",
-            ),
-        ],
-    )
-    def test_same_oauth_endpoint_returns_false_on_invalid_port(
-        self, left: str, right: str
+    async def test_remove_provider_config_clears_token_endpoint_auth_method(
+        self,
+        integration_service: IntegrationService,
+        session: AsyncSession,
     ) -> None:
-        """Malformed or port-0 URLs return False instead of raising or matching default ports."""
-        assert not IntegrationService._same_oauth_endpoint(left, right)
+        """Removing provider config from a connected row clears token_endpoint_auth_method."""
+        await _seed_service_user(session, integration_service)
+        provider_key = ProviderKey(
+            id="custom_mcp_remove_cfg_clears_method",
+            grant_type=OAuthGrantType.AUTHORIZATION_CODE,
+        )
+        await integration_service.store_provider_config(
+            provider_key=provider_key,
+            client_id="stored-client",
+            client_secret=SecretStr("stored-secret"),
+            authorization_endpoint="https://auth.example.test/oauth/authorize",
+            token_endpoint="https://auth.example.test/oauth/token",
+        )
+        await integration_service.store_integration(
+            provider_key=provider_key,
+            user_id=integration_service.role.user_id,
+            access_token=SecretStr("active-access-token"),
+            token_endpoint_auth_method="client_secret_post",
+        )
+
+        removed = await integration_service.remove_provider_config(
+            provider_key=provider_key
+        )
+        assert removed is True
+        integration = await integration_service.get_integration(
+            provider_key=provider_key
+        )
+        assert integration is not None
+        assert integration.encrypted_client_id is None
+        assert integration.encrypted_client_secret is None
+        assert integration.use_workspace_credentials is False
+        assert integration.token_endpoint_auth_method is None
 
     async def _store_expired_mcp_integration(
         self,
