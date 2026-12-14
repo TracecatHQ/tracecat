@@ -507,6 +507,59 @@ class TestCompatibilityShimsParity:
             exclude_unset=True, exclude_computed_fields=True
         ) == pyd_oauth.model_dump(exclude_unset=True, exclude_computed_fields=True)
 
+        # Explicitly supplied defaults survive exclude_unset for both classes.
+        sdk_explicit = RegistrySecret(
+            name="api", keys=["KEY"], secret_type="custom", optional=False
+        )
+        pyd_explicit = PydanticRegistrySecret(
+            name="api", keys=["KEY"], secret_type="custom", optional=False
+        )
+        assert sdk_explicit.model_dump(exclude_unset=True) == pyd_explicit.model_dump(
+            exclude_unset=True
+        )
+        assert sdk_explicit.model_dump(exclude_unset=True) == {
+            "name": "api",
+            "keys": ["KEY"],
+            "secret_type": "custom",
+            "optional": False,
+        }
+        assert sdk_explicit.model_dump_json(
+            exclude_unset=True
+        ) == pyd_explicit.model_dump_json(exclude_unset=True)
+
+        sdk_oauth_explicit = RegistryOAuthSecret(
+            provider_id="slack",
+            grant_type="authorization_code",
+            type="oauth",
+            optional=False,
+        )
+        pyd_oauth_explicit = PydanticRegistryOAuthSecret(
+            provider_id="slack",
+            grant_type="authorization_code",
+            type="oauth",
+            optional=False,
+        )
+        assert sdk_oauth_explicit.model_dump(
+            exclude_unset=True
+        ) == pyd_oauth_explicit.model_dump(exclude_unset=True)
+        assert sdk_oauth_explicit.model_dump_json(
+            exclude_unset=True
+        ) == pyd_oauth_explicit.model_dump_json(exclude_unset=True)
+
+        # Unknown or missing required kwargs raise TypeError.
+        with pytest.raises(TypeError, match="unexpected keyword argument"):
+            RegistrySecret(name="api", keys=["KEY"], bogus=1)
+        with pytest.raises(TypeError, match="unexpected keyword argument"):
+            RegistryOAuthSecret(
+                provider_id="slack",
+                grant_type="authorization_code",
+                bogus=1,
+            )
+        with pytest.raises(TypeError, match="missing required"):
+            RegistrySecret(keys=["KEY"])  # ty: ignore[missing-argument] -- testing missing required kwarg
+        with pytest.raises(TypeError, match="missing required"):
+            RegistryOAuthSecret(provider_id="slack")  # ty: ignore[missing-argument] -- testing missing required kwarg
+
     def test_oauth_round_trip_through_model_dump_and_name_check(self) -> None:
         secret = RegistryOAuthSecret(
             provider_id="example", grant_type="authorization_code"

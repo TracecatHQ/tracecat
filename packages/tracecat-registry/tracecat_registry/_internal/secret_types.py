@@ -12,7 +12,16 @@ import copy
 import re
 from collections.abc import Mapping
 from dataclasses import MISSING, dataclass, field, fields
-from typing import TYPE_CHECKING, Any, ClassVar, Literal, Self
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    ClassVar,
+    Literal,
+    NotRequired,
+    Self,
+    TypedDict,
+    Unpack,
+)
 
 if TYPE_CHECKING:
     from pydantic import BaseModel
@@ -35,6 +44,23 @@ _STRUCTURED_KEYS: dict[str, tuple[list[str], bool]] = {
     "mtls": (["TLS_CERTIFICATE", "TLS_PRIVATE_KEY"], True),
     "ca_cert": (["CA_CERTIFICATE"], False),
 }
+
+
+class _RegistrySecretKwargs(TypedDict):
+    type: NotRequired[Literal["custom"]]
+    name: str
+    keys: NotRequired[list[str] | None]
+    optional_keys: NotRequired[list[str] | None]
+    optional: NotRequired[bool]
+    secret_type: NotRequired[SecretKind]
+
+
+class _RegistryOAuthSecretKwargs(TypedDict):
+    type: NotRequired[Literal["oauth"]]
+    provider_id: str
+    grant_type: OAuthGrantType
+    optional: NotRequired[bool]
+    name: NotRequired[str | None]
 
 
 def validate_registry_secret_invariants(
@@ -113,6 +139,30 @@ class _PydanticCompat:
     def _pydantic_model(cls) -> type[BaseModel]:
         raise NotImplementedError
 
+    def _init_fields(self, raw_kwargs: Mapping[str, object]) -> None:
+        cls = type(self)
+        public_fields = [f for f in fields(cls) if f.init]
+        allowed = {f.name for f in public_fields}
+        if unknown := raw_kwargs.keys() - allowed:
+            first = sorted(unknown)[0]
+            raise TypeError(
+                f"{cls.__name__}.__init__() got an unexpected keyword argument {first!r}"
+            )
+        missing = [
+            f.name
+            for f in public_fields
+            if f.default is MISSING and f.name not in raw_kwargs
+        ]
+        if missing:
+            joined = ", ".join(repr(name) for name in missing)
+            raise TypeError(
+                f"{cls.__name__}.__init__() missing required keyword-only argument(s): {joined}"
+            )
+        for f in public_fields:
+            val = raw_kwargs[f.name] if f.name in raw_kwargs else f.default
+            object.__setattr__(self, f.name, val)
+        object.__setattr__(self, "_fields_set", frozenset(raw_kwargs))
+
     @classmethod
     def _extract_fields(
         cls, source: object, *, only: frozenset[str] | None = None
@@ -125,21 +175,6 @@ class _PydanticCompat:
             val = getattr(source, f.name)
             values[f.name] = list(val) if type(val) is list else val
         return values
-
-    def _infer_fields_set(self) -> frozenset[str]:
-        present: set[str] = set()
-        for f in fields(self):
-            if not f.init:
-                continue
-            # getattr: inspect field values against defaults to track set fields.
-            val = getattr(self, f.name)
-            if (
-                f.default is MISSING
-                or type(val) is not type(f.default)
-                or val != f.default
-            ):
-                present.add(f.name)
-        return frozenset(present)
 
     def _to_pydantic(self) -> BaseModel:
         return self._pydantic_model()(
@@ -154,9 +189,8 @@ class _PydanticCompat:
 
     @classmethod
     def _from_pydantic(cls, model: BaseModel) -> Self:
-        instance = cls(**cls._extract_fields(model))
-        object.__setattr__(instance, "_fields_set", frozenset(model.model_fields_set))
-        return instance
+        fields_set = frozenset(model.model_fields_set)
+        return cls(**cls._extract_fields(model, only=fields_set))
 
     @classmethod
     def model_validate(cls, obj: object, **kwargs: object) -> Self:
@@ -204,7 +238,7 @@ class _PydanticCompat:
         )
 
 
-@dataclass(frozen=True, slots=True, kw_only=True)
+@dataclass(frozen=True, slots=True, kw_only=True, init=False)
 class RegistrySecret(_PydanticCompat):
     """Custom secret declaration for a registry action."""
 
@@ -215,15 +249,8 @@ class RegistrySecret(_PydanticCompat):
     optional: bool = False
     secret_type: SecretKind = "custom"
 
-    @classmethod
-    def _pydantic_model(cls) -> type[BaseModel]:
-        # Lazy import: sandboxed actions declare secrets without loading pydantic.
-        from tracecat_registry._internal import models
-
-        return models.RegistrySecret
-
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "_fields_set", self._infer_fields_set())
+    def __init__(self, **kwargs: Unpack[_RegistrySecretKwargs]) -> None:
+        self._init_fields(kwargs)
         if not self._is_well_formed():
             self._sync_from_pydantic()
             return
@@ -231,6 +258,13 @@ class RegistrySecret(_PydanticCompat):
             object.__setattr__(self, "keys", list(self.keys))
         if self.optional_keys is not None:
             object.__setattr__(self, "optional_keys", list(self.optional_keys))
+
+    @classmethod
+    def _pydantic_model(cls) -> type[BaseModel]:
+        # Lazy import: sandboxed actions declare secrets without loading pydantic.
+        from tracecat_registry._internal import models
+
+        return models.RegistrySecret
 
     def _is_well_formed(self) -> bool:
         if (
@@ -279,25 +313,15 @@ class RegistryOAuthSecret(_PydanticCompat):
     grant_type: OAuthGrantType
     optional: bool = False
 
-    def __init__(
-        self,
-        *,
-        type: Literal["oauth"] = "oauth",
-        provider_id: str,
-        grant_type: OAuthGrantType,
-        optional: bool = False,
-        name: str | None = None,
-    ) -> None:
-        object.__setattr__(self, "type", type)
-        object.__setattr__(self, "provider_id", provider_id)
-        object.__setattr__(self, "grant_type", grant_type)
-        object.__setattr__(self, "optional", optional)
-        object.__setattr__(self, "_fields_set", self._infer_fields_set())
+    def __init__(self, **kwargs: Unpack[_RegistryOAuthSecretKwargs]) -> None:
+        raw: dict[str, object] = dict(kwargs)
+        supplied_name = raw.pop("name", None)
+        self._init_fields(raw)
         if not self._is_well_formed():
             self._sync_from_pydantic()
-        if name is not None and name != self.name:
+        if supplied_name is not None and supplied_name != self.name:
             raise ValueError(
-                f"RegistryOAuthSecret name {name!r} does not match {self.name!r}"
+                f"RegistryOAuthSecret name {supplied_name!r} does not match {self.name!r}"
             )
 
     @classmethod
