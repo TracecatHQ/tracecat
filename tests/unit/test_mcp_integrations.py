@@ -5694,10 +5694,83 @@ class TestMCPProviderOAuth:
 
         updated = await integration_service.store_provider_config(
             provider_key=provider_key,
+            client_id="old-client",
+            token_endpoint="https://auth.example.test:443/oauth/token",
+            requested_scopes=["read"],
+        )
+        assert updated.token_endpoint_auth_method == "client_secret_post"
+
+        updated = await integration_service.store_provider_config(
+            provider_key=provider_key,
             client_id="new-client",
             client_secret=SecretStr("new-secret"),
         )
         assert updated.token_endpoint_auth_method is None
+
+    async def test_reconnect_legacy_row_matches_equivalent_https_default_port(
+        self,
+        integration_service: IntegrationService,
+        session: AsyncSession,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Discovered token auth methods are adopted when URLs differ only by :443."""
+        await _seed_service_user(session, integration_service)
+        provider_key = ProviderKey(
+            id="custom_mcp_reconnect_default_port",
+            grant_type=OAuthGrantType.AUTHORIZATION_CODE,
+        )
+        integration = await integration_service.store_provider_config(
+            provider_key=provider_key,
+            client_id="stored-client",
+            client_secret=SecretStr("stored-secret"),
+            authorization_endpoint="https://auth.example.test:443/oauth/authorize",
+            token_endpoint="https://auth.example.test:443/oauth/token",
+        )
+        mcp_integration = MCPIntegration(
+            workspace_id=integration_service.workspace_id,
+            name="Default Port MCP",
+            slug="default-port-mcp",
+            server_type="http",
+            server_uri="https://api.example.test/mcp",
+            auth_type=MCPAuthType.OAUTH2,
+            oauth_integration_id=integration.id,
+        )
+        session.add(mcp_integration)
+        await session.commit()
+
+        async def fake_discover(
+            *,
+            server_uri: str,
+            oauth_resource: str | None = None,
+            allowed_endpoint_hosts: frozenset[str] = frozenset(),
+        ) -> integration_service_module.MCPOAuthDiscoveryEndpoints:
+            return integration_service_module.MCPOAuthDiscoveryEndpoints(
+                authorization_endpoint="https://auth.example.test/oauth/authorize",
+                token_endpoint="https://AUTH.example.test/oauth/token",
+                token_methods=["client_secret_post"],
+                registration_endpoint=None,
+                resource=server_uri,
+            )
+
+        _patch_mcp_oauth_client(monkeypatch)
+        monkeypatch.setattr(
+            integration_service, "_discover_mcp_oauth_endpoints", fake_discover
+        )
+
+        result = await integration_service._start_existing_custom_mcp_oauth(
+            mcp_integration=mcp_integration
+        )
+        assert result is not None
+        assert result.oauth_connect is not None
+        state_id = uuid.UUID(
+            parse_qs(urlparse(result.oauth_connect.auth_url).query)["state"][0]
+        )
+        oauth_state = await session.get(OAuthStateDB, state_id)
+        assert oauth_state is not None
+        callback_state = integration_service._decode_mcp_oauth_callback_state(
+            oauth_state.code_verifier
+        )
+        assert callback_state.token_auth_method == "client_secret_post"
 
     async def _store_expired_mcp_integration(
         self,

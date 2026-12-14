@@ -1284,9 +1284,39 @@ class IntegrationService(BaseWorkspaceService):
                 error_type=type(exc).__name__,
             )
             return endpoints.token_methods
-        if discovered.token_endpoint != endpoints.token_endpoint:
+        if not self._same_oauth_endpoint(
+            discovered.token_endpoint, endpoints.token_endpoint
+        ):
             return endpoints.token_methods
         return discovered.token_methods
+
+    @staticmethod
+    def _same_oauth_endpoint(left: str | None, right: str | None) -> bool:
+        if left is None or right is None:
+            return left == right
+        parsed_left = urlparse(left)
+        parsed_right = urlparse(right)
+        left_scheme = parsed_left.scheme.lower()
+        right_scheme = parsed_right.scheme.lower()
+        left_port = parsed_left.port or (
+            443 if left_scheme == "https" else 80 if left_scheme == "http" else None
+        )
+        right_port = parsed_right.port or (
+            443 if right_scheme == "https" else 80 if right_scheme == "http" else None
+        )
+        return (
+            left_scheme,
+            (parsed_left.hostname or "").lower(),
+            left_port,
+            parsed_left.path,
+            parsed_left.query,
+        ) == (
+            right_scheme,
+            (parsed_right.hostname or "").lower(),
+            right_port,
+            parsed_right.path,
+            parsed_right.query,
+        )
 
     async def _post_mcp_dcr_request(
         self,
@@ -2772,6 +2802,18 @@ class IntegrationService(BaseWorkspaceService):
             ):
                 return integration
 
+            previous_client_id = (
+                self._decrypt_token(integration.encrypted_client_id)
+                if integration.encrypted_client_id is not None
+                else None
+            )
+            previous_client_secret = (
+                self._decrypt_token(integration.encrypted_client_secret)
+                if integration.encrypted_client_secret is not None
+                else None
+            )
+            previous_token_endpoint = integration.token_endpoint
+
             if client_id is not None:
                 integration.encrypted_client_id = self.encrypt_client_credential(
                     client_id
@@ -2802,11 +2844,17 @@ class IntegrationService(BaseWorkspaceService):
                 field_name="token_endpoint",
             )
 
-            if (
-                client_id is not None
-                or client_secret is not None
-                or token_endpoint is not None
-            ):
+            client_id_changed = (
+                client_id is not None and client_id != previous_client_id
+            )
+            client_secret_changed = (
+                client_secret is not None
+                and client_secret.get_secret_value() != previous_client_secret
+            )
+            token_endpoint_changed = not self._same_oauth_endpoint(
+                integration.token_endpoint, previous_token_endpoint
+            )
+            if client_id_changed or client_secret_changed or token_endpoint_changed:
                 integration.token_endpoint_auth_method = None
 
             if requested_scopes is not None:
