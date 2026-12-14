@@ -13,9 +13,9 @@ from tracecat.agent.bedrock import (
 from tracecat.agent.catalog.snapshot import (
     ResolvedModelProfile,
     base_models_by_suffix,
+    catalog_metadata_from_facts,
     lookup_provider_profile,
     non_empty_str,
-    profile_to_catalog_metadata,
 )
 
 # Metadata keys populated from a resolved models.dev profile (stripped on retarget).
@@ -41,8 +41,11 @@ _RATE_KEY_PREFIXES = (
     "cache_read_input_token_cost",
     "cache_creation_input_token_cost",
 )
-# Cross-region Bedrock inference profile prefixes (e.g. ``us.``, ``eu.``, ``global.``).
-_BEDROCK_REGION_PREFIX_RE = re.compile(r"^(?:us|eu|apac|global|jp|au|ca)\.")
+# Cross-region Bedrock inference profile prefixes (e.g. ``us.``, ``us-gov.``, ``eu.``, ``global.``).
+_BEDROCK_REGION_PREFIX_RE = re.compile(r"^(?:us-gov|us|eu|apac|global|jp|au|ca)\.")
+_BEDROCK_ARN_PROFILE_SUFFIX_RE = re.compile(
+    r"^arn:[^:]+:bedrock:[^:]*:[^:]*:(?:inference-profile|foundation-model)/(.+)$"
+)
 # Vertex publisher prefix (e.g. ``publishers/anthropic/models/claude-opus-4-6``).
 _VERTEX_PUBLISHER_PREFIX_RE = re.compile(r"^publishers/[^/]+/models/")
 # Version suffix with dash vs Vertex ``@`` (e.g. ``-20251001`` <-> ``@20251001``).
@@ -92,6 +95,8 @@ def _resolve_bedrock_profile(
             candidates.append(value)
     expanded: list[str] = []
     for candidate in candidates:
+        if arn_match := _BEDROCK_ARN_PROFILE_SUFFIX_RE.match(candidate):
+            candidate = arn_match.group(1)
         expanded.append(candidate)
         stripped = _BEDROCK_REGION_PREFIX_RE.sub("", candidate)
         if stripped != candidate:
@@ -217,4 +222,9 @@ def enrich_cloud_catalog_metadata(
     )
     if profile is None:
         return cleaned
-    return {**cleaned, **profile_to_catalog_metadata(profile, include_price=True)}
+    return {
+        **cleaned,
+        **catalog_metadata_from_facts(
+            profile.facts, base_model=profile.base_model, prices=profile.price
+        ),
+    }

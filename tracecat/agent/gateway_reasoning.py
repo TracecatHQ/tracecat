@@ -1,15 +1,16 @@
 """Map a Messages request's resolved reasoning level into each provider's parameter.
 
-Gateway-bound requests carry ``reasoning_effort`` explicitly from the host proxy;
-requests arriving with Anthropic ``thinking`` / ``output_config.effort`` fields
-directly (for example, shared-route multi-agent requests) are decoded as a fallback.
+Two permanent input shapes reach the gateway:
+1. An explicit ``reasoning_effort`` field attached by the host proxy for
+   single-level gateway-bound routes.
+2. Anthropic ``thinking`` / ``output_config.effort`` fields sent directly when
+   multiple agents share one route at different levels or from the Pi runtime.
+
 Catalog ``reasoning_levels`` decide whether a model supports reasoning; provider
 branches below hold only LiteLLM 1.112.1 translation workarounds.
 """
 
 from __future__ import annotations
-
-from collections.abc import Sequence
 
 from tracecat.agent.catalog.cloud_matching import (
     AZURE_MODEL_ID_METADATA_KEY,
@@ -18,12 +19,15 @@ from tracecat.agent.catalog.cloud_matching import (
 )
 from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.catalog.reasoning import (
-    MIN_THINKING_BUDGET_TOKENS,
-    THINKING_BUDGET_TOKENS,
+    apply_claude_reasoning_level,
     fit_thinking_budget_to_max_tokens,
     routes_to_claude,
 )
 from tracecat.agent.catalog.snapshot import lookup_provider_profile
+from tracecat.agent.catalog.types import (
+    MODEL_REFERENCE_METADATA_KEYS,
+    CatalogModelFacts,
+)
 
 # LiteLLM 1.112.1 reads minimal/xhigh/max as off on Ollama gpt-oss and sends "none".
 _GPT_OSS_THINK_LEVELS = {
@@ -38,28 +42,31 @@ _PROVIDER_SNAPSHOT_SLUGS = {
     "mistral": "mistral",
     "openrouter": "openrouter",
 }
+_CLOUD_TARGET_METADATA_KEY = {
+    **{
+        provider: keys[0]
+        for provider, keys in MODEL_REFERENCE_METADATA_KEYS.items()
+        if keys
+    },
+    "azure_openai": AZURE_MODEL_ID_METADATA_KEY,
+}
 
 
-def _lookup_reasoning_levels(
+def _bundled_reasoning_levels(
     provider: str,
     model_name: str,
     *,
     target_model: str | None,
 ) -> tuple[ReasoningLevel, ...] | None:
-    """Read catalog reasoning levels from the bundled snapshot for ``provider``/``model_name``."""
+    """Resolve reasoning levels from the bundled snapshot when no catalog row was loaded."""
     if is_cloud_catalog_provider(provider):
         meta: dict[str, str] = {}
+        target_key = _CLOUD_TARGET_METADATA_KEY.get(provider)
+        if target_key and (target_model or model_name):
+            meta[target_key] = target_model or model_name
         if provider == "bedrock":
-            if target_model:
-                meta["inference_profile_id"] = target_model
             meta["model_id"] = model_name
-        elif provider == "vertex_ai":
-            meta["vertex_model"] = target_model or model_name
-        elif provider == "azure_ai":
-            meta["azure_ai_model_name"] = target_model or model_name
         elif provider == "azure_openai":
-            if target_model:
-                meta[AZURE_MODEL_ID_METADATA_KEY] = target_model
             meta["deployment_name"] = model_name
         profile = resolve_cloud_model_profile(provider, meta, model_name=model_name)
         return profile.facts.reasoning_levels if profile is not None else None
@@ -96,7 +103,7 @@ def send_reasoning_level_as_provider_parameter(
     provider: str,
     *,
     target_model: str | None = None,
-    reasoning_levels: Sequence[ReasoningLevel] | None = None,
+    model_facts: CatalogModelFacts | None = None,
 ) -> None:
     """Rewrite a Messages request's reasoning level into its provider's own parameter."""
     model = data.get("model")
@@ -107,9 +114,9 @@ def send_reasoning_level_as_provider_parameter(
 
     model_name = target_model or (model.partition("/")[2] if "/" in model else model)
     levels = (
-        tuple(reasoning_levels)
-        if reasoning_levels is not None
-        else _lookup_reasoning_levels(provider, model_name, target_model=target_model)
+        model_facts.reasoning_levels
+        if model_facts is not None and model_facts.reasoning_levels is not None
+        else _bundled_reasoning_levels(provider, model_name, target_model=target_model)
     )
     level, explicit = _extract_reasoning_level(data)
 
@@ -126,7 +133,9 @@ def send_reasoning_level_as_provider_parameter(
     effective_model = f"{provider}/{target_model}" if target_model else model
     if routes_to_claude(effective_model):
         if explicit and level is not None:
-            _apply_claude_reasoning_level(data, level)
+            rewritten = apply_claude_reasoning_level(data, level)
+            data.clear()
+            data.update(rewritten)
         else:
             _keep_claude_reasoning_fields(data)
         return
@@ -157,43 +166,6 @@ def send_reasoning_level_as_provider_parameter(
                 _allow_reasoning_effort(data)
         case _:
             data["reasoning_effort"] = _openai_reasoning_effort(level)
-
-
-def _apply_claude_reasoning_level(data: dict, level: ReasoningLevel) -> None:
-    """Write ``level`` into Claude's Anthropic-native ``thinking`` and ``output_config``."""
-    sent_thinking = data.get("thinking")
-    thinking = dict(sent_thinking) if isinstance(sent_thinking, dict) else {}
-    raw_output_config = data.get("output_config")
-    output_config = (
-        {k: v for k, v in raw_output_config.items() if k != "effort"}
-        if isinstance(raw_output_config, dict)
-        else {}
-    )
-    max_tokens = data.get("max_tokens")
-    budget_ceiling = max_tokens - 1 if isinstance(max_tokens, int) else None
-    if level == ReasoningLevel.OFF or (
-        thinking.get("type") == "enabled"
-        and budget_ceiling is not None
-        and budget_ceiling < MIN_THINKING_BUDGET_TOKENS
-    ):
-        data["thinking"] = {"type": "disabled"}
-    elif thinking.get("type") == "enabled":
-        budget = THINKING_BUDGET_TOKENS[level]
-        if budget_ceiling is not None:
-            budget = min(budget, budget_ceiling)
-        data["thinking"] = {**thinking, "budget_tokens": budget}
-    else:
-        thinking.pop("budget_tokens", None)
-        data["thinking"] = {**thinking, "type": "adaptive"}
-        # Anthropic adaptive effort starts at low.
-        output_config["effort"] = (
-            ReasoningLevel.LOW.value if level == ReasoningLevel.MINIMAL else level.value
-        )
-    if output_config:
-        data["output_config"] = output_config
-    else:
-        data.pop("output_config", None)
-    fit_thinking_budget_to_max_tokens(data)
 
 
 def _keep_claude_reasoning_fields(data: dict) -> None:

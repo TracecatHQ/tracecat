@@ -102,13 +102,26 @@ async def resolve_cloud_customer_model_id(
     role: Role,
     model_provider: str,
     metadata: Mapping[str, Any],
+    existing_metadata: Mapping[str, Any] | None = None,
     model_name: str | None = None,
 ) -> dict[str, Any]:
-    """Return ``metadata`` with customer-specific cloud IDs resolved when possible."""
+    """Return ``metadata`` with customer-specific cloud IDs resolved when possible.
+
+    On updates (``existing_metadata`` provided), only probes when the target
+    identifier actually changed or no resolved model ID is stored yet. Releases
+    the DB transaction before making any outbound network call.
+    """
+    del model_name
     resolved = dict(metadata)
+    prior = existing_metadata or {}
     if model_provider == "bedrock" and needs_bedrock_profile_resolution(resolved):
         profile_id = resolved.get("inference_profile_id")
-        if isinstance(profile_id, str) and profile_id:
+        unchanged_resolved = (
+            existing_metadata is not None
+            and profile_id == prior.get("inference_profile_id")
+            and BEDROCK_FOUNDATION_MODEL_METADATA_KEY in prior
+        )
+        if isinstance(profile_id, str) and profile_id and not unchanged_resolved:
             creds = await get_org_provider_credentials(
                 session, role=role, provider="bedrock"
             )
@@ -118,6 +131,8 @@ async def resolve_cloud_customer_model_id(
                     if creds.get("AWS_ROLE_ARN")
                     else []
                 )
+                # Release the DB transaction before the outbound AWS call.
+                await session.rollback()
                 try:
                     client = await asyncio.to_thread(
                         create_bedrock_client, creds, external_ids=external_ids
@@ -134,17 +149,24 @@ async def resolve_cloud_customer_model_id(
                 if foundation_id:
                     resolved[BEDROCK_FOUNDATION_MODEL_METADATA_KEY] = foundation_id
     elif model_provider == "azure_openai":
-        del model_name
         deployment_name = resolved.get("deployment_name")
+        unchanged_resolved = (
+            existing_metadata is not None
+            and deployment_name == prior.get("deployment_name")
+            and AZURE_MODEL_ID_METADATA_KEY in prior
+        )
         if (
             isinstance(deployment_name, str)
             and deployment_name
             and AZURE_MODEL_ID_METADATA_KEY not in resolved
+            and not unchanged_resolved
         ):
             creds = await get_org_provider_credentials(
                 session, role=role, provider="azure_openai"
             )
             if creds:
+                # Release the DB transaction before the outbound HTTP probe.
+                await session.rollback()
                 azure_model_id = await _resolve_azure_openai_deployment_model(
                     creds, deployment_name
                 )

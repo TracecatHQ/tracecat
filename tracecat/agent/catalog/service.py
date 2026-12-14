@@ -29,8 +29,9 @@ from tracecat.agent.catalog.custom_matching import suggest_custom_base_model
 from tracecat.agent.catalog.enums import ModelMatchSource
 from tracecat.agent.catalog.lifecycle import read_platform_model_lifecycle
 from tracecat.agent.catalog.schemas import AgentCatalogRead
-from tracecat.agent.catalog.server_facts import normalize_discovered_model_metadata
+from tracecat.agent.catalog.server_facts import STANDARD_SERVER_FACT_KEYS
 from tracecat.agent.catalog.types import ModelKey, ModelLifecycle, ModelReplacement
+from tracecat.agent.provider.discovery import decode_discovered_model_metadata
 from tracecat.audit.logger import audit_log
 from tracecat.auth.types import Role
 from tracecat.authz.controls import require_scope
@@ -67,15 +68,25 @@ class _DiscoveredCatalogRowValues(_CatalogRowValues):
     matched_base_model_source: ModelMatchSource | None
 
 
-# Per-provider metadata keys whose change invalidates cached target/derived keys on update.
-_CLOUD_RETARGET_RESET_KEYS: dict[str, tuple[frozenset[str], tuple[str, ...]]] = {
-    "bedrock": (
-        frozenset({"inference_profile_id", "model_id"}),
-        (BEDROCK_FOUNDATION_MODEL_METADATA_KEY, BEDROCK_SUBSCRIPTION_METADATA_KEY),
+@dataclass(frozen=True, slots=True)
+class _CloudRetargetReset:
+    """Trigger keys whose change invalidates cached cloud target keys on update."""
+
+    trigger_keys: frozenset[str]
+    reset_keys: tuple[str, ...]
+
+
+_CLOUD_RETARGET_RESET_KEYS: dict[str, _CloudRetargetReset] = {
+    "bedrock": _CloudRetargetReset(
+        trigger_keys=frozenset({"inference_profile_id", "model_id"}),
+        reset_keys=(
+            BEDROCK_FOUNDATION_MODEL_METADATA_KEY,
+            BEDROCK_SUBSCRIPTION_METADATA_KEY,
+        ),
     ),
-    "azure_openai": (
-        frozenset({"deployment_name"}),
-        (AZURE_MODEL_ID_METADATA_KEY,),
+    "azure_openai": _CloudRetargetReset(
+        trigger_keys=frozenset({"deployment_name"}),
+        reset_keys=(AZURE_MODEL_ID_METADATA_KEY,),
     ),
 }
 
@@ -748,9 +759,12 @@ class AgentCatalogService(BaseService):
         if metadata and (
             retarget := _CLOUD_RETARGET_RESET_KEYS.get(row.model_provider)
         ):
-            trigger_keys, reset_keys = retarget
-            if any(key in metadata for key in trigger_keys):
-                for key in reset_keys:
+            # Only reset cached target keys when a trigger key's value actually changed.
+            if any(
+                key in metadata and metadata[key] != current_metadata.get(key)
+                for key in retarget.trigger_keys
+            ):
+                for key in retarget.reset_keys:
                     if key not in metadata:
                         current_metadata.pop(key, None)
         merged_metadata = enrich_cloud_catalog_metadata(
@@ -802,7 +816,7 @@ class AgentCatalogService(BaseService):
             model_name = raw.get("id") or raw.get("model_name")
             if not isinstance(model_name, str):
                 continue
-            raw_metadata = normalize_discovered_model_metadata(raw)
+            raw_metadata = decode_discovered_model_metadata(model_provider, raw)
             suggested = suggest_custom_base_model(
                 model_provider, model_name, raw_metadata
             )
@@ -825,6 +839,19 @@ class AgentCatalogService(BaseService):
             preserve_match = AgentCatalog.matched_base_model_source.in_(
                 (ModelMatchSource.MANUAL, ModelMatchSource.CLEARED)
             )
+            # Preserve previously discovered standard fact keys if enrichment fails or
+            # skips a row (e.g. Ollama cap), letting fresh incoming keys win when present.
+            preserved_fact_args: list[Any] = []
+            for fact_key in STANDARD_SERVER_FACT_KEYS:
+                preserved_fact_args.extend(
+                    (fact_key, AgentCatalog.model_metadata[fact_key])
+                )
+            preserved_facts = sa.func.jsonb_strip_nulls(
+                sa.func.jsonb_build_object(*preserved_fact_args)
+            )
+            merged_metadata = sa.func.coalesce(
+                preserved_facts, sa.text("'{}'::jsonb")
+            ).op("||")(stmt.excluded.model_metadata)
             stmt = stmt.on_conflict_do_update(
                 index_elements=[
                     "organization_id",
@@ -833,7 +860,7 @@ class AgentCatalogService(BaseService):
                     "model_name",
                 ],
                 set_={
-                    "model_metadata": stmt.excluded.model_metadata,
+                    "model_metadata": merged_metadata,
                     "matched_base_model": sa.case(
                         (preserve_match, AgentCatalog.matched_base_model),
                         else_=stmt.excluded.matched_base_model,

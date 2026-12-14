@@ -12,7 +12,7 @@ from tracecat.agent.catalog.server_facts import (
     extract_server_reported_facts,
     resolve_catalog_row_facts,
 )
-from tracecat.agent.provider.service import enrich_discovered_gateway_models
+from tracecat.agent.provider.discovery import enrich_discovered_gateway_models
 
 
 def test_openrouter_slug_matches_known_model_without_admin_input() -> None:
@@ -86,14 +86,66 @@ def test_ollama_tag_suggests_base_model(ollama_name: str, expected_base: str) ->
 
 
 @pytest.mark.parametrize(
-    "ollama_name",
-    ["llama3:8b", "qwen2.5-coder:7b", "qwen2.5-vl:7b"],
+    ("provider", "model_name", "expected"),
+    [
+        # Variant words (chat, instruct, it) and ties must never mis-link.
+        ("litellm", "gpt-5-chat", "openai/gpt-5-chat-latest"),
+        ("litellm", "gpt-4o-chat", None),
+        ("litellm", "gpt-3.5-turbo-instruct", None),
+        ("ollama", "kimi-k2", "moonshotai/kimi-k2"),
+        # One-sided sizes and bare family names stay manual suggestions.
+        ("ollama", "deepseek-r1:7b", None),
+        ("ollama", "deepseek-r1:70b", None),
+        ("ollama", "deepseek-r1", "deepseek/deepseek-r1"),
+        ("ollama", "qwen3", None),
+        ("ollama", "gemma3", None),
+        ("ollama", "llama3.1", None),
+        ("ollama", "gpt-oss", None),
+        # Distinguishing family tokens must not auto-link.
+        ("ollama", "llama3:8b", None),
+        ("ollama", "qwen2.5-coder:7b", None),
+        ("ollama", "qwen2.5-vl:7b", None),
+        # Quantization/precision tags and version separators normalize cleanly.
+        ("ollama", "llama3.1:8b-instruct-q8_0", "meta/llama-3.1-8b-instruct"),
+        ("ollama", "qwen2.5:7b-instruct-q4_K_M", "alibaba/qwen2.5-7b-instruct"),
+        ("ollama", "gemma3:4b-it-qat", "google/gemma-3-4b-it"),
+        ("vllm", "Qwen/Qwen3-8B-FP8", "alibaba/qwen3-8b"),
+        ("vllm", "Qwen/Qwen3-8B-AWQ", "alibaba/qwen3-8b"),
+        (
+            "custom-model-provider",
+            "meta-llama/Meta-Llama-3.1-70B-Instruct-AWQ",
+            "meta/llama-3.1-70b-instruct",
+        ),
+        (
+            "custom-model-provider",
+            "Qwen/Qwen2.5-72B-Instruct-GPTQ-Int4",
+            "alibaba/qwen2.5-72b-instruct",
+        ),
+        (
+            "openrouter",
+            "anthropic/claude-3.5-sonnet",
+            "anthropic/claude-3-5-sonnet-20241022",
+        ),
+        ("openrouter", "google/gemini-2.0-flash-001", "google/gemini-2.0-flash"),
+        ("litellm", "claude-3.5-sonnet", "anthropic/claude-3-5-sonnet-20241022"),
+        ("litellm", "claude-3.5-haiku", "anthropic/claude-3-5-haiku-20241022"),
+        ("litellm", "gpt-4o-mini-2024-07-18", "openai/gpt-4o-mini"),
+        ("litellm", "gpt-4o-2024-08-06", "openai/gpt-4o-2024-08-06"),
+    ],
 )
-def test_partial_variant_names_do_not_auto_link(ollama_name: str) -> None:
-    assert suggest_custom_base_model("ollama", ollama_name, {"id": ollama_name}) is None
-    assert suggest_custom_base_model_candidates(
-        "ollama", ollama_name, {"id": ollama_name}, limit=5
+def test_custom_auto_match_battery(
+    provider: str, model_name: str, expected: str | None
+) -> None:
+    assert (
+        suggest_custom_base_model(provider, model_name, {"id": model_name}) == expected
     )
+
+
+def test_partial_variant_names_remain_manual_suggestions() -> None:
+    for ollama_name in ("llama3:8b", "qwen2.5-coder:7b", "qwen2.5-vl:7b"):
+        assert suggest_custom_base_model_candidates(
+            "ollama", ollama_name, {"id": ollama_name}, limit=5
+        )
 
 
 def test_candidates_are_ranked_and_bounded() -> None:
@@ -220,7 +272,7 @@ async def test_enrich_discovered_litellm_models_merges_model_info(
         )
 
     monkeypatch.setattr(
-        "tracecat.agent.provider.service.create_outbound_http_client",
+        "tracecat.agent.provider.discovery.create_outbound_http_client",
         lambda *, origin_url, timeout: httpx.AsyncClient(
             transport=httpx.MockTransport(handler), timeout=timeout
         ),
@@ -264,7 +316,7 @@ async def test_enrich_discovered_ollama_models_merges_api_show(
         )
 
     monkeypatch.setattr(
-        "tracecat.agent.provider.service.create_outbound_http_client",
+        "tracecat.agent.provider.discovery.create_outbound_http_client",
         lambda *, origin_url, timeout: httpx.AsyncClient(
             transport=httpx.MockTransport(handler), timeout=timeout
         ),
@@ -294,7 +346,7 @@ async def test_enrich_discovered_gateway_models_swallows_endpoint_errors(
         return httpx.Response(404, json={"detail": "not found"})
 
     monkeypatch.setattr(
-        "tracecat.agent.provider.service.create_outbound_http_client",
+        "tracecat.agent.provider.discovery.create_outbound_http_client",
         lambda *, origin_url, timeout: httpx.AsyncClient(
             transport=httpx.MockTransport(handler), timeout=timeout
         ),

@@ -1599,3 +1599,100 @@ async def test_custom_model_match_lifecycle_and_refresh_preservation(
     # Confirmed manual row inherits linked models.dev reasoning levels.
     assert manual_facts.reasoning_levels is not None
     assert ReasoningLevel.HIGH in manual_facts.reasoning_levels
+
+
+@pytest.mark.anyio
+async def test_refresh_preserves_existing_server_facts_when_enrichment_omits_them(
+    session: AsyncSession,
+    svc_organization: Organization,
+) -> None:
+    service = AgentCatalogService(session=session)
+    await service.upsert_discovered_models(
+        org_id=svc_organization.id,
+        custom_provider_id=None,
+        model_provider="ollama",
+        models=[
+            {
+                "id": "custom-local:32b",
+                "max_input_tokens": 65_536,
+                "supports_reasoning": True,
+                "supports_vision": False,
+            }
+        ],
+    )
+
+    # Enrichment failure / Ollama show-cap skip yields un-enriched metadata.
+    await service.upsert_discovered_models(
+        org_id=svc_organization.id,
+        custom_provider_id=None,
+        model_provider="ollama",
+        models=[{"id": "custom-local:32b", "refreshed_after_error": True}],
+    )
+    rows, _ = await service.list_catalog(
+        org_id=svc_organization.id,
+        provider_filter="ollama",
+        cursor_params=CursorPaginationParams(limit=10),
+    )
+    [row] = [r for r in rows if r.model_name == "custom-local:32b"]
+    assert row.model_metadata is not None
+    assert row.model_metadata["refreshed_after_error"] is True
+    assert row.model_metadata["max_input_tokens"] == 65_536
+    assert row.model_metadata["supports_reasoning"] is True
+    assert row.model_metadata["supports_vision"] is False
+
+    # A subsequent enriched refresh overwrites with fresh values.
+    await service.upsert_discovered_models(
+        org_id=svc_organization.id,
+        custom_provider_id=None,
+        model_provider="ollama",
+        models=[{"id": "custom-local:32b", "max_input_tokens": 131_072}],
+    )
+    rows_after, _ = await service.list_catalog(
+        org_id=svc_organization.id,
+        provider_filter="ollama",
+        cursor_params=CursorPaginationParams(limit=10),
+    )
+    [row_after] = [r for r in rows_after if r.model_name == "custom-local:32b"]
+    assert row_after.model_metadata is not None
+    assert row_after.model_metadata["max_input_tokens"] == 131_072
+    assert row_after.model_metadata["supports_reasoning"] is True
+
+
+@pytest.mark.anyio
+async def test_update_azure_catalog_entry_preserves_model_id_when_deployment_name_unchanged(
+    session: AsyncSession,
+    svc_organization: Organization,
+) -> None:
+    service = AgentCatalogService(session=session)
+    with _acting_as(svc_organization.id):
+        row = await service.create_catalog_entry(
+            org_id=svc_organization.id,
+            model_provider="azure_openai",
+            model_name="prod-gpt",
+            metadata={"deployment_name": "gpt-4o", "azure_model_id": "gpt-5.4"},
+        )
+        assert row.model_metadata is not None
+        assert row.model_metadata["azure_model_id"] == "gpt-5.4"
+        assert row.model_metadata["base_model"] == "openai/gpt-5.4"
+
+        # UI resends unchanged deployment_name on edit: azure_model_id must stay.
+        same = await service.update_catalog_entry(
+            row,
+            org_id=svc_organization.id,
+            expected_provider="azure_openai",
+            metadata={"deployment_name": "gpt-4o", "api_version": "2025-01-01"},
+        )
+        assert same.model_metadata is not None
+        assert same.model_metadata["azure_model_id"] == "gpt-5.4"
+        assert same.model_metadata["base_model"] == "openai/gpt-5.4"
+
+        # Changing deployment_name clears stale azure_model_id.
+        retargeted = await service.update_catalog_entry(
+            same,
+            org_id=svc_organization.id,
+            expected_provider="azure_openai",
+            metadata={"deployment_name": "gpt-4o-mini"},
+        )
+        assert retargeted.model_metadata is not None
+        assert "azure_model_id" not in retargeted.model_metadata
+        assert retargeted.model_metadata["base_model"] == "openai/gpt-4o-mini"

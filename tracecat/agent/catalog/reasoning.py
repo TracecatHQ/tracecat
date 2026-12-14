@@ -29,6 +29,22 @@ THINKING_BUDGET_TOKENS = {
 }
 
 
+def without_output_config_effort(output_config: object) -> dict[str, Any]:
+    """Return a copy of ``output_config`` without its effort, empty if not an object."""
+    if not isinstance(output_config, dict):
+        return {}
+    return {key: value for key, value in output_config.items() if key != "effort"}
+
+
+def keep_only_output_config_effort(data: dict[str, Any]) -> None:
+    """Trim ``output_config`` to its effort, the one key non-Anthropic routes read."""
+    match data.get("output_config"):
+        case {"effort": effort}:
+            data["output_config"] = {"effort": effort}
+        case _:
+            data.pop("output_config", None)
+
+
 def fit_thinking_budget_to_max_tokens(data: dict[str, Any]) -> None:
     """Lower a thinking budget below ``max_tokens``, or turn thinking off when none fits."""
     max_tokens = data.get("max_tokens")
@@ -43,6 +59,43 @@ def fit_thinking_budget_to_max_tokens(data: dict[str, Any]) -> None:
             )
         case _:
             pass
+
+
+def apply_claude_reasoning_level(
+    data: dict[str, Any], level: ReasoningLevel
+) -> dict[str, Any]:
+    """Return a copy of ``data`` with ``level`` written as Claude's Anthropic thinking fields."""
+    rewritten = dict(data)
+    rewritten.pop("reasoning_effort", None)
+    sent_thinking = data.get("thinking")
+    thinking = dict(sent_thinking) if isinstance(sent_thinking, dict) else {}
+    output_config = without_output_config_effort(data.get("output_config"))
+    max_tokens = data.get("max_tokens")
+    budget_ceiling = max_tokens - 1 if isinstance(max_tokens, int) else None
+    if level == ReasoningLevel.OFF or (
+        thinking.get("type") == "enabled"
+        and budget_ceiling is not None
+        and budget_ceiling < MIN_THINKING_BUDGET_TOKENS
+    ):
+        rewritten["thinking"] = {"type": "disabled"}
+    elif thinking.get("type") == "enabled":
+        budget = THINKING_BUDGET_TOKENS[level]
+        if budget_ceiling is not None:
+            budget = min(budget, budget_ceiling)
+        rewritten["thinking"] = {**thinking, "budget_tokens": budget}
+    else:
+        thinking.pop("budget_tokens", None)
+        rewritten["thinking"] = {**thinking, "type": "adaptive"}
+        # Anthropic adaptive effort starts at low.
+        output_config["effort"] = (
+            ReasoningLevel.LOW.value if level == ReasoningLevel.MINIMAL else level.value
+        )
+    if output_config:
+        rewritten["output_config"] = output_config
+    else:
+        rewritten.pop("output_config", None)
+    fit_thinking_budget_to_max_tokens(rewritten)
+    return rewritten
 
 
 def routes_to_claude(model: str) -> bool:

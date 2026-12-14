@@ -38,7 +38,10 @@ from tenacity import (
 
 from tracecat import config as app_config
 from tracecat.agent.catalog.enums import ReasoningLevel
-from tracecat.agent.catalog.reasoning import reads_anthropic_thinking
+from tracecat.agent.catalog.reasoning import (
+    keep_only_output_config_effort,
+    reads_anthropic_thinking,
+)
 from tracecat.agent.common.exceptions import (
     AgentPreparationError,
     AgentSandboxValidationError,
@@ -85,7 +88,6 @@ from tracecat.agent.runtime.claude_code.reasoning import claude_code_thinking_le
 from tracecat.agent.sandbox.llm_reasoning import (
     ForwardReasoning,
     StripReasoning,
-    keep_only_output_config_effort,
     with_gateway_reasoning_level,
     with_reasoning_level,
     without_reasoning_fields,

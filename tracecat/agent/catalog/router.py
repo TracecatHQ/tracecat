@@ -168,15 +168,23 @@ async def update_catalog_entry(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(e),
         ) from e
+    existing_metadata = dict(row.model_metadata or {})
+    row_model_name = row.model_name
     raw_metadata = params.model_dump(exclude={"model_provider"}, exclude_unset=True)
     metadata = await resolve_cloud_customer_model_id(
         session,
         role=role,
         model_provider=params.model_provider,
         metadata=raw_metadata,
-        model_name=row.model_name,
+        existing_metadata=existing_metadata,
+        model_name=row_model_name,
     )
     try:
+        # Re-load if the cloud probe released the earlier read transaction.
+        row = await service.get_catalog_entry(
+            org_id=role.organization_id,
+            catalog_id=catalog_id,
+        )
         updated = await service.update_catalog_entry(
             row,
             org_id=role.organization_id,

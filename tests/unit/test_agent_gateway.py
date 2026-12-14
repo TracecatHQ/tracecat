@@ -1175,6 +1175,72 @@ def test_bedrock_claude_with_unknown_reasoning_levels_strips_thinking(
     assert data == {"model": f"bedrock/{model_id}"}
 
 
+def test_bedrock_govcloud_and_stored_base_model_facts_keep_thinking() -> None:
+    from tracecat.agent.catalog.server_facts import resolve_catalog_row_facts
+
+    gov_data: dict[str, Any] = {
+        "model": "bedrock/us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0",
+        "thinking": {"type": "adaptive"},
+        "reasoning_effort": "high",
+        "max_tokens": 32000,
+    }
+    send_reasoning_level_as_provider_parameter(gov_data, "bedrock")
+    assert gov_data["thinking"] == {"type": "adaptive"}
+    assert gov_data["output_config"] == {"effort": "high"}
+
+    app_arn = "arn:aws:bedrock:us-east-1:111111111111:application-inference-profile/abc"
+    facts = resolve_catalog_row_facts(
+        {"inference_profile_id": app_arn, "base_model": "anthropic/claude-sonnet-4-6"}
+    )
+    arn_data: dict[str, Any] = {
+        "model": f"bedrock/{app_arn}",
+        "thinking": {"type": "adaptive"},
+        "reasoning_effort": "high",
+        "max_tokens": 32000,
+    }
+    send_reasoning_level_as_provider_parameter(arn_data, "bedrock", model_facts=facts)
+    assert arn_data["thinking"] == {"type": "adaptive"}
+    assert arn_data["output_config"] == {"effort": "high"}
+
+
+@pytest.mark.anyio
+async def test_pre_call_hook_preset_reasoning_wins_over_workflow_model_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def mock_get_provider_credentials(**_: object) -> dict[str, str]:
+        return {"OPENAI_API_KEY": "test-openai-key"}
+
+    monkeypatch.setattr(
+        "tracecat.agent.gateway.get_provider_credentials",
+        mock_get_provider_credentials,
+    )
+    user_api_key_dict = UserAPIKeyAuth(
+        metadata={
+            "workspace_id": str(uuid.uuid4()),
+            "organization_id": str(uuid.uuid4()),
+            "session_id": str(uuid.uuid4()),
+            "provider": "openai",
+            "model": "gpt-5.4",
+            # Workflow model_settings tries to override the preset's resolved 'off'.
+            "model_settings": {"reasoning_effort": "high", "temperature": 0.2},
+        }
+    )
+    hook = TracecatCallbackHandler()
+    data: dict[str, Any] = {
+        "model": "gpt-5.4",
+        "reasoning_effort": "off",
+        "thinking": {"type": "disabled"},
+    }
+    result = await hook.async_pre_call_hook(
+        user_api_key_dict=user_api_key_dict,
+        cache=DualCache(),
+        data=data,
+        call_type="anthropic_messages",
+    )
+    assert result["reasoning_effort"] == "none"
+    assert result["temperature"] == 0.2
+
+
 def test_non_claude_bedrock_drops_thinking_without_a_level() -> None:
     data = {
         "model": "bedrock/amazon.nova-2-lite-v1:0",

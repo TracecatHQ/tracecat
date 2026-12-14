@@ -9,7 +9,6 @@ from sqlalchemy import and_, select
 from tracecat.agent.catalog.cloud_matching import is_cloud_catalog_provider
 from tracecat.agent.catalog.custom_matching import suggest_custom_base_model_candidates
 from tracecat.agent.catalog.enums import ModelMatchSource
-from tracecat.agent.catalog.model_lookup import visible_to_organization
 from tracecat.agent.catalog.schemas import (
     CatalogModelMatchRead,
     ModelMatchCandidateRead,
@@ -31,10 +30,10 @@ class AgentCatalogMatchService(BaseService):
         self, *, org_id: UUID, catalog_id: UUID
     ) -> AgentCatalog:
         stmt = select(AgentCatalog).where(
-            and_(AgentCatalog.id == catalog_id, visible_to_organization(org_id))
+            and_(AgentCatalog.id == catalog_id, AgentCatalog.organization_id == org_id)
         )
         row = (await self.session.execute(stmt)).scalar_one_or_none()
-        if row is None or row.organization_id is None or row.organization_id != org_id:
+        if row is None:
             raise TracecatNotFoundError(f"Catalog entry {catalog_id} not found")
         if is_cloud_catalog_provider(row.model_provider):
             raise TracecatValidationError(

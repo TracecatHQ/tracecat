@@ -41,6 +41,9 @@ if TYPE_CHECKING:
     from types_boto3_sts.client import STSClient
 
 from tracecat import config as app_config
+from tracecat.agent.catalog.model_lookup import load_selected_model_facts
+from tracecat.agent.catalog.reasoning import keep_only_output_config_effort
+from tracecat.agent.catalog.types import CatalogModelFacts, ModelSelection
 from tracecat.agent.diagnostics import parse_bounded_error_body
 from tracecat.agent.exceptions import (
     FederatedCredentialRouteError,
@@ -77,7 +80,6 @@ from tracecat.agent.gateway_reasoning import send_reasoning_level_as_provider_pa
 from tracecat.agent.litellm_compat import apply_patch
 from tracecat.agent.llm_routing import get_litellm_route_model
 from tracecat.agent.preset.types import AgentPresetVersionRef
-from tracecat.agent.sandbox.llm_reasoning import keep_only_output_config_effort
 from tracecat.agent.tokens import verify_llm_token
 from tracecat.agent.usage.parsers import usage_from_chat_completions
 from tracecat.agent.usage.service import record_llm_usage
@@ -249,6 +251,40 @@ async def _resolve_federated_overlay(
         exchanged.expires_in, time.monotonic() - exchange_started
     )
     return creds | exchanged.credentials, cache_ttl
+
+
+_model_facts_cache: Any = Cache(
+    Cache.MEMORY,
+    ttl=app_config.TRACECAT__LLM_GATEWAY_CREDENTIAL_CACHE_TTL_SECONDS,
+)
+
+
+async def _get_gateway_model_facts(
+    *,
+    organization_id: OrganizationID,
+    catalog_id: uuid.UUID,
+    provider: str,
+    model: str,
+) -> CatalogModelFacts | None:
+    """Resolve one catalog row's facts via the same loader run start uses, TTL-cached."""
+    cache_key = f"{organization_id}:{catalog_id}"
+    cached = await _model_facts_cache.get(key=cache_key)
+    if isinstance(cached, CatalogModelFacts):
+        return cached
+    try:
+        [facts] = await load_selected_model_facts(
+            organization_id=organization_id,
+            selections=[ModelSelection(catalog_id, provider, model)],
+        )
+    except Exception as exc:
+        logger.debug(
+            "Gateway catalog facts lookup skipped",
+            catalog_id=str(catalog_id),
+            error_type=type(exc).__name__,
+        )
+        return None
+    await _model_facts_cache.set(cache_key, facts)
+    return facts
 
 
 _AWS_ASSUME_ROLE_EXTERNAL_ID_SECRET_KEY = "TRACECAT_AWS_EXTERNAL_ID"
@@ -961,6 +997,9 @@ class TracecatCallbackHandler(CustomLogger):
             model_settings_source,
             provider=provider,
         )
+        if call_type == "anthropic_messages":
+            # Agent reasoning level (clamped at run start) wins over raw workflow model_settings.
+            model_settings.pop("reasoning_effort", None)
         data.update(model_settings)
         if call_type == "anthropic_messages":
             target_model = (
@@ -969,8 +1008,21 @@ class TracecatCallbackHandler(CustomLogger):
                 or creds.get("AWS_MODEL_ID")
                 or creds.get("AZURE_MODEL_ID")
             )
+            model_facts = (
+                await _get_gateway_model_facts(
+                    organization_id=organization_id,
+                    catalog_id=catalog_id,
+                    provider=provider,
+                    model=model,
+                )
+                if catalog_id is not None
+                else None
+            )
             send_reasoning_level_as_provider_parameter(
-                data, provider, target_model=target_model
+                data,
+                provider,
+                target_model=target_model,
+                model_facts=model_facts,
             )
 
         if provider == CUSTOM_MODEL_PROVIDER_SLUG:

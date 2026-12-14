@@ -7042,6 +7042,7 @@ class AgentPreset(SoftDeleteMixin, WorkspaceModel):
     reasoning_effort: Mapped[ReasoningLevel | None] = mapped_column(
         String(16),
         nullable=True,
+        # Explicit NULL overrides the legacy 'high' server_default on new-pod inserts.
         default=lambda: None,
         server_default=text("'high'"),
         doc="Reasoning effort agent runs request; NULL runs the model's default",
@@ -7213,6 +7214,7 @@ class AgentPresetVersion(WorkspaceModel):
     reasoning_effort: Mapped[ReasoningLevel | None] = mapped_column(
         String(16),
         nullable=True,
+        # Explicit NULL overrides the legacy 'high' server_default on new-pod inserts.
         default=lambda: None,
         server_default=text("'high'"),
         doc="Reasoning effort agent runs request; NULL runs the model's default",

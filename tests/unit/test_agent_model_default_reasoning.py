@@ -69,9 +69,9 @@ def test_routing_plan_leaves_claude_models_alone_when_no_agent_has_a_level() -> 
     assert plan.reasoning_for("openai/gpt-5") == StripReasoning.FIELDS
 
 
-# A custom Bedrock Claude row without catalog metadata, so it has no default level.
+# A custom Bedrock Claude row without a catalog default level.
 _BEDROCK_CLAUDE_WITHOUT_DEFAULT = SandboxAgentConfig(
-    model_name="arn:aws:bedrock:us-east-1:000000000000:application-inference-profile/synthetic",
+    model_name="us.anthropic.claude-sonnet-4-5-20250929-v1:0",
     model_provider="bedrock",
 )
 
@@ -99,12 +99,7 @@ def _claude_child(config: SandboxAgentConfig) -> SandboxSubagentConfig:
     )
 
 
-def _claude_forwarded(
-    plan: LLMRoutingPlan,
-    body: dict,
-    *,
-    reasoning_levels: tuple[ReasoningLevel, ...] | None = None,
-) -> dict:
+def _claude_forwarded(plan: LLMRoutingPlan, body: dict) -> dict:
     """The reasoning fields reaching upstream after host proxy + gateway translation."""
     request = plan.managed_route.prepare_forward_request(
         path="/v1/messages",
@@ -115,9 +110,7 @@ def _claude_forwarded(
     )
     forwarded = orjson.loads(request.body)
     provider = body["model"].partition("/")[0]
-    send_reasoning_level_as_provider_parameter(
-        forwarded, provider, reasoning_levels=reasoning_levels
-    )
+    send_reasoning_level_as_provider_parameter(forwarded, provider)
     return _reasoning_fields({"body": forwarded})
 
 
@@ -200,13 +193,8 @@ def test_model_default_claude_agent_runs_the_catalog_default_in_mixed_sessions(
     expected: dict[str, Any],
 ) -> None:
     plan = build_llm_routing_plan(root, [_claude_child(child)])
-    levels = (
-        (ReasoningLevel.OFF, ReasoningLevel.LOW, ReasoningLevel.HIGH)
-        if sent["model"].startswith("bedrock/")
-        else None
-    )
 
-    assert _claude_forwarded(plan, sent, reasoning_levels=levels) == expected
+    assert _claude_forwarded(plan, sent) == expected
 
 
 def test_claude_agent_without_a_catalog_default_runs_high_in_mixed_sessions() -> None:
@@ -221,11 +209,7 @@ def test_claude_agent_without_a_catalog_default_runs_high_in_mixed_sessions() ->
         "output_config": {"effort": "low"},
     }
 
-    assert _claude_forwarded(
-        plan,
-        sent,
-        reasoning_levels=(ReasoningLevel.OFF, ReasoningLevel.LOW, ReasoningLevel.HIGH),
-    ) == {
+    assert _claude_forwarded(plan, sent) == {
         "thinking": {"type": "enabled", "budget_tokens": 4096},
     }
 

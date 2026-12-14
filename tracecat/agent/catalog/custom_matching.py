@@ -17,16 +17,19 @@ from tracecat.agent.catalog.snapshot import (
 _AUTO_SUGGEST_MIN_SCORE = 0.85
 _CANDIDATE_MIN_SCORE = 0.45
 _PARTIAL_MATCH_SCORE_CAP = 0.80
+
 _SIZE_TOKEN_RE = re.compile(r"^\d+(?:\.\d+)?[bm]$")
 _DATE_TOKEN_RE = re.compile(r"^\d{8}$")
-_OLLAMA_QUANT_RE = re.compile(
-    r"^(?:q\d[_a-z0-9]*|fp16|fp8|bf16|f16|f32|int\d+|awq|gptq|gguf|latest|text|cloud)$"
+_ISO_DATE_SUFFIX_RE = re.compile(r"-\d{4}-\d{2}-\d{2}$")
+_REVISION_SUFFIX_RE = re.compile(r"-\d{3}$")
+_QUANT_OR_TAG_RE = re.compile(
+    r"^(?:i?q\d(?:_[a-z0-9]+)*|fp4|fp8|fp16|bf16|f16|f32|int4|int8|awq|gptq|gguf|qat|hf|latest|cloud|text)$"
 )
 _FAMILY_VERSION_JOIN_RE = re.compile(r"([a-z])(\d+(?:\.\d+)?)")
+_DASHED_VERSION_RE = re.compile(r"(?<=[a-z]-)(\d+)-(\d+)(?=-|$)")
 _TOKEN_SPLIT_RE = re.compile(r"[^a-z0-9.]+")
-_NOISE_TOKENS = frozenset(
-    {"instruct", "chat", "it", "hf", "gguf", "fp8", "fp16", "bf16", "latest"}
-)
+_INSTRUCT_TOKENS = frozenset({"instruct", "it"})
+_LEADING_VENDOR_PREFIXES = ("meta-",)
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,62 +41,67 @@ class ModelMatchCandidate:
     score: float
 
 
-def _normalize_slug(raw: str) -> str:
-    """Normalize a model identifier into comparable lowercase dash-separated form."""
+def _strip_quant_and_tag_parts(raw: str) -> str:
+    """Strip quantization/precision/tag tokens on ``:`` and ``-`` boundaries before tokenizing."""
     text = raw.strip().lower()
-    # Handle Ollama name:tag (keep parameter size tags like 32b/70b, drop quant/latest tags).
+    # Handle Ollama ``name:tag`` splitting tag on ``-`` only so ``q4_k_m`` / ``q8_0`` stay intact.
     if ":" in text:
         base, _, tag = text.partition(":")
         tag_parts = [
-            p for p in re.split(r"[-_]", tag) if p and not _OLLAMA_QUANT_RE.match(p)
+            part for part in tag.split("-") if part and not _QUANT_OR_TAG_RE.match(part)
         ]
         text = f"{base}-{'-'.join(tag_parts)}" if tag_parts else base
     # Drop leading HuggingFace / provider org prefix for suffix comparison.
     if "/" in text:
         text = text.rsplit("/", 1)[1]
+    # Strip trailing quantization/tag segments (e.g. ``-AWQ``, ``-FP8``, ``-GPTQ-Int4``, ``-q4_K_M``).
+    parts = [
+        part for part in text.split("-") if part and not _QUANT_OR_TAG_RE.match(part)
+    ]
+    text = "-".join(parts)
+    for prefix in _LEADING_VENDOR_PREFIXES:
+        if text.startswith(prefix) and len(text) > len(prefix):
+            text = text[len(prefix) :]
     return text.replace("_", "-")
 
 
+def _normalize_slug(raw: str) -> str:
+    """Normalize a model identifier into comparable lowercase dash-separated form."""
+    text = _strip_quant_and_tag_parts(raw)
+    text = _ISO_DATE_SUFFIX_RE.sub("", text)
+    text = _REVISION_SUFFIX_RE.sub("", text)
+    # Normalize dashed minor versions (``claude-3-5-sonnet`` -> ``claude-3.5-sonnet``).
+    return _DASHED_VERSION_RE.sub(r"\1.\2", text)
+
+
 def _tokenize_model_name(raw: str) -> tuple[frozenset[str], frozenset[str]]:
-    """Return ``(all_tokens, size_tokens)`` for fuzzy matching."""
+    """Return ``(core_tokens, size_tokens)`` after stripping quant, date, and revision tags."""
     normalized = _normalize_slug(raw)
-    # Split joined family+version like "llama3.3" -> "llama 3.3", "qwen3" -> "qwen 3".
+    # Split joined family+version like "llama3.3" -> "llama-3.3", "qwen3" -> "qwen-3".
     expanded = _FAMILY_VERSION_JOIN_RE.sub(r"\1-\2", normalized)
     raw_tokens = [tok for tok in _TOKEN_SPLIT_RE.split(expanded) if tok]
     tokens: set[str] = set()
     sizes: set[str] = set()
     for tok in raw_tokens:
+        if _DATE_TOKEN_RE.match(tok) or _QUANT_OR_TAG_RE.match(tok):
+            continue
         if _SIZE_TOKEN_RE.match(tok):
             sizes.add(tok)
             tokens.add(tok)
-        elif "." in tok:
-            # Keep both dotted ("3.3") and split ("3", "3") so "4.6" matches "4-6".
-            tokens.add(tok)
-            parts = [p for p in tok.split(".") if p]
-            tokens.update(parts)
         else:
             tokens.add(tok)
     return frozenset(tokens), frozenset(sizes)
 
 
-def _core_name_tokens(tokens: frozenset[str]) -> frozenset[str]:
-    """Strip tag, quantization, and date tokens so distinguishing family tokens stay."""
-    return frozenset(
-        tok
-        for tok in tokens
-        if tok not in _NOISE_TOKENS
-        and not _OLLAMA_QUANT_RE.match(tok)
-        and not _DATE_TOKEN_RE.match(tok)
-    )
-
-
 @functools.cache
 def _normalized_base_model_index() -> tuple[
     Mapping[str, str],
+    Mapping[str, str],
     tuple[tuple[str, str | None, frozenset[str], frozenset[str], bool], ...],
 ]:
-    """Precompute exact normalized lookups and tokenized entries for ``base_models.json``."""
+    """Precompute exact lookups, unambiguous instruct aliases, and tokenized chat entries."""
     exact_map: dict[str, str] = {}
+    instruct_candidates: dict[str, list[str]] = {}
     entries: list[tuple[str, str | None, frozenset[str], frozenset[str], bool]] = []
     for base_id, facts in load_base_models().items():
         if facts.type != "chat":
@@ -101,18 +109,24 @@ def _normalized_base_model_index() -> tuple[
         suffix = base_id.partition("/")[2].lower()
         exact_map.setdefault(base_id.lower(), base_id)
         exact_map.setdefault(suffix, base_id)
-        dashed = suffix.replace(".", "-")
-        exact_map.setdefault(dashed, base_id)
-        # Also index without trailing -instruct for Ollama/vLLM short tags (e.g. llama-3.3-70b).
+        exact_map.setdefault(_DASHED_VERSION_RE.sub(r"\1.\2", suffix), base_id)
         for trim in ("-instruct", "-it"):
             if suffix.endswith(trim):
                 trimmed = suffix[: -len(trim)]
-                exact_map.setdefault(trimmed, base_id)
-                exact_map.setdefault(trimmed.replace(".", "-"), base_id)
+                instruct_candidates.setdefault(trimmed, []).append(base_id)
+                norm_trimmed = _DASHED_VERSION_RE.sub(r"\1.\2", trimmed)
+                if norm_trimmed != trimmed:
+                    instruct_candidates.setdefault(norm_trimmed, []).append(base_id)
         tokens, sizes = _tokenize_model_name(base_id)
-        is_instruct = "instruct" in tokens or "it" in tokens
+        is_instruct = bool(tokens & _INSTRUCT_TOKENS)
         entries.append((base_id, facts.name, tokens, sizes, is_instruct))
-    return exact_map, tuple(entries)
+    # Only expose a bare -> -instruct/-it alias when no bare model exists and the alias is unique.
+    instruct_alias_map = {
+        key: matches[0]
+        for key, matches in instruct_candidates.items()
+        if key not in exact_map and len(set(matches)) == 1
+    }
+    return exact_map, instruct_alias_map, tuple(entries)
 
 
 def _match_openrouter_slug(raw: str) -> str | None:
@@ -138,25 +152,27 @@ def _score_candidate(
     # Size tokens (e.g. 32b vs 8b, 70b vs 8b) must not conflict.
     if query_sizes and entry_sizes and not (query_sizes & entry_sizes):
         return 0.0
-    q_core = _core_name_tokens(query_tokens)
-    e_core = _core_name_tokens(entry_tokens)
-    if not q_core or not e_core:
+    if not query_tokens or not entry_tokens:
         return 0.0
-    overlap = len(q_core & e_core)
+    overlap = len(query_tokens & entry_tokens)
     if overlap == 0:
         return 0.0
-    # Auto-link only when name tokens agree with nothing left over except size,
-    # quantization, date, and tag tokens.
-    q_name = q_core - query_sizes
-    e_name = e_core - entry_sizes
-    if q_name and q_name == e_name:
-        if query_sizes == entry_sizes:
-            return 0.96 if is_instruct else 0.98
-        return 0.92 if is_instruct else 0.94
-    # Partial overlaps (extra tokens such as guard, coder, or vl) stay manual suggestions.
-    union = len(q_core | e_core)
+    # Auto-link only when sizes agree on both sides (or neither states a size) and
+    # every name token agrees. A bare query without ``instruct``/``it`` may match an
+    # instruct-only entry, but an explicit ``instruct``/``it`` query never drops it.
+    if query_sizes == entry_sizes:
+        if query_tokens == entry_tokens:
+            return 0.98
+        if (
+            is_instruct
+            and not (query_tokens & _INSTRUCT_TOKENS)
+            and query_tokens == (entry_tokens - _INSTRUCT_TOKENS)
+        ):
+            return 0.96
+    # Partial overlaps and one-sided size matches stay manual suggestions.
+    union = len(query_tokens | entry_tokens)
     jaccard = overlap / union
-    coverage = overlap / len(q_core)
+    coverage = overlap / len(query_tokens)
     score = 0.6 * jaccard + 0.4 * coverage
     if query_sizes and entry_sizes and query_sizes == entry_sizes:
         score += 0.05
@@ -173,7 +189,7 @@ def suggest_custom_base_model_candidates(
     """Return ranked models.dev base-model suggestions for a custom-provider row."""
     meta = metadata or {}
     base_models = load_base_models()
-    exact_map, indexed_entries = _normalized_base_model_index()
+    exact_map, instruct_alias_map, indexed_entries = _normalized_base_model_index()
 
     def score_queries(queries: list[str]) -> dict[str, float]:
         scores: dict[str, float] = {}
@@ -196,10 +212,11 @@ def suggest_custom_base_model_candidates(
             normalized = _normalize_slug(query)
             for variant in (
                 normalized,
-                normalized.replace(".", "-"),
                 _FAMILY_VERSION_JOIN_RE.sub(r"\1-\2", normalized),
             ):
                 if found := exact_map.get(variant):
+                    record(found, 0.99)
+                elif found := instruct_alias_map.get(variant):
                     record(found, 0.97)
             # Also try OpenRouter slug lookup for LiteLLM/custom rows carrying vendor/model IDs.
             if "/" in query and (found := _match_openrouter_slug(query)):
@@ -259,10 +276,13 @@ def suggest_custom_base_model(
     model_name: str,
     metadata: Mapping[str, Any] | None = None,
 ) -> str | None:
-    """Return a high-confidence models.dev base model ID for auto-linking, else None."""
+    """Return a unique high-confidence models.dev base model ID for auto-linking, else None."""
     candidates = suggest_custom_base_model_candidates(
-        model_provider, model_name, metadata, limit=1
+        model_provider, model_name, metadata, limit=2
     )
-    if candidates and candidates[0].score >= _AUTO_SUGGEST_MIN_SCORE:
-        return candidates[0].base_model
-    return None
+    if not candidates or candidates[0].score < _AUTO_SUGGEST_MIN_SCORE:
+        return None
+    # Never auto-link when top candidates tie on score.
+    if len(candidates) >= 2 and candidates[0].score == candidates[1].score:
+        return None
+    return candidates[0].base_model

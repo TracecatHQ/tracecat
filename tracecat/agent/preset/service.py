@@ -936,8 +936,8 @@ class AgentPresetService(BaseWorkspaceService):
         stmt = select(AgentCatalog).where(
             AgentCatalog.id == catalog_id,
             sa.or_(
-                AgentCatalog.organization_id == self.organization_id,
                 AgentCatalog.organization_id.is_(None),
+                AgentCatalog.organization_id == self.organization_id,
             ),
         )
         catalog_entry = (await self.session.execute(stmt)).scalar_one_or_none()

@@ -15,6 +15,8 @@ from tracecat.agent.catalog.cloud_matching import (
     resolve_cloud_model_profile,
     strip_derived_catalog_facts,
 )
+from tracecat.agent.catalog.enums import ReasoningLevel
+from tracecat.agent.catalog.server_facts import resolve_catalog_row_facts
 from tracecat.agent.usage.service import cost_at_catalog_rates
 from tracecat.agent.usage.types import LLMUsage
 from tracecat.auth.types import Role
@@ -201,7 +203,7 @@ async def test_save_time_bedrock_application_profile_arn_resolves_foundation_mod
     )
 
     resolved = await cloud_resolution.resolve_cloud_customer_model_id(
-        MagicMock(),
+        AsyncMock(),
         role=role,
         model_provider="bedrock",
         metadata={
@@ -263,7 +265,7 @@ async def test_save_time_azure_openai_deployment_probes_data_plane(
     )
 
     resolved = await cloud_resolution.resolve_cloud_customer_model_id(
-        MagicMock(),
+        AsyncMock(),
         role=role,
         model_provider="azure_openai",
         metadata={"deployment_name": "my-custom-prod"},
@@ -321,7 +323,7 @@ async def test_save_time_azure_openai_probes_even_when_deployment_name_matches_a
     )
 
     resolved = await cloud_resolution.resolve_cloud_customer_model_id(
-        MagicMock(),
+        AsyncMock(),
         role=role,
         model_provider="azure_openai",
         metadata={"deployment_name": "gpt-4o"},
@@ -333,3 +335,109 @@ async def test_save_time_azure_openai_probes_even_when_deployment_name_matches_a
         "azure_openai", resolved, model_name="gpt-4o"
     )
     assert enriched["base_model"] == "openai/gpt-5.4"
+
+
+@pytest.mark.anyio
+async def test_save_time_azure_openai_skips_probe_when_deployment_unchanged_and_releases_tx(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    events: list[str] = []
+    monkeypatch.setattr(
+        cloud_resolution,
+        "get_org_provider_credentials",
+        AsyncMock(
+            return_value={
+                "AZURE_API_BASE": "https://synthetic.openai.azure.com",
+                "AZURE_API_VERSION": "2024-06-01",
+                "AZURE_API_KEY": "synthetic-key",
+            }
+        ),
+    )
+
+    class _FakeClient:
+        async def __aenter__(self) -> "_FakeClient":
+            return self
+
+        async def __aexit__(self, *_: object) -> None:
+            return None
+
+        async def get(self, url: str, **_: object) -> httpx.Response:
+            events.append("probe")
+            return httpx.Response(
+                200,
+                json={"id": "new-dep", "model": "gpt-5.4"},
+                request=httpx.Request("GET", url),
+            )
+
+    monkeypatch.setattr(
+        cloud_resolution,
+        "create_outbound_http_client",
+        lambda **_kwargs: _FakeClient(),
+    )
+    session = AsyncMock()
+    session.rollback = AsyncMock(side_effect=lambda: events.append("rollback"))
+    role = Role(
+        type="user",
+        user_id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        service_id="tracecat-api",
+        scopes=frozenset({"agent:update"}),
+    )
+
+    # Unchanged deployment_name with existing azure_model_id skips probing completely.
+    unchanged = await cloud_resolution.resolve_cloud_customer_model_id(
+        session,
+        role=role,
+        model_provider="azure_openai",
+        metadata={"deployment_name": "gpt-4o"},
+        existing_metadata={"deployment_name": "gpt-4o", "azure_model_id": "gpt-5.4"},
+    )
+    assert unchanged == {"deployment_name": "gpt-4o"}
+    assert events == []
+
+    # Changed deployment_name releases the DB transaction before probing.
+    changed = await cloud_resolution.resolve_cloud_customer_model_id(
+        session,
+        role=role,
+        model_provider="azure_openai",
+        metadata={"deployment_name": "new-dep"},
+        existing_metadata={"deployment_name": "gpt-4o", "azure_model_id": "gpt-5.4"},
+    )
+    assert changed[AZURE_MODEL_ID_METADATA_KEY] == "gpt-5.4"
+    assert events == ["rollback", "probe"]
+
+
+def test_bedrock_us_gov_and_inference_profile_arn_and_stored_base_model_resolve() -> (
+    None
+):
+    gov = resolve_cloud_model_profile(
+        "bedrock",
+        {"inference_profile_id": "us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0"},
+    )
+    assert gov is not None
+    assert gov.facts.reasoning_levels is not None
+    assert ReasoningLevel.HIGH in gov.facts.reasoning_levels
+
+    arn = resolve_cloud_model_profile(
+        "bedrock",
+        {
+            "inference_profile_id": (
+                "arn:aws:bedrock:us-east-1:111111111111:inference-profile/"
+                "us.anthropic.claude-sonnet-4-5-20250929-v1:0"
+            )
+        },
+    )
+    assert arn is not None
+    assert arn.facts.reasoning_levels is not None
+
+    # Application inference profile ARN with stored base_model inherits reasoning levels.
+    app_arn_facts = resolve_catalog_row_facts(
+        {
+            "inference_profile_id": (
+                "arn:aws:bedrock:us-east-1:111111111111:application-inference-profile/abc123"
+            ),
+            "base_model": "anthropic/claude-sonnet-4-6",
+        }
+    )
+    assert app_arn_facts.reasoning_levels is not None
+    assert ReasoningLevel.HIGH in app_arn_facts.reasoning_levels

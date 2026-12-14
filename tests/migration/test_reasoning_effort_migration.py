@@ -260,6 +260,38 @@ def test_reasoning_effort_backfill_and_bidirectional_trigger() -> None:
                 ),
                 {"id": new_low},
             ).one() == (True, "high")
+
+            # 5. agent_catalog model-match columns are present after upgrade.
+            match_columns = set(
+                conn.execute(
+                    text(
+                        "SELECT column_name FROM information_schema.columns "
+                        "WHERE table_schema = 'public' "
+                        "AND table_name = 'agent_catalog' "
+                        "AND column_name IN ('matched_base_model', 'matched_base_model_source')"
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            assert match_columns == {
+                "matched_base_model",
+                "matched_base_model_source",
+            }
+
+        # 6. Downgrade removes reasoning_effort, triggers, function, and catalog match columns.
+        _alembic_ok(mig_url, "downgrade", _PARENT_REVISION)
+        with mig_engine.begin() as conn:
+            remaining = conn.execute(
+                text(
+                    "SELECT count(*) FROM information_schema.columns "
+                    "WHERE table_schema = 'public' AND ("
+                    "  (table_name IN ('agent_preset', 'agent_preset_version') AND column_name = 'reasoning_effort')"
+                    "  OR (table_name = 'agent_catalog' AND column_name IN ('matched_base_model', 'matched_base_model_source'))"
+                    ")"
+                )
+            ).scalar_one()
+            assert remaining == 0
     finally:
         mig_engine.dispose()
         with admin.connect() as conn:

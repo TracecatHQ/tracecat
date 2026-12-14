@@ -79,10 +79,10 @@ from tracecat.agent.gateway_providers import (
     resolve_gateway_provider_config,
 )
 from tracecat.agent.preset.service import AgentPresetService
+from tracecat.agent.provider.discovery import enrich_discovered_gateway_models
 from tracecat.agent.provider.service import (
     check_provider_key,
     discover_openai_compatible_models,
-    enrich_discovered_gateway_models,
 )
 from tracecat.agent.schemas import (
     DefaultModelSelection,
