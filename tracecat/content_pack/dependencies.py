@@ -115,6 +115,7 @@ def parse_registry_template(
     raw_steps = definition.steps or ()
     required_secrets: set[str] = set()
     optional_secrets: set[str] = set()
+    optional_oauth_secrets: set[str] = set()
     oauth_provider_ids: set[str] = set()
     for entry in raw_secrets:
         if isinstance(entry, Mapping):
@@ -122,6 +123,11 @@ def parse_registry_template(
                 provider_id = entry.get("provider_id")
                 if isinstance(provider_id, str) and provider_id:
                     oauth_provider_ids.add(provider_id)
+                    oauth_secret = f"{provider_id}_oauth"
+                    if entry.get("optional") is True:
+                        optional_oauth_secrets.add(oauth_secret)
+                    else:
+                        required_secrets.add(oauth_secret)
                 continue
             secret_name = entry.get("name")
             if isinstance(secret_name, str):
@@ -132,9 +138,7 @@ def parse_registry_template(
     expr_secrets = _extract_secret_refs(raw_steps) | _extract_secret_refs(
         definition.returns
     )
-    optional_owned = (optional_secrets - required_secrets) | {
-        f"{provider_id}_oauth" for provider_id in oauth_provider_ids
-    }
+    optional_owned = (optional_secrets - required_secrets) | optional_oauth_secrets
     step_actions = tuple(
         step["action"]
         for step in raw_steps

@@ -12,16 +12,18 @@ from typing import Annotated, Literal, Protocol, runtime_checkable
 from pydantic import BaseModel, ConfigDict, Field
 
 from tracecat.agent.skill.schemas import SkillName
-from tracecat.content_pack.constants import CONTENT_PACK_SOURCE_ID_PREFIX
+from tracecat.content_pack.constants import (
+    BUILTIN_NAME_PREFIX as BUILTIN_NAME_PREFIX,
+)
+from tracecat.content_pack.constants import (
+    CONTENT_PACK_SOURCE_ID_PREFIX,
+)
 from tracecat.integrations.enums import IntegrationStatus
 from tracecat.response_actions.refs import ResponseActionRef
 from tracecat.tables.enums import SqlType
 
 BUILTIN_SLUG_PREFIX = "tc-"
 """Reserved prefix for builtin skill and agent slugs."""
-
-BUILTIN_NAME_PREFIX = "tc_"
-"""Reserved prefix for builtin table names and workflow aliases."""
 
 
 def content_pack_source_id(identity: str) -> str:

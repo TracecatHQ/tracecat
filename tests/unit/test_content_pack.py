@@ -1373,7 +1373,7 @@ def test_oauth_secret_owners_and_template_secret_alternatives() -> None:
             name="optional_credentials",
             secrets=[
                 {"name": "google_api", "optional": True},
-                {"type": "oauth", "provider_id": "google"},
+                {"type": "oauth", "provider_id": "google", "optional": True},
             ],
             steps=[
                 {
@@ -1402,6 +1402,43 @@ def test_oauth_secret_owners_and_template_secret_alternatives() -> None:
         )
     )
     assert required.secrets == frozenset({"google_api"})
+    required_oauth = parse_registry_template(
+        TemplateDefinitionSpec(
+            namespace="tools.example",
+            name="required_oauth_credentials",
+            secrets=[{"type": "oauth", "provider_id": "google_cloud_logging"}],
+            steps=[
+                {
+                    "ref": "request",
+                    "action": "core.http_request",
+                    "args": {
+                        "headers": {
+                            "Authorization": (
+                                "${{ SECRETS.google_cloud_logging_oauth."
+                                "GOOGLE_SERVICE_TOKEN }}"
+                            )
+                        }
+                    },
+                }
+            ],
+        )
+    )
+    assert required_oauth.secrets == frozenset({"google_cloud_logging_oauth"})
+    unowned_oauth = parse_registry_template(
+        TemplateDefinitionSpec(
+            namespace="tools.example",
+            name="unowned_oauth_credentials",
+            secrets=[{"type": "oauth", "provider_id": "unowned"}],
+            steps=[
+                {
+                    "ref": "request",
+                    "action": "core.http_request",
+                    "args": {"token": "${{ SECRETS.unowned_oauth.TOKEN }}"},
+                }
+            ],
+        )
+    )
+    assert unowned_oauth.secrets == frozenset({"unowned_oauth"})
     shared_template = parse_registry_template(
         TemplateDefinitionSpec(
             namespace="tools.example",
@@ -1502,6 +1539,28 @@ def test_oauth_secret_owners_and_template_secret_alternatives() -> None:
             )
         ],
     )
+    required_oauth_workflow, required_oauth_spec = _workflow(
+        "tc_required_oauth_template",
+        ["google_cloud_logging"],
+        [
+            ActionStatement(
+                ref="required_oauth",
+                action="tools.example.required_oauth_credentials",
+                args={},
+            )
+        ],
+    )
+    unowned_oauth_workflow, unowned_oauth_spec = _workflow(
+        "tc_unowned_oauth_template",
+        [],
+        [
+            ActionStatement(
+                ref="unowned_oauth",
+                action="tools.example.unowned_oauth_credentials",
+                args={},
+            )
+        ],
+    )
     shared_template_workflow, shared_template_spec = _workflow(
         "tc_shared_template_oauth",
         ["google_cloud_armor"],
@@ -1517,6 +1576,8 @@ def test_oauth_secret_owners_and_template_secret_alternatives() -> None:
         templates={
             "tools.example.optional_credentials": optional,
             "tools.example.required_credentials": required,
+            "tools.example.required_oauth_credentials": required_oauth,
+            "tools.example.unowned_oauth_credentials": unowned_oauth,
             "tools.example.shared_google_auth": shared_template,
         },
         action_secrets={},
@@ -1537,6 +1598,8 @@ def test_oauth_secret_owners_and_template_secret_alternatives() -> None:
                     unknown_workflow,
                     optional_workflow,
                     required_workflow,
+                    required_oauth_workflow,
+                    unowned_oauth_workflow,
                     shared_template_workflow,
                 ]
             }
@@ -1547,6 +1610,8 @@ def test_oauth_secret_owners_and_template_secret_alternatives() -> None:
             unknown_workflow.alias: unknown_spec,
             optional_workflow.alias: optional_spec,
             required_workflow.alias: required_spec,
+            required_oauth_workflow.alias: required_oauth_spec,
+            unowned_oauth_workflow.alias: unowned_oauth_spec,
             shared_template_workflow.alias: shared_template_spec,
         },
         catalog=catalog,
@@ -1565,6 +1630,14 @@ def test_oauth_secret_owners_and_template_secret_alternatives() -> None:
     assert reports[optional_workflow.alias].errors == []
     assert reports[required_workflow.alias].derived_all == {"gmail"}
     assert reports[required_workflow.alias].errors == []
+    assert reports[required_oauth_workflow.alias].derived_all == {
+        "google_cloud_logging"
+    }
+    assert reports[required_oauth_workflow.alias].errors == []
+    assert any(
+        diagnostic.code == WorkflowDependencyErrorCode.UNOWNED_SECRET
+        for diagnostic in reports[unowned_oauth_workflow.alias].diagnostics
+    )
     assert reports[shared_template_workflow.alias].derived_all == {"google_cloud_armor"}
     assert reports[shared_template_workflow.alias].errors == []
 

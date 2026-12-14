@@ -11,6 +11,8 @@ from tracecat.auth.types import Role
 from tracecat.cases.enums import CasePriority, CaseSeverity, CaseStatus
 from tracecat.cases.schemas import CaseCreate, CaseTaskCreate
 from tracecat.cases.service import CasesService, CaseTasksService
+from tracecat.content_pack.constants import BUILTIN_NAME_PREFIX
+from tracecat.content_pack.types import BUILTIN_NAME_PREFIX as TYPES_BUILTIN_NAME_PREFIX
 from tracecat.db.models import AgentPreset, ResponseAction, Workflow
 from tracecat.exceptions import TracecatConflictError, TracecatValidationError
 from tracecat.identifiers.workflow import WorkflowUUID
@@ -64,6 +66,7 @@ async def _response_actions(session: AsyncSession, role: Role) -> list[ResponseA
 
 
 def test_spec_requires_a_uuid_id_and_exactly_one_target() -> None:
+    assert TYPES_BUILTIN_NAME_PREFIX == BUILTIN_NAME_PREFIX == "tc_"
     spec = ResponseActionResourceSpec(
         id="0B8D7E31-4A2F-4D0C-9C65-7F3A1E52D840", action=ACTION_NAME
     )

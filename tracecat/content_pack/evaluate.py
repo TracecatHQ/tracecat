@@ -208,12 +208,16 @@ def evaluate_content_pack(
     connected = frozenset(
         c.id for c in connections if c.status == ConnectionStatus.CONNECTED
     )
+    response_action_specs = {
+        str(response_action.ref): load_response_action_spec(response_action)
+        for response_action in manifest.response_actions
+    }
     workflow_requires = {
         workflow.alias: set(workflow.requires) for workflow in manifest.workflows
     }
     response_action_requires: dict[str, list[str]] = {}
     for response_action in manifest.response_actions:
-        spec = load_response_action_spec(response_action)
+        spec = response_action_specs[str(response_action.ref)]
         requires = workflow_requires.get(spec.workflow_alias or "", set()).copy()
         if spec.revert is not None and spec.revert.workflow_alias is not None:
             requires.update(workflow_requires.get(spec.revert.workflow_alias, set()))
@@ -266,12 +270,10 @@ def evaluate_content_pack(
     active_workflows = {w.alias for w in workflows if w.active}
     response_actions = []
     for response_action in manifest.response_actions:
-        spec = load_response_action_spec(response_action)
+        spec = response_action_specs[str(response_action.ref)]
         workflow_alias = spec.workflow_alias
         if workflow_alias is None:
-            raise ValueError(
-                f"Response action {response_action.ref!r} has no workflow target"
-            )
+            continue
         requires = response_action_requires[str(response_action.ref)]
         installed = response_action.ref in install.response_action_ids
         response_action_active = all(connection in connected for connection in requires)

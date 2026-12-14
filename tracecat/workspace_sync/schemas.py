@@ -38,7 +38,10 @@ from tracecat.cases.schemas import (
     CaseTypeIcon,
     CaseTypeIconColor,
 )
-from tracecat.content_pack.constants import CONTENT_PACK_SOURCE_ID_PREFIX
+from tracecat.content_pack.constants import (
+    BUILTIN_NAME_PREFIX,
+    CONTENT_PACK_SOURCE_ID_PREFIX,
+)
 from tracecat.dsl.common import DSLInput
 from tracecat.query.filters import Filter
 from tracecat.response_actions.refs import ResponseActionRef, is_ref
@@ -937,7 +940,7 @@ class ResponseActionResourceSpec(BaseModel):
         """Require a UUID or a content-pack response-action source id."""
         if value.startswith(CONTENT_PACK_SOURCE_ID_PREFIX):
             ref = value.removeprefix(CONTENT_PACK_SOURCE_ID_PREFIX)
-            if ref.startswith("tc_") and is_ref(ref):
+            if ref.startswith(BUILTIN_NAME_PREFIX) and is_ref(ref):
                 return value
             raise ValueError(
                 "id must be a UUID or content-pack response-action source id"
