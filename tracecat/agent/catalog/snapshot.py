@@ -69,26 +69,28 @@ def max_input_tokens(facts: ModelFacts) -> int | None:
     return min(input_limit, context - output)
 
 
-def catalog_facts_to_metadata(
-    facts: CatalogModelFacts,
-    *,
-    include_null_limits: bool = False,
-    include_max_tokens: bool = False,
-) -> dict[str, Any]:
-    """Serialize ``CatalogModelFacts`` under standard LiteLLM-keyed catalog metadata keys."""
+def catalog_facts_from_model_facts(facts: ModelFacts) -> CatalogModelFacts:
+    """Project bundled ``ModelFacts`` into runtime ``CatalogModelFacts``."""
+    return CatalogModelFacts(
+        max_input_tokens=max_input_tokens(facts),
+        max_output_tokens=facts.output_limit,
+        supports_reasoning=facts.supports_reasoning,
+        supports_vision=any(
+            modality == "image" or modality.startswith("image/")
+            for modality in facts.input_modalities
+        ),
+        reasoning_levels=facts.reasoning_levels,
+        default_reasoning_level=facts.default_reasoning_level,
+    )
+
+
+def catalog_facts_to_metadata(facts: CatalogModelFacts) -> dict[str, Any]:
+    """Serialize non-null ``CatalogModelFacts`` fields under standard catalog metadata keys."""
     metadata: dict[str, Any] = {}
-    if include_null_limits:
+    if facts.max_input_tokens is not None and facts.max_input_tokens > 0:
         metadata["max_input_tokens"] = facts.max_input_tokens
+    if facts.max_output_tokens is not None and facts.max_output_tokens > 0:
         metadata["max_output_tokens"] = facts.max_output_tokens
-        if include_max_tokens:
-            metadata["max_tokens"] = facts.max_output_tokens
-    else:
-        if facts.max_input_tokens is not None and facts.max_input_tokens > 0:
-            metadata["max_input_tokens"] = facts.max_input_tokens
-        if facts.max_output_tokens is not None and facts.max_output_tokens > 0:
-            metadata["max_output_tokens"] = facts.max_output_tokens
-            if include_max_tokens:
-                metadata["max_tokens"] = facts.max_output_tokens
     if facts.supports_reasoning is not None:
         metadata["supports_reasoning"] = facts.supports_reasoning
     if facts.supports_vision is not None:
@@ -111,22 +113,14 @@ def catalog_metadata_from_facts(
     include_null_limits: bool = False,
 ) -> dict[str, Any]:
     """Convert ``ModelFacts`` into LiteLLM-keyed catalog metadata."""
-    core = CatalogModelFacts(
-        max_input_tokens=max_input_tokens(facts),
-        max_output_tokens=facts.output_limit,
-        supports_reasoning=facts.supports_reasoning,
-        supports_vision=any(
-            modality == "image" or modality.startswith("image/")
-            for modality in facts.input_modalities
-        ),
-        reasoning_levels=facts.reasoning_levels,
-        default_reasoning_level=facts.default_reasoning_level,
-    )
-    metadata = catalog_facts_to_metadata(
-        core,
-        include_null_limits=include_null_limits,
-        include_max_tokens=True,
-    )
+    core = catalog_facts_from_model_facts(facts)
+    metadata = catalog_facts_to_metadata(core)
+    if include_null_limits:
+        metadata["max_input_tokens"] = core.max_input_tokens
+        metadata["max_output_tokens"] = core.max_output_tokens
+        metadata["max_tokens"] = core.max_output_tokens
+    elif core.max_output_tokens is not None and core.max_output_tokens > 0:
+        metadata["max_tokens"] = core.max_output_tokens
     if model_provider is not None:
         metadata["provider"] = model_provider
     metadata.update(
@@ -194,11 +188,15 @@ def load_base_models() -> Mapping[str, ModelFacts]:
     raw = orjson.loads(_BASE_MODELS_PATH.read_bytes())
     if not isinstance(raw, dict):
         raise ValueError(f"Expected JSON object in {_BASE_MODELS_PATH}")
-    return {
-        str(model_id): _validate_provider_facts(entry)
-        for model_id, entry in raw.items()
-        if isinstance(entry, dict)
-    }
+    models: dict[str, ModelFacts] = {}
+    for model_id, entry in raw.items():
+        if not isinstance(entry, dict):
+            raise ValueError(
+                f"Expected model dict for {model_id!r} in {_BASE_MODELS_PATH}, "
+                f"got {type(entry).__name__}"
+            )
+        models[str(model_id)] = _validate_provider_facts(entry)
+    return models
 
 
 @functools.cache

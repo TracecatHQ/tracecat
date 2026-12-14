@@ -531,21 +531,34 @@ def agent_llm_budget_exceeded() -> RuntimeErrorClassification:
 
 
 def agent_llm_context_window_exceeded(
-    *, model: str | None, max_input_tokens: int | None
+    *,
+    model: str | None,
+    max_input_tokens: int | None,
+    first_call: bool = False,
 ) -> RuntimeErrorClassification:
     """Classify a request whose prompt exceeds the model's context window.
 
     The conversation, not the provider, decides the size, so a retry fails the
-    same way. The message names the model's window when its catalog row has one.
+    same way. When the overflow happens on the first call of a session, the
+    fixed prompt (instructions and tools) already exceeds the model's window, so
+    starting a new session would fail the same way.
     """
     target = f"model {model}" if model is not None else "the model"
     limit = f" of {max_input_tokens:,} tokens" if max_input_tokens is not None else ""
-    return RuntimeErrorClassification.user(
-        kind=RuntimeErrorKind.AGENT_LLM_CONTEXT_WINDOW_EXCEEDED,
-        message=(
+    if first_call:
+        message = (
+            f"The context window{limit} for {target} is too small for this agent's "
+            "instructions and tools; choose a model with a larger window or reduce "
+            "instructions and tools"
+        )
+    else:
+        message = (
             f"The prompt exceeds the context window{limit} for {target}; "
             "start a new session or reduce the input"
-        ),
+        )
+    return RuntimeErrorClassification.user(
+        kind=RuntimeErrorKind.AGENT_LLM_CONTEXT_WINDOW_EXCEEDED,
+        message=message,
         retry_disposition=RetryDisposition.NON_RETRYABLE,
     )
 

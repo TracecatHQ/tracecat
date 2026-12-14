@@ -87,53 +87,336 @@ def test_ollama_tag_suggests_base_model(ollama_name: str, expected_base: str) ->
     )
 
 
+_AUTO_MATCH_BATTERY: tuple[tuple[str, str, str | None], ...] = (
+    ("ollama", "llama3:8b", None),
+    ("ollama", "llama3", None),
+    ("ollama", "llama3:latest", None),
+    ("ollama", "llama3:70b-instruct-q4_K_M", None),
+    ("ollama", "llama3.1:8b-instruct-q8_0", "meta/llama-3.1-8b-instruct"),
+    ("ollama", "llama3.2:3b", "meta/llama-3.2-3b"),
+    ("ollama", "llama3.2-vision:11b", "meta/llama-3.2-11b-vision-instruct"),
+    ("ollama", "llama3.3:70b", "meta/llama-3.3-70b-instruct"),
+    ("ollama", "qwen2.5:7b", "alibaba/qwen2.5-7b-instruct"),
+    ("ollama", "qwen2.5-coder:7b", None),
+    ("ollama", "qwen2.5-vl:7b", None),
+    ("ollama", "qwen2.5:72b-instruct-fp16", "alibaba/qwen2.5-72b-instruct"),
+    ("ollama", "qwen3:8b", "alibaba/qwen3-8b"),
+    ("ollama", "qwen3:30b-a3b", "alibaba/qwen3-30b-a3b"),
+    ("ollama", "qwen3-coder:30b", None),
+    ("ollama", "mistral", None),
+    ("ollama", "mistral:7b-instruct-v0.3-q4_0", "mistral/mistral-7b-instruct-v0.3"),
+    ("ollama", "mistral-nemo:12b", None),
+    ("ollama", "mixtral:8x7b", None),
+    ("ollama", "gemma2:9b", None),
+    ("ollama", "gemma3:27b", "google/gemma-3-27b-it"),
+    ("ollama", "gemma3:4b-it-qat", "google/gemma-3-4b-it"),
+    ("ollama", "phi3:mini", None),
+    ("ollama", "phi3:medium", None),
+    ("ollama", "phi4", "microsoft/phi-4"),
+    ("ollama", "phi4-mini", "microsoft/phi-4-mini"),
+    ("ollama", "deepseek-r1:7b", None),
+    ("ollama", "deepseek-r1:70b", None),
+    ("ollama", "deepseek-r1", None),
+    ("ollama", "deepseek-v3", "deepseek/deepseek-v3"),
+    ("ollama", "gpt-oss:20b", "openai/gpt-oss-20b"),
+    ("ollama", "gpt-oss:120b", "openai/gpt-oss-120b"),
+    ("ollama", "codellama:7b", None),
+    ("ollama", "llava:13b", None),
+    ("ollama", "command-r", None),
+    ("ollama", "granite3.3:8b", None),
+    (
+        "custom-model-provider",
+        "meta-llama/Llama-3.1-8B-Instruct",
+        "meta/llama-3.1-8b-instruct",
+    ),
+    (
+        "custom-model-provider",
+        "meta-llama/Meta-Llama-3.1-70B-Instruct-AWQ",
+        "meta/llama-3.1-70b-instruct",
+    ),
+    (
+        "custom-model-provider",
+        "Qwen/Qwen2.5-72B-Instruct-GPTQ-Int4",
+        "alibaba/qwen2.5-72b-instruct",
+    ),
+    (
+        "custom-model-provider",
+        "Qwen/Qwen2.5-Coder-32B-Instruct",
+        "alibaba/qwen2.5-coder-32b-instruct",
+    ),
+    (
+        "custom-model-provider",
+        "Qwen/Qwen3-235B-A22B-Instruct-2507",
+        "alibaba/qwen3-235b-a22b-instruct-2507",
+    ),
+    ("custom-model-provider", "mistralai/Mistral-7B-Instruct-v0.2", None),
+    (
+        "custom-model-provider",
+        "mistralai/Mistral-Small-3.1-24B-Instruct-2503",
+        "mistral/mistral-small-3-1-24b-instruct-2503",
+    ),
+    ("custom-model-provider", "google/gemma-3-27b-it", "google/gemma-3-27b-it"),
+    ("custom-model-provider", "microsoft/Phi-3.5-mini-instruct", None),
+    (
+        "custom-model-provider",
+        "deepseek-ai/DeepSeek-R1-Distill-Qwen-32B",
+        "deepseek/deepseek-r1-distill-qwen-32b",
+    ),
+    (
+        "custom-model-provider",
+        "deepseek-ai/DeepSeek-R1-Distill-Llama-70B",
+        "deepseek/deepseek-r1-distill-llama-70b",
+    ),
+    ("custom-model-provider", "openai/gpt-oss-120b", "openai/gpt-oss-120b"),
+    (
+        "custom-model-provider",
+        "nvidia/Llama-3.3-Nemotron-Super-49B-v1",
+        "nvidia/llama-3.3-nemotron-super-49b-v1",
+    ),
+    ("openrouter", "openai/gpt-4o", "openai/gpt-4o"),
+    ("openrouter", "openai/gpt-4o-mini", "openai/gpt-4o-mini"),
+    (
+        "openrouter",
+        "anthropic/claude-3.5-sonnet",
+        "anthropic/claude-3-5-sonnet-20241022",
+    ),
+    ("openrouter", "anthropic/claude-3-haiku", "anthropic/claude-3-haiku-20240307"),
+    (
+        "openrouter",
+        "meta-llama/llama-3.1-8b-instruct:free",
+        "meta/llama-3.1-8b-instruct",
+    ),
+    ("openrouter", "openai/gpt-3.5-turbo", "openai/gpt-3.5-turbo"),
+    ("openrouter", "google/gemini-2.0-flash-001", "google/gemini-2.0-flash"),
+    ("openrouter", "x-ai/grok-3-mini-beta", None),
+    ("openrouter", "openai/o3-mini", "openai/o3-mini"),
+    ("openrouter", "openai/gpt-4.1-nano", "openai/gpt-4.1-nano"),
+    ("openrouter", "openai/gpt-4-turbo-preview", None),
+    ("litellm", "gpt-4o", "openai/gpt-4o"),
+    ("litellm", "gpt-4", "openai/gpt-4"),
+    ("litellm", "gpt-4o-mini", "openai/gpt-4o-mini"),
+    ("litellm", "gpt-4.1-mini", "openai/gpt-4.1-mini"),
+    ("litellm", "gpt-4.1-nano", "openai/gpt-4.1-nano"),
+    ("litellm", "gpt-4-turbo", "openai/gpt-4-turbo"),
+    ("litellm", "gpt-3.5-turbo", "openai/gpt-3.5-turbo"),
+    ("litellm", "gpt-4o-2024-08-06", "openai/gpt-4o-2024-08-06"),
+    ("litellm", "o3-mini", "openai/o3-mini"),
+    ("litellm", "o1-preview", None),
+    ("litellm", "gpt-4-vision-preview", None),
+    ("litellm", "claude-3-5-sonnet-20241022", "anthropic/claude-3-5-sonnet-20241022"),
+    ("litellm", "claude-3-5-sonnet", "anthropic/claude-3-5-sonnet-20241022"),
+    ("litellm", "claude-3-sonnet", None),
+    ("litellm", "claude-3-7-sonnet-latest", "anthropic/claude-3-7-sonnet-20250219"),
+    ("litellm", "claude-sonnet-4-5", "anthropic/claude-sonnet-4-5"),
+    ("litellm", "claude-opus-4", None),
+    (
+        "litellm",
+        "anthropic/claude-3-haiku-20240307",
+        "anthropic/claude-3-haiku-20240307",
+    ),
+    ("litellm", "azure/gpt-4o-prod", None),
+    ("litellm", "bedrock/anthropic.claude-3-5-sonnet-20240620-v1:0", None),
+    ("litellm", "gemini/gemini-1.5-pro", None),
+    ("litellm", "gemini-2.5-flash", "google/gemini-2.5-flash"),
+    ("litellm", "gemini-2.5-flash-lite", "google/gemini-2.5-flash-lite"),
+    ("litellm", "gemini-2.0-flash", "google/gemini-2.0-flash"),
+    ("litellm", "vertex_ai/gemini-1.5-flash-002", None),
+    ("litellm", "mistral-large-latest", "mistral/mistral-large-latest"),
+    ("litellm", "mistral/mistral-small-latest", "mistral/mistral-small-latest"),
+    ("litellm", "groq/llama-3.1-8b-instant", None),
+    ("litellm", "together_ai/meta-llama/Llama-3-70b-chat-hf", None),
+    ("litellm", "text-embedding-3-small", None),
+    ("litellm", "my-gpt", None),
+    ("litellm", "prod-chat", None),
+    ("litellm", "gpt-5", "openai/gpt-5"),
+    ("litellm", "gpt-5-mini", "openai/gpt-5-mini"),
+    ("litellm", "gpt-5-chat", "openai/gpt-5-chat-latest"),
+    ("ollama", "qwen3", None),
+    ("ollama", "gemma3", None),
+    ("ollama", "llama3.1", None),
+    ("ollama", "llama3.1:405b", None),
+    ("ollama", "qwen2.5:0.5b", None),
+    ("ollama", "qwen2.5:7b-instruct-q4_K_M", "alibaba/qwen2.5-7b-instruct"),
+    ("ollama", "llama3.1:8b-instruct-q4_0", "meta/llama-3.1-8b-instruct"),
+    ("ollama", "deepseek-r1:1.5b", None),
+    ("ollama", "deepseek-r1:32b", None),
+    ("ollama", "deepseek-r1:671b", None),
+    ("ollama", "qwq", None),
+    ("ollama", "deepseek-coder-v2", None),
+    ("ollama", "mistral-small", None),
+    ("ollama", "gpt-oss", None),
+    ("litellm", "gpt-4o-mini-2024-07-18", "openai/gpt-4o-mini"),
+    ("litellm", "o1-mini", None),
+    ("litellm", "gpt-4-32k", None),
+    ("litellm", "gpt-4o-search-preview", None),
+    ("litellm", "gpt-4o-audio-preview", None),
+    ("litellm", "gpt-4o-realtime-preview", None),
+    ("litellm", "gemini-1.5-pro-latest", None),
+    ("litellm", "gpt-4.5-preview", None),
+    ("litellm", "claude-3.5-sonnet", "anthropic/claude-3-5-sonnet-20241022"),
+    ("litellm", "claude-3.5-haiku", "anthropic/claude-3-5-haiku-20241022"),
+    ("litellm", "gpt-5-nano", "openai/gpt-5-nano"),
+    ("litellm", "gpt-5-codex", "openai/gpt-5-codex"),
+    ("litellm", "o3", "openai/o3"),
+    ("litellm", "o4-mini", "openai/o4-mini"),
+    ("litellm", "gpt-4o-chat", None),
+    ("litellm", "grok-3", None),
+    ("litellm", "grok-3-mini", None),
+    ("litellm", "grok-4", None),
+    ("litellm", "gemini-2.5-pro-preview", "google/gemini-2.5-pro-preview"),
+    ("litellm", "claude-sonnet-4", None),
+    ("litellm", "chatgpt-4o-latest", None),
+    ("litellm", "deepseek-chat", "deepseek/deepseek-chat"),
+    ("litellm", "deepseek-reasoner", "deepseek/deepseek-reasoner"),
+    ("vllm", "Qwen/Qwen3-8B-AWQ", "alibaba/qwen3-8b"),
+    ("vllm", "Qwen/Qwen3-8B-FP8", "alibaba/qwen3-8b"),
+    ("vllm", "meta-llama/Llama-3.1-8B", "meta/llama-3.1-8b-instruct"),
+    ("vllm", "Qwen/Qwen2.5-7B", "alibaba/qwen2.5-7b-instruct"),
+    ("vllm", "google/gemma-3-4b-pt", None),
+    ("vllm", "Qwen/QwQ-32B", "alibaba/qwq-32b"),
+    (
+        "vllm",
+        "mistralai/Mixtral-8x7B-Instruct-v0.1",
+        "mistral/mixtral-8x7b-instruct-v0.1",
+    ),
+    ("ollama", "llama3:8b-instruct-q4_K_M", None),
+    ("ollama", "llama4:scout", None),
+    ("ollama", "llama4", None),
+    ("ollama", "gemma3n:e4b", "google/gemma-3n-e4b-it"),
+    ("ollama", "magistral", None),
+    ("ollama", "devstral", None),
+    ("ollama", "kimi-k2", "moonshotai/kimi-k2"),
+    ("ollama", "glm-4.6", "zhipuai/glm-4.6"),
+    ("ollama", "qwen3-vl:8b", "alibaba/qwen3-vl-8b-instruct"),
+    ("ollama", "qwen3:235b", None),
+    ("ollama", "gpt-oss:20b-cloud", "openai/gpt-oss-20b"),
+    ("litellm", "gpt-4o-mini-tts", None),
+    ("litellm", "o3-deep-research", "openai/o3-deep-research"),
+    ("ollama", "llama3.1:8b-instruct-q4_K_M", "meta/llama-3.1-8b-instruct"),
+    ("ollama", "llama3.1:70b-instruct-q4_K_M", "meta/llama-3.1-70b-instruct"),
+    ("litellm", "gemini-2.0-flash-001", "google/gemini-2.0-flash"),
+    ("vllm", "meta-llama/Llama-3.3-70B-Instruct", "meta/llama-3.3-70b-instruct"),
+    ("vllm", "Qwen/Qwen2.5-32B-Instruct", None),
+    ("vllm", "Qwen/Qwen3-32B", "alibaba/qwen3-32b"),
+    ("vllm", "Qwen/Qwen3-32B-AWQ", "alibaba/qwen3-32b"),
+    ("vllm", "google/gemma-3-12b-it", "google/gemma-3-12b-it"),
+    ("vllm", "mistralai/Mistral-Nemo-Instruct-2407", None),
+    ("litellm", "openai/gpt-4o", "openai/gpt-4o"),
+    ("litellm", "anthropic/claude-sonnet-4-5", "anthropic/claude-sonnet-4-5"),
+    (
+        "litellm",
+        "anthropic/claude-3-5-sonnet-20241022",
+        "anthropic/claude-3-5-sonnet-20241022",
+    ),
+    ("litellm", "gemini/gemini-2.5-pro", "google/gemini-2.5-pro"),
+    ("litellm", "openai/gpt-4.1", "openai/gpt-4.1"),
+    ("litellm", "deepseek/deepseek-chat", "deepseek/deepseek-chat"),
+    ("litellm", "xai/grok-3", None),
+    ("litellm", "gpt-4o-2024-05-13", "openai/gpt-4o-2024-05-13"),
+    ("litellm", "claude-3-5-haiku-20241022", "anthropic/claude-3-5-haiku-20241022"),
+    ("litellm", "claude-3-opus-20240229", None),
+    ("litellm", "claude-opus-4-1-20250805", "anthropic/claude-opus-4-1-20250805"),
+    ("litellm", "gpt-4.1-2025-04-14", "openai/gpt-4.1"),
+    ("litellm", "o3-2025-04-16", "openai/o3"),
+    ("litellm", "gpt-5-chat-latest", "openai/gpt-5-chat-latest"),
+    ("litellm", "gpt-4-0613", None),
+    ("ollama", "qwen2.5-coder:32b-instruct-q8_0", "alibaba/qwen2.5-coder-32b-instruct"),
+    ("ollama", "deepseek-r1:8b-llama-distill-q4_K_M", None),
+    ("ollama", "llama3.2:3b-instruct-fp16", "meta/llama-3.2-3b-instruct"),
+    ("ollama", "gemma3:12b-it-q4_K_M", "google/gemma-3-12b-it"),
+    ("ollama", "phi4:14b-q8_0", None),
+    ("ollama", "mistral-small3.1:24b", "mistral/mistral-small-3.1-24b-instruct"),
+    ("ollama", "qwen3:32b-q8_0", "alibaba/qwen3-32b"),
+    ("ollama", "qwen3:14b", "alibaba/qwen3-14b"),
+    ("ollama", "command-r7b", None),
+    ("vllm", "RedHatAI/Llama-3.3-70B-Instruct-FP8-dynamic", None),
+    (
+        "vllm",
+        "neuralmagic/Meta-Llama-3.1-8B-Instruct-FP8",
+        "meta/llama-3.1-8b-instruct",
+    ),
+    ("litellm", "bedrock/us.anthropic.claude-sonnet-4-20250514-v1:0", None),
+    ("litellm", "vertex_ai/claude-3-5-sonnet-v2@20241022", None),
+    ("litellm", "azure/gpt-4o", "openai/gpt-4o"),
+    ("litellm", "gpt-4o-mini-realtime-preview", None),
+    ("litellm", "o1", "openai/o1"),
+    ("litellm", "o1-pro", "openai/o1-pro"),
+    ("litellm", "gpt-4.1-mini-2025-04-14", "openai/gpt-4.1-mini"),
+    ("litellm", "gemini-1.5-flash-8b", None),
+    ("litellm", "gemini-2.0-flash-lite", "google/gemini-2.0-flash-lite"),
+    ("litellm", "claude-3-haiku", "anthropic/claude-3-haiku-20240307"),
+    ("litellm", "mistral-large-2411", "mistral/mistral-large-2411"),
+    ("litellm", "codestral-latest", "mistral/codestral-latest"),
+    ("litellm", "ministral-8b-latest", None),
+    ("litellm", "llama-3.3-70b-versatile", None),
+    ("litellm", "qwen-2.5-32b", None),
+    ("litellm", "gpt-4-turbo-2024-04-09", "openai/gpt-4-turbo"),
+    ("litellm", "gpt-3.5-turbo-instruct", None),
+    ("litellm", "grok-4-fast", None),
+    ("vllm", "Qwen/Qwen3-4B-Thinking-2507", None),
+    ("vllm", "Qwen/Qwen3-4B-Instruct-2507", None),
+    (
+        "vllm",
+        "Qwen/Qwen3-235B-A22B-Thinking-2507",
+        "alibaba/qwen3-235b-a22b-thinking-2507",
+    ),
+    ("litellm", "claude-3-7-sonnet-thinking", None),
+    ("litellm", "gemini-2.5-flash-thinking", None),
+    ("litellm", "o3-mini-high", None),
+    ("litellm", "deepseek-v3.1", "deepseek/deepseek-v3.1"),
+    ("litellm", "kimi-k2-thinking", "moonshotai/kimi-k2-thinking"),
+    ("ollama", "magistral:24b", None),
+    ("litellm", "gpt-4o-mini-search-preview", None),
+    ("litellm", "qwen3-coder", None),
+    ("ollama", "qwen3-coder:480b", None),
+    ("litellm", "deepseek-r1-0528", "deepseek/deepseek-r1-0528"),
+    ("ollama", "deepseek-r1:8b", None),
+    ("litellm", "gpt-oss-120b", "openai/gpt-oss-120b"),
+    ("ollama", "llama3.2:1b", "meta/llama-3.2-1b"),
+    ("ollama", "llama3.2", None),
+    ("ollama", "llama3.2:latest", None),
+    ("vllm", "meta-llama/Llama-3.2-3B", "meta/llama-3.2-3b"),
+    ("vllm", "meta-llama/Llama-3.2-3B-Instruct", "meta/llama-3.2-3b-instruct"),
+    ("litellm", "gemini-2.5-flash-preview", None),
+    ("litellm", "mistral-medium", "mistral/mistral-medium-latest"),
+    ("litellm", "mistral-small", "mistral/mistral-small-latest"),
+    ("litellm", "codestral", "mistral/codestral-latest"),
+    ("ollama", "qwen3:4b", None),
+    ("ollama", "qwen3:0.6b", None),
+    ("ollama", "gemma3:1b", None),
+    ("ollama", "gemma3:270m", None),
+    (
+        "vllm",
+        "Qwen/Qwen3-30B-A3B-Instruct-2507-FP8",
+        "alibaba/qwen3-30b-a3b-instruct-2507",
+    ),
+    ("vllm", "Qwen/Qwen3-30B-A3B", "alibaba/qwen3-30b-a3b"),
+    ("litellm", "gpt-4-turbo-preview", None),
+    ("litellm", "nova-pro", "amazon/nova-pro"),
+    ("litellm", "command-r-plus", None),
+    ("litellm", "claude-instant-1", None),
+    ("litellm", "glm-4.5-air", "zhipuai/glm-4.5-air"),
+    ("litellm", "glm-4.5", "zhipuai/glm-4.5"),
+    ("ollama", "glm-4.5-air", "zhipuai/glm-4.5-air"),
+    ("litellm", "phi-4-reasoning", "microsoft/phi-4-reasoning"),
+    ("ollama", "phi4-reasoning", "microsoft/phi-4-reasoning"),
+    ("ollama", "phi4-mini-reasoning", "microsoft/phi-4-mini-reasoning"),
+    ("litellm", "deepseek/deepseek-r1", "deepseek/deepseek-r1"),
+    ("openrouter", "deepseek/deepseek-r1:free", "deepseek/deepseek-r1"),
+    ("openrouter", "openai/gpt-5-chat", "openai/gpt-5-chat-latest"),
+    ("litellm", "ft:gpt-4o-mini:org::abc", None),
+    ("litellm", "gpt-4o-mini-transcribe", None),
+    ("litellm", "gpt-image-1", None),
+    ("litellm", "o1-mini-2024-09-12", None),
+    ("litellm", "claude-sonnet-4-20250514", "anthropic/claude-sonnet-4-20250514"),
+    ("litellm", "anthropic.claude-sonnet-4-20250514-v1:0", None),
+    ("litellm", "us.anthropic.claude-sonnet-4-5-20250929-v1:0", None),
+)
+
+
 @pytest.mark.parametrize(
     ("provider", "model_name", "expected"),
-    [
-        # Variant words (chat, instruct, it) and ties must never mis-link.
-        ("litellm", "gpt-5-chat", "openai/gpt-5-chat-latest"),
-        ("litellm", "gpt-4o-chat", None),
-        ("litellm", "gpt-3.5-turbo-instruct", None),
-        ("ollama", "kimi-k2", "moonshotai/kimi-k2"),
-        # One-sided sizes and bare family names stay manual suggestions.
-        ("ollama", "deepseek-r1:7b", None),
-        ("ollama", "deepseek-r1:70b", None),
-        ("ollama", "deepseek-r1", "deepseek/deepseek-r1"),
-        ("ollama", "qwen3", None),
-        ("ollama", "gemma3", None),
-        ("ollama", "llama3.1", None),
-        ("ollama", "gpt-oss", None),
-        # Distinguishing family tokens must not auto-link.
-        ("ollama", "llama3:8b", None),
-        ("ollama", "qwen2.5-coder:7b", None),
-        ("ollama", "qwen2.5-vl:7b", None),
-        # Quantization/precision tags and version separators normalize cleanly.
-        ("ollama", "llama3.1:8b-instruct-q8_0", "meta/llama-3.1-8b-instruct"),
-        ("ollama", "qwen2.5:7b-instruct-q4_K_M", "alibaba/qwen2.5-7b-instruct"),
-        ("ollama", "gemma3:4b-it-qat", "google/gemma-3-4b-it"),
-        ("vllm", "Qwen/Qwen3-8B-FP8", "alibaba/qwen3-8b"),
-        ("vllm", "Qwen/Qwen3-8B-AWQ", "alibaba/qwen3-8b"),
-        (
-            "custom-model-provider",
-            "meta-llama/Meta-Llama-3.1-70B-Instruct-AWQ",
-            "meta/llama-3.1-70b-instruct",
-        ),
-        (
-            "custom-model-provider",
-            "Qwen/Qwen2.5-72B-Instruct-GPTQ-Int4",
-            "alibaba/qwen2.5-72b-instruct",
-        ),
-        (
-            "openrouter",
-            "anthropic/claude-3.5-sonnet",
-            "anthropic/claude-3-5-sonnet-20241022",
-        ),
-        ("openrouter", "google/gemini-2.0-flash-001", "google/gemini-2.0-flash"),
-        ("litellm", "claude-3.5-sonnet", "anthropic/claude-3-5-sonnet-20241022"),
-        ("litellm", "claude-3.5-haiku", "anthropic/claude-3-5-haiku-20241022"),
-        ("litellm", "gpt-4o-mini-2024-07-18", "openai/gpt-4o-mini"),
-        ("litellm", "gpt-4o-2024-08-06", "openai/gpt-4o-2024-08-06"),
-    ],
+    _AUTO_MATCH_BATTERY,
 )
 def test_custom_auto_match_battery(
     provider: str, model_name: str, expected: str | None
@@ -259,6 +542,59 @@ def test_server_reported_limits_win_over_matched_base_model() -> None:
     assert cleared.max_output_tokens is None
 
 
+def test_server_reported_wins_for_limits_only_and_base_model_wins_for_capabilities_and_reasoning() -> (
+    None
+):
+    from tracecat.agent.catalog.server_facts import decode_discovered_model_metadata
+
+    # OpenRouter reports one reasoning effort and text-only vision, plus bad/non-positive limits;
+    # matched openai/gpt-5 supplies full reasoning levels, vision flag, and fallback limits.
+    openrouter_raw = {
+        "id": "openai/gpt-5",
+        "context_length": "400000",
+        "top_provider": {"context_length": 0, "max_completion_tokens": -5},
+        "reasoning": {"supported_efforts": ["high"]},
+        "architecture": {"input_modalities": ["text"]},
+    }
+    openrouter_meta = decode_discovered_model_metadata("openrouter", openrouter_raw)
+    openrouter_facts = resolve_catalog_row_facts(
+        openrouter_meta, matched_base_model="openai/gpt-5"
+    )
+    assert openrouter_facts.reasoning_levels is not None
+    assert len(openrouter_facts.reasoning_levels) >= 4
+    assert ReasoningLevel.MINIMAL in openrouter_facts.reasoning_levels
+    assert openrouter_facts.supports_vision is True
+    assert openrouter_facts.max_input_tokens is not None
+
+    # LiteLLM reports a lower max_input_tokens and False capability flags;
+    # server limit wins (8,000) while matched base model keeps its reasoning/vision capabilities.
+    litellm_meta = decode_discovered_model_metadata(
+        "litellm",
+        {
+            "id": "corp-gpt5",
+            "model_info": {
+                "max_input_tokens": 8_000,
+                "supports_reasoning": False,
+                "supports_vision": False,
+            },
+        },
+    )
+    litellm_facts = resolve_catalog_row_facts(
+        litellm_meta, matched_base_model="openai/gpt-5"
+    )
+    assert litellm_facts.max_input_tokens == 8_000
+    assert litellm_facts.supports_reasoning is True
+    assert litellm_facts.supports_vision is True
+    assert litellm_facts.reasoning_levels is not None
+    assert len(litellm_facts.reasoning_levels) >= 4
+
+    # Without a matched base model, server-reported capability flags apply directly.
+    unmatched = resolve_catalog_row_facts(litellm_meta, matched_base_model=None)
+    assert unmatched.max_input_tokens == 8_000
+    assert unmatched.supports_reasoning is False
+    assert unmatched.supports_vision is False
+
+
 @pytest.mark.anyio
 async def test_enrich_discovered_litellm_models_merges_model_info(
     monkeypatch: pytest.MonkeyPatch,
@@ -293,7 +629,7 @@ async def test_enrich_discovered_litellm_models_merges_model_info(
     )
 
     models: list[dict[str, object]] = [{"id": "corp-claude"}, {"id": "other-model"}]
-    enriched = await enrich_discovered_gateway_models(
+    result = await enrich_discovered_gateway_models(
         "litellm",
         "https://litellm.example.com/proxy/v1",
         models,
@@ -301,15 +637,16 @@ async def test_enrich_discovered_litellm_models_merges_model_info(
     )
 
     assert seen_urls == ["https://litellm.example.com/proxy/model/info"]
-    assert enriched[0]["max_input_tokens"] == 200_000
-    assert enriched[0]["max_output_tokens"] == 32_768
-    assert enriched[0]["supports_vision"] is True
-    assert "model_info" not in enriched[0]
-    facts = extract_server_reported_facts(enriched[0])
+    assert result.failed_model_ids == frozenset()
+    assert result.models[0]["max_input_tokens"] == 200_000
+    assert result.models[0]["max_output_tokens"] == 32_768
+    assert result.models[0]["supports_vision"] is True
+    assert "model_info" not in result.models[0]
+    facts = extract_server_reported_facts(result.models[0])
     assert facts.max_input_tokens == 200_000
     assert facts.max_output_tokens == 32_768
     assert facts.supports_vision is True
-    assert "max_input_tokens" not in enriched[1]
+    assert "max_input_tokens" not in result.models[1]
 
 
 @pytest.mark.anyio
@@ -320,7 +657,16 @@ async def test_enrich_discovered_ollama_models_merges_api_show(
 
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.url.path == "/api/show"
-        seen_bodies.append(request.read().decode())
+        body = request.read().decode()
+        seen_bodies.append(body)
+        if "plain-llama" in body:
+            return httpx.Response(
+                200,
+                json={
+                    "capabilities": ["completion"],
+                    "model_info": {"llama.context_length": 32_768},
+                },
+            )
         return httpx.Response(
             200,
             json={
@@ -336,20 +682,28 @@ async def test_enrich_discovered_ollama_models_merges_api_show(
         ),
     )
 
-    enriched = await enrich_discovered_gateway_models(
+    result = await enrich_discovered_gateway_models(
         "ollama",
         "http://ollama.internal:11434/v1",
-        [{"id": "local-qwen:32b"}],
+        [{"id": "local-qwen:32b"}, {"id": "plain-llama:8b"}],
     )
 
-    assert len(seen_bodies) == 1
-    assert '"local-qwen:32b"' in str(seen_bodies[0])
-    assert enriched[0]["max_input_tokens"] == 65_536
-    assert enriched[0]["supports_reasoning"] is True
-    assert "ollama_show" not in enriched[0]
-    facts = extract_server_reported_facts(enriched[0])
+    assert len(seen_bodies) == 2
+    assert result.failed_model_ids == frozenset()
+    assert result.models[0]["max_input_tokens"] == 65_536
+    assert result.models[0]["supports_reasoning"] is True
+    assert result.models[0]["supports_vision"] is False
+    assert "ollama_show" not in result.models[0]
+    facts = extract_server_reported_facts(result.models[0])
     assert facts.max_input_tokens == 65_536
     assert facts.supports_reasoning is True
+    assert facts.supports_vision is False
+
+    # Ollama models whose capabilities omit thinking/vision explicitly record False.
+    plain_facts = extract_server_reported_facts(result.models[1])
+    assert plain_facts.max_input_tokens == 32_768
+    assert plain_facts.supports_reasoning is False
+    assert plain_facts.supports_vision is False
 
 
 @pytest.mark.anyio
@@ -367,7 +721,8 @@ async def test_enrich_discovered_gateway_models_swallows_endpoint_errors(
     )
 
     models: list[dict[str, object]] = [{"id": "corp-claude"}]
-    enriched = await enrich_discovered_gateway_models(
+    result = await enrich_discovered_gateway_models(
         "litellm", "https://litellm.example.com/v1", models
     )
-    assert enriched == [{"id": "corp-claude"}]
+    assert result.models == [{"id": "corp-claude"}]
+    assert result.failed_model_ids == frozenset({"corp-claude"})

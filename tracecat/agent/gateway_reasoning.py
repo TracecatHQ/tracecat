@@ -58,7 +58,7 @@ def _bundled_reasoning_levels(
     *,
     target_model: str | None,
 ) -> tuple[ReasoningLevel, ...] | None:
-    """Resolve reasoning levels from the bundled snapshot when no catalog row was loaded."""
+    """Resolve reasoning levels from the bundled snapshot for runs with no catalog row."""
     if is_cloud_catalog_provider(provider):
         meta: dict[str, str] = {}
         target_key = _CLOUD_TARGET_METADATA_KEY.get(provider)

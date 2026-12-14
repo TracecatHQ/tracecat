@@ -381,6 +381,26 @@ def _safe_error_token(value: str | None) -> str | None:
     return None
 
 
+def _is_first_session_call(request_body: bytes) -> bool:
+    """Return whether a JSON LLM request has no prior assistant turn in its conversation."""
+    if not request_body:
+        return False
+    try:
+        payload = orjson.loads(request_body)
+    except orjson.JSONDecodeError:
+        return False
+    if not isinstance(payload, dict) or payload.get("previous_response_id"):
+        return False
+    turns = payload.get("messages")
+    if not isinstance(turns, list):
+        turns = payload.get("input")
+    if not isinstance(turns, list) or not turns:
+        return False
+    return not any(
+        isinstance(item, dict) and item.get("role") == "assistant" for item in turns
+    )
+
+
 def _http_error_classification(
     status_code: int,
     *,
@@ -388,6 +408,7 @@ def _http_error_classification(
     body: bytes = b"",
     model: str | None = None,
     max_input_tokens: int | None = None,
+    first_call: bool = False,
 ) -> RuntimeErrorClassification:
     # Only machine-readable fields participate in classification. Never infer
     # budget or auth origin from provider messages (which can contain secrets).
@@ -397,7 +418,9 @@ def _http_error_classification(
         or error_code == "context_length_exceeded"
     ):
         return agent_llm_context_window_exceeded(
-            model=model, max_input_tokens=max_input_tokens
+            model=model,
+            max_input_tokens=max_input_tokens,
+            first_call=first_call,
         )
     is_auth_status = status_code in {401, 403}
     if not route_is_direct and is_auth_status:
@@ -2304,6 +2327,9 @@ class LLMSocketProxy:
                                     ),
                                     max_input_tokens=self.routing_plan.max_input_tokens_for(
                                         request_model
+                                    ),
+                                    first_call=_is_first_session_call(
+                                        upstream_request.body
                                     ),
                                 )
                                 if (

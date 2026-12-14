@@ -46,21 +46,22 @@ class CatalogModelSelection(Protocol):
 def get_context_window_warning(
     model_name: str,
     facts: CatalogModelFacts,
-    *,
-    min_tokens: int = MIN_AGENT_CONTEXT_WINDOW_TOKENS,
 ) -> ModelContextWindowWarning | None:
-    """Return an advisory warning when the model's window is below ``min_tokens``.
+    """Return an advisory warning when the model's window is below the recommended minimum.
 
-    Returns ``None`` when the context window is unknown or meets ``min_tokens``.
+    Returns ``None`` when the context window is unknown or meets the minimum.
     """
-    if facts.max_input_tokens is None or facts.max_input_tokens >= min_tokens:
+    if (
+        facts.max_input_tokens is None
+        or facts.max_input_tokens >= MIN_AGENT_CONTEXT_WINDOW_TOKENS
+    ):
         return None
     return ModelContextWindowWarning(
         max_input_tokens=facts.max_input_tokens,
-        recommended_min_tokens=min_tokens,
+        recommended_min_tokens=MIN_AGENT_CONTEXT_WINDOW_TOKENS,
         message=(
             f"Model {model_name} has a {facts.max_input_tokens:,}-token context window, "
-            f"below the recommended {min_tokens:,}-token minimum for agents."
+            f"below the recommended {MIN_AGENT_CONTEXT_WINDOW_TOKENS:,}-token minimum for agents."
         ),
     )
 
@@ -69,17 +70,14 @@ def log_context_window_warnings(
     *,
     session_id: object,
     models_with_facts: Sequence[tuple[str, CatalogModelFacts]],
-    min_tokens: int = MIN_AGENT_CONTEXT_WINDOW_TOKENS,
-) -> list[ModelContextWindowWarning]:
-    """Emit one structured warning log per run if any model is below ``min_tokens``."""
+) -> None:
+    """Emit one structured warning log per run if any model is below the recommended minimum."""
     flagged: list[tuple[str, ModelContextWindowWarning]] = []
     for model_name, facts in models_with_facts:
-        if warning := get_context_window_warning(
-            model_name, facts, min_tokens=min_tokens
-        ):
+        if warning := get_context_window_warning(model_name, facts):
             flagged.append((model_name, warning))
     if not flagged:
-        return []
+        return
     primary_model, primary_warning = flagged[0]
     extra: dict[str, object] = {
         "session_id": str(session_id),
@@ -96,7 +94,6 @@ def log_context_window_warnings(
         "Agent model context window is below recommended minimum",
         **extra,
     )
-    return [warning for _, warning in flagged]
 
 
 def catalog_target_model_name(

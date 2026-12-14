@@ -1241,6 +1241,45 @@ async def test_pre_call_hook_preset_reasoning_wins_over_workflow_model_settings(
     assert result["temperature"] == 0.2
 
 
+@pytest.mark.anyio
+async def test_get_gateway_model_facts_catches_not_found_and_raises_other_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tracecat.agent.gateway import _get_gateway_model_facts
+    from tracecat.exceptions import TracecatNotFoundError
+
+    org_id = uuid.uuid4()
+    not_found_catalog_id = uuid.uuid4()
+    broken_catalog_id = uuid.uuid4()
+
+    async def fake_load(
+        *, organization_id: uuid.UUID, selections: list[object]
+    ) -> list[object]:
+        del organization_id
+        selection = selections[0]
+        if getattr(selection, "catalog_id", None) == not_found_catalog_id:
+            raise TracecatNotFoundError("Row deleted")
+        raise RuntimeError("database connection lost")
+
+    monkeypatch.setattr("tracecat.agent.gateway.load_selected_model_facts", fake_load)
+
+    missing = await _get_gateway_model_facts(
+        organization_id=org_id,
+        catalog_id=not_found_catalog_id,
+        provider="bedrock",
+        model="us.anthropic.claude-sonnet-4-6",
+    )
+    assert missing is None
+
+    with pytest.raises(RuntimeError, match="database connection lost"):
+        await _get_gateway_model_facts(
+            organization_id=org_id,
+            catalog_id=broken_catalog_id,
+            provider="bedrock",
+            model="us.anthropic.claude-sonnet-4-6",
+        )
+
+
 def test_non_claude_bedrock_drops_thinking_without_a_level() -> None:
     data = {
         "model": "bedrock/amazon.nova-2-lite-v1:0",

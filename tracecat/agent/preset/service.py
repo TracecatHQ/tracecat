@@ -910,9 +910,7 @@ class AgentPresetService(BaseWorkspaceService):
         if (
             not model_name
             or not model_provider
-            or is_inherited_model(model_name, model_provider)
-            or model_name == INHERITED_MODEL_SENTINEL
-            or model_provider == INHERITED_MODEL_SENTINEL
+            or INHERITED_MODEL_SENTINEL in (model_name, model_provider)
         ):
             return None
         [facts] = await query_selected_model_facts(

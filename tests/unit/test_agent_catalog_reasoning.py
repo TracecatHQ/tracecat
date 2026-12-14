@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Iterator, Sequence
 from contextlib import asynccontextmanager
 from typing import get_args
-from unittest.mock import MagicMock
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -36,10 +35,19 @@ CLAUDE_CODE_LEVELS = frozenset(ReasoningLevel) - {MINIMAL}
 
 
 @pytest.fixture
-def warning(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
-    mock = MagicMock()
-    monkeypatch.setattr(reasoning.logger, "warning", mock)
-    return mock
+def warning_caplog(
+    caplog: pytest.LogCaptureFixture,
+) -> Iterator[pytest.LogCaptureFixture]:
+    sink_id = reasoning.logger.add(
+        caplog.handler,
+        level="WARNING",
+        format="{message} | {extra}",
+    )
+    with caplog.at_level("WARNING"):
+        try:
+            yield caplog
+        finally:
+            reasoning.logger.remove(sink_id)
 
 
 @pytest.mark.parametrize(
@@ -66,36 +74,35 @@ def test_unsupported_level_falls_back_and_warns(
     requested: ReasoningLevel,
     supported: Sequence[ReasoningLevel],
     expected: ReasoningLevel,
-    warning: MagicMock,
+    warning_caplog: pytest.LogCaptureFixture,
 ) -> None:
     resolved = resolve_reasoning_effort(requested, supported, model_name="model-x")
 
     assert resolved == expected
     if requested == expected:
-        warning.assert_not_called()
+        assert warning_caplog.records == []
     else:
-        warning.assert_called_once()
-        assert warning.call_args.kwargs == {
-            "model_name": "model-x",
-            "requested_reasoning_effort": requested.value,
-            "reasoning_effort": expected.value,
-        }
+        assert len(warning_caplog.records) == 1
+        message = warning_caplog.records[0].getMessage()
+        assert "'model_name': 'model-x'" in message
+        assert f"'requested_reasoning_effort': '{requested.value}'" in message
+        assert f"'reasoning_effort': '{expected.value}'" in message
 
 
 @pytest.mark.parametrize("requested", list(ReasoningLevel))
 def test_non_reasoning_model_runs_off_silently(
-    requested: ReasoningLevel, warning: MagicMock
+    requested: ReasoningLevel, warning_caplog: pytest.LogCaptureFixture
 ) -> None:
     assert resolve_reasoning_effort(requested, (OFF,), model_name="m") == OFF
-    warning.assert_not_called()
+    assert warning_caplog.records == []
 
 
 @pytest.mark.parametrize("requested", list(ReasoningLevel))
 def test_unknown_model_levels_pass_through(
-    requested: ReasoningLevel, warning: MagicMock
+    requested: ReasoningLevel, warning_caplog: pytest.LogCaptureFixture
 ) -> None:
     assert resolve_reasoning_effort(requested, None, model_name="m") == requested
-    warning.assert_not_called()
+    assert warning_caplog.records == []
 
 
 @pytest.mark.parametrize(
@@ -145,7 +152,7 @@ def test_model_default_request_resolves_catalog_default(
 )
 def test_runtime_levels_narrow_the_model_levels(
     supported: tuple[ReasoningLevel, ...] | None,
-    warning: MagicMock,
+    warning_caplog: pytest.LogCaptureFixture,
 ) -> None:
     resolved = resolve_reasoning_effort(
         MINIMAL,
@@ -155,7 +162,7 @@ def test_runtime_levels_narrow_the_model_levels(
     )
 
     assert resolved == LOW
-    warning.assert_called_once()
+    assert len(warning_caplog.records) == 1
 
 
 @pytest.mark.parametrize(
@@ -299,7 +306,7 @@ async def test_load_selected_model_facts_reads_visible_reasoning_levels(
 async def test_executor_resolves_root_and_subagent_efforts(
     session: AsyncSession,
     svc_role: Role,
-    warning: MagicMock,
+    warning_caplog: pytest.LogCaptureFixture,
 ) -> None:
     # gpt-5 cannot turn reasoning off.
     root_row = _catalog_row(
@@ -351,7 +358,7 @@ async def test_executor_resolves_root_and_subagent_efforts(
     assert payload.config.reasoning_effort == MINIMAL
     # Each subagent resolves against its own model.
     assert payload.subagents[0].config.reasoning_effort == HIGH
-    assert warning.call_count == 2
+    assert len(warning_caplog.records) == 2
 
 
 @pytest.mark.anyio

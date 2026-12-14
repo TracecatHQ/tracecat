@@ -1,15 +1,16 @@
-"""Best-effort save-time resolution of customer-specific cloud model IDs.
+"""Best-effort save-time resolution and retarget rules for cloud catalog rows.
 
 Bedrock application inference profile ARNs and custom-named Azure OpenAI
-deployments do not name their underlying model. When the organization has
-credentials configured, these helpers resolve them once at catalog save time
-so matching can inherit limits, reasoning levels, and cloud pricing.
+deployments do not name their underlying model. Callers read credentials on
+their DB session, release the transaction, then call ``probe_cloud_customer_model_id``
+so no DB transaction is ever held open across an outbound cloud probe.
 """
 
 from __future__ import annotations
 
 import asyncio
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote
 
@@ -19,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.agent.bedrock import (
     BEDROCK_FOUNDATION_MODEL_METADATA_KEY,
+    BEDROCK_SUBSCRIPTION_METADATA_KEY,
     BedrockError,
     create_bedrock_client,
     resolve_profile_foundation_model_id,
@@ -39,7 +41,76 @@ _AZURE_PROBE_TIMEOUT_SECONDS = 10.0
 _BEDROCK_ROLE_WORKSPACE_LIMIT = 5
 
 
-async def _bedrock_role_external_ids(session: AsyncSession, role: Role) -> list[str]:
+@dataclass(frozen=True, slots=True)
+class CloudRetargetReset:
+    """Trigger keys whose change invalidates cached cloud target keys on update."""
+
+    trigger_keys: frozenset[str]
+    reset_keys: tuple[str, ...]
+
+
+CLOUD_RETARGET_RESETS: dict[str, CloudRetargetReset] = {
+    "bedrock": CloudRetargetReset(
+        trigger_keys=frozenset({"inference_profile_id", "model_id"}),
+        reset_keys=(
+            BEDROCK_FOUNDATION_MODEL_METADATA_KEY,
+            BEDROCK_SUBSCRIPTION_METADATA_KEY,
+        ),
+    ),
+    "azure_openai": CloudRetargetReset(
+        trigger_keys=frozenset({"deployment_name"}),
+        reset_keys=(AZURE_MODEL_ID_METADATA_KEY,),
+    ),
+}
+
+
+def cloud_target_changed(
+    model_provider: str,
+    incoming: Mapping[str, Any],
+    existing: Mapping[str, Any],
+) -> bool:
+    """Whether ``incoming`` changes any cloud target identifier relative to ``existing``."""
+    retarget = CLOUD_RETARGET_RESETS.get(model_provider)
+    if retarget is None:
+        return False
+    return any(
+        key in incoming and incoming[key] != existing.get(key)
+        for key in retarget.trigger_keys
+    )
+
+
+def clear_stale_cloud_target_keys(
+    model_provider: str,
+    current_metadata: Mapping[str, Any],
+    incoming_metadata: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    """Drop cached cloud target keys when a trigger key changed and incoming omits them."""
+    cleaned = dict(current_metadata)
+    if not incoming_metadata:
+        return cleaned
+    retarget = CLOUD_RETARGET_RESETS.get(model_provider)
+    if retarget is not None and cloud_target_changed(
+        model_provider, incoming_metadata, current_metadata
+    ):
+        for key in retarget.reset_keys:
+            if key not in incoming_metadata:
+                cleaned.pop(key, None)
+    return cleaned
+
+
+@dataclass(frozen=True, slots=True)
+class CloudModelProbe:
+    """Credentials and target ID prepared for an outbound cloud probe (no DB session)."""
+
+    model_provider: str
+    target_value: str
+    credentials: Mapping[str, str]
+    bedrock_external_ids: tuple[str, ...] = ()
+
+
+async def _bedrock_role_external_ids(
+    session: AsyncSession, role: Role
+) -> tuple[str, ...]:
     workspace_ids: list[Any] = []
     if role.workspace_id is not None:
         workspace_ids.append(role.workspace_id)
@@ -53,7 +124,7 @@ async def _bedrock_role_external_ids(session: AsyncSession, role: Role) -> list[
         workspace_ids.extend(
             ws_id for ws_id in result.scalars().all() if ws_id not in workspace_ids
         )
-    return [build_workspace_external_id(ws_id) for ws_id in workspace_ids]
+    return tuple(build_workspace_external_id(ws_id) for ws_id in workspace_ids)
 
 
 async def _resolve_azure_openai_deployment_model(
@@ -96,80 +167,98 @@ async def _resolve_azure_openai_deployment_model(
     return None
 
 
-async def resolve_cloud_customer_model_id(
+async def load_cloud_model_probe(
     session: AsyncSession,
     *,
     role: Role,
     model_provider: str,
     metadata: Mapping[str, Any],
     existing_metadata: Mapping[str, Any] | None = None,
-    model_name: str | None = None,
-) -> dict[str, Any]:
-    """Return ``metadata`` with customer-specific cloud IDs resolved when possible.
+) -> CloudModelProbe | None:
+    """Read org credentials if ``metadata`` needs an outbound cloud probe, else ``None``.
 
-    On updates (``existing_metadata`` provided), only probes when the target
-    identifier actually changed or no resolved model ID is stored yet. Releases
-    the DB transaction before making any outbound network call.
+    On updates (``existing_metadata`` provided), skips probing when the target
+    key did not change and a resolved model ID is already stored. Never commits
+    or rolls back ``session``.
     """
-    del model_name
-    resolved = dict(metadata)
     prior = existing_metadata or {}
-    if model_provider == "bedrock" and needs_bedrock_profile_resolution(resolved):
-        profile_id = resolved.get("inference_profile_id")
-        unchanged_resolved = (
-            existing_metadata is not None
-            and profile_id == prior.get("inference_profile_id")
-            and BEDROCK_FOUNDATION_MODEL_METADATA_KEY in prior
+    target_changed = existing_metadata is None or cloud_target_changed(
+        model_provider, metadata, prior
+    )
+    if model_provider == "bedrock" and needs_bedrock_profile_resolution(metadata):
+        profile_id = metadata.get("inference_profile_id")
+        already_resolved = (
+            not target_changed and BEDROCK_FOUNDATION_MODEL_METADATA_KEY in prior
         )
-        if isinstance(profile_id, str) and profile_id and not unchanged_resolved:
-            creds = await get_org_provider_credentials(
-                session, role=role, provider="bedrock"
-            )
-            if creds:
-                external_ids = (
-                    await _bedrock_role_external_ids(session, role)
-                    if creds.get("AWS_ROLE_ARN")
-                    else []
-                )
-                # Release the DB transaction before the outbound AWS call.
-                await session.rollback()
-                try:
-                    client = await asyncio.to_thread(
-                        create_bedrock_client, creds, external_ids=external_ids
-                    )
-                    foundation_id = await asyncio.to_thread(
-                        resolve_profile_foundation_model_id, client, profile_id
-                    )
-                except (ValueError, BedrockError) as exc:
-                    logger.warning(
-                        "Failed to resolve Bedrock inference profile at save time",
-                        error_type=type(exc).__name__,
-                    )
-                    foundation_id = None
-                if foundation_id:
-                    resolved[BEDROCK_FOUNDATION_MODEL_METADATA_KEY] = foundation_id
-    elif model_provider == "azure_openai":
-        deployment_name = resolved.get("deployment_name")
-        unchanged_resolved = (
-            existing_metadata is not None
-            and deployment_name == prior.get("deployment_name")
-            and AZURE_MODEL_ID_METADATA_KEY in prior
+        if not isinstance(profile_id, str) or not profile_id or already_resolved:
+            return None
+        creds = await get_org_provider_credentials(
+            session, role=role, provider="bedrock"
         )
+        if not creds:
+            return None
+        external_ids = (
+            await _bedrock_role_external_ids(session, role)
+            if creds.get("AWS_ROLE_ARN")
+            else ()
+        )
+        return CloudModelProbe(
+            model_provider="bedrock",
+            target_value=profile_id,
+            credentials=creds,
+            bedrock_external_ids=external_ids,
+        )
+    if model_provider == "azure_openai":
+        deployment_name = metadata.get("deployment_name")
+        already_resolved = not target_changed and AZURE_MODEL_ID_METADATA_KEY in prior
         if (
-            isinstance(deployment_name, str)
-            and deployment_name
-            and AZURE_MODEL_ID_METADATA_KEY not in resolved
-            and not unchanged_resolved
+            not isinstance(deployment_name, str)
+            or not deployment_name
+            or AZURE_MODEL_ID_METADATA_KEY in metadata
+            or already_resolved
         ):
-            creds = await get_org_provider_credentials(
-                session, role=role, provider="azure_openai"
+            return None
+        creds = await get_org_provider_credentials(
+            session, role=role, provider="azure_openai"
+        )
+        if not creds:
+            return None
+        return CloudModelProbe(
+            model_provider="azure_openai",
+            target_value=deployment_name,
+            credentials=creds,
+        )
+    return None
+
+
+async def probe_cloud_customer_model_id(
+    probe: CloudModelProbe,
+) -> tuple[str, str] | None:
+    """Run the outbound cloud API call for ``probe`` and return ``(metadata_key, model_id)``."""
+    if probe.model_provider == "bedrock":
+        try:
+            client = await asyncio.to_thread(
+                create_bedrock_client,
+                probe.credentials,
+                external_ids=list(probe.bedrock_external_ids),
             )
-            if creds:
-                # Release the DB transaction before the outbound HTTP probe.
-                await session.rollback()
-                azure_model_id = await _resolve_azure_openai_deployment_model(
-                    creds, deployment_name
-                )
-                if azure_model_id:
-                    resolved[AZURE_MODEL_ID_METADATA_KEY] = azure_model_id
-    return resolved
+            foundation_id = await asyncio.to_thread(
+                resolve_profile_foundation_model_id, client, probe.target_value
+            )
+        except (ValueError, BedrockError) as exc:
+            logger.warning(
+                "Failed to resolve Bedrock inference profile at save time",
+                error_type=type(exc).__name__,
+            )
+            return None
+        return (
+            (BEDROCK_FOUNDATION_MODEL_METADATA_KEY, foundation_id)
+            if foundation_id
+            else None
+        )
+    if probe.model_provider == "azure_openai":
+        azure_model_id = await _resolve_azure_openai_deployment_model(
+            probe.credentials, probe.target_value
+        )
+        return (AZURE_MODEL_ID_METADATA_KEY, azure_model_id) if azure_model_id else None
+    return None

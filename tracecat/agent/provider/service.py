@@ -472,11 +472,7 @@ class AgentCustomProviderService(BaseOrgService):
         )
 
 
-_OLLAMA_SHOW_CONCURRENCY = 5
-_OLLAMA_SHOW_MAX_MODELS = 50
-
-
-def _build_gateway_auth_headers(
+def build_gateway_auth_headers(
     *,
     api_key: str | None,
     api_key_header: str | None = None,
@@ -485,19 +481,11 @@ def _build_gateway_auth_headers(
     """Build outbound auth/custom headers for an OpenAI-compatible gateway request."""
     headers = custom_headers.copy() if custom_headers else {}
     if api_key:
-        if not api_key_header:
+        if not api_key_header or api_key_header.lower() == "authorization":
             headers["Authorization"] = f"Bearer {api_key}"
         else:
             headers[api_key_header] = api_key
     return headers
-
-
-def _provider_root_url(base_url: str) -> str:
-    """Strip a trailing ``/v1`` segment so native gateway endpoints resolve cleanly."""
-    stripped = base_url.rstrip("/")
-    if stripped.lower().endswith("/v1"):
-        return stripped[:-3]
-    return stripped
 
 
 async def fetch_openai_compatible_models(
@@ -509,7 +497,7 @@ async def fetch_openai_compatible_models(
     timeout: float,
 ) -> httpx.Response:
     """Make a GET /models request against an OpenAI-compatible base URL."""
-    headers = _build_gateway_auth_headers(
+    headers = build_gateway_auth_headers(
         api_key=api_key,
         api_key_header=api_key_header,
         custom_headers=custom_headers,

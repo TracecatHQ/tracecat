@@ -3450,6 +3450,67 @@ def test_context_window_overflow_classification(
     assert "32,768 tokens" in classification.message
 
 
+@pytest.mark.anyio
+async def test_context_window_overflow_on_first_call_names_instructions_and_tools(
+    tmp_path: Path,
+) -> None:
+    plan = await materialize_routing_plan(
+        build_llm_routing_plan(
+            SandboxAgentConfig(
+                model_name="synthetic-model",
+                model_provider="synthetic-provider",
+                max_input_tokens=32_768,
+            )
+        ),
+        None,
+    )
+
+    _, first_errors = await _forward(
+        tmp_path,
+        lambda _request: httpx.Response(
+            400, json={"error": {"type": "tracecat_llm_context_window_exceeded"}}
+        ),
+        _request(
+            orjson.dumps(
+                {
+                    "model": "synthetic-model",
+                    "messages": [{"role": "user", "content": "hello"}],
+                }
+            )
+        ),
+        routing_plan=plan,
+    )
+    assert len(first_errors) == 1
+    first_msg = first_errors[0].classification.message
+    assert "32,768 tokens" in first_msg
+    assert "too small for this agent's instructions and tools" in first_msg
+    assert "start a new session" not in first_msg
+
+    _, later_errors = await _forward(
+        tmp_path,
+        lambda _request: httpx.Response(
+            400, json={"error": {"type": "tracecat_llm_context_window_exceeded"}}
+        ),
+        _request(
+            orjson.dumps(
+                {
+                    "model": "synthetic-model",
+                    "messages": [
+                        {"role": "user", "content": "hello"},
+                        {"role": "assistant", "content": "hi"},
+                        {"role": "user", "content": "continue"},
+                    ],
+                }
+            )
+        ),
+        routing_plan=plan,
+    )
+    assert len(later_errors) == 1
+    later_msg = later_errors[0].classification.message
+    assert "32,768 tokens" in later_msg
+    assert "start a new session or reduce the input" in later_msg
+
+
 @pytest.fixture
 def span_exporter(monkeypatch: pytest.MonkeyPatch) -> Iterator[InMemorySpanExporter]:
     # Initialization replaces the process-global propagator; restore it after.

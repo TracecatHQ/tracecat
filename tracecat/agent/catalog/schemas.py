@@ -3,13 +3,21 @@
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PrivateAttr,
+    computed_field,
+    model_validator,
+)
 
 from tracecat.agent.catalog.enums import ModelMatchSource, ReasoningLevel
 from tracecat.agent.catalog.lifecycle import read_platform_model_lifecycle
 from tracecat.agent.catalog.model_lookup import get_context_window_warning
 from tracecat.agent.catalog.server_facts import resolve_catalog_row_facts
 from tracecat.agent.catalog.types import (
+    CatalogModelFacts,
     ModelContextWindowWarning,
     ModelKey,
     ModelLifecycle,
@@ -36,6 +44,15 @@ class AgentCatalogRead(BaseModel):
     model_metadata: dict[str, Any] | None
     matched_base_model: str | None = Field(default=None)
     matched_base_model_source: ModelMatchSource | None = Field(default=None)
+    _cached_facts: CatalogModelFacts | None = PrivateAttr(default=None)
+
+    def _resolved_facts(self) -> CatalogModelFacts:
+        if self._cached_facts is None:
+            self._cached_facts = resolve_catalog_row_facts(
+                self.model_metadata,
+                matched_base_model=self.matched_base_model,
+            )
+        return self._cached_facts
 
     @computed_field
     @property
@@ -56,10 +73,7 @@ class AgentCatalogRead(BaseModel):
     @property
     def reasoning_levels(self) -> list[ReasoningLevel] | None:
         """Reasoning efforts the model accepts; ``None`` when unknown."""
-        facts = resolve_catalog_row_facts(
-            self.model_metadata,
-            matched_base_model=self.matched_base_model,
-        )
+        facts = self._resolved_facts()
         return (
             list(facts.reasoning_levels) if facts.reasoning_levels is not None else None
         )
@@ -68,11 +82,7 @@ class AgentCatalogRead(BaseModel):
     @property
     def context_window_warning(self) -> ModelContextWindowWarning | None:
         """Advisory warning when the model's context window is below the recommended minimum."""
-        facts = resolve_catalog_row_facts(
-            self.model_metadata,
-            matched_base_model=self.matched_base_model,
-        )
-        return get_context_window_warning(self.model_name, facts)
+        return get_context_window_warning(self.model_name, self._resolved_facts())
 
 
 class ModelMatchCandidateRead(BaseModel):

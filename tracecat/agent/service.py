@@ -490,7 +490,7 @@ class AgentManagementService(BaseOrgService):
             runtime.base_url,
             api_key=runtime.api_key,
         )
-        models = await enrich_discovered_gateway_models(
+        enrichment = await enrich_discovered_gateway_models(
             provider,
             runtime.base_url,
             models,
@@ -501,7 +501,8 @@ class AgentManagementService(BaseOrgService):
             org_id=org_id,
             custom_provider_id=None,
             model_provider=provider,
-            models=models,
+            models=enrichment.models,
+            preserve_facts_for=enrichment.failed_model_ids,
         )
         await self._auto_grant_provider_access(provider)
         return count

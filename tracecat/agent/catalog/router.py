@@ -9,7 +9,10 @@ from tracecat.agent.access.schemas import (
     WorkspaceAgentModelAccessUpdate,
 )
 from tracecat.agent.access.service import AgentModelAccessService
-from tracecat.agent.catalog.cloud_resolution import resolve_cloud_customer_model_id
+from tracecat.agent.catalog.cloud_resolution import (
+    load_cloud_model_probe,
+    probe_cloud_customer_model_id,
+)
 from tracecat.agent.catalog.match_service import AgentCatalogMatchService
 from tracecat.agent.catalog.schemas import (
     AgentCatalogCreate,
@@ -116,13 +119,18 @@ async def create_catalog_entry(
     assert role.organization_id is not None  # OrgUserRole guarantees this
     catalog_service = AgentCatalogService(session=session)
     access_service = AgentModelAccessService(session=session, role=role)
-    metadata = await resolve_cloud_customer_model_id(
+    metadata = params.model_dump(exclude={"model_provider", "model_name"})
+    probe = await load_cloud_model_probe(
         session,
         role=role,
         model_provider=params.model_provider,
-        metadata=params.model_dump(exclude={"model_provider", "model_name"}),
-        model_name=params.model_name,
+        metadata=metadata,
     )
+    if probe is not None:
+        # Release the read transaction before making the outbound cloud probe.
+        await session.rollback()
+        if resolved := await probe_cloud_customer_model_id(probe):
+            metadata[resolved[0]] = resolved[1]
     try:
         row = await catalog_service.create_catalog_entry(
             org_id=role.organization_id,
@@ -169,22 +177,24 @@ async def update_catalog_entry(
             detail=str(e),
         ) from e
     existing_metadata = dict(row.model_metadata or {})
-    row_model_name = row.model_name
-    raw_metadata = params.model_dump(exclude={"model_provider"}, exclude_unset=True)
-    metadata = await resolve_cloud_customer_model_id(
+    metadata = params.model_dump(exclude={"model_provider"}, exclude_unset=True)
+    probe = await load_cloud_model_probe(
         session,
         role=role,
         model_provider=params.model_provider,
-        metadata=raw_metadata,
+        metadata=metadata,
         existing_metadata=existing_metadata,
-        model_name=row_model_name,
     )
     try:
-        # Re-load if the cloud probe released the earlier read transaction.
-        row = await service.get_catalog_entry(
-            org_id=role.organization_id,
-            catalog_id=catalog_id,
-        )
+        if probe is not None:
+            # Release the read transaction before probing, then reload the row.
+            await session.rollback()
+            if resolved := await probe_cloud_customer_model_id(probe):
+                metadata[resolved[0]] = resolved[1]
+            row = await service.get_catalog_entry(
+                org_id=role.organization_id,
+                catalog_id=catalog_id,
+            )
         updated = await service.update_catalog_entry(
             row,
             org_id=role.organization_id,

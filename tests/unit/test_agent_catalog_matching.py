@@ -3,11 +3,15 @@
 import uuid
 from decimal import Decimal
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 
 import httpx
 import pytest
+from cryptography.fernet import Fernet
+from pydantic import SecretStr
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from tracecat import config as tracecat_config
 from tracecat.agent.catalog import cloud_resolution
 from tracecat.agent.catalog.cloud_matching import (
     AZURE_MODEL_ID_METADATA_KEY,
@@ -17,9 +21,13 @@ from tracecat.agent.catalog.cloud_matching import (
 )
 from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.catalog.server_facts import resolve_catalog_row_facts
+from tracecat.agent.gateway_credentials import org_credential_secret_name
 from tracecat.agent.usage.service import cost_at_catalog_rates
 from tracecat.agent.usage.types import LLMUsage
 from tracecat.auth.types import Role
+from tracecat.db.models import Organization, OrganizationSecret
+from tracecat.secrets.encryption import encrypt_keyvalues
+from tracecat.secrets.schemas import SecretKeyValue, SecretType
 
 
 def test_bedrock_regional_profile_uses_region_price_and_base_limits() -> None:
@@ -168,243 +176,273 @@ def test_unknown_cloud_model_returns_none_profile() -> None:
     )
 
 
-@pytest.mark.anyio
-async def test_save_time_bedrock_application_profile_arn_resolves_foundation_model(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.fixture
+def encryption_key(monkeypatch: pytest.MonkeyPatch) -> str:
+    key = Fernet.generate_key().decode()
+    monkeypatch.setattr(tracecat_config, "TRACECAT__DB_ENCRYPTION_KEY", key)
+    return key
+
+
+async def _seed_org_provider_secret(
+    session: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    provider: str,
+    values: dict[str, str],
+    encryption_key: str,
 ) -> None:
-    fake_client = MagicMock()
-    monkeypatch.setattr(
-        cloud_resolution,
-        "get_org_provider_credentials",
-        AsyncMock(
-            return_value={
-                "AWS_ACCESS_KEY_ID": "AKIDSYNTHETIC",
-                "AWS_SECRET_ACCESS_KEY": "synthetic-secret",
-                "AWS_REGION": "us-east-1",
-            }
-        ),
+    session.add(
+        OrganizationSecret(
+            organization_id=organization_id,
+            name=org_credential_secret_name(provider),
+            type=SecretType.CUSTOM.value,
+            encrypted_keys=encrypt_keyvalues(
+                [
+                    SecretKeyValue(key=key, value=SecretStr(val))
+                    for key, val in values.items()
+                ],
+                key=encryption_key,
+            ),
+        )
     )
-    monkeypatch.setattr(
-        cloud_resolution,
-        "create_bedrock_client",
-        lambda _creds, **_kwargs: fake_client,
-    )
-    monkeypatch.setattr(
-        cloud_resolution,
-        "resolve_profile_foundation_model_id",
-        lambda _client, _profile_id: "amazon.nova-2-lite-v1:0",
-    )
-    role = Role(
+    await session.commit()
+
+
+def _org_admin_role(organization_id: uuid.UUID) -> Role:
+    return Role(
         type="user",
         user_id=uuid.uuid4(),
-        organization_id=uuid.uuid4(),
+        organization_id=organization_id,
         service_id="tracecat-api",
-        scopes=frozenset({"agent:create"}),
+        scopes=frozenset(
+            {"agent:create", "agent:update", "agent:read", "org:secret:read"}
+        ),
     )
 
-    resolved = await cloud_resolution.resolve_cloud_customer_model_id(
-        AsyncMock(),
-        role=role,
-        model_provider="bedrock",
-        metadata={
-            "inference_profile_id": (
-                "arn:aws:bedrock:us-east-1:000000000000:"
-                "application-inference-profile/synthetic-nova"
-            )
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("db")
+async def test_save_time_bedrock_application_profile_arn_resolves_foundation_model(
+    session: AsyncSession,
+    svc_organization: Organization,
+    encryption_key: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await _seed_org_provider_secret(
+        session,
+        organization_id=svc_organization.id,
+        provider="bedrock",
+        values={
+            "AWS_ACCESS_KEY_ID": "AKIDSYNTHETIC",
+            "AWS_SECRET_ACCESS_KEY": "synthetic-secret",
+            "AWS_REGION": "us-east-1",
         },
-        model_name="prod-nova",
+        encryption_key=encryption_key,
+    )
+    fake_boto_client = MagicMock()
+    fake_boto_client.get_inference_profile.return_value = {
+        "models": [
+            {
+                "modelArn": (
+                    "arn:aws:bedrock:us-east-1::foundation-model/"
+                    "amazon.nova-2-lite-v1:0"
+                )
+            }
+        ]
+    }
+    monkeypatch.setattr(
+        "boto3.Session.client", lambda _self, *_args, **_kwargs: fake_boto_client
     )
 
-    assert resolved["foundation_model_id"] == "amazon.nova-2-lite-v1:0"
-    enriched = enrich_cloud_catalog_metadata("bedrock", resolved)
+    metadata: dict[str, Any] = {
+        "inference_profile_id": (
+            "arn:aws:bedrock:us-east-1:000000000000:"
+            "application-inference-profile/synthetic-nova"
+        )
+    }
+    probe = await cloud_resolution.load_cloud_model_probe(
+        session,
+        role=_org_admin_role(svc_organization.id),
+        model_provider="bedrock",
+        metadata=metadata,
+    )
+    assert probe is not None
+    resolved = await cloud_resolution.probe_cloud_customer_model_id(probe)
+    assert resolved == ("foundation_model_id", "amazon.nova-2-lite-v1:0")
+    metadata[resolved[0]] = resolved[1]
+    enriched = enrich_cloud_catalog_metadata("bedrock", metadata)
     assert enriched["base_model"] == "amazon/nova-2-lite"
     assert enriched["input_cost_per_token"] > 0
 
 
 @pytest.mark.anyio
+@pytest.mark.usefixtures("db")
 async def test_save_time_azure_openai_deployment_probes_data_plane(
+    session: AsyncSession,
+    svc_organization: Organization,
+    encryption_key: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(
-        cloud_resolution,
-        "get_org_provider_credentials",
-        AsyncMock(
-            return_value={
-                "AZURE_API_BASE": "https://synthetic.openai.azure.com",
-                "AZURE_API_VERSION": "2024-06-01",
-                "AZURE_API_KEY": "synthetic-key",
-            }
-        ),
+    await _seed_org_provider_secret(
+        session,
+        organization_id=svc_organization.id,
+        provider="azure_openai",
+        values={
+            "AZURE_API_BASE": "https://synthetic.openai.azure.com",
+            "AZURE_API_VERSION": "2024-06-01",
+            "AZURE_API_KEY": "synthetic-key",
+        },
+        encryption_key=encryption_key,
     )
 
-    class _FakeClient:
-        async def __aenter__(self) -> "_FakeClient":
-            return self
-
-        async def __aexit__(self, *_: object) -> None:
-            return None
-
-        async def get(self, url: str, **_: object) -> httpx.Response:
-            return httpx.Response(
-                200,
-                json={"id": "my-custom-prod", "model": "gpt-5.4"},
-                request=httpx.Request("GET", url),
-            )
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={"id": "my-custom-prod", "model": "gpt-5.4"},
+            request=request,
+        )
 
     monkeypatch.setattr(
         cloud_resolution,
         "create_outbound_http_client",
-        lambda **_kwargs: _FakeClient(),
-    )
-    role = Role(
-        type="user",
-        user_id=uuid.uuid4(),
-        organization_id=uuid.uuid4(),
-        service_id="tracecat-api",
-        scopes=frozenset({"agent:create"}),
+        lambda **kwargs: httpx.AsyncClient(
+            transport=httpx.MockTransport(handler),
+            timeout=kwargs.get("timeout", 10.0),
+        ),
     )
 
-    resolved = await cloud_resolution.resolve_cloud_customer_model_id(
-        AsyncMock(),
-        role=role,
+    metadata: dict[str, Any] = {"deployment_name": "my-custom-prod"}
+    probe = await cloud_resolution.load_cloud_model_probe(
+        session,
+        role=_org_admin_role(svc_organization.id),
         model_provider="azure_openai",
-        metadata={"deployment_name": "my-custom-prod"},
-        model_name="prod-assistant",
+        metadata=metadata,
     )
-
-    assert resolved[AZURE_MODEL_ID_METADATA_KEY] == "gpt-5.4"
-    enriched = enrich_cloud_catalog_metadata("azure_openai", resolved)
+    assert probe is not None
+    resolved = await cloud_resolution.probe_cloud_customer_model_id(probe)
+    assert resolved == (AZURE_MODEL_ID_METADATA_KEY, "gpt-5.4")
+    metadata[resolved[0]] = resolved[1]
+    enriched = enrich_cloud_catalog_metadata("azure_openai", metadata)
     assert enriched["base_model"] == "openai/gpt-5.4"
     assert enriched["input_cost_per_token"] > 0
     assert "input_cost_per_token_above_272k_tokens" in enriched
 
 
 @pytest.mark.anyio
+@pytest.mark.usefixtures("db")
 async def test_save_time_azure_openai_probes_even_when_deployment_name_matches_another_model(
+    session: AsyncSession,
+    svc_organization: Organization,
+    encryption_key: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(
-        cloud_resolution,
-        "get_org_provider_credentials",
-        AsyncMock(
-            return_value={
-                "AZURE_API_BASE": "https://synthetic.openai.azure.com",
-                "AZURE_API_VERSION": "2024-06-01",
-                "AZURE_API_KEY": "synthetic-key",
-            }
-        ),
+    await _seed_org_provider_secret(
+        session,
+        organization_id=svc_organization.id,
+        provider="azure_openai",
+        values={
+            "AZURE_API_BASE": "https://synthetic.openai.azure.com",
+            "AZURE_API_VERSION": "2024-06-01",
+            "AZURE_API_KEY": "synthetic-key",
+        },
+        encryption_key=encryption_key,
     )
 
-    class _FakeClient:
-        async def __aenter__(self) -> "_FakeClient":
-            return self
-
-        async def __aexit__(self, *_: object) -> None:
-            return None
-
-        async def get(self, url: str, **_: object) -> httpx.Response:
-            return httpx.Response(
-                200,
-                json={"id": "gpt-4o", "model": "gpt-5.4"},
-                request=httpx.Request("GET", url),
-            )
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={"id": "gpt-4o", "model": "gpt-5.4"},
+            request=request,
+        )
 
     monkeypatch.setattr(
         cloud_resolution,
         "create_outbound_http_client",
-        lambda **_kwargs: _FakeClient(),
-    )
-    role = Role(
-        type="user",
-        user_id=uuid.uuid4(),
-        organization_id=uuid.uuid4(),
-        service_id="tracecat-api",
-        scopes=frozenset({"agent:create"}),
+        lambda **kwargs: httpx.AsyncClient(
+            transport=httpx.MockTransport(handler),
+            timeout=kwargs.get("timeout", 10.0),
+        ),
     )
 
-    resolved = await cloud_resolution.resolve_cloud_customer_model_id(
-        AsyncMock(),
-        role=role,
+    metadata: dict[str, Any] = {"deployment_name": "gpt-4o"}
+    probe = await cloud_resolution.load_cloud_model_probe(
+        session,
+        role=_org_admin_role(svc_organization.id),
         model_provider="azure_openai",
-        metadata={"deployment_name": "gpt-4o"},
-        model_name="gpt-4o",
+        metadata=metadata,
     )
-
-    assert resolved[AZURE_MODEL_ID_METADATA_KEY] == "gpt-5.4"
+    assert probe is not None
+    resolved = await cloud_resolution.probe_cloud_customer_model_id(probe)
+    assert resolved == (AZURE_MODEL_ID_METADATA_KEY, "gpt-5.4")
+    metadata[resolved[0]] = resolved[1]
     enriched = enrich_cloud_catalog_metadata(
-        "azure_openai", resolved, model_name="gpt-4o"
+        "azure_openai", metadata, model_name="gpt-4o"
     )
     assert enriched["base_model"] == "openai/gpt-5.4"
 
 
 @pytest.mark.anyio
-async def test_save_time_azure_openai_skips_probe_when_deployment_unchanged_and_releases_tx(
+@pytest.mark.usefixtures("db")
+async def test_save_time_azure_openai_skips_probe_when_deployment_unchanged(
+    session: AsyncSession,
+    svc_organization: Organization,
+    encryption_key: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    events: list[str] = []
-    monkeypatch.setattr(
-        cloud_resolution,
-        "get_org_provider_credentials",
-        AsyncMock(
-            return_value={
-                "AZURE_API_BASE": "https://synthetic.openai.azure.com",
-                "AZURE_API_VERSION": "2024-06-01",
-                "AZURE_API_KEY": "synthetic-key",
-            }
-        ),
+    await _seed_org_provider_secret(
+        session,
+        organization_id=svc_organization.id,
+        provider="azure_openai",
+        values={
+            "AZURE_API_BASE": "https://synthetic.openai.azure.com",
+            "AZURE_API_VERSION": "2024-06-01",
+            "AZURE_API_KEY": "synthetic-key",
+        },
+        encryption_key=encryption_key,
     )
+    probed_urls: list[str] = []
 
-    class _FakeClient:
-        async def __aenter__(self) -> "_FakeClient":
-            return self
-
-        async def __aexit__(self, *_: object) -> None:
-            return None
-
-        async def get(self, url: str, **_: object) -> httpx.Response:
-            events.append("probe")
-            return httpx.Response(
-                200,
-                json={"id": "new-dep", "model": "gpt-5.4"},
-                request=httpx.Request("GET", url),
-            )
+    def handler(request: httpx.Request) -> httpx.Response:
+        probed_urls.append(str(request.url))
+        return httpx.Response(
+            200,
+            json={"id": "new-dep", "model": "gpt-5.4"},
+            request=request,
+        )
 
     monkeypatch.setattr(
         cloud_resolution,
         "create_outbound_http_client",
-        lambda **_kwargs: _FakeClient(),
+        lambda **kwargs: httpx.AsyncClient(
+            transport=httpx.MockTransport(handler),
+            timeout=kwargs.get("timeout", 10.0),
+        ),
     )
-    session = AsyncMock()
-    session.rollback = AsyncMock(side_effect=lambda: events.append("rollback"))
-    role = Role(
-        type="user",
-        user_id=uuid.uuid4(),
-        organization_id=uuid.uuid4(),
-        service_id="tracecat-api",
-        scopes=frozenset({"agent:update"}),
-    )
+    role = _org_admin_role(svc_organization.id)
 
     # Unchanged deployment_name with existing azure_model_id skips probing completely.
-    unchanged = await cloud_resolution.resolve_cloud_customer_model_id(
+    unchanged_probe = await cloud_resolution.load_cloud_model_probe(
         session,
         role=role,
         model_provider="azure_openai",
         metadata={"deployment_name": "gpt-4o"},
         existing_metadata={"deployment_name": "gpt-4o", "azure_model_id": "gpt-5.4"},
     )
-    assert unchanged == {"deployment_name": "gpt-4o"}
-    assert events == []
+    assert unchanged_probe is None
+    assert probed_urls == []
 
-    # Changed deployment_name releases the DB transaction before probing.
-    changed = await cloud_resolution.resolve_cloud_customer_model_id(
+    # Changed deployment_name prepares a probe without touching the caller's transaction.
+    changed_probe = await cloud_resolution.load_cloud_model_probe(
         session,
         role=role,
         model_provider="azure_openai",
         metadata={"deployment_name": "new-dep"},
         existing_metadata={"deployment_name": "gpt-4o", "azure_model_id": "gpt-5.4"},
     )
-    assert changed[AZURE_MODEL_ID_METADATA_KEY] == "gpt-5.4"
-    assert events == ["rollback", "probe"]
+    assert changed_probe is not None
+    resolved = await cloud_resolution.probe_cloud_customer_model_id(changed_probe)
+    assert resolved == (AZURE_MODEL_ID_METADATA_KEY, "gpt-5.4")
+    assert len(probed_urls) == 1
 
 
 def test_bedrock_us_gov_and_inference_profile_arn_and_stored_base_model_resolve() -> (

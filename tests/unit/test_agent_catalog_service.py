@@ -1602,7 +1602,7 @@ async def test_custom_model_match_lifecycle_and_refresh_preservation(
 
 
 @pytest.mark.anyio
-async def test_refresh_preserves_existing_server_facts_when_enrichment_omits_them(
+async def test_refresh_preserves_facts_only_on_enrichment_failure_and_clears_dropped_facts_on_success(
     session: AsyncSession,
     svc_organization: Organization,
 ) -> None:
@@ -1621,12 +1621,13 @@ async def test_refresh_preserves_existing_server_facts_when_enrichment_omits_the
         ],
     )
 
-    # Enrichment failure / Ollama show-cap skip yields un-enriched metadata.
+    # Enrichment failure / Ollama show-cap skip preserves previously stored standard facts.
     await service.upsert_discovered_models(
         org_id=svc_organization.id,
         custom_provider_id=None,
         model_provider="ollama",
         models=[{"id": "custom-local:32b", "refreshed_after_error": True}],
+        preserve_facts_for=frozenset({"custom-local:32b"}),
     )
     rows, _ = await service.list_catalog(
         org_id=svc_organization.id,
@@ -1640,12 +1641,20 @@ async def test_refresh_preserves_existing_server_facts_when_enrichment_omits_the
     assert row.model_metadata["supports_reasoning"] is True
     assert row.model_metadata["supports_vision"] is False
 
-    # A subsequent enriched refresh overwrites with fresh values.
+    # Successful enrichment replaces stored facts cleanly: facts the server stops
+    # reporting are removed instead of sticking forever.
     await service.upsert_discovered_models(
         org_id=svc_organization.id,
         custom_provider_id=None,
         model_provider="ollama",
-        models=[{"id": "custom-local:32b", "max_input_tokens": 131_072}],
+        models=[
+            {
+                "id": "custom-local:32b",
+                "max_input_tokens": 131_072,
+                "supports_reasoning": False,
+            }
+        ],
+        preserve_facts_for=frozenset(),
     )
     rows_after, _ = await service.list_catalog(
         org_id=svc_organization.id,
@@ -1655,7 +1664,8 @@ async def test_refresh_preserves_existing_server_facts_when_enrichment_omits_the
     [row_after] = [r for r in rows_after if r.model_name == "custom-local:32b"]
     assert row_after.model_metadata is not None
     assert row_after.model_metadata["max_input_tokens"] == 131_072
-    assert row_after.model_metadata["supports_reasoning"] is True
+    assert row_after.model_metadata["supports_reasoning"] is False
+    assert "supports_vision" not in row_after.model_metadata
 
 
 @pytest.mark.anyio

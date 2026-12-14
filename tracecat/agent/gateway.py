@@ -89,7 +89,11 @@ from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
 from tracecat.concurrency import KeyedSingleFlight
 from tracecat.contexts import ctx_role
 from tracecat.db.engine import get_async_session_context_manager
-from tracecat.exceptions import AgentModelNotEnabledError, TracecatValidationError
+from tracecat.exceptions import (
+    AgentModelNotEnabledError,
+    TracecatNotFoundError,
+    TracecatValidationError,
+)
 from tracecat.identifiers import OrganizationID, WorkspaceID
 from tracecat.logger import logger
 from tracecat.outbound import OutboundRequestDenied
@@ -276,12 +280,7 @@ async def _get_gateway_model_facts(
             organization_id=organization_id,
             selections=[ModelSelection(catalog_id, provider, model)],
         )
-    except Exception as exc:
-        logger.debug(
-            "Gateway catalog facts lookup skipped",
-            catalog_id=str(catalog_id),
-            error_type=type(exc).__name__,
-        )
+    except TracecatNotFoundError:
         return None
     await _model_facts_cache.set(cache_key, facts)
     return facts
@@ -909,6 +908,7 @@ class TracecatCallbackHandler(CustomLogger):
         call_type: CallTypesLiteral,
     ):
         del cache
+        # LiteLLM types UserAPIKeyAuth.metadata as dict[str, Any]; gateway auth populates LLMTokenAuthMetadata.
         metadata = cast(LLMTokenAuthMetadata, user_api_key_dict.metadata)
 
         workspace_id = WorkspaceID(metadata["workspace_id"])
