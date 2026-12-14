@@ -17,24 +17,7 @@ async def check_source_rate(source_id: uuid.UUID) -> int | None:
     Returns:
         ``None`` if within the cap, else the seconds until the window resets.
     """
-    return await count_source_in_window(
-        source_id,
-        counter="rate",
+    return await count_in_window(
+        f"triggers:ingest:rate:{source_id}",
         limit=config.TRACECAT__TRIGGERS_INGEST_RATE_LIMIT_PER_MINUTE,
     )
-
-
-async def count_source_in_window(
-    source_id: uuid.UUID, *, counter: str, limit: int
-) -> int | None:
-    """Count one request in the source's current window for ``counter``.
-
-    Args:
-        source_id: The event source.
-        counter: Names the window in Redis, so each counter has its own budget.
-        limit: Requests allowed per window.
-
-    Returns:
-        ``None`` if within ``limit``, else the seconds until the window resets.
-    """
-    return await count_in_window(f"triggers:ingest:{counter}:{source_id}", limit=limit)

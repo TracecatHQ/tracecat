@@ -8,13 +8,12 @@ as new when Temporal suggests it.
 
 import asyncio
 import time
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager, suppress
+from contextlib import AbstractAsyncContextManager
 from datetime import timedelta
 
 from temporalio import activity, workflow
 from temporalio.client import Client
-from temporalio.common import RetryPolicy, WorkflowIDConflictPolicy
+from temporalio.common import RetryPolicy
 from temporalio.exceptions import ApplicationError
 
 with workflow.unsafe.imports_passed_through():
@@ -26,13 +25,14 @@ with workflow.unsafe.imports_passed_through():
         outbox_has_rows,
     )
     from tracecat.logger import logger
+    from tracecat.temporal.singleton import (
+        ensure_singleton_workflow,
+        singleton_workflow_lifespan,
+    )
 
 CASE_TRIGGER_DISPATCHER_ID = "case-trigger-dispatcher"
 _POLL_INTERVAL_SECONDS = 1.0
 _IDLE_RETURN_SECONDS = 300.0
-_RECONCILE_TIMEOUT_SECONDS = 30
-_RETRY_DELAY_SECONDS = 30
-_RECONCILE_INTERVAL_SECONDS = 600
 # Retry forever: a stopped dispatcher stops every case trigger. A failing row
 # does not fail the batch, so this covers the batch itself failing, such as a
 # database outage or a lost worker; the cap keeps recovery within seconds.
@@ -150,58 +150,23 @@ class CaseTriggerDispatcher:
 async def ensure_case_trigger_dispatcher(client: Client, task_queue: str) -> None:
     """Start the dispatcher unless it is already running. Safe on every replica.
 
-    A run left on a queue that no longer has workers would never make
-    progress, so it is replaced. Dispatch is idempotent: the new run picks up
-    every pending row.
+    Dispatch is idempotent: a replacement run picks up every pending row.
     """
-    handle = await client.start_workflow(
-        CaseTriggerDispatcher.run,
-        id=CASE_TRIGGER_DISPATCHER_ID,
-        task_queue=task_queue,
-        id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
-    )
-    description = await handle.describe()
-    if description.task_queue == task_queue:
-        return
-    await handle.terminate(reason="Case trigger dispatcher moved to another task queue")
-    logger.info("Replaced the case trigger dispatcher on a previous task queue")
-    await client.start_workflow(
-        CaseTriggerDispatcher.run,
-        id=CASE_TRIGGER_DISPATCHER_ID,
-        task_queue=task_queue,
-        id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+    await ensure_singleton_workflow(
+        client,
+        task_queue,
+        run=CaseTriggerDispatcher.run,
+        workflow_id=CASE_TRIGGER_DISPATCHER_ID,
+        name="case trigger dispatcher",
     )
 
 
-async def _keep_case_trigger_dispatcher_running(
+def case_trigger_dispatcher_lifespan(
     client: Client, task_queue: str
-) -> None:
-    """Re-check periodically, so a dispatcher that stopped is started again."""
-    while True:
-        delay = _RECONCILE_INTERVAL_SECONDS
-        try:
-            async with asyncio.timeout(_RECONCILE_TIMEOUT_SECONDS):
-                await ensure_case_trigger_dispatcher(client, task_queue)
-        except Exception as exc:
-            delay = _RETRY_DELAY_SECONDS
-            logger.warning(
-                "Failed to start the case trigger dispatcher; retrying in 30 seconds",
-                error_type=type(exc).__name__,
-            )
-        await asyncio.sleep(delay)
-
-
-@asynccontextmanager
-async def case_trigger_dispatcher_lifespan(
-    client: Client, task_queue: str
-) -> AsyncIterator[None]:
+) -> AbstractAsyncContextManager[None]:
     """Keep the dispatcher running without delaying worker startup or shutdown."""
-    task = asyncio.create_task(
-        _keep_case_trigger_dispatcher_running(client, task_queue)
+    return singleton_workflow_lifespan(
+        # Looked up on each call, so tests can replace it.
+        lambda: ensure_case_trigger_dispatcher(client, task_queue),
+        name="case trigger dispatcher",
     )
-    try:
-        yield
-    finally:
-        task.cancel()
-        with suppress(asyncio.CancelledError):
-            await task
