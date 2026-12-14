@@ -13,7 +13,7 @@ from tracecat.auth.credentials import compute_attributed_principal_scopes
 from tracecat.auth.types import Role
 from tracecat.authz.controls import has_scope
 from tracecat.change_sets.actors import current_provenance
-from tracecat.change_sets.enums import ChangeActorType
+from tracecat.contexts import ctx_agent_session_id
 from tracecat.db.models import Membership, Notification, NotificationPreference
 from tracecat.exceptions import (
     ScopeDeniedError,
@@ -245,7 +245,7 @@ class NotificationSendService(BaseWorkspaceService):
         if params.user_ids:
             await self._require_members(params.user_ids)
         actor = Actor.from_role(self.role)
-        await check_message_rate(self.workspace_id, _sender_key(self.role, actor))
+        await check_message_rate(self.workspace_id, _sender_key(self.role))
         await enqueue_notification(
             self.session,
             workspace_id=self.workspace_id,
@@ -286,23 +286,27 @@ class NotificationSendService(BaseWorkspaceService):
             )
 
 
-def _sender_key(role: Role, actor: Actor) -> str:
+def _sender_key(role: Role) -> str:
     """A stable key for the per-sender rate limit.
 
-    An agent is keyed on whoever it acts for: each agent session has its own
-    ID, so keying on the session would give every new session a fresh budget.
-    A run that acts as nobody is keyed on its workflow, so one looping
-    schedule cannot spend the budget of every other workflow.
+    Charges whoever the send acts as, in the order ``_sender_scopes`` checks
+    their scopes: the run's service account, then the user. An agent shares
+    that budget, so a new agent session does not get a fresh one. An agent
+    that acts as nobody is keyed on its session: each agent tool call runs
+    under a new random workflow ID, so that ID would never repeat. Any other
+    run that acts as nobody is keyed on its workflow, so one looping schedule
+    cannot spend every other workflow's budget.
     """
-    if actor.id is not None and actor.type != ChangeActorType.AGENT:
-        return f"{actor.type.value}:{actor.id}"
+    provenance = current_provenance(role)
+    service_account_id = (
+        provenance.service_account_id if provenance else role.service_account_id
+    )
+    if service_account_id is not None:
+        return f"service_account:{service_account_id}"
     if role.user_id is not None:
         return f"user:{role.user_id}"
-    provenance = current_provenance(role)
-    if service_account_id := (
-        provenance.service_account_id if provenance else role.service_account_id
-    ):
-        return f"service_account:{service_account_id}"
+    if (agent_session_id := ctx_agent_session_id.get()) is not None:
+        return f"agent:{agent_session_id}"
     if provenance is not None:
         return f"workflow:{provenance.wf_id}"
-    return f"{actor.type.value}:{role.service_id}"
+    return f"service:{role.service_id}"

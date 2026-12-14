@@ -50,7 +50,6 @@ from tracecat.notifications.service import (
     NotificationPreferencesService,
     NotificationSendService,
 )
-from tracecat.notifications.types import Actor
 from tracecat.pagination import PageParams
 from tracecat.redis import rate_limit as redis_rate_limit
 
@@ -543,47 +542,73 @@ def test_an_update_must_change_something() -> None:
         NotificationUpdate()
 
 
+def _rate_key(
+    role: Role,
+    *,
+    service_account_id: uuid.UUID | None = None,
+    agent_session_id: uuid.UUID | None = None,
+    wf_id: str = "wf-one",
+) -> str:
+    """The rate-limit key inside a workflow run, optionally from an agent."""
+    provenance = ctx_executor_provenance.set(
+        ExecutorProvenance(
+            wf_id=wf_id,
+            wf_exec_id=f"{wf_id}/exec",
+            service_account_id=service_account_id,
+            tool_call_id=None,
+        )
+    )
+    session = ctx_agent_session_id.set(agent_session_id)
+    try:
+        return notification_service._sender_key(role)
+    finally:
+        ctx_agent_session_id.reset(session)
+        ctx_executor_provenance.reset(provenance)
+
+
 @pytest.mark.anyio
 async def test_runs_that_act_as_nobody_are_rate_limited_per_workflow(
     svc_workspace: Workspace,
 ) -> None:
-    role = _executor_role(svc_workspace, None)
-    token = ctx_executor_provenance.set(
-        ExecutorProvenance(
-            wf_id="wf-one",
-            wf_exec_id="wf-one/exec",
-            service_account_id=None,
-            tool_call_id=None,
-        )
-    )
-    try:
-        key = notification_service._sender_key(role, Actor.from_role(role))
-    finally:
-        ctx_executor_provenance.reset(token)
-    assert key == "workflow:wf-one"
+    assert _rate_key(_executor_role(svc_workspace, None)) == "workflow:wf-one"
 
 
 @pytest.mark.anyio
-async def test_agent_sessions_share_their_users_rate_limit(
+async def test_agents_share_their_runs_rate_limit(svc_workspace: Workspace) -> None:
+    """A new agent session does not get a fresh budget.
+
+    An agent is charged like any other step of its run, to the service
+    account the run acts as, else its user.
+    """
+    user_id = uuid.uuid4()
+    service_account_id = uuid.uuid4()
+    role = _executor_role(svc_workspace, user_id)
+
+    assert {_rate_key(role, agent_session_id=uuid.uuid4()) for _ in range(2)} == {
+        f"user:{user_id}"
+    }
+    assert {
+        _rate_key(role, service_account_id=service_account_id, agent_session_id=s)
+        for s in (None, uuid.uuid4())
+    } == {f"service_account:{service_account_id}"}
+
+
+@pytest.mark.anyio
+async def test_an_agent_acting_as_nobody_is_limited_per_session(
     svc_workspace: Workspace,
 ) -> None:
-    """A new agent session does not get a fresh budget."""
-    user_id = uuid.uuid4()
-    role = Role(
-        type="user",
-        user_id=user_id,
-        organization_id=svc_workspace.organization_id,
-        workspace_id=svc_workspace.id,
-        service_id="tracecat-api",
-    )
-    keys = set()
-    for _ in range(2):
-        token = ctx_agent_session_id.set(uuid.uuid4())
-        try:
-            keys.add(notification_service._sender_key(role, Actor.from_role(role)))
-        finally:
-            ctx_agent_session_id.reset(token)
-    assert keys == {f"user:{user_id}"}
+    """Each agent tool call runs under a new random workflow ID.
+
+    Keying on that ID would give every message a fresh budget, so an agent
+    with no user or service account is keyed on its session instead.
+    """
+    session_id = uuid.uuid4()
+    role = _executor_role(svc_workspace, None)
+    keys = {
+        _rate_key(role, agent_session_id=session_id, wf_id=str(uuid.uuid4()))
+        for _ in range(3)
+    }
+    assert keys == {f"agent:{session_id}"}
 
 
 @pytest.mark.parametrize(
