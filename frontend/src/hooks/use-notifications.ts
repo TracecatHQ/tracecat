@@ -12,7 +12,7 @@ import {
   notificationsUpdateNotification,
 } from "@/client"
 import { toast } from "@/components/ui/use-toast"
-import { NOTIFICATIONS_QUERY_KEY as NOTIFICATIONS_KEY } from "@/hooks/use-auth"
+import { NOTIFICATIONS_QUERY_KEY } from "@/hooks/use-auth"
 import {
   useInfiniteQuery,
   useMutation,
@@ -20,19 +20,11 @@ import {
   useQueryClient,
 } from "@/lib/query"
 
-/** How often the unread count and open inbox are re-read. */
+/**
+ * How often the unread count and open inbox are re-read. TanStack Query skips
+ * interval refetches while the tab is hidden and refetches on window focus.
+ */
 const POLL_MS = 30_000
-
-/** Poll only while the tab is visible; focus triggers a refetch anyway. */
-function pollWhileVisible(): number | false {
-  if (
-    typeof document !== "undefined" &&
-    document.visibilityState === "hidden"
-  ) {
-    return false
-  }
-  return POLL_MS
-}
 
 /** Which slice of the inbox to list. */
 export type InboxFilter = "all" | "unread" | "archived"
@@ -46,12 +38,11 @@ const PAGE_SIZE = 50
  */
 export function useUnreadNotificationCount() {
   return useQuery({
-    queryKey: [...NOTIFICATIONS_KEY, "unread-count"],
+    queryKey: [...NOTIFICATIONS_QUERY_KEY, "unread-count"],
     queryFn: () => notificationsGetUnreadCount({}),
     select: (data) => data.count,
     staleTime: 10_000,
-    refetchOnWindowFocus: true,
-    refetchInterval: pollWhileVisible,
+    refetchInterval: POLL_MS,
   })
 }
 
@@ -69,7 +60,7 @@ export function useNotificationInbox({
   workspaceId?: string
 }) {
   return useInfiniteQuery({
-    queryKey: [...NOTIFICATIONS_KEY, "list", filter, workspaceId ?? null],
+    queryKey: [...NOTIFICATIONS_QUERY_KEY, "list", filter, workspaceId ?? null],
     queryFn: ({ pageParam }: { pageParam: string | null }) =>
       notificationsListNotifications({
         limit: PAGE_SIZE,
@@ -81,8 +72,7 @@ export function useNotificationInbox({
     initialPageParam: null,
     getNextPageParam: (lastPage) =>
       lastPage.has_more ? (lastPage.next_cursor ?? null) : null,
-    refetchOnWindowFocus: true,
-    refetchInterval: pollWhileVisible,
+    refetchInterval: POLL_MS,
   })
 }
 
@@ -102,7 +92,7 @@ export function useUpdateNotification() {
         requestBody: update,
       }),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: NOTIFICATIONS_KEY })
+      await queryClient.invalidateQueries({ queryKey: NOTIFICATIONS_QUERY_KEY })
     },
   })
 }
@@ -116,7 +106,7 @@ export function useMarkAllNotificationsRead() {
         requestBody: { read: true, workspace_id: workspaceId ?? null },
       }),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: NOTIFICATIONS_KEY })
+      await queryClient.invalidateQueries({ queryKey: NOTIFICATIONS_QUERY_KEY })
     },
   })
 }
@@ -124,7 +114,7 @@ export function useMarkAllNotificationsRead() {
 /** List every notification type and whether the requesting user receives it. */
 export function useNotificationPreferences() {
   return useQuery({
-    queryKey: [...NOTIFICATIONS_KEY, "preferences"],
+    queryKey: [...NOTIFICATIONS_QUERY_KEY, "preferences"],
     queryFn: (): Promise<NotificationPreferenceRead[]> =>
       notificationsListNotificationPreferences(),
   })
@@ -141,7 +131,7 @@ export function useSetNotificationPreference() {
       }),
     onSuccess: async () => {
       await queryClient.invalidateQueries({
-        queryKey: [...NOTIFICATIONS_KEY, "preferences"],
+        queryKey: [...NOTIFICATIONS_QUERY_KEY, "preferences"],
       })
       toast({ title: "Notification preference saved" })
     },
