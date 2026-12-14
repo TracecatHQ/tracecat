@@ -933,6 +933,8 @@ class TracecatCallbackHandler(CustomLogger):
 
         # Enforce official-host pinning once on the final outbound api_base
         # (covers both stored org base URLs and runtime preset overrides).
+        # Post-exchange creds already contain the merged short-lived token, so
+        # parse_federation_settings would reject them as a static+WIF conflict.
         if stored_auth_method(provider, creds) == "workload_identity":
             try:
                 ensure_federated_base_url(provider, data.get("api_base"))

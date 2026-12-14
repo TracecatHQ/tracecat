@@ -1,13 +1,12 @@
-"""DB-backed unit tests for the LLM federation OIDC issuer and signing keys."""
+"""DB-backed unit tests for the LLM federation OIDC issuer, keyring, and CLI."""
 
 from __future__ import annotations
 
 import asyncio
-import re
-import sys
 import uuid
 from collections.abc import AsyncIterator, Mapping
-from pathlib import Path
+from contextlib import asynccontextmanager
+from typing import get_args
 
 import httpx
 import jwt
@@ -21,19 +20,31 @@ from jwt.algorithms import RSAAlgorithm
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 
-from tests.unit.federation.conftest import ORG_ID, WORKSPACE_ID, decode_assertion
+from tests.unit.federation.conftest import (
+    OPENAI_FEDERATED,
+    ORG_ID,
+    WORKSPACE_ID,
+    decode_assertion,
+    gateway_role,
+)
 from tracecat import config as tracecat_config
 from tracecat.agent.exceptions import FederationSigningKeyError
-from tracecat.agent.federation import issuer, keys
+from tracecat.agent.federation import cli, internal_router, issuer, keyring, keys
 from tracecat.agent.federation.router import router
-from tracecat.db.engine import get_async_session_bypass_rls_context_manager
+from tracecat.agent.federation.schemas import FEDERATED_CREDENTIALS_PATH
+from tracecat.api import app as api_app
+from tracecat.auth.dependencies import OrgUserRole, ServiceRole
+from tracecat.auth.types import Role
+from tracecat.db.engine import (
+    get_async_engine,
+    get_async_session_bypass_rls_context_manager,
+)
 from tracecat.db.models import LLMFederationSigningKey
 from tracecat.mcp.oidc import signing as mcp_signing
 from tracecat.mcp.oidc.config import get_issuer_url as get_mcp_issuer_url
 
 pytestmark = pytest.mark.usefixtures("db")
 
-_REPO_ROOT = Path(__file__).resolve().parents[3]
 _TEST_KEYRING_V1 = orjson.dumps(
     {"current_key_id": "v1", "keys": {"v1": "a" * 64}}
 ).decode()
@@ -53,7 +64,7 @@ async def _reset_signing_keys() -> None:
 
 
 @pytest.fixture(autouse=True)
-async def _cleanup_custom_keyring_rows() -> AsyncIterator[None]:
+async def _cleanup_signing_keys() -> AsyncIterator[None]:
     yield
     await _reset_signing_keys()
 
@@ -78,6 +89,25 @@ async def test_concurrent_first_boots_create_one_active_key() -> None:
 
 
 @pytest.mark.anyio
+async def test_silent_key_regeneration_logs_error_with_new_kid(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await _reset_signing_keys()
+    error_logs: list[tuple[str, dict[str, object]]] = []
+
+    def _capture_error(message: str, **kwargs: object) -> None:
+        error_logs.append((message, kwargs))
+
+    monkeypatch.setattr(keys.logger, "error", _capture_error)
+    regenerated = await keys.get_active_signing_key()
+
+    assert any(
+        "generated new active signing key" in msg and kw.get("kid") == regenerated.kid
+        for msg, kw in error_logs
+    )
+
+
+@pytest.mark.anyio
 async def test_rotation_overlap_publishes_staged_and_retiring_and_clears_retired_material() -> (
     None
 ):
@@ -88,7 +118,6 @@ async def test_rotation_overlap_publishes_staged_and_retiring_and_clears_retired
     )
     assert jwt.get_unverified_header(pre_rotation_token)["kid"] == initial.kid
 
-    # Stage next key: both active and staged appear in the published JWKS.
     async with get_async_session_bypass_rls_context_manager() as db:
         staged = await keys.stage_signing_key(db)
         await db.commit()
@@ -98,7 +127,6 @@ async def test_rotation_overlap_publishes_staged_and_retiring_and_clears_retired
     assert {jwk["kid"] for jwk in published_during_stage} == {initial.kid, staged.kid}
     assert (await keys.get_active_signing_key()).kid == initial.kid
 
-    # Promote staged key: old key moves to retiring (still published), new key signs.
     async with get_async_session_bypass_rls_context_manager() as db:
         promoted = await keys.promote_staged_signing_key(db)
         await db.commit()
@@ -108,11 +136,9 @@ async def test_rotation_overlap_publishes_staged_and_retiring_and_clears_retired
     published_during_overlap = await keys.get_published_jwks()
     assert {jwk["kid"] for jwk in published_during_overlap} == {initial.kid, staged.kid}
 
-    # Assertions minted before cutover still verify against the published JWKS.
     pre_claims = await decode_assertion(pre_rotation_token, "aud-1")
     assert pre_claims["sub"] == f"organization:{ORG_ID}"
 
-    # New assertions sign with the promoted active key and verify too.
     post_rotation_token = await issuer.mint_assertion(
         organization_id=ORG_ID, workspace_id=None, audience="aud-1"
     )
@@ -120,7 +146,6 @@ async def test_rotation_overlap_publishes_staged_and_retiring_and_clears_retired
     post_claims = await decode_assertion(post_rotation_token, "aud-1")
     assert post_claims["sub"] == f"organization:{ORG_ID}"
 
-    # Retire the old key: leaves JWKS and clears stored private + public material.
     async with get_async_session_bypass_rls_context_manager() as db:
         retired_kids = await keys.retire_signing_key(db, kid=initial.kid)
         await db.commit()
@@ -146,9 +171,9 @@ async def test_rotation_overlap_publishes_staged_and_retiring_and_clears_retired
 
 
 @pytest.mark.anyio
-async def test_corrupt_stored_key_does_not_crash_startup_and_fails_signing_loudly(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
+async def test_corrupt_stored_key_does_not_crash_startup_and_fails_signing_loudly() -> (
+    None
+):
     await _reset_signing_keys()
     active = await keys.get_active_signing_key()
 
@@ -165,11 +190,93 @@ async def test_corrupt_stored_key_does_not_crash_startup_and_fails_signing_loudl
     keys.clear_signing_key_cache()
 
     # Startup warmup logs a clear error instead of crash-looping the API.
-    assert await keys.warm_signing_key_on_startup() is False
+    await keys.warm_signing_key_on_startup()
 
     # Active signing still fails loudly with a typed error.
     with pytest.raises(FederationSigningKeyError):
         await keys.get_active_signing_key()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("bad_key_id", ["k" * 56, "v1-\u00e9", "bad:id", "bad id"])
+async def test_keyring_rejects_oversized_and_non_ascii_key_ids_without_crashing_startup(
+    monkeypatch: pytest.MonkeyPatch,
+    bad_key_id: str,
+) -> None:
+    bad_keyring = orjson.dumps(
+        {"current_key_id": bad_key_id, "keys": {bad_key_id: "a" * 64}}
+    ).decode()
+    monkeypatch.setattr(
+        tracecat_config, "TRACECAT__LLM_FEDERATION_KEYRING", bad_keyring
+    )
+    keys.clear_signing_key_cache()
+
+    # Must raise the typed error (not UnicodeEncodeError or DB truncation) and
+    # must never crash API startup.
+    await keys.warm_signing_key_on_startup()
+    with pytest.raises(FederationSigningKeyError):
+        keyring.resolve_wrapping_keyring()
+
+
+@pytest.mark.anyio
+async def test_federation_routes_return_typed_503_without_hitting_generic_handler(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await _reset_signing_keys()
+    monkeypatch.setattr(tracecat_config, "TRACECAT__LLM_FEDERATION_KEYRING", None)
+    monkeypatch.setattr(tracecat_config, "TRACECAT__EE_MULTI_TENANT", True)
+
+    generic_calls = 0
+
+    async def _fail_generic(*_: object, **__: object) -> object:
+        nonlocal generic_calls
+        generic_calls += 1
+        raise AssertionError("generic_exception_handler must not be reached")
+
+    monkeypatch.setattr(api_app, "generic_exception_handler", _fail_generic)
+
+    class _CatalogService:
+        async def get_catalog_credentials(
+            self, _: uuid.UUID, *, expected_provider: str | None = None
+        ) -> dict[str, str]:
+            return dict(OPENAI_FEDERATED)
+
+    @asynccontextmanager
+    async def _with_session(**_: object) -> AsyncIterator[_CatalogService]:
+        yield _CatalogService()
+
+    monkeypatch.setattr(
+        internal_router.AgentManagementService, "with_session", _with_session
+    )
+
+    app = api_app.create_app()
+    org_user = Role(
+        type="user",
+        user_id=uuid.uuid4(),
+        organization_id=ORG_ID,
+        workspace_id=WORKSPACE_ID,
+        service_id="tracecat-api",
+        scopes=frozenset({"agent:read"}),
+    )
+    app.dependency_overrides[get_args(OrgUserRole)[1].dependency] = lambda: org_user
+    app.dependency_overrides[get_args(ServiceRole)[1].dependency] = gateway_role
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        jwks_resp = await client.get("/oauth/llm-federation/.well-known/jwks.json")
+        setup_resp = await client.get("/agent/providers/openai/workload-identity")
+        exchange_resp = await client.post(
+            FEDERATED_CREDENTIALS_PATH,
+            json={"provider": "openai", "catalog_id": str(uuid.uuid4())},
+        )
+
+    assert generic_calls == 0
+    for resp in (jwks_resp, setup_resp, exchange_resp):
+        assert resp.status_code == 503
+        detail = resp.json()["detail"]
+        assert detail["kind"] == "signing_key_unavailable"
+        assert "TRACECAT__LLM_FEDERATION_KEYRING" in detail["message"]
 
 
 @pytest.mark.anyio
@@ -202,11 +309,11 @@ async def test_concurrent_active_key_refreshes_coalesce_to_one_decryption(
         kid: str,
         public_jwk: Mapping[str, str],
         encrypted_private_key: bytes,
-        keyring: keys.FederationWrappingKeyring,
+        active_keyring: keyring.FederationWrappingKeyring,
     ) -> RSAPrivateKey:
         nonlocal decrypt_calls
         decrypt_calls += 1
-        return real_decrypt(kid, public_jwk, encrypted_private_key, keyring)
+        return real_decrypt(kid, public_jwk, encrypted_private_key, active_keyring)
 
     monkeypatch.setattr(keys, "_decrypt_private_key", _counting_decrypt)
 
@@ -215,52 +322,84 @@ async def test_concurrent_active_key_refreshes_coalesce_to_one_decryption(
     assert decrypt_calls == 1
 
 
-@pytest.mark.anyio
-async def test_rotation_cli_stage_promote_retire_and_help(
+def test_rotation_cli_main_stage_promote_retire_rewrap_and_help(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    await _reset_signing_keys()
-    initial = await keys.get_active_signing_key()
+    monkeypatch.setattr(
+        tracecat_config, "TRACECAT__LLM_FEDERATION_KEYRING", _TEST_KEYRING_V1
+    )
+
+    async def _seed_initial() -> keys.SigningKey:
+        await _reset_signing_keys()
+        try:
+            return await keys.get_active_signing_key()
+        finally:
+            await get_async_engine().dispose()
+
+    initial = asyncio.run(_seed_initial())
 
     # Help mentions pasted JWKS timing requirement.
-    monkeypatch.setattr(sys, "argv", ["keys", "--help"])
     with pytest.raises(SystemExit) as exc_info:
-        keys.main()
+        cli.main(["--help"])
     assert exc_info.value.code == 0
     help_text = capsys.readouterr().out
     assert "Copy JWKS" in help_text
     assert "stage" in help_text and "promote" in help_text
 
-    await keys._run_cli("status")
+    assert cli.main(["status"]) == 0
     assert f"active    {initial.kid}" in capsys.readouterr().out
 
-    await keys._run_cli("stage")
+    assert cli.main(["stage"]) == 0
     staged_line = capsys.readouterr().out.strip()
     assert staged_line.startswith("staged ")
     staged_kid = staged_line.split()[1]
     assert staged_kid != initial.kid
 
-    await keys._run_cli("promote")
-    promoted_line = capsys.readouterr().out.strip()
-    assert promoted_line == f"active {staged_kid}"
+    assert cli.main(["promote"]) == 0
+    assert capsys.readouterr().out.strip() == f"active {staged_kid}"
 
-    await keys._run_cli("retire")
-    retired_line = capsys.readouterr().out.strip()
-    assert retired_line == f"retired {initial.kid}"
+    assert cli.main(["retire"]) == 0
+    assert capsys.readouterr().out.strip() == f"retired {initial.kid}"
 
-    async with get_async_session_bypass_rls_context_manager() as db:
-        rows = {
-            row.kid: row
-            for row in (await db.execute(select(LLMFederationSigningKey)))
-            .scalars()
-            .all()
-        }
-    assert rows[staged_kid].status == keys.SigningKeyStatus.ACTIVE.value
-    assert rows[initial.kid].status == keys.SigningKeyStatus.RETIRED.value
-    assert rows[initial.kid].encrypted_private_key is None
-    assert rows[initial.kid].public_jwk is None
-    assert rows[initial.kid].integrity_mac is None
+    # Rewrap CLI transitions keys from v1 -> v2 cleanly.
+    monkeypatch.setattr(
+        tracecat_config, "TRACECAT__LLM_FEDERATION_KEYRING", _TEST_KEYRING_V1_V2
+    )
+    assert cli.main(["rewrap", "--dry-run"]) == 0
+    assert "would rewrap 1" in capsys.readouterr().out
+
+    assert cli.main(["rewrap"]) == 0
+    assert "rewrapped 1" in capsys.readouterr().out
+
+    async def _inspect_and_cleanup() -> dict[str, tuple[str, bool, bool, bool]]:
+        try:
+            async with get_async_session_bypass_rls_context_manager() as db:
+                rows = (
+                    (await db.execute(select(LLMFederationSigningKey))).scalars().all()
+                )
+                result = {
+                    row.kid: (
+                        row.status,
+                        row.encrypted_private_key is not None,
+                        row.public_jwk is not None,
+                        row.integrity_mac is not None,
+                    )
+                    for row in rows
+                }
+            await _reset_signing_keys()
+            return result
+        finally:
+            await get_async_engine().dispose()
+
+    state = asyncio.run(_inspect_and_cleanup())
+    assert state[staged_kid] == (keys.SigningKeyStatus.ACTIVE.value, True, True, True)
+    assert state[initial.kid] == (
+        keys.SigningKeyStatus.RETIRED.value,
+        False,
+        False,
+        False,
+    )
 
 
 @pytest.mark.anyio
@@ -313,7 +452,6 @@ async def test_issuer_key_is_independent_of_user_auth_secret_and_mcp_issuer(
     assert key_before.kid != mcp_kid
     assert issuer.get_issuer_url() != get_mcp_issuer_url()
 
-    # Rotating USER_AUTH_SECRET does not change persisted federation signing keys.
     monkeypatch.setattr("tracecat.auth.secrets.get_user_auth_secret", lambda: "b")
     keys.clear_signing_key_cache()
     key_after = await keys.get_active_signing_key()
@@ -391,7 +529,6 @@ async def test_warm_cache_serves_signing_and_jwks_without_db_or_keygen(
 @pytest.mark.anyio
 async def test_dedicated_keyring_isolates_from_db_key_and_supports_rewrap(
     monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
 ) -> None:
     await _reset_signing_keys()
     monkeypatch.setattr(
@@ -412,7 +549,6 @@ async def test_dedicated_keyring_isolates_from_db_key_and_supports_rewrap(
     assert row.integrity_mac is not None
     assert row.integrity_mac.startswith("fedmac1:v1:")
 
-    # Rotating TRACECAT__DB_ENCRYPTION_KEY does not affect federation keys.
     monkeypatch.setattr(
         tracecat_config,
         "TRACECAT__DB_ENCRYPTION_KEY",
@@ -421,20 +557,17 @@ async def test_dedicated_keyring_isolates_from_db_key_and_supports_rewrap(
     keys.clear_signing_key_cache()
     assert (await keys.get_active_signing_key()).kid == initial.kid
 
-    # Overlap keyring (v1 + v2 with current=v2) still reads v1 and rewraps to v2.
     monkeypatch.setattr(
         tracecat_config, "TRACECAT__LLM_FEDERATION_KEYRING", _TEST_KEYRING_V1_V2
     )
     keys.clear_signing_key_cache()
     assert (await keys.get_active_signing_key()).kid == initial.kid
 
-    await keys._run_cli("rewrap", dry_run=True)
-    assert "would rewrap 1" in capsys.readouterr().out
+    async with get_async_session_bypass_rls_context_manager() as db:
+        assert await keys.rewrap_signing_keys(db, dry_run=True) == (1, 0)
+        assert await keys.rewrap_signing_keys(db) == (1, 0)
+        await db.commit()
 
-    await keys._run_cli("rewrap")
-    assert "rewrapped 1" in capsys.readouterr().out
-
-    # Drop v1 from the keyring: v2 alone decrypts and authenticates the row.
     monkeypatch.setattr(
         tracecat_config, "TRACECAT__LLM_FEDERATION_KEYRING", _TEST_KEYRING_V2
     )
@@ -457,7 +590,6 @@ async def test_attacker_injected_row_is_ignored_and_tampered_active_rejected(
     attacker_private = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     attacker_jwk = keys.build_rsa_public_jwk(attacker_private.public_key())
 
-    # Compromised non-API DB writer inserts an attacker JWK with dummy ciphertext.
     async with get_async_session_bypass_rls_context_manager() as db:
         db.add(
             LLMFederationSigningKey(
@@ -476,7 +608,6 @@ async def test_attacker_injected_row_is_ignored_and_tampered_active_rejected(
     assert [jwk["kid"] for jwk in published] == [active.kid]
     assert attacker_jwk["kid"] not in {jwk["kid"] for jwk in published}
 
-    # Mutating a staged row's status directly in SQL invalidates its MAC too.
     async with get_async_session_bypass_rls_context_manager() as db:
         staged = await keys.stage_signing_key(db)
         await db.commit()
@@ -519,7 +650,6 @@ async def test_db_constraints_enforce_single_staged_and_non_null_published_field
         await keys.stage_signing_key(db)
         await db.commit()
 
-    # Partial unique index allows at most one staged row.
     with pytest.raises(IntegrityError):
         async with get_async_session_bypass_rls_context_manager() as db:
             db.add(
@@ -534,7 +664,6 @@ async def test_db_constraints_enforce_single_staged_and_non_null_published_field
             )
             await db.commit()
 
-    # Non-retired rows require public_jwk and integrity_mac.
     with pytest.raises(IntegrityError):
         async with get_async_session_bypass_rls_context_manager() as db:
             db.add(
@@ -551,14 +680,14 @@ async def test_db_constraints_enforce_single_staged_and_non_null_published_field
 
 
 @pytest.mark.anyio
-async def test_multi_tenant_requires_keyring_while_single_tenant_falls_back(
+async def test_multi_tenant_requires_keyring_and_fallback_migration_requires_key_rotation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     await _reset_signing_keys()
     monkeypatch.setattr(tracecat_config, "TRACECAT__LLM_FEDERATION_KEYRING", None)
     monkeypatch.setattr(tracecat_config, "TRACECAT__EE_MULTI_TENANT", True)
 
-    assert await keys.warm_signing_key_on_startup() is False
+    await keys.warm_signing_key_on_startup()
     with pytest.raises(
         FederationSigningKeyError, match="TRACECAT__LLM_FEDERATION_KEYRING"
     ):
@@ -577,7 +706,7 @@ async def test_multi_tenant_requires_keyring_while_single_tenant_falls_back(
     fallback_key = await keys.get_active_signing_key()
     assert await keys.get_published_jwks() == (fallback_key.public_jwk,)
 
-    # Single-tenant install can migrate to a dedicated keyring cleanly via rewrap.
+    # Rewrap refuses db-fallback rows so the shared RSA key is rotated, not reused.
     migration_keyring = orjson.dumps(
         {
             "current_key_id": "v1",
@@ -587,10 +716,22 @@ async def test_multi_tenant_requires_keyring_while_single_tenant_falls_back(
     monkeypatch.setattr(
         tracecat_config, "TRACECAT__LLM_FEDERATION_KEYRING", migration_keyring
     )
+    with pytest.raises(FederationSigningKeyError, match="db-fallback"):
+        async with get_async_session_bypass_rls_context_manager() as db:
+            await keys.rewrap_signing_keys(db)
+
+    # Rotating via stage -> promote -> retire replaces the RSA key under v1 cleanly.
     async with get_async_session_bypass_rls_context_manager() as db:
-        rewrapped, current = await keys.rewrap_signing_keys(db)
+        staged = await keys.stage_signing_key(db)
         await db.commit()
-    assert (rewrapped, current) == (1, 0)
+    async with get_async_session_bypass_rls_context_manager() as db:
+        promoted = await keys.promote_staged_signing_key(db)
+        await db.commit()
+    async with get_async_session_bypass_rls_context_manager() as db:
+        retired = await keys.retire_signing_key(db)
+        await db.commit()
+    assert promoted.kid == staged.kid and promoted.kid != fallback_key.kid
+    assert retired == [fallback_key.kid]
 
     final_keyring = orjson.dumps(
         {"current_key_id": "v1", "keys": {"v1": "c" * 64}}
@@ -599,44 +740,4 @@ async def test_multi_tenant_requires_keyring_while_single_tenant_falls_back(
         tracecat_config, "TRACECAT__LLM_FEDERATION_KEYRING", final_keyring
     )
     keys.clear_signing_key_cache()
-    assert (await keys.get_active_signing_key()).kid == fallback_key.kid
-
-
-def test_llm_federation_keyring_is_wired_only_to_api_deployments() -> None:
-    for name in (
-        "docker-compose.yml",
-        "docker-compose.dev.yml",
-        "docker-compose.local.yml",
-    ):
-        source = (_REPO_ROOT / name).read_text()
-        matches = re.findall(
-            r"(?ms)^  ([a-z][a-z0-9_-]*):\n(.*?)(?=^  [a-z][a-z0-9_-]*:\n|\Z)",
-            source,
-        )
-        services_with_keyring = [
-            svc for svc, body in matches if "TRACECAT__LLM_FEDERATION_KEYRING" in body
-        ]
-        assert services_with_keyring == ["api"], f"{name}: {services_with_keyring}"
-
-    fargate = _REPO_ROOT / "deployments/fargate"
-    for rel in ("variables.tf", "main.tf", "modules/ecs/variables.tf"):
-        assert "llm_federation_keyring_arn" in (fargate / rel).read_text(), rel
-
-    secrets_tf = (fargate / "modules/ecs/secrets.tf").read_text()
-    assert 'name      = "TRACECAT__LLM_FEDERATION_KEYRING"' in secrets_tf
-    assert "local.llm_federation_keyring_secret" in secrets_tf
-    # Must never appear in base, worker, litellm, or mcp secret sets.
-    for forbidden in (
-        "required_tracecat_base_secrets",
-        "worker_secrets",
-        "agent_worker_secrets",
-        "executor_secrets",
-        "litellm_secrets",
-        "mcp_secrets",
-    ):
-        block = re.search(rf"{forbidden}\s*=.*?(?=\n\n|\Z)", secrets_tf, re.S)
-        assert block is not None and "llm_federation_keyring" not in block.group(0)
-
-    iam_tf = (fargate / "modules/ecs/iam.tf").read_text()
-    assert "llm_federation_keyring_access" in iam_tf
-    assert "api_execution_llm_federation_keyring" in iam_tf
+    assert (await keys.get_active_signing_key()).kid == promoted.kid

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
-from typing import Literal, overload
 
 import httpx
 
@@ -259,43 +258,20 @@ def ensure_federated_base_url(provider: str, base_url: str | None) -> None:
         )
 
 
-@overload
 def parse_federation_settings(
     provider: str,
     credentials: Mapping[str, str],
-    *,
-    required: Literal[True],
-) -> FederationSettings: ...
-
-
-@overload
-def parse_federation_settings(
-    provider: str,
-    credentials: Mapping[str, str],
-    *,
-    required: Literal[False] = False,
-) -> FederationSettings | None: ...
-
-
-def parse_federation_settings(
-    provider: str,
-    credentials: Mapping[str, str],
-    *,
-    required: bool = False,
 ) -> FederationSettings | None:
     """Single runtime gate: validate and parse federated settings when opted in.
 
-    Returns ``None`` when ``required`` is False and the provider is unsupported
-    or the credentials do not opt into workload identity.
+    Returns ``None`` when the provider is unsupported or credentials do not opt
+    into workload identity.
     """
-    spec = (
-        require_federated_provider(provider)
-        if required
-        else FEDERATED_PROVIDERS.get(provider)
-    )
-    if spec is None or (not required and not spec.is_opted_in(credentials)):
+    if (spec := FEDERATED_PROVIDERS.get(provider)) is None or not spec.is_opted_in(
+        credentials
+    ):
         return None
-    return spec.require_opted_in_and_parse(provider, credentials)
+    return spec.validate_and_parse(provider, credentials)
 
 
 def prepare_credentials_for_save(
@@ -371,20 +347,3 @@ def stored_auth_method(
     if (spec := FEDERATED_PROVIDERS.get(provider)) is None:
         return None
     return "workload_identity" if spec.is_opted_in(credentials) else "api_key"
-
-
-async def resolve_federated_credentials(
-    provider: str,
-    credentials: Mapping[str, str],
-    *,
-    organization_id: OrganizationID,
-    workspace_id: WorkspaceID | None,
-) -> FederatedCredentialsResponse:
-    """Validate stored settings once, mint an RS256 assertion, and exchange it."""
-    spec = require_federated_provider(provider)
-    return await spec.resolve(
-        provider,
-        credentials,
-        organization_id=organization_id,
-        workspace_id=workspace_id,
-    )

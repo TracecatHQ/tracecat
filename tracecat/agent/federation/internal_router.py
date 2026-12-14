@@ -2,7 +2,9 @@
 
 When ``TRACECAT__LLM_FEDERATION_KEYRING`` is set, only the API can decrypt or
 authenticate federation signing keys; the gateway delegates exchanges here via
-``TRACECAT__SERVICE_KEY``.
+``TRACECAT__SERVICE_KEY``. While live, a compromised gateway can still trigger
+online exchanges with ``TRACECAT__SERVICE_KEY`` and delete, corrupt, or replay
+previously saved key rows via its shared ``app`` database login.
 """
 
 from __future__ import annotations
@@ -14,7 +16,7 @@ from tracecat.agent.exceptions import (
     ProviderFederationSettingsError,
     ProviderTokenExchangeError,
 )
-from tracecat.agent.federation.credentials import resolve_federated_credentials
+from tracecat.agent.federation.credentials import require_federated_provider
 from tracecat.agent.federation.schemas import (
     FEDERATED_CREDENTIALS_PATH,
     FederatedCredentialsRequest,
@@ -86,7 +88,7 @@ async def exchange_federated_credentials(
                 kind="credentials_not_found", message="No provider credentials"
             )
             raise HTTPException(status.HTTP_404_NOT_FOUND, detail.model_dump())
-        return await resolve_federated_credentials(
+        return await require_federated_provider(params.provider).resolve(
             params.provider,
             credentials,
             organization_id=role.organization_id,

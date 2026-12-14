@@ -84,12 +84,14 @@ Rotating `USER_AUTH_SECRET` or `TRACECAT__DB_ENCRYPTION_KEY` does not change or 
 1. Add the new key to `keys` and point `current_key_id` at it, keeping the previous key in `keys`, then roll out `api`.
 2. Re-wrap stored keys in the `api` container:
    ```bash
-   python -m tracecat.agent.federation.keys rewrap --dry-run
-   python -m tracecat.agent.federation.keys rewrap
+   python -m tracecat.agent.federation.cli rewrap --dry-run
+   python -m tracecat.agent.federation.cli rewrap
    ```
 3. Confirm `--dry-run` reports `would rewrap 0`, then remove the old key from `keys` and roll out `api`.
 
-To migrate a single-tenant install from the `TRACECAT__DB_ENCRYPTION_KEY` fallback to a dedicated keyring, include `"db-fallback": "<your TRACECAT__DB_ENCRYPTION_KEY>"` alongside `"v1"` during step 1, run `rewrap`, then remove `"db-fallback"` in step 3.
+To migrate a single-tenant install from the `TRACECAT__DB_ENCRYPTION_KEY` fallback to a dedicated keyring, `rewrap` refuses rows wrapped under `db-fallback` because other services could have read that RSA key. Instead, add `"db-fallback": "<your TRACECAT__DB_ENCRYPTION_KEY>"` alongside `"v1"` in `TRACECAT__LLM_FEDERATION_KEYRING`, roll out `api`, rotate to a fresh signing keypair (`stage` -> wait / update Copy JWKS orgs -> `promote` -> wait -> `retire`), and then remove `"db-fallback"` from `keys` and roll out `api`.
+
+**Recovering from a signing-key or database-writer compromise:** because retired rows clear their MAC, a database writer that previously saved an older active row and its MAC can replay that row while its wrapping key version stays in `TRACECAT__LLM_FEDERATION_KEYRING`. To invalidate every previously saved row, rotate the signing keypair (`stage` -> `promote` -> `retire`) and then rotate `TRACECAT__LLM_FEDERATION_KEYRING` (`rewrap` and remove the old keyring version).
 
 ### Database encryption
 
@@ -167,7 +169,7 @@ Rotation support differs by secret. Check the differences before you plan a rota
 | Secret | Overlap window | Rotation procedure | Blast radius |
 | --- | --- | --- | --- |
 | `TEMPORAL__PAYLOAD_ENCRYPTION_KEYRING` | Yes | Add the new key to `keys` and let every service pick it up, then point `current_key_id` at it. Keep retired keys as long as you retain their histories. | None for existing histories, which stay readable under the key they were written with. Between the two steps, a service still on the old keyring cannot decrypt payloads written under the new key. In ARN mode that gap lasts up to `TEMPORAL__PAYLOAD_ENCRYPTION_CACHE_TTL_SECONDS`. |
-| `TRACECAT__LLM_FEDERATION_KEYRING` | Yes | Add the new key to `keys` and point `current_key_id` at it on `api`, run `python -m tracecat.agent.federation.keys rewrap`, then remove the old key from `keys` and restart `api`. | None when following the overlap steps. Does not rotate the OIDC signing keypair itself or break provider trust rules. Removing the old key before `rewrap` finishes makes wrapped signing keys unreadable until restored. |
+| `TRACECAT__LLM_FEDERATION_KEYRING` | Yes | Add the new key to `keys` and point `current_key_id` at it on `api`, run `python -m tracecat.agent.federation.cli rewrap`, then remove the old key from `keys` and restart `api`. | None when following the overlap steps. Does not rotate the OIDC signing keypair itself or break provider trust rules. Removing the old key before `rewrap` finishes makes wrapped signing keys unreadable until restored. |
 | `TRACECAT__DB_ENCRYPTION_KEY` | Yes | Follow [Rotate the database key](#rotate-the-database-key). | MCP clients sign in again. Removing the old key before every service has restarted with the new key, and before re-encryption finishes, makes rows still encrypted under the old key unreadable. |
 | `TRACECAT__SIGNING_SECRET` | No | Rotate, then reissue every affected URL. | Every webhook URL and agent channel endpoint URL. Breaks in-flight Slack OAuth installs, and pending Slack approval buttons for up to 24 hours. |
 | `TRACECAT__SERVICE_KEY` | Yes | Follow [Rotate the service key](#rotate-the-service-key). | Previous keys stay accepted until removed from `TRACECAT__SERVICE_PREVIOUS_KEYS`. Removing the old key before every service that holds `TRACECAT__SERVICE_KEY` restarts, or before in-flight tokens expire, rejects requests signed under the old key. |

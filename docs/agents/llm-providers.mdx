@@ -89,19 +89,19 @@ Saving workload identity removes the provider's stored API key, Entra token, and
 
 ### Rotating signing keys
 
-Tracecat generates an RS256 signing key automatically on first boot and stores it in PostgreSQL wrapped and MAC-authenticated under the API-only `TRACECAT__LLM_FEDERATION_KEYRING` secret (see [LLM federation keyring](/self-hosting/security#llm-federation-keyring)). Single-tenant self-hosted installs work with zero setup by falling back to `TRACECAT__DB_ENCRYPTION_KEY` (logging a warning on startup); multi-tenant installs require `TRACECAT__LLM_FEDERATION_KEYRING` on the `api` service. Rotating `USER_AUTH_SECRET` or `TRACECAT__DB_ENCRYPTION_KEY` does not change federation signing keys when `TRACECAT__LLM_FEDERATION_KEYRING` is set.
+Tracecat generates and persists an RS256 signing key automatically on first boot, wrapped and authenticated under `TRACECAT__LLM_FEDERATION_KEYRING` (see [LLM federation keyring](/self-hosting/security#llm-federation-keyring) for setup, fallback behavior, and wrapping-key rotation).
 
-To rotate the OIDC signing keypair with zero-downtime overlap, run the key management CLI in the `api` environment:
+To rotate the OIDC signing keypair with zero-downtime overlap, run the key CLI in the `api` environment:
 
 ```bash
-python -m tracecat.agent.federation.keys stage
+python -m tracecat.agent.federation.cli stage
 # Wait for API caches (60s) and provider JWKS caches to pick up the staged key.
-python -m tracecat.agent.federation.keys promote
+python -m tracecat.agent.federation.cli promote
 # Wait past the 5-minute assertion lifetime and provider JWKS caches.
-python -m tracecat.agent.federation.keys retire
+python -m tracecat.agent.federation.cli retire
 ```
 
-Use `python -m tracecat.agent.federation.keys status` to inspect current keys, and `python -m tracecat.agent.federation.keys rewrap` after rotating `TRACECAT__LLM_FEDERATION_KEYRING`. Retiring a key removes it from the JWKS and erases its stored private key, public JWK, and integrity MAC.
+Use `python -m tracecat.agent.federation.cli status` to inspect current keys, and `python -m tracecat.agent.federation.cli rewrap` after rotating `TRACECAT__LLM_FEDERATION_KEYRING`. Retiring a key removes it from the JWKS and erases its stored private key, public JWK, and integrity MAC.
 
 <Warning>
   Any organization that pasted the key set manually into its provider using **Copy JWKS** must re-copy and paste the updated JWKS after `stage` and before `promote`, or its token exchanges will fail once the new key becomes active.

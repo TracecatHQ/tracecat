@@ -79,19 +79,9 @@ def upgrade() -> None:
         unique=True,
         postgresql_where=sa.text("status = 'staged'"),
     )
-    op.create_index(
-        "ix_llm_federation_signing_key_status",
-        "llm_federation_signing_key",
-        ["status"],
-        unique=False,
-    )
 
 
 def downgrade() -> None:
-    op.drop_index(
-        "ix_llm_federation_signing_key_status",
-        table_name="llm_federation_signing_key",
-    )
     op.drop_index(
         "uq_llm_federation_signing_key_staged",
         table_name="llm_federation_signing_key",

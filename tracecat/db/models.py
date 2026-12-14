@@ -1391,7 +1391,6 @@ class LLMFederationSigningKey(TimestampMixin, Base):
             unique=True,
             postgresql_where=text("status = 'staged'"),
         ),
-        Index("ix_llm_federation_signing_key_status", "status"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(

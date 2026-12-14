@@ -86,6 +86,7 @@ from tracecat.agent.channels.users.router import (
     link_router as agent_channel_links_router,
 )
 from tracecat.agent.channels.users.router import router as agent_channel_users_router
+from tracecat.agent.exceptions import FederationSigningKeyError
 from tracecat.agent.federation.internal_router import (
     router as llm_federation_internal_router,
 )
@@ -93,6 +94,7 @@ from tracecat.agent.federation.keys import (
     warm_signing_key_on_startup as warm_llm_federation_signing_key,
 )
 from tracecat.agent.federation.router import router as llm_federation_router
+from tracecat.agent.federation.schemas import FederatedErrorDetail
 from tracecat.agent.folders.router import router as agent_folders_router
 from tracecat.agent.peers.router import router as agent_peer_groups_router
 from tracecat.agent.preset.router import router as agent_preset_router
@@ -726,6 +728,23 @@ def scope_denied_exception_handler(request: Request, exc: Exception) -> Response
                 "missing_scopes": exc.missing_scopes,
             }
         },
+    )
+
+
+def federation_signing_key_exception_handler(
+    request: Request, exc: Exception
+) -> Response:
+    """Handle FederationSigningKeyError with a typed 503 instead of a 500."""
+    logger.warning(
+        "LLM federation signing key unavailable",
+        error=str(exc),
+        path=redact_url_secrets(request.url.path),
+        **build_request_log_context(request),
+    )
+    detail = FederatedErrorDetail(kind="signing_key_unavailable", message=str(exc))
+    return ORJSONResponse(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        content={"detail": detail.model_dump()},
     )
 
 
@@ -1385,6 +1404,9 @@ def create_app(**kwargs) -> FastAPI:
     app.add_exception_handler(ScopeDeniedError, scope_denied_exception_handler)
     app.add_exception_handler(
         ApproverNotAllowedError, approver_not_allowed_exception_handler
+    )
+    app.add_exception_handler(
+        FederationSigningKeyError, federation_signing_key_exception_handler
     )
     app.add_exception_handler(HTTPException, http_exception_handler)
     # SCIM paths answer with the spec's error envelope, so their handlers wrap

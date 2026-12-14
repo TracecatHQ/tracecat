@@ -21,7 +21,7 @@ from tests.unit.federation.conftest import (
 )
 from tracecat.agent.exceptions import FederationSigningKeyError
 from tracecat.agent.federation import exchange as exchange_module
-from tracecat.agent.federation import internal_router, keys
+from tracecat.agent.federation import internal_router
 from tracecat.agent.federation.schemas import (
     FEDERATED_CREDENTIALS_PATH,
     FederatedCredentialsRequest,
@@ -212,7 +212,6 @@ async def test_internal_exchange_maps_signing_key_failure_to_503(
     async def _broken_key() -> object:
         raise FederationSigningKeyError("corrupt key")
 
-    monkeypatch.setattr(keys, "get_active_signing_key", _broken_key)
     monkeypatch.setattr(
         "tracecat.agent.federation.issuer.get_active_signing_key", _broken_key
     )

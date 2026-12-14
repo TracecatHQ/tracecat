@@ -153,9 +153,7 @@ def test_prepare_credentials_for_save_rejects_invalid_settings(
         and "OPENAI_API_KEY" in credentials
     ):
         with pytest.raises(ProviderFederationSettingsError, match=match) as exc:
-            credentials_module.parse_federation_settings(
-                provider, credentials, required=True
-            )
+            credentials_module.parse_federation_settings(provider, credentials)
         assert exc.value.field == field
         return
 

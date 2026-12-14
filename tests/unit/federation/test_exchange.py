@@ -195,7 +195,7 @@ async def test_static_credentials_are_not_exchanged(
     token_endpoint: _TokenEndpoint,
 ) -> None:
     with pytest.raises(ProviderFederationSettingsError, match="do not use") as exc:
-        await credentials_module.resolve_federated_credentials(
+        await credentials_module.require_federated_provider("openai").resolve(
             "openai",
             {"OPENAI_API_KEY": "sk-1"},
             organization_id=ORG_ID,
@@ -210,7 +210,7 @@ async def test_static_credentials_are_not_exchanged(
 async def test_openai_and_anthropic_resolve_via_registry(
     token_endpoint: _TokenEndpoint,
 ) -> None:
-    openai_res = await credentials_module.resolve_federated_credentials(
+    openai_res = await credentials_module.require_federated_provider("openai").resolve(
         "openai",
         dict(OPENAI_FEDERATED),
         organization_id=ORG_ID,
@@ -226,7 +226,9 @@ async def test_openai_and_anthropic_resolve_via_registry(
     assert claims["workspace_id"] == str(WORKSPACE_ID)
 
     token_endpoint.requests.clear()
-    anthropic_res = await credentials_module.resolve_federated_credentials(
+    anthropic_res = await credentials_module.require_federated_provider(
+        "anthropic"
+    ).resolve(
         "anthropic",
         dict(ANTHROPIC_FEDERATED),
         organization_id=ORG_ID,
@@ -249,7 +251,9 @@ async def test_azure_exchange_signs_rs256_and_passes_scope_to_sdk(
     get_token = AsyncMock(return_value=AccessToken("entra-token", expires_on))
     captured = _patch_azure_sdk(monkeypatch, get_token=get_token)
 
-    resolved = await credentials_module.resolve_federated_credentials(
+    resolved = await credentials_module.require_federated_provider(
+        "azure_openai"
+    ).resolve(
         "azure_openai", dict(AZURE_FEDERATED), organization_id=ORG_ID, workspace_id=None
     )
 
@@ -278,7 +282,7 @@ async def test_azure_sdk_errors_map_by_retryability(
     _patch_azure_sdk(monkeypatch, get_token=AsyncMock(side_effect=error))
 
     with pytest.raises(ProviderTokenExchangeError, match="Azure") as exc_info:
-        await credentials_module.resolve_federated_credentials(
+        await credentials_module.require_federated_provider("azure_ai").resolve(
             "azure_ai", dict(AZURE_FEDERATED), organization_id=ORG_ID, workspace_id=None
         )
     assert exc_info.value.retryable is retryable
@@ -295,7 +299,7 @@ async def test_azure_exchange_timeout_and_unexpected_errors(
     _patch_azure_sdk(monkeypatch, get_token=AsyncMock(side_effect=_hang))
     monkeypatch.setattr(exchange_module, "_EXCHANGE_TIMEOUT_SECONDS", 0.01)
     with pytest.raises(ProviderTokenExchangeError, match="timed out") as exc_info:
-        await credentials_module.resolve_federated_credentials(
+        await credentials_module.require_federated_provider("azure_openai").resolve(
             "azure_openai",
             dict(AZURE_FEDERATED),
             organization_id=ORG_ID,
@@ -305,7 +309,7 @@ async def test_azure_exchange_timeout_and_unexpected_errors(
 
     _patch_azure_sdk(monkeypatch, get_token=AsyncMock(side_effect=RuntimeError("bug")))
     with pytest.raises(RuntimeError, match="bug"):
-        await credentials_module.resolve_federated_credentials(
+        await credentials_module.require_federated_provider("azure_ai").resolve(
             "azure_ai", dict(AZURE_FEDERATED), organization_id=ORG_ID, workspace_id=None
         )
 
@@ -319,7 +323,7 @@ async def test_exchange_preserves_zero_expires_in_and_omits_secrets_from_repr(
     )
 
     exchanged = await exchange_module.exchange_openai(OPENAI_SETTINGS, "jwt")
-    resolved = await credentials_module.resolve_federated_credentials(
+    resolved = await credentials_module.require_federated_provider("openai").resolve(
         "openai",
         dict(OPENAI_FEDERATED),
         organization_id=ORG_ID,
