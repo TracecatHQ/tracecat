@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import time
 import uuid
-from typing import NotRequired, TypedDict
+from typing import TypedDict
 
 from tracecat.agent.federation.keys import get_active_signing_key
 from tracecat.config import TRACECAT__PUBLIC_API_URL
-from tracecat.identifiers import OrganizationID, WorkspaceID
+from tracecat.identifiers import OrganizationID
 
 ISSUER_PATH_PREFIX = "/oauth/workload-identity"
 ASSERTION_LIFETIME_SECONDS = 5 * 60
@@ -23,7 +23,6 @@ class AssertionClaims(TypedDict):
     exp: int
     jti: str
     organization_id: str
-    workspace_id: NotRequired[str]
 
 
 def get_issuer_url() -> str:
@@ -43,10 +42,9 @@ def build_subject(organization_id: OrganizationID) -> str:
 async def mint_assertion(
     *,
     organization_id: OrganizationID,
-    workspace_id: WorkspaceID | None,
     audience: str,
 ) -> str:
-    """Mint a short-lived RS256 JWT with a fresh ``jti``; ``workspace_id`` is informational."""
+    """Mint a short-lived organization-scoped RS256 JWT with a fresh ``jti``."""
     now = int(time.time())
     claims: AssertionClaims = {
         "iss": get_issuer_url(),
@@ -58,7 +56,5 @@ async def mint_assertion(
         "jti": uuid.uuid4().hex,
         "organization_id": str(organization_id),
     }
-    if workspace_id is not None:
-        claims["workspace_id"] = str(workspace_id)
     signing_key = await get_active_signing_key()
     return signing_key.sign(claims)

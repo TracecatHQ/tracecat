@@ -31,7 +31,7 @@ from tracecat.agent.federation.types import (
     OpenAIFederation,
 )
 from tracecat.agent.schemas import JwksPasteFormat, ProviderAuthMethod
-from tracecat.identifiers import OrganizationID, WorkspaceID
+from tracecat.identifiers import OrganizationID
 
 _AZURE_REGISTRATION_HINT = (
     "In Microsoft Entra, open your app registration › Certificates & secrets › "
@@ -121,11 +121,9 @@ class FederatedProviderSpec[S: FederationSettings]:
         settings: S,
         *,
         organization_id: OrganizationID,
-        workspace_id: WorkspaceID | None,
     ) -> FederatedCredentialsResponse:
         assertion = await mint_assertion(
             organization_id=organization_id,
-            workspace_id=workspace_id,
             audience=self.audience,
         )
         exchanged = await self.exchange(settings, assertion)
@@ -152,7 +150,6 @@ class FederatedProviderSpec[S: FederationSettings]:
         credentials: Mapping[str, str],
         *,
         organization_id: OrganizationID,
-        workspace_id: WorkspaceID | None,
     ) -> FederatedCredentialsResponse:
         """Validate once, returning a cached org token or exchanging on miss."""
         if not self.is_opted_in(credentials):
@@ -174,7 +171,6 @@ class FederatedProviderSpec[S: FederationSettings]:
                 cache_key,
                 settings,
                 organization_id=organization_id,
-                workspace_id=workspace_id,
             ),
         )
 

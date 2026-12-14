@@ -26,7 +26,7 @@ async def openid_configuration() -> dict[str, Any]:
         "response_types_supported": ["id_token"],
         "subject_types_supported": ["public"],
         "id_token_signing_alg_values_supported": [SIGNING_ALGORITHM],
-        "claims_supported": ["sub", "aud", "organization_id", "workspace_id"],
+        "claims_supported": ["sub", "aud", "organization_id"],
     }
 
 

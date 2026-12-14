@@ -82,7 +82,6 @@ async def exchange_federated_credentials(
             params.provider,
             credentials,
             organization_id=role.organization_id,
-            workspace_id=role.workspace_id,
         )
     except Exception as exc:
         if (mapped := _error_response(exc)) is None:

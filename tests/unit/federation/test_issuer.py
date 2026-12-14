@@ -133,7 +133,7 @@ async def test_rotation_overlap_publishes_staged_and_retiring_and_clears_retired
     assert [jwk["kid"] for jwk in published_after_stage] == [initial.kid, staged.kid]
 
     token_before_promote = await issuer.mint_assertion(
-        organization_id=ORG_ID, workspace_id=None, audience="aud-1"
+        organization_id=ORG_ID, audience="aud-1"
     )
     assert jwt.get_unverified_header(token_before_promote)["kid"] == initial.kid
 
@@ -153,7 +153,7 @@ async def test_rotation_overlap_publishes_staged_and_retiring_and_clears_retired
         f"organization:{ORG_ID}"
     )
     token_after_promote = await issuer.mint_assertion(
-        organization_id=ORG_ID, workspace_id=None, audience="aud-1"
+        organization_id=ORG_ID, audience="aud-1"
     )
     assert jwt.get_unverified_header(token_after_promote)["kid"] == promoted.kid
 
@@ -435,13 +435,8 @@ def test_rotation_cli_main_command_outputs_and_help(
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("workspace_id", [WORKSPACE_ID, None])
-async def test_assertion_subject_and_claims_are_preserved(
-    workspace_id: uuid.UUID | None,
-) -> None:
-    token = await issuer.mint_assertion(
-        organization_id=ORG_ID, workspace_id=workspace_id, audience="aud-1"
-    )
+async def test_assertion_is_org_scoped_and_carries_no_workspace_id_claim() -> None:
+    token = await issuer.mint_assertion(organization_id=ORG_ID, audience="aud-1")
 
     header = jwt.get_unverified_header(token)
     active = await keys.get_active_signing_key()
@@ -451,19 +446,13 @@ async def test_assertion_subject_and_claims_are_preserved(
     claims = await decode_assertion(token, "aud-1")
     assert claims["sub"] == f"organization:{ORG_ID}"
     assert claims["organization_id"] == str(ORG_ID)
-    assert claims.get("workspace_id") == (
-        str(workspace_id) if workspace_id is not None else None
-    )
+    assert "workspace_id" not in claims
 
 
 @pytest.mark.anyio
 async def test_assertions_have_unique_jti() -> None:
-    first = await issuer.mint_assertion(
-        organization_id=ORG_ID, workspace_id=None, audience="aud-1"
-    )
-    second = await issuer.mint_assertion(
-        organization_id=ORG_ID, workspace_id=None, audience="aud-1"
-    )
+    first = await issuer.mint_assertion(organization_id=ORG_ID, audience="aud-1")
+    second = await issuer.mint_assertion(organization_id=ORG_ID, audience="aud-1")
 
     first_claims = await decode_assertion(first, "aud-1")
     second_claims = await decode_assertion(second, "aud-1")
@@ -511,6 +500,7 @@ async def test_discovery_and_jwks_routes_publish_rs256_keys() -> None:
         f"{issuer.get_issuer_url()}/.well-known/jwks.json"
     )
     assert discovery.json()["id_token_signing_alg_values_supported"] == ["RS256"]
+    assert discovery.json()["claims_supported"] == ["sub", "aud", "organization_id"]
     assert jwks.status_code == 200
     assert jwks.headers["cache-control"] == "public, max-age=60"
     assert jwks.json() == {"keys": [active.public_jwk]}
@@ -520,7 +510,6 @@ async def test_discovery_and_jwks_routes_publish_rs256_keys() -> None:
     assert isinstance(rsa_pub, RSAPublicKey)
     assertion = await issuer.mint_assertion(
         organization_id=ORG_ID,
-        workspace_id=None,
         audience="api://AzureADTokenExchange",
     )
     claims = jwt.decode(
@@ -549,9 +538,7 @@ async def test_warm_cache_serves_signing_and_jwks_without_db_or_keygen(
         keys, "get_async_session_bypass_rls_context_manager", _fail_if_called
     )
 
-    token = await issuer.mint_assertion(
-        organization_id=ORG_ID, workspace_id=None, audience="aud-1"
-    )
+    token = await issuer.mint_assertion(organization_id=ORG_ID, audience="aud-1")
     assert jwt.get_unverified_header(token)["kid"] == active.kid
     assert await keys.get_published_jwks() == (active.public_jwk,)
 

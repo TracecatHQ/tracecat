@@ -15,7 +15,6 @@ from fastapi import HTTPException, Request
 from tests.unit.federation.conftest import (
     OPENAI_FEDERATED,
     ORG_ID,
-    WORKSPACE_ID,
     decode_assertion,
     gateway_role,
 )
@@ -110,7 +109,7 @@ async def test_internal_exchange_returns_token_fields_and_expires_in(
     claims = await decode_assertion(
         seen_payloads[0]["subject_token"], exchange_module.OPENAI_AUDIENCE
     )
-    assert claims["workspace_id"] == str(WORKSPACE_ID)
+    assert "workspace_id" not in claims
     assert claims["sub"] == f"organization:{ORG_ID}"
 
 

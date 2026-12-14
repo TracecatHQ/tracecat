@@ -20,7 +20,6 @@ from tests.unit.federation.conftest import (
     OPENAI_FEDERATED,
     OPENAI_SETTINGS,
     ORG_ID,
-    WORKSPACE_ID,
     decode_assertion,
 )
 from tracecat.agent.exceptions import (
@@ -199,7 +198,6 @@ async def test_static_credentials_are_not_exchanged(
             "openai",
             {"OPENAI_API_KEY": "sk-1"},
             organization_id=ORG_ID,
-            workspace_id=WORKSPACE_ID,
         )
 
     assert exc.value.field == "OPENAI_IDENTITY_PROVIDER_ID"
@@ -214,7 +212,6 @@ async def test_openai_and_anthropic_resolve_via_registry(
         "openai",
         dict(OPENAI_FEDERATED),
         organization_id=ORG_ID,
-        workspace_id=WORKSPACE_ID,
     )
     assert openai_res == FederatedCredentialsResponse(
         credentials={"OPENAI_API_KEY": "exchanged"}, expires_in=600
@@ -226,7 +223,6 @@ async def test_openai_and_anthropic_resolve_via_registry(
         "anthropic",
         dict(ANTHROPIC_FEDERATED),
         organization_id=ORG_ID,
-        workspace_id=None,
     )
     assert anthropic_res == FederatedCredentialsResponse(
         credentials={"ANTHROPIC_API_KEY": "exchanged"}, expires_in=600
@@ -268,16 +264,14 @@ async def test_resolve_caches_org_token_coalesces_concurrent_misses_and_skips_fa
             "openai",
             dict(OPENAI_FEDERATED),
             organization_id=ORG_ID,
-            workspace_id=WORKSPACE_ID,
         )
 
-    # Concurrent misses across workspaces coalesce into one provider exchange.
+    # Concurrent misses coalesce into one provider exchange.
     t1 = asyncio.create_task(
         spec.resolve(
             "openai",
             dict(OPENAI_FEDERATED),
             organization_id=ORG_ID,
-            workspace_id=WORKSPACE_ID,
         )
     )
     await started.wait()
@@ -286,7 +280,6 @@ async def test_resolve_caches_org_token_coalesces_concurrent_misses_and_skips_fa
             "openai",
             dict(OPENAI_FEDERATED),
             organization_id=ORG_ID,
-            workspace_id=None,
         )
     )
     await asyncio.sleep(0)
@@ -301,7 +294,6 @@ async def test_resolve_caches_org_token_coalesces_concurrent_misses_and_skips_fa
         "openai",
         dict(OPENAI_FEDERATED),
         organization_id=ORG_ID,
-        workspace_id=None,
     )
     assert cached.credentials == {"OPENAI_API_KEY": "tok-2"}
     assert cached.expires_in is not None and 0 < cached.expires_in <= 3600
@@ -312,7 +304,6 @@ async def test_resolve_caches_org_token_coalesces_concurrent_misses_and_skips_fa
         "openai",
         {**OPENAI_FEDERATED, "OPENAI_SERVICE_ACCOUNT_ID": "sa_2"},
         organization_id=ORG_ID,
-        workspace_id=None,
     )
     assert changed.credentials == {"OPENAI_API_KEY": "tok-3"}
     assert calls == 3
@@ -328,9 +319,7 @@ async def test_azure_exchange_signs_rs256_and_passes_scope_to_sdk(
 
     resolved = await credentials_module.require_federated_provider(
         "azure_openai"
-    ).resolve(
-        "azure_openai", dict(AZURE_FEDERATED), organization_id=ORG_ID, workspace_id=None
-    )
+    ).resolve("azure_openai", dict(AZURE_FEDERATED), organization_id=ORG_ID)
 
     assert resolved.credentials == {"AZURE_AD_TOKEN": "entra-token"}
     assert resolved.expires_in is not None and 3590 <= resolved.expires_in <= 3600
@@ -341,6 +330,7 @@ async def test_azure_exchange_signs_rs256_and_passes_scope_to_sdk(
     assert jwt.get_unverified_header(assertion)["alg"] == "RS256"
     claims = await decode_assertion(assertion, exchange_module.AZURE_AUDIENCE)
     assert claims["sub"] == f"organization:{ORG_ID}"
+    assert "workspace_id" not in claims
 
 
 @pytest.mark.anyio
@@ -358,7 +348,7 @@ async def test_azure_sdk_errors_map_by_retryability(
 
     with pytest.raises(ProviderTokenExchangeError, match="Azure") as exc_info:
         await credentials_module.require_federated_provider("azure_ai").resolve(
-            "azure_ai", dict(AZURE_FEDERATED), organization_id=ORG_ID, workspace_id=None
+            "azure_ai", dict(AZURE_FEDERATED), organization_id=ORG_ID
         )
     assert exc_info.value.retryable is retryable
 
@@ -378,14 +368,13 @@ async def test_azure_exchange_timeout_and_unexpected_errors(
             "azure_openai",
             dict(AZURE_FEDERATED),
             organization_id=ORG_ID,
-            workspace_id=None,
         )
     assert exc_info.value.retryable is True
 
     _patch_azure_sdk(monkeypatch, get_token=AsyncMock(side_effect=RuntimeError("bug")))
     with pytest.raises(RuntimeError, match="bug"):
         await credentials_module.require_federated_provider("azure_ai").resolve(
-            "azure_ai", dict(AZURE_FEDERATED), organization_id=ORG_ID, workspace_id=None
+            "azure_ai", dict(AZURE_FEDERATED), organization_id=ORG_ID
         )
 
 
@@ -402,7 +391,6 @@ async def test_exchange_preserves_zero_expires_in_and_omits_secrets_from_repr(
         "openai",
         dict(OPENAI_FEDERATED),
         organization_id=ORG_ID,
-        workspace_id=None,
     )
 
     assert exchanged.expires_in == 0

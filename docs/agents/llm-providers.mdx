@@ -71,7 +71,7 @@ Register this issuer with the provider:
 | JWKS URL | `<your Tracecat API URL>/oauth/workload-identity/.well-known/jwks.json` |
 | Subject (`sub`) | `organization:<organization-id>` |
 
-The JWT also carries `organization_id` and, for runs in a workspace, `workspace_id` claims. Control which workspaces can use the provider's models with model access in Tracecat. Its audience is `https://api.openai.com/v1` for OpenAI, `https://api.anthropic.com` for Anthropic, and `api://AzureADTokenExchange` for Azure.
+The JWT also carries an `organization_id` claim; identity is organization-scoped and assertions do not carry a `workspace_id` claim. Control which workspaces can use the provider's models with model access in Tracecat. Its audience is `https://api.openai.com/v1` for OpenAI, `https://api.anthropic.com` for Anthropic, and `api://AzureADTokenExchange` for Azure.
 
 <Warning>
   On Tracecat Cloud every organization shares this issuer. Always match the subject exactly. A rule that checks only the issuer and audience trusts every Tracecat organization.
