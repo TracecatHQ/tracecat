@@ -88,6 +88,13 @@ const registryActions: RegistryActionReadMinimal[] = [
     namespace: "core.ssh",
   }),
   createRegistryAction({
+    action: "core.notifications.send",
+    default_title: "Send notification",
+    description: "",
+    display_group: "Notifications",
+    namespace: "core.notifications",
+  }),
+  createRegistryAction({
     action: "tools.ansible.run_playbook",
     default_title: "Run Ansible playbook",
     description: "",
@@ -129,6 +136,13 @@ describe("CanvasToolbar", () => {
     fireEvent.click(toolbarButtons[3])
     expect(screen.getByText("Loop start")).toBeInTheDocument()
     expect(screen.getByText("Loop end")).toBeInTheDocument()
+  })
+
+  it("shows Send notification in Core", () => {
+    render(<CanvasToolbar onAddAction={jest.fn()} />)
+
+    fireEvent.click(screen.getAllByRole("button")[0])
+    expect(screen.getByText("Send notification")).toBeInTheDocument()
   })
 
   it("adds the actions picked in the Tools dialog on Done", async () => {
