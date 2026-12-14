@@ -89,8 +89,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m tracecat.agent.federation.cli",
         description=(
-            "Manage LLM workload identity RS256 signing keys (stage -> promote -> retire, "
-            "or rewrap after rotating TRACECAT__LLM_FEDERATION_KEYRING). Orgs that pasted "
+            "Manage workload identity RS256 signing keys (stage -> promote -> retire, "
+            "or rewrap after rotating TRACECAT__WORKLOAD_IDENTITY_KEYRING). Orgs that pasted "
             "a key set with Copy JWKS must paste the updated JWKS after stage and before promote."
         ),
     )

@@ -287,8 +287,8 @@ GLOBAL_TABLES: dict[str, str] = {
     "platform_secret": "Platform-owned secrets, read only by platform code.",
     "platform_settings": "Platform-wide settings shared by every organization.",
     "tunnel_ca": "One tunnel CA per installation; signs every organization's agents.",
-    "llm_federation_signing_key": (
-        "Platform-wide OIDC signing keys for LLM workload identity federation."
+    "workload_identity_signing_key": (
+        "Platform-wide OIDC signing keys for Tracecat's workload identity issuer."
     ),
     "tunnel_server_status": "One tunnel server per installation reports every agent.",
 }

@@ -817,8 +817,10 @@ TEMPORAL__PAYLOAD_ENCRYPTION_KEYRING_ARN = os.environ.get(
 )
 """AWS Secrets Manager ARN containing the Temporal payload encryption keyring."""
 
-TRACECAT__LLM_FEDERATION_KEYRING = os.environ.get("TRACECAT__LLM_FEDERATION_KEYRING")
-"""API-only versioned JSON keyring that wraps and authenticates LLM federation signing keys."""
+TRACECAT__WORKLOAD_IDENTITY_KEYRING = os.environ.get(
+    "TRACECAT__WORKLOAD_IDENTITY_KEYRING"
+)
+"""API-only versioned JSON keyring that wraps and authenticates workload identity signing keys."""
 
 TEMPORAL__PAYLOAD_ENCRYPTION_CACHE_TTL_SECONDS = int(
     os.environ.get("TEMPORAL__PAYLOAD_ENCRYPTION_CACHE_TTL_SECONDS") or 3600

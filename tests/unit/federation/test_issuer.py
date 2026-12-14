@@ -1,4 +1,4 @@
-"""DB-backed unit tests for the LLM federation OIDC issuer, keyring, and CLI."""
+"""DB-backed unit tests for the workload identity OIDC issuer, keyring, and CLI."""
 
 from __future__ import annotations
 
@@ -42,7 +42,7 @@ from tracecat.db.engine import (
     get_async_engine,
     get_async_session_bypass_rls_context_manager,
 )
-from tracecat.db.models import LLMFederationSigningKey
+from tracecat.db.models import WorkloadIdentitySigningKey
 from tracecat.mcp.oidc import signing as mcp_signing
 from tracecat.mcp.oidc.config import get_issuer_url as get_mcp_issuer_url
 
@@ -67,7 +67,7 @@ async def _commit_with_db[T](fn: Callable[[AsyncSession], Awaitable[T]]) -> T:
 
 
 async def _reset_signing_keys() -> None:
-    await _commit_with_db(lambda db: db.execute(delete(LLMFederationSigningKey)))
+    await _commit_with_db(lambda db: db.execute(delete(WorkloadIdentitySigningKey)))
     keys.clear_signing_key_cache()
 
 
@@ -91,7 +91,9 @@ async def test_concurrent_first_boots_create_one_active_key() -> None:
 
     async with get_async_session_bypass_rls_context_manager() as db:
         count = (
-            await db.execute(select(func.count()).select_from(LLMFederationSigningKey))
+            await db.execute(
+                select(func.count()).select_from(WorkloadIdentitySigningKey)
+            )
         ).scalar_one()
     assert count == 1
 
@@ -166,8 +168,8 @@ async def test_rotation_overlap_publishes_staged_and_retiring_and_clears_retired
     async with get_async_session_bypass_rls_context_manager() as db:
         retired_row = (
             await db.execute(
-                select(LLMFederationSigningKey).where(
-                    LLMFederationSigningKey.kid == initial.kid
+                select(WorkloadIdentitySigningKey).where(
+                    WorkloadIdentitySigningKey.kid == initial.kid
                 )
             )
         ).scalar_one()
@@ -188,8 +190,8 @@ async def test_corrupt_stored_key_does_not_crash_startup_and_fails_signing_loudl
     async def _corrupt(db: AsyncSession) -> None:
         row = (
             await db.execute(
-                select(LLMFederationSigningKey).where(
-                    LLMFederationSigningKey.kid == active.kid
+                select(WorkloadIdentitySigningKey).where(
+                    WorkloadIdentitySigningKey.kid == active.kid
                 )
             )
         ).scalar_one()
@@ -213,7 +215,7 @@ async def test_keyring_rejects_oversized_and_non_ascii_key_ids_without_crashing_
         {"current_key_id": bad_key_id, "keys": {bad_key_id: "a" * 64}}
     ).decode()
     monkeypatch.setattr(
-        tracecat_config, "TRACECAT__LLM_FEDERATION_KEYRING", bad_keyring
+        tracecat_config, "TRACECAT__WORKLOAD_IDENTITY_KEYRING", bad_keyring
     )
     keys.clear_signing_key_cache()
 
@@ -242,7 +244,7 @@ async def test_invalid_keyring_error_and_startup_log_never_leak_root_secret(
         keyring.FederationWrappingKeyring.model_validate_json(raw)
     assert canary not in str(val_exc.value)
 
-    monkeypatch.setattr(tracecat_config, "TRACECAT__LLM_FEDERATION_KEYRING", raw)
+    monkeypatch.setattr(tracecat_config, "TRACECAT__WORKLOAD_IDENTITY_KEYRING", raw)
     keys.clear_signing_key_cache()
 
     with pytest.raises(FederationSigningKeyError) as key_exc:
@@ -267,7 +269,7 @@ async def test_federation_routes_return_typed_503_without_hitting_generic_handle
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     await _reset_signing_keys()
-    monkeypatch.setattr(tracecat_config, "TRACECAT__LLM_FEDERATION_KEYRING", None)
+    monkeypatch.setattr(tracecat_config, "TRACECAT__WORKLOAD_IDENTITY_KEYRING", None)
     monkeypatch.setattr(tracecat_config, "TRACECAT__EE_MULTI_TENANT", True)
 
     generic_calls = 0
@@ -308,7 +310,7 @@ async def test_federation_routes_return_typed_503_without_hitting_generic_handle
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
-        jwks_resp = await client.get("/oauth/llm-federation/.well-known/jwks.json")
+        jwks_resp = await client.get("/oauth/workload-identity/.well-known/jwks.json")
         setup_resp = await client.get("/agent/providers/openai/workload-identity")
         exchange_resp = await client.post(
             FEDERATED_CREDENTIALS_PATH,
@@ -320,7 +322,7 @@ async def test_federation_routes_return_typed_503_without_hitting_generic_handle
         assert resp.status_code == 503
         detail = resp.json()["detail"]
         assert detail["kind"] == "signing_key_unavailable"
-        assert "TRACECAT__LLM_FEDERATION_KEYRING" in detail["message"]
+        assert "TRACECAT__WORKLOAD_IDENTITY_KEYRING" in detail["message"]
 
 
 @pytest.mark.anyio
@@ -378,7 +380,7 @@ def test_rotation_cli_main_command_outputs_and_help(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        tracecat_config, "TRACECAT__LLM_FEDERATION_KEYRING", _TEST_KEYRING_V1
+        tracecat_config, "TRACECAT__WORKLOAD_IDENTITY_KEYRING", _TEST_KEYRING_V1
     )
 
     async def _seed_initial() -> keys.SigningKey:
@@ -414,7 +416,7 @@ def test_rotation_cli_main_command_outputs_and_help(
         assert capsys.readouterr().out.strip() == f"retired {initial.kid}"
 
         monkeypatch.setattr(
-            tracecat_config, "TRACECAT__LLM_FEDERATION_KEYRING", _TEST_KEYRING_V1_V2
+            tracecat_config, "TRACECAT__WORKLOAD_IDENTITY_KEYRING", _TEST_KEYRING_V1_V2
         )
         assert cli.main(["rewrap", "--dry-run"]) == 0
         assert "would rewrap 1" in capsys.readouterr().out
@@ -499,9 +501,9 @@ async def test_discovery_and_jwks_routes_publish_rs256_keys() -> None:
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
         discovery = await client.get(
-            "/oauth/llm-federation/.well-known/openid-configuration"
+            "/oauth/workload-identity/.well-known/openid-configuration"
         )
-        jwks = await client.get("/oauth/llm-federation/.well-known/jwks.json")
+        jwks = await client.get("/oauth/workload-identity/.well-known/jwks.json")
 
     assert discovery.status_code == 200
     assert discovery.json()["issuer"] == issuer.get_issuer_url()
@@ -560,15 +562,15 @@ async def test_dedicated_keyring_isolates_from_db_key_and_supports_rewrap(
 ) -> None:
     await _reset_signing_keys()
     monkeypatch.setattr(
-        tracecat_config, "TRACECAT__LLM_FEDERATION_KEYRING", _TEST_KEYRING_V1
+        tracecat_config, "TRACECAT__WORKLOAD_IDENTITY_KEYRING", _TEST_KEYRING_V1
     )
     initial = await keys.get_active_signing_key()
 
     async with get_async_session_bypass_rls_context_manager() as db:
         row = (
             await db.execute(
-                select(LLMFederationSigningKey).where(
-                    LLMFederationSigningKey.kid == initial.kid
+                select(WorkloadIdentitySigningKey).where(
+                    WorkloadIdentitySigningKey.kid == initial.kid
                 )
             )
         ).scalar_one()
@@ -586,7 +588,7 @@ async def test_dedicated_keyring_isolates_from_db_key_and_supports_rewrap(
     assert (await keys.get_active_signing_key()).kid == initial.kid
 
     monkeypatch.setattr(
-        tracecat_config, "TRACECAT__LLM_FEDERATION_KEYRING", _TEST_KEYRING_V1_V2
+        tracecat_config, "TRACECAT__WORKLOAD_IDENTITY_KEYRING", _TEST_KEYRING_V1_V2
     )
     keys.clear_signing_key_cache()
     assert (await keys.get_active_signing_key()).kid == initial.kid
@@ -598,7 +600,7 @@ async def test_dedicated_keyring_isolates_from_db_key_and_supports_rewrap(
     await _commit_with_db(_rewrap)
 
     monkeypatch.setattr(
-        tracecat_config, "TRACECAT__LLM_FEDERATION_KEYRING", _TEST_KEYRING_V2
+        tracecat_config, "TRACECAT__WORKLOAD_IDENTITY_KEYRING", _TEST_KEYRING_V2
     )
     keys.clear_signing_key_cache()
     assert (await keys.get_active_signing_key()).kid == initial.kid
@@ -611,7 +613,7 @@ async def test_attacker_injected_row_is_ignored_and_tampered_active_rejected(
 ) -> None:
     await _reset_signing_keys()
     monkeypatch.setattr(
-        tracecat_config, "TRACECAT__LLM_FEDERATION_KEYRING", _TEST_KEYRING_V1
+        tracecat_config, "TRACECAT__WORKLOAD_IDENTITY_KEYRING", _TEST_KEYRING_V1
     )
     active = await keys.get_active_signing_key()
 
@@ -621,7 +623,7 @@ async def test_attacker_injected_row_is_ignored_and_tampered_active_rejected(
     async def _inject_attacker(db: AsyncSession) -> None:
         db.add_all(
             [
-                LLMFederationSigningKey(
+                WorkloadIdentitySigningKey(
                     id=uuid.uuid4(),
                     kid=attacker_jwk["kid"],
                     public_jwk=attacker_jwk,
@@ -629,7 +631,7 @@ async def test_attacker_injected_row_is_ignored_and_tampered_active_rejected(
                     integrity_mac="fedmac1:v1:" + "0" * 64,
                     status=keys.SigningKeyStatus.RETIRING,
                 ),
-                LLMFederationSigningKey(
+                WorkloadIdentitySigningKey(
                     id=uuid.uuid4(),
                     kid="non-ascii-mac-row",
                     public_jwk=attacker_jwk,
@@ -637,7 +639,7 @@ async def test_attacker_injected_row_is_ignored_and_tampered_active_rejected(
                     integrity_mac="fedmac1:v1:\u00e9" + "0" * 63,
                     status=keys.SigningKeyStatus.RETIRING,
                 ),
-                LLMFederationSigningKey(
+                WorkloadIdentitySigningKey(
                     id=uuid.uuid4(),
                     kid="list-jwk-row",
                     public_jwk=["not", "a", "dict"],  # type: ignore[arg-type] -- corrupt JSONB payload
@@ -659,15 +661,15 @@ async def test_attacker_injected_row_is_ignored_and_tampered_active_rejected(
     async def _tamper_promote(db: AsyncSession) -> None:
         old_active = (
             await db.execute(
-                select(LLMFederationSigningKey).where(
-                    LLMFederationSigningKey.kid == active.kid
+                select(WorkloadIdentitySigningKey).where(
+                    WorkloadIdentitySigningKey.kid == active.kid
                 )
             )
         ).scalar_one()
         staged_row = (
             await db.execute(
-                select(LLMFederationSigningKey).where(
-                    LLMFederationSigningKey.kid == staged.kid
+                select(WorkloadIdentitySigningKey).where(
+                    WorkloadIdentitySigningKey.kid == staged.kid
                 )
             )
         ).scalar_one()
@@ -700,12 +702,12 @@ async def test_startup_survives_malformed_active_row_mac_or_jwk_shape(
 ) -> None:
     await _reset_signing_keys()
     monkeypatch.setattr(
-        tracecat_config, "TRACECAT__LLM_FEDERATION_KEYRING", _TEST_KEYRING_V1
+        tracecat_config, "TRACECAT__WORKLOAD_IDENTITY_KEYRING", _TEST_KEYRING_V1
     )
 
     async def _seed_malformed_active(db: AsyncSession) -> None:
         db.add(
-            LLMFederationSigningKey(
+            WorkloadIdentitySigningKey(
                 id=uuid.uuid4(),
                 kid=f"malformed-{uuid.uuid4().hex}",
                 public_jwk=bad_public_jwk,  # type: ignore[arg-type] -- corrupt JSONB payload
@@ -732,7 +734,7 @@ async def test_db_constraints_enforce_single_staged_and_non_null_published_field
 ) -> None:
     await _reset_signing_keys()
     monkeypatch.setattr(
-        tracecat_config, "TRACECAT__LLM_FEDERATION_KEYRING", _TEST_KEYRING_V1
+        tracecat_config, "TRACECAT__WORKLOAD_IDENTITY_KEYRING", _TEST_KEYRING_V1
     )
     await _commit_with_db(keys.stage_signing_key)
 
@@ -740,7 +742,7 @@ async def test_db_constraints_enforce_single_staged_and_non_null_published_field
         db: AsyncSession, *, public_jwk: dict[str, str] | None, status: str
     ) -> None:
         db.add(
-            LLMFederationSigningKey(
+            WorkloadIdentitySigningKey(
                 id=uuid.uuid4(),
                 kid=f"bad-{uuid.uuid4().hex}",
                 public_jwk=public_jwk,
@@ -769,16 +771,16 @@ async def test_multi_tenant_requires_keyring_and_fallback_migration_requires_key
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     await _reset_signing_keys()
-    monkeypatch.setattr(tracecat_config, "TRACECAT__LLM_FEDERATION_KEYRING", None)
+    monkeypatch.setattr(tracecat_config, "TRACECAT__WORKLOAD_IDENTITY_KEYRING", None)
     monkeypatch.setattr(tracecat_config, "TRACECAT__EE_MULTI_TENANT", True)
 
     await keys.warm_signing_key_on_startup()
     with pytest.raises(
-        FederationSigningKeyError, match="TRACECAT__LLM_FEDERATION_KEYRING"
+        FederationSigningKeyError, match="TRACECAT__WORKLOAD_IDENTITY_KEYRING"
     ):
         await keys.get_active_signing_key()
     with pytest.raises(
-        FederationSigningKeyError, match="TRACECAT__LLM_FEDERATION_KEYRING"
+        FederationSigningKeyError, match="TRACECAT__WORKLOAD_IDENTITY_KEYRING"
     ):
         await keys.get_published_jwks()
 
@@ -799,7 +801,7 @@ async def test_multi_tenant_requires_keyring_and_fallback_migration_requires_key
         }
     ).decode()
     monkeypatch.setattr(
-        tracecat_config, "TRACECAT__LLM_FEDERATION_KEYRING", migration_keyring
+        tracecat_config, "TRACECAT__WORKLOAD_IDENTITY_KEYRING", migration_keyring
     )
     startup_errors: list[str] = []
     monkeypatch.setattr(
@@ -822,7 +824,7 @@ async def test_multi_tenant_requires_keyring_and_fallback_migration_requires_key
         {"current_key_id": "v1", "keys": {"v1": "c" * 64}}
     ).decode()
     monkeypatch.setattr(
-        tracecat_config, "TRACECAT__LLM_FEDERATION_KEYRING", final_keyring
+        tracecat_config, "TRACECAT__WORKLOAD_IDENTITY_KEYRING", final_keyring
     )
     keys.clear_signing_key_cache()
     assert (await keys.get_active_signing_key()).kid == promoted.kid

@@ -1,4 +1,4 @@
-"""API-only versioned wrapping keyring and row authentication for LLM federation."""
+"""API-only versioned wrapping keyring and row authentication for workload identity."""
 
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ from pydantic import (
 from tracecat import config
 from tracecat.agent.exceptions import FederationSigningKeyError
 from tracecat.auth.secrets import MissingRequiredSecretError, get_db_encryption_key
-from tracecat.db.models import LLMFederationSigningKey
+from tracecat.db.models import WorkloadIdentitySigningKey
 from tracecat.logger import logger
 
 WRAP_ENVELOPE_PREFIX: Final[str] = "fed1:"
@@ -37,8 +37,9 @@ DB_FALLBACK_KEY_ID: Final[str] = "db-fallback"
 # 128 - len("fedmac1:") - len(":") - 64 = 55.
 MAX_WRAPPING_KEY_ID_LENGTH: Final[int] = 55
 
-_WRAP_KEY_INFO: Final[bytes] = b"tracecat-llm-federation:wrap:v1"
-_MAC_KEY_INFO: Final[bytes] = b"tracecat-llm-federation:mac:v1"
+# Immutable once keys exist: changing these labels makes stored keys unreadable.
+_WRAP_KEY_INFO: Final[bytes] = b"tracecat-workload-identity:wrap:v1"
+_MAC_KEY_INFO: Final[bytes] = b"tracecat-workload-identity:mac:v1"
 _NONCE_BYTES: Final[int] = 12
 _TAG_BYTES: Final[int] = 16
 
@@ -91,36 +92,36 @@ class FederationWrappingKeyring(BaseModel):
         """Return the root secret bytes for ``key_id``, or raise if unknown."""
         if (secret := self.keys.get(key_id)) is None:
             raise FederationSigningKeyError(
-                f"Wrapping key id {key_id!r} is not in TRACECAT__LLM_FEDERATION_KEYRING."
+                f"Wrapping key id {key_id!r} is not in TRACECAT__WORKLOAD_IDENTITY_KEYRING."
             )
         return secret.get_secret_value().encode("utf-8")
 
 
 def resolve_wrapping_keyring() -> FederationWrappingKeyring:
     """Return the active wrapping keyring or fall back on single-tenant installs."""
-    if config.TRACECAT__LLM_FEDERATION_KEYRING:
+    if config.TRACECAT__WORKLOAD_IDENTITY_KEYRING:
         parsed: FederationWrappingKeyring | None = None
         try:
             parsed = FederationWrappingKeyring.model_validate_json(
-                config.TRACECAT__LLM_FEDERATION_KEYRING
+                config.TRACECAT__WORKLOAD_IDENTITY_KEYRING
             )
         except ValidationError:
             pass
         # Raise after the handler exits so ValidationError is not chained as __context__.
         if parsed is None:
             raise FederationSigningKeyError(
-                "TRACECAT__LLM_FEDERATION_KEYRING is invalid."
+                "TRACECAT__WORKLOAD_IDENTITY_KEYRING is invalid."
             )
         return parsed
     if config.TRACECAT__EE_MULTI_TENANT:
         raise FederationSigningKeyError(
-            "TRACECAT__LLM_FEDERATION_KEYRING must be set in multi-tenant mode."
+            "TRACECAT__WORKLOAD_IDENTITY_KEYRING must be set in multi-tenant mode."
         )
     try:
         db_key = get_db_encryption_key()
     except MissingRequiredSecretError as exc:
         raise FederationSigningKeyError(
-            "Neither TRACECAT__LLM_FEDERATION_KEYRING nor TRACECAT__DB_ENCRYPTION_KEY is set."
+            "Neither TRACECAT__WORKLOAD_IDENTITY_KEYRING nor TRACECAT__DB_ENCRYPTION_KEY is set."
         ) from exc
     return FederationWrappingKeyring(
         current_key_id=DB_FALLBACK_KEY_ID,
@@ -139,17 +140,17 @@ def parse_envelope(raw: str | bytes, *, prefix: str) -> tuple[str, str]:
             text = raw.decode("ascii")
         except UnicodeDecodeError as exc:
             raise FederationSigningKeyError(
-                "LLM federation key envelope is not valid ASCII."
+                "Workload identity key envelope is not valid ASCII."
             ) from exc
     else:
         text = raw
     if not text.startswith(prefix):
         raise FederationSigningKeyError(
-            "LLM federation key envelope has an unrecognized prefix."
+            "Workload identity key envelope has an unrecognized prefix."
         )
     key_id, sep, payload = text[len(prefix) :].partition(":")
     if not sep or not key_id or not payload:
-        raise FederationSigningKeyError("LLM federation key envelope is malformed.")
+        raise FederationSigningKeyError("Workload identity key envelope is malformed.")
     return key_id, payload
 
 
@@ -210,11 +211,11 @@ def unwrap_private_key_pem(
         raw = base64.urlsafe_b64decode(payload_b64)
     except (binascii.Error, ValueError) as exc:
         raise FederationSigningKeyError(
-            f"LLM federation signing key {kid} ciphertext encoding is invalid."
+            f"Workload identity signing key {kid} ciphertext encoding is invalid."
         ) from exc
     if len(raw) < _NONCE_BYTES + _TAG_BYTES:
         raise FederationSigningKeyError(
-            f"LLM federation signing key {kid} ciphertext is truncated."
+            f"Workload identity signing key {kid} ciphertext is truncated."
         )
     wrap_key = _derive_subkey(
         keyring.root_secret_for_key_id(key_id), info=_WRAP_KEY_INFO
@@ -228,7 +229,7 @@ def unwrap_private_key_pem(
         )
     except InvalidTag as exc:
         raise FederationSigningKeyError(
-            f"Failed to decrypt LLM federation signing key {kid}."
+            f"Failed to decrypt workload identity signing key {kid}."
         ) from exc
 
 
@@ -295,7 +296,7 @@ def is_row_authentic(
 
 
 def require_authentic_row(
-    row: LLMFederationSigningKey, *, keyring: FederationWrappingKeyring
+    row: WorkloadIdentitySigningKey, *, keyring: FederationWrappingKeyring
 ) -> tuple[bytes, dict[str, str]]:
     """Verify ``row`` has key material and a valid MAC, or log and raise."""
     if (
@@ -310,11 +311,11 @@ def require_authentic_row(
         )
     ):
         logger.error(
-            "LLM federation signing key row failed integrity verification",
+            "Workload identity signing key row failed integrity verification",
             kid=row.kid,
             status=row.status,
         )
         raise FederationSigningKeyError(
-            f"LLM federation signing key {row.kid} failed integrity verification."
+            f"Workload identity signing key {row.kid} failed integrity verification."
         )
     return row.encrypted_private_key, dict(row.public_jwk)

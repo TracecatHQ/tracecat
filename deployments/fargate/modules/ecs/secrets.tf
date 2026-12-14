@@ -65,9 +65,9 @@ data "aws_secretsmanager_secret" "smtp_password" {
   arn   = var.smtp_password_arn
 }
 
-data "aws_secretsmanager_secret" "llm_federation_keyring" {
-  count = var.llm_federation_keyring_arn != null ? 1 : 0
-  arn   = var.llm_federation_keyring_arn
+data "aws_secretsmanager_secret" "workload_identity_keyring" {
+  count = var.workload_identity_keyring_arn != null ? 1 : 0
+  arn   = var.workload_identity_keyring_arn
 }
 
 # Temporal UI authentication
@@ -293,11 +293,11 @@ locals {
     }
   ] : []
 
-  # API-only wrapping keyring for LLM federation signing keys (ARN only).
-  llm_federation_keyring_secret = var.llm_federation_keyring_arn != null ? [
+  # API-only wrapping keyring for workload identity signing keys (ARN only).
+  workload_identity_keyring_secret = var.workload_identity_keyring_arn != null ? [
     {
-      name      = "TRACECAT__LLM_FEDERATION_KEYRING"
-      valueFrom = data.aws_secretsmanager_secret.llm_federation_keyring[0].arn
+      name      = "TRACECAT__WORKLOAD_IDENTITY_KEYRING"
+      valueFrom = data.aws_secretsmanager_secret.workload_identity_keyring[0].arn
     }
   ] : []
 
@@ -325,7 +325,7 @@ locals {
     local.user_auth_secret_secret,
     local.saml_idp_metadata_url_secret,
     local.smtp_password_secret,
-    local.llm_federation_keyring_secret
+    local.workload_identity_keyring_secret
   )
 
   tracecat_ui_secrets = var.ui_legacy_service_key_enabled ? [

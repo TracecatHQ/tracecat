@@ -1,7 +1,7 @@
-"""Add platform-wide LLM federation signing keys table.
+"""Add platform-wide workload identity signing keys table.
 
-Expand-only: creates ``llm_federation_signing_key`` for persisting wrapped and
-MAC-authenticated RS256 signing keys with rotation overlap (``staged`` ->
+Expand-only: creates ``workload_identity_signing_key`` for persisting wrapped
+and MAC-authenticated RS256 signing keys with rotation overlap (``staged`` ->
 ``active`` -> ``retiring`` -> ``retired``). Existing app versions do not read
 this table.
 
@@ -25,7 +25,7 @@ depends_on: str | Sequence[str] | None = None
 
 def upgrade() -> None:
     op.create_table(
-        "llm_federation_signing_key",
+        "workload_identity_signing_key",
         sa.Column("id", postgresql.UUID(as_uuid=True), nullable=False),
         sa.Column("kid", sa.String(length=128), nullable=False),
         sa.Column(
@@ -52,29 +52,31 @@ def upgrade() -> None:
         ),
         sa.CheckConstraint(
             "(status = 'retired') = (encrypted_private_key IS NULL)",
-            name=op.f("ck_llm_federation_signing_key_private_key_cleared_on_retire"),
+            name=op.f("ck_workload_identity_signing_key_private_key_cleared_on_retire"),
         ),
         sa.CheckConstraint(
             "(status = 'retired') = (public_jwk IS NULL)",
-            name=op.f("ck_llm_federation_signing_key_public_jwk_cleared_on_retire"),
+            name=op.f("ck_workload_identity_signing_key_public_jwk_cleared_on_retire"),
         ),
         sa.CheckConstraint(
             "(status = 'retired') = (integrity_mac IS NULL)",
-            name=op.f("ck_llm_federation_signing_key_integrity_mac_cleared_on_retire"),
+            name=op.f(
+                "ck_workload_identity_signing_key_integrity_mac_cleared_on_retire"
+            ),
         ),
-        sa.PrimaryKeyConstraint("id", name=op.f("pk_llm_federation_signing_key")),
-        sa.UniqueConstraint("kid", name=op.f("uq_llm_federation_signing_key_kid")),
+        sa.PrimaryKeyConstraint("id", name=op.f("pk_workload_identity_signing_key")),
+        sa.UniqueConstraint("kid", name=op.f("uq_workload_identity_signing_key_kid")),
     )
     op.create_index(
-        "uq_llm_federation_signing_key_active",
-        "llm_federation_signing_key",
+        "uq_workload_identity_signing_key_active",
+        "workload_identity_signing_key",
         ["status"],
         unique=True,
         postgresql_where=sa.text("status = 'active'"),
     )
     op.create_index(
-        "uq_llm_federation_signing_key_staged",
-        "llm_federation_signing_key",
+        "uq_workload_identity_signing_key_staged",
+        "workload_identity_signing_key",
         ["status"],
         unique=True,
         postgresql_where=sa.text("status = 'staged'"),
@@ -83,11 +85,11 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.drop_index(
-        "uq_llm_federation_signing_key_staged",
-        table_name="llm_federation_signing_key",
+        "uq_workload_identity_signing_key_staged",
+        table_name="workload_identity_signing_key",
     )
     op.drop_index(
-        "uq_llm_federation_signing_key_active",
-        table_name="llm_federation_signing_key",
+        "uq_workload_identity_signing_key_active",
+        table_name="workload_identity_signing_key",
     )
-    op.drop_table("llm_federation_signing_key")
+    op.drop_table("workload_identity_signing_key")

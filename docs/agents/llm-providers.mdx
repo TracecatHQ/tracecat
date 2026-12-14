@@ -67,8 +67,8 @@ Register this issuer with the provider:
 
 | Setting | Value |
 | --- | --- |
-| Issuer URL | `<your Tracecat API URL>/oauth/llm-federation` |
-| JWKS URL | `<your Tracecat API URL>/oauth/llm-federation/.well-known/jwks.json` |
+| Issuer URL | `<your Tracecat API URL>/oauth/workload-identity` |
+| JWKS URL | `<your Tracecat API URL>/oauth/workload-identity/.well-known/jwks.json` |
 | Subject (`sub`) | `organization:<organization-id>` |
 
 The JWT also carries `organization_id` and, for runs in a workspace, `workspace_id` claims. Control which workspaces can use the provider's models with model access in Tracecat. Its audience is `https://api.openai.com/v1` for OpenAI, `https://api.anthropic.com` for Anthropic, and `api://AzureADTokenExchange` for Azure.
@@ -89,7 +89,7 @@ Saving workload identity removes the provider's stored API key, Entra token, and
 
 ### Rotating signing keys
 
-Tracecat generates and persists an RS256 signing key automatically on first boot, wrapped and authenticated under `TRACECAT__LLM_FEDERATION_KEYRING` (see [LLM federation keyring](/self-hosting/security#llm-federation-keyring) for setup, fallback behavior, and wrapping-key rotation).
+Tracecat generates and persists an RS256 signing key automatically on first boot, wrapped and authenticated under `TRACECAT__WORKLOAD_IDENTITY_KEYRING` (see [Workload identity keyring](/self-hosting/security#workload-identity-keyring) for setup, fallback behavior, and wrapping-key rotation).
 
 To rotate the OIDC signing keypair with zero-downtime overlap, run the key CLI in the `api` environment:
 
@@ -101,7 +101,7 @@ python -m tracecat.agent.federation.cli promote
 python -m tracecat.agent.federation.cli retire
 ```
 
-Use `python -m tracecat.agent.federation.cli status` to inspect current keys, and `python -m tracecat.agent.federation.cli rewrap` after rotating `TRACECAT__LLM_FEDERATION_KEYRING`. Retiring a key removes it from the JWKS and erases its stored private key, public JWK, and integrity MAC.
+Use `python -m tracecat.agent.federation.cli status` to inspect current keys, and `python -m tracecat.agent.federation.cli rewrap` after rotating `TRACECAT__WORKLOAD_IDENTITY_KEYRING`. Retiring a key removes it from the JWKS and erases its stored private key, public JWK, and integrity MAC.
 
 <Warning>
   Any organization that pasted the key set manually into its provider using **Copy JWKS** must re-copy and paste the updated JWKS after `stage` and before `promote`, or its token exchanges will fail once the new key becomes active.

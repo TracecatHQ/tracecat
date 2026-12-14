@@ -91,9 +91,9 @@ from tracecat.agent.federation.internal_router import (
     router as llm_federation_internal_router,
 )
 from tracecat.agent.federation.keys import (
-    warm_signing_key_on_startup as warm_llm_federation_signing_key,
+    warm_signing_key_on_startup as warm_workload_identity_signing_key,
 )
-from tracecat.agent.federation.router import router as llm_federation_router
+from tracecat.agent.federation.router import router as workload_identity_router
 from tracecat.agent.federation.schemas import FederatedErrorDetail
 from tracecat.agent.folders.router import router as agent_folders_router
 from tracecat.agent.peers.router import router as agent_peer_groups_router
@@ -356,7 +356,7 @@ async def lifespan(app: FastAPI):
 
     async with get_async_session_bypass_rls_context_manager() as session:
         await setup_rbac_defaults(session)
-    await warm_llm_federation_signing_key()
+    await warm_workload_identity_signing_key()
 
     # All in-process background tasks run under a lifespan-owned supervisor.
     # On SIGTERM, uvicorn drains ASGI requests but not these tasks; the
@@ -736,7 +736,7 @@ def federation_signing_key_exception_handler(
 ) -> Response:
     """Handle FederationSigningKeyError with a typed 503 instead of a 500."""
     logger.warning(
-        "LLM federation signing key unavailable",
+        "Workload identity signing key unavailable",
         error=str(exc),
         path=redact_url_secrets(request.url.path),
         **build_request_log_context(request),
@@ -1257,7 +1257,7 @@ def create_app(**kwargs) -> FastAPI:
     _include_workspace_scoped_router(app, providers_router)
     _include_workspace_scoped_router(app, mcp_router)
     app.include_router(mcp_oidc_router)
-    app.include_router(llm_federation_router)
+    app.include_router(workload_identity_router)
     app.include_router(llm_federation_internal_router)
     app.include_router(feature_flags_router)
     app.include_router(vcs_router)

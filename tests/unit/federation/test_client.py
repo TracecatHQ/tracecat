@@ -131,7 +131,7 @@ def _refuse(_: httpx.Request) -> httpx.Response:
                 json={
                     "detail": {
                         "kind": "signing_key_unavailable",
-                        "message": "Failed to decrypt LLM federation signing key.",
+                        "message": "Failed to decrypt workload identity signing key.",
                     }
                 },
             ),

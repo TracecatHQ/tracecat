@@ -10,7 +10,7 @@ from tracecat.agent.federation.keys import get_active_signing_key
 from tracecat.config import TRACECAT__PUBLIC_API_URL
 from tracecat.identifiers import OrganizationID, WorkspaceID
 
-ISSUER_PATH_PREFIX = "/oauth/llm-federation"
+ISSUER_PATH_PREFIX = "/oauth/workload-identity"
 ASSERTION_LIFETIME_SECONDS = 5 * 60
 
 

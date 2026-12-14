@@ -118,7 +118,7 @@ class FederatedCredentialRouteError(Exception):
 
 
 class FederationSigningKeyError(RuntimeError):
-    """The persisted LLM federation signing key could not be decrypted or loaded."""
+    """The persisted workload identity signing key could not be decrypted or loaded."""
 
 
 class ProviderFederationSettingsError(ValueError):

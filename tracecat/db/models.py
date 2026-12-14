@@ -1355,17 +1355,17 @@ class TunnelCA(TimestampMixin, Base):
     encrypted_private_key: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
 
 
-class LLMFederationSigningKey(TimestampMixin, Base):
-    """Platform-wide RS256 signing keys for LLM workload identity federation.
+class WorkloadIdentitySigningKey(TimestampMixin, Base):
+    """Platform-wide RS256 signing keys for Tracecat's workload identity OIDC issuer.
 
     Keys move through ``staged`` -> ``active`` -> ``retiring`` -> ``retired`` so
     providers can cache a new public JWK before cutover and verify in-flight
     assertions after it. Private keys are wrapped and published rows are
-    MAC-authenticated under the API-only federation keyring, and all key
+    MAC-authenticated under the API-only workload identity keyring, and all key
     material is cleared on retirement.
     """
 
-    __tablename__ = "llm_federation_signing_key"
+    __tablename__ = "workload_identity_signing_key"
     __table_args__ = (
         CheckConstraint(
             "(status = 'retired') = (encrypted_private_key IS NULL)",
@@ -1380,13 +1380,13 @@ class LLMFederationSigningKey(TimestampMixin, Base):
             name="integrity_mac_cleared_on_retire",
         ),
         Index(
-            "uq_llm_federation_signing_key_active",
+            "uq_workload_identity_signing_key_active",
             "status",
             unique=True,
             postgresql_where=text("status = 'active'"),
         ),
         Index(
-            "uq_llm_federation_signing_key_staged",
+            "uq_workload_identity_signing_key_staged",
             "status",
             unique=True,
             postgresql_where=text("status = 'staged'"),

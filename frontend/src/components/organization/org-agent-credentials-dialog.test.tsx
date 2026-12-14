@@ -88,7 +88,7 @@ const OPENAI_PROVIDER_CONFIG = {
 }
 
 const WORKLOAD_IDENTITY_SETUP = {
-  issuer_url: "https://api.example.com/oauth/llm-federation",
+  issuer_url: "https://api.example.com/oauth/workload-identity",
   subject: "organization:00000000-0000-4000-8000-000000000001",
   audience: "https://api.openai.com/v1",
   jwks_keys: [{ kty: "EC", crv: "P-256", kid: "kid-1" }],

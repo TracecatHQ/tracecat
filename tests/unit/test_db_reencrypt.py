@@ -43,9 +43,9 @@ NOT_DB_ENCRYPTED_BINARY_COLUMNS = {
     "webauthn_credential.credential_id",
     "webauthn_credential.public_key",
     "agent_session_history.raw_session_line",
-    # Wrapped under the API-only TRACECAT__LLM_FEDERATION_KEYRING; re-wrapped via
+    # Wrapped under the API-only TRACECAT__WORKLOAD_IDENTITY_KEYRING; re-wrapped via
     # `python -m tracecat.agent.federation.cli rewrap`.
-    "llm_federation_signing_key.encrypted_private_key",
+    "workload_identity_signing_key.encrypted_private_key",
 }
 
 FERNET = DBEncryptionAlgorithm.FERNET

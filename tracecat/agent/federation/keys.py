@@ -1,4 +1,4 @@
-"""Storage, lifecycle state changes, and caching for LLM federation RS256 keys."""
+"""Storage, lifecycle state changes, and caching for workload identity RS256 keys."""
 
 from __future__ import annotations
 
@@ -38,15 +38,16 @@ from tracecat.agent.federation.keyring import (
 )
 from tracecat.db.engine import get_async_session_bypass_rls_context_manager
 from tracecat.db.locks import derive_lock_key_from_parts, pg_advisory_xact_lock
-from tracecat.db.models import LLMFederationSigningKey
+from tracecat.db.models import WorkloadIdentitySigningKey
 from tracecat.logger import logger
 
 SIGNING_ALGORITHM: Final[str] = "RS256"
 _RSA_KEY_BITS: Final[int] = 2048
 _RSA_PUBLIC_EXPONENT: Final[int] = 65537
 _CACHE_TTL_SECONDS: Final[float] = 60.0
+# Immutable once deployed: changing this changes the PostgreSQL advisory lock id.
 _SIGNING_KEY_LOCK_KEY: Final[int] = derive_lock_key_from_parts(
-    "tracecat.llm_federation.signing_key"
+    "tracecat.workload_identity.signing_key"
 )
 
 
@@ -126,9 +127,9 @@ def _build_key_row(
     status: SigningKeyStatus,
     keyring: FederationWrappingKeyring,
     activated_at: datetime | None = None,
-) -> tuple[LLMFederationSigningKey, SigningKey]:
+) -> tuple[WorkloadIdentitySigningKey, SigningKey]:
     kid = public_jwk["kid"]
-    row = LLMFederationSigningKey(
+    row = WorkloadIdentitySigningKey(
         id=uuid.uuid4(),
         kid=kid,
         public_jwk=public_jwk,
@@ -150,7 +151,7 @@ def _build_key_row(
 
 
 def _set_row_status(
-    row: LLMFederationSigningKey,
+    row: WorkloadIdentitySigningKey,
     status: SigningKeyStatus,
     *,
     public_jwk: Mapping[str, str],
@@ -176,7 +177,7 @@ def _decrypt_private_key(
         loaded = serialization.load_pem_private_key(pem_bytes, password=None)
     except (ValueError, TypeError) as exc:
         raise FederationSigningKeyError(
-            f"Failed to load LLM federation signing key {kid}."
+            f"Failed to load workload identity signing key {kid}."
         ) from exc
     if not isinstance(loaded, RSAPrivateKey):
         raise FederationSigningKeyError(
@@ -186,7 +187,7 @@ def _decrypt_private_key(
 
 
 async def _load_signing_key_from_row(
-    row: LLMFederationSigningKey, *, keyring: FederationWrappingKeyring
+    row: WorkloadIdentitySigningKey, *, keyring: FederationWrappingKeyring
 ) -> SigningKey:
     global _last_loaded_active
     encrypted_private_key, public_jwk = require_authentic_row(row, keyring=keyring)
@@ -208,11 +209,11 @@ async def _load_signing_key_from_row(
     return loaded
 
 
-async def _query_active_row(session: AsyncSession) -> LLMFederationSigningKey | None:
+async def _query_active_row(session: AsyncSession) -> WorkloadIdentitySigningKey | None:
     return (
         await session.execute(
-            select(LLMFederationSigningKey).where(
-                LLMFederationSigningKey.status == SigningKeyStatus.ACTIVE,
+            select(WorkloadIdentitySigningKey).where(
+                WorkloadIdentitySigningKey.status == SigningKeyStatus.ACTIVE,
             )
         )
     ).scalar_one_or_none()
@@ -224,15 +225,15 @@ async def _query_published_jwks(
     rows = (
         await session.execute(
             select(
-                LLMFederationSigningKey.kid,
-                LLMFederationSigningKey.status,
-                LLMFederationSigningKey.public_jwk,
-                LLMFederationSigningKey.integrity_mac,
+                WorkloadIdentitySigningKey.kid,
+                WorkloadIdentitySigningKey.status,
+                WorkloadIdentitySigningKey.public_jwk,
+                WorkloadIdentitySigningKey.integrity_mac,
             )
-            .where(LLMFederationSigningKey.status != SigningKeyStatus.RETIRED)
+            .where(WorkloadIdentitySigningKey.status != SigningKeyStatus.RETIRED)
             .order_by(
-                LLMFederationSigningKey.created_at.asc(),
-                LLMFederationSigningKey.kid.asc(),
+                WorkloadIdentitySigningKey.created_at.asc(),
+                WorkloadIdentitySigningKey.kid.asc(),
             )
         )
     ).all()
@@ -250,7 +251,7 @@ async def _query_published_jwks(
             keyring=keyring,
         ):
             logger.error(
-                "Ignoring LLM federation signing key row with invalid integrity MAC",
+                "Ignoring workload identity signing key row with invalid integrity MAC",
                 kid=kid,
                 status=status,
             )
@@ -263,7 +264,7 @@ async def _query_published_jwks(
     if active_jwk is None:
         if saw_active_row:
             raise FederationSigningKeyError(
-                "Active LLM federation signing key failed integrity verification."
+                "Active workload identity signing key failed integrity verification."
             )
         return None
     return (active_jwk, *others)
@@ -291,7 +292,7 @@ async def _create_initial_signing_key_locked(
         writer.add(row)
         await writer.commit()
         logger.error(
-            "No active LLM federation signing key found; generated new active signing key",
+            "No active workload identity signing key found; generated new active signing key",
             kid=signing_key.kid,
         )
         return signing_key
@@ -331,23 +332,23 @@ def clear_signing_key_cache() -> None:
 async def warm_signing_key_on_startup() -> None:
     """Best-effort startup warm so missing or corrupt keys never crash-loop the API."""
     if (
-        not config.TRACECAT__LLM_FEDERATION_KEYRING
+        not config.TRACECAT__WORKLOAD_IDENTITY_KEYRING
         and not config.TRACECAT__EE_MULTI_TENANT
     ):
         logger.warning(
-            "TRACECAT__LLM_FEDERATION_KEYRING is not set; falling back to "
-            "TRACECAT__DB_ENCRYPTION_KEY for LLM federation signing keys in "
-            "single-tenant mode. Set TRACECAT__LLM_FEDERATION_KEYRING on the "
-            "API service to isolate federation signing keys from other services."
+            "TRACECAT__WORKLOAD_IDENTITY_KEYRING is not set; falling back to "
+            "TRACECAT__DB_ENCRYPTION_KEY for workload identity signing keys in "
+            "single-tenant mode. Set TRACECAT__WORKLOAD_IDENTITY_KEYRING on the "
+            "API service to isolate workload identity signing keys from other services."
         )
     try:
         keyring = resolve_wrapping_keyring()
         if (
-            config.TRACECAT__LLM_FEDERATION_KEYRING
+            config.TRACECAT__WORKLOAD_IDENTITY_KEYRING
             and DB_FALLBACK_KEY_ID in keyring.keys
         ):
             logger.error(
-                "TRACECAT__LLM_FEDERATION_KEYRING still contains 'db-fallback'; "
+                "TRACECAT__WORKLOAD_IDENTITY_KEYRING still contains 'db-fallback'; "
                 "other services holding TRACECAT__DB_ENCRYPTION_KEY can forge "
                 "signing key row MACs until you finish rotating and remove it.",
                 key_id=DB_FALLBACK_KEY_ID,
@@ -356,8 +357,8 @@ async def warm_signing_key_on_startup() -> None:
         await get_published_jwks()
     except FederationSigningKeyError:
         logger.exception(
-            "Failed to load LLM federation signing key on startup; "
-            "federated credential exchanges will fail until repaired"
+            "Failed to load workload identity signing key on startup; "
+            "workload identity exchanges will fail until repaired"
         )
 
 
@@ -368,8 +369,8 @@ async def list_signing_key_statuses(
     rows = (
         (
             await session.execute(
-                select(LLMFederationSigningKey).order_by(
-                    LLMFederationSigningKey.created_at.asc()
+                select(WorkloadIdentitySigningKey).order_by(
+                    WorkloadIdentitySigningKey.created_at.asc()
                 )
             )
         )
@@ -400,8 +401,8 @@ async def stage_signing_key(session: AsyncSession) -> SigningKey:
     await pg_advisory_xact_lock(session, _SIGNING_KEY_LOCK_KEY)
     existing_staged = (
         await session.execute(
-            select(LLMFederationSigningKey.kid).where(
-                LLMFederationSigningKey.status == SigningKeyStatus.STAGED,
+            select(WorkloadIdentitySigningKey.kid).where(
+                WorkloadIdentitySigningKey.status == SigningKeyStatus.STAGED,
             )
         )
     ).scalar_one_or_none()
@@ -431,8 +432,8 @@ async def promote_staged_signing_key(session: AsyncSession) -> SigningKey:
     await pg_advisory_xact_lock(session, _SIGNING_KEY_LOCK_KEY)
     staged_row = (
         await session.execute(
-            select(LLMFederationSigningKey).where(
-                LLMFederationSigningKey.status == SigningKeyStatus.STAGED,
+            select(WorkloadIdentitySigningKey).where(
+                WorkloadIdentitySigningKey.status == SigningKeyStatus.STAGED,
             )
         )
     ).scalar_one_or_none()
@@ -469,11 +470,11 @@ async def retire_signing_key(
     Caller owns the transaction commit.
     """
     await pg_advisory_xact_lock(session, _SIGNING_KEY_LOCK_KEY)
-    stmt = select(LLMFederationSigningKey).where(
-        LLMFederationSigningKey.status == SigningKeyStatus.RETIRING,
+    stmt = select(WorkloadIdentitySigningKey).where(
+        WorkloadIdentitySigningKey.status == SigningKeyStatus.RETIRING,
     )
     if kid is not None:
-        stmt = stmt.where(LLMFederationSigningKey.kid == kid)
+        stmt = stmt.where(WorkloadIdentitySigningKey.kid == kid)
     rows = (await session.execute(stmt)).scalars().all()
     if kid is not None and not rows:
         raise ValueError(f"No retiring signing key found with kid {kid!r}.")
@@ -504,9 +505,9 @@ async def rewrap_signing_keys(
     rows = (
         (
             await session.execute(
-                select(LLMFederationSigningKey)
-                .where(LLMFederationSigningKey.status != SigningKeyStatus.RETIRED)
-                .order_by(LLMFederationSigningKey.created_at.asc())
+                select(WorkloadIdentitySigningKey)
+                .where(WorkloadIdentitySigningKey.status != SigningKeyStatus.RETIRED)
+                .order_by(WorkloadIdentitySigningKey.created_at.asc())
             )
         )
         .scalars()

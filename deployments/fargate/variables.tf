@@ -511,9 +511,9 @@ variable "smtp_password_arn" {
 
 # LLM workload identity federation (API service only)
 
-variable "llm_federation_keyring_arn" {
+variable "workload_identity_keyring_arn" {
   type        = string
-  description = "The ARN of the optional API-only secret containing the JSON keyring for LLM federation signing keys"
+  description = "The ARN of the optional API-only secret containing the JSON keyring for workload identity signing keys"
   default     = null
 }
 
