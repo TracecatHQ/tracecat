@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal
 from uuid import UUID
 
-import orjson
+import meteorjson as orjson
 from pydantic_core import to_jsonable_python
 
 from tracecat_registry import types
