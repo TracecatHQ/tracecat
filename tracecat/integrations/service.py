@@ -1278,12 +1278,13 @@ class IntegrationService(BaseWorkspaceService):
                 oauth_resource=oauth_resource,
                 allowed_endpoint_hosts=stored_hosts,
             )
-        except (httpx.HTTPError, InsecureOAuthEndpointError, ValueError):
+        except (httpx.HTTPError, InsecureOAuthEndpointError, ValueError) as exc:
             self.logger.debug(
                 "Could not discover token auth methods for stored MCP OAuth endpoints",
-                server_uri=server_uri,
-                exc_info=True,
+                error_type=type(exc).__name__,
             )
+            return endpoints.token_methods
+        if discovered.token_endpoint != endpoints.token_endpoint:
             return endpoints.token_methods
         return discovered.token_methods
 
@@ -2800,6 +2801,13 @@ class IntegrationService(BaseWorkspaceService):
                 token_endpoint or integration.token_endpoint or resolved_token,
                 field_name="token_endpoint",
             )
+
+            if (
+                client_id is not None
+                or client_secret is not None
+                or token_endpoint is not None
+            ):
+                integration.token_endpoint_auth_method = None
 
             if requested_scopes is not None:
                 integration.requested_scopes = (

@@ -5606,6 +5606,99 @@ class TestMCPProviderOAuth:
         assert oauth_integration is not None
         assert oauth_integration.token_endpoint_auth_method == "client_secret_post"
 
+    async def test_reconnect_legacy_row_ignores_discovered_methods_for_other_token_endpoint(
+        self,
+        integration_service: IntegrationService,
+        session: AsyncSession,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Discovered token auth methods are ignored when token_endpoint differs."""
+        await _seed_service_user(session, integration_service)
+        provider_key = ProviderKey(
+            id="custom_mcp_reconnect_mismatched_endpoint",
+            grant_type=OAuthGrantType.AUTHORIZATION_CODE,
+        )
+        integration = await integration_service.store_provider_config(
+            provider_key=provider_key,
+            client_id="stored-client",
+            client_secret=SecretStr("stored-secret"),
+            authorization_endpoint="https://custom-auth.example.test/oauth/authorize",
+            token_endpoint="https://custom-auth.example.test/oauth/token",
+        )
+        mcp_integration = MCPIntegration(
+            workspace_id=integration_service.workspace_id,
+            name="Mismatched Endpoint MCP",
+            slug="mismatched-endpoint-mcp",
+            server_type="http",
+            server_uri="https://api.example.test/mcp",
+            auth_type=MCPAuthType.OAUTH2,
+            oauth_integration_id=integration.id,
+        )
+        session.add(mcp_integration)
+        await session.commit()
+
+        async def fake_discover(
+            *,
+            server_uri: str,
+            oauth_resource: str | None = None,
+            allowed_endpoint_hosts: frozenset[str] = frozenset(),
+        ) -> integration_service_module.MCPOAuthDiscoveryEndpoints:
+            return integration_service_module.MCPOAuthDiscoveryEndpoints(
+                authorization_endpoint="https://other-auth.example.test/oauth/authorize",
+                token_endpoint="https://other-auth.example.test/oauth/token",
+                token_methods=["client_secret_post"],
+                registration_endpoint=None,
+                resource=server_uri,
+            )
+
+        _patch_mcp_oauth_client(monkeypatch)
+        monkeypatch.setattr(
+            integration_service, "_discover_mcp_oauth_endpoints", fake_discover
+        )
+
+        result = await integration_service._start_existing_custom_mcp_oauth(
+            mcp_integration=mcp_integration
+        )
+        assert result is not None
+        assert result.oauth_connect is not None
+        state_id = uuid.UUID(
+            parse_qs(urlparse(result.oauth_connect.auth_url).query)["state"][0]
+        )
+        oauth_state = await session.get(OAuthStateDB, state_id)
+        assert oauth_state is not None
+        callback_state = integration_service._decode_mcp_oauth_callback_state(
+            oauth_state.code_verifier
+        )
+        assert callback_state.token_auth_method == "client_secret_basic"
+
+    async def test_store_provider_config_clears_stale_token_auth_method_on_client_update(
+        self,
+        integration_service: IntegrationService,
+        session: AsyncSession,
+    ) -> None:
+        """Updating client credentials or token_endpoint clears persisted auth method."""
+        provider_key = ProviderKey(
+            id="custom_mcp_clear_stale_auth_method",
+            grant_type=OAuthGrantType.AUTHORIZATION_CODE,
+        )
+        integration = await integration_service.store_provider_config(
+            provider_key=provider_key,
+            client_id="old-client",
+            client_secret=SecretStr("old-secret"),
+            authorization_endpoint="https://auth.example.test/oauth/authorize",
+            token_endpoint="https://auth.example.test/oauth/token",
+        )
+        integration.token_endpoint_auth_method = "client_secret_post"
+        session.add(integration)
+        await session.commit()
+
+        updated = await integration_service.store_provider_config(
+            provider_key=provider_key,
+            client_id="new-client",
+            client_secret=SecretStr("new-secret"),
+        )
+        assert updated.token_endpoint_auth_method is None
+
     async def _store_expired_mcp_integration(
         self,
         integration_service: IntegrationService,
