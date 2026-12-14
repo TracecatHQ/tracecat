@@ -3,9 +3,9 @@
 __version__ = "1.0.0"
 __pep440_version__ = "1.0.0"
 
+import importlib
 from typing import TYPE_CHECKING
 
-from tracecat_registry import types
 from tracecat_registry import ctx as ctx
 from tracecat_registry._internal import exceptions, registry, secrets
 from tracecat_registry._internal.exceptions import (
@@ -16,6 +16,7 @@ from tracecat_registry._internal.exceptions import (
 from tracecat_registry._internal.logger import logger
 
 if TYPE_CHECKING:
+    from tracecat_registry import types as types
     from tracecat_registry._internal.models import (
         RegistryOAuthSecret,
         RegistrySecret,
@@ -23,9 +24,9 @@ if TYPE_CHECKING:
         RegistrySecretTypeValidator,
     )
 
-# Building the secret models costs ~75 ms of pydantic schema work. Every
-# sandboxed action imports this package at startup, most without declaring
-# secrets, so load the models on first access instead.
+# Building the secret models costs ~75 ms of pydantic schema work, and
+# types.py defines 1,000+ lines of SDK TypedDicts (+ uuid/datetime) unused by
+# built-in actions. Defer both to first access.
 _LAZY_MODEL_NAMES = frozenset(
     {
         "RegistryOAuthSecret",
@@ -42,6 +43,10 @@ def __getattr__(name: str) -> object:
 
         # getattr: the name is only known at runtime (PEP 562 lazy export).
         return getattr(models, name)
+    if name == "types":
+        mod = importlib.import_module("tracecat_registry.types")
+        globals()["types"] = mod
+        return mod
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 

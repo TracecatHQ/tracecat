@@ -2,25 +2,24 @@
 # WARNING: Do not import __future__ annotations from typing
 # Causes class types to resolve as strings, breaking TypedDict runtime behavior
 
-from collections.abc import Callable
 import base64
 import binascii
-from pathlib import Path
 import tempfile
+from collections.abc import Callable
+from dataclasses import dataclass
 from json import JSONDecodeError
-from typing import Annotated, Any, Literal, NotRequired, Required, TypedDict
+from pathlib import Path
+from typing import (
+    Annotated,
+    Any,
+    Literal,
+    NotRequired,
+    Required,
+    TypedDict,
+)
 
 import httpx
-from pydantic import BaseModel, ConfigDict, HttpUrl
-from tenacity import (
-    retry,
-    retry_if_result,
-    stop_after_attempt,
-    stop_never,
-    wait_exponential,
-    wait_fixed,
-)
-import yaml
+from pydantic import HttpUrl
 from typing_extensions import Doc
 
 from tracecat_registry import RegistrySecret, registry, secrets
@@ -46,7 +45,8 @@ class FileUploadData(TypedDict):
     content_type: NotRequired[str | None]  # Optional MIME type (e.g., "image/png")
 
 
-class ParsedFileInput(BaseModel):
+@dataclass(slots=True)
+class ParsedFileInput:
     """Parsed file input with extracted components."""
 
     filename: str
@@ -54,16 +54,12 @@ class ParsedFileInput(BaseModel):
     content_type: str | None = None
 
 
-class ValidatedFile(BaseModel):
+@dataclass(slots=True)
+class ValidatedFile:
     """Validated and processed file ready for upload."""
 
     sanitized_filename: str
     decoded_content: bytes
-
-    model_config = ConfigDict(
-        # Allow bytes type
-        arbitrary_types_allowed=True
-    )
 
 
 Files = Annotated[
@@ -312,6 +308,8 @@ def _try_parse_response_data(response: httpx.Response) -> str | dict[str, Any]:
 def _format_response_data(response: httpx.Response) -> str:
     data = _try_parse_response_data(response)
     if isinstance(data, dict):
+        import yaml  # Lazy import: avoid PyYAML startup cost unless formatting an HTTP error
+
         return yaml.dump(data)
     return str(data)
 
@@ -775,6 +773,15 @@ async def http_poll(
     retry_codes = poll_retry_codes
     if isinstance(retry_codes, int):
         retry_codes = [retry_codes]
+
+    from tenacity import (  # Lazy import: only needed by http_poll, not http_request
+        retry,
+        retry_if_result,
+        stop_after_attempt,
+        stop_never,
+        wait_exponential,
+        wait_fixed,
+    )
 
     predicate = build_safe_lambda(poll_condition) if poll_condition else None
 
