@@ -54,6 +54,7 @@ describe("AgentChannelsPanel", () => {
     expect(await screen.findByText("Legacy Slack panel")).toBeInTheDocument()
     expect(screen.queryByText("Upgrade to channel bots")).toBeNull()
     expect(api.listBots).not.toHaveBeenCalled()
+    expect(api.listLegacyTokens).not.toHaveBeenCalled()
   })
 
   it("renders the bot panel with the preview entitlement when no legacy token is active", async () => {
@@ -82,7 +83,7 @@ describe("AgentChannelsPanel", () => {
     ],
     ["only the preview entitlement", { agent_channels_preview: true }],
   ])(
-    "renders the upgrade banner, legacy card, and channel bots together when active (%s)",
+    "renders the legacy card and channel bots together when active (%s)",
     async (_label, entitlements) => {
       serveEntitlements(entitlements)
       serveLegacyTokens([legacySlackToken()])

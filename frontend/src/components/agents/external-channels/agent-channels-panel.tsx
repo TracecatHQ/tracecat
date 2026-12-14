@@ -79,7 +79,7 @@ export function AgentChannelsPanel({
   if (!previewEnabled) {
     return <SlackChannelPanel workspaceId={workspaceId} preset={preset} />
   }
-  // Wait for the legacy check so the upgrade banner doesn't pop in after bots render.
+  // Wait for the legacy check so the legacy card doesn't pop in above bots.
   if (tokensIsLoading) {
     return <CenteredSpinner />
   }

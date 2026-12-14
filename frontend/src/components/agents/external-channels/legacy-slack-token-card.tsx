@@ -80,8 +80,9 @@ export function LegacySlackTokenCard({
         <div className="flex items-center gap-4 text-xs">
           <Button
             type="button"
+            size="sm"
             variant="link"
-            className="h-auto p-0 text-xs text-muted-foreground"
+            className="h-auto px-0 text-xs text-muted-foreground"
             onClick={() =>
               void rotateChannelToken({ tokenId: token.id }).catch(
                 () => undefined
@@ -102,8 +103,9 @@ export function LegacySlackTokenCard({
           >
             <Button
               type="button"
+              size="sm"
               variant="link"
-              className="h-auto p-0 text-xs text-muted-foreground"
+              className="h-auto px-0 text-xs text-destructive hover:text-destructive"
               disabled={disabled}
             >
               Disconnect
