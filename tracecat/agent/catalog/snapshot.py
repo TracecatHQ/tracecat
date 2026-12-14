@@ -65,7 +65,7 @@ class ResolvedModelProfile:
         return self.base_model
 
 
-_NON_FLAT_PRICE_KEYS = frozenset({"schedule", "input_image_rates", "thinking_rates"})
+_CONDITIONAL_PRICE_KEYS = frozenset({"schedule", "input_image_rates", "thinking_rates"})
 
 
 def max_input_tokens(facts: ModelFacts) -> int | None:
@@ -170,11 +170,11 @@ def _parse_price(raw: object) -> dict[str, float] | None:
         raise ValueError(
             f"Expected price mapping in bundled snapshot, got {type(raw).__name__}"
         )
+    if any(key in _CONDITIONAL_PRICE_KEYS for key in raw):
+        # The runtime prices only flat per-token rates; leave conditional entries unpriced.
+        return None
     prices: dict[str, float] = {}
     for key, value in raw.items():
-        if key in _NON_FLAT_PRICE_KEYS:
-            # Time-of-day schedules and nested modality/thinking sub-tables are not flat per-token rates.
-            continue
         validated = validate_rate_value(value) if isinstance(key, str) else None
         if validated is None:
             raise ValueError(

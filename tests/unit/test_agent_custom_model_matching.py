@@ -629,6 +629,34 @@ def test_unpriceable_multi_threshold_entry_shows_no_price_and_resolves_no_rates(
 
 
 @pytest.mark.parametrize(
+    "match_id",
+    [
+        pytest.param("tokenharbor:deepseek-v4-flash", id="schedule"),
+        pytest.param("qiniu-ai:qwen3-32b", id="thinking-rates"),
+        pytest.param("decisionmodels:s1-vision", id="input-image-rates"),
+    ],
+)
+def test_conditional_price_entries_are_left_unpriced(match_id: str) -> None:
+    profile = resolve_match_target_profile(match_id)
+    assert profile is not None
+    assert profile.price is None
+
+    candidate = candidate_from_profile(profile)
+    assert candidate.input_cost_per_token is None
+    assert candidate.output_cost_per_token is None
+    assert candidate.has_long_context_pricing is False
+
+    facts = resolve_catalog_row_facts(
+        {"id": "alias"},
+        organization_id="org-1",
+        model_provider="custom-model-provider",
+        matched_model_id=profile.match_id,
+    )
+    assert facts.price_rates is None
+    assert facts.max_input_tokens is not None
+
+
+@pytest.mark.parametrize(
     ("metadata", "expected"),
     [
         pytest.param(
