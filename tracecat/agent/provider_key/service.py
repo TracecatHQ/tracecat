@@ -18,6 +18,7 @@ from tracecat.agent.exceptions import (
     ProviderKeyAlreadyBoundError,
     ProviderKeyNameTakenError,
 )
+from tracecat.agent.gateway_providers import CUSTOM_MODEL_PROVIDER_SLUG
 from tracecat.agent.provider.service import check_provider_key
 from tracecat.agent.provider_key.schemas import (
     AgentProviderKeyBindingCreate,
@@ -62,8 +63,17 @@ _FALLBACK_WORKSPACE_CONSTRAINT = (
 _UNDECRYPTABLE_ERRORS = (InvalidToken, ValidationError, ValueError)
 
 
+def _validate_key_provider(provider: str) -> None:
+    if provider == CUSTOM_MODEL_PROVIDER_SLUG:
+        raise TracecatValidationError(
+            "Custom model providers are configured per model in the catalog, "
+            "not as provider keys."
+        )
+
+
 def _validate_credentials(provider: str, credentials: Mapping[str, str]) -> None:
     """Check credential keys against the provider's credential fields."""
+    _validate_key_provider(provider)
     if (config := PROVIDER_CREDENTIAL_CONFIGS.get(provider)) is None:
         raise TracecatValidationError(f"Unknown provider {provider!r}")
     if unknown := sorted(credentials.keys() - {f.key for f in config.fields}):
@@ -170,9 +180,9 @@ class AgentProviderKeyService(BaseOrgService):
         """Flush a created or updated key, mapping a duplicate name to a conflict."""
         provider, name = key.provider, key.name
         try:
-            await self.session.flush()
+            async with self.session.begin_nested():
+                await self.session.flush()
         except IntegrityError as e:
-            await self.session.rollback()
             if is_unique_violation(e, _KEY_NAME_CONSTRAINT):
                 raise ProviderKeyNameTakenError(
                     f"A {provider} key named {name!r} already exists"
@@ -213,7 +223,6 @@ class AgentProviderKeyService(BaseOrgService):
         )
         self.session.add(key)
         await self._flush_key(key)
-        await self.session.commit()
         await self.session.refresh(key)
         return _key_read(key)
 
@@ -239,7 +248,6 @@ class AgentProviderKeyService(BaseOrgService):
             await check_provider_key(key.provider, credentials)
             key.encrypted_keys = _encrypt_credentials(credentials)
         await self._flush_key(key)
-        await self.session.commit()
         await self.session.refresh(key)
         return _key_read(key)
 
@@ -250,7 +258,7 @@ class AgentProviderKeyService(BaseOrgService):
     async def delete_key(self, key_id: UUID) -> None:
         """Delete a key and, by cascade, its bindings."""
         await self.session.delete(await self._get_key(key_id))
-        await self.session.commit()
+        await self.session.flush()
 
     @require_scope("agent:read")
     async def list_bindings(
@@ -311,13 +319,15 @@ class AgentProviderKeyService(BaseOrgService):
         else:
             # Presets are visible only inside their workspace under tenant RLS.
             in_workspace = self.role.model_copy(update={"workspace_id": workspace_id})
+            await set_rls_context_from_role(self.session, in_workspace)
             try:
-                await set_rls_context_from_role(self.session, in_workspace)
                 found = await self.session.scalar(statement)
-            finally:
-                # The restore caches the role's context even if its SQL fails.
+            except Exception:
+                # An aborted transaction rejects the restore too; keep the lookup's error.
                 with contextlib.suppress(Exception):
                     await set_rls_context_from_role(self.session, self.role)
+                raise
+            await set_rls_context_from_role(self.session, self.role)
         if found is None:
             raise TracecatNotFoundError(f"Agent preset {preset_id} not found")
 
@@ -331,6 +341,7 @@ class AgentProviderKeyService(BaseOrgService):
         One key per provider per target.
         """
         key = await self._get_key(params.key_id)
+        _validate_key_provider(key.provider)
         await self._require_workspace(params.workspace_id)
         if params.preset_id is not None:
             await self._lock_live_preset(params.preset_id, params.workspace_id)
@@ -341,13 +352,13 @@ class AgentProviderKeyService(BaseOrgService):
             preset_id=params.preset_id,
             workspace_id=params.workspace_id,
         )
-        self.session.add(binding)
         target = "preset" if params.preset_id is not None else "workspace"
         provider = key.provider
         try:
-            await self.session.flush()
+            async with self.session.begin_nested():
+                self.session.add(binding)
+                await self.session.flush()
         except IntegrityError as e:
-            await self.session.rollback()
             if is_unique_violation(
                 e, _BINDING_PRESET_CONSTRAINT, _BINDING_WORKSPACE_CONSTRAINT
             ):
@@ -359,7 +370,6 @@ class AgentProviderKeyService(BaseOrgService):
                     f"The provider key or {target} was deleted"
                 ) from e
             raise
-        await self.session.commit()
         await self.session.refresh(binding)
         return AgentProviderKeyBindingRead.model_validate(binding)
 
@@ -380,7 +390,7 @@ class AgentProviderKeyService(BaseOrgService):
         if binding is None:
             raise TracecatNotFoundError(f"Provider key binding {binding_id} not found")
         await self.session.delete(binding)
-        await self.session.commit()
+        await self.session.flush()
 
     async def _preset_has_bindings(self, preset_id: UUID) -> AuditEventDetails:
         """Audit a preset's binding removal only when it has bindings."""
@@ -452,23 +462,22 @@ class AgentProviderKeyService(BaseOrgService):
             allow_default_provider_credentials=params.allow_default_provider_credentials,
         )
         try:
-            await self.session.execute(
-                statement.on_conflict_do_update(
-                    index_elements=[AgentProviderKeyWorkspaceFallback.workspace_id],
-                    set_={
-                        "allow_default_provider_credentials": params.allow_default_provider_credentials,
-                        "updated_at": sa.func.now(),
-                    },
+            async with self.session.begin_nested():
+                await self.session.execute(
+                    statement.on_conflict_do_update(
+                        index_elements=[AgentProviderKeyWorkspaceFallback.workspace_id],
+                        set_={
+                            "allow_default_provider_credentials": params.allow_default_provider_credentials,
+                            "updated_at": sa.func.now(),
+                        },
+                    )
                 )
-            )
         except IntegrityError as e:
-            await self.session.rollback()
             if is_foreign_key_violation(e, _FALLBACK_WORKSPACE_CONSTRAINT):
                 raise TracecatNotFoundError(
                     f"Workspace {workspace_id} not found"
                 ) from e
             raise
-        await self.session.commit()
         return AgentProviderKeyWorkspaceFallbackRead(
             workspace_id=workspace_id,
             allow_default_provider_credentials=params.allow_default_provider_credentials,
