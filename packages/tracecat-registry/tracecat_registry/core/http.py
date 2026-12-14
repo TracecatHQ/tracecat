@@ -3,6 +3,7 @@
 # Causes class types to resolve as strings, breaking TypedDict runtime behavior
 
 from collections.abc import Callable
+from dataclasses import dataclass
 import base64
 import binascii
 from pathlib import Path
@@ -11,7 +12,6 @@ from json import JSONDecodeError
 from typing import Annotated, Any, Literal, NotRequired, Required, TypedDict
 
 import httpx
-from pydantic import BaseModel, ConfigDict, HttpUrl
 from tenacity import (
     retry,
     retry_if_result,
@@ -24,6 +24,7 @@ import yaml
 from typing_extensions import Doc
 
 from tracecat_registry import RegistrySecret, registry, secrets
+from tracecat_registry._internal.annotations import HTTP_URL
 from tracecat_registry._internal.exceptions import TracecatException
 from tracecat_registry._internal.jsonpath import eval_jsonpath
 from tracecat_registry._internal.logger import logger
@@ -46,7 +47,8 @@ class FileUploadData(TypedDict):
     content_type: NotRequired[str | None]  # Optional MIME type (e.g., "image/png")
 
 
-class ParsedFileInput(BaseModel):
+@dataclass(slots=True)
+class ParsedFileInput:
     """Parsed file input with extracted components."""
 
     filename: str
@@ -54,16 +56,12 @@ class ParsedFileInput(BaseModel):
     content_type: str | None = None
 
 
-class ValidatedFile(BaseModel):
+@dataclass(slots=True)
+class ValidatedFile:
     """Validated and processed file ready for upload."""
 
     sanitized_filename: str
     decoded_content: bytes
-
-    model_config = ConfigDict(
-        # Allow bytes type
-        arbitrary_types_allowed=True
-    )
 
 
 Files = Annotated[
@@ -116,7 +114,7 @@ Note: `CA_CERTIFICATE` is a PEM text value.
 Url = Annotated[
     str,
     Doc("The destination of the HTTP request"),
-    HttpUrl,
+    HTTP_URL,
 ]
 Method = Annotated[
     RequestMethods,

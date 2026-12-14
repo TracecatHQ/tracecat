@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import ast
 import dataclasses
+import importlib
 import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Annotated
 
 import pytest
-from pydantic import ValidationError
+from pydantic import BaseModel, HttpUrl, ValidationError
 from pydantic_core import to_jsonable_python
 from tracecat_registry import (
     RegistryOAuthSecret,
@@ -18,6 +20,7 @@ from tracecat_registry import (
     RegistrySecretType,
     registry,
 )
+from tracecat_registry._internal.annotations import HTTP_URL, HttpUrlMarker
 from tracecat_registry._internal.models import (
     RegistryOAuthSecret as PydanticRegistryOAuthSecret,
 )
@@ -27,8 +30,10 @@ from tracecat_registry._internal.models import (
 from tracecat_registry._internal.models import (
     RegistrySecretTypeValidator,
 )
+from typing_extensions import Doc
 
 from tracecat.registry.actions.schemas import RegistryActionInterface
+from tracecat.registry.repository import RegisterKwargs, generate_model_from_function
 from tracecat.registry.versions.schemas import (
     RegistryVersionManifest,
     RegistryVersionManifestAction,
@@ -791,3 +796,72 @@ class TestImportBoundaries:
                             )
 
         assert violations == []
+
+
+class TestHttpUrlMarkerAndCoreHttp:
+    """HTTP actions stay off pydantic at import time while keeping identical schemas."""
+
+    def test_importing_core_http_loads_no_pydantic_or_pydantic_core(self) -> None:
+        proc = _run_fresh_python(
+            """
+import sys
+import tracecat_registry.core.http as http
+
+assert "pydantic" not in sys.modules, "pydantic was imported"
+assert "pydantic_core" not in sys.modules, "pydantic_core was imported"
+assert http.http_request is not None
+assert http.http_poll is not None
+assert http.http_paginate is not None
+"""
+        )
+        assert proc.returncode == 0, proc.stderr
+
+    def test_http_actions_input_schemas_and_url_validation_match_main(self) -> None:
+        from tracecat_registry.core import http
+
+        # Reload simulates registry discovery reloading core.http without reloading
+        # tracecat_registry._internal.annotations.
+        reloaded = importlib.reload(http)
+        assert isinstance(HTTP_URL, HttpUrlMarker)
+
+        def _main_reference(
+            url: Annotated[str, Doc("The destination of the HTTP request"), HttpUrl],
+        ) -> None:
+            return None
+
+        ref_kwargs = RegisterKwargs(
+            namespace="core",
+            description="Reference action matching main's Annotated[str, Doc, HttpUrl]",
+        )
+        ref_model, _, _ = generate_model_from_function(_main_reference, ref_kwargs)
+        expected_url_schema = ref_model.model_json_schema()["properties"]["url"]
+
+        for fn in (reloaded.http_request, reloaded.http_poll, reloaded.http_paginate):
+            kw = RegisterKwargs.model_validate(getattr(fn, "__tracecat_udf_kwargs"))
+            model, _, _ = generate_model_from_function(fn, kw)
+            url_field = model.model_fields["url"]
+            assert HttpUrl in url_field.metadata
+            assert not any(isinstance(m, HttpUrlMarker) for m in url_field.metadata)
+            assert model.model_json_schema()["properties"]["url"] == expected_url_schema
+
+            # Validated URL matches main's Annotated[str, Doc, HttpUrl] behavior.
+            if fn is reloaded.http_request:
+                for raw_url in ("https://a.com", "https://a.com/path?x=1"):
+                    ref_val = ref_model.model_validate({"url": raw_url})
+                    gen_val = model.model_validate({"url": raw_url, "method": "GET"})
+                    assert gen_val.model_dump()["url"] == ref_val.model_dump()["url"]
+                    assert (
+                        gen_val.model_dump(mode="json")["url"]
+                        == ref_val.model_dump(mode="json")["url"]
+                    )
+
+        # Verify BaseModel + HttpUrl direct reference still matches schema constraints.
+        class _DirectRef(BaseModel):
+            url: Annotated[str, Doc("The destination of the HTTP request"), HttpUrl]
+
+        assert _DirectRef.model_json_schema()["properties"]["url"]["format"] == "uri"
+        assert (
+            expected_url_schema["format"] == "uri"
+            and expected_url_schema["maxLength"] == 2083
+            and expected_url_schema["minLength"] == 1
+        )
