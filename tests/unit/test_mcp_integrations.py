@@ -5572,6 +5572,104 @@ class TestMCPProviderOAuth:
         assert form["client_secret"] == ["legacy-secret"]
         assert stored.token_endpoint_auth_method == "client_secret_post"
 
+    async def test_reconnect_ignores_discovered_token_endpoint_on_different_host(
+        self,
+        integration_service: IntegrationService,
+        session: AsyncSession,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """When discovery points token_endpoint at another host, reconnect uses the stored endpoint and heuristic."""
+        (
+            provider_key,
+            _,
+            mcp_integration,
+        ) = await self._seed_custom_mcp_oauth_integration(
+            session,
+            integration_service,
+            provider_id="custom_mcp_reconnect_other_host",
+            server_uri="https://api.example.test/mcp",
+            authorization_endpoint="https://www-api.example.test/oauth/authorize",
+            token_endpoint="https://www-api.example.test/oauth/token",
+            persisted_auth_method=None,
+            client_id="stored-client",
+            client_secret="stored-secret",
+        )
+
+        token_requests: list[httpx.Request] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            url = str(request.url)
+            if (
+                request.method == "GET"
+                and url
+                == "https://api.example.test/.well-known/oauth-protected-resource/mcp"
+            ):
+                return httpx.Response(
+                    200,
+                    json={
+                        "resource": "https://api.example.test/mcp",
+                        "authorization_servers": ["https://other-idp.example.test"],
+                    },
+                )
+            if (
+                request.method == "GET"
+                and url
+                == "https://other-idp.example.test/.well-known/oauth-authorization-server"
+            ):
+                return httpx.Response(
+                    200,
+                    json={
+                        "authorization_endpoint": "https://other-idp.example.test/oauth/authorize",
+                        "token_endpoint": "https://other-idp.example.test/oauth/token",
+                        "token_endpoint_auth_methods_supported": ["client_secret_post"],
+                    },
+                )
+            if (
+                request.method == "POST"
+                and url == "https://www-api.example.test/oauth/token"
+            ):
+                token_requests.append(request)
+                return httpx.Response(
+                    200,
+                    json={
+                        "access_token": "stored-host-access-token",
+                        "refresh_token": "stored-host-refresh-token",
+                        "token_type": "Bearer",
+                        "expires_in": 3600,
+                    },
+                )
+            if request.method == "POST":
+                raise AssertionError(
+                    f"Token request must use stored endpoint, not discovered host: {url}"
+                )
+            return httpx.Response(404)
+
+        self._patch_mcp_oauth_http_boundary(monkeypatch, handler)
+
+        result = await integration_service._start_existing_custom_mcp_oauth(
+            mcp_integration=mcp_integration
+        )
+        assert result is not None
+        assert result.oauth_connect is not None
+        state_id = uuid.UUID(
+            parse_qs(urlparse(result.oauth_connect.auth_url).query)["state"][0]
+        )
+        oauth_state = await session.get(OAuthStateDB, state_id)
+        assert oauth_state is not None
+
+        stored = await integration_service.complete_mcp_oauth_discovery_callback(
+            provider_id=provider_key.id,
+            code="auth-code",
+            state=str(state_id),
+            code_verifier=oauth_state.code_verifier,
+        )
+
+        assert len(token_requests) == 1
+        assert str(token_requests[0].url) == "https://www-api.example.test/oauth/token"
+        assert token_requests[0].headers["authorization"].startswith("Basic ")
+        assert stored.token_endpoint == "https://www-api.example.test/oauth/token"
+        assert stored.token_endpoint_auth_method == "client_secret_basic"
+
     async def test_manual_pinned_row_does_not_persist_guess_and_heals_on_reconnect(
         self,
         integration_service: IntegrationService,
