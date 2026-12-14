@@ -2742,9 +2742,6 @@ class IntegrationService(BaseWorkspaceService):
                 return integration
 
             previous_token_endpoint = integration.token_endpoint
-            had_client_secret = integration.encrypted_client_secret is not None and (
-                is_set(integration.encrypted_client_secret)
-            )
             client_id_changed = self._client_id_changed(integration, client_id)
 
             if client_id is not None:
@@ -2756,15 +2753,6 @@ class IntegrationService(BaseWorkspaceService):
                 integration.encrypted_client_secret = self.encrypt_client_credential(
                     client_secret.get_secret_value()
                 )
-
-            if client_id is not None or (
-                client_secret is not None
-                and integration.token_endpoint_auth_method == "none"
-            ):
-                # Replacing the OAuth client (or promoting a public client to
-                # confidential) invalidates the saved auth method; rotating only
-                # client_secret preserves it.
-                integration.token_endpoint_auth_method = None
 
             integration.authorization_endpoint = self._validate_https_endpoint(
                 authorization_endpoint
@@ -2782,7 +2770,10 @@ class IntegrationService(BaseWorkspaceService):
             elif (
                 client_id_changed
                 or integration.token_endpoint != previous_token_endpoint
-                or (client_secret is not None and not had_client_secret)
+                or (
+                    client_secret is not None
+                    and integration.token_endpoint_auth_method == "none"
+                )
             ):
                 integration.token_endpoint_auth_method = None
 
