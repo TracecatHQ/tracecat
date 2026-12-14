@@ -22,20 +22,15 @@ from typing import (
 import httpx
 from typing_extensions import Doc
 
-from tracecat_registry import registry, secrets
+from tracecat_registry import RegistrySecret, registry, secrets
 from tracecat_registry._internal.exceptions import TracecatException
-from tracecat_registry._internal.registry import _register_udf
 
 if TYPE_CHECKING:
-    from tracecat_registry import RegistrySecret
     from tracecat_registry.config import (
         TRACECAT__MAX_AGGREGATE_UPLOAD_SIZE_BYTES as TRACECAT__MAX_AGGREGATE_UPLOAD_SIZE_BYTES,
         TRACECAT__MAX_FILE_SIZE_BYTES as TRACECAT__MAX_FILE_SIZE_BYTES,
         TRACECAT__MAX_UPLOAD_FILES_COUNT as TRACECAT__MAX_UPLOAD_FILES_COUNT,
     )
-
-    mtls_secret: RegistrySecret
-    ca_cert_secret: RegistrySecret
 
 RequestMethods = Literal["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]
 JSONObjectOrArray = dict[str, Any] | list[Any]
@@ -84,7 +79,41 @@ Files = Annotated[
     ),
 ]
 
-_LAZY_SECRET_NAMES = frozenset({"mtls_secret", "ca_cert_secret"})
+mtls_secret = RegistrySecret(
+    name="mtls",
+    keys=["TLS_CERTIFICATE", "TLS_PRIVATE_KEY"],
+    optional=True,
+    secret_type="mtls",
+)
+"""HTTP mTLS certificate secret.
+
+By default, the HTTP action uses the CA bundle from Certifi.
+This optional secret allows you to specify a client certificate and key for mTLS.
+
+- name: `mtls`
+- keys:
+    - `TLS_CERTIFICATE`
+    - `TLS_PRIVATE_KEY`
+
+Note: `TLS_CERTIFICATE` and `TLS_PRIVATE_KEY` are PEM text values.
+"""
+
+ca_cert_secret = RegistrySecret(
+    name="ca_cert",
+    keys=["CA_CERTIFICATE"],
+    optional=True,
+    secret_type="ca_cert",
+)
+"""HTTP CA certificate secret.
+
+This optional secret allows you to specify a custom CA bundle for server verification.
+
+- name: `ca_cert`
+- keys:
+    - `CA_CERTIFICATE`
+
+Note: `CA_CERTIFICATE` is a PEM text value.
+"""
 
 _LAZY_CONFIG_NAMES = frozenset(
     {
@@ -93,55 +122,6 @@ _LAZY_CONFIG_NAMES = frozenset(
         "TRACECAT__MAX_UPLOAD_FILES_COUNT",
     }
 )
-
-# Clear cached lazy exports on importlib.reload so stale objects are not reused.
-for _lazy_name in _LAZY_SECRET_NAMES | _LAZY_CONFIG_NAMES:
-    globals().pop(_lazy_name, None)
-
-
-def _http_tls_secret_records() -> list[dict[str, Any]]:
-    """Return fresh serialized secret records for HTTP mTLS and custom CA secrets.
-
-    HTTP mTLS certificate secret.
-
-    By default, the HTTP action uses the CA bundle from Certifi.
-    This optional secret allows you to specify a client certificate and key for mTLS.
-
-    - name: `mtls`
-    - keys:
-        - `TLS_CERTIFICATE`
-        - `TLS_PRIVATE_KEY`
-
-    Note: `TLS_CERTIFICATE` and `TLS_PRIVATE_KEY` are PEM text values.
-
-    HTTP CA certificate secret.
-
-    This optional secret allows you to specify a custom CA bundle for server verification.
-
-    - name: `ca_cert`
-    - keys:
-        - `CA_CERTIFICATE`
-
-    Note: `CA_CERTIFICATE` is a PEM text value.
-    """
-    return [
-        {
-            "type": "custom",
-            "name": "mtls",
-            "keys": ["TLS_CERTIFICATE", "TLS_PRIVATE_KEY"],
-            "optional_keys": None,
-            "optional": True,
-            "secret_type": "mtls",
-        },
-        {
-            "type": "custom",
-            "name": "ca_cert",
-            "keys": ["CA_CERTIFICATE"],
-            "optional_keys": None,
-            "optional": True,
-            "secret_type": "ca_cert",
-        },
-    ]
 
 
 def __getattr__(name: str) -> object:
@@ -154,37 +134,7 @@ def __getattr__(name: str) -> object:
         value = getattr(_config, name)
         globals()[name] = value
         return value
-    if name == "mtls_secret":
-        from tracecat_registry import (
-            RegistrySecret,
-        )  # Lazy import: avoid pydantic startup cost for HTTP actions
-
-        secret = RegistrySecret(
-            name="mtls",
-            keys=["TLS_CERTIFICATE", "TLS_PRIVATE_KEY"],
-            optional=True,
-            secret_type="mtls",
-        )
-        globals()["mtls_secret"] = secret
-        return secret
-    if name == "ca_cert_secret":
-        from tracecat_registry import (
-            RegistrySecret,
-        )  # Lazy import: avoid pydantic startup cost for HTTP actions
-
-        secret = RegistrySecret(
-            name="ca_cert",
-            keys=["CA_CERTIFICATE"],
-            optional=True,
-            secret_type="ca_cert",
-        )
-        globals()["ca_cert_secret"] = secret
-        return secret
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-
-
-def __dir__() -> list[str]:
-    return sorted(set(globals()) | _LAZY_SECRET_NAMES | _LAZY_CONFIG_NAMES)
 
 
 Url = Annotated[
@@ -687,11 +637,11 @@ def _process_file_uploads(
     return processed_httpx_files
 
 
-@_register_udf(
+@registry.register(
     namespace="core",
     description="Perform a HTTP request to a given URL.",
     default_title="HTTP request",
-    secrets_factory=_http_tls_secret_records,
+    secrets=[mtls_secret, ca_cert_secret],
 )
 async def http_request(
     url: Url,
@@ -818,11 +768,11 @@ class PredicateArgs(TypedDict):
     status_code: int
 
 
-@_register_udf(
+@registry.register(
     namespace="core",
     description="Perform a HTTP request to a given URL with polling.",
     default_title="HTTP poll",
-    secrets_factory=_http_tls_secret_records,
+    secrets=[mtls_secret, ca_cert_secret],
 )
 async def http_poll(
     *,
