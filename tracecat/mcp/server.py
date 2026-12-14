@@ -362,7 +362,6 @@ from tracecat.mcp.schemas import (
 )
 from tracecat.mcp.workflow_graph import build_workflow_graph
 from tracecat.notifications.enums import NotificationResourceType, SubscriptionState
-from tracecat.notifications.rate_limit import MessageRateLimitError
 from tracecat.notifications.schemas import (
     MessageCreate,
     NotificationPreferenceRead,
@@ -371,6 +370,7 @@ from tracecat.notifications.schemas import (
     UnreadCount,
 )
 from tracecat.notifications.service import (
+    MessageRateLimitError,
     NotificationInboxService,
     NotificationPreferencesService,
     NotificationSendService,
@@ -11254,6 +11254,8 @@ def _notification_tool_error(action: str, exc: Exception) -> ToolError:
     Unexpected errors are logged; only a generic message reaches the client.
     """
     match exc:
+        case ToolError():
+            return exc
         case ScopeDeniedError():
             return ToolError(f"Missing required scope: {', '.join(exc.missing_scopes)}")
         case (
@@ -11295,8 +11297,6 @@ async def get_subscription(
         )
         async with NotificationSubscriptionService.with_session(role=role) as svc:
             return await svc.get_mine(resource)
-    except ToolError:
-        raise
     except Exception as e:
         raise _notification_tool_error("get subscription", e) from None
 
@@ -11328,8 +11328,6 @@ async def set_subscription(
         )
         async with NotificationSubscriptionService.with_session(role=role) as svc:
             return await svc.set_mine(resource, state)
-    except ToolError:
-        raise
     except Exception as e:
         raise _notification_tool_error("set subscription", e) from None
 
@@ -11360,14 +11358,9 @@ async def list_subscribers(
             resource_type=resource_type,
             resource_id=_coerce_uuid_arg(resource_id, "resource_id"),
         )
-        limit = _normalize_limit(
-            limit,
-            default=config.TRACECAT__LIMIT_DEFAULT,
-            max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
-        )
         async with NotificationSubscriptionService.with_session(role=role) as svc:
             page = await svc.list_subscribers(
-                resource, PageParams(limit=limit, cursor=cursor)
+                resource, _view_page_params(limit, cursor)
             )
         return MCPPaginatedResponse(
             items=page.items,
@@ -11376,8 +11369,6 @@ async def list_subscribers(
             has_more=page.has_more,
             has_previous=page.has_previous,
         )
-    except ToolError:
-        raise
     except Exception as e:
         raise _notification_tool_error("list subscribers", e) from None
 
@@ -11403,14 +11394,9 @@ async def list_notifications(
     """
     try:
         role = await _resolve_org_role(org_id)
-        limit = _normalize_limit(
-            limit,
-            default=config.TRACECAT__LIMIT_DEFAULT,
-            max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
-        )
         async with NotificationInboxService.with_session(role=role) as svc:
             page = await svc.list_notifications(
-                PageParams(limit=limit, cursor=cursor),
+                _view_page_params(limit, cursor),
                 workspace_id=workspace_id,
                 unread_only=unread_only,
                 archived=archived,
@@ -11422,8 +11408,6 @@ async def list_notifications(
             has_more=page.has_more,
             has_previous=page.has_previous,
         )
-    except ToolError:
-        raise
     except Exception as e:
         raise _notification_tool_error("list notifications", e) from None
 
@@ -11443,8 +11427,6 @@ async def get_unread_notification_count(
         role = await _resolve_org_role(org_id)
         async with NotificationInboxService.with_session(role=role) as svc:
             return UnreadCount(count=await svc.unread_count(workspace_id=workspace_id))
-    except ToolError:
-        raise
     except Exception as e:
         raise _notification_tool_error("count notifications", e) from None
 
@@ -11479,8 +11461,6 @@ async def update_notifications(
         async with NotificationInboxService.with_session(role=role) as svc:
             updated = await svc.update_notifications(ids, params)
         return MCPMessageResponse(message=f"Updated {len(updated)} notifications")
-    except ToolError:
-        raise
     except Exception as e:
         raise _notification_tool_error("update notifications", e) from None
 
@@ -11501,8 +11481,6 @@ async def mark_all_notifications_read(
         async with NotificationInboxService.with_session(role=role) as svc:
             count = await svc.mark_all_read(workspace_id=workspace_id)
         return MCPMessageResponse(message=f"Marked {count} notifications read")
-    except ToolError:
-        raise
     except Exception as e:
         raise _notification_tool_error("mark notifications read", e) from None
 
@@ -11520,8 +11498,6 @@ async def get_notification_preferences(
         role = await _resolve_org_role(org_id)
         async with NotificationPreferencesService.with_session(role=role) as svc:
             return await svc.list_preferences()
-    except ToolError:
-        raise
     except Exception as e:
         raise _notification_tool_error("get notification preferences", e) from None
 
@@ -11544,8 +11520,6 @@ async def set_notification_preference(
         role = await _resolve_org_role(org_id)
         async with NotificationPreferencesService.with_session(role=role) as svc:
             return await svc.set_preference(type_key, enabled)
-    except ToolError:
-        raise
     except Exception as e:
         raise _notification_tool_error("set notification preference", e) from None
 
@@ -11588,8 +11562,6 @@ async def send_notification(
         async with NotificationSendService.with_session(role=role) as svc:
             await svc.send_message(params)
         return MCPMessageResponse(message="Notification queued")
-    except ToolError:
-        raise
     except Exception as e:
         raise _notification_tool_error("send notification", e) from None
 

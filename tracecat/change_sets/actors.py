@@ -7,7 +7,12 @@ from dataclasses import dataclass
 
 from tracecat.auth.types import Role
 from tracecat.change_sets.enums import ChangeActorType, ChangeVia
-from tracecat.contexts import ExecutorProvenance, ctx_executor_provenance, ctx_run
+from tracecat.contexts import (
+    ExecutorProvenance,
+    ctx_agent_session_id,
+    ctx_executor_provenance,
+    ctx_run,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,3 +91,12 @@ def resolve_actor_identity(
             return ActorIdentity(type=ChangeActorType.USER, id=user_id)
         case _:
             return ActorIdentity(type=ChangeActorType.SYSTEM)
+
+
+def current_actor_identity(role: Role | None) -> ActorIdentity:
+    """Resolve the actor of the current request from its context."""
+    return resolve_actor_identity(
+        role,
+        provenance=current_provenance(role),
+        agent_session_id=ctx_agent_session_id.get(),
+    )

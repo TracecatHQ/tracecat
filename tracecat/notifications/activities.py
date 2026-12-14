@@ -21,6 +21,7 @@ from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
 import tracecat.notifications.builtin  # noqa: F401  (registers built-in types)
+from tracecat.change_sets.actors import ActorIdentity
 from tracecat.change_sets.enums import ChangeActorType, ChangeVia
 from tracecat.db.engine import get_async_session_tenant_context_manager
 from tracecat.notifications.outbox import enqueue_notification
@@ -29,7 +30,6 @@ from tracecat.notifications.registry import (
     UnknownNotificationTypeError,
     parse_payload,
 )
-from tracecat.notifications.types import Actor
 
 
 class EnqueueNotificationInput(BaseModel):
@@ -57,7 +57,7 @@ async def enqueue_notification_activity(input: EnqueueNotificationInput) -> None
         notification_type, payload = parse_payload(input.type, input.payload)
     except (UnknownNotificationTypeError, InvalidNotificationPayloadError) as e:
         raise ApplicationError(str(e), type=type(e).__name__, non_retryable=True) from e
-    actor = Actor(type=input.actor_type, id=input.actor_id, via=input.actor_via)
+    actor = ActorIdentity(type=input.actor_type, id=input.actor_id, via=input.actor_via)
     async with get_async_session_tenant_context_manager(
         workspace_id=input.workspace_id
     ) as session:

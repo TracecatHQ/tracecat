@@ -27,6 +27,7 @@ from tests._forms_utils import create_org_user
 from tests._notification_utils import INTAKE_SCOPES, create_workspace_member
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import ADMIN_SCOPES
+from tracecat.change_sets.actors import ActorIdentity
 from tracecat.change_sets.enums import ChangeActorType
 from tracecat.db.models import (
     Notification,
@@ -49,7 +50,6 @@ from tracecat.notifications.subscriptions.service import (
     NotificationSubscriptionService,
 )
 from tracecat.notifications.types import (
-    Actor,
     Audience,
     Rendered,
     ResourceRef,
@@ -229,7 +229,7 @@ async def test_subscribers_get_it_except_muted_actor_and_non_readers(
         payload=ResourcePayload(
             resource_type=case.resource_type, resource_id=case.resource_id
         ),
-        actor=Actor(type=ChangeActorType.USER, id=actor.id),
+        actor=ActorIdentity(type=ChangeActorType.USER, id=actor.id),
     )
     await _drain()
 
@@ -311,7 +311,7 @@ async def test_a_workspace_audience_reaches_every_member_but_the_actor(
         workspace_id=svc_workspace.id,
         notification_type=WORKSPACE,
         payload=BroadcastPayload(title="Maintenance tonight"),
-        actor=Actor(type=ChangeActorType.USER, id=actor.id),
+        actor=ActorIdentity(type=ChangeActorType.USER, id=actor.id),
     )
     await _drain()
 
@@ -339,7 +339,7 @@ async def test_a_system_actor_reaches_agent_preset_subscribers(
         payload=ResourcePayload(
             resource_type=preset.resource_type, resource_id=preset.resource_id
         ),
-        actor=Actor.system(),
+        actor=ActorIdentity(type=ChangeActorType.SYSTEM),
     )
     await _drain()
 
@@ -365,7 +365,7 @@ async def test_a_user_removed_from_the_workspace_gets_nothing(
             resource_id=uuid.uuid4(),
             user_id=former.id,
         ),
-        actor=Actor.system(),
+        actor=ActorIdentity(type=ChangeActorType.SYSTEM),
     )
     await _drain()
 
@@ -385,7 +385,7 @@ async def test_a_failed_attempt_retries_later_without_duplicates(
         workspace_id=svc_workspace.id,
         notification_type=WORKSPACE,
         payload=BroadcastPayload(title="Retry me"),
-        actor=Actor.system(),
+        actor=ActorIdentity(type=ChangeActorType.SYSTEM),
     )
 
     await _drain()
@@ -469,7 +469,7 @@ async def test_a_link_outside_the_app_is_dropped(
             resource_id=case.resource_id,
             link="//evil.example.com/login",
         ),
-        actor=Actor.system(),
+        actor=ActorIdentity(type=ChangeActorType.SYSTEM),
     )
     await _drain()
 
@@ -488,7 +488,7 @@ async def test_enqueue_rejects_an_unregistered_type(
             workspace_id=svc_workspace.id,
             notification_type=WORKSPACE,
             payload=BroadcastPayload(title="Nope"),
-            actor=Actor.system(),
+            actor=ActorIdentity(type=ChangeActorType.SYSTEM),
         )
 
 
@@ -506,7 +506,7 @@ async def test_intake_only_members_never_receive_a_workspace_message(
         workspace_id=svc_workspace.id,
         notification_type=WORKSPACE,
         payload=BroadcastPayload(title="Rotate the credentials"),
-        actor=Actor.system(),
+        actor=ActorIdentity(type=ChangeActorType.SYSTEM),
     )
     await _drain()
 
@@ -540,5 +540,5 @@ async def test_a_subscribers_audience_needs_a_resource(
             workspace_id=svc_workspace.id,
             notification_type=resourceless,
             payload=BroadcastPayload(title="Nope"),
-            actor=Actor.system(),
+            actor=ActorIdentity(type=ChangeActorType.SYSTEM),
         )

@@ -158,7 +158,7 @@ class NotificationSubscriptionService(BaseWorkspaceService):
             ),
         )
         return CursorPaginatedResponse(
-            items=[_subscriber_read(row) for row in result.items],
+            items=[SubscriberRead.model_validate(row) for row in result.items],
             next_cursor=result.next_cursor,
             prev_cursor=result.prev_cursor,
             has_more=result.has_more,
@@ -174,10 +174,4 @@ def _my_read(
         resource_id=resource.resource_id,
         state=row.state if row else None,
         reason=row.reason if row else None,
-    )
-
-
-def _subscriber_read(row: NotificationSubscription) -> SubscriberRead:
-    return SubscriberRead(
-        user_id=row.user_id, reason=row.reason, created_at=row.created_at
     )

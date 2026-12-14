@@ -39,6 +39,8 @@ class MySubscriptionUpdate(BaseModel):
 class SubscriberRead(BaseModel):
     """A user subscribed to a resource."""
 
+    model_config = ConfigDict(from_attributes=True)
+
     user_id: uuid.UUID
     reason: SubscriptionReason
     created_at: datetime

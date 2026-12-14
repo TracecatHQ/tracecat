@@ -14,7 +14,6 @@ from tracecat import config
 from tracecat.auth.dependencies import OrgUserRole, WorkspaceActorRouteRole
 from tracecat.db.dependencies import AsyncDBSession
 from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
-from tracecat.notifications.rate_limit import MessageRateLimitError
 from tracecat.notifications.schemas import (
     MessageCreate,
     MessageQueued,
@@ -27,6 +26,7 @@ from tracecat.notifications.schemas import (
     UnreadCount,
 )
 from tracecat.notifications.service import (
+    MessageRateLimitError,
     NotificationInboxService,
     NotificationPreferencesService,
     NotificationSendService,

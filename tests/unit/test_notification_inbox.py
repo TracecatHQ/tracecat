@@ -38,14 +38,14 @@ from tracecat.exceptions import (
     TracecatNotFoundError,
     TracecatValidationError,
 )
-from tracecat.notifications import dispatch, rate_limit
+from tracecat.notifications import dispatch
 from tracecat.notifications import service as notification_service
 from tracecat.notifications.builtin import MessagePayload
-from tracecat.notifications.rate_limit import MessageRateLimitError
 from tracecat.notifications.resources import WORKSPACE_READ_SCOPE
 from tracecat.notifications.schemas import MessageCreate, NotificationUpdate
 from tracecat.notifications.service import (
     BROADCAST_SCOPE,
+    MessageRateLimitError,
     NotificationInboxService,
     NotificationPreferencesService,
     NotificationSendService,
@@ -54,6 +54,10 @@ from tracecat.pagination import PageParams
 from tracecat.redis import rate_limit as redis_rate_limit
 
 pytestmark = pytest.mark.usefixtures("db")
+
+# The autouse fixture below replaces the rate check; the rate limit test
+# puts this real one back.
+_real_check_message_rate = notification_service.check_message_rate
 
 
 @pytest.fixture(autouse=True)
@@ -441,9 +445,9 @@ async def test_a_sender_over_the_rate_limit_is_refused(
         redis_rate_limit, "get_redis_client", AsyncMock(return_value=fake)
     )
     monkeypatch.setattr(
-        notification_service, "check_message_rate", rate_limit.check_message_rate
+        notification_service, "check_message_rate", _real_check_message_rate
     )
-    monkeypatch.setattr(rate_limit, "MESSAGES_PER_MINUTE", 2)
+    monkeypatch.setattr(notification_service, "MESSAGES_PER_MINUTE", 2)
     sender = await create_workspace_member(session, svc_workspace)
     recipient = await create_workspace_member(session, svc_workspace)
     role = _user_role(svc_workspace, sender)

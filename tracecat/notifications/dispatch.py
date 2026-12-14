@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import time
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import StrEnum
@@ -30,22 +30,23 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import tracecat.notifications.builtin  # noqa: F401  (registers built-in types)
 from tracecat.authz.controls import has_scope
 from tracecat.authz.service import query_effective_scopes_by_user
+from tracecat.change_sets.actors import ActorIdentity
 from tracecat.change_sets.enums import ChangeActorType, ChangeVia
 from tracecat.db.engine import get_async_session_bypass_rls_context_manager
 from tracecat.db.models import (
     AgentPreset,
     AgentSession,
-    Membership,
     Notification,
     NotificationOutbox,
+    NotificationPreference,
     NotificationSubscription,
     ServiceAccount,
     User,
     Workspace,
 )
 from tracecat.logger import logger
+from tracecat.notifications.access import workspace_members
 from tracecat.notifications.enums import SubscriptionState
-from tracecat.notifications.preferences import users_with_type_disabled
 from tracecat.notifications.registry import (
     BODY_MAX_LENGTH,
     TITLE_MAX_LENGTH,
@@ -57,7 +58,6 @@ from tracecat.notifications.registry import (
 )
 from tracecat.notifications.resources import read_scope
 from tracecat.notifications.types import (
-    Actor,
     Audience,
     Rendered,
     ResourceRef,
@@ -126,7 +126,7 @@ class ClaimedRow:
     # Raw JSONB as stored; the shape depends on the type, so it is validated
     # against the type's payload model at fan-out.
     payload: dict[str, object]
-    actor: Actor
+    actor: ActorIdentity
     attempts: int
     lease_until: datetime
 
@@ -222,7 +222,7 @@ async def claim_rows(
             workspace_id=workspace_id,
             type=type_key,
             payload=payload,
-            actor=Actor(
+            actor=ActorIdentity(
                 type=ChangeActorType(actor_type),
                 id=actor_id,
                 via=ChangeVia(actor_via) if actor_via else None,
@@ -254,20 +254,6 @@ def _owned_by(row: ClaimedRow) -> ColumnElement[bool]:
     )
 
 
-async def _workspace_members(
-    session: AsyncSession,
-    workspace_id: uuid.UUID,
-    user_ids: Sequence[uuid.UUID] | None,
-) -> set[uuid.UUID]:
-    """Current members of the workspace, limited to ``user_ids`` when given."""
-    statement = select(Membership.user_id).where(
-        Membership.workspace_id == workspace_id
-    )
-    if user_ids is not None:
-        statement = statement.where(Membership.user_id.in_(user_ids))
-    return set((await session.scalars(statement.distinct())).all())
-
-
 async def _subscribers(
     session: AsyncSession,
     workspace_id: uuid.UUID,
@@ -286,6 +272,34 @@ async def _subscribers(
     return set((await session.scalars(statement)).all())
 
 
+async def _users_with_type_disabled(
+    session: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    notification_type: AnyNotificationType,
+    user_ids: Collection[uuid.UUID],
+) -> set[uuid.UUID]:
+    """Return the users among ``user_ids`` who do not receive this type.
+
+    A user with no stored choice gets the type's default.
+    """
+    if not user_ids:
+        return set()
+    rows = await session.execute(
+        select(NotificationPreference.user_id, NotificationPreference.enabled).where(
+            NotificationPreference.organization_id == organization_id,
+            NotificationPreference.type == notification_type.key,
+            NotificationPreference.user_id.in_(list(user_ids)),
+        )
+    )
+    choices = dict(rows.tuples().all())
+    return {
+        user_id
+        for user_id in user_ids
+        if not choices.get(user_id, notification_type.default_enabled)
+    }
+
+
 async def resolve_recipients(
     session: AsyncSession,
     *,
@@ -294,7 +308,7 @@ async def resolve_recipients(
     notification_type: AnyNotificationType,
     resource: ResourceRef | None,
     audiences: Sequence[Audience],
-    actor: Actor,
+    actor: ActorIdentity,
 ) -> list[uuid.UUID]:
     """Expand audiences and filter them down to who receives the notification.
 
@@ -303,6 +317,7 @@ async def resolve_recipients(
     all members) are notified even if they muted the resource; subscribers
     who muted it are not.
     """
+    members = await workspace_members(session, workspace_id)
     direct: set[uuid.UUID] = set()
     subscribed: set[uuid.UUID] = set()
     for audience in audiences:
@@ -310,21 +325,19 @@ async def resolve_recipients(
             case UsersAudience(user_ids=user_ids):
                 direct.update(user_ids)
             case WorkspaceAudience():
-                direct.update(await _workspace_members(session, workspace_id, None))
+                direct.update(members)
             case SubscribersAudience() if resource is not None:
                 subscribed.update(
                     await _subscribers(
                         session, workspace_id, resource, SubscriptionState.SUBSCRIBED
                     )
                 )
-            case SubscribersAudience():
-                pass
     candidates = direct | subscribed
-    if (actor_user_id := actor.user_id) is not None:
-        candidates.discard(actor_user_id)
+    if actor.type == ChangeActorType.USER and actor.id is not None:
+        candidates.discard(actor.id)
     if not candidates:
         return []
-    candidates &= await _workspace_members(session, workspace_id, list(candidates))
+    candidates &= members
     scope = read_scope(resource.resource_type if resource else None)
     scopes_by_user = await query_effective_scopes_by_user(
         session, list(candidates), organization_id, workspace_id
@@ -344,7 +357,7 @@ async def resolve_recipients(
         )
         candidates -= muted - direct
     if candidates:
-        candidates -= await users_with_type_disabled(
+        candidates -= await _users_with_type_disabled(
             session,
             organization_id=organization_id,
             notification_type=notification_type,
@@ -450,7 +463,7 @@ async def _deliver(session: AsyncSession, row: ClaimedRow) -> int | None:
     return len(recipients)
 
 
-async def _actor_name(session: AsyncSession, actor: Actor) -> str | None:
+async def _actor_name(session: AsyncSession, actor: ActorIdentity) -> str | None:
     """The sender's display name now, so the inbox can say who sent it."""
     if actor.id is None:
         return None

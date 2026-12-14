@@ -7,9 +7,10 @@ import uuid
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from tracecat.change_sets.actors import ActorIdentity
 from tracecat.db.models import NotificationOutbox
 from tracecat.notifications.registry import NotificationType, get_type
-from tracecat.notifications.types import Actor, SubscribersAudience
+from tracecat.notifications.types import SubscribersAudience
 
 
 async def enqueue_notification[P: BaseModel](
@@ -18,7 +19,7 @@ async def enqueue_notification[P: BaseModel](
     workspace_id: uuid.UUID,
     notification_type: NotificationType[P],
     payload: P,
-    actor: Actor,
+    actor: ActorIdentity,
 ) -> None:
     """Queue a notification for fan-out. Does not commit.
 

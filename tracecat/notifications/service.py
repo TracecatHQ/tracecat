@@ -12,18 +12,18 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from tracecat.auth.credentials import compute_attributed_principal_scopes
 from tracecat.auth.types import Role
 from tracecat.authz.controls import has_scope
-from tracecat.change_sets.actors import current_provenance
+from tracecat.change_sets.actors import current_actor_identity, current_provenance
 from tracecat.contexts import ctx_agent_session_id
 from tracecat.db.models import Membership, Notification, NotificationPreference
 from tracecat.exceptions import (
     ScopeDeniedError,
+    TracecatException,
     TracecatNotFoundError,
     TracecatValidationError,
 )
-from tracecat.notifications.access import require_user_id
+from tracecat.notifications.access import require_user_id, workspace_members
 from tracecat.notifications.builtin import MESSAGE, MessagePayload
 from tracecat.notifications.outbox import enqueue_notification
-from tracecat.notifications.rate_limit import check_message_rate
 from tracecat.notifications.registry import get_type, registered_types
 from tracecat.notifications.resources import WORKSPACE_READ_SCOPE
 from tracecat.notifications.schemas import (
@@ -31,11 +31,41 @@ from tracecat.notifications.schemas import (
     NotificationRead,
     NotificationUpdate,
 )
-from tracecat.notifications.types import Actor
 from tracecat.pagination import CursorPaginatedResponse, PageParams, paginate
+from tracecat.redis.rate_limit import count_in_window
 from tracecat.service import BaseOrgService, BaseWorkspaceService
 
 BROADCAST_SCOPE: Final = "notification:broadcast"
+# Stops an agent or workflow stuck in a loop from flooding inboxes.
+MESSAGES_PER_MINUTE: Final = 30
+
+
+class MessageRateLimitError(TracecatException):
+    """The sender queued too many messages in the current window."""
+
+    def __init__(self, retry_after: int) -> None:
+        super().__init__(
+            f"Too many messages from this sender; retry in {retry_after} seconds"
+        )
+        self.retry_after = retry_after
+
+
+async def check_message_rate(workspace_id: uuid.UUID, sender: str) -> None:
+    """Count one message against the sender's cap in the workspace.
+
+    Args:
+        workspace_id: The workspace the message is sent in.
+        sender: A stable key for the sender, such as ``user:<id>``.
+
+    Raises:
+        MessageRateLimitError: The sender is over the cap.
+    """
+    retry_after = await count_in_window(
+        f"notifications:messages:{workspace_id}:{sender}",
+        limit=MESSAGES_PER_MINUTE,
+    )
+    if retry_after is not None:
+        raise MessageRateLimitError(retry_after)
 
 
 class NotificationInboxService(BaseOrgService):
@@ -241,14 +271,13 @@ class NotificationSendService(BaseWorkspaceService):
             raise ScopeDeniedError(required_scopes=required, missing_scopes=missing)
         if params.user_ids:
             await self._require_members(params.user_ids)
-        actor = Actor.from_role(self.role)
         await check_message_rate(self.workspace_id, _sender_key(self.role))
         await enqueue_notification(
             self.session,
             workspace_id=self.workspace_id,
             notification_type=MESSAGE,
             payload=params,
-            actor=actor,
+            actor=current_actor_identity(self.role),
         )
         await self.session.commit()
 
@@ -267,17 +296,7 @@ class NotificationSendService(BaseWorkspaceService):
         return frozenset({WORKSPACE_READ_SCOPE}) if scopes is None else scopes
 
     async def _require_members(self, user_ids: list[uuid.UUID]) -> None:
-        members = set(
-            (
-                await self.session.scalars(
-                    select(Membership.user_id).where(
-                        Membership.workspace_id == self.workspace_id,
-                        Membership.user_id.in_(user_ids),
-                    )
-                )
-            ).all()
-        )
-        if any(user_id not in members for user_id in user_ids):
+        if set(user_ids) - await workspace_members(self.session, self.workspace_id):
             raise TracecatValidationError(
                 "Every recipient must be a member of this workspace"
             )
