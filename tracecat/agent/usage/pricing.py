@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
+from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
@@ -67,26 +68,56 @@ def long_context_tiers(rates: Mapping[str, Any]) -> dict[int, dict[str, Decimal]
     }
 
 
+@dataclass(frozen=True, slots=True)
+class _ValidatedRates:
+    """Validated base per-token rates plus at most one long-context tier."""
+
+    input_rate: Decimal
+    output_rate: Decimal
+    cache_read_rate: Decimal | None
+    cache_write_rate: Decimal | None
+    long_context_tier: tuple[int, dict[str, Decimal]] | None
+
+
+def _validated_rates(
+    rates: Mapping[str, Any] | None, *, log_multi_tier: bool = False
+) -> _ValidatedRates | None:
+    """Validate base input/output rates and at most one long-context tier."""
+    if not rates:
+        return None
+    tiers = long_context_tiers(rates)
+    if len(tiers) > 1:
+        if log_multi_tier:
+            logger.debug(
+                "Skipped catalog rates with more than one long-context threshold",
+                thresholds=sorted(tiers),
+            )
+        return None
+    input_rate = _rate(rates, "input_cost_per_token")
+    output_rate = _rate(rates, "output_cost_per_token")
+    if input_rate is None or output_rate is None:
+        return None
+    return _ValidatedRates(
+        input_rate=input_rate,
+        output_rate=output_rate,
+        cache_read_rate=_rate(rates, "cache_read_input_token_cost"),
+        cache_write_rate=_rate(rates, "cache_creation_input_token_cost"),
+        long_context_tier=next(iter(tiers.items())) if tiers else None,
+    )
+
+
 def is_priceable_rates(rates: Mapping[str, Any] | None) -> bool:
     """Whether ``cost_at_catalog_rates`` can price calls from ``rates``.
 
     Requires both base input and output rates and at most one long-context tier.
     """
-    if not rates:
-        return False
-    if (
-        _rate(rates, "input_cost_per_token") is None
-        or _rate(rates, "output_cost_per_token") is None
-    ):
-        return False
-    return len(long_context_tiers(rates)) <= 1
+    return _validated_rates(rates) is not None
 
 
 def has_long_context_tier(rates: Mapping[str, Any] | None) -> bool:
     """Whether ``rates`` has a single usable long-context pricing tier."""
-    if not rates or not is_priceable_rates(rates):
-        return False
-    return len(long_context_tiers(rates)) == 1
+    validated = _validated_rates(rates)
+    return validated is not None and validated.long_context_tier is not None
 
 
 def cost_at_catalog_rates(usage: LLMUsage, rates: Mapping[str, Any]) -> Decimal | None:
@@ -97,21 +128,15 @@ def cost_at_catalog_rates(usage: LLMUsage, rates: Mapping[str, Any]) -> Decimal 
     missing cache rate falls back to the input rate in effect. Rows with more
     than one threshold, or without both base input and output rates, return None.
     """
-    tiers = long_context_tiers(rates)
-    if len(tiers) > 1:
-        logger.debug(
-            "Skipped catalog rates with more than one long-context threshold",
-            thresholds=sorted(tiers),
-        )
+    validated = _validated_rates(rates, log_multi_tier=True)
+    if validated is None:
         return None
-    input_rate = _rate(rates, "input_cost_per_token")
-    output_rate = _rate(rates, "output_cost_per_token")
-    if input_rate is None or output_rate is None:
-        return None
-    cache_read_rate = _rate(rates, "cache_read_input_token_cost")
-    cache_write_rate = _rate(rates, "cache_creation_input_token_cost")
-    if tiers:
-        threshold_tokens, tier_rates = next(iter(tiers.items()))
+    input_rate = validated.input_rate
+    output_rate = validated.output_rate
+    cache_read_rate = validated.cache_read_rate
+    cache_write_rate = validated.cache_write_rate
+    if validated.long_context_tier is not None:
+        threshold_tokens, tier_rates = validated.long_context_tier
         if usage.total_input_tokens > threshold_tokens:
             input_rate = tier_rates.get("input_cost_per_token", input_rate)
             output_rate = tier_rates.get("output_cost_per_token", output_rate)
