@@ -44,7 +44,10 @@ class MessagePayload(BaseModel):
     link: str | None = Field(
         default=None,
         max_length=LINK_MAX_LENGTH,
-        description="A path inside Tracecat, such as /workspaces/{id}/cases/{id}.",
+        description=(
+            "A Tracecat page path under /workspaces/ or /organization/, "
+            "such as /workspaces/{id}/cases/{id}."
+        ),
     )
     user_ids: list[uuid.UUID] = Field(
         default_factory=list, max_length=MAX_MESSAGE_RECIPIENTS

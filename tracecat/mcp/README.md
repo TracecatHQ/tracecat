@@ -481,8 +481,8 @@ workspaces; pass `org_id` only if you belong to several organizations.
 - `send_notification(workspace_id, title, body=None, link=None, user_ids=None, to_workspace=False)`
 
 `send_notification` needs `workspace:read`, and `to_workspace=true` also needs
-the `notification:broadcast` scope. Links must be paths inside Tracecat, not
-API routes. There is no tool to delete a
+the `notification:broadcast` scope. Links must be Tracecat page paths under
+`/workspaces/` or `/organization/`. There is no tool to delete a
 notification; archive it instead.
 
 ## Subscription tools

@@ -11569,7 +11569,8 @@ async def send_notification(
         workspace_id: The workspace ID.
         title: Short title shown in the inbox, up to 255 characters.
         body: Optional longer text, up to 2,000 characters.
-        link: Optional path inside Tracecat, such as
+        link: Optional Tracecat page path under `/workspaces/` or
+            `/organization/`, such as
             `/workspaces/{workspace_id}/cases/{case_id}`. Links to other sites
             are rejected.
         user_ids: IDs of the workspace members to notify.

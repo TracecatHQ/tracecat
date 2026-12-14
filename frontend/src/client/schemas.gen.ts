@@ -34653,7 +34653,7 @@ export const $MessageCreate = {
       ],
       title: "Link",
       description:
-        "A path inside Tracecat, such as /workspaces/{id}/cases/{id}.",
+        "A Tracecat page path under /workspaces/ or /organization/, such as /workspaces/{id}/cases/{id}.",
     },
     user_ids: {
       items: {

@@ -12,7 +12,8 @@ from tracecat_registry import ctx, registry
         "Send an in-app notification to workspace members. Set either user_ids "
         "or to_workspace. The user or service account the run acts as needs "
         "workspace:read, and notification:broadcast to send to the whole "
-        "workspace. Links must be paths inside Tracecat, not API routes."
+        "workspace. Links must be Tracecat page paths under /workspaces/ or "
+        "/organization/."
     ),
     namespace="core.notifications",
 )
@@ -24,7 +25,8 @@ async def send(
     link: Annotated[
         str | None,
         Doc(
-            "Optional path inside Tracecat that the notification opens, such as "
+            "Optional Tracecat page path that the notification opens, under "
+            "/workspaces/ or /organization/, such as "
             "/workspaces/{workspace_id}/cases/{case_id}. Links to other sites "
             "are rejected; put them in the body instead."
         ),

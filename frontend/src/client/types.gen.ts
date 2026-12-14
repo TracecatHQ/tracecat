@@ -10969,7 +10969,7 @@ export type MessageCreate = {
   title: string
   body?: string | null
   /**
-   * A path inside Tracecat, such as /workspaces/{id}/cases/{id}.
+   * A Tracecat page path under /workspaces/ or /organization/, such as /workspaces/{id}/cases/{id}.
    */
   link?: string | null
   user_ids?: Array<string>

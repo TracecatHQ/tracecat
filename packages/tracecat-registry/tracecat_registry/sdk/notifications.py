@@ -28,7 +28,8 @@ class NotificationsClient:
         Args:
             title: Short title shown in the inbox.
             body: Optional longer text.
-            link: Optional path inside Tracecat, starting with a single ``/``.
+            link: Optional Tracecat page path under ``/workspaces/`` or
+                ``/organization/``.
             user_ids: Recipients. Each must be a member of the workspace.
             to_workspace: Send to every member instead of ``user_ids``.
 

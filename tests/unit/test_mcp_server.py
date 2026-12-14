@@ -16487,7 +16487,10 @@ async def test_send_notification_maps_a_missing_broadcast_scope(
 @pytest.mark.anyio
 @pytest.mark.usefixtures("resolved_workspace")
 async def test_send_notification_rejects_an_external_link() -> None:
-    with pytest.raises(ToolError, match="link must be a Tracecat page path"):
+    with pytest.raises(
+        ToolError,
+        match="link must be a Tracecat page path under /workspaces/ or /organization/",
+    ):
         await _tool(mcp_server.send_notification)(
             workspace_id=str(uuid.uuid4()),
             title="Hi",
