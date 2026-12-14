@@ -3371,9 +3371,18 @@ async def test_executor_copies_catalog_token_limits_into_runtime_payload(
 
 
 @pytest.mark.anyio
-async def test_executor_rejects_a_subagent_model_below_the_minimum_window(
+async def test_executor_warns_once_and_runs_when_model_window_is_below_recommended_minimum(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from tracecat.agent.catalog import model_lookup
+
+    warnings: list[tuple[str, dict[str, object]]] = []
+
+    def capture_warning(msg: str, **kwargs: object) -> None:
+        warnings.append((msg, kwargs))
+
+    monkeypatch.setattr(model_lookup.logger, "warning", capture_warning)
+
     facts_by_model = {
         "customer-alias": CatalogModelFacts(max_input_tokens=400_000),
         "synthetic-child": CatalogModelFacts(max_input_tokens=32_768),
@@ -3390,17 +3399,29 @@ async def test_executor_rejects_a_subagent_model_below_the_minimum_window(
     )
     executor = _sized_executor(organization_id=uuid.uuid4())
 
-    result = await executor.run()
-
-    # The durable workflow shows the classification's message, not `error`.
-    assert result.success is False
-    assert result.classification is not None
-    assert result.classification.kind is RuntimeErrorKind.AGENT_CONFIGURATION_INVALID
-    assert result.classification.retry_disposition is RetryDisposition.NON_RETRYABLE
-    assert result.classification.message == (
-        "Model synthetic-child has a context window of 32,768 tokens; agents need"
-        f" at least {MIN_AGENT_CONTEXT_WINDOW_TOKENS:,}. Choose a model with a larger window."
+    payload = await executor._with_catalog_model_facts(
+        executor._build_runtime_init_payload()
     )
+
+    assert payload.config.max_input_tokens == 400_000
+    assert payload.subagents[0].config.max_input_tokens == 32_768
+    assert len(warnings) == 1
+    msg, fields = warnings[0]
+    assert "below recommended minimum" in msg
+    assert fields["session_id"] == str(executor.input.session_id)
+    assert fields["model_name"] == "synthetic-child"
+    assert fields["max_input_tokens"] == 32_768
+    assert fields["recommended_min_tokens"] == MIN_AGENT_CONTEXT_WINDOW_TOKENS
+
+    # Adequate and unknown windows emit no warning log.
+    warnings.clear()
+    facts_by_model["synthetic-child"] = CatalogModelFacts(max_input_tokens=None)
+    await executor._with_catalog_model_facts(executor._build_runtime_init_payload())
+    facts_by_model["synthetic-child"] = CatalogModelFacts(
+        max_input_tokens=MIN_AGENT_CONTEXT_WINDOW_TOKENS
+    )
+    await executor._with_catalog_model_facts(executor._build_runtime_init_payload())
+    assert warnings == []
 
 
 @pytest.mark.anyio

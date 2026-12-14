@@ -1,4 +1,4 @@
-"""Catalog facts of the models agents select, and the context-window minimum they must meet."""
+"""Catalog facts of the models agents select, and advisory context-window warnings."""
 
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
@@ -15,18 +15,19 @@ from tracecat.agent.catalog.server_facts import resolve_catalog_row_facts
 from tracecat.agent.catalog.types import (
     MODEL_REFERENCE_METADATA_KEYS,
     CatalogModelFacts,
+    ModelContextWindowWarning,
     ModelKey,
     ModelSelection,
 )
 from tracecat.db.engine import get_async_session_tenant_context_manager
 from tracecat.db.models import AgentCatalog
-from tracecat.exceptions import TracecatValidationError
+from tracecat.logger import logger
 
 MIN_AGENT_CONTEXT_WINDOW_TOKENS = 64_000
-"""The smallest context window an agent runs in, on every runtime and at preset save.
+"""Recommended minimum context window for an agent model (advisory only).
 
 A runtime's prompt and tool schemas plus its compaction headroom need about 54k
-tokens; this rounds that up."""
+tokens; this rounds that up. Models below this still save and run with a warning."""
 
 
 class CatalogModelSelection(Protocol):
@@ -42,34 +43,60 @@ class CatalogModelSelection(Protocol):
     def model_name(self) -> str: ...
 
 
-class ModelContextWindowTooSmallError(TracecatValidationError):
-    """An agent's model has a context window below what its runtime needs."""
+def get_context_window_warning(
+    model_name: str,
+    facts: CatalogModelFacts,
+    *,
+    min_tokens: int = MIN_AGENT_CONTEXT_WINDOW_TOKENS,
+) -> ModelContextWindowWarning | None:
+    """Return an advisory warning when the model's window is below ``min_tokens``.
 
-    def __init__(
-        self, *, model_name: str, max_input_tokens: int, min_tokens: int
-    ) -> None:
-        super().__init__(
-            f"Model {model_name} has a context window of {max_input_tokens:,} tokens;"
-            f" agents need at least {min_tokens:,}. Choose a model with a larger window."
-        )
-        self.model_name = model_name
-        self.max_input_tokens = max_input_tokens
-        self.min_tokens = min_tokens
-
-
-def require_context_window(
-    model_name: str, facts: CatalogModelFacts, *, min_tokens: int
-) -> None:
-    """Raise if the model's catalog window is below ``min_tokens``.
-
-    A row without a window passes; runtimes size it from their own fallback.
+    Returns ``None`` when the context window is unknown or meets ``min_tokens``.
     """
-    if facts.max_input_tokens is not None and facts.max_input_tokens < min_tokens:
-        raise ModelContextWindowTooSmallError(
-            model_name=model_name,
-            max_input_tokens=facts.max_input_tokens,
-            min_tokens=min_tokens,
-        )
+    if facts.max_input_tokens is None or facts.max_input_tokens >= min_tokens:
+        return None
+    return ModelContextWindowWarning(
+        max_input_tokens=facts.max_input_tokens,
+        recommended_min_tokens=min_tokens,
+        message=(
+            f"Model {model_name} has a {facts.max_input_tokens:,}-token context window, "
+            f"below the recommended {min_tokens:,}-token minimum for agents."
+        ),
+    )
+
+
+def log_context_window_warnings(
+    *,
+    session_id: object,
+    models_with_facts: Sequence[tuple[str, CatalogModelFacts]],
+    min_tokens: int = MIN_AGENT_CONTEXT_WINDOW_TOKENS,
+) -> list[ModelContextWindowWarning]:
+    """Emit one structured warning log per run if any model is below ``min_tokens``."""
+    flagged: list[tuple[str, ModelContextWindowWarning]] = []
+    for model_name, facts in models_with_facts:
+        if warning := get_context_window_warning(
+            model_name, facts, min_tokens=min_tokens
+        ):
+            flagged.append((model_name, warning))
+    if not flagged:
+        return []
+    primary_model, primary_warning = flagged[0]
+    extra: dict[str, object] = {
+        "session_id": str(session_id),
+        "model_name": primary_model,
+        "max_input_tokens": primary_warning.max_input_tokens,
+        "recommended_min_tokens": primary_warning.recommended_min_tokens,
+    }
+    if len(flagged) > 1:
+        extra["affected_models"] = [
+            {"model_name": name, "max_input_tokens": warning.max_input_tokens}
+            for name, warning in flagged
+        ]
+    logger.warning(
+        "Agent model context window is below recommended minimum",
+        **extra,
+    )
+    return [warning for _, warning in flagged]
 
 
 def catalog_target_model_name(

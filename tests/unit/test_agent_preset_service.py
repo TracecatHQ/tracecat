@@ -21,8 +21,8 @@ from tracecat import config
 from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.catalog.model_lookup import (
     MIN_AGENT_CONTEXT_WINDOW_TOKENS,
-    ModelContextWindowTooSmallError,
 )
+from tracecat.agent.catalog.schemas import AgentCatalogRead
 from tracecat.agent.channels.legacy.schemas import (
     AgentChannelTokenCreate,
     ChannelType,
@@ -753,7 +753,7 @@ class TestAgentPresetService:
         assert preset.model_name == catalog.model_name
         assert preset.model_provider == catalog.model_provider
 
-    async def test_presets_reject_a_model_below_the_minimum_context_window(
+    async def test_presets_allow_small_window_model_and_surface_advisory_warning(
         self,
         session: AsyncSession,
         svc_organization: Organization,
@@ -765,85 +765,97 @@ class TestAgentPresetService:
             custom_provider_id=None,
             model_provider="openai",
             model_name="synthetic-small-window",
-            model_metadata={"max_input_tokens": MIN_AGENT_CONTEXT_WINDOW_TOKENS - 1},
+            model_metadata={"max_input_tokens": 32_768},
         )
-        session.add(small)
-        await session.flush()
-        session.add(
-            AgentModelAccess(
-                organization_id=svc_organization.id,
-                workspace_id=None,
-                catalog_id=small.id,
-            )
-        )
-        await session.commit()
-
-        with pytest.raises(ModelContextWindowTooSmallError, match="synthetic-small"):
-            await agent_preset_service.create_preset(
-                agent_preset_create_params.model_copy(update={"catalog_id": small.id})
-            )
-        preset = await agent_preset_service.create_preset(agent_preset_create_params)
-        with pytest.raises(ModelContextWindowTooSmallError, match="synthetic-small"):
-            await agent_preset_service.update_preset(
-                preset, AgentPresetUpdate(catalog_id=small.id)
-            )
-        # Legacy configs name the platform row by provider and model.
-        with pytest.raises(ModelContextWindowTooSmallError, match="synthetic-small"):
-            await agent_preset_service.update_preset(
-                preset,
-                AgentPresetUpdate(
-                    model_provider="openai", model_name="synthetic-small-window"
-                ),
-            )
-
-    async def test_presets_on_a_small_window_model_still_save_other_fields(
-        self,
-        session: AsyncSession,
-        svc_organization: Organization,
-        agent_preset_service: AgentPresetService,
-        agent_preset_create_params: AgentPresetCreate,
-    ) -> None:
-        catalog = AgentCatalog(
+        adequate = AgentCatalog(
             organization_id=None,
             custom_provider_id=None,
             model_provider="openai",
-            model_name="synthetic-shrinking-window",
+            model_name="synthetic-adequate-window",
+            model_metadata={"max_input_tokens": MIN_AGENT_CONTEXT_WINDOW_TOKENS},
+        )
+        unknown = AgentCatalog(
+            organization_id=None,
+            custom_provider_id=None,
+            model_provider="openai",
+            model_name="synthetic-unknown-window",
             model_metadata={},
         )
-        session.add(catalog)
+        session.add_all([small, adequate, unknown])
         await session.flush()
-        session.add(
-            AgentModelAccess(
-                organization_id=svc_organization.id,
-                workspace_id=None,
-                catalog_id=catalog.id,
-            )
+        session.add_all(
+            [
+                AgentModelAccess(
+                    organization_id=svc_organization.id,
+                    workspace_id=None,
+                    catalog_id=row.id,
+                )
+                for row in (small, adequate, unknown)
+            ]
         )
-        await session.commit()
-        preset = await agent_preset_service.create_preset(
-            agent_preset_create_params.model_copy(update={"catalog_id": catalog.id})
-        )
-        catalog.model_metadata = {
-            "max_input_tokens": MIN_AGENT_CONTEXT_WINDOW_TOKENS - 1
-        }
         await session.commit()
 
-        updated = await agent_preset_service.update_preset(
-            preset, AgentPresetUpdate(description="Still runs on its model.")
+        # Catalog read carries the same advisory warning for the model picker.
+        small_catalog_read = AgentCatalogRead.model_validate(small)
+        assert small_catalog_read.context_window_warning is not None
+        assert small_catalog_read.context_window_warning.max_input_tokens == 32_768
+        assert (
+            small_catalog_read.context_window_warning.recommended_min_tokens
+            == MIN_AGENT_CONTEXT_WINDOW_TOKENS
         )
-        # Editors resend the unchanged model with every save.
-        renamed = await agent_preset_service.update_preset(
-            preset,
+        assert AgentCatalogRead.model_validate(adequate).context_window_warning is None
+        assert AgentCatalogRead.model_validate(unknown).context_window_warning is None
+
+        # Create on a 32k model succeeds and surfaces the warning on read.
+        created = await agent_preset_service.create_preset(
+            agent_preset_create_params.model_copy(update={"catalog_id": small.id})
+        )
+        created_read = await agent_preset_service.build_preset_read(created)
+        assert created_read.context_window_warning is not None
+        assert created_read.context_window_warning.max_input_tokens == 32_768
+        assert (
+            created_read.context_window_warning.recommended_min_tokens
+            == MIN_AGENT_CONTEXT_WINDOW_TOKENS
+        )
+        assert "32,768" in created_read.context_window_warning.message
+        assert "64,000" in created_read.context_window_warning.message
+
+        # Switching to an adequate model clears the warning.
+        updated_adequate = await agent_preset_service.update_preset(
+            created, AgentPresetUpdate(catalog_id=adequate.id)
+        )
+        assert (
+            await agent_preset_service.build_preset_read(updated_adequate)
+        ).context_window_warning is None
+
+        # Switching to an unknown-window model carries no warning.
+        updated_unknown = await agent_preset_service.update_preset(
+            created, AgentPresetUpdate(catalog_id=unknown.id)
+        )
+        assert (
+            await agent_preset_service.build_preset_read(updated_unknown)
+        ).context_window_warning is None
+
+        # Switching back to the 32k model succeeds and restores the warning.
+        updated_small = await agent_preset_service.update_preset(
+            created, AgentPresetUpdate(catalog_id=small.id)
+        )
+        updated_small_read = await agent_preset_service.build_preset_read(updated_small)
+        assert updated_small_read.context_window_warning is not None
+        assert updated_small_read.context_window_warning.max_input_tokens == 32_768
+
+        # Legacy provider+name selection also succeeds and carries the warning.
+        legacy_small = await agent_preset_service.update_preset(
+            created,
             AgentPresetUpdate(
-                name="Renamed on its model",
-                catalog_id=catalog.id,
-                model_provider=catalog.model_provider,
-                model_name=catalog.model_name,
+                catalog_id=None,
+                model_provider="openai",
+                model_name="synthetic-small-window",
             ),
         )
-
-        assert updated.description == "Still runs on its model."
-        assert renamed.name == "Renamed on its model"
+        legacy_small_read = await agent_preset_service.build_preset_read(legacy_small)
+        assert legacy_small_read.context_window_warning is not None
+        assert legacy_small_read.context_window_warning.max_input_tokens == 32_768
 
     async def test_build_version_read_includes_catalog_id(
         self,

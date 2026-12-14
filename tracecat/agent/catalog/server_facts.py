@@ -90,26 +90,18 @@ def resolve_catalog_row_facts(
     *,
     matched_base_model: str | None = None,
 ) -> CatalogModelFacts:
-    """Resolve effective model facts from catalog metadata and any linked base model.
+    """Resolve effective model facts: server-reported / stored facts -> base model -> None.
 
-    Explicit custom-provider links (``matched_base_model``) take precedence over
-    server-reported metadata. For enriched cloud rows whose ``metadata["base_model"]``
-    records the canonical profile alongside provider-specific limits, stored facts take
-    precedence and ``base_model`` only fills missing fields.
+    Server-reported limits (and enriched cloud-provider limits) take precedence over
+    the canonical models.dev base model; the base model fills only unreported fields.
     """
     stored_facts = extract_server_reported_facts(metadata)
-    if matched_base_model:
-        linked = _base_model_facts(matched_base_model)
-        return (
-            merge_catalog_facts(linked, stored_facts)
-            if linked is not None
-            else stored_facts
-        )
-    stored_base_model = (
-        metadata["base_model"]
-        if metadata and isinstance(metadata.get("base_model"), str)
-        else None
-    )
-    if stored_base_model and (fallback := _base_model_facts(stored_base_model)):
-        return merge_catalog_facts(stored_facts, fallback)
-    return stored_facts
+    base_model = matched_base_model
+    if not base_model and metadata and isinstance(metadata.get("base_model"), str):
+        base_model = metadata["base_model"] or None
+    if not base_model:
+        return stored_facts
+    fallback = _base_model_facts(base_model)
+    if fallback is None:
+        return stored_facts
+    return merge_catalog_facts(stored_facts, fallback)

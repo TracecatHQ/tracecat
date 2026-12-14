@@ -136,6 +136,45 @@ it("shows deprecation notes and keeps retired models selectable", async () => {
   expect(onChange).toHaveBeenCalledWith(lifecycleOptions[1])
 })
 
+it("shows context-window warnings and keeps small-window models selectable", async () => {
+  const user = userEvent.setup()
+  const onChange = jest.fn()
+  const warning = {
+    max_input_tokens: 32_768,
+    recommended_min_tokens: 64_000,
+    message:
+      "Model model-two has a 32,768-token context window, below the recommended 64,000-token minimum for agents.",
+  }
+  const warningOptions: EnabledModelOption[] = [
+    { ...options[0], contextWindowWarning: null },
+    { ...options[1], contextWindowWarning: warning },
+  ]
+  const { rerender } = render(
+    <AgentModelCombobox
+      options={warningOptions}
+      value={{ catalogId: "catalog-one" }}
+      onChange={onChange}
+    />
+  )
+  expect(screen.getByRole("combobox")).not.toHaveTextContent("Small context")
+  await user.click(screen.getByRole("combobox"))
+  const smallOption = screen.getByRole("option", { name: /Model two/ })
+  expect(smallOption).toHaveTextContent(
+    "32,768 tokens · below 64,000 recommended"
+  )
+  await user.click(smallOption)
+  expect(onChange).toHaveBeenCalledWith(warningOptions[1])
+
+  rerender(
+    <AgentModelCombobox
+      options={warningOptions}
+      value={{ catalogId: "catalog-two" }}
+      onChange={onChange}
+    />
+  )
+  expect(screen.getByTitle(warning.message)).toHaveTextContent("Small context")
+})
+
 it("forwards form control props and the ref to the trigger", () => {
   const ref = createRef<HTMLButtonElement>()
   function LabelledCombobox() {

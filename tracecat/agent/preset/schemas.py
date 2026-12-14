@@ -19,6 +19,7 @@ from pydantic import (
 from tracecat.agent.catalog.enums import (
     ReasoningLevel,
 )
+from tracecat.agent.catalog.types import ModelContextWindowWarning
 from tracecat.agent.common.types import (
     ENABLE_THINKING_ON_LEVEL,
     read_enable_thinking_as_reasoning_effort,
@@ -685,6 +686,13 @@ class AgentPresetRead(AgentPresetExecutionConfig):
         default_factory=list,
         description="Tables and cases the attached skills declare; read-only.",
     )
+    context_window_warning: ModelContextWindowWarning | None = Field(
+        default=None,
+        description=(
+            "Advisory warning when the selected model's context window is "
+            "below the recommended minimum for agents."
+        ),
+    )
     created_at: datetime
     updated_at: datetime
 
@@ -730,6 +738,13 @@ class AgentPresetVersionRead(AgentPresetExecutionConfig):
     skill_resource_bindings: list[AgentPresetSkillResourceBindingRead] = Field(
         default_factory=list,
         description="Tables and cases the attached skills declare; read-only.",
+    )
+    context_window_warning: ModelContextWindowWarning | None = Field(
+        default=None,
+        description=(
+            "Advisory warning when the selected model's context window is "
+            "below the recommended minimum for agents."
+        ),
     )
     created_at: datetime
     updated_at: datetime

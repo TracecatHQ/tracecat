@@ -1565,6 +1565,19 @@ export const $AgentCatalogRead = {
         "Reasoning efforts the model accepts; ``None`` when unknown.",
       readOnly: true,
     },
+    context_window_warning: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ModelContextWindowWarning",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Advisory warning when the model's context window is below the recommended minimum.",
+      readOnly: true,
+    },
   },
   type: "object",
   required: [
@@ -1576,6 +1589,7 @@ export const $AgentCatalogRead = {
     "model_metadata",
     "lifecycle",
     "reasoning_levels",
+    "context_window_warning",
   ],
   title: "AgentCatalogRead",
   description: "Single catalog model entry.",
@@ -3992,6 +4006,18 @@ export const $AgentPresetRead = {
       title: "Skill Resource Bindings",
       description: "Tables and cases the attached skills declare; read-only.",
     },
+    context_window_warning: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ModelContextWindowWarning",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Advisory warning when the selected model's context window is below the recommended minimum for agents.",
+    },
     created_at: {
       type: "string",
       format: "date-time",
@@ -5448,6 +5474,18 @@ export const $AgentPresetVersionRead = {
       type: "array",
       title: "Skill Resource Bindings",
       description: "Tables and cases the attached skills declare; read-only.",
+    },
+    context_window_warning: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ModelContextWindowWarning",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Advisory warning when the selected model's context window is below the recommended minimum for agents.",
     },
     created_at: {
       type: "string",
@@ -34629,6 +34667,28 @@ export const $ModelConfig = {
   title: "ModelConfig",
 } as const
 
+export const $ModelContextWindowWarning = {
+  properties: {
+    max_input_tokens: {
+      type: "integer",
+      title: "Max Input Tokens",
+    },
+    recommended_min_tokens: {
+      type: "integer",
+      title: "Recommended Min Tokens",
+    },
+    message: {
+      type: "string",
+      title: "Message",
+    },
+  },
+  type: "object",
+  required: ["max_input_tokens", "recommended_min_tokens", "message"],
+  title: "ModelContextWindowWarning",
+  description:
+    "Advisory warning when a model's context window is below the recommended minimum.",
+} as const
+
 export const $ModelCredentialCreate = {
   properties: {
     provider: {
@@ -62850,6 +62910,19 @@ export const $WorkspaceAgentModelCandidate = {
         "Reasoning efforts the model accepts; ``None`` when unknown.",
       readOnly: true,
     },
+    context_window_warning: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ModelContextWindowWarning",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Advisory warning when the model's context window is below the recommended minimum.",
+      readOnly: true,
+    },
   },
   type: "object",
   required: [
@@ -62861,6 +62934,7 @@ export const $WorkspaceAgentModelCandidate = {
     "model_metadata",
     "lifecycle",
     "reasoning_levels",
+    "context_window_warning",
   ],
   title: "WorkspaceAgentModelCandidate",
   description:
@@ -63035,6 +63109,19 @@ export const $WorkspaceAgentModelRead = {
         "Reasoning efforts the model accepts; ``None`` when unknown.",
       readOnly: true,
     },
+    context_window_warning: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ModelContextWindowWarning",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Advisory warning when the model's context window is below the recommended minimum.",
+      readOnly: true,
+    },
   },
   type: "object",
   required: [
@@ -63046,6 +63133,7 @@ export const $WorkspaceAgentModelRead = {
     "model_metadata",
     "lifecycle",
     "reasoning_levels",
+    "context_window_warning",
   ],
   title: "WorkspaceAgentModelRead",
   description:

@@ -10,6 +10,7 @@ import {
 } from "react"
 import type {
   AgentCatalogRead,
+  ModelContextWindowWarning,
   ModelLifecycleRead,
   ReasoningLevel,
   WorkspaceAgentModelRead,
@@ -47,6 +48,8 @@ export interface EnabledModelOption {
   lifecycle: ModelLifecycleRead | null
   /** Reasoning efforts the model accepts; null when unknown. */
   reasoningLevels: ReasoningLevel[] | null
+  /** Advisory warning when the model's context window is below the recommended minimum. */
+  contextWindowWarning?: ModelContextWindowWarning | null
 }
 
 /** Stored fields used to resolve an enabled or legacy model. */
@@ -127,6 +130,7 @@ export function buildEnabledModelOptions(
         baseUrl: model.custom_provider_base_url ?? null,
         lifecycle: model.lifecycle ?? null,
         reasoningLevels: model.reasoning_levels ?? null,
+        contextWindowWarning: model.context_window_warning ?? null,
       }
     })
     .sort(
@@ -173,6 +177,22 @@ export function getModelLifecycleLabel(
 ): string | null {
   if (!lifecycle) return null
   return lifecycle.status === "retired" ? "Retired" : "Deprecated"
+}
+
+/** Short context-window warning note for dropdown rows, or null when adequate/unknown. */
+export function getModelContextWindowNote(
+  warning: ModelContextWindowWarning | null | undefined
+): string | null {
+  if (!warning) return null
+  return `${warning.max_input_tokens.toLocaleString()} tokens · below ${warning.recommended_min_tokens.toLocaleString()} recommended`
+}
+
+/** Short context-window warning tag for single-line triggers. */
+export function getModelContextWindowLabel(
+  warning: ModelContextWindowWarning | null | undefined
+): string | null {
+  if (!warning) return null
+  return "Small context"
 }
 
 function normalizeOptional(value: string | null | undefined) {
@@ -236,6 +256,7 @@ function ModelLabel({
   inline = false,
   status,
   lifecycle,
+  contextWindowWarning,
 }: {
   iconId: string
   name: string
@@ -244,6 +265,7 @@ function ModelLabel({
   /** Inline only: a muted note such as "Legacy" after the name. */
   status?: string
   lifecycle?: ModelLifecycleRead | null
+  contextWindowWarning?: ModelContextWindowWarning | null
 }) {
   const lifecycleLabel = getModelLifecycleLabel(lifecycle)
   const lifecycleTag = lifecycleLabel ? (
@@ -252,6 +274,15 @@ function ModelLabel({
       title={getModelLifecycleNote(lifecycle) ?? undefined}
     >
       {lifecycleLabel}
+    </span>
+  ) : null
+  const contextWindowLabel = getModelContextWindowLabel(contextWindowWarning)
+  const contextWindowTag = contextWindowLabel ? (
+    <span
+      className="shrink-0 text-amber-600 dark:text-amber-400"
+      title={contextWindowWarning?.message ?? undefined}
+    >
+      {contextWindowLabel}
     </span>
   ) : null
   if (inline) {
@@ -271,6 +302,7 @@ function ModelLabel({
           <span className="shrink-0 text-muted-foreground">{status}</span>
         ) : null}
         {lifecycleTag}
+        {contextWindowTag}
       </span>
     )
   }
@@ -286,6 +318,7 @@ function ModelLabel({
       </span>
       <span className="shrink-0 text-muted-foreground">{detail}</span>
       {lifecycleTag}
+      {contextWindowTag}
     </span>
   )
 }
@@ -348,6 +381,7 @@ export const AgentModelCombobox = forwardRef<
           detail={defaultModelOption.sourceName}
           inline={inline}
           lifecycle={defaultModelOption.lifecycle}
+          contextWindowWarning={defaultModelOption.contextWindowWarning}
         />
       )
     } else {
@@ -365,6 +399,7 @@ export const AgentModelCombobox = forwardRef<
         detail={selected.sourceName}
         inline={inline}
         lifecycle={selected.lifecycle}
+        contextWindowWarning={selected.contextWindowWarning}
       />
     )
   } else if (value.modelProvider && value.modelName) {
@@ -485,6 +520,9 @@ export const AgentModelCombobox = forwardRef<
               ) : null}
               {options.map((option) => {
                 const lifecycleNote = getModelLifecycleNote(option.lifecycle)
+                const contextWindowNote = getModelContextWindowNote(
+                  option.contextWindowWarning
+                )
                 const isSelected =
                   !inheritDefaultModel &&
                   selected?.catalogId === option.catalogId
@@ -518,6 +556,14 @@ export const AgentModelCombobox = forwardRef<
                       {lifecycleNote ? (
                         <span className="truncate text-[11px] text-muted-foreground">
                           {lifecycleNote}
+                        </span>
+                      ) : null}
+                      {contextWindowNote ? (
+                        <span
+                          className="truncate text-[11px] text-amber-600 dark:text-amber-400"
+                          title={option.contextWindowWarning?.message}
+                        >
+                          {contextWindowNote}
                         </span>
                       ) : null}
                     </span>

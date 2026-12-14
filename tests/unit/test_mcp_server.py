@@ -9236,6 +9236,7 @@ async def test_get_agent_preset_authoring_context_exposes_catalog_reasoning_leve
             "model_provider": "openai",
             "reasoning_levels": ["low", "medium", "high"],
             "default_reasoning_level": "medium",
+            "context_window_warning": None,
         }
     ]
     assert payload["models"][0]["reasoning_levels"] == ["low", "medium", "high"]
@@ -9800,6 +9801,111 @@ async def test_get_agent_preset_lists_channel_tools(
     assert payload["channel_tools"] == [group.model_dump(mode="json")]
     assert payload["channel_tools_failed_plugins"] == ["p1"]
     assert payload["skill_resource_bindings"] == []
+    assert payload["context_window_warning"] is None
+
+
+@pytest.mark.anyio
+async def test_mcp_preset_tools_return_context_window_warning(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tracecat.agent.catalog.types import ModelContextWindowWarning
+
+    workspace_id = uuid.uuid4()
+    catalog_id = uuid.uuid4()
+    role = SimpleNamespace(
+        workspace_id=workspace_id,
+        scopes=frozenset({"agent:read", "agent:create", "agent:update"}),
+    )
+    warning = ModelContextWindowWarning(
+        max_input_tokens=32_768,
+        recommended_min_tokens=64_000,
+        message=(
+            "Model small-32k has a 32,768-token context window, "
+            "below the recommended 64,000-token minimum for agents."
+        ),
+    )
+    now = datetime.now(UTC)
+    stored_preset = SimpleNamespace(
+        id=uuid.uuid4(),
+        workspace_id=workspace_id,
+        name="Small Window Agent",
+        slug="small-window-agent",
+        model_name="small-32k",
+        model_provider="openai",
+        catalog_id=catalog_id,
+        context_window_warning=warning,
+        created_at=now,
+        updated_at=now,
+    )
+
+    async def _resolve(_workspace_id: str) -> tuple[uuid.UUID, SimpleNamespace]:
+        return workspace_id, role
+
+    class _AccessService:
+        async def get_workspace_models(
+            self, _workspace_id: uuid.UUID
+        ) -> list[SimpleNamespace]:
+            return [
+                SimpleNamespace(
+                    id=catalog_id,
+                    custom_provider_id=None,
+                    model_name="small-32k",
+                    model_provider="openai",
+                )
+            ]
+
+    class _PresetService(_PresetReadBuilder):
+        async def create_preset(self, _params: Any) -> SimpleNamespace:
+            return stored_preset
+
+        async def get_preset_by_slug(self, _slug: str) -> SimpleNamespace:
+            return stored_preset
+
+        async def update_preset(self, _preset: Any, _params: Any) -> SimpleNamespace:
+            return stored_preset
+
+        async def list_channel_tools(
+            self, _preset_id: uuid.UUID
+        ) -> AgentPresetChannelToolsRead:
+            return AgentPresetChannelToolsRead()
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.AgentModelAccessService,
+        "with_session",
+        lambda role: _AsyncContext(_AccessService()),
+    )
+    monkeypatch.setattr(
+        mcp_server.AgentPresetService,
+        "with_session",
+        lambda role: _AsyncContext(_PresetService()),
+    )
+
+    expected = warning.model_dump(mode="json")
+    created = _payload(
+        await _tool(mcp_server.create_agent_preset)(
+            workspace_id=str(workspace_id),
+            name="Small Window Agent",
+            model_name="small-32k",
+            model_provider="openai",
+        )
+    )
+    updated = _payload(
+        await _tool(mcp_server.update_agent_preset)(
+            workspace_id=str(workspace_id),
+            preset_slug="small-window-agent",
+            description="Updated",
+        )
+    )
+    fetched = _payload(
+        await _tool(mcp_server.get_agent_preset)(
+            workspace_id=str(workspace_id),
+            preset_slug="small-window-agent",
+        )
+    )
+    assert created["context_window_warning"] == expected
+    assert updated["context_window_warning"] == expected
+    assert fetched["context_window_warning"] == expected
 
 
 @pytest.mark.anyio

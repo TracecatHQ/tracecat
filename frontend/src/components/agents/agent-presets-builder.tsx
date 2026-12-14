@@ -2650,6 +2650,7 @@ function AgentPresetRail({
                     className="flex flex-col gap-6"
                   >
                     <AgentPresetSettingsRows
+                      preset={preset}
                       form={form}
                       isSaving={isSaving}
                       enabledModelOptions={enabledModelOptions}
@@ -2754,6 +2755,7 @@ function AgentPresetRail({
 
 /** Model, thinking, internet, retries, and output as one property list. */
 function AgentPresetSettingsRows({
+  preset,
   form,
   isSaving,
   enabledModelOptions,
@@ -2763,6 +2765,7 @@ function AgentPresetSettingsRows({
   hasStdioMcp,
   onOpenOutput,
 }: {
+  preset?: AgentPresetRead | null
   form: UseFormReturn<AgentPresetFormValues>
   isSaving: boolean
   enabledModelOptions: EnabledModelOption[]
@@ -2797,6 +2800,18 @@ function AgentPresetSettingsRows({
     modelName,
     baseUrl,
   })
+  const savedPresetModelMatchesForm =
+    preset != null &&
+    !preset.inherit_default_model &&
+    (catalogId || "") === (preset.catalog_id ?? "") &&
+    (modelProvider || "") === (preset.model_provider ?? "") &&
+    (modelName || "") === (preset.model_name ?? "")
+  const activeContextWindowWarning = inheritDefaultModel
+    ? (defaultModelOption?.contextWindowWarning ?? null)
+    : (selectedModel?.contextWindowWarning ??
+      (savedPresetModelMatchesForm
+        ? (preset.context_window_warning ?? null)
+        : null))
   const reasoningEffort = useWatch({
     control: form.control,
     name: "reasoningEffort",
@@ -2870,6 +2885,15 @@ function AgentPresetSettingsRows({
           triggerClassName="h-8 w-full justify-start rounded-md border-0 bg-transparent px-0 text-[13px] font-normal shadow-none hover:bg-transparent focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
         />
       </div>
+      {activeContextWindowWarning ? (
+        <Alert variant="warning" className="my-2">
+          <AlertCircle className="size-4" />
+          <AlertTitle>Small context window</AlertTitle>
+          <AlertDescription>
+            {activeContextWindowWarning.message}
+          </AlertDescription>
+        </Alert>
+      ) : null}
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <button type="button" className={RAIL_ROW} disabled={isSaving}>

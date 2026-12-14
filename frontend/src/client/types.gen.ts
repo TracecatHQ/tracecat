@@ -477,6 +477,10 @@ export type AgentCatalogRead = {
    * Reasoning efforts the model accepts; ``None`` when unknown.
    */
   readonly reasoning_levels: Array<ReasoningLevel> | null
+  /**
+   * Advisory warning when the model's context window is below the recommended minimum.
+   */
+  readonly context_window_warning: ModelContextWindowWarning | null
 }
 
 /**
@@ -1159,6 +1163,10 @@ export type AgentPresetRead = {
    * Tables and cases the attached skills declare; read-only.
    */
   skill_resource_bindings?: Array<AgentPresetSkillResourceBindingRead>
+  /**
+   * Advisory warning when the selected model's context window is below the recommended minimum for agents.
+   */
+  context_window_warning?: ModelContextWindowWarning | null
   created_at: string
   updated_at: string
   /**
@@ -1468,6 +1476,10 @@ export type AgentPresetVersionRead = {
    * Tables and cases the attached skills declare; read-only.
    */
   skill_resource_bindings?: Array<AgentPresetSkillResourceBindingRead>
+  /**
+   * Advisory warning when the selected model's context window is below the recommended minimum for agents.
+   */
+  context_window_warning?: ModelContextWindowWarning | null
   created_at: string
   updated_at: string
   /**
@@ -10967,6 +10979,15 @@ export type ModelConfig = {
 }
 
 /**
+ * Advisory warning when a model's context window is below the recommended minimum.
+ */
+export type ModelContextWindowWarning = {
+  max_input_tokens: number
+  recommended_min_tokens: number
+  message: string
+}
+
+/**
  * Model for creating model credentials.
  */
 export type ModelCredentialCreate = {
@@ -19793,6 +19814,10 @@ export type WorkspaceAgentModelCandidate = {
    * Reasoning efforts the model accepts; ``None`` when unknown.
    */
   readonly reasoning_levels: Array<ReasoningLevel> | null
+  /**
+   * Advisory warning when the model's context window is below the recommended minimum.
+   */
+  readonly context_window_warning: ModelContextWindowWarning | null
 }
 
 /**
@@ -19838,6 +19863,10 @@ export type WorkspaceAgentModelRead = {
    * Reasoning efforts the model accepts; ``None`` when unknown.
    */
   readonly reasoning_levels: Array<ReasoningLevel> | null
+  /**
+   * Advisory warning when the model's context window is below the recommended minimum.
+   */
+  readonly context_window_warning: ModelContextWindowWarning | null
 }
 
 export type WorkspaceCreate = {

@@ -21,13 +21,11 @@ from tracecat.agent.access.service import AgentModelAccessService
 from tracecat.agent.backends.registry import subagent_approvals_available
 from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.catalog.model_lookup import (
-    MIN_AGENT_CONTEXT_WINDOW_TOKENS,
+    get_context_window_warning,
     query_selected_model_facts,
-    require_context_window,
 )
-from tracecat.agent.catalog.server_facts import resolve_catalog_row_facts
 from tracecat.agent.catalog.service import AgentCatalogService
-from tracecat.agent.catalog.types import ModelSelection
+from tracecat.agent.catalog.types import ModelContextWindowWarning, ModelSelection
 from tracecat.agent.channels.bots.platform_app import is_live_platform_install
 from tracecat.agent.channels.legacy.service import AgentChannelService
 from tracecat.agent.common.config import AGENT_RUNTIME_PROTECTED_ENV_VARS
@@ -667,6 +665,11 @@ class AgentPresetService(BaseWorkspaceService):
             skills=skills,
             resource_bindings=resources.bindings,
             skill_resource_bindings=resources.skill_bindings,
+            context_window_warning=await self._preset_context_window_warning(
+                catalog_id=preset.catalog_id,
+                model_provider=preset.model_provider,
+                model_name=preset.model_name,
+            ),
         )
 
     async def build_version_read(
@@ -727,6 +730,11 @@ class AgentPresetService(BaseWorkspaceService):
             ),
             resource_bindings=resources.bindings,
             skill_resource_bindings=resources.skill_bindings,
+            context_window_warning=await self._preset_context_window_warning(
+                catalog_id=version.catalog_id,
+                model_provider=version.model_provider,
+                model_name=version.model_name,
+            ),
         )
 
     @require_scope("agent:create")
@@ -772,11 +780,6 @@ class AgentPresetService(BaseWorkspaceService):
         else:
             model_name = params.model_name or INHERITED_MODEL_SENTINEL
             model_provider = params.model_provider or INHERITED_MODEL_SENTINEL
-        # An inherited model is checked when a run resolves the default.
-        if INHERITED_MODEL_SENTINEL not in (model_name, model_provider):
-            await self._require_model_context_window(
-                catalog_entry, model_provider=model_provider, model_name=model_name
-            )
         preset = AgentPreset(
             workspace_id=self.workspace_id,
             slug=slug,
@@ -896,32 +899,28 @@ class AgentPresetService(BaseWorkspaceService):
                 f"{len(missing_actions)} actions were not found in the registry: {sorted(missing_actions)}"
             )
 
-    async def _require_model_context_window(
+    async def _preset_context_window_warning(
         self,
-        catalog_entry: AgentCatalog | None,
         *,
-        model_provider: str,
-        model_name: str,
-    ) -> None:
-        """Reject a model whose catalog window is below the agent minimum.
-
-        ``catalog_entry`` is the selected row; without one, the platform row for
-        the model is read.
-        """
-        if catalog_entry is not None:
-            facts = resolve_catalog_row_facts(
-                catalog_entry.model_metadata,
-                matched_base_model=catalog_entry.matched_base_model,
-            )
-        else:
-            [facts] = await query_selected_model_facts(
-                self.session,
-                org_id=self.organization_id,
-                selections=[ModelSelection(None, model_provider, model_name)],
-            )
-        require_context_window(
-            model_name, facts, min_tokens=MIN_AGENT_CONTEXT_WINDOW_TOKENS
+        catalog_id: uuid.UUID | None,
+        model_provider: str | None,
+        model_name: str | None,
+    ) -> ModelContextWindowWarning | None:
+        """Return an advisory warning if the preset's selected model is below the minimum."""
+        if (
+            not model_name
+            or not model_provider
+            or is_inherited_model(model_name, model_provider)
+            or model_name == INHERITED_MODEL_SENTINEL
+            or model_provider == INHERITED_MODEL_SENTINEL
+        ):
+            return None
+        [facts] = await query_selected_model_facts(
+            self.session,
+            org_id=self.organization_id,
+            selections=[ModelSelection(catalog_id, model_provider, model_name)],
         )
+        return get_context_window_warning(model_name, facts)
 
     async def _get_enabled_catalog_entry(self, catalog_id: uuid.UUID) -> AgentCatalog:
         """Return an org-visible catalog row after validating workspace access."""
@@ -1179,21 +1178,6 @@ class AgentPresetService(BaseWorkspaceService):
                     "model_name and model_provider (or catalog_id) are required "
                     "when inherit_default_model is false",
                     detail={"code": "preset_model_required"},
-                )
-            current_model = ModelSelection(
-                preset.catalog_id, preset.model_provider, preset.model_name
-            )
-            next_model = ModelSelection(
-                set_fields.get("catalog_id", preset.catalog_id),
-                final_model_provider,
-                final_model_name,
-            )
-            # Presets saved before the minimum keep accepting edits that leave the model as is.
-            if next_model != current_model:
-                await self._require_model_context_window(
-                    catalog_entry,
-                    model_provider=next_model.model_provider,
-                    model_name=next_model.model_name,
                 )
 
         if set_fields.get("tool_tunnels") or (

@@ -90,6 +90,16 @@ class ModelLifecycle(BaseModel):
         return ModelKey(model_provider, self.replacement)
 
 
+class ModelContextWindowWarning(BaseModel):
+    """Advisory warning when a model's context window is below the recommended minimum."""
+
+    model_config = ConfigDict(frozen=True)
+
+    max_input_tokens: int
+    recommended_min_tokens: int
+    message: str
+
+
 class RawRetiredModel(BaseModel):
     """Bundled ``retired`` entry: a model kept only for its lifecycle."""
 

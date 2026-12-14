@@ -42,7 +42,8 @@ def test_vllm_root_hf_repo_suggests_base_model() -> None:
     assert suggested == "alibaba/qwen3-32b"
 
     facts = resolve_catalog_row_facts(metadata, matched_base_model=suggested)
-    assert facts.max_input_tokens is not None and facts.max_input_tokens > 32_768
+    assert facts.max_input_tokens == 32_768
+    assert facts.max_output_tokens == 16_384
 
 
 def test_vllm_recognized_root_takes_precedence_over_compatibility_alias() -> None:
@@ -60,7 +61,8 @@ def test_vllm_recognized_root_takes_precedence_over_compatibility_alias() -> Non
     facts = resolve_catalog_row_facts(metadata, matched_base_model=suggested)
     assert facts.supports_reasoning is True
     assert facts.reasoning_levels != (ReasoningLevel.OFF,)
-    assert facts.max_input_tokens == 131_072
+    assert facts.max_input_tokens == 32_768
+    assert facts.max_output_tokens == 16_384
 
 
 def test_vllm_unrecognized_local_root_falls_back_to_served_model_name() -> None:
@@ -233,16 +235,28 @@ def test_generic_unmapped_model_falls_back_to_empty_facts() -> None:
     assert facts.default_reasoning_level is None
 
 
-def test_linked_base_model_wins_over_server_reported_and_clearing_falls_back() -> None:
-    metadata = {
+def test_server_reported_limits_win_over_matched_base_model() -> None:
+    vllm_with_limit = {
         "id": "custom/qwen3-32b",
-        "max_model_len": 65_536,
+        "max_model_len": 32_768,
     }
-    linked = resolve_catalog_row_facts(metadata, matched_base_model="alibaba/qwen3-32b")
-    cleared = resolve_catalog_row_facts(metadata, matched_base_model=None)
+    linked_with_limit = resolve_catalog_row_facts(
+        vllm_with_limit, matched_base_model="alibaba/qwen3-32b"
+    )
+    assert linked_with_limit.max_input_tokens == 32_768
+    # Unreported facts (such as output limit) still come from the matched base model.
+    assert linked_with_limit.max_output_tokens == 16_384
 
-    assert linked.max_input_tokens is not None and linked.max_input_tokens != 65_536
-    assert cleared.max_input_tokens == 65_536
+    vllm_without_limit = {"id": "custom/qwen3-32b"}
+    linked_without_limit = resolve_catalog_row_facts(
+        vllm_without_limit, matched_base_model="alibaba/qwen3-32b"
+    )
+    assert linked_without_limit.max_input_tokens == 131_072
+    assert linked_without_limit.max_output_tokens == 16_384
+
+    cleared = resolve_catalog_row_facts(vllm_with_limit, matched_base_model=None)
+    assert cleared.max_input_tokens == 32_768
+    assert cleared.max_output_tokens is None
 
 
 @pytest.mark.anyio

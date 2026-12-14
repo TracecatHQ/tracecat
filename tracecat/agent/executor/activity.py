@@ -45,10 +45,8 @@ from tracecat.agent.cancellation import (
     read_turn_cancel_signal,
 )
 from tracecat.agent.catalog.model_lookup import (
-    MIN_AGENT_CONTEXT_WINDOW_TOKENS,
-    ModelContextWindowTooSmallError,
     load_selected_model_facts,
-    require_context_window,
+    log_context_window_warnings,
 )
 from tracecat.agent.catalog.reasoning import resolve_reasoning_effort
 from tracecat.agent.catalog.types import CatalogModelFacts
@@ -578,9 +576,6 @@ async def _cancel_task_with_timeout(
 def _config_with_catalog_facts(
     config: SandboxAgentConfig, facts: CatalogModelFacts
 ) -> SandboxAgentConfig:
-    require_context_window(
-        config.model_name, facts, min_tokens=MIN_AGENT_CONTEXT_WINDOW_TOKENS
-    )
     config = config.model_copy(
         update={
             "max_input_tokens": facts.max_input_tokens,
@@ -805,14 +800,25 @@ class SandboxedAgentExecutor:
         """Return the payload with each agent's catalog token limits, and its
         reasoning effort rounded to what its model and runtime accept.
 
-        Raises:
-            ModelContextWindowTooSmallError: An agent's model window is below
-                the agent minimum.
+        Logs one structured warning per run if any agent's context window is
+        below the recommended minimum; never blocks execution.
         """
         if (org_id := self.input.role.organization_id) is None:
             return payload
         root_facts, *subagent_facts = await load_selected_model_facts(
             org_id, [payload.config, *(s.config for s in payload.subagents)]
+        )
+        log_context_window_warnings(
+            session_id=self.input.session_id,
+            models_with_facts=[
+                (payload.config.model_name, root_facts),
+                *(
+                    (subagent.config.model_name, facts)
+                    for subagent, facts in zip(
+                        payload.subagents, subagent_facts, strict=True
+                    )
+                ),
+            ],
         )
         return replace(
             payload,
@@ -919,12 +925,6 @@ class SandboxedAgentExecutor:
                 otel_socket_path=otel_socket_path,
             )
 
-        except ModelContextWindowTooSmallError as e:
-            logger.error("Agent model context window is too small", error=str(e))
-            # The message names only the model, its window and the minimum.
-            _record_failure(
-                result, str(e), invalid_agent_configuration(e, message=str(e))
-            )
         except AgentSandboxValidationError as e:
             logger.error("Agent configuration is invalid", error=str(e))
             _record_failure(result, str(e), invalid_agent_configuration(e))

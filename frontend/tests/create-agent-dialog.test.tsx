@@ -81,6 +81,7 @@ const catalogModels = [
     model_metadata: {},
     lifecycle: null,
     reasoning_levels: null,
+    context_window_warning: null,
     custom_provider_name: "Custom",
     custom_provider_base_url: "https://models.example.com/v1",
   },
@@ -93,6 +94,7 @@ const catalogModels = [
     model_metadata: {},
     lifecycle: null,
     reasoning_levels: null,
+    context_window_warning: null,
   },
 ]
 

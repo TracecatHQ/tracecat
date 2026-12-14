@@ -19,8 +19,10 @@ from tracecat_registry._internal.models import RegistryOAuthSecret, RegistrySecr
 
 from tracecat.agent.access.service import AgentModelAccessService
 from tracecat.agent.catalog.enums import ReasoningLevel
+from tracecat.agent.catalog.model_lookup import get_context_window_warning
 from tracecat.agent.catalog.schemas import AgentCatalogRead
 from tracecat.agent.catalog.server_facts import resolve_catalog_row_facts
+from tracecat.agent.catalog.types import ModelContextWindowWarning
 from tracecat.agent.tools import create_tool_from_registry
 from tracecat.auth.types import Role
 from tracecat.authz.controls import has_scope
@@ -97,6 +99,7 @@ class EnabledModelInfo(BaseModel):
     model_provider: str
     reasoning_levels: list[ReasoningLevel] | None = Field(default=None)
     default_reasoning_level: ReasoningLevel | None = Field(default=None)
+    context_window_warning: ModelContextWindowWarning | None = Field(default=None)
 
 
 class WorkflowAuthoringContextResponse(BaseModel):
@@ -497,6 +500,11 @@ async def build_enabled_models(
                 ),
                 default_reasoning_level=(
                     facts.default_reasoning_level if facts is not None else None
+                ),
+                context_window_warning=(
+                    get_context_window_warning(model.model_name, facts)
+                    if facts is not None
+                    else None
                 ),
             )
         )

@@ -24,6 +24,7 @@ const models = [
     model_metadata: {},
     lifecycle: null,
     reasoning_levels: null,
+    context_window_warning: null,
   },
   {
     id: "catalog-two",
@@ -34,6 +35,7 @@ const models = [
     model_metadata: {},
     lifecycle: null,
     reasoning_levels: null,
+    context_window_warning: null,
   },
 ]
 
@@ -110,6 +112,7 @@ it("matches a saved model without a catalog id against a custom source", () => {
         model_metadata: {},
         lifecycle: null,
         reasoning_levels: null,
+        context_window_warning: null,
         custom_provider_name: "Synthetic source",
         custom_provider_base_url: "https://example.com/v1",
       },
