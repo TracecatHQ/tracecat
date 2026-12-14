@@ -2715,6 +2715,11 @@ class IntegrationService(BaseWorkspaceService):
                     client_secret.get_secret_value()
                 )
 
+            if client_id is not None or client_secret is not None:
+                # Replacing client credentials invalidates the auth method
+                # recorded for the previous client; reconnect will re-derive it.
+                integration.token_endpoint_auth_method = None
+
             integration.authorization_endpoint = self._validate_https_endpoint(
                 authorization_endpoint
                 or integration.authorization_endpoint

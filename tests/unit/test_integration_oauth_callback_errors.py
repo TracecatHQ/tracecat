@@ -23,7 +23,7 @@ from tracecat.integrations.enums import MCPAuthType, OAuthGrantType
 from tracecat.integrations.providers.base import AuthorizationCodeOAuthProvider
 from tracecat.integrations.providers.github.oauth import GitHubOAuthProvider
 from tracecat.integrations.providers.slack.oauth import SlackOAuthProvider
-from tracecat.integrations.schemas import ProviderConfig
+from tracecat.integrations.schemas import ProviderConfig, ProviderKey
 from tracecat.integrations.service import (
     IntegrationService,
     MCPOAuthDiscoveryEndpoints,
@@ -432,3 +432,73 @@ async def test_custom_mcp_reconnect_preserves_token_endpoint_auth_method(
         "registration"
     ]
     assert registration.auth_method == "client_secret_post"
+
+
+@pytest.mark.anyio
+async def test_store_provider_config_clears_token_endpoint_auth_method_on_credential_update(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = uuid.uuid4()
+    role = Role(
+        type="user",
+        user_id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        workspace_id=workspace_id,
+        service_id="tracecat-api",
+        scopes=frozenset({"integration:create", "integration:update"}),
+    )
+    existing = OAuthIntegration(
+        id=uuid.uuid4(),
+        workspace_id=workspace_id,
+        provider_id="custom_mcp_synthetic",
+        grant_type=OAuthGrantType.AUTHORIZATION_CODE,
+        authorization_endpoint="https://auth.example.test/authorize",
+        token_endpoint="https://auth.example.test/token",
+        token_endpoint_auth_method="client_secret_post",
+    )
+    session = AsyncMock(spec=AsyncSession)
+    session.add = MagicMock()
+    monkeypatch.setattr(
+        config, "TRACECAT__DB_ENCRYPTION_KEY", "synthetic-db-encryption-key"
+    )
+    svc = IntegrationService(session, role=role)
+    monkeypatch.setattr(
+        svc, "resolve_provider_impl", AsyncMock(return_value=MagicMock())
+    )
+    monkeypatch.setattr(svc, "get_integration", AsyncMock(return_value=existing))
+    monkeypatch.setattr(
+        svc,
+        "encrypt_client_credential",
+        MagicMock(side_effect=lambda value: f"enc:{value}"),
+    )
+    monkeypatch.setattr(svc, "_commit_integration", AsyncMock())
+    monkeypatch.setattr(
+        svc,
+        "_determine_endpoints",
+        MagicMock(
+            return_value=(
+                "https://auth.example.test/authorize",
+                "https://auth.example.test/token",
+            )
+        ),
+    )
+
+    provider_key = ProviderKey(
+        id="custom_mcp_synthetic",
+        grant_type=OAuthGrantType.AUTHORIZATION_CODE,
+    )
+
+    # Updating scopes alone preserves the saved auth method.
+    await svc.store_provider_config(
+        provider_key=provider_key,
+        requested_scopes=["mcp:read"],
+    )
+    assert existing.token_endpoint_auth_method == "client_secret_post"
+
+    # Replacing client credentials clears the stale auth method.
+    await svc.store_provider_config(
+        provider_key=provider_key,
+        client_id="replacement-client-id",
+        client_secret=SecretStr("replacement-client-secret"),
+    )
+    assert existing.token_endpoint_auth_method is None
