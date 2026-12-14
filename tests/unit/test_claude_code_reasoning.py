@@ -7,7 +7,6 @@ URL; the upstream request is read off LiteLLM's HTTP client, so no provider is
 called.
 """
 
-import asyncio
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any, cast
@@ -206,8 +205,8 @@ async def upstream_requests(
     await runner.setup()
     site = web.TCPSite(runner, "127.0.0.1", 0)
     await site.start()
-    assert isinstance(site._server, asyncio.Server)
-    port = site._server.sockets[0].getsockname()[1]
+    assert runner.addresses
+    port = runner.addresses[0][1]
     loopback_base = f"http://127.0.0.1:{port}"
 
     monkeypatch.setattr(httpx.AsyncClient, "send", send)
