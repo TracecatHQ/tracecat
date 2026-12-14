@@ -9,12 +9,14 @@ in bounded batches.
 Hosted on the background worker following the ``SearchIndexDispatcher`` schedule
 pattern (``tracecat.search.indexing_schedule``):
 
-- An hourly Temporal schedule (``RETENTION_SCHEDULE_ID``) starts
-  ``TriggerEmissionReceiptRetentionWorkflow`` with
-  ``ScheduleOverlapPolicy.SKIP`` so overlapping runs are skipped.
-- Direct starts use ``start_trigger_receipt_retention`` with fixed workflow ID
-  ``RETENTION_WORKFLOW_ID``, ``WorkflowIDReusePolicy.ALLOW_DUPLICATE``, and
-  ``WorkflowIDConflictPolicy.USE_EXISTING`` so only one run executes at a time.
+- An hourly Temporal schedule (``RETENTION_SCHEDULE_ID``) is the sole entry
+  point for ``TriggerEmissionReceiptRetentionWorkflow``, enforcing singleton
+  execution with ``ScheduleOverlapPolicy.SKIP`` so overlapping runs are skipped.
+- For an out-of-band manual run, trigger the schedule handle
+  (``client.get_schedule_handle(RETENTION_SCHEDULE_ID).trigger()`` or
+  ``temporal schedule trigger --schedule-id trigger-emission-receipt-retention-v1``)
+  rather than starting the workflow directly; triggering the schedule preserves
+  the ``SKIP`` overlap policy against any in-flight run.
 - Each batch deletes up to ``DEFAULT_BATCH_SIZE`` (5,000) rows by ``ctid`` in
   its own short bypass-RLS transaction with a 2-second ``lock_timeout``,
   advancing a ``created_at`` lower bound so subsequent batches seek past just-
@@ -43,13 +45,8 @@ from temporalio.client import (
     ScheduleUpdate,
     ScheduleUpdateInput,
     WorkflowExecutionStatus,
-    WorkflowHandle,
 )
-from temporalio.common import (
-    RetryPolicy,
-    WorkflowIDConflictPolicy,
-    WorkflowIDReusePolicy,
-)
+from temporalio.common import RetryPolicy
 
 with workflow.unsafe.imports_passed_through():
     import sqlalchemy as sa
@@ -306,21 +303,6 @@ class TriggerEmissionReceiptRetentionWorkflow:
             heartbeat_timeout=_ACTIVITY_HEARTBEAT_TIMEOUT,
             retry_policy=_ACTIVITY_RETRY_POLICY,
         )
-
-
-async def start_trigger_receipt_retention(
-    client: Client,
-    task_queue: str,
-) -> WorkflowHandle[TriggerEmissionReceiptRetentionWorkflow, ReceiptRetentionReport]:
-    """Start the singleton retention workflow, or attach to an already-running one."""
-    return await client.start_workflow(
-        TriggerEmissionReceiptRetentionWorkflow.run,
-        id=RETENTION_WORKFLOW_ID,
-        task_queue=task_queue,
-        execution_timeout=_WORKFLOW_EXECUTION_TIMEOUT,
-        id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE,
-        id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
-    )
 
 
 def _build_schedule(task_queue: str) -> Schedule:

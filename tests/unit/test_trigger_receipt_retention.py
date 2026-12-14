@@ -40,7 +40,6 @@ from tracecat.triggers.receipt_retention import (
     ensure_trigger_receipt_retention_schedule,
     prune_expired_trigger_emission_receipts,
     prune_trigger_emission_receipts_activity,
-    start_trigger_receipt_retention,
 )
 
 pytestmark = pytest.mark.anyio
@@ -309,56 +308,63 @@ async def test_prune_activity_heartbeats_per_batch_and_respects_retry_budget(
     assert len(remaining) == 4
 
 
-async def test_workflow_is_singleton_under_concurrent_starts() -> None:
-    started = asyncio.Event()
-    release = asyncio.Event()
+@pytest.mark.temporal
+async def test_schedule_skips_overlapping_trigger_while_run_is_active() -> None:
+    first_started = asyncio.Event()
+    second_started = asyncio.Event()
+    release_first = asyncio.Event()
     invocations = 0
 
     @activity.defn(name="prune_trigger_emission_receipts_activity")
     async def controlled_prune() -> ReceiptRetentionReport:
         nonlocal invocations
         invocations += 1
-        started.set()
-        await release.wait()
+        if invocations == 1:
+            first_started.set()
+            await release_first.wait()
+        else:
+            second_started.set()
         return ReceiptRetentionReport(deleted=5, batches=1, hit_cap=False)
 
     async with await WorkflowEnvironment.start_local(
         data_converter=pydantic_data_converter
     ) as env:
         queue = f"synthetic-receipt-retention-{uuid.uuid4().hex}"
-        async with Worker(
-            env.client,
-            task_queue=queue,
-            workflows=[TriggerEmissionReceiptRetentionWorkflow],
-            activities=[controlled_prune],
-            workflow_runner=new_sandbox_runner(),
-        ):
-            first = await start_trigger_receipt_retention(env.client, queue)
-            await asyncio.wait_for(started.wait(), 10)
+        await ensure_trigger_receipt_retention_schedule(env.client, queue)
+        handle = env.client.get_schedule_handle(RETENTION_SCHEDULE_ID)
+        try:
+            async with Worker(
+                env.client,
+                task_queue=queue,
+                workflows=[TriggerEmissionReceiptRetentionWorkflow],
+                activities=[controlled_prune],
+                workflow_runner=new_sandbox_runner(),
+            ):
+                await handle.trigger()
+                await asyncio.wait_for(first_started.wait(), 10)
 
-            # A second start while the first is still running attaches to the
-            # existing execution instead of launching a duplicate.
-            second = await start_trigger_receipt_retention(env.client, queue)
-            assert first.id == RETENTION_WORKFLOW_ID
-            assert second.id == RETENTION_WORKFLOW_ID
-            assert second.first_execution_run_id == first.first_execution_run_id
+                # Triggering again while the first run is active is skipped by
+                # ScheduleOverlapPolicy.SKIP.
+                await handle.trigger()
+                desc = await handle.describe()
+                assert len(desc.info.running_actions) == 1
+                assert invocations == 1
 
-            release.set()
-            first_result = await first.result()
-            second_result = await second.result()
-            assert first_result == ReceiptRetentionReport(
-                deleted=5, batches=1, hit_cap=False
-            )
-            assert second_result == first_result
-            assert invocations == 1
+                release_first.set()
+                async with asyncio.timeout(10):
+                    while (await handle.describe()).info.running_actions:
+                        await asyncio.sleep(0.05)
+                assert invocations == 1
 
-            # After completion, ALLOW_DUPLICATE permits the next run.
-            third = await start_trigger_receipt_retention(env.client, queue)
-            assert third.first_execution_run_id != first.first_execution_run_id
-            assert await third.result() == first_result
-            assert invocations == 2
+                # Once the first run finishes, the next trigger starts cleanly.
+                await handle.trigger()
+                await asyncio.wait_for(second_started.wait(), 10)
+                assert invocations == 2
+        finally:
+            await handle.delete()
 
 
+@pytest.mark.temporal
 async def test_schedule_registers_hourly_skip_and_preserves_operator_pause() -> None:
     async with await WorkflowEnvironment.start_local(
         data_converter=pydantic_data_converter
