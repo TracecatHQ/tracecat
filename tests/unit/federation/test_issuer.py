@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import traceback
 import uuid
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
@@ -17,6 +18,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey, RSAPublicKey
 from fastapi import FastAPI
 from jwt.algorithms import RSAAlgorithm
+from pydantic import ValidationError
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 
@@ -216,6 +218,46 @@ async def test_keyring_rejects_oversized_and_non_ascii_key_ids_without_crashing_
     await keys.warm_signing_key_on_startup()
     with pytest.raises(FederationSigningKeyError):
         keyring.resolve_wrapping_keyring()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "raw_template",
+    [
+        '{{"current_key_id": "v1", "keys": {{"v1": "{secret}"',
+        '{{"current_key_id": "missing", "keys": {{"v1": "{secret}"}}}}',
+        '{{"current_key_id": "v1", "keys": {{"bad:id": "{secret}"}}}}',
+    ],
+)
+async def test_invalid_keyring_error_and_startup_log_never_leak_root_secret(
+    monkeypatch: pytest.MonkeyPatch,
+    raw_template: str,
+) -> None:
+    canary = "synthetic-wrapping-root-secret-canary-value"
+    raw = raw_template.format(secret=canary)
+
+    with pytest.raises(ValidationError) as val_exc:
+        keyring.FederationWrappingKeyring.model_validate_json(raw)
+    assert canary not in str(val_exc.value)
+
+    monkeypatch.setattr(tracecat_config, "TRACECAT__LLM_FEDERATION_KEYRING", raw)
+    keys.clear_signing_key_cache()
+
+    with pytest.raises(FederationSigningKeyError) as key_exc:
+        keyring.resolve_wrapping_keyring()
+    assert key_exc.value.__cause__ is None
+    assert key_exc.value.__context__ is None
+    assert canary not in "".join(traceback.format_exception(key_exc.value))
+
+    logged_tracebacks: list[str] = []
+
+    def _capture_exception(message: str, **_: object) -> None:
+        logged_tracebacks.append(f"{message}\n{traceback.format_exc()}")
+
+    monkeypatch.setattr(keys.logger, "exception", _capture_exception)
+    await keys.warm_signing_key_on_startup()
+    assert len(logged_tracebacks) == 1
+    assert canary not in logged_tracebacks[0]
 
 
 @pytest.mark.anyio

@@ -71,7 +71,7 @@ def _validate_wrapping_key_id(value: str) -> str:
 class FederationWrappingKeyring(BaseModel):
     """Versioned API-only keyring that wraps and authenticates signing key rows."""
 
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, hide_input_in_errors=True)
 
     current_key_id: str
     keys: dict[str, SecretStr]
@@ -107,16 +107,23 @@ class FederationWrappingKeyring(BaseModel):
         return secret.get_secret_value().encode("utf-8")
 
 
+def _parse_keyring_json(raw: str) -> FederationWrappingKeyring | None:
+    """Parse JSON keyring and swallow raw ValidationError before returning."""
+    try:
+        return FederationWrappingKeyring.model_validate_json(raw)
+    except ValidationError:
+        return None
+
+
 def resolve_wrapping_keyring() -> FederationWrappingKeyring:
     """Return the active wrapping keyring or fall back on single-tenant installs."""
-    raw = config.TRACECAT__LLM_FEDERATION_KEYRING
-    if raw:
-        try:
-            return FederationWrappingKeyring.model_validate_json(raw)
-        except ValidationError as exc:
+    if config.TRACECAT__LLM_FEDERATION_KEYRING:
+        parsed = _parse_keyring_json(config.TRACECAT__LLM_FEDERATION_KEYRING)
+        if parsed is None:
             raise FederationSigningKeyError(
                 "TRACECAT__LLM_FEDERATION_KEYRING is invalid."
-            ) from exc
+            )
+        return parsed
     if config.TRACECAT__EE_MULTI_TENANT:
         raise FederationSigningKeyError(
             "TRACECAT__LLM_FEDERATION_KEYRING must be set in multi-tenant mode."
