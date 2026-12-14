@@ -22,12 +22,13 @@ from tracecat.notifications.registry import (
     register,
 )
 from tracecat.notifications.types import (
-    MAX_MESSAGE_RECIPIENTS,
     Audience,
     Rendered,
     UsersAudience,
     WorkspaceAudience,
 )
+
+MAX_MESSAGE_RECIPIENTS = 1000
 
 
 class MessagePayload(BaseModel):
@@ -91,7 +92,7 @@ class MessageType(NotificationType[MessagePayload]):
     def audiences(self, payload: MessagePayload) -> list[Audience]:
         if payload.to_workspace:
             return [WorkspaceAudience()]
-        return [UsersAudience(user_ids=tuple(dict.fromkeys(payload.user_ids)))]
+        return [UsersAudience(user_ids=tuple(payload.user_ids))]
 
     async def render(
         self, session: AsyncSession, workspace_id: uuid.UUID, payload: MessagePayload

@@ -4,17 +4,12 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from typing import Annotated, Literal
-
-from pydantic import BaseModel, ConfigDict, Field
 
 from tracecat.auth.types import Role
 from tracecat.change_sets.actors import current_provenance, resolve_actor_identity
 from tracecat.change_sets.enums import ChangeActorType, ChangeVia
 from tracecat.contexts import ctx_agent_session_id
 from tracecat.notifications.enums import NotificationResourceType
-
-MAX_MESSAGE_RECIPIENTS = 1000
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,41 +55,28 @@ class Actor:
         return self.id if self.type == ChangeActorType.USER else None
 
 
-class SubscribersAudience(BaseModel):
+@dataclass(frozen=True, slots=True)
+class SubscribersAudience:
     """Everyone subscribed to the notification's resource, except who muted it.
 
     The resource comes from the notification type, so a type with this
     audience must name one.
     """
 
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
-    kind: Literal["subscribers"] = Field(default="subscribers")
-
-
-class UsersAudience(BaseModel):
+@dataclass(frozen=True, slots=True)
+class UsersAudience:
     """Named users. They are direct targets: mute does not apply to them."""
 
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    kind: Literal["users"] = Field(default="users")
-    user_ids: tuple[uuid.UUID, ...] = Field(
-        min_length=1, max_length=MAX_MESSAGE_RECIPIENTS
-    )
+    user_ids: tuple[uuid.UUID, ...]
 
 
-class WorkspaceAudience(BaseModel):
+@dataclass(frozen=True, slots=True)
+class WorkspaceAudience:
     """Every current member of the workspace."""
 
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
-    kind: Literal["workspace"] = Field(default="workspace")
-
-
-type Audience = Annotated[
-    SubscribersAudience | UsersAudience | WorkspaceAudience,
-    Field(discriminator="kind"),
-]
+type Audience = SubscribersAudience | UsersAudience | WorkspaceAudience
 
 
 @dataclass(frozen=True, slots=True)
