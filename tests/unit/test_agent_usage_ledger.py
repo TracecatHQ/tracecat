@@ -239,11 +239,11 @@ async def _agent_session(sessions: async_sessionmaker[AsyncSession]) -> uuid.UUI
 
 
 async def _priced_catalog(sessions: async_sessionmaker[AsyncSession]) -> uuid.UUID:
-    """An org catalog row; deleted with the organization."""
+    """An org-scoped cloud catalog row; deleted with the organization."""
     async with sessions() as session:
         row = AgentCatalog(
             organization_id=_ORGANIZATION_ID,
-            model_provider="openai",
+            model_provider="bedrock",
             model_name="model-test",
             model_metadata={
                 "input_cost_per_token": 1e-6,
@@ -269,7 +269,7 @@ async def _record_call(
         ),
         service_id="tracecat-llm-gateway",
         target=LLMCallTarget(
-            model_provider="openai", model_name="model-test", catalog_id=catalog_id
+            model_provider="bedrock", model_name="model-test", catalog_id=catalog_id
         ),
         usage=usage,
     )
