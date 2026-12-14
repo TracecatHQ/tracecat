@@ -123,7 +123,7 @@ describe("CanvasToolbar", () => {
     jest.clearAllMocks()
   })
 
-  it("shows SSH actions in Core and loop actions in Workflow", () => {
+  it("shows SSH and notification actions in Core and loop actions in Workflow", () => {
     render(<CanvasToolbar onAddAction={jest.fn()} />)
 
     const toolbarButtons = screen.getAllByRole("button")
@@ -132,17 +132,11 @@ describe("CanvasToolbar", () => {
     expect(screen.queryByText("Loop start")).not.toBeInTheDocument()
     expect(screen.queryByText("Loop end")).not.toBeInTheDocument()
     expect(screen.getByText("Execute SSH command")).toBeInTheDocument()
+    expect(screen.getByText("Send notification")).toBeInTheDocument()
 
     fireEvent.click(toolbarButtons[3])
     expect(screen.getByText("Loop start")).toBeInTheDocument()
     expect(screen.getByText("Loop end")).toBeInTheDocument()
-  })
-
-  it("shows Send notification in Core", () => {
-    render(<CanvasToolbar onAddAction={jest.fn()} />)
-
-    fireEvent.click(screen.getAllByRole("button")[0])
-    expect(screen.getByText("Send notification")).toBeInTheDocument()
   })
 
   it("adds the actions picked in the Tools dialog on Done", async () => {
