@@ -441,3 +441,25 @@ def test_bedrock_us_gov_and_inference_profile_arn_and_stored_base_model_resolve(
     )
     assert app_arn_facts.reasoning_levels is not None
     assert ReasoningLevel.HIGH in app_arn_facts.reasoning_levels
+
+
+def test_enriched_cloud_row_preserves_provider_specific_limits_over_base_model() -> (
+    None
+):
+    deepseek_meta = enrich_cloud_catalog_metadata(
+        "bedrock", {"model_id": "deepseek.v3-v1:0"}
+    )
+    deepseek_facts = resolve_catalog_row_facts(deepseek_meta)
+    assert deepseek_meta["base_model"] == "deepseek/deepseek-v3.1"
+    assert deepseek_facts.max_input_tokens == 163_840
+    assert deepseek_facts.max_output_tokens == 81_920
+    assert deepseek_facts.reasoning_levels == (ReasoningLevel.OFF, ReasoningLevel.HIGH)
+
+    qwen_meta = enrich_cloud_catalog_metadata(
+        "bedrock", {"model_id": "qwen.qwen3-32b-v1:0"}
+    )
+    qwen_facts = resolve_catalog_row_facts(qwen_meta)
+    assert qwen_meta["base_model"] == "alibaba/qwen3-32b"
+    assert qwen_facts.max_input_tokens == 32_768
+    assert qwen_facts.max_output_tokens == 16_384
+    assert qwen_facts.reasoning_levels == (ReasoningLevel.OFF, ReasoningLevel.HIGH)

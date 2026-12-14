@@ -76,22 +76,40 @@ def extract_server_reported_facts(
     return _legacy_raw_provider_facts(metadata)
 
 
+def _base_model_facts(base_model: str) -> CatalogModelFacts | None:
+    profile = resolve_base_model_profile(base_model)
+    if profile is None:
+        return None
+    return CatalogModelFacts.from_metadata(
+        catalog_metadata_from_facts(profile.facts, base_model=profile.base_model)
+    )
+
+
 def resolve_catalog_row_facts(
     metadata: Mapping[str, Any] | None,
     *,
     matched_base_model: str | None = None,
 ) -> CatalogModelFacts:
-    """Resolve effective model facts: linked models.dev profile -> server-reported -> None."""
-    server_facts = extract_server_reported_facts(metadata)
-    base_model = matched_base_model
-    if not base_model and metadata and isinstance(metadata.get("base_model"), str):
-        base_model = metadata["base_model"] or None
-    if not base_model:
-        return server_facts
-    profile = resolve_base_model_profile(base_model)
-    if profile is None:
-        return server_facts
-    linked = CatalogModelFacts.from_metadata(
-        catalog_metadata_from_facts(profile.facts, base_model=profile.base_model)
+    """Resolve effective model facts from catalog metadata and any linked base model.
+
+    Explicit custom-provider links (``matched_base_model``) take precedence over
+    server-reported metadata. For enriched cloud rows whose ``metadata["base_model"]``
+    records the canonical profile alongside provider-specific limits, stored facts take
+    precedence and ``base_model`` only fills missing fields.
+    """
+    stored_facts = extract_server_reported_facts(metadata)
+    if matched_base_model:
+        linked = _base_model_facts(matched_base_model)
+        return (
+            merge_catalog_facts(linked, stored_facts)
+            if linked is not None
+            else stored_facts
+        )
+    stored_base_model = (
+        metadata["base_model"]
+        if metadata and isinstance(metadata.get("base_model"), str)
+        else None
     )
-    return merge_catalog_facts(linked, server_facts)
+    if stored_base_model and (fallback := _base_model_facts(stored_base_model)):
+        return merge_catalog_facts(stored_facts, fallback)
+    return stored_facts
