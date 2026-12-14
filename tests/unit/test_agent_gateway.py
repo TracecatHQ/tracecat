@@ -1208,7 +1208,9 @@ def test_bedrock_govcloud_and_stored_base_model_facts_keep_thinking() -> None:
 
     app_arn = "arn:aws:bedrock:us-east-1:111111111111:application-inference-profile/abc"
     facts = resolve_catalog_row_facts(
-        {"inference_profile_id": app_arn, "base_model": "anthropic/claude-sonnet-4-6"}
+        {"inference_profile_id": app_arn, "base_model": "anthropic/claude-sonnet-4-6"},
+        organization_id="org-1",
+        model_provider="bedrock",
     )
     arn_data: dict[str, Any] = {
         "model": f"bedrock/{app_arn}",

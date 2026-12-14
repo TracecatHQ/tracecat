@@ -43,7 +43,8 @@ from tracecat.agent.usage.parsers import (
     usage_from_chat_completions,
     usage_from_messages,
 )
-from tracecat.agent.usage.service import cost_at_catalog_rates, record_llm_usage
+from tracecat.agent.usage.pricing import cost_at_catalog_rates
+from tracecat.agent.usage.service import record_llm_usage
 from tracecat.agent.usage.types import (
     LLMCallTarget,
     LLMUsage,

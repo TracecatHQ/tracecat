@@ -7,17 +7,9 @@ from decimal import Decimal
 from sqlalchemy import Insert, and_, func, insert, or_, select, text
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 
-from tracecat.agent.catalog.server_facts import (
-    resolve_catalog_row_facts,
-    uses_catalog_metadata_prices,
-)
+from tracecat.agent.catalog.server_facts import resolve_catalog_row_facts
 from tracecat.agent.metrics import record_usage_record_failure
-from tracecat.agent.usage.pricing import (
-    cost_at_catalog_rates,
-)
-from tracecat.agent.usage.pricing import (
-    long_context_tiers as _long_context_tiers,
-)
+from tracecat.agent.usage.pricing import cost_at_catalog_rates
 from tracecat.agent.usage.types import LLMCallTarget, LLMUsage, LLMUsageAttribution
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
@@ -45,8 +37,6 @@ _TOTAL_COLUMNS = (
 
 __all__ = [
     "AgentUsageService",
-    "_long_context_tiers",
-    "cost_at_catalog_rates",
     "record_llm_usage",
 ]
 
@@ -172,10 +162,9 @@ class AgentUsageService(BaseWorkspaceService):
         organization_id, model_provider, metadata, matched_model_id = row
         facts = resolve_catalog_row_facts(
             metadata,
+            organization_id=organization_id,
+            model_provider=model_provider,
             matched_model_id=matched_model_id,
-            uses_metadata_prices=uses_catalog_metadata_prices(
-                organization_id, model_provider
-            ),
         )
         return (
             None

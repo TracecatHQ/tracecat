@@ -22,7 +22,7 @@ from tracecat.agent.catalog.cloud_matching import (
 from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.catalog.server_facts import resolve_catalog_row_facts
 from tracecat.agent.gateway_credentials import org_credential_secret_name
-from tracecat.agent.usage.service import cost_at_catalog_rates
+from tracecat.agent.usage.pricing import cost_at_catalog_rates
 from tracecat.agent.usage.types import LLMUsage
 from tracecat.auth.types import Role
 from tracecat.db.models import Organization, OrganizationSecret
@@ -396,7 +396,9 @@ def test_bedrock_us_gov_and_inference_profile_arn_and_stored_base_model_resolve(
                 "arn:aws:bedrock:us-east-1:111111111111:application-inference-profile/abc123"
             ),
             "base_model": "anthropic/claude-sonnet-4-6",
-        }
+        },
+        organization_id="org-1",
+        model_provider="bedrock",
     )
     assert app_arn_facts.reasoning_levels is not None
     assert ReasoningLevel.HIGH in app_arn_facts.reasoning_levels
@@ -430,7 +432,9 @@ def test_enriched_cloud_row_preserves_provider_specific_limits_over_base_model()
     deepseek_meta = enrich_cloud_catalog_metadata(
         "bedrock", {"model_id": "deepseek.v3-v1:0"}
     )
-    deepseek_facts = resolve_catalog_row_facts(deepseek_meta)
+    deepseek_facts = resolve_catalog_row_facts(
+        deepseek_meta, organization_id="org-1", model_provider="bedrock"
+    )
     assert deepseek_meta["base_model"] == "deepseek/deepseek-v3.1"
     assert deepseek_facts.max_input_tokens == 163_840
     assert deepseek_facts.max_output_tokens == 81_920
@@ -439,7 +443,9 @@ def test_enriched_cloud_row_preserves_provider_specific_limits_over_base_model()
     qwen_meta = enrich_cloud_catalog_metadata(
         "bedrock", {"model_id": "qwen.qwen3-32b-v1:0"}
     )
-    qwen_facts = resolve_catalog_row_facts(qwen_meta)
+    qwen_facts = resolve_catalog_row_facts(
+        qwen_meta, organization_id="org-1", model_provider="bedrock"
+    )
     assert qwen_meta["base_model"] == "alibaba/qwen3-32b"
     assert qwen_facts.max_input_tokens == 32_768
     assert qwen_facts.max_output_tokens == 16_384

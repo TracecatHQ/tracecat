@@ -12,7 +12,6 @@ from pydantic import (
     model_validator,
 )
 
-from tracecat.agent.catalog.cloud_matching import is_cloud_catalog_provider
 from tracecat.agent.catalog.custom_matching import (
     resolve_match_candidate,
     suggest_top_custom_model_match,
@@ -21,8 +20,8 @@ from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.catalog.lifecycle import read_platform_model_lifecycle
 from tracecat.agent.catalog.model_lookup import get_context_window_warning
 from tracecat.agent.catalog.server_facts import (
+    is_custom_catalog_row,
     resolve_catalog_row_facts,
-    uses_catalog_metadata_prices,
 )
 from tracecat.agent.catalog.types import (
     CatalogModelFacts,
@@ -59,10 +58,9 @@ class AgentCatalogRead(BaseModel):
         if self._cached_facts is None:
             self._cached_facts = resolve_catalog_row_facts(
                 self.model_metadata,
+                organization_id=self.organization_id,
+                model_provider=self.model_provider,
                 matched_model_id=self.matched_model_id,
-                uses_metadata_prices=uses_catalog_metadata_prices(
-                    self.organization_id, self.model_provider
-                ),
             )
         return self._cached_facts
 
@@ -113,8 +111,7 @@ class AgentCatalogRead(BaseModel):
     def suggested_match(self) -> ModelMatchCandidateRead | None:
         """Top unconfirmed bundled suggestion for an unmatched custom-provider row."""
         if (
-            self.organization_id is None
-            or is_cloud_catalog_provider(self.model_provider)
+            not is_custom_catalog_row(self.organization_id, self.model_provider)
             or self.matched_model_id is not None
             or self.match_suggestions_dismissed
         ):

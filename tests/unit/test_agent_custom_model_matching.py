@@ -32,6 +32,8 @@ def test_openrouter_slug_matches_known_model_without_admin_input() -> None:
 
     facts = resolve_catalog_row_facts(
         {"id": "anthropic/claude-sonnet-4.6"},
+        organization_id="org-1",
+        model_provider="openrouter",
         matched_model_id=suggested.match_id,
     )
     assert facts.max_input_tokens is not None and facts.max_input_tokens >= 200_000
@@ -49,7 +51,12 @@ def test_vllm_root_hf_repo_suggests_base_model() -> None:
     assert suggested is not None
     assert suggested.base_model == "alibaba/qwen3-32b"
 
-    facts = resolve_catalog_row_facts(metadata, matched_model_id=suggested.match_id)
+    facts = resolve_catalog_row_facts(
+        metadata,
+        organization_id="org-1",
+        model_provider="vllm",
+        matched_model_id=suggested.match_id,
+    )
     assert facts.max_input_tokens == 32_768
     assert facts.max_output_tokens == 16_384
 
@@ -68,7 +75,12 @@ def test_vllm_recognized_root_takes_precedence_over_compatibility_alias() -> Non
     assert candidates[0] == suggested
     assert all(c.base_model != "openai/gpt-4o" for c in candidates)
 
-    facts = resolve_catalog_row_facts(metadata, matched_model_id=suggested.match_id)
+    facts = resolve_catalog_row_facts(
+        metadata,
+        organization_id="org-1",
+        model_provider="vllm",
+        matched_model_id=suggested.match_id,
+    )
     assert facts.supports_reasoning is True
     assert facts.reasoning_levels != (ReasoningLevel.OFF,)
     assert facts.max_input_tokens == 32_768
@@ -485,6 +497,8 @@ def test_resolve_catalog_row_facts_prices_only_confirmed_provider_matches() -> N
             "input_cost_per_token": 0.5,
             "output_cost_per_token": 0.5,
         },
+        organization_id="org-1",
+        model_provider="vllm",
         matched_model_id=None,
     )
     assert unmatched.price_rates is None
@@ -493,6 +507,8 @@ def test_resolve_catalog_row_facts_prices_only_confirmed_provider_matches() -> N
     # A stored match that no longer exists in the bundled snapshot gives no price.
     vanished = resolve_catalog_row_facts(
         {"id": "gpt-5.4", "input_cost_per_token": 0.5, "output_cost_per_token": 0.5},
+        organization_id="org-1",
+        model_provider="vllm",
         matched_model_id="gone:model",
     )
     assert vanished.price_rates is None
@@ -506,10 +522,14 @@ def test_resolve_catalog_row_facts_prices_only_confirmed_provider_matches() -> N
 
     openai_facts = resolve_catalog_row_facts(
         {"id": "corp-gpt54", "max_model_len": 100_000},
+        organization_id="org-1",
+        model_provider="custom-model-provider",
         matched_model_id="openai:gpt-5.4",
     )
     bedrock_facts = resolve_catalog_row_facts(
         {"id": "corp-gpt54", "max_model_len": 100_000},
+        organization_id="org-1",
+        model_provider="custom-model-provider",
         matched_model_id="amazon-bedrock:openai.gpt-5.4",
     )
     assert openai_facts.price_rates == dict(openai_profile.price)
@@ -518,11 +538,30 @@ def test_resolve_catalog_row_facts_prices_only_confirmed_provider_matches() -> N
     assert openai_facts.max_input_tokens == 100_000
     assert bedrock_facts.max_input_tokens == 100_000
 
+    # Platform and cloud rows use validated metadata rates and drop unpriceable ones.
+    platform_facts = resolve_catalog_row_facts(
+        {"input_cost_per_token": 1e-6, "output_cost_per_token": 2e-6},
+        organization_id=None,
+        model_provider="openai",
+    )
+    assert platform_facts.price_rates == {
+        "input_cost_per_token": 1e-6,
+        "output_cost_per_token": 2e-6,
+    }
+    unpriceable_cloud = resolve_catalog_row_facts(
+        {"input_cost_per_token": 1e-6},
+        organization_id="org-1",
+        model_provider="bedrock",
+    )
+    assert unpriceable_cloud.price_rates is None
+
 
 def test_claude_detection_uses_matched_profile_base_model() -> None:
     # Reseller entry whose model ID does not say "claude" but whose base model is Claude.
     duo_facts = resolve_catalog_row_facts(
         {"id": "corp-duo"},
+        organization_id="org-1",
+        model_provider="custom-model-provider",
         matched_model_id="gitlab:duo-chat-sonnet-4-6",
     )
     assert duo_facts.target_model_name == "anthropic/claude-sonnet-4-6"
@@ -534,6 +573,8 @@ def test_claude_detection_uses_matched_profile_base_model() -> None:
     # Non-Claude match or vanished match containing "claude" is not treated as Claude.
     non_claude = resolve_catalog_row_facts(
         {"id": "corp-alias"},
+        organization_id="org-1",
+        model_provider="custom-model-provider",
         matched_model_id="amazon-bedrock:qwen.qwen3-32b-v1:0",
     )
     assert non_claude.target_model_name == "alibaba/qwen3-32b"
@@ -544,6 +585,8 @@ def test_claude_detection_uses_matched_profile_base_model() -> None:
 
     vanished_claude_slug = resolve_catalog_row_facts(
         {"id": "corp-alias"},
+        organization_id="org-1",
+        model_provider="custom-model-provider",
         matched_model_id="anthropic-proxy:not-a-real-model",
     )
     assert vanished_claude_slug.target_model_name is None
@@ -577,7 +620,10 @@ def test_unpriceable_multi_threshold_entry_shows_no_price_and_resolves_no_rates(
     assert candidate.has_long_context_pricing is False
 
     facts = resolve_catalog_row_facts(
-        {"id": "qwen3-max"}, matched_model_id=profile.match_id
+        {"id": "qwen3-max"},
+        organization_id="org-1",
+        model_provider="custom-model-provider",
+        matched_model_id=profile.match_id,
     )
     assert facts.price_rates is None
 
@@ -653,7 +699,10 @@ def test_server_reported_limits_win_over_matched_base_model() -> None:
         "max_model_len": 32_768,
     }
     linked_with_limit = resolve_catalog_row_facts(
-        vllm_with_limit, matched_model_id="alibaba/qwen3-32b"
+        vllm_with_limit,
+        organization_id="org-1",
+        model_provider="vllm",
+        matched_model_id="alibaba/qwen3-32b",
     )
     assert linked_with_limit.max_input_tokens == 32_768
     # Unreported facts (such as output limit) still come from the matched base model.
@@ -661,12 +710,20 @@ def test_server_reported_limits_win_over_matched_base_model() -> None:
 
     vllm_without_limit = {"id": "custom/qwen3-32b"}
     linked_without_limit = resolve_catalog_row_facts(
-        vllm_without_limit, matched_model_id="alibaba/qwen3-32b"
+        vllm_without_limit,
+        organization_id="org-1",
+        model_provider="vllm",
+        matched_model_id="alibaba/qwen3-32b",
     )
     assert linked_without_limit.max_input_tokens == 131_072
     assert linked_without_limit.max_output_tokens == 16_384
 
-    cleared = resolve_catalog_row_facts(vllm_with_limit, matched_model_id=None)
+    cleared = resolve_catalog_row_facts(
+        vllm_with_limit,
+        organization_id="org-1",
+        model_provider="vllm",
+        matched_model_id=None,
+    )
     assert cleared.max_input_tokens == 32_768
     assert cleared.max_output_tokens is None
 
@@ -691,7 +748,10 @@ def test_server_reported_wins_for_limits_only_and_base_model_wins_for_capabiliti
     }
     openrouter_meta = decode_discovered_model_metadata(openrouter_raw)
     openrouter_facts = resolve_catalog_row_facts(
-        openrouter_meta, matched_model_id="openai/gpt-5"
+        openrouter_meta,
+        organization_id="org-1",
+        model_provider="openrouter",
+        matched_model_id="openai/gpt-5",
     )
     assert openrouter_facts.reasoning_levels is not None
     assert len(openrouter_facts.reasoning_levels) >= 4
@@ -714,7 +774,10 @@ def test_server_reported_wins_for_limits_only_and_base_model_wins_for_capabiliti
         ),
     }
     litellm_facts = resolve_catalog_row_facts(
-        litellm_meta, matched_model_id="openai/gpt-5"
+        litellm_meta,
+        organization_id="org-1",
+        model_provider="litellm",
+        matched_model_id="openai/gpt-5",
     )
     assert litellm_facts.max_input_tokens == 8_000
     assert litellm_facts.supports_reasoning is True
@@ -723,7 +786,12 @@ def test_server_reported_wins_for_limits_only_and_base_model_wins_for_capabiliti
     assert len(litellm_facts.reasoning_levels) >= 4
 
     # Without a matched base model, server-reported capability flags apply directly.
-    unmatched = resolve_catalog_row_facts(litellm_meta, matched_model_id=None)
+    unmatched = resolve_catalog_row_facts(
+        litellm_meta,
+        organization_id="org-1",
+        model_provider="litellm",
+        matched_model_id=None,
+    )
     assert unmatched.max_input_tokens == 8_000
     assert unmatched.supports_reasoning is False
     assert unmatched.supports_vision is False

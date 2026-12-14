@@ -9,10 +9,7 @@ import sqlalchemy as sa
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tracecat.agent.catalog.server_facts import (
-    resolve_catalog_row_facts,
-    uses_catalog_metadata_prices,
-)
+from tracecat.agent.catalog.server_facts import resolve_catalog_row_facts
 from tracecat.agent.catalog.types import (
     MODEL_REFERENCE_METADATA_KEYS,
     CatalogModelFacts,
@@ -167,10 +164,9 @@ async def query_selected_model_facts(
     ) in rows.tuples().all():
         facts = resolve_catalog_row_facts(
             metadata,
+            organization_id=organization_id,
+            model_provider=provider,
             matched_model_id=matched_model_id,
-            uses_metadata_prices=uses_catalog_metadata_prices(
-                organization_id, provider
-            ),
         )
         if cloud_target := catalog_target_model_name(provider, metadata):
             facts = replace(facts, target_model_name=cloud_target)

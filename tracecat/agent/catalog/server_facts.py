@@ -31,9 +31,9 @@ __all__ = [
     "decode_openrouter_facts",
     "decode_vllm_facts",
     "extract_server_reported_facts",
+    "is_custom_catalog_row",
     "merge_catalog_facts",
     "resolve_catalog_row_facts",
-    "uses_catalog_metadata_prices",
 ]
 
 _OPENROUTER_RAW_KEYS = frozenset(
@@ -169,11 +169,9 @@ def extract_server_reported_facts(
     return _sniff_raw_provider_facts(metadata)
 
 
-def uses_catalog_metadata_prices(
-    organization_id: object | None, model_provider: str
-) -> bool:
-    """Platform and cloud catalog rows store trusted list prices in ``model_metadata``."""
-    return organization_id is None or is_cloud_catalog_provider(model_provider)
+def is_custom_catalog_row(organization_id: object | None, model_provider: str) -> bool:
+    """Whether a catalog row is org-scoped and manually matched (not platform or managed cloud)."""
+    return organization_id is not None and not is_cloud_catalog_provider(model_provider)
 
 
 def _base_model_facts(base_model: str) -> CatalogModelFacts | None:
@@ -186,8 +184,9 @@ def _base_model_facts(base_model: str) -> CatalogModelFacts | None:
 def resolve_catalog_row_facts(
     metadata: Mapping[str, Any] | None,
     *,
+    organization_id: object | None,
+    model_provider: str,
     matched_model_id: str | None = None,
-    uses_metadata_prices: bool = False,
 ) -> CatalogModelFacts:
     """Resolve effective model facts from catalog metadata and any confirmed match.
 
@@ -195,11 +194,12 @@ def resolve_catalog_row_facts(
     Claude target identity come from the matched bundled profile, with
     server-reported values winning for the two token limits only and pricing
     coming solely from the matched entry (or ``None`` if unpriceable or gone).
-    Otherwise: server-reported facts apply without pricing (enriched cloud and
-    platform rows opt into ``uses_metadata_prices=True`` for their stored rates).
+    Unmatched custom rows use server-reported facts without pricing.
+    Platform and managed cloud rows price from validated ``model_metadata`` rates.
     """
     server_facts = extract_server_reported_facts(metadata)
-    if matched_model_id:
+    custom_row = is_custom_catalog_row(organization_id, model_provider)
+    if custom_row and matched_model_id:
         profile = resolve_match_target_profile(matched_model_id)
         if profile is None:
             return server_facts
@@ -232,6 +232,10 @@ def resolve_catalog_row_facts(
     )
     if stored_base_model and (fallback := _base_model_facts(stored_base_model)):
         facts = merge_catalog_facts(facts, fallback)
-    if uses_metadata_prices and (rates := extract_catalog_rates(metadata)):
+    if (
+        not custom_row
+        and (rates := extract_catalog_rates(metadata))
+        and is_priceable_rates(rates)
+    ):
         facts = replace(facts, price_rates=rates)
     return facts
