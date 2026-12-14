@@ -11,7 +11,10 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Discriminator, Field, model_validator
 
-from tracecat.agent.common.types import read_reasoning_effort_as_enable_thinking
+from tracecat.agent.common.types import (
+    drop_preset_id,
+    read_reasoning_effort_as_enable_thinking,
+)
 from tracecat.agent.resources.types import ResourceBinding
 from tracecat.agent.skill.types import SkillOrigin
 from tracecat.agent.subagents import AgentSubagentsConfig
@@ -117,16 +120,18 @@ class AgentConfigPayload(BaseModel):
     @classmethod
     def normalize_legacy_workflow_history(cls, value: Any) -> Any:
         """Accept the pre-payload AgentConfig shape stored in workflow history,
-        and the ``reasoning_effort`` key that newer workers write."""
+        and the ``reasoning_effort`` and ``preset_id`` keys that newer workers write."""
         if not isinstance(value, dict):
             return value
 
-        normalized = read_reasoning_effort_as_enable_thinking(
-            {
-                key: item
-                for key, item in value.items()
-                if key not in _LEGACY_AGENT_CONFIG_KEYS
-            }
+        normalized = drop_preset_id(
+            read_reasoning_effort_as_enable_thinking(
+                {
+                    key: item
+                    for key, item in value.items()
+                    if key not in _LEGACY_AGENT_CONFIG_KEYS
+                }
+            )
         )
         if isinstance(mcp_servers := normalized.get("mcp_servers"), list):
             normalized["mcp_servers"] = [
