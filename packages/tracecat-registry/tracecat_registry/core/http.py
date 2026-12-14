@@ -22,6 +22,7 @@ import httpx
 from typing_extensions import Doc
 
 from tracecat_registry import RegistrySecret, registry, secrets
+from tracecat_registry._internal.annotations import HTTP_URL
 from tracecat_registry._internal.exceptions import TracecatException
 from tracecat_registry._internal.jsonpath import eval_jsonpath
 from tracecat_registry._internal.logger import logger
@@ -34,14 +35,6 @@ from tracecat_registry.config import (
 
 RequestMethods = Literal["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]
 JSONObjectOrArray = dict[str, Any] | list[Any]
-
-
-@dataclass(frozen=True, slots=True)
-class _HttpUrlMarker:
-    """Private sentinel resolved to pydantic.HttpUrl during registry discovery."""
-
-
-_HTTP_URL = _HttpUrlMarker()
 
 
 class FileUploadData(TypedDict):
@@ -119,7 +112,7 @@ Note: `CA_CERTIFICATE` is a PEM text value.
 Url = Annotated[
     str,
     Doc("The destination of the HTTP request"),
-    _HTTP_URL,
+    HTTP_URL,
 ]
 Method = Annotated[
     RequestMethods,

@@ -27,6 +27,7 @@ from pydantic import (
 from pydantic_core import to_jsonable_python
 from sqlalchemy.ext.asyncio import AsyncSession
 from tracecat_registry import RegistrySecretType
+from tracecat_registry._internal.annotations import HttpUrlMarker
 from typing_extensions import Doc
 
 from tracecat import config
@@ -919,20 +920,6 @@ def attach_validators(func: F, *validators: Any):
     func.__annotations__ = annotations
 
 
-def _is_http_url_marker(meta: object) -> bool:
-    """Return True if *meta* is the live private HttpUrl sentinel from core.http.
-
-    Resolved via ``sys.modules`` at check time so ``importlib.reload`` during
-    registry discovery (``_register_udfs_from_package``) still matches.
-    """
-    http_mod = sys.modules.get("tracecat_registry.core.http")
-    if http_mod is None:
-        return False
-    # getattr: look up the reloaded module's sentinel class dynamically across reloads.
-    marker_cls = getattr(http_mod, "_HttpUrlMarker", None)
-    return isinstance(marker_cls, type) and isinstance(meta, marker_cls)
-
-
 def generate_model_from_function(
     func: F, udf_kwargs: RegisterKwargs
 ) -> tuple[type[BaseModel], Any, TypeAdapter]:
@@ -970,7 +957,7 @@ def generate_model_from_function(
             replaced_meta: list[Any] = []
             meta_changed = False
             for meta in metadata:
-                if _is_http_url_marker(meta):
+                if isinstance(meta, HttpUrlMarker):
                     replaced_meta.append(HttpUrl)
                     meta_changed = True
                     continue
