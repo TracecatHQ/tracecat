@@ -11,11 +11,8 @@ MAX_RETRY_AFTER_SECONDS = 300
 def _positive_finite_float(value: str | None) -> float | None:
     if value is None:
         return None
-    stripped = value.strip()
-    if not stripped:
-        return None
     try:
-        parsed = float(stripped)
+        parsed = float(value)
     except ValueError:
         return None
     if not math.isfinite(parsed) or parsed <= 0:

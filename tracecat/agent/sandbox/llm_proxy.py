@@ -468,17 +468,6 @@ def _response_retry_after_seconds(
     return _error_object_retry_after(error_body)
 
 
-def _rate_limit_delay(
-    retry_state: RetryCallState,
-    *,
-    retry_after_seconds: float | None,
-) -> float:
-    """Honor a positive upstream hint (floored at base delay), else jittered backoff."""
-    if retry_after_seconds is not None:
-        return max(retry_after_seconds, _RATE_LIMIT_BASE_DELAY_SECONDS)
-    return _RATE_LIMIT_BACKOFF(retry_state)
-
-
 def _rate_limit_wait(retry_state: RetryCallState) -> float:
     """Read the precomputed delay from ``_UpstreamRateLimited``; 0 for drops."""
     outcome = retry_state.outcome
@@ -499,20 +488,12 @@ def _error_response_headers(
     is_budget = classification_kind is RuntimeErrorKind.AGENT_LLM_BUDGET_EXCEEDED
     is_rate_limit = classification_kind is RuntimeErrorKind.AGENT_LLM_RATE_LIMITED
     disable_client_retry = is_budget or (is_rate_limit and retry_rate_limits)
-    drop_headers: set[str] = set()
-    if is_budget:
-        drop_headers.update(_RETRY_AFTER_HEADERS)
-    if disable_client_retry:
-        drop_headers.add("x-should-retry")
-    response_headers = (
-        {
-            key: value
-            for key, value in headers.items()
-            if key.lower() not in drop_headers
-        }
-        if drop_headers
-        else dict(headers)
+    drop_headers = (_RETRY_AFTER_HEADERS if is_budget else frozenset()) | (
+        frozenset({"x-should-retry"}) if disable_client_retry else frozenset()
     )
+    response_headers = {
+        key: value for key, value in headers.items() if key.lower() not in drop_headers
+    }
     if is_rate_limit and not any(
         key.lower() in _RETRY_AFTER_HEADERS for key in response_headers
     ):
@@ -1955,18 +1936,17 @@ class LLMSocketProxy:
         connection_drop_retried: bool,
         retry_after_seconds: float | None,
     ) -> float | None:
-        """Return wait seconds for the next 429 retry, or None when stopping."""
-        rate_limit_attempt = retry_state.attempt_number - int(connection_drop_retried)
-        if (
-            not self._retry_rate_limits
-            or self._stopping
-            or rate_limit_attempt >= _RATE_LIMIT_MAX_ATTEMPTS
-        ):
+        """Return wait seconds for the next 429 retry, or None to give up."""
+        if not self._retry_rate_limits or self._stopping:
             return None
-        # Keep retry_state.attempt_number for backoff (matches main; drops count toward exponent).
-        delay = _rate_limit_delay(
-            retry_state,
-            retry_after_seconds=retry_after_seconds,
+        rate_limit_attempt = retry_state.attempt_number - int(connection_drop_retried)
+        if rate_limit_attempt >= _RATE_LIMIT_MAX_ATTEMPTS:
+            return None
+        # Drops count toward the backoff exponent but not the attempt limit.
+        delay = (
+            max(retry_after_seconds, _RATE_LIMIT_BASE_DELAY_SECONDS)
+            if retry_after_seconds is not None
+            else _RATE_LIMIT_BACKOFF(retry_state)
         )
         if delay > _RATE_LIMIT_MAX_WAIT_SECONDS - retry_state.idle_for:
             return None
