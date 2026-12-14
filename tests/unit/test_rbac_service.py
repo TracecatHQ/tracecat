@@ -35,6 +35,7 @@ from tracecat.authz.seeding import seed_system_roles_for_org, seed_system_scopes
 from tracecat.authz.service import (
     MembershipService,
     query_effective_scopes,
+    query_effective_scopes_by_user,
     query_effective_scopes_by_workspace,
     workspace_membership_exists,
 )
@@ -1648,6 +1649,58 @@ async def test_scopes_by_workspace_match_each_workspaces_scopes(
         for workspace_id in workspace_ids
     }
     assert len(set(by_workspace.values())) == 3
+
+
+@pytest.mark.anyio
+async def test_scopes_by_user_match_each_users_scopes(
+    session: AsyncSession,
+    org: Organization,
+    workspace: Workspace,
+    user: User,
+    seeded_scopes: list[Scope],
+) -> None:
+    await seed_system_roles_for_org(session, org.id)
+    direct = User(
+        id=uuid.uuid4(),
+        email=f"direct-{uuid.uuid4().hex[:8]}@example.com",
+        hashed_password="test",
+    )
+    floor_only = User(
+        id=uuid.uuid4(),
+        email=f"floor-{uuid.uuid4().hex[:8]}@example.com",
+        hashed_password="test",
+    )
+    session.add_all([direct, floor_only])
+    await session.flush()
+    await ensure_member(session, org.id, direct.id)
+    await ensure_member(session, org.id, floor_only.id)
+    viewer_id = await session.scalar(
+        select(DBRole.id).where(
+            DBRole.organization_id == org.id, DBRole.slug == "workspace-viewer"
+        )
+    )
+    session.add(
+        UserRoleAssignment(
+            organization_id=org.id,
+            user_id=direct.id,
+            workspace_id=workspace.id,
+            role_id=viewer_id,
+        )
+    )
+    await session.commit()
+    # A group grant for one user, a direct grant for another, and the floor.
+    await _workspace_group(session, org, workspace, user)
+    user_ids = [user.id, direct.id, floor_only.id]
+
+    by_user = await query_effective_scopes_by_user(
+        session, user_ids, org.id, workspace.id
+    )
+
+    assert by_user == {
+        user_id: await query_effective_scopes(session, user_id, org.id, workspace.id)
+        for user_id in user_ids
+    }
+    assert len(set(by_user.values())) == 3
 
 
 @pytest.mark.anyio
