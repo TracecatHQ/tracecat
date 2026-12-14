@@ -1,22 +1,29 @@
-import { act, screen, within } from "@testing-library/react"
+import { act, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import type { AgentChannelRouteRead } from "@/client"
+import type { AgentChannelRouteRead, AgentChannelTokenRead } from "@/client"
+import { CancelablePromise } from "@/client/core/CancelablePromise"
 import {
   api,
   apiError,
   channelPage,
+  legacySlackToken,
   PRESET,
   platformSlackBot,
   reservedSlackBot,
+  SLACK_ENDPOINT,
   serveBots,
   serveEntitlements,
+  serveLegacyTokens,
   serveRoutes,
   slackBot,
+  WORKSPACE_ID,
 } from "@/components/agents/external-channels/channel-bot-fixtures"
 import {
   openProvider,
   renderPanel,
+  renderWithClient,
 } from "@/components/agents/external-channels/channel-bot-test-render"
+import { LegacySlackTokenCard } from "@/components/agents/external-channels/legacy-slack-token-card"
 
 jest.mock("@/client")
 jest.mock("@/components/agents/external-channels/slack-channel-panel", () => ({
@@ -44,14 +51,105 @@ describe("AgentChannelsPanel", () => {
     serveEntitlements({ agent_channels: true })
     renderPanel()
     expect(await screen.findByText("Legacy Slack panel")).toBeInTheDocument()
+    expect(screen.queryByText("Upgrade to channel bots")).toBeNull()
+    expect(api.listBots).not.toHaveBeenCalled()
   })
 
-  it("renders the bot panel with the preview entitlement", async () => {
+  it("renders the bot panel with the preview entitlement when no legacy token is active", async () => {
     renderPanel()
     expect(
       await screen.findByRole("group", { name: "Custom Slack app" })
     ).toBeInTheDocument()
     expect(screen.queryByText("Legacy Slack panel")).toBeNull()
+    expect(screen.queryByText("Upgrade to channel bots")).toBeNull()
+  })
+
+  it("renders the bot panel when the preset has only an inactive legacy token", async () => {
+    serveLegacyTokens([legacySlackToken({ is_active: false })])
+    renderPanel()
+    expect(
+      await screen.findByRole("group", { name: "Custom Slack app" })
+    ).toBeInTheDocument()
+    expect(screen.queryByText("Legacy Slack panel")).toBeNull()
+    expect(screen.queryByText("Upgrade to channel bots")).toBeNull()
+  })
+
+  it.each([
+    [
+      "both channel entitlements",
+      { agent_channels: true, agent_channels_preview: true },
+    ],
+    ["only the preview entitlement", { agent_channels_preview: true }],
+  ])(
+    "renders the upgrade banner, legacy card, and channel bots together when active (%s)",
+    async (_label, entitlements) => {
+      serveEntitlements(entitlements)
+      serveLegacyTokens([legacySlackToken()])
+      renderPanel()
+      expect(
+        await screen.findByText("Upgrade to channel bots")
+      ).toBeInTheDocument()
+      expect(
+        screen.getByText(/Connect a bot below, then deactivate this connection/)
+      ).toBeInTheDocument()
+      const legacyCard = screen.getByRole("group", {
+        name: "Legacy Slack connection",
+      })
+      expect(within(legacyCard).getByLabelText("Endpoint URL")).toHaveValue(
+        SLACK_ENDPOINT
+      )
+      expect(
+        await screen.findByRole("group", { name: "Custom Slack app" })
+      ).toBeInTheDocument()
+      expect(screen.queryByText("Legacy Slack panel")).toBeNull()
+    }
+  )
+
+  it("waits for legacy tokens before rendering channel bots", async () => {
+    let resolveTokens: ((tokens: AgentChannelTokenRead[]) => void) | undefined
+    api.listLegacyTokens.mockReturnValue(
+      new CancelablePromise((resolve) => {
+        resolveTokens = resolve
+      })
+    )
+    const { container } = renderPanel()
+    await waitFor(() => expect(api.listLegacyTokens).toHaveBeenCalledTimes(1))
+    expect(container.querySelector(".animate-spin")).toBeInTheDocument()
+    expect(screen.queryByRole("group", { name: "Custom Slack app" })).toBeNull()
+    expect(screen.queryByText("Upgrade to channel bots")).toBeNull()
+
+    await act(async () => {
+      resolveTokens?.([legacySlackToken()])
+    })
+    expect(
+      await screen.findByText("Upgrade to channel bots")
+    ).toBeInTheDocument()
+    expect(
+      await screen.findByRole("group", { name: "Custom Slack app" })
+    ).toBeInTheDocument()
+  })
+
+  it("warns without blocking channel bots when loading legacy tokens fails", async () => {
+    api.listLegacyTokens.mockRejectedValue(
+      apiError(400, { detail: "Legacy lookup failed" })
+    )
+    renderPanel()
+    const customApp = await screen.findByRole("group", {
+      name: "Custom Slack app",
+    })
+    const warning = screen.getByRole("alert")
+    expect(warning).toHaveTextContent(
+      "Couldn't check for a legacy Slack connection"
+    )
+    expect(warning).toHaveTextContent("Legacy lookup failed")
+    expect(
+      warning.compareDocumentPosition(customApp) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
+    expect(screen.queryByText("Upgrade to channel bots")).toBeNull()
+    expect(
+      screen.queryByRole("group", { name: "Legacy Slack connection" })
+    ).toBeNull()
   })
 
   it("renders the bot panel with only the preview entitlement", async () => {
@@ -69,6 +167,40 @@ describe("AgentChannelsPanel", () => {
     ).toBeInTheDocument()
     expect(screen.queryByText("Legacy Slack panel")).toBeNull()
     expect(api.listBots).not.toHaveBeenCalled()
+    expect(api.listLegacyTokens).not.toHaveBeenCalled()
+  })
+})
+
+describe("LegacySlackTokenCard", () => {
+  it("rotates the endpoint and confirms before deactivating", async () => {
+    const token = legacySlackToken()
+    api.rotateLegacyToken.mockResolvedValue(token)
+    api.updateLegacyToken.mockResolvedValue({ ...token, is_active: false })
+
+    renderWithClient(
+      <LegacySlackTokenCard workspaceId={WORKSPACE_ID} token={token} />
+    )
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Rotate endpoint" })
+    )
+    expect(api.rotateLegacyToken).toHaveBeenCalledWith({
+      workspaceId: WORKSPACE_ID,
+      tokenId: token.id,
+    })
+
+    await userEvent.click(screen.getByRole("button", { name: "Deactivate" }))
+    expect(api.updateLegacyToken).not.toHaveBeenCalled()
+
+    const dialog = await screen.findByRole("alertdialog")
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Confirm" })
+    )
+    expect(api.updateLegacyToken).toHaveBeenCalledWith({
+      workspaceId: WORKSPACE_ID,
+      tokenId: token.id,
+      requestBody: { is_active: false },
+    })
   })
 })
 

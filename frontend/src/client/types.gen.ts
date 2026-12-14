@@ -7923,7 +7923,7 @@ export type EffectiveEntitlements = {
    */
   agent_runtime_workflows?: boolean
   /**
-   * Whether the organization uses the channel bot API in place of legacy agent channels
+   * Whether the channel bot API is enabled; existing legacy channel tokens keep working until deactivated
    */
   agent_channels_preview?: boolean
   /**
@@ -8110,7 +8110,7 @@ export type EntitlementsDict = {
    */
   agent_runtime_workflows?: boolean
   /**
-   * Whether the organization uses the channel bot API in place of legacy agent channels
+   * Whether the channel bot API is enabled; existing legacy channel tokens keep working until deactivated
    */
   agent_channels_preview?: boolean
   /**
