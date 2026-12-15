@@ -10,7 +10,7 @@ Expand-only:
   from model_metadata.
 
 Revision ID: 2264bbb355b2
-Revises: c4e7a2d91b05
+Revises: a7c3e91f4b2d
 Create Date: 2026-12-11 18:00:00.000000
 """
 
@@ -21,7 +21,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "2264bbb355b2"
-down_revision: str | None = "c4e7a2d91b05"
+down_revision: str | None = "a7c3e91f4b2d"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

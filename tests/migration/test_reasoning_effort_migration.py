@@ -15,7 +15,7 @@ from sqlalchemy.pool import NullPool
 
 from tests.database import TEST_DB_CONFIG
 
-_PARENT_REVISION = "c4e7a2d91b05"
+_PARENT_REVISION = "a7c3e91f4b2d"
 _TARGET_REVISION = "2264bbb355b2"
 
 
