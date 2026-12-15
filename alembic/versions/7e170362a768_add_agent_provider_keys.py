@@ -190,10 +190,7 @@ def downgrade() -> None:
     )
     op.execute(disable_org_optional_workspace_table_rls("agent_provider_key_binding"))
     op.execute(disable_org_table_rls("agent_provider_key"))
+    # Dropping a table drops its indexes.
     op.drop_table("agent_provider_key_workspace_fallback")
-    op.drop_index(
-        "ix_agent_provider_key_binding_workspace_id",
-        table_name="agent_provider_key_binding",
-    )
     op.drop_table("agent_provider_key_binding")
     op.drop_table("agent_provider_key")
