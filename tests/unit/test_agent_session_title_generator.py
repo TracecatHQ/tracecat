@@ -338,6 +338,7 @@ async def test_resolve_default_model_target_and_complete_with_target(
         model_provider="openai",
         catalog_id=catalog_id,
         passthrough=False,
+        credential_id=None,
     )
     resolve.assert_awaited_once_with("openai", preset_id=None, catalog_id=catalog_id)
 
@@ -425,6 +426,7 @@ async def test_resolve_default_model_target_applies_model_replacement(
         model_provider="anthropic",
         catalog_id=replacement_catalog_id,
         passthrough=False,
+        credential_id=None,
     )
 
 
@@ -443,6 +445,7 @@ async def test_resolved_target_hides_api_key_in_repr_and_routes_passthrough() ->
         passthrough=True,
         base_url="https://gateway.example.com/v1",
         api_key="sk-super-secret",
+        credential_id=None,
     )
     assert "sk-super-secret" not in repr(target)
 

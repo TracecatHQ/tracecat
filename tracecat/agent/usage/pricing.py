@@ -10,7 +10,7 @@ from typing import Any
 
 from tracecat.agent.catalog.types import TOKEN_RATE_METADATA_KEYS
 from tracecat.agent.usage.parsers import finite_number
-from tracecat.agent.usage.types import LLMUsage
+from tracecat.agent.usage.types import LLMUsage, ModelPrice, TokenRates
 from tracecat.logger import logger
 
 # Catalog long-context rate keys, e.g. ``input_cost_per_token_above_200k_tokens``.
@@ -116,6 +116,69 @@ def has_long_context_tier(rates: Mapping[str, Any] | None) -> bool:
     """Whether ``rates`` has a single usable long-context pricing tier."""
     validated = _validated_rates(rates)
     return validated is not None and validated.long_context_tier is not None
+
+
+def _token_rates_from_map(
+    rate_map: Mapping[str, Decimal],
+    *,
+    long_context_threshold: int | None = None,
+    long_context_rates: TokenRates | None = None,
+) -> TokenRates:
+    input_rate = float(rate_map["input_cost_per_token"])
+    output_rate = float(rate_map["output_cost_per_token"])
+    reasoning_rate = rate_map.get("output_cost_per_reasoning_token")
+    cache_read = rate_map.get("cache_read_input_token_cost")
+    cache_write = rate_map.get("cache_creation_input_token_cost")
+    return TokenRates(
+        input_cost_per_token=input_rate,
+        output_cost_per_token=output_rate,
+        cache_read_input_token_cost=(
+            input_rate if cache_read is None else float(cache_read)
+        ),
+        cache_creation_input_token_cost=(
+            input_rate if cache_write is None else float(cache_write)
+        ),
+        output_cost_per_reasoning_token=(
+            float(reasoning_rate) if reasoning_rate is not None else None
+        ),
+        long_context_threshold=long_context_threshold,
+        long_context_rates=long_context_rates,
+    )
+
+
+def token_rates_from_metadata(
+    model_metadata: Mapping[str, Any] | None,
+) -> TokenRates | None:
+    """Extract per-token rates from catalog metadata, or None when unpriced.
+
+    Both base input and output rates are required, and at most one long-context
+    threshold is supported. Missing cache read/write rates fall back to the
+    effective input rate.
+    """
+    validated = _validated_rates(model_metadata)
+    if validated is None:
+        return None
+    threshold_tokens: int | None = None
+    tier_token_rates: TokenRates | None = None
+    if validated.long_context_tier is not None:
+        threshold_tokens, tier_rates = validated.long_context_tier
+        tier_token_rates = _token_rates_from_map({**validated.base_rates, **tier_rates})
+    return _token_rates_from_map(
+        validated.base_rates,
+        long_context_threshold=threshold_tokens,
+        long_context_rates=tier_token_rates,
+    )
+
+
+def model_price_from_metadata(
+    model_provider: str,
+    model_metadata: Mapping[str, Any] | None,
+) -> ModelPrice:
+    """Build a ``ModelPrice`` for resolved catalog rates."""
+    return ModelPrice(
+        model_provider=model_provider,
+        rates=token_rates_from_metadata(model_metadata),
+    )
 
 
 def cost_at_catalog_rates(

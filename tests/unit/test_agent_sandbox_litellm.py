@@ -711,8 +711,9 @@ class _FakeLLMSocketProxy:
         on_error: Callable[[llm_proxy_module.LLMProxyError], None] | None = None,
         backend: str | None = None,
         usage_recorder: LLMUsageRecorder | None = None,
+        run_budget: object = None,
     ) -> None:
-        del on_error, backend, usage_recorder
+        del on_error, backend, usage_recorder, run_budget
         self.socket_path = socket_path
         self.routing_plan = routing_plan
         self.direct_routes = routing_plan.direct_routes
@@ -1047,8 +1048,9 @@ class _FakeRuntimeConnectingTransport:
         cwd: Path,
         cwd_setup_path: Path,
         system_prompt_fragments: object = (),
+        run_budget: object = None,
     ) -> None:
-        del system_prompt_fragments
+        del system_prompt_fragments, run_budget
         self.transport_factory = transport_factory
         self.session_home_dir = session_home_dir
         self.cwd = cwd
@@ -1078,8 +1080,9 @@ class _FakeRuntimeReadingTransport:
         cwd: Path,
         cwd_setup_path: Path,
         system_prompt_fragments: object = (),
+        run_budget: object = None,
     ) -> None:
-        del system_prompt_fragments
+        del system_prompt_fragments, run_budget
         self.transport_factory = transport_factory
         self.session_home_dir = session_home_dir
         self.cwd = cwd
@@ -1113,8 +1116,9 @@ class _FakeRuntimeReadingDuckDBTransport:
         cwd: Path,
         cwd_setup_path: Path,
         system_prompt_fragments: object = (),
+        run_budget: object = None,
     ) -> None:
-        del system_prompt_fragments
+        del system_prompt_fragments, run_budget
         self.transport_factory = transport_factory
         self.session_home_dir = session_home_dir
         self.cwd = cwd
@@ -1151,8 +1155,9 @@ class _FakeLoopbackRuntime:
         cwd: Path,
         cwd_setup_path: Path,
         system_prompt_fragments: object = (),
+        run_budget: object = None,
     ) -> None:
-        del transport_factory, system_prompt_fragments
+        del transport_factory, system_prompt_fragments, run_budget
         self.handler = handler
         self.session_home_dir = session_home_dir
         self.cwd = cwd
@@ -2156,6 +2161,7 @@ async def _run_executor_with_fake_broker(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> tuple[AgentExecutorResult, list[Path], _FakeProxy, _FakeBroker]:
+    _patch_agent_management_session(monkeypatch)
     monkeypatch.setattr(executor_activity, "LoopbackHandler", _FakeLoopbackHandler)
 
     created_socket_paths: list[Path] = []

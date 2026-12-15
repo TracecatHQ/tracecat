@@ -196,3 +196,246 @@ async def test_each_preset_sends_its_own_bound_key_upstream(
         "Bearer sk-synthetic-beta",
         "Bearer sk-synthetic-alpha",
     ]
+
+
+@pytest.mark.anyio
+async def test_run_on_named_key_x_attributes_usage_and_enforces_credential_budget(
+    session: AsyncSession,
+    svc_workspace: Workspace,
+    svc_admin_role: Role,
+    isolate: list[httpx.Request],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A run on named key X attributes ledger/outbox/counters/reports to X and enforces X's cap."""
+    del isolate, monkeypatch
+    from decimal import Decimal
+
+    import sqlalchemy as sa
+    from litellm.proxy.proxy_server import ProxyException
+
+    from tracecat.agent.usage.budget import BudgetedAgent
+    from tracecat.agent.usage.budget_service import AgentBudgetService, load_run_budget
+    from tracecat.agent.usage.enums import AgentBudgetPeriod, AgentBudgetScope
+    from tracecat.agent.usage.reporting import AgentUsageReportingService
+    from tracecat.agent.usage.rollup import rollup_usage_outbox_batch
+    from tracecat.agent.usage.schemas import AgentBudgetUpsert
+    from tracecat.agent.usage.types import BudgetScopes
+    from tracecat.db.models import AgentUsageCounter, AgentUsageEvent
+    from tracecat.exceptions import TracecatNotFoundError
+
+    await gateway._credential_cache.clear()
+    await gateway._org_has_budget_cache.clear()
+
+    presets = AgentPresetService(session=session, role=svc_admin_role)
+    keys = AgentProviderKeyService(session, role=svc_admin_role)
+
+    preset_x = await presets.create_preset(
+        AgentPresetCreate(
+            name="Preset X",
+            slug="preset-x",
+            instructions="Answer briefly.",
+            model_name="gpt-5",
+            model_provider="openai",
+        )
+    )
+    preset_y = await presets.create_preset(
+        AgentPresetCreate(
+            name="Preset Y",
+            slug="preset-y",
+            instructions="Answer briefly.",
+            model_name="gpt-5",
+            model_provider="openai",
+        )
+    )
+    key_x = await keys.create_key(
+        AgentProviderKeyCreate(
+            provider="openai",
+            name="key-x",
+            credentials={"OPENAI_API_KEY": SecretStr("sk-synthetic-x")},
+        )
+    )
+    key_y = await keys.create_key(
+        AgentProviderKeyCreate(
+            provider="openai",
+            name="key-y",
+            credentials={"OPENAI_API_KEY": SecretStr("sk-synthetic-y")},
+        )
+    )
+    await keys.create_binding(
+        AgentProviderKeyBindingCreate(
+            key_id=key_x.id, workspace_id=svc_workspace.id, preset_id=preset_x.id
+        )
+    )
+    await keys.create_binding(
+        AgentProviderKeyBindingCreate(
+            key_id=key_y.id, workspace_id=svc_workspace.id, preset_id=preset_y.id
+        )
+    )
+
+    # Budget CRUD accepts a provisioned named provider key and rejects unknown UUIDs.
+    budgets = AgentBudgetService(session=session, role=svc_admin_role)
+    with pytest.raises(TracecatNotFoundError):
+        await budgets.upsert_budget(
+            AgentBudgetUpsert(
+                scope_type=AgentBudgetScope.CREDENTIAL,
+                scope_id=uuid.uuid4(),
+                period=AgentBudgetPeriod.MONTHLY,
+                cap_tokens=100,
+            )
+        )
+    key_x_budget = await budgets.upsert_budget(
+        AgentBudgetUpsert(
+            scope_type=AgentBudgetScope.CREDENTIAL,
+            scope_id=key_x.id,
+            period=AgentBudgetPeriod.MONTHLY,
+            cap_tokens=100,
+        )
+    )
+    assert key_x_budget.budget.scope_id == key_x.id
+    assert key_x_budget.budget.cap_tokens == 100
+
+    # Managed routes leave credential budget enforcement to the gateway per call;
+    # load_run_budget pins credential caps only for materialized direct routes.
+    assert svc_admin_role.organization_id is not None
+    run_scopes = BudgetScopes.resolve(
+        organization_id=svc_admin_role.organization_id,
+        workspace_id=svc_workspace.id,
+        session_id=uuid.uuid4(),
+        root_preset_id=preset_x.id,
+    )
+    managed_budget = await load_run_budget(
+        role=svc_admin_role,
+        scopes=run_scopes,
+        root_model="gpt-5",
+        agents={"gpt-5": BudgetedAgent(name="Preset X", catalog_id=None)},
+    )
+    assert managed_budget is None
+    direct_budget = await load_run_budget(
+        role=svc_admin_role,
+        scopes=run_scopes,
+        root_model="gpt-5",
+        agents={"gpt-5": BudgetedAgent(name="Preset X", catalog_id=None)},
+        materialized_credentials={"gpt-5": key_x.id},
+    )
+    assert direct_budget is not None
+    assert direct_budget.has_caps
+
+    # Prepare and execute one managed call on preset X (bound to key X).
+    session_x_id = uuid.uuid4()
+    args_x = AgentWorkflowArgs(
+        role=svc_admin_role,
+        agent_args=RunAgentArgs(
+            session_id=session_x_id, user_prompt="hello", preset_slug=preset_x.slug
+        ),
+        entity_type=AgentSessionEntity.WORKFLOW,
+        entity_id=uuid.uuid4(),
+    )
+    wf_x = DurableAgentWorkflow(args_x)
+    wf_x.workspace_id = svc_workspace.id
+    wf_x.organization_id = svc_admin_role.organization_id
+
+    async def _run_activity(activity_fn, arg, **_kwargs):  # noqa: ANN001, ANN202
+        return await activity_fn(arg)
+
+    with patch.object(wf_x, "_execute_prep", AsyncMock(side_effect=_run_activity)):
+        cfg_x, _ = await wf_x._prepare_agent_run(args_x)
+    wf_x._llm_usage_claim = LLMUsageClaim(
+        root_session_id=session_x_id,
+        root_preset_id=preset_x.id,
+        agent_preset_id=preset_x.id,
+    )
+    token_x = wf_x._mint_llm_gateway_token(cfg_x, routes={}, ttl_seconds=None)
+    auth_x = await user_api_key_auth(request=_gateway_request(), api_key=token_x)
+
+    handler = TracecatCallbackHandler()
+    data_x = await handler.async_pre_call_hook(
+        user_api_key_dict=auth_x,
+        cache=cast(DualCache, object()),
+        data={"model": cfg_x.model_name},
+        call_type="completion",
+    )
+    assert isinstance(data_x, dict)
+    usage_route = data_x["metadata"][gateway._USAGE_ROUTE_METADATA_KEY]
+    assert usage_route["credential_id"] == str(key_x.id)
+
+    # Record completion usage (120 tokens > 100 * 1.10 hard cap) and roll up outbox.
+    await handler.async_log_success_event(
+        kwargs={
+            "litellm_params": {
+                "metadata": {
+                    "user_api_key_metadata": auth_x.metadata,
+                    gateway._USAGE_ROUTE_METADATA_KEY: usage_route,
+                }
+            },
+            "standard_logging_object": {
+                "metadata": {
+                    "usage_object": {
+                        "prompt_tokens": 80,
+                        "completion_tokens": 40,
+                        "total_tokens": 120,
+                    }
+                }
+            },
+        },
+        response_obj=None,
+        start_time=None,
+        end_time=None,
+    )
+    rolled = await rollup_usage_outbox_batch(session)
+    assert rolled == 1
+
+    # Ledger, counter, and both org + workspace usage reports attribute spend to key X.
+    event = await session.scalar(
+        sa.select(AgentUsageEvent).where(
+            AgentUsageEvent.organization_id == svc_admin_role.organization_id,
+            AgentUsageEvent.session_id == session_x_id,
+        )
+    )
+    assert event is not None
+    assert event.credential_id == key_x.id
+
+    counter_x = await session.scalar(
+        sa.select(AgentUsageCounter).where(
+            AgentUsageCounter.organization_id == svc_admin_role.organization_id,
+            AgentUsageCounter.scope_type == AgentBudgetScope.CREDENTIAL.value,
+            AgentUsageCounter.scope_id == key_x.id,
+        )
+    )
+    assert counter_x is not None
+    assert counter_x.input_tokens == 80
+    assert counter_x.output_tokens == 40
+    assert counter_x.call_count == 1
+
+    counter_y = await session.scalar(
+        sa.select(AgentUsageCounter).where(
+            AgentUsageCounter.organization_id == svc_admin_role.organization_id,
+            AgentUsageCounter.scope_type == AgentBudgetScope.CREDENTIAL.value,
+            AgentUsageCounter.scope_id == key_y.id,
+        )
+    )
+    assert counter_y is None
+
+    reporting = AgentUsageReportingService(session=session, role=svc_admin_role)
+    org_report = await reporting.get_organization_usage()
+    ws_report = await reporting.get_workspace_usage(svc_workspace.id)
+    for report in (org_report, ws_report):
+        by_cred = {row.scope_id: row for row in report.by_credential}
+        assert key_x.id in by_cred
+        assert key_y.id not in by_cred
+        assert by_cred[key_x.id].name == "key-x"
+        assert by_cred[key_x.id].totals.total_tokens == 120
+        assert by_cred[key_x.id].totals.cost_usd == Decimal(0)
+
+    # Next call on preset X (key X exhausted) is refused; preset Y (key Y) still passes.
+    await gateway._org_has_budget_cache.clear()
+    with pytest.raises(ProxyException) as exc_info:
+        await handler.async_pre_call_hook(
+            user_api_key_dict=auth_x,
+            cache=cast(DualCache, object()),
+            data={"model": cfg_x.model_name},
+            call_type="completion",
+        )
+    assert str(exc_info.value.code) == "429"
+    assert exc_info.value.type == "budget_exceeded"
+
+    await _run_and_call_the_model(svc_admin_role, preset_y.slug)

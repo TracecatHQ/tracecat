@@ -1353,3 +1353,33 @@
 
   Every call returns a different code and invalidates any unused earlier one, so do not repeat it once a code has been handed out. The running agent keeps working until a site enrolls with the new code, which revokes the earlier agent's certificate. The code and install commands (null under the same conditions as in `create_native_tunnel`) are shown only here. Requires `tunnel:update` and the tunnels entitlement.
 </ResponseField>
+
+<ResponseField name="get_organization_agent_usage" type="tool">
+  Read organization LLM usage totals and breakdowns by workspace, key, preset, and model.
+
+  Read-only. Requires the ``org:settings:read`` scope.
+</ResponseField>
+
+<ResponseField name="get_workspace_agent_usage" type="tool">
+  Read workspace LLM usage totals and breakdowns by key, preset, and model.
+
+  Read-only. Requires ``agent:read`` (or ``org:settings:read``).
+</ResponseField>
+
+<ResponseField name="get_agent_session_usage" type="tool">
+  Read an agent session's cumulative LLM usage including all spawned subagents.
+
+  Read-only. Requires ``agent:read``.
+</ResponseField>
+
+<ResponseField name="list_agent_budgets" type="tool">
+  List configured agent LLM budgets with their current-period spend and remaining headroom.
+
+  Pass ``workspace_id`` to list workspace, preset, and session budgets (requires ``agent:read``, except ``scope_type="organization"`` which always requires ``org:settings:read``); omit ``workspace_id`` to list across the organization (requires ``org:settings:read``).
+</ResponseField>
+
+<ResponseField name="set_agent_budget" type="tool">
+  Create or update an agent LLM spend or token budget.
+
+  Set ``cap_usd``, ``cap_tokens``, or both (whichever hits first applies). Session budgets must target a root session and use ``period="cumulative"``. Subagent spend counts against the root session and the root session's preset, not against a preset used only as a subagent. Returns the saved budget (including ``author_level``) along with ``unpriced_models`` warnings for enabled models lacking pricing under a USD cap. Omit ``workspace_id`` to write an ``org``-level budget (requires ``org:settings:update``; supports ``organization``, ``workspace``, ``agent_preset``, and ``session`` scopes). Pass ``workspace_id`` to write a ``workspace``-level budget for ``agent_preset`` or ``session`` scopes only (requires ``agent:update`` or ``org:settings:update``; cannot overwrite or disable ``org``-level rows).
+</ResponseField>

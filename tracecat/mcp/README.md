@@ -760,3 +760,11 @@ has its `action` and that action's registry `requires_approval` default.
 `tool_approvals` uses the first rule found: the exact `tools[].name`, then the
 tool's older names after a resource rename (`tools[].rule_names`, in order),
 then the action, then the registry default.
+
+## Agent budget and usage tools
+
+- `get_organization_agent_usage(period="monthly", month=None, org_id=None)` reads organization LLM usage totals, active org budgets, and breakdowns by workspace, credential, preset, and model (`org:settings:read`)
+- `get_workspace_agent_usage(workspace_id, period="monthly", month=None)` reads workspace LLM usage totals, active workspace budgets, and breakdowns by credential, preset, and model (`agent:read` or `org:settings:read`)
+- `get_agent_session_usage(workspace_id, session_id)` reads cumulative LLM usage for a session including all spawned subagents (`agent:read`)
+- `list_agent_budgets(workspace_id=None, scope_type=None, scope_id=None, period=None, include_disabled=False, limit=50, cursor=None, org_id=None)` lists configured budgets (including `author_level`) with current-period spend and remaining headroom (`agent:read` with `workspace_id` for workspace/preset/session scopes; `org:settings:read` when omitting `workspace_id` or filtering `scope_type` to `organization`)
+- `set_agent_budget(scope_type, scope_id, period="monthly", cap_usd=None, cap_tokens=None, enabled=True, workspace_id=None, org_id=None)` creates or updates a USD and/or token budget (session budgets target root sessions only; subagent spend counts against the root session and root preset) and returns `unpriced_models` warnings for enabled models lacking pricing under a USD cap. Omit `workspace_id` to write an `org`-level budget (`org:settings:update`; `organization`, `workspace`, `agent_preset`, or `session`); pass `workspace_id` to write a `workspace`-level `agent_preset` or `session` budget (`agent:update` or `org:settings:update`; cannot overwrite or disable `org`-level rows)

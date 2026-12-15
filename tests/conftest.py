@@ -199,6 +199,9 @@ AGENT_USAGE_MIGRATION = _MIGRATIONS / "c4e7a2d91b05_add_agent_usage_ledger.py"
 REASONING_EFFORT_SYNC_MIGRATION = (
     _MIGRATIONS / "2264bbb355b2_add_reasoning_effort_and_catalog_match.py"
 )
+AGENT_BUDGETS_MIGRATION = (
+    _MIGRATIONS / "d7f3b8c2a194_add_agent_budgets_and_usage_counters.py"
+)
 
 
 def _install_partitioned_table(
@@ -276,6 +279,18 @@ def _install_reasoning_effort_sync(conn: Any) -> None:
                     f"FOR EACH ROW EXECUTE FUNCTION {migration.SYNC_NAME}()"
                 )
             )
+
+
+def _install_agent_usage_functions(conn: Any) -> None:
+    """Install the session-root SQL helper used by usage outbox writes and completions."""
+    spec = importlib.util.spec_from_file_location(
+        AGENT_BUDGETS_MIGRATION.stem, AGENT_BUDGETS_MIGRATION
+    )
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"Unable to load {AGENT_BUDGETS_MIGRATION}")
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    conn.execute(text(migration.SESSION_ROOT_FUNCTION_SQL))
 
 
 def _install_trigger_sync(conn: Any) -> None:
@@ -664,6 +679,7 @@ def db() -> Iterator[None]:
             _install_reasoning_effort_sync(conn)
             _install_trigger_sync(conn)
             _install_partitioned_tables(conn)
+            _install_agent_usage_functions(conn)
         yield
     finally:
         if test_engine is not None:
@@ -703,6 +719,7 @@ def default_org(db: None, env_sandbox: None) -> Iterator[None]:
             _install_reasoning_effort_sync(conn)
             _install_trigger_sync(conn)
             _install_partitioned_tables(conn)
+            _install_agent_usage_functions(conn)
 
         with Session(sync_engine) as session:
             base_org_slug = f"test-org-{TEST_ORG_ID.hex[:8]}"

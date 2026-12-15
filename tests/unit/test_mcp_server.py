@@ -21345,3 +21345,17 @@ async def test_provider_key_tools_carry_their_annotations() -> None:
     for name, preset in expected.items():
         assert tools[name].annotations == preset, name
         assert "Args:" not in (tools[name].description or ""), name
+
+
+def test_agent_budget_and_usage_mcp_tools_registered() -> None:
+    """Budget and usage MCP tools are registered and expose no delete tool."""
+    expected = (
+        "get_organization_agent_usage",
+        "get_workspace_agent_usage",
+        "get_agent_session_usage",
+        "list_agent_budgets",
+        "set_agent_budget",
+    )
+    for name in expected:
+        assert callable(_tool(getattr(mcp_server, name)))
+    assert not hasattr(mcp_server, "delete_agent_budget")

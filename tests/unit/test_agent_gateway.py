@@ -45,6 +45,7 @@ from tracecat.agent.exceptions import (
 from tracecat.agent.federation.schemas import FederatedCredentialsResponse
 from tracecat.agent.gateway import (
     TracecatCallbackHandler,
+    _CachedProviderCredentials,
     _credential_cache_key,
     _filter_allowed_model_settings,
     _get_gateway_model_facts,
@@ -849,9 +850,11 @@ async def test_gateway_resolves_each_route_with_its_token_preset(
     monkeypatch.setattr(
         "tracecat.config.TRACECAT__SERVICE_KEY", "synthetic-signing-key-for-tests-only"
     )
-    get_credentials = AsyncMock(return_value={"OPENAI_API_KEY": "synthetic"})
+    get_credentials = AsyncMock(
+        return_value=_CachedProviderCredentials(values={"OPENAI_API_KEY": "synthetic"})
+    )
     monkeypatch.setattr(
-        "tracecat.agent.gateway.get_provider_credentials", get_credentials
+        "tracecat.agent.gateway._get_cached_provider_credentials", get_credentials
     )
     root_preset_id, subagent_preset_id = uuid.uuid4(), uuid.uuid4()
     token = mint_llm_token(
@@ -898,9 +901,11 @@ async def test_gateway_resolves_the_workspace_key_for_a_token_without_a_preset(
     monkeypatch.setattr(
         "tracecat.config.TRACECAT__SERVICE_KEY", "synthetic-signing-key-for-tests-only"
     )
-    get_credentials = AsyncMock(return_value={"OPENAI_API_KEY": "synthetic"})
+    get_credentials = AsyncMock(
+        return_value=_CachedProviderCredentials(values={"OPENAI_API_KEY": "synthetic"})
+    )
     monkeypatch.setattr(
-        "tracecat.agent.gateway.get_provider_credentials", get_credentials
+        "tracecat.agent.gateway._get_cached_provider_credentials", get_credentials
     )
     token = mint_llm_token(
         workspace_id=uuid.uuid4(),
@@ -932,12 +937,14 @@ async def test_pre_call_hook_filters_model_settings(
 ) -> None:
     captured_kwargs: dict[str, object] = {}
 
-    async def mock_get_provider_credentials(**kwargs: object) -> dict[str, str]:
+    async def mock_get_provider_credentials(
+        **kwargs: object,
+    ) -> _CachedProviderCredentials:
         captured_kwargs.update(kwargs)
-        return {"OPENAI_API_KEY": "test-openai-key"}
+        return _CachedProviderCredentials(values={"OPENAI_API_KEY": "test-openai-key"})
 
     monkeypatch.setattr(
-        "tracecat.agent.gateway.get_provider_credentials",
+        "tracecat.agent.gateway._get_cached_provider_credentials",
         mock_get_provider_credentials,
     )
 
@@ -971,7 +978,7 @@ async def test_pre_call_hook_filters_model_settings(
     # Only the hook's own usage route lands in metadata, never model_settings'.
     assert "unsafe" not in result["metadata"]
     assert result["api_key"] == "test-openai-key"
-    assert captured_kwargs["use_workspace_credentials"] is True
+    assert captured_kwargs["provider"] == "openai"
 
 
 @pytest.mark.anyio
@@ -996,11 +1003,13 @@ async def test_pre_call_hook_logs_proxy_trace_request_id(
     data: dict[str, Any],
     expected: str | None,
 ) -> None:
-    async def mock_get_provider_credentials(**_: object) -> dict[str, str]:
-        return {"OPENAI_API_KEY": "test-openai-key"}
+    async def mock_get_provider_credentials(
+        **_: object,
+    ) -> _CachedProviderCredentials:
+        return _CachedProviderCredentials(values={"OPENAI_API_KEY": "test-openai-key"})
 
     monkeypatch.setattr(
-        "tracecat.agent.gateway.get_provider_credentials",
+        "tracecat.agent.gateway._get_cached_provider_credentials",
         mock_get_provider_credentials,
     )
     log = Mock()
@@ -1037,12 +1046,14 @@ async def test_pre_call_hook_uses_request_model_route_claim(
 ) -> None:
     credential_requests: list[dict[str, Any]] = []
 
-    async def mock_get_provider_credentials(**kwargs: Any) -> dict[str, str]:
+    async def mock_get_provider_credentials(
+        **kwargs: Any,
+    ) -> _CachedProviderCredentials:
         credential_requests.append(kwargs)
-        return {"OPENAI_API_KEY": "test-openai-key"}
+        return _CachedProviderCredentials(values={"OPENAI_API_KEY": "test-openai-key"})
 
     monkeypatch.setattr(
-        "tracecat.agent.gateway.get_provider_credentials",
+        "tracecat.agent.gateway._get_cached_provider_credentials",
         mock_get_provider_credentials,
     )
 
@@ -1078,7 +1089,7 @@ async def test_pre_call_hook_uses_request_model_route_claim(
     assert result["model"] == "openai/gpt-5-mini"
     assert result["temperature"] == 0.2
     assert result["api_key"] == "test-openai-key"
-    assert credential_requests[0]["use_workspace_credentials"] is False
+    assert credential_requests[0]["provider"] == "openai"
 
 
 @pytest.mark.anyio
@@ -1147,17 +1158,21 @@ async def test_pre_call_hook_routes_custom_provider_models_through_hosted_vllm(
     monkeypatch: pytest.MonkeyPatch,
     model: str,
 ) -> None:
-    async def mock_get_provider_credentials(**_: object) -> dict[str, str]:
-        return {
-            "CUSTOM_MODEL_PROVIDER_API_KEY": "synthetic-key",
-            "CUSTOM_MODEL_PROVIDER_BASE_URL": "https://provider.example.invalid/v1",
-        }
+    async def mock_get_provider_credentials(
+        **_: object,
+    ) -> _CachedProviderCredentials:
+        return _CachedProviderCredentials(
+            values={
+                "CUSTOM_MODEL_PROVIDER_API_KEY": "synthetic-key",
+                "CUSTOM_MODEL_PROVIDER_BASE_URL": "https://provider.example.invalid/v1",
+            }
+        )
 
     async def mock_load_facts(**_: object) -> list[CatalogModelFacts]:
         return [CatalogModelFacts()]
 
     monkeypatch.setattr(
-        "tracecat.agent.gateway.get_provider_credentials",
+        "tracecat.agent.gateway._get_cached_provider_credentials",
         mock_get_provider_credentials,
     )
     monkeypatch.setattr(
@@ -1192,11 +1207,13 @@ async def test_pre_call_hook_does_not_inject_reasoning_effort_without_model_sett
     provider_credentials: AsyncMock,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    async def mock_get_provider_credentials(**_: object) -> dict[str, str]:
-        return {"OPENAI_API_KEY": "test-openai-key"}
+    async def mock_get_provider_credentials(
+        **_: object,
+    ) -> _CachedProviderCredentials:
+        return _CachedProviderCredentials(values={"OPENAI_API_KEY": "test-openai-key"})
 
     monkeypatch.setattr(
-        "tracecat.agent.gateway.get_provider_credentials",
+        "tracecat.agent.gateway._get_cached_provider_credentials",
         mock_get_provider_credentials,
     )
 
@@ -1233,20 +1250,24 @@ async def _pre_call_reasoning(
     model_settings: dict[str, Any] | None = None,
     facts: CatalogModelFacts | None = None,
 ) -> dict[str, Any]:
-    async def credentials(**_: object) -> dict[str, str]:
-        return {
-            "OPENAI_API_KEY": "test-key",
-            "GEMINI_API_KEY": "test-key",
-            "MISTRAL_API_KEY": "test-key",
-            "AWS_ACCESS_KEY_ID": "test-key",
-            "AWS_SECRET_ACCESS_KEY": "test-secret",
-            "AWS_MODEL_ID": model,
-        }
+    async def credentials(**_: object) -> _CachedProviderCredentials:
+        return _CachedProviderCredentials(
+            values={
+                "OPENAI_API_KEY": "test-key",
+                "GEMINI_API_KEY": "test-key",
+                "MISTRAL_API_KEY": "test-key",
+                "AWS_ACCESS_KEY_ID": "test-key",
+                "AWS_SECRET_ACCESS_KEY": "test-secret",
+                "AWS_MODEL_ID": model,
+            }
+        )
 
     async def load_facts(**_: object) -> list[CatalogModelFacts]:
         return [facts or CatalogModelFacts()]
 
-    monkeypatch.setattr("tracecat.agent.gateway.get_provider_credentials", credentials)
+    monkeypatch.setattr(
+        "tracecat.agent.gateway._get_cached_provider_credentials", credentials
+    )
     monkeypatch.setattr("tracecat.agent.gateway.load_selected_model_facts", load_facts)
     return await TracecatCallbackHandler().async_pre_call_hook(
         user_api_key_dict=UserAPIKeyAuth(
@@ -1506,11 +1527,13 @@ async def test_pre_call_hook_strips_anthropic_beta_payload_fields_for_non_anthro
     provider_credentials: AsyncMock,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    async def mock_get_provider_credentials(**_: object) -> dict[str, str]:
-        return {"OPENAI_API_KEY": "test-openai-key"}
+    async def mock_get_provider_credentials(
+        **_: object,
+    ) -> _CachedProviderCredentials:
+        return _CachedProviderCredentials(values={"OPENAI_API_KEY": "test-openai-key"})
 
     monkeypatch.setattr(
-        "tracecat.agent.gateway.get_provider_credentials",
+        "tracecat.agent.gateway._get_cached_provider_credentials",
         mock_get_provider_credentials,
     )
 
@@ -1838,15 +1861,19 @@ def _federation_hook_auth(base_url: str | None) -> UserAPIKeyAuth:
 async def test_pre_call_hook_pins_federated_tokens_to_official_host(
     monkeypatch: pytest.MonkeyPatch, base_url: str, allowed: bool
 ) -> None:
-    async def mock_get_provider_credentials(**_: object) -> dict[str, str]:
-        return {
-            "OPENAI_IDENTITY_PROVIDER_ID": "idp_1",
-            "OPENAI_SERVICE_ACCOUNT_ID": "sa_1",
-            "OPENAI_API_KEY": "exchanged",
-        }
+    async def mock_get_provider_credentials(
+        **_: object,
+    ) -> _CachedProviderCredentials:
+        return _CachedProviderCredentials(
+            values={
+                "OPENAI_IDENTITY_PROVIDER_ID": "idp_1",
+                "OPENAI_SERVICE_ACCOUNT_ID": "sa_1",
+                "OPENAI_API_KEY": "exchanged",
+            }
+        )
 
     monkeypatch.setattr(
-        "tracecat.agent.gateway.get_provider_credentials",
+        "tracecat.agent.gateway._get_cached_provider_credentials",
         mock_get_provider_credentials,
     )
     call = TracecatCallbackHandler().async_pre_call_hook(
