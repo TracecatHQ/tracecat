@@ -671,6 +671,7 @@ export function SimpleEditor({
         link: {
           autolink: false,
           linkOnPaste: false,
+          shouldAutoLink: () => false,
           openOnClick: false,
           enableClickSelection: true,
           isAllowedUri: (url, { defaultValidate }) =>
