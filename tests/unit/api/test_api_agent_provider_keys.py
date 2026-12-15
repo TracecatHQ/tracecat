@@ -135,6 +135,15 @@ async def test_create_key_response_omits_values(
             id="bind-already-bound",
         ),
         pytest.param(
+            "PUT",
+            f"/organization/agent-provider-key-bindings/{KEY_ID}",
+            {"key_id": str(KEY_ID)},
+            "replace_binding_key",
+            TracecatValidationError("wrong provider"),
+            status.HTTP_400_BAD_REQUEST,
+            id="replace-wrong-provider",
+        ),
+        pytest.param(
             "DELETE",
             f"/organization/agent-provider-key-bindings/{KEY_ID}",
             None,
@@ -212,6 +221,12 @@ async def test_binding_requires_a_workspace(
             id="bind-preset",
         ),
         pytest.param(
+            "PUT",
+            f"/organization/agent-provider-key-bindings/{KEY_ID}",
+            {"key_id": str(KEY_ID)},
+            id="replace",
+        ),
+        pytest.param(
             "DELETE",
             f"/organization/agent-provider-key-bindings/{KEY_ID}",
             None,
@@ -287,6 +302,31 @@ async def test_org_admin_binds_with_one_service_call(
         preset_id,
         key_id,
     )
+
+
+@pytest.mark.anyio
+async def test_org_admin_replaces_a_binding_key_with_one_service_call(
+    client: TestClient, test_admin_role: Role, mock_service: AsyncMock
+) -> None:
+    binding_id, new_key_id = uuid.uuid4(), uuid.uuid4()
+    mock_service.replace_binding_key.return_value = AgentProviderKeyBindingRead(
+        id=binding_id,
+        key_id=new_key_id,
+        provider="openai",
+        preset_id=None,
+        workspace_id=WORKSPACE_ID,
+        created_at=datetime.now(UTC),
+    )
+
+    response = client.put(
+        f"/organization/agent-provider-key-bindings/{binding_id}",
+        json={"key_id": str(new_key_id)},
+    )
+
+    assert response.status_code == status.HTTP_200_OK
+    assert response.json()["key_id"] == str(new_key_id)
+    called_id, params = mock_service.replace_binding_key.await_args.args
+    assert (called_id, params.key_id) == (binding_id, new_key_id)
 
 
 @pytest.mark.anyio

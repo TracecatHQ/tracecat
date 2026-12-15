@@ -978,6 +978,8 @@ import type {
   RegistryRepositoriesSyncRegistryRepositoryResponse,
   RegistryRepositoriesUpdateRegistryRepositoryData,
   RegistryRepositoriesUpdateRegistryRepositoryResponse,
+  ReplaceAgentProviderKeyBindingKeyData,
+  ReplaceAgentProviderKeyBindingKeyResponse,
   ResponseActionsCreateResponseActionCheckRunData,
   ResponseActionsCreateResponseActionCheckRunResponse,
   ResponseActionsCreateResponseActionData,
@@ -6143,6 +6145,32 @@ export const createAgentProviderKeyBinding = (
   return __request(OpenAPI, {
     method: "POST",
     url: "/organization/agent-provider-key-bindings",
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Replace Agent Provider Key Binding Key
+ * Replace the key a workspace or agent preset uses for the binding's provider.
+ * @param data The data for the request.
+ * @param data.bindingId
+ * @param data.requestBody
+ * @returns AgentProviderKeyBindingRead Successful Response
+ * @throws ApiError
+ */
+export const replaceAgentProviderKeyBindingKey = (
+  data: ReplaceAgentProviderKeyBindingKeyData
+): CancelablePromise<ReplaceAgentProviderKeyBindingKeyResponse> => {
+  return __request(OpenAPI, {
+    method: "PUT",
+    url: "/organization/agent-provider-key-bindings/{binding_id}",
+    path: {
+      binding_id: data.bindingId,
+    },
     body: data.requestBody,
     mediaType: "application/json",
     errors: {

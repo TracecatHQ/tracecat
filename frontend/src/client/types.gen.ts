@@ -1568,6 +1568,16 @@ export type AgentProviderKeyBindingRead = {
 }
 
 /**
+ * Replace the key a binding uses, keeping its workspace or preset.
+ */
+export type AgentProviderKeyBindingUpdate = {
+  /**
+   * The new key. It must be for the binding's provider.
+   */
+  key_id: string
+}
+
+/**
  * Create a named provider key.
  */
 export type AgentProviderKeyCreate = {
@@ -22112,6 +22122,14 @@ export type CreateAgentProviderKeyBindingData = {
 
 export type CreateAgentProviderKeyBindingResponse = AgentProviderKeyBindingRead
 
+export type ReplaceAgentProviderKeyBindingKeyData = {
+  bindingId: string
+  requestBody: AgentProviderKeyBindingUpdate
+}
+
+export type ReplaceAgentProviderKeyBindingKeyResponse =
+  AgentProviderKeyBindingRead
+
 export type DeleteAgentProviderKeyBindingData = {
   bindingId: string
 }
@@ -29934,6 +29952,19 @@ export type $OpenApiTs = {
     }
   }
   "/organization/agent-provider-key-bindings/{binding_id}": {
+    put: {
+      req: ReplaceAgentProviderKeyBindingKeyData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentProviderKeyBindingRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
     delete: {
       req: DeleteAgentProviderKeyBindingData
       res: {
