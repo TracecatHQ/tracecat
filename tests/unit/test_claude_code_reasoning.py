@@ -51,7 +51,6 @@ from tracecat.agent.sandbox.llm_reasoning import (
     with_reasoning_level,
 )
 
-
 _MANAGED_CASES = [
     # (provider, model, extra credentials, level, upstream reasoning fields)
     pytest.param("openai", "gpt-5.4", None, ReasoningLevel.LOW, {"reasoning": {"effort": "low", "summary": "detailed"}}, id="openai-low"),
