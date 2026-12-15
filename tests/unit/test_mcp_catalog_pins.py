@@ -31,8 +31,8 @@ QA_VERIFIED_STDIO_PACKAGE_PINS = {
     },
     "okta-mcp": {
         "manager": "uvx",
-        "package": "okta-mcp-server==1.1.3",
-        "source_sha": "f9f6157f62d3d436bfbfce84ac20f198fcb94dde",
+        "package": "okta-mcp-server==1.1.9",
+        "source_sha": "4be4ca36f7457c750d058f9118321110ae25d842",
     },
     "aws-mcp": {
         "manager": "uvx",
