@@ -181,11 +181,27 @@ import "@/components/tiptap-templates/simple/simple-editor.scss"
 
 // Feature flags let us retain richer controls while keeping the current Markdown-only surface.
 // GFM turns bare URLs into links when markdown loads. Case text often holds
-// untrusted indicators, so only explicit Markdown links become links.
+// untrusted indicators, so bare URLs load as literal text (no strikethrough or
+// emphasis inside them) and only explicit Markdown links become links.
+const MARKDOWN_ESCAPE = /\\([!"#$%&'()*+,\-./:;<=>?@[\]\\^_`{|}~])/g
+
 function createPlainUrlTokenizer() {
   const { Tokenizer } = new MarkdownManager({ extensions: [] }).instance
   const tokenizer = new Tokenizer()
+  const tokenizeUrl = tokenizer.url.bind(tokenizer)
+  const tokenizeText = tokenizer.inlineText.bind(tokenizer)
   tokenizer.url = () => undefined
+  tokenizer.inlineText = (src) => {
+    const url = tokenizeUrl(src)
+    if (!url) {
+      return tokenizeText(src)
+    }
+    return {
+      type: "text",
+      raw: url.raw,
+      text: url.raw.replace(MARKDOWN_ESCAPE, "$1"),
+    }
+  }
   return tokenizer
 }
 
