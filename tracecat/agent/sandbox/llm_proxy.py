@@ -39,8 +39,8 @@ from tenacity import (
 from tracecat import config as app_config
 from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.catalog.reasoning import (
+    DEFAULT_REASONING_EFFORT,
     keep_only_output_config_effort,
-    reads_anthropic_thinking,
 )
 from tracecat.agent.common.exceptions import (
     AgentPreparationError,
@@ -79,18 +79,13 @@ from tracecat.agent.gateway_providers import (
 )
 from tracecat.agent.llm_routing import (
     get_agent_request_model,
-    get_agent_target_model_name,
     get_subagent_request_model,
 )
 from tracecat.agent.metrics import UNKNOWN_LABEL, record_llm_ttft
 from tracecat.agent.observability import get_load_tracker
-from tracecat.agent.runtime.claude_code.reasoning import claude_code_thinking_level
 from tracecat.agent.sandbox.llm_reasoning import (
-    ForwardReasoning,
-    StripReasoning,
     with_gateway_reasoning_level,
     with_reasoning_level,
-    without_reasoning_fields,
 )
 from tracecat.agent.sandbox.llm_usage_meter import (
     LLMUsageRecorder,
@@ -771,7 +766,7 @@ class LLMRoute:
         body: bytes,
         data: dict[str, Any] | None,
         headers: dict[str, str],
-        reasoning: ForwardReasoning | None = None,
+        reasoning: ReasoningLevel | None = None,
     ) -> tuple[bytes, dict[str, str]]:
         """Build outbound body and headers for this route.
 
@@ -805,21 +800,18 @@ class LLMRoute:
         return self.local_provider_cleanup and self.model_provider != "anthropic"
 
     def _forward_data(
-        self, data: dict[str, Any], reasoning: ForwardReasoning | None
+        self, data: dict[str, Any], reasoning: ReasoningLevel | None
     ) -> dict[str, Any] | None:
         """Return rewritten request JSON, or None when the original can pass through."""
         # Each branch returns a copy.
-        match reasoning:
-            case ReasoningLevel():
-                forward_data = (
-                    with_reasoning_level(data, reasoning)
-                    if self.is_direct
-                    else with_gateway_reasoning_level(data, reasoning)
-                )
-            case StripReasoning.FIELDS:
-                forward_data = without_reasoning_fields(data)
-            case None:
-                forward_data = dict(data)
+        if reasoning is not None:
+            forward_data = (
+                with_reasoning_level(data, reasoning)
+                if self.is_direct
+                else with_gateway_reasoning_level(data, reasoning)
+            )
+        else:
+            forward_data = dict(data)
         if self.upstream_model_name is not None:
             forward_data["model"] = self.upstream_model_name
         if self._applies_provider_cleanup:
@@ -835,7 +827,7 @@ class LLMRoute:
         headers: dict[str, str],
         body: bytes,
         data: dict[str, Any] | None,
-        reasoning: ForwardReasoning | None = None,
+        reasoning: ReasoningLevel | None = None,
     ) -> LLMForwardRequest:
         """Prepare a sandbox request for this route's upstream.
 
@@ -892,7 +884,7 @@ class LLMRoutingPlan:
     direct_routes: dict[str, LLMRoute]
     max_input_tokens_by_model: dict[str, int] = field(default_factory=dict)
     """Context window of each agent's model, keyed by exact request model."""
-    reasoning_by_model: dict[str, ForwardReasoning] = field(default_factory=dict)
+    reasoning_by_model: dict[str, ReasoningLevel] = field(default_factory=dict)
     """Reasoning of each agent, keyed by exact request model."""
 
     def __post_init__(self) -> None:
@@ -918,7 +910,7 @@ class LLMRoutingPlan:
         """Return the context window of the agent that sends ``request_model``."""
         return self._lookup_by_model(self.max_input_tokens_by_model, request_model)
 
-    def reasoning_for(self, request_model: object) -> ForwardReasoning | None:
+    def reasoning_for(self, request_model: object) -> ReasoningLevel | None:
         """Return the reasoning of the agent that sends ``request_model``."""
         return self._lookup_by_model(self.reasoning_by_model, request_model)
 
@@ -1035,7 +1027,7 @@ def build_llm_routing_plan(
 def _per_model_agent_facts(
     config: SandboxAgentConfig,
     subagents: Sequence[SandboxSubagentConfig],
-) -> tuple[dict[str, int], dict[str, ForwardReasoning]]:
+) -> tuple[dict[str, int], dict[str, ReasoningLevel]]:
     """Key each agent's context window and reasoning by the model string its requests send.
 
     Agents sharing a request model share a route: the window keeps the smallest limit,
@@ -1045,34 +1037,19 @@ def _per_model_agent_facts(
         (get_subagent_request_model(subagent), subagent.config)
         for subagent in subagents
     ]
-    # The CLI's thinking flags apply to the whole process, as the runtime sets them.
-    cli_sets_thinking = (
-        claude_code_thinking_level([agent.reasoning_effort for _, agent in agents])
-        is not None
-    )
     windows: dict[str, int] = {}
     levels: dict[str, set[ReasoningLevel]] = {}
-    reasoning: dict[str, ForwardReasoning] = {}
+    reasoning: dict[str, ReasoningLevel] = {}
     for request_model, agent_config in agents:
         if (max_input_tokens := agent_config.max_input_tokens) is not None:
             windows[request_model] = min(
                 windows.get(request_model, max_input_tokens), max_input_tokens
             )
-        if (level := agent_config.reasoning_effort) is not None:
-            levels.setdefault(request_model, set()).add(level)
-        elif not reads_anthropic_thinking(
-            model_provider=agent_config.model_provider,
-            model_name=get_agent_target_model_name(agent_config),
-        ):
-            reasoning.setdefault(request_model, StripReasoning.FIELDS)
-        elif cli_sets_thinking:
-            # High is the CLI's default for most Claude models.
-            reasoning.setdefault(request_model, ReasoningLevel.HIGH)
+        level = agent_config.reasoning_effort or DEFAULT_REASONING_EFFORT
+        levels.setdefault(request_model, set()).add(level)
     for request_model, model_levels in levels.items():
         if len(model_levels) == 1:
             reasoning[request_model] = next(iter(model_levels))
-        else:
-            reasoning.pop(request_model, None)
     return windows, reasoning
 
 

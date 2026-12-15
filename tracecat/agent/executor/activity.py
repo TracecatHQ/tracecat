@@ -48,7 +48,10 @@ from tracecat.agent.catalog.model_lookup import (
     load_selected_model_facts,
     log_context_window_warnings,
 )
-from tracecat.agent.catalog.reasoning import resolve_reasoning_effort
+from tracecat.agent.catalog.reasoning import (
+    DEFAULT_REASONING_EFFORT,
+    resolve_reasoning_effort,
+)
 from tracecat.agent.catalog.types import CatalogModelFacts
 from tracecat.agent.common.config import (
     TRACECAT__AGENT_SANDBOX_MEMORY_MB,
@@ -583,21 +586,16 @@ def _config_with_catalog_facts(
             "target_model_name": facts.target_model_name,
         }
     )
-    # No level runs the catalog default; with neither, no level is sent.
-    requested = config.reasoning_effort
-    if requested is None:
-        requested = facts.default_reasoning_level
-    reasoning_effort = None
-    if requested is not None:
-        reasoning_effort = resolve_reasoning_effort(
-            requested,
-            facts.reasoning_levels,
-            model_name=config.model_name,
-            runtime_supported=claude_code_reasoning_levels(
-                model_provider=config.model_provider,
-                model_name=get_agent_target_model_name(config),
-            ),
-        )
+    requested = config.reasoning_effort or DEFAULT_REASONING_EFFORT
+    reasoning_effort = resolve_reasoning_effort(
+        requested,
+        facts.reasoning_levels,
+        model_name=config.model_name,
+        runtime_supported=claude_code_reasoning_levels(
+            model_provider=config.model_provider,
+            model_name=get_agent_target_model_name(config),
+        ),
+    )
     return config.model_copy(update={"reasoning_effort": reasoning_effort})
 
 

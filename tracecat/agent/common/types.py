@@ -291,7 +291,7 @@ class SandboxAgentConfig(BaseModel):
     # Sandbox
     reasoning_effort: ReasoningLevel | None = Field(default=None)
     """Reasoning effort, resolved against the model's supported levels; ``None``
-    sends none, so the model's default applies."""
+    defaults to medium (rounded to nearest supported; off for non-reasoning)."""
     enable_internet_access: bool = False
     """Whether to enable internet access tools (WebSearch, WebFetch)."""
 

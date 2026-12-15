@@ -8,24 +8,10 @@ passthrough requests rewrite into Anthropic-native ``thinking`` and
 
 from __future__ import annotations
 
-from enum import Enum, auto
 from typing import Any
 
 from tracecat.agent.catalog.enums import ReasoningLevel
-from tracecat.agent.catalog.reasoning import (
-    apply_claude_reasoning_level,
-    without_output_config_effort,
-)
-
-
-class StripReasoning(Enum):
-    """Drops a request's reasoning fields, so the provider's own default applies."""
-
-    FIELDS = auto()
-
-
-type ForwardReasoning = ReasoningLevel | StripReasoning
-"""Reasoning the host proxy writes into one agent's Messages requests."""
+from tracecat.agent.catalog.reasoning import apply_claude_reasoning_level
 
 
 def _is_non_thinking_side_request(data: dict[str, Any], level: ReasoningLevel) -> bool:
@@ -56,19 +42,3 @@ def with_reasoning_level(data: dict[str, Any], level: ReasoningLevel) -> dict[st
         forwarded.pop("reasoning_effort", None)
         return forwarded
     return apply_claude_reasoning_level(data, level)
-
-
-def without_reasoning_fields(data: dict[str, Any]) -> dict[str, Any]:
-    """Return a Messages request body without thinking or effort.
-
-    The CLI's default thinking reads as high on non-Claude models, so a request
-    without these fields leaves the provider's own default.
-    """
-    forwarded = dict(data)
-    forwarded.pop("thinking", None)
-    forwarded.pop("reasoning_effort", None)
-    if output_config := without_output_config_effort(data.get("output_config")):
-        forwarded["output_config"] = output_config
-    else:
-        forwarded.pop("output_config", None)
-    return forwarded

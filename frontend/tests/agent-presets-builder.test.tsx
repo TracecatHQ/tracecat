@@ -7,6 +7,7 @@ import {
   buildSkillCommandItemValue,
   canOfferWorkspaceDefaultModel,
   canSubmitAgentPresetForm,
+  effectiveDefaultReasoningLevel,
   getActiveReasoningLevels,
   getAgentPresetErrorMessage,
   isInheritedDefaultModelReady,
@@ -387,5 +388,15 @@ describe("selectableReasoningLevels", () => {
         selectedModel: { reasoningLevels: ["low", "high"] },
       })
     ).toEqual(["low", "high"])
+  })
+
+  it("resolves effective default reasoning to medium, rounded to supported levels, or off for non-reasoning", () => {
+    expect(effectiveDefaultReasoningLevel(null)).toBe("medium")
+    expect(
+      effectiveDefaultReasoningLevel(["off", "low", "medium", "high", "max"])
+    ).toBe("medium")
+    expect(effectiveDefaultReasoningLevel(["low", "high"])).toBe("low")
+    expect(effectiveDefaultReasoningLevel(["off", "high"])).toBe("high")
+    expect(effectiveDefaultReasoningLevel(["off"])).toBe("off")
   })
 })

@@ -10,6 +10,7 @@ from tracecat.logger import logger
 
 REASONING_LEVELS_METADATA_KEY = "reasoning_levels"
 DEFAULT_REASONING_LEVEL_METADATA_KEY = "default_reasoning_level"
+DEFAULT_REASONING_EFFORT = ReasoningLevel.MEDIUM
 
 _REASONING_LEVELS_ADAPTER = TypeAdapter(tuple[ReasoningLevel, ...])
 _REASONING_LEVEL_ADAPTER = TypeAdapter(ReasoningLevel)
@@ -155,6 +156,50 @@ def _read_metadata[T](
         return None
 
 
+def _nearest_supported_level(
+    requested: ReasoningLevel,
+    supported: Sequence[ReasoningLevel] | None,
+    *,
+    runtime_supported: Collection[ReasoningLevel] | None = None,
+) -> tuple[ReasoningLevel, bool]:
+    """Return ``(resolved_level, was_rounded)`` for ``requested`` against ``supported``.
+
+    Off-only models stay ``off`` without rounding warnings. Unsupported levels
+    above ``off`` drop to the nearest lower non-off supported level, else the
+    lowest non-off supported level.
+    """
+    if supported is not None and set(supported) <= {ReasoningLevel.OFF}:
+        return ReasoningLevel.OFF, False
+    model_levels = supported if supported is not None else tuple(ReasoningLevel)
+    candidates = [
+        level
+        for level in model_levels
+        if runtime_supported is None or level in runtime_supported
+    ] or list(model_levels)
+    if requested in candidates:
+        return requested, False
+    if requested != ReasoningLevel.OFF:
+        candidates = [
+            level for level in candidates if level != ReasoningLevel.OFF
+        ] or candidates
+    rank = _LEVEL_ORDER.__getitem__
+    lower = [level for level in candidates if rank(level) < rank(requested)]
+    resolved = max(lower, key=rank) if lower else min(candidates, key=rank)
+    return resolved, True
+
+
+def effective_default_reasoning_level(
+    supported: Sequence[ReasoningLevel] | None,
+) -> ReasoningLevel:
+    """Return the level a model runs at when no reasoning effort is configured.
+
+    Defaults to ``medium``, rounded to the nearest supported level (or ``off``
+    for non-reasoning models), matching ``resolve_reasoning_effort``.
+    """
+    resolved, _ = _nearest_supported_level(DEFAULT_REASONING_EFFORT, supported)
+    return resolved
+
+
 def resolve_reasoning_effort(
     requested: ReasoningLevel,
     supported: Sequence[ReasoningLevel] | None,
@@ -168,28 +213,15 @@ def resolve_reasoning_effort(
     lowest, with a warning; a level above off never drops to off on a reasoning
     model. ``None`` means the model's levels are unknown.
     """
-    if supported is not None and set(supported) <= {ReasoningLevel.OFF}:
-        return ReasoningLevel.OFF
-    model_levels = supported if supported is not None else tuple(ReasoningLevel)
-    candidates = [
-        level
-        for level in model_levels
-        if runtime_supported is None or level in runtime_supported
-    ] or list(model_levels)
-    if requested in candidates:
-        return requested
-    if requested != ReasoningLevel.OFF:
-        candidates = [
-            level for level in candidates if level != ReasoningLevel.OFF
-        ] or candidates
-    rank = _LEVEL_ORDER.__getitem__
-    lower = [level for level in candidates if rank(level) < rank(requested)]
-    resolved = max(lower, key=rank) if lower else min(candidates, key=rank)
-    logger.warning(
-        f"Model {model_name} does not support reasoning effort {requested.value}, "
-        f"running {resolved.value}",
-        model_name=model_name,
-        requested_reasoning_effort=requested.value,
-        reasoning_effort=resolved.value,
+    resolved, rounded = _nearest_supported_level(
+        requested, supported, runtime_supported=runtime_supported
     )
+    if rounded:
+        logger.warning(
+            f"Model {model_name} does not support reasoning effort {requested.value}, "
+            f"running {resolved.value}",
+            model_name=model_name,
+            requested_reasoning_effort=requested.value,
+            reasoning_effort=resolved.value,
+        )
     return resolved

@@ -50,6 +50,7 @@ from claude_agent_sdk.types import (
     UserMessage,
 )
 
+from tracecat.agent.catalog.reasoning import DEFAULT_REASONING_EFFORT
 from tracecat.agent.common.config import (
     AGENT_RUNTIME_PROTECTED_ENV_VARS,
     TRACECAT__AGENT_MCP_BRIDGE_PORT,
@@ -1637,7 +1638,9 @@ class ClaudeAgentRuntime:
                 mcpServers=mcp_server_configs or None,
                 disallowedTools=disallowed_tools,
                 maxTurns=subagent.max_turns,
-                effort=claude_code_effort(subagent.config.reasoning_effort),
+                effort=claude_code_effort(
+                    subagent.config.reasoning_effort or DEFAULT_REASONING_EFFORT
+                ),
             )
 
         return definitions
@@ -1853,12 +1856,15 @@ class ClaudeAgentRuntime:
             system_prompt_length=len(system_prompt),
             system_prompt_fragment_count=len(self._system_prompt_fragments),
         )
-        # Subagents inherit the root's thinking flag and effort; the host proxy restates
-        # each agent's level, and high for a Claude agent without one.
-        root_level = payload.config.reasoning_effort
+        # Dynamic subagents inherit the root's thinking flag and effort; preset-backed
+        # subagents carry their own effort and the host proxy restates each model's level.
+        root_level = payload.config.reasoning_effort or DEFAULT_REASONING_EFFORT
         levels = [
             root_level,
-            *(subagent.config.reasoning_effort for subagent in payload.subagents),
+            *(
+                subagent.config.reasoning_effort or DEFAULT_REASONING_EFFORT
+                for subagent in payload.subagents
+            ),
         ]
         reasoning = claude_code_reasoning_options(
             claude_code_thinking_level(levels),
@@ -1870,9 +1876,7 @@ class ClaudeAgentRuntime:
             resume=resume_session_id,
             fork_session=fork_session,
             thinking=reasoning.thinking,
-            # A model-default root sends no effort, not a subagent's; the proxy cannot
-            # restate a model that agents share at different levels.
-            effort=None if root_level is None else reasoning.effort,
+            effort=claude_code_effort(root_level),
             setting_sources=["user"],
             env=self._sdk_env(payload),
             model=get_agent_request_model(payload.config),

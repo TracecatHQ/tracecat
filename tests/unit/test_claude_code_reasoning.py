@@ -868,33 +868,62 @@ def test_no_level_leaves_the_request_body_untouched(route: LLMRoute) -> None:
     assert request.body == raw
 
 
-_MODEL_DEFAULT_CASES = [
+_DEFAULT_MEDIUM_CASES = [
     # (provider, model, extra credentials, upstream reasoning fields)
-    pytest.param("openai", "gpt-5.4", None, {}, id="openai"),
-    pytest.param("gemini", "gemini-3-flash-preview", None, {}, id="gemini"),
-    pytest.param("mistral", "mistral-small-latest", None, {}, id="mistral"),
     pytest.param(
-        "bedrock", "openai.gpt-oss-120b-1:0",
-        {"AWS_MODEL_ID": "openai.gpt-oss-120b-1:0"}, {},
+        "openai",
+        "gpt-5.4",
+        None,
+        {"reasoning": {"effort": "medium", "summary": "detailed"}},
+        id="openai",
+    ),
+    pytest.param(
+        "gemini",
+        "gemini-3-flash-preview",
+        None,
+        {"thinkingConfig": {"thinkingLevel": "medium", "includeThoughts": True}},
+        id="gemini",
+    ),
+    pytest.param(
+        "mistral",
+        "mistral-small-latest",
+        None,
+        # Mistral reasoning is binary (none / high), so LiteLLM maps medium to high.
+        {"reasoning_effort": "high"},
+        id="mistral",
+    ),
+    pytest.param(
+        "mistral",
+        "codestral-latest",
+        None,
+        {},
+        id="mistral-off-only-no-thinking",
+    ),
+    pytest.param(
+        "bedrock",
+        "openai.gpt-oss-120b-1:0",
+        {"AWS_MODEL_ID": "openai.gpt-oss-120b-1:0"},
+        {"additionalModelRequestFields": {"reasoning_effort": "medium"}},
         id="bedrock-gpt-oss",
     ),
     pytest.param(
-        # Claude keeps the CLI's own default.
-        "anthropic", "claude-sonnet-4-6", None,
+        "anthropic",
+        "claude-sonnet-4-6",
+        None,
         {
             "thinking": {"type": "adaptive", "display": "summarized"},
-            "output_config": {"effort": "high"},
+            "output_config": {"effort": "medium"},
         },
         id="anthropic",
     ),
-]  # fmt: skip
+]
 
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
-    ("provider", "model_name", "credentials", "expected"), _MODEL_DEFAULT_CASES
+    ("provider", "model_name", "credentials", "expected"), _DEFAULT_MEDIUM_CASES
 )
-async def test_model_default_agent_runs_the_provider_default(
+async def test_unset_agent_defaults_to_medium_and_keeps_off_only_off(
     monkeypatch: pytest.MonkeyPatch,
     upstream_requests: list[dict],
     provider: str,
@@ -990,8 +1019,13 @@ def test_anthropic_models_send_cli_thinking_flags(
     )._build_command()
 
     if level is None:
-        for flag in ("--thinking", "--max-thinking-tokens", "--effort"):
-            assert flag not in args
+        start = args.index("--max-thinking-tokens")
+        assert args[start : start + 4] == [
+            "--max-thinking-tokens",
+            "1024",
+            "--effort",
+            "medium",
+        ]
         return
 
     expected: dict[ReasoningLevel, list[str]] = {

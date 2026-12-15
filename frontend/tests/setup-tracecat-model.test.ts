@@ -253,7 +253,7 @@ function makeModel(
       ? { status: "deprecated", retires_on: "2027-01-01" }
       : null,
     reasoning_levels: null,
-    default_reasoning_level: null,
+    default_reasoning_level: "medium",
     context_window_warning: null,
     matched_entry: null,
     suggested_match: null,

@@ -7044,7 +7044,7 @@ class AgentPreset(SoftDeleteMixin, WorkspaceModel):
         # Explicit NULL overrides the legacy 'high' server_default on new-pod inserts.
         default=lambda: None,
         server_default=text("'high'"),
-        doc="Reasoning effort agent runs request; NULL runs the model's default",
+        doc="Reasoning effort agent runs request; NULL defaults to medium (or off for non-reasoning)",
     )
 
     enable_internet_access: Mapped[bool] = mapped_column(
@@ -7216,7 +7216,7 @@ class AgentPresetVersion(WorkspaceModel):
         # Explicit NULL overrides the legacy 'high' server_default on new-pod inserts.
         default=lambda: None,
         server_default=text("'high'"),
-        doc="Reasoning effort agent runs request; NULL runs the model's default",
+        doc="Reasoning effort agent runs request; NULL defaults to medium (or off for non-reasoning)",
     )
 
     enable_internet_access: Mapped[bool] = mapped_column(

@@ -9,7 +9,10 @@ from typing import cast, get_args
 from claude_agent_sdk.types import EffortLevel, ThinkingConfig
 
 from tracecat.agent.catalog.enums import ReasoningLevel
-from tracecat.agent.catalog.reasoning import reads_anthropic_thinking
+from tracecat.agent.catalog.reasoning import (
+    DEFAULT_REASONING_EFFORT,
+    reads_anthropic_thinking,
+)
 
 # Levels the CLI's ``--effort`` takes; the effort, not the budget, sets the depth.
 _CLAUDE_EFFORT_LEVELS = frozenset(ReasoningLevel(v) for v in get_args(EffortLevel))
@@ -40,15 +43,16 @@ def claude_code_reasoning_levels(
 
 def claude_code_thinking_level(
     levels: Sequence[ReasoningLevel | None],
-) -> ReasoningLevel | None:
+) -> ReasoningLevel:
     """Return the level that sets the CLI's process-wide thinking flags for a session.
 
-    The first level that thinks wins, else off. An agent without a level keeps the
-    CLI's own default instead of off, so ``None`` means the CLI gets no flags.
+    ``None`` defaults to ``DEFAULT_REASONING_EFFORT`` (medium). The first level
+    that thinks wins, else off.
     """
+    resolved = [level or DEFAULT_REASONING_EFFORT for level in levels]
     return next(
-        (level for level in levels if level not in (None, ReasoningLevel.OFF)),
-        None if None in levels else ReasoningLevel.OFF,
+        (level for level in resolved if level != ReasoningLevel.OFF),
+        ReasoningLevel.OFF,
     )
 
 
@@ -67,12 +71,11 @@ def claude_code_reasoning_options(
 
     The host LLM proxy restates the level on each request, including the
     minimal and off levels the CLI cannot express for every model. ``None``
-    sends neither thinking nor effort.
+    defaults to ``DEFAULT_REASONING_EFFORT`` (medium).
     """
-    if level is None:
-        return ClaudeCodeReasoningOptions()
-    effort = claude_code_effort(level)
-    if level == ReasoningLevel.OFF:
+    effective = level or DEFAULT_REASONING_EFFORT
+    effort = claude_code_effort(effective)
+    if effective == ReasoningLevel.OFF:
         return ClaudeCodeReasoningOptions(thinking={"type": "disabled"})
     if reads_anthropic_thinking(model_provider=model_provider, model_name=model_name):
         return ClaudeCodeReasoningOptions(

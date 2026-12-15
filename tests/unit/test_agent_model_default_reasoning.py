@@ -1,7 +1,7 @@
-"""Agents without a reasoning level run their model's default.
+"""Agents without a reasoning level default to medium, resolved to supported levels.
 
-A non-Claude agent's request loses its reasoning fields. A Claude agent runs its
-catalog default, or high beside agents that set the CLI's thinking flags.
+Non-reasoning (off-only) models stay off with no thinking parameter; conflicting
+levels on a shared model route leave thinking fields as the runtime sent them.
 """
 
 from typing import Any
@@ -16,13 +16,9 @@ from tracecat.agent.common.types import SandboxAgentConfig, SandboxSubagentConfi
 from tracecat.agent.executor.activity import _config_with_catalog_facts
 from tracecat.agent.gateway_reasoning import send_reasoning_level_as_provider_parameter
 from tracecat.agent.sandbox.llm_proxy import LLMRoutingPlan, build_llm_routing_plan
-from tracecat.agent.sandbox.llm_reasoning import (
-    StripReasoning,
-    without_reasoning_fields,
-)
 
-# A custom Bedrock Claude row without a catalog default level.
-_BEDROCK_CLAUDE_WITHOUT_DEFAULT = SandboxAgentConfig(
+# A custom Bedrock Claude row without explicit reasoning_effort.
+_BEDROCK_CLAUDE_UNSET = SandboxAgentConfig(
     model_name="us.anthropic.claude-sonnet-4-5-20250929-v1:0",
     model_provider="bedrock",
 )
@@ -69,7 +65,9 @@ def _resolved(model_name: str, level: ReasoningLevel | None) -> SandboxAgentConf
     )
 
 
-def _claude_forwarded(plan: LLMRoutingPlan, body: dict) -> dict:
+def _claude_forwarded(
+    plan: LLMRoutingPlan, body: dict, *, model_facts: CatalogModelFacts | None = None
+) -> dict:
     """The reasoning fields reaching upstream after host proxy + gateway translation."""
     request = plan.managed_route.prepare_forward_request(
         path="/v1/messages",
@@ -80,7 +78,9 @@ def _claude_forwarded(plan: LLMRoutingPlan, body: dict) -> dict:
     )
     forwarded = orjson.loads(request.body)
     provider = body["model"].partition("/")[0]
-    send_reasoning_level_as_provider_parameter(forwarded, provider)
+    send_reasoning_level_as_provider_parameter(
+        forwarded, provider, model_facts=model_facts
+    )
     return _reasoning_fields({"body": forwarded})
 
 
@@ -115,11 +115,12 @@ def _claude_forwarded(plan: LLMRoutingPlan, body: dict) -> dict:
                 ),
             ],
             {
-                "openai/gpt-5": ReasoningLevel.HIGH,
+                # Root defaults to medium while child on same route asks for high -> conflict leaves route unrestated.
+                "openai/gpt-5": None,
                 "openai/gpt-5.1": ReasoningLevel.LOW,
-                "openai/gpt-5.2": StripReasoning.FIELDS,
+                "openai/gpt-5.2": ReasoningLevel.MEDIUM,
             },
-            id="restates-leveled-beside-model-default",
+            id="defaults-unset-agents-to-medium",
         ),
         pytest.param(
             SandboxAgentConfig(
@@ -133,10 +134,10 @@ def _claude_forwarded(plan: LLMRoutingPlan, body: dict) -> dict:
                 )
             ],
             {
-                "anthropic/claude-sonnet-4-5": None,
-                "openai/gpt-5": StripReasoning.FIELDS,
+                "anthropic/claude-sonnet-4-5": ReasoningLevel.MEDIUM,
+                "openai/gpt-5": ReasoningLevel.MEDIUM,
             },
-            id="leaves-claude-alone-when-no-agent-has-level",
+            id="both-unset-agents-default-to-medium",
         ),
         pytest.param(
             SandboxAgentConfig(
@@ -170,21 +171,21 @@ def _claude_forwarded(plan: LLMRoutingPlan, body: dict) -> dict:
         pytest.param(
             _resolved("claude-opus-4-6", ReasoningLevel.LOW),
             [_subagent(_NAMED_BEDROCK_CLAUDE)],
-            {"bedrock/prod-assistant": ReasoningLevel.HIGH},
-            id="cloud-row-targets-claude",
+            {"bedrock/prod-assistant": ReasoningLevel.MEDIUM},
+            id="cloud-row-targets-claude-defaults-medium",
         ),
         pytest.param(
             _resolved("claude-opus-4-6", ReasoningLevel.LOW),
             [_subagent(_CLAUDE_NAMED_VERTEX_GEMINI)],
-            {"vertex_ai/claude-alt": StripReasoning.FIELDS},
-            id="cloud-row-named-claude-targets-gemini",
+            {"vertex_ai/claude-alt": ReasoningLevel.MEDIUM},
+            id="cloud-row-named-claude-targets-gemini-defaults-medium",
         ),
     ],
 )
 def test_routing_plan_reasoning_by_model(
     root: SandboxAgentConfig,
     children: list[SandboxSubagentConfig],
-    expected: dict[str, ReasoningLevel | StripReasoning | None],
+    expected: dict[str, ReasoningLevel | None],
 ) -> None:
     plan = build_llm_routing_plan(root, children)
 
@@ -194,7 +195,7 @@ def test_routing_plan_reasoning_by_model(
 # Bodies the bundled CLI sends under the runtime's flags in a mixed session.
 _MIXED_SESSION_CASES = [
     pytest.param(
-        # Opus at high sets --max-thinking-tokens 1024 and --effort high.
+        # Opus at high sets --max-thinking-tokens 1024; unset Haiku child defaults to medium (2048 budget).
         _resolved("claude-opus-4-6", ReasoningLevel.HIGH),
         _resolved("claude-haiku-4-5", None),
         {
@@ -202,22 +203,22 @@ _MIXED_SESSION_CASES = [
             "max_tokens": 32000,
             "thinking": {"type": "enabled", "budget_tokens": 1024},
         },
-        {"thinking": {"type": "enabled", "budget_tokens": 4096}},
-        id="catalog-default-budget-child",
+        {"thinking": {"type": "enabled", "budget_tokens": 2048}},
+        id="default-medium-budget-child",
     ),
     pytest.param(
         _resolved("claude-opus-4-6", ReasoningLevel.HIGH),
         _resolved("claude-haiku-4-5", None),
         {
             "model": "anthropic/claude-haiku-4-5",
-            "max_tokens": 2048,
+            "max_tokens": 1500,
             "thinking": {"type": "enabled", "budget_tokens": 1024},
         },
-        {"thinking": {"type": "enabled", "budget_tokens": 2047}},
-        id="catalog-default-budget-child-capped-by-max-tokens",
+        {"thinking": {"type": "enabled", "budget_tokens": 1499}},
+        id="default-medium-budget-child-capped-by-max-tokens",
     ),
     pytest.param(
-        # The child inherits the root's --effort.
+        # Unset Opus 4.7 child defaults to medium.
         _resolved("claude-opus-4-6", ReasoningLevel.LOW),
         _resolved("claude-opus-4-7", None),
         {
@@ -226,8 +227,8 @@ _MIXED_SESSION_CASES = [
             "thinking": {"type": "adaptive"},
             "output_config": {"effort": "low"},
         },
-        {"thinking": {"type": "adaptive"}, "output_config": {"effort": "xhigh"}},
-        id="catalog-default-adaptive-child",
+        {"thinking": {"type": "adaptive"}, "output_config": {"effort": "medium"}},
+        id="default-medium-adaptive-child",
     ),
     pytest.param(
         _resolved("claude-haiku-4-5", None),
@@ -237,37 +238,24 @@ _MIXED_SESSION_CASES = [
             "max_tokens": 32000,
             "thinking": {"type": "enabled", "budget_tokens": 1024},
         },
-        {"thinking": {"type": "enabled", "budget_tokens": 4096}},
-        id="catalog-default-root",
+        {"thinking": {"type": "enabled", "budget_tokens": 2048}},
+        id="default-medium-budget-root",
     ),
     pytest.param(
-        # An off root beside an agent without a level sets no CLI flags.
-        _resolved("claude-opus-4-6", ReasoningLevel.OFF),
-        _BEDROCK_CLAUDE_WITHOUT_DEFAULT,
-        {
-            "model": f"bedrock/{_BEDROCK_CLAUDE_WITHOUT_DEFAULT.model_name}",
-            "max_tokens": 32000,
-            "thinking": {"type": "adaptive"},
-            "output_config": {"effort": "xhigh"},
-        },
-        {"thinking": {"type": "adaptive"}, "output_config": {"effort": "xhigh"}},
-        id="off-root-beside-child-without-catalog-default",
-    ),
-    pytest.param(
-        # Without a catalog default, Claude runs high beside a leveled agent.
+        # Unset Bedrock Claude child defaults to medium.
         _resolved("claude-opus-4-6", ReasoningLevel.LOW),
-        _BEDROCK_CLAUDE_WITHOUT_DEFAULT,
+        _BEDROCK_CLAUDE_UNSET,
         {
-            "model": f"bedrock/{_BEDROCK_CLAUDE_WITHOUT_DEFAULT.model_name}",
+            "model": f"bedrock/{_BEDROCK_CLAUDE_UNSET.model_name}",
             "max_tokens": 32000,
             "thinking": {"type": "enabled", "budget_tokens": 1024},
             "output_config": {"effort": "low"},
         },
-        {"thinking": {"type": "enabled", "budget_tokens": 4096}},
-        id="no-catalog-default-runs-high",
+        {"thinking": {"type": "enabled", "budget_tokens": 2048}},
+        id="unset-bedrock-claude-defaults-medium",
     ),
     pytest.param(
-        # Shared model: proxy cannot tell the two agents' requests apart.
+        # Shared model with conflicting levels (low vs default medium): proxy leaves CLI fields intact.
         SandboxAgentConfig(
             model_name="claude-opus-4-6",
             model_provider="anthropic",
@@ -281,13 +269,13 @@ _MIXED_SESSION_CASES = [
             "output_config": {"effort": "low"},
         },
         {"thinking": {"type": "adaptive"}, "output_config": {"effort": "low"}},
-        id="shared-model-runs-leveled-agents-level",
+        id="shared-model-conflicting-levels-unrestated",
     ),
 ]  # fmt: skip
 
 
 @pytest.mark.parametrize(("root", "child", "sent", "expected"), _MIXED_SESSION_CASES)
-def test_model_default_claude_agent_runs_the_catalog_default_in_mixed_sessions(
+def test_unset_claude_agent_defaults_to_medium_in_mixed_sessions(
     root: SandboxAgentConfig,
     child: SandboxAgentConfig,
     sent: dict[str, Any],
@@ -298,18 +286,22 @@ def test_model_default_claude_agent_runs_the_catalog_default_in_mixed_sessions(
     assert _claude_forwarded(plan, sent) == expected
 
 
-def test_dropping_reasoning_keeps_other_output_config() -> None:
-    body = {
-        "model": "openai/gpt-5",
-        "thinking": {"type": "adaptive"},
-        "reasoning_effort": "high",
-        "output_config": {"effort": "high", "format": {"type": "json_schema"}},
-    }
-
-    assert without_reasoning_fields(body) == {
-        "model": "openai/gpt-5",
-        "output_config": {"format": {"type": "json_schema"}},
-    }
-    assert "output_config" not in without_reasoning_fields(
-        {"output_config": {"effort": "high"}}
+def test_off_only_claude_model_sends_no_thinking_parameter() -> None:
+    off_only = CatalogModelFacts(reasoning_levels=(ReasoningLevel.OFF,))
+    resolved = _config_with_catalog_facts(
+        SandboxAgentConfig(model_name="claude-3-5-haiku", model_provider="anthropic"),
+        off_only,
     )
+    assert resolved.reasoning_effort == ReasoningLevel.OFF
+    plan = build_llm_routing_plan(resolved)
+    forwarded = _claude_forwarded(
+        plan,
+        {
+            "model": "anthropic/claude-3-5-haiku",
+            "max_tokens": 8192,
+            "thinking": {"type": "disabled"},
+            "output_config": {"effort": "medium"},
+        },
+        model_facts=off_only,
+    )
+    assert forwarded == {}

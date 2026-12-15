@@ -91,11 +91,10 @@ def send_reasoning_level_as_provider_parameter(
     )
     level, explicit = _extract_reasoning_level(data)
 
-    # Bedrock rejects thinking/effort on models without extended thinking support.
-    # When a Bedrock model's levels are unknown (e.g. Claude 3 / 3.5 Haiku) or off-only,
-    # keep main's strip behavior rather than forwarding thinking fields.
-    if provider == "bedrock" and (
-        levels is None or set(levels) <= {ReasoningLevel.OFF}
+    # Off-only / non-reasoning models stay off with no thinking or effort parameter.
+    # Bedrock also rejects thinking/effort on models with unknown levels (e.g. Claude 3 / 3.5 Haiku).
+    if (levels is not None and set(levels) <= {ReasoningLevel.OFF}) or (
+        provider == "bedrock" and levels is None
     ):
         data.pop("thinking", None)
         data.pop("output_config", None)
@@ -114,8 +113,6 @@ def send_reasoning_level_as_provider_parameter(
     data.pop("thinking", None)
     data.pop("output_config", None)
     if level is None:
-        return
-    if levels is not None and set(levels) <= {ReasoningLevel.OFF}:
         return
 
     match provider:

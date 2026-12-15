@@ -1561,16 +1561,9 @@ export const $AgentCatalogRead = {
       readOnly: true,
     },
     default_reasoning_level: {
-      anyOf: [
-        {
-          $ref: "#/components/schemas/ReasoningLevel",
-        },
-        {
-          type: "null",
-        },
-      ],
+      $ref: "#/components/schemas/ReasoningLevel",
       description:
-        "Default reasoning effort for the model; ``None`` when unstated.",
+        "Default reasoning effort when a preset leaves it unset (medium, rounded to supported; off for non-reasoning).",
       readOnly: true,
     },
     context_window_warning: {
@@ -63054,16 +63047,9 @@ export const $WorkspaceAgentModelCandidate = {
       readOnly: true,
     },
     default_reasoning_level: {
-      anyOf: [
-        {
-          $ref: "#/components/schemas/ReasoningLevel",
-        },
-        {
-          type: "null",
-        },
-      ],
+      $ref: "#/components/schemas/ReasoningLevel",
       description:
-        "Default reasoning effort for the model; ``None`` when unstated.",
+        "Default reasoning effort when a preset leaves it unset (medium, rounded to supported; off for non-reasoning).",
       readOnly: true,
     },
     context_window_warning: {
@@ -63290,16 +63276,9 @@ export const $WorkspaceAgentModelRead = {
       readOnly: true,
     },
     default_reasoning_level: {
-      anyOf: [
-        {
-          $ref: "#/components/schemas/ReasoningLevel",
-        },
-        {
-          type: "null",
-        },
-      ],
+      $ref: "#/components/schemas/ReasoningLevel",
       description:
-        "Default reasoning effort for the model; ``None`` when unstated.",
+        "Default reasoning effort when a preset leaves it unset (medium, rounded to supported; off for non-reasoning).",
       readOnly: true,
     },
     context_window_warning: {

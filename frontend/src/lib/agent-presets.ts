@@ -228,8 +228,37 @@ export const REASONING_LEVEL_LABELS: Record<ReasoningLevel, string> = {
   max: "Max",
 }
 
-/** Label of a null reasoning effort, which runs the model's default level. */
-export const MODEL_DEFAULT_REASONING_LABEL = "Model default"
+export const DEFAULT_REASONING_EFFORT: ReasoningLevel = "medium"
+
+/**
+ * Effective level when a preset has no explicit reasoning_effort set:
+ * medium, rounded to the nearest lower (else lowest) supported non-off level,
+ * or off for off-only / non-reasoning models.
+ */
+export function effectiveDefaultReasoningLevel(
+  modelLevels: readonly ReasoningLevel[] | null
+): ReasoningLevel {
+  if (modelLevels === null) return DEFAULT_REASONING_EFFORT
+  if (modelLevels.length > 0 && modelLevels.every((level) => level === "off")) {
+    return "off"
+  }
+  if (modelLevels.includes(DEFAULT_REASONING_EFFORT)) {
+    return DEFAULT_REASONING_EFFORT
+  }
+  const nonOff = REASONING_LEVELS.filter(
+    (level) => level !== "off" && modelLevels.includes(level)
+  )
+  const candidates =
+    nonOff.length > 0
+      ? nonOff
+      : REASONING_LEVELS.filter((level) => modelLevels.includes(level))
+  if (candidates.length === 0) return DEFAULT_REASONING_EFFORT
+  const targetRank = REASONING_LEVELS.indexOf(DEFAULT_REASONING_EFFORT)
+  const lower = candidates.filter(
+    (level) => REASONING_LEVELS.indexOf(level) < targetRank
+  )
+  return lower.length > 0 ? lower[lower.length - 1] : candidates[0]
+}
 
 /** Narrow a string to a ReasoningLevel, or null if it is not a valid level. */
 export function parseReasoningLevel(value: string): ReasoningLevel | null {

@@ -966,7 +966,7 @@ class AgentPresetRead(TypedDict):
     agents: dict[str, Any]
     retries: int
     reasoning_effort: ReasoningEffort | None
-    """``None`` runs the model's default level."""
+    """``None`` defaults to medium (rounded to nearest supported; off for non-reasoning)."""
     enable_thinking: NotRequired[bool]
     """Deprecated: true unless ``reasoning_effort`` is off."""
     enable_internet_access: bool

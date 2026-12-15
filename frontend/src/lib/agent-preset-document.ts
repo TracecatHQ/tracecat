@@ -127,7 +127,7 @@ export interface AgentPresetDocumentInput {
   skills: AgentPresetSkillEntry[]
   /** Retry budget. */
   retries: number
-  /** Reasoning effort agent runs request; null runs the model's default. */
+  /** Reasoning effort agent runs request; null defaults to medium (or off for non-reasoning). */
   reasoningEffort: ReasoningLevel | null
   /** Whether internet access is enabled. */
   enableInternetAccess: boolean

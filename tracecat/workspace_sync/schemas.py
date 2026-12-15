@@ -447,8 +447,8 @@ class AgentPresetResourceSpec(BaseModel):
     )
     reasoning_effort: ReasoningLevel | None = Field(
         default=None,
-        description="Reasoning effort agent runs request; null runs the "
-        "model's default.",
+        description="Reasoning effort agent runs request; null defaults to "
+        "medium (rounded to nearest supported; off for non-reasoning).",
     )
     enable_internet_access: bool = Field(
         default=False,
@@ -476,7 +476,7 @@ class AgentPresetResourceSpec(BaseModel):
     )
     @property
     def enable_thinking(self) -> bool | None:
-        # A true flag would import back as high instead of the model's default.
+        # A true flag would import back as high instead of the default (medium).
         if self.reasoning_effort is None:
             return None
         return self.reasoning_effort != ReasoningLevel.OFF

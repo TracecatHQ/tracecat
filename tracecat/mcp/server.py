@@ -573,7 +573,8 @@ type MCPWorkflowUUID = Annotated[
 _PRESET_REASONING_EFFORT_DESCRIPTION = (
     "Reasoning effort agent runs request, from off to max. A level the model "
     "does not support runs as the nearest lower supported level. Omit it on "
-    "create to run the model's default level."
+    "create to default to medium (rounded to the nearest supported level; off "
+    "for non-reasoning models)."
 )
 _PRESET_ENABLE_THINKING_DESCRIPTION = (
     "Deprecated: use reasoning_effort. true sets high, false sets off; "
@@ -14275,8 +14276,9 @@ async def update_agent_preset(
     Set `clear_output_type=true` to remove an existing `output_type` (agent
     returns plain text). Omitting `output_type` leaves it unchanged.
 
-    Set `clear_reasoning_effort=true` to run the model's default reasoning
-    level. Omitting `reasoning_effort` leaves it unchanged.
+    Set `clear_reasoning_effort=true` to reset to the default (medium, rounded
+    to the nearest supported level; off for non-reasoning models). Omitting
+    `reasoning_effort` leaves it unchanged.
 
     Set `use_in_chat` only when the user explicitly asks to enable or disable
     the preset in chat. Omit it to leave chat availability unchanged.

@@ -310,8 +310,9 @@ async def update_preset(
     clear_reasoning_effort: Annotated[
         bool,
         Doc(
-            "Set true to run the model's default reasoning level. Omitting "
-            "`reasoning_effort` leaves it unchanged."
+            "Set true to reset to the default (medium, rounded to nearest "
+            "supported; off for non-reasoning). Omitting `reasoning_effort` "
+            "leaves it unchanged."
         ),
     ] = False,
     enable_thinking: Annotated[

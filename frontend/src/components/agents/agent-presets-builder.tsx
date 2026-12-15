@@ -186,9 +186,9 @@ import {
   buildAgentPresetUpdatePayload,
   buildSkillCommandItemValue,
   canOfferWorkspaceDefaultModel,
+  effectiveDefaultReasoningLevel,
   getActiveReasoningLevels,
   isInheritedDefaultModelReady,
-  MODEL_DEFAULT_REASONING_LABEL,
   parseReasoningLevel,
   REASONING_LEVEL_LABELS,
   REASONING_LEVELS,
@@ -2451,9 +2451,6 @@ function isAgentPresetRailTab(value: string): value is AgentPresetRailTab {
   return RAIL_TABS.some((tab) => tab.value === value)
 }
 
-// Radio value for a null reasoningEffort; the form stores null.
-const MODEL_DEFAULT_REASONING = "model-default"
-
 const RAIL_ROW =
   "grid min-h-8 w-full grid-cols-[104px_minmax(0,1fr)] items-center rounded-md px-2 select-none text-left text-[13px] transition-colors hover:bg-foreground/[0.04] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
 
@@ -2822,6 +2819,8 @@ function AgentPresetSettingsRows({
     control: form.control,
     name: "reasoningEffort",
   })
+  const effectiveReasoningEffort =
+    reasoningEffort ?? effectiveDefaultReasoningLevel(activeReasoningLevels)
   const internet = useWatch({
     control: form.control,
     name: "enableInternetAccess",
@@ -2906,9 +2905,7 @@ function AgentPresetSettingsRows({
             <span className="text-muted-foreground">Reasoning</span>
             <span className="flex min-w-0 items-center gap-1">
               <span className="truncate">
-                {reasoningEffort === null
-                  ? MODEL_DEFAULT_REASONING_LABEL
-                  : REASONING_LEVEL_LABELS[reasoningEffort]}
+                {REASONING_LEVEL_LABELS[effectiveReasoningEffort]}
               </span>
               <ChevronDown className="ml-0.5 size-3 shrink-0 text-muted-foreground/70" />
             </span>
@@ -2920,26 +2917,16 @@ function AgentPresetSettingsRows({
           className="w-40 text-xs"
         >
           <DropdownMenuRadioGroup
-            value={reasoningEffort ?? MODEL_DEFAULT_REASONING}
+            value={effectiveReasoningEffort}
             onValueChange={(value) =>
-              form.setValue(
-                "reasoningEffort",
-                value === MODEL_DEFAULT_REASONING
-                  ? null
-                  : parseReasoningLevel(value),
-                { shouldDirty: true }
-              )
+              form.setValue("reasoningEffort", parseReasoningLevel(value), {
+                shouldDirty: true,
+              })
             }
           >
-            <DropdownMenuRadioItem
-              value={MODEL_DEFAULT_REASONING}
-              className="text-xs"
-            >
-              {MODEL_DEFAULT_REASONING_LABEL}
-            </DropdownMenuRadioItem>
             {selectableReasoningLevels(
               activeReasoningLevels,
-              reasoningEffort
+              effectiveReasoningEffort
             ).map((level) => (
               <DropdownMenuRadioItem
                 key={level}

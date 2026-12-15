@@ -337,8 +337,8 @@ class AgentsClient:
             base_url: Updated custom API endpoint URL.
             output_type: Updated output format.
             actions: Updated list of action identifiers.
-            reasoning_effort: Updated reasoning effort; ``None`` runs the model's
-                default level.
+            reasoning_effort: Updated reasoning effort; ``None`` defaults to
+                medium (rounded to nearest supported; off for non-reasoning).
             skills: Skill bindings containing `skill_id`.
 
         Returns:

@@ -107,26 +107,27 @@ def test_resolve_reasoning_effort_fallback_and_warnings(
 @pytest.mark.parametrize(
     ("requested", "supported", "model_default", "expected"),
     [
-        # No level requested runs the catalog default.
-        (None, (OFF, LOW, MEDIUM, HIGH), HIGH, HIGH),
+        # No level requested defaults to medium, rounded to nearest supported level.
+        (None, (OFF, LOW, MEDIUM, HIGH), HIGH, MEDIUM),
         (None, None, MEDIUM, MEDIUM),
-        # A default the model does not accept is clamped like a requested level.
         (None, (OFF, LOW, MEDIUM), XHIGH, MEDIUM),
+        (None, (OFF, HIGH), HIGH, HIGH),
+        (None, (LOW, HIGH), None, LOW),
+        # Off-only / non-reasoning models stay off.
         (None, (OFF,), HIGH, OFF),
-        # Without a catalog default, no level is sent.
-        (None, (OFF, LOW, MEDIUM, HIGH), None, None),
-        (None, None, None, None),
-        (None, (OFF,), None, None),
+        (None, (OFF,), None, OFF),
+        # Unknown levels default to medium.
+        (None, None, None, MEDIUM),
         # An explicit level ignores the default.
         (LOW, (OFF, LOW, MEDIUM, HIGH), HIGH, LOW),
         (MAX, (OFF, LOW, HIGH), LOW, HIGH),
     ],
 )
-def test_model_default_request_resolves_catalog_default(
+def test_unset_reasoning_effort_defaults_to_medium_rounded_to_supported(
     requested: ReasoningLevel | None,
     supported: tuple[ReasoningLevel, ...] | None,
     model_default: ReasoningLevel | None,
-    expected: ReasoningLevel | None,
+    expected: ReasoningLevel,
 ) -> None:
     config = _config_with_catalog_facts(
         SandboxAgentConfig(
@@ -141,39 +142,59 @@ def test_model_default_request_resolves_catalog_default(
 
 
 @pytest.mark.parametrize(
-    ("metadata", "expected_levels", "expected_default"),
+    (
+        "metadata",
+        "expected_levels",
+        "expected_raw_default",
+        "expected_effective_default",
+    ),
     [
-        (None, None, None),
-        ({}, None, None),
-        ({"reasoning_levels": [], "default_reasoning_level": None}, None, None),
+        (None, None, None, MEDIUM),
+        ({}, None, None, MEDIUM),
+        ({"reasoning_levels": [], "default_reasoning_level": None}, None, None, MEDIUM),
         (
             {"reasoning_levels": ["unknown"], "default_reasoning_level": "unknown"},
             None,
             None,
+            MEDIUM,
         ),
-        ({"reasoning_levels": "high", "default_reasoning_level": ["high"]}, None, None),
+        (
+            {"reasoning_levels": "high", "default_reasoning_level": ["high"]},
+            None,
+            None,
+            MEDIUM,
+        ),
+        (
+            {"reasoning_levels": ["off"], "default_reasoning_level": None},
+            (OFF,),
+            None,
+            OFF,
+        ),
         (
             {"reasoning_levels": ["off", "high"], "default_reasoning_level": "medium"},
             (OFF, HIGH),
             MEDIUM,
+            HIGH,
         ),
         (
             {"reasoning_levels": ["low", "high"], "default_reasoning_level": "high"},
             (LOW, HIGH),
             HIGH,
+            LOW,
         ),
     ],
 )
 def test_read_catalog_reasoning_facts(
     metadata: dict[str, object] | None,
     expected_levels: tuple[ReasoningLevel, ...] | None,
-    expected_default: ReasoningLevel | None,
+    expected_raw_default: ReasoningLevel | None,
+    expected_effective_default: ReasoningLevel,
 ) -> None:
     assert read_reasoning_levels(metadata) == expected_levels
-    assert read_default_reasoning_level(metadata) == expected_default
+    assert read_default_reasoning_level(metadata) == expected_raw_default
     facts = CatalogModelFacts.from_metadata(metadata)
     assert facts.reasoning_levels == expected_levels
-    assert facts.default_reasoning_level == expected_default
+    assert facts.default_reasoning_level == expected_raw_default
     read = AgentCatalogRead(
         id=uuid.uuid4(),
         custom_provider_id=None,
@@ -185,7 +206,7 @@ def test_read_catalog_reasoning_facts(
     assert read.reasoning_levels == (
         list(expected_levels) if expected_levels is not None else None
     )
-    assert read.default_reasoning_level == expected_default
+    assert read.default_reasoning_level == expected_effective_default
 
 
 @pytest.fixture
@@ -340,11 +361,11 @@ async def test_executor_resolves_root_and_subagent_efforts(
 @pytest.mark.anyio
 @pytest.mark.usefixtures("db")
 @pytest.mark.usefixtures("catalog_lookup_session")
-async def test_executor_resolves_model_default_efforts(
+async def test_executor_resolves_default_medium_efforts(
     session: AsyncSession,
     svc_role: Role,
 ) -> None:
-    # The catalog default is clamped to the levels the model accepts.
+    # Unset reasoning_effort defaults to medium, rounded to the nearest supported level.
     root_row = _catalog_row(
         None, ["low", "medium", "high"], model_name="gpt-5", default_level="xhigh"
     )
@@ -357,9 +378,9 @@ async def test_executor_resolves_model_default_efforts(
         executor._build_runtime_init_payload()
     )
 
-    assert payload.config.reasoning_effort == HIGH
-    # No catalog default: no level, so the provider's default applies.
-    assert payload.subagents[0].config.reasoning_effort is None
+    assert payload.config.reasoning_effort == MEDIUM
+    # Without medium, rounds down to nearest lower supported level (low).
+    assert payload.subagents[0].config.reasoning_effort == LOW
 
 
 _SYNTHETIC_PROFILE_ARN = (

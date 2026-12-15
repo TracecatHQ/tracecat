@@ -19,6 +19,7 @@ from tracecat.agent.catalog.custom_matching import (
 from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.catalog.lifecycle import read_platform_model_lifecycle
 from tracecat.agent.catalog.model_lookup import get_context_window_warning
+from tracecat.agent.catalog.reasoning import effective_default_reasoning_level
 from tracecat.agent.catalog.server_facts import (
     is_custom_catalog_row,
     resolve_catalog_row_facts,
@@ -90,9 +91,11 @@ class AgentCatalogRead(BaseModel):
 
     @computed_field
     @property
-    def default_reasoning_level(self) -> ReasoningLevel | None:
-        """Default reasoning effort for the model; ``None`` when unstated."""
-        return self._resolved_facts().default_reasoning_level
+    def default_reasoning_level(self) -> ReasoningLevel:
+        """Default reasoning effort when a preset leaves it unset (medium, rounded to supported; off for non-reasoning)."""
+        return effective_default_reasoning_level(
+            self._resolved_facts().reasoning_levels
+        )
 
     @computed_field
     @property
