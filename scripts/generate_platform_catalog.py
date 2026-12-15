@@ -331,6 +331,8 @@ def _provider_model(
             raise ValueError(f"{path} names unknown base model {base_model!r}")
         table = merge_tables(lab_table, table)
         _omit(table, omit)
+    elif (inferred_base := f"{provider}/{model_name}") in lab_tables:
+        base_model = inferred_base
     if (patch := patches.get((provider, model_name))) is not None:
         table = merge_tables(table, patch)
     return ProviderModelRow(

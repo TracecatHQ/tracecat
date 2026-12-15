@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict
 
 from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.catalog.types import CatalogModelFacts, has_image_input_modality
-from tracecat.agent.usage.pricing import validate_rate_value
+from tracecat.agent.usage.pricing import is_priceable_rates, validate_rate_value
 
 _MATCHING_DIR = Path(__file__).resolve().parents[1] / "platform_catalog_matching"
 _BASE_MODELS_PATH = _MATCHING_DIR / "base_models.json"
@@ -57,12 +57,28 @@ class ResolvedModelProfile:
 
     @property
     def match_id(self) -> str:
-        """Stable identifier stored on ``agent_catalog.matched_model_id``."""
+        """Unique candidate identifier used in API/UI selection."""
         if self.provider_slug and self.provider_model_id:
             return f"{self.provider_slug}:{self.provider_model_id}"
         if self.base_model is None:
             raise ValueError("ResolvedModelProfile requires provider or base_model ID")
         return self.base_model
+
+    @property
+    def stored_override_key(self) -> str:
+        """Snapshot-resilient key stored on ``agent_catalog.matched_model_id``.
+
+        Encodes ``provider_slug|base_model|provider_model_id`` when both provider
+        and canonical base model are known so overrides survive provider model ID
+        renames across snapshot updates while preserving exact variant selections.
+        """
+        if self.provider_slug and self.base_model:
+            if self.provider_model_id:
+                return (
+                    f"{self.provider_slug}|{self.base_model}|{self.provider_model_id}"
+                )
+            return f"{self.provider_slug}|{self.base_model}"
+        return self.match_id
 
 
 _CONDITIONAL_PRICE_KEYS = frozenset({"schedule", "input_image_rates", "thinking_rates"})
@@ -310,7 +326,11 @@ def load_provider_matching_models(
         if not isinstance(model_id, str) or not model_id:
             raise ValueError(f"Missing model id in {path}")
         base_id = entry.get("base_model")
-        base_key = base_id if isinstance(base_id, str) and base_id else None
+        if isinstance(base_id, str) and base_id:
+            base_key: str | None = base_id
+        else:
+            inferred = f"{provider_slug}/{model_id}"
+            base_key = inferred if inferred in base_models else None
         base_facts = base_models.get(base_key) if base_key else None
         facts = _with_first_party_reasoning_fallback(
             base_key, _validate_provider_facts(entry, fallback=base_facts)
@@ -347,11 +367,57 @@ def provider_profiles_by_base_model() -> Mapping[str, tuple[ResolvedModelProfile
     return {base_id: tuple(entries) for base_id, entries in grouped.items()}
 
 
+def _lookup_provider_by_base_model(
+    provider_slug: str, base_model: str
+) -> ResolvedModelProfile | None:
+    """Fallback lookup for a stable override key when a provider renamed a model ID."""
+    candidates = [
+        profile
+        for profile in provider_profiles_by_base_model().get(base_model, ())
+        if profile.provider_slug == provider_slug
+    ]
+    if not candidates:
+        return None
+    candidates.sort(
+        key=lambda p: (
+            0 if is_priceable_rates(p.price) else 1,
+            len(p.provider_model_id or ""),
+            p.provider_model_id or "",
+        )
+    )
+    return candidates[0]
+
+
 def resolve_match_target_profile(match_id: str) -> ResolvedModelProfile | None:
-    """Resolve a stored match target (``provider_slug:model_id`` or canonical ``lab/model``)."""
+    """Resolve a stored or submitted match target into its bundled profile.
+
+    Accepts:
+    - Stable override keys: ``provider_slug|base_model|provider_model_id`` or
+      ``provider_slug|base_model`` (tries exact model ID first, then falls back
+      to ``(provider_slug, base_model)`` across snapshot churn).
+    - Direct candidate IDs: ``provider_slug:provider_model_id``.
+    - Canonical unpriced base models: ``lab/model``.
+    """
     text = match_id.strip()
     if not text:
         return None
+    if "|" in text:
+        parts = text.split("|")
+        if len(parts) not in (2, 3):
+            return None
+        provider_slug = parts[0].strip()
+        base_model = parts[1].strip()
+        provider_model_id = parts[2].strip() if len(parts) == 3 else ""
+        if (
+            not provider_slug
+            or not base_model
+            or provider_slug not in _provider_slug_set()
+        ):
+            return None
+        if provider_model_id:
+            if exact := lookup_provider_profile(provider_slug, provider_model_id):
+                return exact
+        return _lookup_provider_by_base_model(provider_slug, base_model)
     if ":" in text:
         provider_slug, _, provider_model_id = text.partition(":")
         if (
