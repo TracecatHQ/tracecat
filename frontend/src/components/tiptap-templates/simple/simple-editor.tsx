@@ -11,7 +11,7 @@ import { TableRow } from "@tiptap/extension-table-row"
 import { TextAlign } from "@tiptap/extension-text-align"
 import { Typography } from "@tiptap/extension-typography"
 import { Selection } from "@tiptap/extensions"
-import { Markdown } from "@tiptap/markdown"
+import { Markdown, MarkdownManager } from "@tiptap/markdown"
 import type { Transaction } from "@tiptap/pm/state"
 import type { EditorView } from "@tiptap/pm/view"
 import {
@@ -180,6 +180,15 @@ async function uploadAndInsertImages(
 import "@/components/tiptap-templates/simple/simple-editor.scss"
 
 // Feature flags let us retain richer controls while keeping the current Markdown-only surface.
+// GFM turns bare URLs into links when markdown loads. Case text often holds
+// untrusted indicators, so only explicit Markdown links become links.
+function createPlainUrlTokenizer() {
+  const { Tokenizer } = new MarkdownManager({ extensions: [] }).instance
+  const tokenizer = new Tokenizer()
+  tokenizer.url = () => undefined
+  return tokenizer
+}
+
 const SIMPLE_EDITOR_FEATURE_FLAGS = {
   highlight: false,
   superSub: false,
@@ -660,6 +669,8 @@ export function SimpleEditor({
         horizontalRule: false,
         codeBlock: false,
         link: {
+          autolink: false,
+          linkOnPaste: false,
           openOnClick: false,
           enableClickSelection: true,
           isAllowedUri: (url, { defaultValidate }) =>
@@ -709,6 +720,7 @@ export function SimpleEditor({
       Markdown.configure({
         markedOptions: {
           gfm: true,
+          tokenizer: createPlainUrlTokenizer(),
         },
       }),
     ],
