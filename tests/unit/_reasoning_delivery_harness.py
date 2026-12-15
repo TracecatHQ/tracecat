@@ -33,12 +33,17 @@ from tracecat.agent.catalog.bundled import (
     iter_platform_catalog_entries,
     read_platform_catalog_document,
 )
+from tracecat.agent.catalog.cloud_matching import is_cloud_catalog_provider
 from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.catalog.reasoning import (
     ClaudeThinkingMode,
     claude_thinking_mode,
     reads_anthropic_thinking,
     routes_to_claude,
+)
+from tracecat.agent.catalog.server_facts import (
+    compute_stored_auto_match,
+    resolve_catalog_row_facts,
 )
 from tracecat.agent.catalog.types import CatalogModelFacts, ModelKey
 from tracecat.agent.gateway import TracecatCallbackHandler
@@ -128,7 +133,7 @@ def _synthetic_vertex_credentials(token_uri: str) -> str:
 
 
 def cli_request(
-    provider: str, model_name: str, level: ReasoningLevel | None
+    provider: str, model_name: str, level: ReasoningLevel
 ) -> dict[str, Any]:
     """The Messages body the bundled CLI sends for the runtime's options."""
     options = claude_code_reasoning_options(
@@ -278,13 +283,41 @@ async def gateway_upstream(
     ) -> list[CatalogModelFacts]:
         del organization_id
         facts_by_key = _bundled_platform_model_facts()
-        return [
-            facts_by_key.get(
-                ModelKey(selection.model_provider, selection.model_name),
-                CatalogModelFacts(),
-            )
-            for selection in selections
-        ]
+        merged_creds = {**CREDENTIALS[provider], **(credentials or {})}
+        cred_meta = {
+            k: v
+            for k, v in {
+                "foundation_model_id": merged_creds.get("AWS_FOUNDATION_MODEL_ID"),
+                "inference_profile_id": merged_creds.get("AWS_INFERENCE_PROFILE_ID"),
+                "model_id": merged_creds.get("AWS_MODEL_ID")
+                or merged_creds.get("AZURE_MODEL_ID"),
+                "vertex_ai_model": merged_creds.get("VERTEX_AI_MODEL"),
+                "azure_ai_model_name": merged_creds.get("AZURE_AI_MODEL_NAME"),
+            }.items()
+            if v
+        }
+        results: list[CatalogModelFacts] = []
+        for selection in selections:
+            key = ModelKey(selection.model_provider, selection.model_name)
+            if (facts := facts_by_key.get(key)) is not None:
+                results.append(facts)
+            elif is_cloud_catalog_provider(selection.model_provider):
+                assignment = compute_stored_auto_match(
+                    selection.model_provider, selection.model_name, cred_meta
+                )
+                results.append(
+                    resolve_catalog_row_facts(
+                        cred_meta,
+                        organization_id="00000000-0000-0000-0000-000000000002",
+                        model_provider=selection.model_provider,
+                        model_name=selection.model_name,
+                        matched_model_id=assignment.matched_model_id,
+                        match_source=assignment.match_source,
+                    )
+                )
+            else:
+                results.append(CatalogModelFacts())
+        return results
 
     monkeypatch.setattr(
         "tracecat.agent.gateway.get_provider_credentials", provider_credentials

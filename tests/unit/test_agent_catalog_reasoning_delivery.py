@@ -935,23 +935,33 @@ async def test_subagent_alias_overrides_root_effort_end_to_end_through_proxy_and
         "child",
         get_litellm_route_model(model_provider=sub_provider, model_name=sub_model),
     )
-    plan = build_llm_routing_plan(
-        SandboxAgentConfig(
+    root_config = (
+        SandboxAgentConfig(model_name=root_model, model_provider=root_provider)
+        if root_level is None
+        else SandboxAgentConfig(
             model_name=root_model,
             model_provider=root_provider,
             reasoning_effort=root_level,
-        ),
+        )
+    )
+    sub_config = (
+        SandboxAgentConfig(model_name=sub_model, model_provider=sub_provider)
+        if sub_level is None
+        else SandboxAgentConfig(
+            model_name=sub_model,
+            model_provider=sub_provider,
+            reasoning_effort=sub_level,
+        )
+    )
+    plan = build_llm_routing_plan(
+        root_config,
         [
             SandboxSubagentConfig(
                 alias="child",
                 description="Synthetic child",
                 prompt="Synthetic prompt",
                 model_route=sub_route_model,
-                config=SandboxAgentConfig(
-                    model_name=sub_model,
-                    model_provider=sub_provider,
-                    reasoning_effort=sub_level,
-                ),
+                config=sub_config,
                 mcp_auth_token="synthetic-token",
             )
         ],
