@@ -29,6 +29,7 @@ jest.mock("@/components/ui/dialog", () => {
   }
 })
 
+let mockSubmitted: AgentCredentialsValues
 const SUBMITTED: AgentCredentialsValues = {
   credentials: { MISTRAL_API_KEY: "new-key", MISTRAL_API_BASE: "" },
   authMethod: "api_key",
@@ -41,7 +42,7 @@ jest.mock("@/components/organization/org-agent-credentials-dialog", () => ({
   }: {
     onSave: (values: AgentCredentialsValues) => Promise<void>
   }) => (
-    <button type="button" onClick={() => void onSave(SUBMITTED)}>
+    <button type="button" onClick={() => void onSave(mockSubmitted)}>
       Submit
     </button>
   ),
@@ -75,6 +76,7 @@ describe("ProviderKeyDialog", () => {
   beforeEach(() => {
     jest.clearAllMocks()
     mockUpdateKey.mockResolvedValue({})
+    mockSubmitted = SUBMITTED
   })
 
   it("repairs with only the values entered, leaving blank optional fields out", async () => {
@@ -104,6 +106,26 @@ describe("ProviderKeyDialog", () => {
           name: "SOC key",
           auth_method: "api_key",
           credentials: SUBMITTED.credentials,
+        },
+      })
+    })
+  })
+
+  it("sends the values when a stored field was removed, even if the rest are blank", async () => {
+    mockSubmitted = {
+      credentials: { MISTRAL_API_KEY: "" },
+      authMethod: "api_key",
+    }
+    renderDialog(false)
+    fireEvent.click(screen.getByRole("button", { name: "Submit" }))
+
+    await waitFor(() => {
+      expect(mockUpdateKey).toHaveBeenCalledWith({
+        keyId: "key-1",
+        requestBody: {
+          name: "SOC key",
+          auth_method: "api_key",
+          credentials: { MISTRAL_API_KEY: "" },
         },
       })
     })

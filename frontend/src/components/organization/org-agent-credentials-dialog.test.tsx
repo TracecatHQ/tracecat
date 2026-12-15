@@ -313,4 +313,32 @@ describe("AgentCredentialsForm workload identity", () => {
       })
     })
   })
+
+  it("leaves a removed stored field out of the saved values", async () => {
+    const onSave = jest.fn().mockResolvedValue(undefined)
+
+    render(
+      <AgentCredentialsForm
+        layout="inline"
+        provider="openai"
+        providerConfigured={false}
+        onSuccess={jest.fn()}
+        onSave={onSave}
+        valuesOptional
+        initialAuthMethod="api_key"
+        removableKeys={["OPENAI_API_KEY"]}
+      />
+    )
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }))
+    expect(screen.getByPlaceholderText("Removed when you save")).toBeDisabled()
+    fireEvent.click(screen.getByRole("button", { name: "Save credentials" }))
+
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledWith({
+        credentials: { OPENAI_PASSTHROUGH: "" },
+        authMethod: "api_key",
+      })
+    })
+  })
 })

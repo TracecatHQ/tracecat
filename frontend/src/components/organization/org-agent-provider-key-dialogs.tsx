@@ -128,10 +128,11 @@ export function ProviderKeyDialog({
         },
       })
     } else {
-      // Blank values keep the stored ones, so an all-blank form only renames.
+      // Blank values keep the stored ones, so an all-blank form with nothing removed only renames.
       const keepsValues =
         authMethod === providerKey.auth_method &&
-        Object.values(credentials).every((value) => !value)
+        Object.values(credentials).every((value) => !value) &&
+        providerKey.credential_keys.every((key) => key in credentials)
       // Unreadable stored values cannot fill blanks, so a repair sends only what was entered.
       const given = repairing
         ? Object.fromEntries(
@@ -180,6 +181,9 @@ export function ProviderKeyDialog({
               onSuccess={() => undefined}
               onSave={save}
               valuesOptional={Boolean(providerKey) && !repairing}
+              removableKeys={
+                providerKey && !repairing ? providerKey.credential_keys : []
+              }
               initialAuthMethod={providerKey?.auth_method}
               submitLabel={providerKey ? "Save changes" : "Add key"}
               submitDisabled={!trimmedName}

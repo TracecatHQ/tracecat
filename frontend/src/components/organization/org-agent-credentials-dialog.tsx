@@ -78,6 +78,8 @@ export interface AgentCredentialsFormProps {
   /** Actions shown before the submit button in the dialog footer. */
   footerActions?: ReactNode
   submitDisabled?: boolean
+  /** Stored optional fields the admin may remove; removed fields are left out on save. */
+  removableKeys?: readonly string[]
 }
 
 /** Credential values and auth method the form submits. */
@@ -287,8 +289,10 @@ export function AgentCredentialsForm({
   leadingFields,
   footerActions,
   submitDisabled = false,
+  removableKeys = [],
 }: AgentCredentialsFormProps) {
   const [loading, setLoading] = useState(false)
+  const [removed, setRemoved] = useState<ReadonlySet<string>>(new Set())
   const [selectedAuthMethod, setSelectedAuthMethod] = useState<{
     provider: string
     method: ProviderAuthMethod
@@ -374,10 +378,12 @@ export function AgentCredentialsForm({
       setLoading(true)
       form.clearErrors("root")
       const normalizedCredentials = Object.fromEntries(
-        activeFields.map((field) => {
-          const rawValue = data[field.key]
-          return [field.key, rawValue?.trim() || ""]
-        })
+        activeFields
+          .filter((field) => !removed.has(field.key))
+          .map((field) => {
+            const rawValue = data[field.key]
+            return [field.key, rawValue?.trim() || ""]
+          })
       )
 
       if (onSave) {
@@ -436,6 +442,15 @@ export function AgentCredentialsForm({
     } finally {
       setLoading(false)
     }
+  }
+
+  function toggleRemoved(key: string) {
+    const next = new Set(removed)
+    if (!next.delete(key)) {
+      next.add(key)
+      form.setValue(key, "")
+    }
+    setRemoved(next)
   }
 
   function renderCredentialInput(
@@ -603,14 +618,38 @@ export function AgentCredentialsForm({
                     name={field.key}
                     render={({ field: formField }) => (
                       <FormItem>
-                        <FormLabel>
-                          {field.label}
-                          {field.required !== false && !valuesOptional && (
-                            <span className="ml-1 text-red-500">*</span>
-                          )}
-                        </FormLabel>
+                        <div className="flex items-center justify-between gap-2">
+                          <FormLabel>
+                            {field.label}
+                            {field.required !== false && !valuesOptional && (
+                              <span className="ml-1 text-red-500">*</span>
+                            )}
+                          </FormLabel>
+                          {valuesOptional &&
+                          field.required === false &&
+                          removableKeys.includes(field.key) ? (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              className="h-6 px-2 text-xs"
+                              onClick={() => toggleRemoved(field.key)}
+                            >
+                              {removed.has(field.key) ? "Keep" : "Remove"}
+                            </Button>
+                          ) : null}
+                        </div>
                         <FormControl>
-                          {renderCredentialInput(field, formField)}
+                          {removed.has(field.key) ? (
+                            <Input
+                              disabled
+                              aria-label={field.label}
+                              placeholder="Removed when you save"
+                              value=""
+                            />
+                          ) : (
+                            renderCredentialInput(field, formField)
+                          )}
                         </FormControl>
                         <FormDescription>{field.description}</FormDescription>
                         <FormMessage />
