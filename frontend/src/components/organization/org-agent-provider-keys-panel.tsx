@@ -15,6 +15,8 @@ import type {
   WorkspaceReadMinimal,
 } from "@/client"
 import { ProviderIcon } from "@/components/icons"
+import { CenteredSpinner } from "@/components/loading/spinner"
+import { AlertNotification } from "@/components/notifications"
 import {
   KeyAssignmentsDialog,
   ProviderKeyDialog,
@@ -41,6 +43,7 @@ import {
   useAgentProviderKeys,
   usePresetsByWorkspace,
 } from "@/hooks/use-agent-provider-keys"
+import { getApiErrorDetail } from "@/lib/errors"
 import { useWorkspaceManager } from "@/lib/hooks"
 import { cn } from "@/lib/utils"
 
@@ -127,6 +130,19 @@ function KeyStatus({ providerKey }: { providerKey: AgentProviderKeyRead }) {
 /**
  * A provider's default key and named keys, with where each is assigned.
  */
+// Key rows and delete warnings read assignments, so they wait for every query.
+function keyDataNotReady(data: ProviderKeyData) {
+  if (data.error) {
+    return (
+      <AlertNotification
+        level="error"
+        message={getApiErrorDetail(data.error) ?? "Unable to load keys."}
+      />
+    )
+  }
+  return data.loading ? <CenteredSpinner /> : null
+}
+
 export function ProviderKeysSection({
   provider,
   providerLabel,
@@ -146,6 +162,10 @@ export function ProviderKeysSection({
     data.bindings.filter((binding) => binding.key_id === key.id)
   const dialogKey = dialog && dialog.kind !== "create" ? dialog.key : null
 
+  const notReady = keyDataNotReady(data)
+  if (notReady) {
+    return notReady
+  }
   return (
     <section className="space-y-3">
       <div className="flex items-start justify-between gap-4">
@@ -432,6 +452,10 @@ export function AllKeysView({
     ? data.bindings.filter((binding) => binding.key_id === dialogKey.id)
     : []
 
+  const notReady = keyDataNotReady(data)
+  if (notReady) {
+    return notReady
+  }
   return (
     <div className="space-y-4">
       <div className="space-y-1">
