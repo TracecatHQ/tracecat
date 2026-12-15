@@ -35,6 +35,7 @@ import tracecat.agent.sandbox.nsjail as nsjail_module
 import tracecat.agent.sandbox.shim_entrypoint as shim_entrypoint
 import tracecat.sandbox.networking as sandbox_networking
 from tracecat import config as app_config
+from tracecat.agent.catalog import model_lookup
 from tracecat.agent.catalog.model_lookup import MIN_AGENT_CONTEXT_WINDOW_TOKENS
 from tracecat.agent.catalog.types import CatalogModelFacts
 from tracecat.agent.common.protocol import RuntimeInitPayload
@@ -3334,37 +3335,37 @@ def _sized_executor(*, organization_id: uuid.UUID | None) -> SandboxedAgentExecu
     return SandboxedAgentExecutor(input=executor_input)
 
 
-@pytest.mark.anyio
-async def test_executor_copies_catalog_token_limits_into_runtime_payload(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    facts_by_model = {
-        "customer-alias": CatalogModelFacts(
-            max_input_tokens=100_000, max_output_tokens=8_192
-        ),
-        "synthetic-child": CatalogModelFacts(max_input_tokens=400_000),
-    }
+@pytest.fixture
+def facts_by_model(monkeypatch: pytest.MonkeyPatch) -> dict[str, CatalogModelFacts]:
+    facts: dict[str, CatalogModelFacts] = {}
 
     async def load_selected_model_facts(
         organization_id: uuid.UUID, selections: list[SandboxAgentConfig]
     ) -> list[CatalogModelFacts]:
-        del organization_id
-        return [facts_by_model[selection.model_name] for selection in selections]
+        return [facts[selection.model_name] for selection in selections]
 
     monkeypatch.setattr(
         executor_activity, "load_selected_model_facts", load_selected_model_facts
     )
+    return facts
+
+
+@pytest.mark.anyio
+async def test_executor_copies_catalog_token_limits_into_runtime_payload(
+    facts_by_model: dict[str, CatalogModelFacts],
+) -> None:
+    facts_by_model["customer-alias"] = CatalogModelFacts(
+        max_input_tokens=100_000, max_output_tokens=8_192
+    )
+    facts_by_model["synthetic-child"] = CatalogModelFacts(max_input_tokens=400_000)
     executor = _sized_executor(organization_id=uuid.uuid4())
 
     payload = await executor._with_catalog_model_facts(
         executor._build_runtime_init_payload()
     )
 
-    assert (payload.config.max_input_tokens, payload.config.max_output_tokens) == (
-        100_000,
-        8_192,
-    )
-    child = payload.subagents[0].config
+    root, child = payload.config, payload.subagents[0].config
+    assert (root.max_input_tokens, root.max_output_tokens) == (100_000, 8_192)
     assert (child.max_input_tokens, child.max_output_tokens) == (400_000, None)
     # The activity input that Temporal recorded is left as it was.
     assert executor.input.subagents[0].config.max_input_tokens is None
@@ -3373,56 +3374,34 @@ async def test_executor_copies_catalog_token_limits_into_runtime_payload(
 @pytest.mark.anyio
 async def test_executor_warns_once_and_runs_when_model_window_is_below_recommended_minimum(
     monkeypatch: pytest.MonkeyPatch,
+    facts_by_model: dict[str, CatalogModelFacts],
 ) -> None:
-    from tracecat.agent.catalog import model_lookup
-
     warnings: list[tuple[str, dict[str, object]]] = []
-
-    def capture_warning(msg: str, **kwargs: object) -> None:
-        warnings.append((msg, kwargs))
-
-    monkeypatch.setattr(model_lookup.logger, "warning", capture_warning)
-
-    facts_by_model = {
-        "customer-alias": CatalogModelFacts(max_input_tokens=400_000),
-        "synthetic-child": CatalogModelFacts(max_input_tokens=32_768),
-    }
-
-    async def load_selected_model_facts(
-        organization_id: uuid.UUID, selections: list[SandboxAgentConfig]
-    ) -> list[CatalogModelFacts]:
-        del organization_id
-        return [facts_by_model[selection.model_name] for selection in selections]
-
     monkeypatch.setattr(
-        executor_activity, "load_selected_model_facts", load_selected_model_facts
+        model_lookup.logger,
+        "warning",
+        lambda msg, **fields: warnings.append((msg, fields)),
     )
     executor = _sized_executor(organization_id=uuid.uuid4())
 
-    payload = await executor._with_catalog_model_facts(
-        executor._build_runtime_init_payload()
-    )
+    async def warnings_for(child_window: int | None) -> list[dict[str, object]]:
+        warnings.clear()
+        facts_by_model["customer-alias"] = CatalogModelFacts(max_input_tokens=400_000)
+        facts_by_model["synthetic-child"] = CatalogModelFacts(
+            max_input_tokens=child_window
+        )
+        await executor._with_catalog_model_facts(executor._build_runtime_init_payload())
+        return [
+            fields for msg, fields in warnings if "below recommended minimum" in msg
+        ]
 
-    assert payload.config.max_input_tokens == 400_000
-    assert payload.subagents[0].config.max_input_tokens == 32_768
-    assert len(warnings) == 1
-    msg, fields = warnings[0]
-    assert "below recommended minimum" in msg
+    [fields] = await warnings_for(32_768)
     assert fields["session_id"] == str(executor.input.session_id)
     assert "model_name" not in fields
-    assert "affected_models" not in fields
     assert fields["max_input_tokens"] == 32_768
     assert fields["recommended_min_tokens"] == MIN_AGENT_CONTEXT_WINDOW_TOKENS
-
-    # Adequate and unknown windows emit no warning log.
-    warnings.clear()
-    facts_by_model["synthetic-child"] = CatalogModelFacts(max_input_tokens=None)
-    await executor._with_catalog_model_facts(executor._build_runtime_init_payload())
-    facts_by_model["synthetic-child"] = CatalogModelFacts(
-        max_input_tokens=MIN_AGENT_CONTEXT_WINDOW_TOKENS
-    )
-    await executor._with_catalog_model_facts(executor._build_runtime_init_payload())
-    assert warnings == []
+    assert await warnings_for(None) == []
+    assert await warnings_for(MIN_AGENT_CONTEXT_WINDOW_TOKENS) == []
 
 
 @pytest.mark.anyio

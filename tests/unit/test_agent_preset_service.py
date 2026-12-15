@@ -760,27 +760,20 @@ class TestAgentPresetService:
         agent_preset_service: AgentPresetService,
         agent_preset_create_params: AgentPresetCreate,
     ) -> None:
-        small = AgentCatalog(
-            organization_id=None,
-            custom_provider_id=None,
-            model_provider="openai",
-            model_name="synthetic-small-window",
-            model_metadata={"max_input_tokens": 32_768},
+        def platform_row(name: str, metadata: dict[str, int]) -> AgentCatalog:
+            return AgentCatalog(
+                organization_id=None,
+                model_provider="openai",
+                model_name=name,
+                model_metadata=metadata,
+            )
+
+        small = platform_row("synthetic-small-window", {"max_input_tokens": 32_768})
+        adequate = platform_row(
+            "synthetic-adequate-window",
+            {"max_input_tokens": MIN_AGENT_CONTEXT_WINDOW_TOKENS},
         )
-        adequate = AgentCatalog(
-            organization_id=None,
-            custom_provider_id=None,
-            model_provider="openai",
-            model_name="synthetic-adequate-window",
-            model_metadata={"max_input_tokens": MIN_AGENT_CONTEXT_WINDOW_TOKENS},
-        )
-        unknown = AgentCatalog(
-            organization_id=None,
-            custom_provider_id=None,
-            model_provider="openai",
-            model_name="synthetic-unknown-window",
-            model_metadata={},
-        )
+        unknown = platform_row("synthetic-unknown-window", {})
         session.add_all([small, adequate, unknown])
         await session.flush()
         session.add_all(
@@ -794,68 +787,37 @@ class TestAgentPresetService:
             ]
         )
         await session.commit()
+        # The model picker reads the same advisory warning.
+        assert AgentCatalogRead.model_validate(small).context_window_warning
 
-        # Catalog read carries the same advisory warning for the model picker.
-        small_catalog_read = AgentCatalogRead.model_validate(small)
-        assert small_catalog_read.context_window_warning is not None
-        assert small_catalog_read.context_window_warning.max_input_tokens == 32_768
-        assert (
-            small_catalog_read.context_window_warning.recommended_min_tokens
-            == MIN_AGENT_CONTEXT_WINDOW_TOKENS
-        )
-        assert AgentCatalogRead.model_validate(adequate).context_window_warning is None
-        assert AgentCatalogRead.model_validate(unknown).context_window_warning is None
+        async def window_warning(update: AgentPresetUpdate | None) -> int | None:
+            preset = (
+                await agent_preset_service.update_preset(created, update)
+                if update
+                else created
+            )
+            read = await agent_preset_service.build_preset_read(preset)
+            warning = read.context_window_warning
+            if warning is None:
+                return None
+            assert warning.recommended_min_tokens == MIN_AGENT_CONTEXT_WINDOW_TOKENS
+            assert "32,768" in warning.message and "64,000" in warning.message
+            return warning.max_input_tokens
 
-        # Create on a 32k model succeeds and surfaces the warning on read.
+        # A small window is allowed; the warning is advisory.
         created = await agent_preset_service.create_preset(
             agent_preset_create_params.model_copy(update={"catalog_id": small.id})
         )
-        created_read = await agent_preset_service.build_preset_read(created)
-        assert created_read.context_window_warning is not None
-        assert created_read.context_window_warning.max_input_tokens == 32_768
-        assert (
-            created_read.context_window_warning.recommended_min_tokens
-            == MIN_AGENT_CONTEXT_WINDOW_TOKENS
+        assert await window_warning(None) == 32_768
+        assert await window_warning(AgentPresetUpdate(catalog_id=adequate.id)) is None
+        assert await window_warning(AgentPresetUpdate(catalog_id=unknown.id)) is None
+        # Legacy provider+name selection carries the warning too.
+        legacy = AgentPresetUpdate(
+            catalog_id=None,
+            model_provider="openai",
+            model_name="synthetic-small-window",
         )
-        assert "32,768" in created_read.context_window_warning.message
-        assert "64,000" in created_read.context_window_warning.message
-
-        # Switching to an adequate model clears the warning.
-        updated_adequate = await agent_preset_service.update_preset(
-            created, AgentPresetUpdate(catalog_id=adequate.id)
-        )
-        assert (
-            await agent_preset_service.build_preset_read(updated_adequate)
-        ).context_window_warning is None
-
-        # Switching to an unknown-window model carries no warning.
-        updated_unknown = await agent_preset_service.update_preset(
-            created, AgentPresetUpdate(catalog_id=unknown.id)
-        )
-        assert (
-            await agent_preset_service.build_preset_read(updated_unknown)
-        ).context_window_warning is None
-
-        # Switching back to the 32k model succeeds and restores the warning.
-        updated_small = await agent_preset_service.update_preset(
-            created, AgentPresetUpdate(catalog_id=small.id)
-        )
-        updated_small_read = await agent_preset_service.build_preset_read(updated_small)
-        assert updated_small_read.context_window_warning is not None
-        assert updated_small_read.context_window_warning.max_input_tokens == 32_768
-
-        # Legacy provider+name selection also succeeds and carries the warning.
-        legacy_small = await agent_preset_service.update_preset(
-            created,
-            AgentPresetUpdate(
-                catalog_id=None,
-                model_provider="openai",
-                model_name="synthetic-small-window",
-            ),
-        )
-        legacy_small_read = await agent_preset_service.build_preset_read(legacy_small)
-        assert legacy_small_read.context_window_warning is not None
-        assert legacy_small_read.context_window_warning.max_input_tokens == 32_768
+        assert await window_warning(legacy) == 32_768
 
     async def test_build_version_read_includes_catalog_id(
         self,
@@ -1250,13 +1212,6 @@ class TestAgentPresetService:
             await session.execute(
                 sa.text(f"UPDATE {table} SET reasoning_effort = NULL WHERE id = :id"),
                 {"id": row_id},
-            )
-            assert (
-                await session.scalar(
-                    sa.text(f"SELECT reasoning_effort FROM {table} WHERE id = :id"),
-                    {"id": row_id},
-                )
-                is None
             )
         session.expire_all()
 

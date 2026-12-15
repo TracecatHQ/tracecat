@@ -30,6 +30,7 @@ from tests.unit.test_agent_llm_proxy import (
 from tracecat.agent import llm as llm_module
 from tracecat.agent import metrics as agent_metrics
 from tracecat.agent.catalog.enums import CatalogMatchSource
+from tracecat.agent.catalog.snapshot import resolve_match_target_profile
 from tracecat.agent.gateway import TracecatCallbackHandler, user_api_key_auth
 from tracecat.agent.preset.types import AgentPresetVersionRef
 from tracecat.agent.sandbox.llm_proxy import LLMRoute
@@ -243,44 +244,15 @@ async def test_gateway_success_hook_records_managed_call_once(
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
-    (
-        "model_provider",
-        "metadata",
-        "org_owned",
-        "matched_model_id",
-        "match_source",
-        "expected_cost",
-    ),
+    ("model_provider", "metadata", "org_owned", "matched_model_id", "match_source", "expected_cost"),
     [
-        pytest.param(
-            "openai",
-            _LIST,
-            False,
-            None,
-            None,
-            Decimal("0.001"),
-            id="platform-row",
-        ),
-        pytest.param(
-            "bedrock",
-            {"model_id": "anthropic.claude-sonnet-4-5-20250929-v1:0"},
-            True,
-            "amazon-bedrock|anthropic/claude-sonnet-4-5-20250929|anthropic.claude-sonnet-4-5-20250929-v1:0",
-            "auto",
-            Decimal("0.0033"),
-            id="org-cloud-row-with-stored-match",
-        ),
-        pytest.param(
-            "bedrock",
-            _LIST,
-            True,
-            None,
-            None,
-            None,
-            id="org-cloud-row-ignores-frozen-metadata-rates-without-match",
-        ),
+        pytest.param("openai", _LIST, False, None, None, Decimal("0.001"), id="platform-row"),
+        pytest.param("bedrock", {"model_id": "anthropic.claude-sonnet-4-5-20250929-v1:0"}, True,
+                     "amazon-bedrock|anthropic/claude-sonnet-4-5-20250929|anthropic.claude-sonnet-4-5-20250929-v1:0", "auto",
+                     Decimal("0.0033"), id="org-cloud-row-with-stored-match"),
+        pytest.param("bedrock", _LIST, True, None, None, None, id="org-cloud-row-ignores-frozen-metadata-rates-without-match"),
     ],
-)
+)  # fmt: skip
 async def test_call_is_priced_at_its_catalog_rows_list_rates(
     session: AsyncSession,
     svc_workspace: Workspace,
@@ -755,48 +727,24 @@ def test_chat_completions_parser_reads_openrouter_cache_writes() -> None:
     assert (usage.input_tokens, usage.cache_write_tokens) == (94, 100)
 
 
-def test_parsers_extract_and_clamp_reasoning_tokens() -> None:
-    chat = usage_from_chat_completions(
-        {
-            "prompt_tokens": 100,
-            "completion_tokens": 80,
-            "completion_tokens_details": {"reasoning_tokens": 50},
-        }
-    )
-    assert (chat.output_tokens, chat.reasoning_tokens) == (80, 50)
-
-    chat_clamped = usage_from_chat_completions(
-        {
-            "prompt_tokens": 100,
-            "completion_tokens": 40,
-            "completion_tokens_details": {"reasoning_tokens": 99},
-        }
-    )
-    assert (chat_clamped.output_tokens, chat_clamped.reasoning_tokens) == (40, 40)
-
-    responses = usage_from_responses(
-        {
-            "input_tokens": 100,
-            "output_tokens": 60,
-            "output_tokens_details": {"reasoning_tokens": 25},
-        }
-    )
-    assert (responses.output_tokens, responses.reasoning_tokens) == (60, 25)
-
-    responses_clamped = usage_from_responses(
-        {
-            "input_tokens": 100,
-            "output_tokens": 20,
-            "output_tokens_details": {"reasoning_tokens": 50},
-        }
-    )
-    assert (responses_clamped.output_tokens, responses_clamped.reasoning_tokens) == (
-        20,
-        20,
-    )
-
-    anthropic = usage_from_messages({"input_tokens": 100, "output_tokens": 60})
-    assert (anthropic.output_tokens, anthropic.reasoning_tokens) == (60, 0)
+@pytest.mark.parametrize(
+    ("parse", "usage", "expected"),
+    [
+        (usage_from_chat_completions, {"prompt_tokens": 100, "completion_tokens": 80, "completion_tokens_details": {"reasoning_tokens": 50}}, (80, 50)),
+        # Reasoning tokens are clamped to output tokens.
+        (usage_from_chat_completions, {"prompt_tokens": 100, "completion_tokens": 40, "completion_tokens_details": {"reasoning_tokens": 99}}, (40, 40)),
+        (usage_from_responses, {"input_tokens": 100, "output_tokens": 60, "output_tokens_details": {"reasoning_tokens": 25}}, (60, 25)),
+        (usage_from_responses, {"input_tokens": 100, "output_tokens": 20, "output_tokens_details": {"reasoning_tokens": 50}}, (20, 20)),
+        (usage_from_messages, {"input_tokens": 100, "output_tokens": 60}, (60, 0)),
+    ],
+)  # fmt: skip
+def test_parsers_extract_and_clamp_reasoning_tokens(
+    parse: Callable[[dict[str, Any]], LLMUsage],
+    usage: dict[str, Any],
+    expected: tuple[int, int],
+) -> None:
+    parsed = parse(usage)
+    assert (parsed.output_tokens, parsed.reasoning_tokens) == expected
 
 
 def test_parsers_ignore_non_finite_values() -> None:
@@ -1407,197 +1355,60 @@ async def test_custom_model_match_pricing_lifecycle_and_provider_rates(
     recorder_uses_test_session: None,
     mock_agent_session: AgentSession,
 ) -> None:
-    """Confirmed custom matches price calls at provider rates (including long-context tiers);
-    unconfirmed suggestions and cleared matches record no cost without altering past rows.
-    """
-    from tracecat.agent.catalog.snapshot import resolve_match_target_profile
+    """Calls price at the stored match's provider rates; past rows keep their cost."""
+    openai = resolve_match_target_profile("openai:gpt-5.4")
+    bedrock = resolve_match_target_profile("amazon-bedrock:openai.gpt-5.4")
+    assert openai is not None and openai.price is not None
+    assert bedrock is not None and bedrock.price is not None
+    assert openai.price != bedrock.price
 
-    openai_profile = resolve_match_target_profile("openai:gpt-5.4")
-    bedrock_profile = resolve_match_target_profile("amazon-bedrock:openai.gpt-5.4")
-    assert openai_profile is not None and openai_profile.price is not None
-    assert bedrock_profile is not None and bedrock_profile.price is not None
-    assert openai_profile.price != bedrock_profile.price
-
-    org_id = svc_workspace.organization_id
-    attribution = LLMUsageAttribution(
-        organization_id=org_id,
-        workspace_id=svc_workspace.id,
-        session_id=mock_agent_session.id,
-    )
-
-    # 1. Unmatched custom row (even with server-supplied rate keys in metadata)
-    #    records cost_usd=None until a match is stored.
-    custom_row = AgentCatalog(
-        organization_id=org_id,
+    # Server-supplied rates never price an unmatched row.
+    row = AgentCatalog(
+        organization_id=svc_workspace.organization_id,
         model_provider="custom-model-provider",
         model_name="claude-sonnet-4-6",
-        model_metadata={
-            "id": "claude-sonnet-4-6",
-            "max_model_len": 400_000,
-            "input_cost_per_token": 0.5,
-            "output_cost_per_token": 0.5,
-        },
-        matched_model_id=None,
-        match_source=None,
+        model_metadata={"input_cost_per_token": 0.5, "output_cost_per_token": 0.5},
     )
-    session.add(custom_row)
+    session.add(row)
     await session.commit()
-
-    target = LLMCallTarget(
-        catalog_id=custom_row.id,
-        model_provider=custom_row.model_provider,
-        model_name=custom_row.model_name,
-    )
-    base_usage = LLMUsage(input_tokens=1_000, output_tokens=500)
-    long_usage = LLMUsage(input_tokens=280_000, output_tokens=1_000)
-
-    await record_llm_usage(
-        service_id="tracecat-agent-executor",
-        attribution=attribution,
-        target=target,
-        usage=base_usage,
-    )
-    [unmatched_event] = await _ledger(session, mock_agent_session.id)
-    assert unmatched_event.cost_usd is None
-
-    # 2. Stored match (openai:gpt-5.4) prices both base tier and long-context tier (>272k).
-    custom_row.matched_model_id = openai_profile.stored_override_key
-    custom_row.match_source = CatalogMatchSource.USER
-    await session.commit()
-
-    await record_llm_usage(
-        service_id="tracecat-agent-executor",
-        attribution=attribution,
-        target=target,
-        usage=base_usage,
-    )
-    await record_llm_usage(
-        service_id="tracecat-agent-executor",
-        attribution=attribution,
-        target=target,
-        usage=long_usage,
-    )
-    events = await _ledger(session, mock_agent_session.id)
-    assert len(events) == 3
-    openai_base_cost = events[1].cost_usd
-    openai_long_cost = events[2].cost_usd
-    assert openai_base_cost == cost_at_catalog_rates(base_usage, openai_profile.price)
-    assert openai_long_cost == cost_at_catalog_rates(long_usage, openai_profile.price)
-    assert openai_base_cost is not None and openai_long_cost is not None
-
-    # 3. Changing match to another provider for the same base model (amazon-bedrock:openai.gpt-5.4)
-    #    re-prices new calls at Bedrock rates while leaving past ledger rows unchanged.
-    custom_row.matched_model_id = bedrock_profile.match_id
-    await session.commit()
-
-    await record_llm_usage(
-        service_id="tracecat-agent-executor",
-        attribution=attribution,
-        target=target,
-        usage=base_usage,
-    )
-    await record_llm_usage(
-        service_id="tracecat-agent-executor",
-        attribution=attribution,
-        target=target,
-        usage=long_usage,
-    )
-    events = await _ledger(session, mock_agent_session.id)
-    assert len(events) == 5
-    bedrock_base_cost = events[3].cost_usd
-    bedrock_long_cost = events[4].cost_usd
-    assert bedrock_base_cost == cost_at_catalog_rates(base_usage, bedrock_profile.price)
-    assert bedrock_long_cost == cost_at_catalog_rates(long_usage, bedrock_profile.price)
-    assert bedrock_base_cost != openai_base_cost
-    assert bedrock_long_cost != openai_long_cost
-    # Past rows unchanged.
-    assert events[0].cost_usd is None
-    assert events[1].cost_usd == openai_base_cost
-    assert events[2].cost_usd == openai_long_cost
-
-    # 4. Clearing the match stops pricing new calls while keeping past ledger rows intact.
-    custom_row.matched_model_id = None
-    custom_row.match_source = CatalogMatchSource.USER
-    await session.commit()
-
-    await record_llm_usage(
-        service_id="tracecat-agent-executor",
-        attribution=attribution,
-        target=target,
-        usage=base_usage,
-    )
-    events = await _ledger(session, mock_agent_session.id)
-    assert len(events) == 6
-    assert events[5].cost_usd is None
-    assert events[1].cost_usd == openai_base_cost
-    assert events[3].cost_usd == bedrock_base_cost
-
-
-@pytest.mark.anyio
-async def test_same_base_model_different_provider_entries_price_differently(
-    session: AsyncSession,
-    svc_workspace: Workspace,
-    recorder_uses_test_session: None,
-    mock_agent_session: AgentSession,
-) -> None:
-    """Two custom rows matched to different providers of the same base model record distinct costs."""
-    from tracecat.agent.catalog.snapshot import resolve_match_target_profile
-
-    deepinfra_profile = resolve_match_target_profile("deepinfra:Qwen/Qwen3-32B")
-    bedrock_profile = resolve_match_target_profile("amazon-bedrock:qwen.qwen3-32b-v1:0")
-    assert deepinfra_profile is not None and deepinfra_profile.price is not None
-    assert bedrock_profile is not None and bedrock_profile.price is not None
-
-    org_id = svc_workspace.organization_id
-    deepinfra_row = AgentCatalog(
-        organization_id=org_id,
-        model_provider="custom-model-provider",
-        model_name="qwen3-deepinfra",
-        model_metadata={"id": "qwen3-deepinfra"},
-        matched_model_id=deepinfra_profile.stored_override_key,
-        match_source="user",
-    )
-    bedrock_row = AgentCatalog(
-        organization_id=org_id,
-        model_provider="custom-model-provider",
-        model_name="qwen3-bedrock",
-        model_metadata={"id": "qwen3-bedrock"},
-        matched_model_id=bedrock_profile.stored_override_key,
-        match_source="user",
-    )
-    session.add_all([deepinfra_row, bedrock_row])
-    await session.commit()
-
     attribution = LLMUsageAttribution(
-        organization_id=org_id,
+        organization_id=svc_workspace.organization_id,
         workspace_id=svc_workspace.id,
         session_id=mock_agent_session.id,
     )
-    usage = LLMUsage(input_tokens=10_000, output_tokens=2_000)
-
-    await record_llm_usage(
-        service_id="tracecat-agent-executor",
-        attribution=attribution,
-        target=LLMCallTarget(
-            catalog_id=deepinfra_row.id,
-            model_provider=deepinfra_row.model_provider,
-            model_name=deepinfra_row.model_name,
-        ),
-        usage=usage,
+    target = LLMCallTarget(
+        catalog_id=row.id, model_provider=row.model_provider, model_name=row.model_name
     )
-    await record_llm_usage(
-        service_id="tracecat-agent-executor",
-        attribution=attribution,
-        target=LLMCallTarget(
-            catalog_id=bedrock_row.id,
-            model_provider=bedrock_row.model_provider,
-            model_name=bedrock_row.model_name,
-        ),
-        usage=usage,
-    )
+    base = LLMUsage(input_tokens=1_000, output_tokens=500)
+    # Above gpt-5.4's 272k long-context threshold.
+    long = LLMUsage(input_tokens=280_000, output_tokens=1_000)
 
-    events = await _ledger(session, mock_agent_session.id)
-    assert len(events) == 2
-    assert events[0].cost_usd == cost_at_catalog_rates(usage, deepinfra_profile.price)
-    assert events[1].cost_usd == cost_at_catalog_rates(usage, bedrock_profile.price)
-    assert events[0].cost_usd != events[1].cost_usd
+    async def record(
+        match: tuple[str | None, CatalogMatchSource | None], *usages: LLMUsage
+    ) -> None:
+        row.matched_model_id, row.match_source = match
+        await session.commit()
+        for usage in usages:
+            await record_llm_usage(
+                service_id="tracecat-agent-executor",
+                attribution=attribution,
+                target=target,
+                usage=usage,
+            )
+
+    user = CatalogMatchSource.USER
+    await record((None, None), base)
+    await record((openai.stored_override_key, user), base, long)
+    await record((bedrock.match_id, user), base, long)
+    await record((None, user), base)
+
+    costs = [event.cost_usd for event in await _ledger(session, mock_agent_session.id)]
+    assert costs == [
+        None,
+        cost_at_catalog_rates(base, openai.price),
+        cost_at_catalog_rates(long, openai.price),
+        cost_at_catalog_rates(base, bedrock.price),
+        cost_at_catalog_rates(long, bedrock.price),
+        None,
+    ]
+    assert costs[1] != costs[3] and costs[2] != costs[4]

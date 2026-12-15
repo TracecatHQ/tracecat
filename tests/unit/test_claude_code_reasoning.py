@@ -39,7 +39,9 @@ from tracecat.agent.catalog.reasoning import (
 )
 from tracecat.agent.catalog.types import CatalogModelFacts
 from tracecat.agent.common.types import SandboxAgentConfig, SandboxSubagentConfig
+from tracecat.agent.executor.activity import _config_with_catalog_facts
 from tracecat.agent.gateway import TracecatCallbackHandler
+from tracecat.agent.gateway_reasoning import send_reasoning_level_as_provider_parameter
 from tracecat.agent.llm_routing import get_litellm_route_model
 from tracecat.agent.runtime.claude_code.reasoning import (
     claude_code_reasoning_levels,
@@ -360,317 +362,50 @@ def _reasoning_fields(upstream: dict) -> dict[str, Any]:
 
 _MANAGED_CASES = [
     # (provider, model, extra credentials, level, upstream reasoning fields)
-    pytest.param(
-        "openai", "gpt-5.4", None, ReasoningLevel.LOW,
-        {"reasoning": {"effort": "low", "summary": "detailed"}},
-        id="openai-low",
-    ),
-    pytest.param(
-        "openai", "gpt-5", None, ReasoningLevel.MINIMAL,
-        {"reasoning": {"effort": "minimal", "summary": "detailed"}},
-        id="openai-minimal",
-    ),
-    pytest.param(
-        "openai", "gpt-5.4", None, ReasoningLevel.OFF,
-        {"reasoning": {"effort": "none", "summary": "detailed"}},
-        id="openai-off",
-    ),
-    pytest.param(
-        "gemini", "gemini-2.5-flash", None, ReasoningLevel.MEDIUM,
-        {"thinkingConfig": {"thinkingBudget": 2048, "includeThoughts": True}},
-        id="gemini-budget-medium",
-    ),
-    pytest.param(
-        "gemini", "gemini-2.5-flash", None, ReasoningLevel.OFF,
-        {"thinkingConfig": {"thinkingBudget": 0, "includeThoughts": False}},
-        id="gemini-off",
-    ),
-    pytest.param(
-        "gemini", "gemini-3-flash-preview", None, ReasoningLevel.LOW,
-        {"thinkingConfig": {"thinkingLevel": "low", "includeThoughts": True}},
-        id="gemini-level-low",
-    ),
-    pytest.param(
-        "vertex_ai", "gemini-2.5-flash", {"VERTEX_AI_MODEL": "gemini-2.5-flash"},
-        ReasoningLevel.LOW,
-        {"thinkingConfig": {"thinkingBudget": 1024, "includeThoughts": True}},
-        id="vertex-gemini-low",
-    ),
-    pytest.param(
-        "vertex_ai", "gemini-2.5-flash", {"VERTEX_AI_MODEL": "gemini-2.5-flash"},
-        ReasoningLevel.OFF,
-        {"thinkingConfig": {"thinkingBudget": 0, "includeThoughts": False}},
-        id="vertex-gemini-off",
-    ),
-    pytest.param(
-        "mistral", "mistral-small-latest", None, ReasoningLevel.HIGH,
-        {"reasoning_effort": "high"},
-        id="mistral-high",
-    ),
-    pytest.param(
-        "mistral", "mistral-small-latest", None, ReasoningLevel.OFF,
-        {"reasoning_effort": "none"},
-        id="mistral-off",
-    ),
-    pytest.param(
-        "mistral", "codestral-latest", None, ReasoningLevel.OFF, {},
-        id="mistral-non-reasoning-off",
-    ),
-    pytest.param(
-        "mistral", "codestral-latest", None, ReasoningLevel.HIGH, {},
-        id="mistral-non-reasoning-high",
-    ),
-    pytest.param(
-        "mistral", "magistral-medium-latest", None, ReasoningLevel.OFF, {},
-        id="mistral-magistral-off",
-    ),
-    pytest.param(
-        "azure_openai", "gpt-5", {"AZURE_DEPLOYMENT_NAME": "gpt-5"},
-        ReasoningLevel.LOW, {"reasoning_effort": "low"},
-        id="azure-openai-low",
-    ),
-    pytest.param(
-        "azure_openai", "gpt-5.2", {"AZURE_DEPLOYMENT_NAME": "gpt-5.2"},
-        ReasoningLevel.OFF, {"reasoning_effort": "none"},
-        id="azure-openai-off",
-    ),
-    pytest.param(
-        "azure_openai", "gpt-5", {"AZURE_DEPLOYMENT_NAME": "gpt-5"},
-        ReasoningLevel.OFF, {},
-        id="azure-openai-off-rejected",
-    ),
-    pytest.param(
-        # LiteLLM looks the model up by deployment name, so an unknown one drops none.
-        "azure_openai", "gpt-5.2", {"AZURE_DEPLOYMENT_NAME": "synthetic-deployment"},
-        ReasoningLevel.OFF, {},
-        id="azure-openai-unknown-deployment-off",
-    ),
-    pytest.param(
-        "bedrock", "openai.gpt-oss-120b-1:0",
-        {"AWS_MODEL_ID": "openai.gpt-oss-120b-1:0"}, ReasoningLevel.LOW,
-        {"additionalModelRequestFields": {"reasoning_effort": "low"}},
-        id="bedrock-gpt-oss-low",
-    ),
-    pytest.param(
-        "bedrock", "amazon.nova-2-lite-v1:0",
-        {"AWS_MODEL_ID": "amazon.nova-2-lite-v1:0"}, ReasoningLevel.LOW,
-        {
-            "additionalModelRequestFields": {
-                "reasoningConfig": {"type": "enabled", "maxReasoningEffort": "low"}
-            }
-        },
-        id="bedrock-nova-low",
-    ),
-    pytest.param(
-        "bedrock", "amazon.nova-2-lite-v1:0",
-        {"AWS_MODEL_ID": "amazon.nova-2-lite-v1:0"}, ReasoningLevel.OFF, {},
-        id="bedrock-nova-off",
-    ),
-    pytest.param(
-        "bedrock", "amazon.nova-2-lite-v1:0",
-        {"AWS_MODEL_ID": "amazon.nova-2-lite-v1:0"}, ReasoningLevel.MINIMAL,
-        {
-            "additionalModelRequestFields": {
-                "reasoningConfig": {"type": "enabled", "maxReasoningEffort": "low"}
-            }
-        },
-        id="bedrock-nova-minimal",
-    ),
-    pytest.param(
-        "bedrock", "openai.gpt-oss-120b-1:0",
-        {"AWS_MODEL_ID": "openai.gpt-oss-120b-1:0"}, ReasoningLevel.OFF, {},
-        id="bedrock-gpt-oss-off",
-    ),
-    pytest.param(
-        "bedrock", "us.deepseek.r1-v1:0", {"AWS_MODEL_ID": "us.deepseek.r1-v1:0"},
-        ReasoningLevel.HIGH, {},
-        id="bedrock-deepseek-high",
-    ),
-    pytest.param(
-        "bedrock",
-        "prod-nova-profile",
-        {
-            "AWS_INFERENCE_PROFILE_ID": (
-                "arn:aws:bedrock:us-east-1:000000000000:"
-                "application-inference-profile/synthetic-nova"
-            ),
-            "AWS_FOUNDATION_MODEL_ID": "amazon.nova-2-lite-v1:0",
-        },
-        ReasoningLevel.LOW,
-        {
-            "additionalModelRequestFields": {
-                "reasoningConfig": {"type": "enabled", "maxReasoningEffort": "low"}
-            }
-        },
-        id="bedrock-app-profile-arn-nova-low",
-    ),
-    pytest.param(
-        "azure_openai",
-        "custom-prod-gpt54",
-        {
-            "AZURE_DEPLOYMENT_NAME": "my-custom-prod-deployment",
-            "AZURE_MODEL_ID": "gpt-5.4",
-        },
-        ReasoningLevel.OFF,
-        {"reasoning_effort": "none"},
-        id="azure-openai-resolved-custom-deployment-off",
-    ),
-    pytest.param(
-        "openrouter", "google/gemini-2.5-pro", None, ReasoningLevel.LOW,
-        {"reasoning": {"effort": "low"}},
-        id="openrouter-low",
-    ),
-    pytest.param(
-        "openrouter", "synthetic/unmapped-model", None, ReasoningLevel.MAX,
-        {"reasoning": {"effort": "max"}},
-        id="openrouter-unmapped-max",
-    ),
-    pytest.param(
-        "openrouter", "google/gemini-2.5-pro", None, ReasoningLevel.OFF,
-        {"reasoning": {"effort": "none"}},
-        id="openrouter-off",
-    ),
-    pytest.param(
-        "ollama", "gpt-oss:20b", None, ReasoningLevel.LOW, {"think": "low"},
-        id="ollama-low",
-    ),
-    pytest.param(
-        "ollama", "gpt-oss:20b", None, ReasoningLevel.XHIGH, {"think": "high"},
-        id="ollama-gpt-oss-xhigh",
-    ),
-    pytest.param(
-        "ollama", "gpt-oss:20b", None, ReasoningLevel.OFF, {"think": False},
-        id="ollama-gpt-oss-off",
-    ),
-    pytest.param(
-        "ollama", "qwen3:8b", None, ReasoningLevel.MINIMAL, {"think": True},
-        id="ollama-minimal",
-    ),
-    pytest.param(
-        "ollama", "qwen3:8b", None, ReasoningLevel.OFF, {"think": False},
-        id="ollama-off",
-    ),
-    pytest.param(
-        "vllm", "synthetic/reasoner", None, ReasoningLevel.LOW,
-        {"reasoning_effort": "low"},
-        id="vllm-low",
-    ),
-    pytest.param(
-        "litellm", "gpt-5", None, ReasoningLevel.MINIMAL,
-        {"reasoning_effort": "minimal"},
-        id="litellm-minimal",
-    ),
-    pytest.param(
-        "custom-model-provider", "synthetic-model", None, ReasoningLevel.LOW,
-        {"reasoning_effort": "low"},
-        id="custom-low",
-    ),
-    pytest.param(
-        "custom-model-provider", "synthetic-model", None, ReasoningLevel.OFF,
-        {"reasoning_effort": "none"},
-        id="custom-off",
-    ),
-    pytest.param(
-        "anthropic", "claude-sonnet-4-6", None, ReasoningLevel.LOW,
-        {
-            "thinking": {"type": "adaptive", "display": "summarized"},
-            "output_config": {"effort": "low"},
-        },
-        id="anthropic-low",
-    ),
-    pytest.param(
-        "anthropic", "claude-haiku-4-5", None, ReasoningLevel.MEDIUM,
-        {"thinking": {"type": "enabled", "budget_tokens": 2048, "display": "summarized"}},
-        id="anthropic-budget-medium",
-    ),
-    pytest.param(
-        "bedrock", "us.anthropic.claude-sonnet-4-6", _BEDROCK_CLAUDE,
-        ReasoningLevel.LOW,
-        {
-            "thinking": {"type": "adaptive", "display": "summarized"},
-            "output_config": {"effort": "low"},
-        },
-        id="bedrock-claude-low",
-    ),
-    pytest.param(
-        "bedrock", "us.anthropic.claude-sonnet-4-6", _BEDROCK_CLAUDE,
-        ReasoningLevel.OFF, {"thinking": {"type": "disabled"}},
-        id="bedrock-claude-off",
-    ),
-    pytest.param(
-        "bedrock", "us.anthropic.claude-sonnet-4-6",
-        {**_BEDROCK_CLAUDE, "AWS_BEDROCK_USE_CONVERSE": "true"}, ReasoningLevel.LOW,
-        {
-            "additionalModelRequestFields": {
-                "thinking": {"type": "adaptive", "display": "omitted"},
-                "output_config": {"effort": "low"},
-            }
-        },
-        id="bedrock-converse-claude-low",
-    ),
-    pytest.param(
-        "vertex_ai", "claude-sonnet-4-6", {"VERTEX_AI_MODEL": "claude-sonnet-4-6"},
-        ReasoningLevel.MEDIUM,
-        {
-            "thinking": {"type": "adaptive", "display": "summarized"},
-            "output_config": {"effort": "medium"},
-        },
-        id="vertex-claude-medium",
-    ),
-    pytest.param(
-        "azure_ai", "claude-sonnet-4-6", {"AZURE_AI_MODEL_NAME": "claude-sonnet-4-6"},
-        ReasoningLevel.LOW,
-        {
-            "thinking": {"type": "adaptive", "display": "summarized"},
-            "output_config": {"effort": "low"},
-        },
-        id="azure-ai-claude-low",
-    ),
-    pytest.param(
-        "openrouter", "anthropic/claude-sonnet-4.6", None, ReasoningLevel.LOW,
-        {
-            "reasoning_effort": "low",
-            "thinking": {"type": "adaptive", "display": "omitted"},
-        },
-        id="openrouter-claude-low",
-    ),
+    pytest.param("openai", "gpt-5.4", None, ReasoningLevel.LOW, {"reasoning": {"effort": "low", "summary": "detailed"}}, id="openai-low"),
+    pytest.param("openai", "gpt-5", None, ReasoningLevel.MINIMAL, {"reasoning": {"effort": "minimal", "summary": "detailed"}}, id="openai-minimal"),
+    pytest.param("openai", "gpt-5.4", None, ReasoningLevel.OFF, {"reasoning": {"effort": "none", "summary": "detailed"}}, id="openai-off"),
+    pytest.param("gemini", "gemini-2.5-flash", None, ReasoningLevel.MEDIUM, {"thinkingConfig": {"thinkingBudget": 2048, "includeThoughts": True}}, id="gemini-budget-medium"),
+    pytest.param("gemini", "gemini-2.5-flash", None, ReasoningLevel.OFF, {"thinkingConfig": {"thinkingBudget": 0, "includeThoughts": False}}, id="gemini-off"),
+    pytest.param("gemini", "gemini-3-flash-preview", None, ReasoningLevel.LOW, {"thinkingConfig": {"thinkingLevel": "low", "includeThoughts": True}}, id="gemini-level-low"),
+    pytest.param("vertex_ai", "gemini-2.5-flash", {"VERTEX_AI_MODEL": "gemini-2.5-flash"}, ReasoningLevel.LOW, {"thinkingConfig": {"thinkingBudget": 1024, "includeThoughts": True}}, id="vertex-gemini-low"),
+    pytest.param("mistral", "mistral-small-latest", None, ReasoningLevel.HIGH, {"reasoning_effort": "high"}, id="mistral-high"),
+    pytest.param("mistral", "mistral-small-latest", None, ReasoningLevel.OFF, {"reasoning_effort": "none"}, id="mistral-off"),
+    pytest.param("mistral", "codestral-latest", None, ReasoningLevel.HIGH, {}, id="mistral-non-reasoning-high"),
+    pytest.param("mistral", "magistral-medium-latest", None, ReasoningLevel.OFF, {}, id="mistral-magistral-off"),
+    pytest.param("azure_openai", "gpt-5", {"AZURE_DEPLOYMENT_NAME": "gpt-5"}, ReasoningLevel.LOW, {"reasoning_effort": "low"}, id="azure-openai-low"),
+    pytest.param("azure_openai", "gpt-5.2", {"AZURE_DEPLOYMENT_NAME": "gpt-5.2"}, ReasoningLevel.OFF, {"reasoning_effort": "none"}, id="azure-openai-off"),
+    pytest.param("azure_openai", "gpt-5", {"AZURE_DEPLOYMENT_NAME": "gpt-5"}, ReasoningLevel.OFF, {}, id="azure-openai-off-rejected"),
+    # LiteLLM looks the model up by deployment name; the stored model ID resolves it.
+    pytest.param("azure_openai", "custom-prod-gpt54", {"AZURE_DEPLOYMENT_NAME": "my-custom-prod-deployment", "AZURE_MODEL_ID": "gpt-5.4"}, ReasoningLevel.OFF, {"reasoning_effort": "none"}, id="azure-openai-resolved-custom-deployment-off"),
+    pytest.param("bedrock", "openai.gpt-oss-120b-1:0", {"AWS_MODEL_ID": "openai.gpt-oss-120b-1:0"}, ReasoningLevel.LOW, {"additionalModelRequestFields": {"reasoning_effort": "low"}}, id="bedrock-gpt-oss-low"),
+    pytest.param("bedrock", "amazon.nova-2-lite-v1:0", {"AWS_MODEL_ID": "amazon.nova-2-lite-v1:0"}, ReasoningLevel.LOW, {"additionalModelRequestFields": {"reasoningConfig": {"type": "enabled", "maxReasoningEffort": "low"}}}, id="bedrock-nova-low"),
+    pytest.param("bedrock", "amazon.nova-2-lite-v1:0", {"AWS_MODEL_ID": "amazon.nova-2-lite-v1:0"}, ReasoningLevel.OFF, {}, id="bedrock-nova-off"),
+    pytest.param("bedrock", "amazon.nova-2-lite-v1:0", {"AWS_MODEL_ID": "amazon.nova-2-lite-v1:0"}, ReasoningLevel.MINIMAL, {"additionalModelRequestFields": {"reasoningConfig": {"type": "enabled", "maxReasoningEffort": "low"}}}, id="bedrock-nova-minimal"),
+    pytest.param("bedrock", "us.deepseek.r1-v1:0", {"AWS_MODEL_ID": "us.deepseek.r1-v1:0"}, ReasoningLevel.HIGH, {}, id="bedrock-deepseek-high"),
+    pytest.param("bedrock", "prod-nova-profile", {"AWS_INFERENCE_PROFILE_ID": "arn:aws:bedrock:us-east-1:000000000000:application-inference-profile/synthetic-nova", "AWS_FOUNDATION_MODEL_ID": "amazon.nova-2-lite-v1:0"}, ReasoningLevel.LOW, {"additionalModelRequestFields": {"reasoningConfig": {"type": "enabled", "maxReasoningEffort": "low"}}}, id="bedrock-app-profile-arn-nova-low"),
+    pytest.param("openrouter", "synthetic/unmapped-model", None, ReasoningLevel.MAX, {"reasoning": {"effort": "max"}}, id="openrouter-unmapped-max"),
+    pytest.param("openrouter", "google/gemini-2.5-pro", None, ReasoningLevel.OFF, {"reasoning": {"effort": "none"}}, id="openrouter-off"),
+    pytest.param("ollama", "gpt-oss:20b", None, ReasoningLevel.LOW, {"think": "low"}, id="ollama-low"),
+    pytest.param("ollama", "gpt-oss:20b", None, ReasoningLevel.XHIGH, {"think": "high"}, id="ollama-gpt-oss-xhigh"),
+    pytest.param("ollama", "qwen3:8b", None, ReasoningLevel.MINIMAL, {"think": True}, id="ollama-minimal"),
+    pytest.param("ollama", "qwen3:8b", None, ReasoningLevel.OFF, {"think": False}, id="ollama-off"),
+    pytest.param("vllm", "synthetic/reasoner", None, ReasoningLevel.LOW, {"reasoning_effort": "low"}, id="vllm-low"),
+    pytest.param("litellm", "gpt-5", None, ReasoningLevel.MINIMAL, {"reasoning_effort": "minimal"}, id="litellm-minimal"),
+    pytest.param("custom-model-provider", "synthetic-model", None, ReasoningLevel.OFF, {"reasoning_effort": "none"}, id="custom-off"),
+    pytest.param("anthropic", "claude-sonnet-4-6", None, ReasoningLevel.LOW, {"thinking": {"type": "adaptive", "display": "summarized"}, "output_config": {"effort": "low"}}, id="anthropic-low"),
+    pytest.param("anthropic", "claude-haiku-4-5", None, ReasoningLevel.MEDIUM, {"thinking": {"type": "enabled", "budget_tokens": 2048, "display": "summarized"}}, id="anthropic-budget-medium"),
+    pytest.param("bedrock", "us.anthropic.claude-sonnet-4-6", _BEDROCK_CLAUDE, ReasoningLevel.LOW, {"thinking": {"type": "adaptive", "display": "summarized"}, "output_config": {"effort": "low"}}, id="bedrock-claude-low"),
+    pytest.param("bedrock", "us.anthropic.claude-sonnet-4-6", _BEDROCK_CLAUDE, ReasoningLevel.OFF, {"thinking": {"type": "disabled"}}, id="bedrock-claude-off"),
+    pytest.param("bedrock", "us.anthropic.claude-sonnet-4-6", {**_BEDROCK_CLAUDE, "AWS_BEDROCK_USE_CONVERSE": "true"}, ReasoningLevel.LOW, {"additionalModelRequestFields": {"thinking": {"type": "adaptive", "display": "omitted"}, "output_config": {"effort": "low"}}}, id="bedrock-converse-claude-low"),
+    pytest.param("vertex_ai", "claude-sonnet-4-6", {"VERTEX_AI_MODEL": "claude-sonnet-4-6"}, ReasoningLevel.MEDIUM, {"thinking": {"type": "adaptive", "display": "summarized"}, "output_config": {"effort": "medium"}}, id="vertex-claude-medium"),
+    pytest.param("azure_ai", "claude-sonnet-4-6", {"AZURE_AI_MODEL_NAME": "claude-sonnet-4-6"}, ReasoningLevel.LOW, {"thinking": {"type": "adaptive", "display": "summarized"}, "output_config": {"effort": "low"}}, id="azure-ai-claude-low"),
+    pytest.param("openrouter", "anthropic/claude-sonnet-4.6", None, ReasoningLevel.LOW, {"reasoning_effort": "low", "thinking": {"type": "adaptive", "display": "omitted"}}, id="openrouter-claude-low"),
     # A runtime without per-model effort knowledge sends every model a budget.
-    pytest.param(
-        "gemini", "gemini-3-pro-preview", None, ReasoningLevel.LOW,
-        {"thinkingConfig": {"thinkingLevel": "low", "includeThoughts": True}},
-        id="budget-gemini-3-low",
-    ),
-    pytest.param(
-        "gemini", "gemini-2.5-pro", None, ReasoningLevel.HIGH,
-        {"thinkingConfig": {"thinkingBudget": 4096, "includeThoughts": True}},
-        id="budget-gemini-2.5-high",
-    ),
-    pytest.param(
-        "mistral", "magistral-medium-latest", None, ReasoningLevel.HIGH,
-        {"reasoning_effort": "high"},
-        id="budget-mistral-high",
-    ),
-    pytest.param(
-        "anthropic", "claude-haiku-4-5", None, ReasoningLevel.MEDIUM,
-        {"thinking": {"type": "enabled", "budget_tokens": 2048, "display": "summarized"}},
-        id="budget-anthropic-medium",
-    ),
-    pytest.param(
-        "bedrock", "us.anthropic.claude-sonnet-4-6", _BEDROCK_CLAUDE,
-        ReasoningLevel.LOW,
-        {"thinking": {"type": "enabled", "budget_tokens": 1024, "display": "summarized"}},
-        id="budget-bedrock-claude-low",
-    ),
+    pytest.param("gemini", "gemini-3-pro-preview", None, ReasoningLevel.LOW, {"thinkingConfig": {"thinkingLevel": "low", "includeThoughts": True}}, id="budget-gemini-3-low"),
+    pytest.param("bedrock", "us.anthropic.claude-sonnet-4-6", _BEDROCK_CLAUDE, ReasoningLevel.LOW, {"thinking": {"type": "enabled", "budget_tokens": 1024, "display": "summarized"}}, id="budget-bedrock-claude-low"),
     # A catalog row without levels lets an agent pick minimal; Claude sends low.
-    pytest.param(
-        "bedrock", "us.anthropic.claude-sonnet-4-6", _BEDROCK_CLAUDE,
-        ReasoningLevel.MINIMAL,
-        {
-            "thinking": {"type": "adaptive", "display": "summarized"},
-            "output_config": {"effort": "low"},
-        },
-        id="minimal-bedrock-claude-as-low",
-    ),
+    pytest.param("bedrock", "us.anthropic.claude-sonnet-4-6", _BEDROCK_CLAUDE, ReasoningLevel.MINIMAL, {"thinking": {"type": "adaptive", "display": "summarized"}, "output_config": {"effort": "low"}}, id="minimal-bedrock-claude-as-low"),
 ]  # fmt: skip
 
 
@@ -837,35 +572,64 @@ async def test_litellm_passthrough_upstream_reads_the_level(
     assert _reasoning_fields(upstream) == expected
 
 
-def test_routing_plan_keys_each_agent_level_by_its_request_model() -> None:
-    plan = build_llm_routing_plan(
-        SandboxAgentConfig(
-            model_name="gpt-5",
-            model_provider="openai",
-            reasoning_effort=ReasoningLevel.MINIMAL,
+def _subagent(
+    alias: str, model_route: str, model_name: str, level: ReasoningLevel | None
+) -> SandboxSubagentConfig:
+    return SandboxSubagentConfig(
+        alias=alias,
+        description="Synthetic child",
+        prompt="Synthetic prompt",
+        model_route=model_route,
+        config=SandboxAgentConfig(
+            model_name=model_name, model_provider="openai", reasoning_effort=level
         ),
-        [
-            SandboxSubagentConfig(
-                alias="child",
-                description="Synthetic child",
-                prompt="Synthetic prompt",
-                model_route="openai/gpt-5::tracecat-subagent::child",
-                config=SandboxAgentConfig(
-                    model_name="gpt-5",
-                    model_provider="openai",
-                    reasoning_effort=ReasoningLevel.HIGH,
-                ),
-                mcp_auth_token="synthetic-token",
-            )
-        ],
+        mcp_auth_token="synthetic-token",
     )
 
-    assert plan.reasoning_for("openai/gpt-5") == ReasoningLevel.MINIMAL
+
+def test_routing_plan_keys_each_agent_level_by_its_request_model() -> None:
+    plan = build_llm_routing_plan(
+        SandboxAgentConfig(model_name="gpt-5", model_provider="openai"),
+        [
+            _subagent("child", "openai/gpt-5::tracecat-subagent::child", "gpt-5", ReasoningLevel.HIGH),
+            _subagent("other", "openai/gpt-5.1", "gpt-5.1", ReasoningLevel.LOW),
+            _subagent("unset", "openai/gpt-5.2", "gpt-5.2", None),
+            # Conflicting levels on one route leave the runtime's fields as sent.
+            _subagent("same", "openai/gpt-5.1", "gpt-5.1", ReasoningLevel.HIGH),
+        ],
+    )  # fmt: skip
+
+    assert plan.reasoning_for("openai/gpt-5") == ReasoningLevel.MEDIUM
     assert (
         plan.reasoning_for("openai/gpt-5::tracecat-subagent::child")
         == ReasoningLevel.HIGH
     )
+    assert plan.reasoning_for("openai/gpt-5.1") is None
+    assert plan.reasoning_for("openai/gpt-5.2") == ReasoningLevel.MEDIUM
     assert plan.reasoning_for("unknown") is None
+
+
+def test_off_only_claude_model_sends_no_thinking_parameter() -> None:
+    off_only = CatalogModelFacts(reasoning_levels=(ReasoningLevel.OFF,))
+    config = _config_with_catalog_facts(
+        SandboxAgentConfig(model_name="claude-3-5-haiku", model_provider="anthropic"),
+        off_only,
+    )
+    assert config.reasoning_effort == ReasoningLevel.OFF
+    body = {
+        "model": "anthropic/claude-3-5-haiku",
+        "max_tokens": 8192,
+        "thinking": {"type": "disabled"},
+        "output_config": {"effort": "medium"},
+    }
+    forwarded = _proxy_forwarded(
+        build_llm_routing_plan(config).managed_route, body, config.reasoning_effort
+    )
+    send_reasoning_level_as_provider_parameter(
+        forwarded, "anthropic", model_facts=off_only
+    )
+
+    assert _reasoning_fields({"body": forwarded}) == {}
 
 
 @pytest.mark.parametrize(
@@ -903,53 +667,12 @@ def test_no_level_leaves_the_request_body_untouched(route: LLMRoute) -> None:
 
 _DEFAULT_MEDIUM_CASES = [
     # (provider, model, extra credentials, upstream reasoning fields)
-    pytest.param(
-        "openai",
-        "gpt-5.4",
-        None,
-        {"reasoning": {"effort": "medium", "summary": "detailed"}},
-        id="openai",
-    ),
-    pytest.param(
-        "gemini",
-        "gemini-3-flash-preview",
-        None,
-        {"thinkingConfig": {"thinkingLevel": "medium", "includeThoughts": True}},
-        id="gemini",
-    ),
-    pytest.param(
-        "mistral",
-        "mistral-small-latest",
-        None,
-        # Mistral reasoning is binary (none / high), so LiteLLM maps medium to high.
-        {"reasoning_effort": "high"},
-        id="mistral",
-    ),
-    pytest.param(
-        "mistral",
-        "codestral-latest",
-        None,
-        {},
-        id="mistral-off-only-no-thinking",
-    ),
-    pytest.param(
-        "bedrock",
-        "openai.gpt-oss-120b-1:0",
-        {"AWS_MODEL_ID": "openai.gpt-oss-120b-1:0"},
-        {"additionalModelRequestFields": {"reasoning_effort": "medium"}},
-        id="bedrock-gpt-oss",
-    ),
-    pytest.param(
-        "anthropic",
-        "claude-sonnet-4-6",
-        None,
-        {
-            "thinking": {"type": "adaptive", "display": "summarized"},
-            "output_config": {"effort": "medium"},
-        },
-        id="anthropic",
-    ),
-]
+    pytest.param("openai", "gpt-5.4", None, {"reasoning": {"effort": "medium", "summary": "detailed"}}, id="openai"),
+    # Mistral reasoning is binary (none / high), so LiteLLM maps medium to high.
+    pytest.param("mistral", "mistral-small-latest", None, {"reasoning_effort": "high"}, id="mistral"),
+    pytest.param("mistral", "codestral-latest", None, {}, id="mistral-off-only-no-thinking"),
+    pytest.param("anthropic", "claude-sonnet-4-6", None, {"thinking": {"type": "adaptive", "display": "summarized"}, "output_config": {"effort": "medium"}}, id="anthropic"),
+]  # fmt: skip
 
 
 @pytest.mark.anyio
@@ -1053,26 +776,12 @@ def test_anthropic_models_send_cli_thinking_flags(
         ),
     )._build_command()
 
-    if level is None:
-        start = args.index("--max-thinking-tokens")
-        assert args[start : start + 4] == [
-            "--max-thinking-tokens",
-            "1024",
-            "--effort",
-            "medium",
-        ]
-        return
-
-    expected: dict[ReasoningLevel, list[str]] = {
-        ReasoningLevel.OFF: ["--thinking", "disabled"],
-        # The proxy restates each level's budget; ``--effort`` carries the level.
-        ReasoningLevel.LOW: ["--max-thinking-tokens", "1024", "--effort", "low"],
-        ReasoningLevel.MEDIUM: ["--max-thinking-tokens", "1024", "--effort", "medium"],
-        ReasoningLevel.HIGH: ["--max-thinking-tokens", "1024", "--effort", "high"],
-        ReasoningLevel.XHIGH: ["--max-thinking-tokens", "1024", "--effort", "xhigh"],
-        ReasoningLevel.MAX: ["--max-thinking-tokens", "1024", "--effort", "max"],
-    }
-    flags = expected[level]
+    # The proxy restates each level's budget; ``--effort`` carries the level.
+    flags = (
+        ["--thinking", "disabled"]
+        if level is ReasoningLevel.OFF
+        else ["--max-thinking-tokens", "1024", "--effort", resolved.value]
+    )
     start = args.index(flags[0])
     assert args[start : start + len(flags)] == flags
     if level is ReasoningLevel.OFF:

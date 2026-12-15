@@ -27,7 +27,7 @@ from tracecat.agent.executor.activity import (
 )
 from tracecat.agent.types import AgentConfig
 from tracecat.auth.types import Role
-from tracecat.db.models import AgentCatalog, Organization
+from tracecat.db.models import AgentCatalog
 
 OFF, MINIMAL, LOW, MEDIUM, HIGH, XHIGH, MAX = ReasoningLevel
 CLAUDE_CODE_LEVELS = frozenset(ReasoningLevel) - {MINIMAL}
@@ -103,28 +103,21 @@ def test_resolve_reasoning_effort_fallback_and_warnings(
 
 
 @pytest.mark.parametrize(
-    ("requested", "supported", "model_default", "expected"),
+    ("requested", "supported", "expected"),
     [
-        # No level requested defaults to medium, rounded to nearest supported level.
-        (None, (OFF, LOW, MEDIUM, HIGH), HIGH, MEDIUM),
-        (None, None, MEDIUM, MEDIUM),
-        (None, (OFF, LOW, MEDIUM), XHIGH, MEDIUM),
-        (None, (OFF, HIGH), HIGH, HIGH),
-        (None, (LOW, HIGH), None, LOW),
-        # Off-only / non-reasoning models stay off.
-        (None, (OFF,), HIGH, OFF),
-        (None, (OFF,), None, OFF),
-        # Unknown levels default to medium.
-        (None, None, None, MEDIUM),
-        # An explicit level ignores the default.
-        (LOW, (OFF, LOW, MEDIUM, HIGH), HIGH, LOW),
-        (MAX, (OFF, LOW, HIGH), LOW, HIGH),
+        # No level requested defaults to medium, rounded to a supported level.
+        (None, (OFF, LOW, MEDIUM, HIGH), MEDIUM),
+        (None, None, MEDIUM),
+        (None, (OFF, HIGH), HIGH),
+        (None, (LOW, HIGH), LOW),
+        # Off-only models stay off.
+        (None, (OFF,), OFF),
+        (LOW, (OFF, LOW, MEDIUM, HIGH), LOW),
     ],
 )
 def test_unset_reasoning_effort_defaults_to_medium_rounded_to_supported(
     requested: ReasoningLevel | None,
     supported: tuple[ReasoningLevel, ...] | None,
-    model_default: ReasoningLevel | None,
     expected: ReasoningLevel,
 ) -> None:
     config = _config_with_catalog_facts(
@@ -198,12 +191,9 @@ def _catalog_row(
     *,
     model_name: str,
     model_provider: str = "openai",
-    default_level: str | None = None,
     extra_metadata: dict[str, object] | None = None,
 ) -> AgentCatalog:
     metadata: dict[str, object] = {"reasoning_levels": levels, **(extra_metadata or {})}
-    if default_level is not None:
-        metadata["default_reasoning_level"] = default_level
     return AgentCatalog(
         organization_id=organization_id,
         model_provider=model_provider,
@@ -253,103 +243,6 @@ def _executor_for(
     )
 
 
-@pytest.mark.anyio
-@pytest.mark.usefixtures("db")
-@pytest.mark.usefixtures("catalog_lookup_session")
-async def test_load_selected_model_facts_reads_visible_reasoning_levels(
-    session: AsyncSession,
-    svc_organization: Organization,
-) -> None:
-    other_org = Organization(
-        id=uuid.uuid4(), name="Other", slug=f"other-{uuid.uuid4().hex[:8]}"
-    )
-    session.add(other_org)
-    await session.flush()
-    platform_row = _catalog_row(None, ["minimal", "low", "high"], model_name="gpt")
-    org_row = _catalog_row(svc_organization.id, ["off", "high"], model_name="org")
-    foreign_row = _catalog_row(other_org.id, ["max"], model_name="foreign")
-    session.add_all([platform_row, org_row, foreign_row])
-    await session.flush()
-
-    async def load(row: AgentCatalog, *, by_id: bool) -> object:
-        selection = SandboxAgentConfig(
-            model_provider=row.model_provider,
-            model_name=row.model_name,
-            catalog_id=row.id if by_id else None,
-        )
-        [facts] = await model_lookup.load_selected_model_facts(
-            svc_organization.id, [selection]
-        )
-        return facts.reasoning_levels
-
-    assert await load(platform_row, by_id=True) == (MINIMAL, LOW, HIGH)
-    # Legacy configs without a catalog id read the platform row.
-    assert await load(platform_row, by_id=False) == (MINIMAL, LOW, HIGH)
-    assert await load(org_row, by_id=True) == (OFF, HIGH)
-    # Org rows are not platform rows, and other orgs' rows are invisible.
-    assert await load(org_row, by_id=False) is None
-    assert await load(foreign_row, by_id=True) is None
-
-
-@pytest.mark.anyio
-@pytest.mark.usefixtures("db")
-@pytest.mark.usefixtures("catalog_lookup_session")
-async def test_executor_resolves_root_and_subagent_efforts(
-    session: AsyncSession,
-    svc_role: Role,
-    warning_caplog: pytest.LogCaptureFixture,
-) -> None:
-    # gpt-5 cannot turn reasoning off.
-    root_row = _catalog_row(
-        None, ["minimal", "low", "medium", "high"], model_name="gpt-5"
-    )
-    subagent_row = _catalog_row(
-        None, ["off", "minimal", "low", "medium", "high"], model_name="gpt-5.1"
-    )
-    session.add_all([root_row, subagent_row])
-    await session.flush()
-
-    executor = _executor_for(
-        svc_role,
-        root_row=root_row,
-        subagent_row=subagent_row,
-        root_effort=OFF,
-        subagent_effort=MAX,
-    )
-    payload = await executor._with_catalog_model_facts(
-        executor._build_runtime_init_payload()
-    )
-
-    assert payload.config.reasoning_effort == MINIMAL
-    assert payload.subagents[0].config.reasoning_effort == HIGH
-    assert len(warning_caplog.records) == 2
-
-
-@pytest.mark.anyio
-@pytest.mark.usefixtures("db")
-@pytest.mark.usefixtures("catalog_lookup_session")
-async def test_executor_resolves_default_medium_efforts(
-    session: AsyncSession,
-    svc_role: Role,
-) -> None:
-    # Unset reasoning_effort defaults to medium, rounded to the nearest supported level.
-    root_row = _catalog_row(
-        None, ["low", "medium", "high"], model_name="gpt-5", default_level="xhigh"
-    )
-    subagent_row = _catalog_row(None, ["low", "high"], model_name="gpt-5.1")
-    session.add_all([root_row, subagent_row])
-    await session.flush()
-
-    executor = _executor_for(svc_role, root_row=root_row, subagent_row=subagent_row)
-    payload = await executor._with_catalog_model_facts(
-        executor._build_runtime_init_payload()
-    )
-
-    assert payload.config.reasoning_effort == MEDIUM
-    # Without medium, rounds down to nearest lower supported level (low).
-    assert payload.subagents[0].config.reasoning_effort == LOW
-
-
 _SYNTHETIC_PROFILE_ARN = (
     "arn:aws:bedrock:us-east-1:000000000000:application-inference-profile/synthetic"
 )
@@ -387,9 +280,10 @@ def test_catalog_target_model_name(
 @pytest.mark.anyio
 @pytest.mark.usefixtures("db")
 @pytest.mark.usefixtures("catalog_lookup_session")
-async def test_executor_classes_cloud_rows_by_their_target(
+async def test_executor_resolves_efforts_by_each_rows_target(
     session: AsyncSession,
     svc_role: Role,
+    warning_caplog: pytest.LogCaptureFixture,
 ) -> None:
     levels = ["minimal", "low", "medium", "high"]
     bedrock_claude = _catalog_row(
@@ -416,8 +310,8 @@ async def test_executor_classes_cloud_rows_by_their_target(
         svc_role,
         root_row=bedrock_claude,
         subagent_row=vertex_gemini,
-        root_effort=MINIMAL,
-        subagent_effort=MINIMAL,
+        root_effort=OFF,
+        subagent_effort=MAX,
     )
     payload = await executor._with_catalog_model_facts(
         executor._build_runtime_init_payload()
@@ -426,9 +320,10 @@ async def test_executor_classes_cloud_rows_by_their_target(
     root, [subagent] = payload.config, payload.subagents
     assert root.target_model_name == "anthropic.claude-sonnet-4-5-20250929-v1:0"
     assert subagent.config.target_model_name == "gemini-3-flash-preview"
-    # Claude Code cannot send minimal to Claude; Gemini takes it.
+    # Claude cannot turn reasoning off and Claude Code has no minimal for it.
     assert root.reasoning_effort == LOW
-    assert subagent.config.reasoning_effort == MINIMAL
+    assert subagent.config.reasoning_effort == HIGH
+    assert len(warning_caplog.records) == 2
 
 
 def test_registry_reasoning_effort_matches_levels() -> None:

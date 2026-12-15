@@ -86,23 +86,45 @@ _TIER_KEYS = {
     "input_cost_per_token_above_128k_tokens_priority": 9e-6,
     "cache_creation_input_token_cost_above_1hr_above_128k_tokens": 9e-6,
 }
+_TIER_200K = {
+    "input_cost_per_token_above_200k_tokens": 2e-6,
+    "output_cost_per_token_above_200k_tokens": 4e-6,
+}
+_CACHE_ONLY_TIER = {
+    "input_cost_per_token": 3e-6,
+    "output_cost_per_token": 15e-6,
+    "input_cost_per_token_above_200k_tokens": 6e-6,
+}
+_REASONING = LLMUsage(input_tokens=200_001, output_tokens=100, reasoning_tokens=60)
 
 
-def test_cost_applies_tier_rates_and_falls_back_missing_tier_fields_to_base() -> None:
-    metadata = {**_BASE, **_TIER_KEYS}
-    at_threshold = LLMUsage(
-        input_tokens=127_000, output_tokens=10, cache_read_tokens=1_000
-    )
-    above = LLMUsage(input_tokens=127_001, output_tokens=10, cache_read_tokens=1_000)
-
-    # At threshold: base rates; missing base cache_read falls back to base input rate.
-    assert cost_at_catalog_rates(at_threshold, metadata) == (
-        128_000 * Decimal("1e-6") + 10 * Decimal("2e-6")
-    )
-    # Above threshold: tier input + tier cache_read, base output (no tier output key).
-    assert cost_at_catalog_rates(above, metadata) == (
-        127_001 * Decimal("3e-6") + 1_000 * Decimal("3e-7") + 10 * Decimal("2e-6")
-    )
+@pytest.mark.parametrize(
+    ("metadata", "usage", "expected"),
+    [
+        # At the threshold: base rates; a missing cache-read rate follows input.
+        pytest.param({**_BASE, **_TIER_KEYS}, LLMUsage(input_tokens=127_000, output_tokens=10, cache_read_tokens=1_000),
+                     128_000 * Decimal("1e-6") + 10 * Decimal("2e-6"), id="at-threshold"),
+        # Above: tier input and cache-read rates, base output (no tier output key).
+        pytest.param({**_BASE, **_TIER_KEYS}, LLMUsage(input_tokens=127_001, output_tokens=10, cache_read_tokens=1_000),
+                     127_001 * Decimal("3e-6") + 1_000 * Decimal("3e-7") + 10 * Decimal("2e-6"), id="above-threshold"),
+        pytest.param({**_BASE, "output_cost_per_token_above_200k_tokens": 4e-6}, LLMUsage(input_tokens=200_001, output_tokens=10),
+                     200_001 * Decimal("1e-6") + 10 * Decimal("2e-6"), id="threshold-without-input-rate-ignored"),
+        pytest.param({**_BASE, "input_cost_per_token_above_200k_tokens": -1e-6, "output_cost_per_token_above_200k_tokens": float("nan")},
+                     LLMUsage(input_tokens=200_001, output_tokens=10), 200_001 * Decimal("1e-6") + 10 * Decimal("2e-6"), id="invalid-tier-rates-ignored"),
+        # Cache tokens without cache rates follow the input rate in effect.
+        pytest.param(_CACHE_ONLY_TIER, LLMUsage(input_tokens=100_000, cache_read_tokens=10, cache_write_tokens=20), 100_030 * Decimal("3e-6"), id="cache-below"),
+        pytest.param(_CACHE_ONLY_TIER, LLMUsage(input_tokens=200_000, cache_read_tokens=10, cache_write_tokens=20), 200_030 * Decimal("6e-6"), id="cache-above"),
+        pytest.param({**_BASE, **_TIER_200K, "output_cost_per_reasoning_token": 5e-6, "output_cost_per_reasoning_token_above_200k_tokens": 10e-6}, _REASONING,
+                     200_001 * Decimal("2e-6") + 40 * Decimal("4e-6") + 60 * Decimal("10e-6"), id="tier-reasoning-rate"),
+        pytest.param({**_BASE, **_TIER_200K, "output_cost_per_reasoning_token": 5e-6}, _REASONING,
+                     200_001 * Decimal("2e-6") + 40 * Decimal("4e-6") + 60 * Decimal("5e-6"), id="base-reasoning-rate-above-threshold"),
+        pytest.param({**_BASE, **_TIER_200K}, _REASONING, 200_001 * Decimal("2e-6") + 100 * Decimal("4e-6"), id="no-reasoning-rate"),
+    ],
+)  # fmt: skip
+def test_cost_at_catalog_rates(
+    metadata: dict[str, Any], usage: LLMUsage, expected: Decimal
+) -> None:
+    assert cost_at_catalog_rates(usage, metadata) == expected
 
 
 def test_cost_rejects_metadata_with_two_thresholds_and_logs_debug(
@@ -133,81 +155,3 @@ def test_is_priceable_rates_matches_cost_requirements() -> None:
     assert is_priceable_rates({"input_cost_per_token": 1e-6}) is False
     assert is_priceable_rates({"output_cost_per_token": 2e-6}) is False
     assert is_priceable_rates(None) is False
-
-
-def test_cost_ignores_threshold_without_an_input_rate() -> None:
-    metadata = {**_BASE, "output_cost_per_token_above_200k_tokens": 4e-6}
-    usage = LLMUsage(input_tokens=200_001, output_tokens=10)
-
-    assert cost_at_catalog_rates(usage, metadata) == (
-        200_001 * Decimal("1e-6") + 10 * Decimal("2e-6")
-    )
-
-
-@pytest.mark.parametrize("above_threshold", [False, True])
-def test_cache_tokens_without_cache_rates_follow_the_input_rate_in_effect(
-    above_threshold: bool,
-) -> None:
-    metadata = {
-        "input_cost_per_token": 3e-6,
-        "output_cost_per_token": 15e-6,
-        "input_cost_per_token_above_200k_tokens": 6e-6,
-        "output_cost_per_token_above_200k_tokens": 22.5e-6,
-    }
-    input_tokens = 200_000 if above_threshold else 100_000
-    usage = LLMUsage(
-        input_tokens=input_tokens, cache_read_tokens=10, cache_write_tokens=20
-    )
-
-    cost = cost_at_catalog_rates(usage, metadata)
-
-    input_rate = Decimal("6e-6") if above_threshold else Decimal("3e-6")
-    assert cost == (input_tokens + 10 + 20) * input_rate
-
-
-def test_cost_ignores_negative_or_non_finite_tier_rates() -> None:
-    metadata = {
-        **_BASE,
-        "input_cost_per_token_above_200k_tokens": -1e-6,
-        "output_cost_per_token_above_200k_tokens": float("nan"),
-    }
-    usage = LLMUsage(input_tokens=200_001, output_tokens=10)
-
-    assert cost_at_catalog_rates(usage, metadata) == (
-        200_001 * Decimal("1e-6") + 10 * Decimal("2e-6")
-    )
-
-
-def test_long_context_tier_reasoning_rate_override_and_fallback() -> None:
-    # Tier with explicit reasoning rate uses it; tier without falls back to base reasoning rate.
-    with_tier_reasoning = {
-        **_BASE,
-        "output_cost_per_reasoning_token": 5e-6,
-        "input_cost_per_token_above_200k_tokens": 2e-6,
-        "output_cost_per_token_above_200k_tokens": 4e-6,
-        "output_cost_per_reasoning_token_above_200k_tokens": 10e-6,
-    }
-    usage = LLMUsage(input_tokens=200_001, output_tokens=100, reasoning_tokens=60)
-    assert cost_at_catalog_rates(usage, with_tier_reasoning) == (
-        200_001 * Decimal("2e-6") + 40 * Decimal("4e-6") + 60 * Decimal("10e-6")
-    )
-
-    fallback_to_base_reasoning = {
-        **_BASE,
-        "output_cost_per_reasoning_token": 5e-6,
-        "input_cost_per_token_above_200k_tokens": 2e-6,
-        "output_cost_per_token_above_200k_tokens": 4e-6,
-    }
-    assert cost_at_catalog_rates(usage, fallback_to_base_reasoning) == (
-        200_001 * Decimal("2e-6") + 40 * Decimal("4e-6") + 60 * Decimal("5e-6")
-    )
-
-    # Without any reasoning rate, reasoning tokens follow the tier output rate above threshold.
-    no_reasoning_rate = {
-        **_BASE,
-        "input_cost_per_token_above_200k_tokens": 2e-6,
-        "output_cost_per_token_above_200k_tokens": 4e-6,
-    }
-    assert cost_at_catalog_rates(usage, no_reasoning_rate) == (
-        200_001 * Decimal("2e-6") + 100 * Decimal("4e-6")
-    )

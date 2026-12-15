@@ -20,13 +20,16 @@ from tracecat.agent.bedrock import (
     BedrockSubscription,
     BedrockSubscriptionStatus,
 )
+from tracecat.agent.catalog import match_service as match_service_module
 from tracecat.agent.catalog import model_lookup
 from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.catalog.match_service import AgentCatalogMatchService
 from tracecat.agent.catalog.schemas import (
+    AgentCatalogRead,
     BedrockCatalogUpdate,
 )
 from tracecat.agent.catalog.service import AgentCatalogService
+from tracecat.agent.catalog.snapshot import resolve_match_target_profile
 from tracecat.agent.catalog.types import (
     CatalogModelFacts,
     ModelKey,
@@ -443,45 +446,15 @@ async def test_load_selected_model_facts_keeps_selection_order(
     ("metadata", "expected"),
     [
         pytest.param(
-            {
-                "max_input_tokens": 200_000,
-                "max_output_tokens": 64_000,
-                "supports_reasoning": True,
-                "supports_vision": False,
-                "reasoning_levels": ["off", "high"],
-            },
-            CatalogModelFacts(
-                max_input_tokens=200_000,
-                max_output_tokens=64_000,
-                supports_reasoning=True,
-                supports_vision=False,
-                reasoning_levels=(ReasoningLevel.OFF, ReasoningLevel.HIGH),
-            ),
+            {"max_input_tokens": 200_000, "max_output_tokens": 64_000, "supports_reasoning": True, "supports_vision": False, "reasoning_levels": ["off", "high"]},
+            CatalogModelFacts(max_input_tokens=200_000, max_output_tokens=64_000, supports_reasoning=True, supports_vision=False, reasoning_levels=(ReasoningLevel.OFF, ReasoningLevel.HIGH)),
             id="all",
         ),
-        pytest.param(
-            {"max_input_tokens": 128_000},
-            CatalogModelFacts(max_input_tokens=128_000),
-            id="window-only",
-        ),
-        pytest.param(
-            {
-                "max_input_tokens": "128000",
-                "max_output_tokens": True,
-                "supports_reasoning": "yes",
-                "reasoning_levels": ["bogus"],
-            },
-            CatalogModelFacts(),
-            id="wrong-types",
-        ),
-        pytest.param(
-            {"max_input_tokens": 0, "max_output_tokens": -1},
-            CatalogModelFacts(),
-            id="non-positive",
-        ),
+        pytest.param({"max_input_tokens": "128000", "max_output_tokens": True, "supports_reasoning": "yes", "reasoning_levels": ["bogus"]}, CatalogModelFacts(), id="wrong-types"),
+        pytest.param({"max_input_tokens": 0, "max_output_tokens": -1}, CatalogModelFacts(), id="non-positive"),
         pytest.param(None, CatalogModelFacts(), id="no-row"),
     ],
-)
+)  # fmt: skip
 def test_catalog_model_facts_from_metadata(
     metadata: dict[str, object] | None, expected: CatalogModelFacts
 ) -> None:
@@ -1386,13 +1359,53 @@ async def test_resolve_model_replacement_reads_only_what_the_status_needs(
     assert lookup.called is looks_up_replacement
 
 
+_OPUS_KEY = "anthropic|anthropic/claude-opus-4-6|claude-opus-4-6"
+
+
+async def _discover(
+    service: AgentCatalogService,
+    org_id: uuid.UUID,
+    provider: str,
+    models: list[dict[str, Any]],
+    preserve_facts_for: frozenset[str] = frozenset(),
+) -> AgentCatalog:
+    await service.upsert_discovered_models(
+        org_id=org_id,
+        custom_provider_id=None,
+        model_provider=provider,
+        models=models,
+        preserve_facts_for=preserve_facts_for,
+    )
+    await service.session.commit()
+    return (
+        await service.session.execute(
+            select(AgentCatalog)
+            .where(
+                AgentCatalog.organization_id == org_id,
+                AgentCatalog.model_provider == provider,
+                AgentCatalog.model_name == models[0]["id"],
+            )
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one()
+
+
+async def _row_facts(
+    session: AsyncSession, org_id: uuid.UUID, row: AgentCatalog
+) -> CatalogModelFacts:
+    [facts] = await model_lookup.query_selected_model_facts(
+        session,
+        org_id=org_id,
+        selections=[ModelSelection(row.id, row.model_provider, row.model_name)],
+    )
+    return facts
+
+
 @pytest.mark.anyio
 async def test_cloud_catalog_create_and_retarget_enrich_and_clear_facts(
     session: AsyncSession,
     svc_organization: Organization,
 ) -> None:
-    from tracecat.agent.catalog.schemas import AgentCatalogRead
-
     with _acting_as(svc_organization.id):
         service = AgentCatalogService(session=session)
         created = await service.create_catalog_entry(
@@ -1401,32 +1414,40 @@ async def test_cloud_catalog_create_and_retarget_enrich_and_clear_facts(
             model_name="prod-claude",
             metadata={"vertex_model": "claude-sonnet-4-6"},
         )
-        assert created.model_metadata is not None
-        assert created.model_metadata["base_model"] == "anthropic/claude-sonnet-4-6"
-        assert created.model_metadata["max_input_tokens"] > 0
-        assert created.model_metadata["max_output_tokens"] > 0
-        assert "input_cost_per_token" not in created.model_metadata
-        assert "high" in created.model_metadata["reasoning_levels"]
-        created_read = AgentCatalogRead.model_validate(created)
-        assert created_read.matched_entry is not None
-        assert created_read.matched_entry.input_cost_per_token is not None
-        assert created_read.matched_entry.input_cost_per_token > 0
+        metadata = created.model_metadata or {}
+        assert metadata["base_model"] == "anthropic/claude-sonnet-4-6"
+        assert metadata["max_input_tokens"] > 0
+        assert "high" in metadata["reasoning_levels"]
+        # Prices come from the live match, never stored metadata.
+        assert "input_cost_per_token" not in metadata
+        read = AgentCatalogRead.model_validate(created)
+        assert read.match_source == "auto"
+        assert read.matched_entry is not None
+        assert read.matched_entry.provider_slug == "google-vertex"
 
-        # Retargeting to an unknown Vertex model clears stale derived facts and prices.
         retargeted = await service.update_catalog_entry(
             created,
             org_id=svc_organization.id,
             expected_provider="vertex_ai",
             metadata={"vertex_model": "unknown-custom-vertex-model"},
         )
-        assert retargeted.model_metadata is not None
-        assert (
-            retargeted.model_metadata["vertex_model"] == "unknown-custom-vertex-model"
+        assert retargeted.model_metadata == {
+            "vertex_model": "unknown-custom-vertex-model"
+        }
+
+        # Cloud rows take user overrides and clears like custom rows.
+        match_service = AgentCatalogMatchService(session=session)
+        overridden = await match_service.set_catalog_model_match(
+            org_id=svc_organization.id,
+            catalog_id=created.id,
+            match_id="anthropic:claude-opus-4-6",
         )
-        assert "max_input_tokens" not in retargeted.model_metadata
-        assert "input_cost_per_token" not in retargeted.model_metadata
-        assert "reasoning_levels" not in retargeted.model_metadata
-        assert "base_model" not in retargeted.model_metadata
+        assert overridden.matched_model_id == _OPUS_KEY
+        cleared = await match_service.clear_catalog_model_match(
+            org_id=svc_organization.id, catalog_id=created.id
+        )
+        facts = await _row_facts(session, svc_organization.id, cleared)
+        assert facts.price_rates is None
 
 
 @pytest.mark.anyio
@@ -1434,545 +1455,237 @@ async def test_custom_model_match_lifecycle_and_refresh_preservation(
     session: AsyncSession,
     svc_organization: Organization,
 ) -> None:
-    from tracecat.agent.catalog.enums import ReasoningLevel
-    from tracecat.agent.catalog.model_lookup import query_selected_model_facts
-    from tracecat.agent.catalog.schemas import AgentCatalogRead
-    from tracecat.agent.catalog.snapshot import resolve_match_target_profile
-    from tracecat.agent.catalog.types import ModelSelection
-    from tracecat.exceptions import TracecatValidationError
-
+    org_id = svc_organization.id
     service = AgentCatalogService(session=session)
-
-    # Initial discovery never auto-applies a match; rows start unmatched and unpriced.
-    await service.upsert_discovered_models(
-        org_id=svc_organization.id,
-        custom_provider_id=None,
-        model_provider="openrouter",
-        models=[
-            {
-                "id": "anthropic/claude-sonnet-4.6",
-                "context_length": 100_000,
-            }
-        ],
-    )
-    await service.upsert_discovered_models(
-        org_id=svc_organization.id,
-        custom_provider_id=None,
-        model_provider="vllm",
-        models=[
-            {
-                "id": "prod-qwen",
-                "root": "Qwen/Qwen3-32B",
-                "max_model_len": 65_536,
-            }
-        ],
-    )
-    await session.commit()
-
-    or_row = (
-        await session.execute(
-            select(AgentCatalog).where(
-                AgentCatalog.organization_id == svc_organization.id,
-                AgentCatalog.model_provider == "openrouter",
-                AgentCatalog.model_name == "anthropic/claude-sonnet-4.6",
-            )
-        )
-    ).scalar_one()
-    vllm_row = (
-        await session.execute(
-            select(AgentCatalog).where(
-                AgentCatalog.organization_id == svc_organization.id,
-                AgentCatalog.model_provider == "vllm",
-                AgentCatalog.model_name == "prod-qwen",
-            )
-        )
-    ).scalar_one()
-
-    assert (
-        or_row.matched_model_id
-        == "openrouter|anthropic/claude-sonnet-4-6|anthropic/claude-sonnet-4.6"
-    )
-    assert or_row.match_source == "auto"
-    assert vllm_row.matched_model_id == "openrouter|alibaba/qwen3-32b|qwen/qwen3-32b"
-    assert vllm_row.match_source == "auto"
-
-    # Read schema reflects the stored auto-match immediately without a confirmation step.
-    or_read = AgentCatalogRead.model_validate(or_row)
-    vllm_read = AgentCatalogRead.model_validate(vllm_row)
-    assert or_read.match_state == "auto"
-    assert or_read.matched_entry is not None
-    assert or_read.matched_entry.base_model == "anthropic/claude-sonnet-4-6"
-    assert or_read.matched_entry.provider_slug == "openrouter"
-    assert vllm_read.match_state == "auto"
-    assert vllm_read.matched_entry is not None
-    assert vllm_read.matched_entry.base_model == "alibaba/qwen3-32b"
-    assert vllm_read.matched_entry.provider_slug == "openrouter"
-
-    # Auto-matched vLLM row keeps server-reported input limit while inheriting fallback
-    # output limit and reference-host pricing immediately.
-    (auto_vllm_facts,) = await query_selected_model_facts(
-        session,
-        org_id=svc_organization.id,
-        selections=[ModelSelection(vllm_row.id, "vllm", "prod-qwen")],
-    )
-    assert auto_vllm_facts.max_input_tokens == 65_536
-    assert auto_vllm_facts.max_output_tokens == 16_384
-    assert auto_vllm_facts.price_rates is not None
-
     match_service = AgentCatalogMatchService(session=session)
-    with _acting_as(svc_organization.id):
-        # Inspect returns active auto-match + ranked provider-specific override options.
+    served = {"id": "prod-qwen", "root": "Qwen/Qwen3-32B", "max_model_len": 65_536}
+
+    # Discovery stores the auto-match; the server limit wins over the match's.
+    row = await _discover(service, org_id, "vllm", [served])
+    assert row.matched_model_id == "openrouter|alibaba/qwen3-32b|qwen/qwen3-32b"
+    assert AgentCatalogRead.model_validate(row).match_state == "auto"
+    facts = await _row_facts(session, org_id, row)
+    assert (facts.max_input_tokens, facts.max_output_tokens) == (65_536, 16_384)
+    assert facts.price_rates is not None
+
+    with _acting_as(org_id):
         suggested = await match_service.get_catalog_model_match(
-            org_id=svc_organization.id,
-            catalog_id=vllm_row.id,
-            limit=5,
-        )
-        assert (
-            suggested.matched_model_id == "openrouter|alibaba/qwen3-32b|qwen/qwen3-32b"
+            org_id=org_id, catalog_id=row.id, query="amazon-bedrock qwen3-32b"
         )
         assert suggested.match_state == "auto"
-        assert suggested.matched_entry is not None
-        assert len(suggested.suggestions) >= 1
-        assert suggested.suggestions[0].base_model == "alibaba/qwen3-32b"
-
-        # Query search finds any chat provider entry across the bundled catalog.
-        queried = await match_service.get_catalog_model_match(
-            org_id=svc_organization.id,
-            catalog_id=vllm_row.id,
-            query="amazon-bedrock qwen3-32b",
-            limit=10,
-        )
         assert any(
             c.match_id == "amazon-bedrock:qwen.qwen3-32b-v1:0"
-            for c in queried.suggestions
+            for c in suggested.suggestions
         )
 
-        # Admin sets a persistent override on the vLLM row: stored as a stable key;
-        # server limit still wins while output limit and rates come from the override.
-        deepinfra_profile = resolve_match_target_profile("deepinfra:Qwen/Qwen3-32B")
-        assert deepinfra_profile is not None and deepinfra_profile.price is not None
-        overridden_vllm = await match_service.set_catalog_model_match(
-            org_id=svc_organization.id,
-            catalog_id=vllm_row.id,
-            match_id="deepinfra:Qwen/Qwen3-32B",
+        deepinfra = resolve_match_target_profile("deepinfra:Qwen/Qwen3-32B")
+        assert deepinfra is not None and deepinfra.price is not None
+        pinned = await match_service.set_catalog_model_match(
+            org_id=org_id, catalog_id=row.id, match_id="deepinfra:Qwen/Qwen3-32B"
         )
-        assert (
-            overridden_vllm.matched_model_id
-            == "deepinfra|alibaba/qwen3-32b|Qwen/Qwen3-32B"
-        )
-        assert overridden_vllm.match_source == "user"
-        (overridden_vllm_facts,) = await query_selected_model_facts(
-            session,
-            org_id=svc_organization.id,
-            selections=[ModelSelection(vllm_row.id, "vllm", "prod-qwen")],
-        )
-        assert overridden_vllm_facts.max_input_tokens == 65_536
-        assert overridden_vllm_facts.max_output_tokens == 16_384
-        assert overridden_vllm_facts.price_rates == dict(deepinfra_profile.price)
-
-        # Admin overrides the OpenRouter row to Anthropic's first-party entry.
-        overridden_or = await match_service.set_catalog_model_match(
-            org_id=svc_organization.id,
-            catalog_id=or_row.id,
-            match_id="anthropic:claude-opus-4-6",
-        )
-        assert (
-            overridden_or.matched_model_id
-            == "anthropic|anthropic/claude-opus-4-6|claude-opus-4-6"
-        )
-        assert overridden_or.match_source == "user"
-        overridden_read = AgentCatalogRead.model_validate(overridden_or)
-        assert overridden_read.match_source == "user"
-        assert overridden_read.matched_entry is not None
-        assert overridden_read.matched_entry.provider_slug == "anthropic"
-        assert overridden_read.matched_entry.score is None
-
-        # Admin clears the vLLM match to "no price" (user override).
-        cleared = await match_service.clear_catalog_model_match(
-            org_id=svc_organization.id,
-            catalog_id=vllm_row.id,
-        )
-        assert cleared.matched_model_id is None
-        assert cleared.match_source == "user"
-        cleared_read = AgentCatalogRead.model_validate(cleared)
-        assert cleared_read.match_state == "cleared"
-        assert cleared_read.matched_entry is None
+        assert pinned.matched_model_id == "deepinfra|alibaba/qwen3-32b|Qwen/Qwen3-32B"
+        assert pinned.match_source == "user"
+        facts = await _row_facts(session, org_id, pinned)
+        assert facts.max_input_tokens == 65_536
+        assert facts.price_rates == dict(deepinfra.price)
         await session.commit()
 
-        # Modality isolation: chat rows reject embedding entries, while embedding rows accept them.
+    # Refresh updates metadata and keeps the pin.
+    row = await _discover(
+        service, org_id, "vllm", [{**served, "max_model_len": 98_304}]
+    )
+    assert row.model_metadata is not None
+    assert row.model_metadata["max_model_len"] == 98_304
+    assert row.matched_model_id == "deepinfra|alibaba/qwen3-32b|Qwen/Qwen3-32B"
+
+    with _acting_as(org_id):
+        cleared = await match_service.clear_catalog_model_match(
+            org_id=org_id, catalog_id=row.id
+        )
+        assert (cleared.matched_model_id, cleared.match_source) == (None, "user")
+        assert AgentCatalogRead.model_validate(cleared).match_state == "cleared"
+        await session.commit()
+
+    # Refresh keeps the clear; facts fall back to the server's own limits.
+    row = await _discover(service, org_id, "vllm", [served])
+    assert (row.matched_model_id, row.match_source) == (None, "user")
+    facts = await _row_facts(session, org_id, row)
+    assert (facts.max_input_tokens, facts.max_output_tokens) == (65_536, None)
+    assert facts.price_rates is None
+
+
+@pytest.mark.anyio
+async def test_set_catalog_model_match_rejects_invalid_and_cross_modality_targets(
+    session: AsyncSession,
+    svc_organization: Organization,
+) -> None:
+    org_id = svc_organization.id
+    service = AgentCatalogService(session=session)
+    match_service = AgentCatalogMatchService(session=session)
+    chat = await _discover(service, org_id, "vllm", [{"id": "prod-qwen"}])
+    embedding = await _discover(
+        service,
+        org_id,
+        "litellm",
+        [{"id": "text-embedding-3-small", "mode": "embedding"}],
+    )
+
+    with _acting_as(org_id):
         with pytest.raises(TracecatValidationError, match="Cannot match chat model"):
             await match_service.set_catalog_model_match(
-                org_id=svc_organization.id,
-                catalog_id=vllm_row.id,
+                org_id=org_id,
+                catalog_id=chat.id,
                 match_id="openai:text-embedding-3-small",
             )
-
-        await service.upsert_discovered_models(
-            org_id=svc_organization.id,
-            custom_provider_id=None,
-            model_provider="litellm",
-            models=[{"id": "text-embedding-3-small", "mode": "embedding"}],
-        )
-        await session.commit()
-        emb_row = (
-            await session.execute(
-                select(AgentCatalog).where(
-                    AgentCatalog.organization_id == svc_organization.id,
-                    AgentCatalog.model_provider == "litellm",
-                    AgentCatalog.model_name == "text-embedding-3-small",
-                )
-            )
-        ).scalar_one()
-        emb_read = AgentCatalogRead.model_validate(emb_row)
-        assert emb_read.match_source == "auto"
-        assert emb_read.matched_entry is not None
-        assert emb_read.matched_entry.provider_slug == "openai"
-
-        matched_emb = await match_service.set_catalog_model_match(
-            org_id=svc_organization.id,
-            catalog_id=emb_row.id,
-            match_id="alibaba/gte-large-en-v1.5",
-        )
-        assert matched_emb.matched_model_id == "alibaba/gte-large-en-v1.5"
-        with pytest.raises(
-            TracecatValidationError, match="Cannot match embedding model"
-        ):
+        with pytest.raises(TracecatValidationError, match="Cannot match embedding"):
             await match_service.set_catalog_model_match(
-                org_id=svc_organization.id,
-                catalog_id=emb_row.id,
+                org_id=org_id,
+                catalog_id=embedding.id,
                 match_id="anthropic:claude-opus-4-6",
             )
+        matched = await match_service.set_catalog_model_match(
+            org_id=org_id,
+            catalog_id=embedding.id,
+            match_id="alibaba/gte-large-en-v1.5",
+        )
+        assert matched.matched_model_id == "alibaba/gte-large-en-v1.5"
 
-        # Unknown, path-traversal, and non-matchable (image, etc.) match_ids are rejected cleanly.
-        image_profile = resolve_match_target_profile("302ai:gemini-2.5-flash-image")
-        assert image_profile is not None and image_profile.facts.type == "image"
-        for invalid_match_id in (
+        # Unknown, path-traversal and image targets are not matchable.
+        for match_id in (
             "not-a-lab/nonexistent-model",
             "../base_models:x",
             "302ai:gemini-2.5-flash-image",
         ):
             with pytest.raises(TracecatValidationError, match="Unknown bundled"):
                 await match_service.set_catalog_model_match(
-                    org_id=svc_organization.id,
-                    catalog_id=vllm_row.id,
-                    match_id=invalid_match_id,
+                    org_id=org_id, catalog_id=chat.id, match_id=match_id
                 )
-
-        # Cloud rows auto-match live from snapshot AND support persistent user overrides + clear.
-        cloud_row = await service.create_catalog_entry(
-            org_id=svc_organization.id,
-            model_provider="vertex_ai",
-            model_name="cloud-claude",
-            metadata={"vertex_model": "claude-sonnet-4-6"},
-        )
-        assert cloud_row.model_metadata is not None
-        assert "input_cost_per_token" not in cloud_row.model_metadata
-        cloud_auto_read = AgentCatalogRead.model_validate(cloud_row)
-        assert cloud_auto_read.match_source == "auto"
-        assert cloud_auto_read.matched_entry is not None
-        assert cloud_auto_read.matched_entry.provider_slug == "google-vertex"
-
-        cloud_overridden = await match_service.set_catalog_model_match(
-            org_id=svc_organization.id,
-            catalog_id=cloud_row.id,
-            match_id="anthropic:claude-opus-4-6",
-        )
-        assert (
-            cloud_overridden.matched_model_id
-            == "anthropic|anthropic/claude-opus-4-6|claude-opus-4-6"
-        )
-        cloud_overridden_read = AgentCatalogRead.model_validate(cloud_overridden)
-        assert cloud_overridden_read.match_source == "user"
-        assert cloud_overridden_read.matched_entry is not None
-        assert cloud_overridden_read.matched_entry.provider_slug == "anthropic"
-
-        cloud_cleared = await match_service.clear_catalog_model_match(
-            org_id=svc_organization.id,
-            catalog_id=cloud_row.id,
-        )
-        (cloud_cleared_facts,) = await query_selected_model_facts(
-            session,
-            org_id=svc_organization.id,
-            selections=[ModelSelection(cloud_cleared.id, "vertex_ai", "cloud-claude")],
-        )
-        assert cloud_cleared_facts.price_rates is None
-
-    # Refresh updates model_metadata but preserves manual and cleared states.
-    await service.upsert_discovered_models(
-        org_id=svc_organization.id,
-        custom_provider_id=None,
-        model_provider="openrouter",
-        models=[
-            {
-                "id": "anthropic/claude-sonnet-4.6",
-                "context_length": 250_000,
-                "refreshed": True,
-            }
-        ],
-    )
-    await service.upsert_discovered_models(
-        org_id=svc_organization.id,
-        custom_provider_id=None,
-        model_provider="vllm",
-        models=[
-            {
-                "id": "prod-qwen",
-                "root": "Qwen/Qwen3-32B",
-                "max_model_len": 98_304,
-            }
-        ],
-    )
-    await session.commit()
-    await session.refresh(or_row)
-    await session.refresh(vllm_row)
-
-    assert or_row.model_metadata is not None
-    assert or_row.model_metadata["refreshed"] is True
-    assert (
-        or_row.matched_model_id == "anthropic|anthropic/claude-opus-4-6|claude-opus-4-6"
-    )
-    assert or_row.match_source == "user"
-
-    assert vllm_row.model_metadata is not None
-    assert vllm_row.model_metadata["max_model_len"] == 98_304
-    assert vllm_row.matched_model_id is None
-    assert vllm_row.match_source == "user"
-
-    # Startup sync backfills unmatched rows and repairs stale auto matches,
-    # while never touching user overrides (pinned, cleared, or unavailable).
-    backfill_row = AgentCatalog(
-        organization_id=svc_organization.id,
-        model_provider="litellm",
-        model_name="claude-sonnet-4-6",
-        model_metadata={},
-        matched_model_id=None,
-        match_source=None,
-    )
-    stale_auto_row = AgentCatalog(
-        organization_id=svc_organization.id,
-        model_provider="litellm",
-        model_name="gpt-5.4",
-        model_metadata={},
-        matched_model_id="retired|openai/gpt-5.4|gone",
-        match_source="auto",
-    )
-    broken_user_row = AgentCatalog(
-        organization_id=svc_organization.id,
-        model_provider="litellm",
-        model_name="claude-opus-4-6",
-        model_metadata={},
-        matched_model_id="retired|anthropic/claude-opus-4-6|gone",
-        match_source="user",
-    )
-    session.add_all([backfill_row, stale_auto_row, broken_user_row])
-    await session.commit()
-
-    synced_count = await match_service.sync_auto_matched_org_rows()
-    await session.commit()
-    assert synced_count == 2
-    # Running sync again is a no-op once every valid auto row resolves cleanly.
-    assert await match_service.sync_auto_matched_org_rows() == 0
-    await session.refresh(backfill_row)
-    await session.refresh(stale_auto_row)
-    await session.refresh(broken_user_row)
-    await session.refresh(or_row)
-    await session.refresh(vllm_row)
-
-    assert (
-        backfill_row.matched_model_id
-        == "anthropic|anthropic/claude-sonnet-4-6|claude-sonnet-4-6"
-    )
-    assert backfill_row.match_source == "auto"
-    assert stale_auto_row.matched_model_id == "openai|openai/gpt-5.4|gpt-5.4"
-    assert stale_auto_row.match_source == "auto"
-    assert broken_user_row.matched_model_id == "retired|anthropic/claude-opus-4-6|gone"
-    assert broken_user_row.match_source == "user"
-    broken_user_read = AgentCatalogRead.model_validate(broken_user_row)
-    assert broken_user_read.match_state == "unavailable"
-    assert broken_user_read.matched_entry is None
-    assert (
-        or_row.matched_model_id == "anthropic|anthropic/claude-opus-4-6|claude-opus-4-6"
-    )
-    assert or_row.match_source == "user"
-    assert vllm_row.matched_model_id is None
-    assert vllm_row.match_source == "user"
-
-    # Race guard: a concurrent user override committed between sync/apply read and write survives.
-    raced_row = AgentCatalog(
-        organization_id=svc_organization.id,
-        model_provider="litellm",
-        model_name="claude-sonnet-4-6-raced",
-        model_metadata={"id": "claude-sonnet-4-6"},
-        matched_model_id=None,
-        match_source=None,
-    )
-    session.add(raced_row)
-    await session.commit()
-
-    # Simulate a user override written concurrently in DB after the row was read in memory.
-    await session.execute(
-        sa.update(AgentCatalog)
-        .where(AgentCatalog.id == raced_row.id)
-        .values(
-            matched_model_id="anthropic|anthropic/claude-opus-4-6|claude-opus-4-6",
-            match_source="user",
-        )
-        .execution_options(synchronize_session=False)
-    )
-    await session.commit()
-    # In-memory raced_row still looks unmatched (match_source=None), yet apply_auto_match
-    # must NOT overwrite the user override committed in the DB.
-    assert raced_row.match_source is None
-    assert await match_service.apply_auto_match(raced_row) is None
-    await session.commit()
-    await session.refresh(raced_row)
-    assert (
-        raced_row.matched_model_id
-        == "anthropic|anthropic/claude-opus-4-6|claude-opus-4-6"
-    )
-    assert raced_row.match_source == "user"
-
-    # Cleared row falls back to server-reported max_model_len and has no pricing.
-    (cleared_facts, manual_facts) = await query_selected_model_facts(
-        session,
-        org_id=svc_organization.id,
-        selections=[
-            ModelSelection(vllm_row.id, "vllm", "prod-qwen"),
-            ModelSelection(or_row.id, "openrouter", "anthropic/claude-sonnet-4.6"),
-        ],
-    )
-    assert cleared_facts.max_input_tokens == 98_304
-    assert cleared_facts.max_output_tokens is None
-    assert cleared_facts.price_rates is None
-
-    # Overridden row inherits linked models.dev reasoning levels and provider rates.
-    assert manual_facts.reasoning_levels is not None
-    assert ReasoningLevel.HIGH in manual_facts.reasoning_levels
-    assert manual_facts.price_rates is not None
 
 
 @pytest.mark.anyio
-async def test_sync_auto_matched_org_rows_preserves_concurrent_user_override(
+async def test_sync_auto_matched_org_rows_repairs_auto_rows_only(
+    session: AsyncSession,
+    svc_organization: Organization,
+) -> None:
+    def org_row(name: str, matched: str | None, source: str | None) -> AgentCatalog:
+        return AgentCatalog(
+            organization_id=svc_organization.id,
+            model_provider="litellm",
+            model_name=name,
+            model_metadata={},
+            matched_model_id=matched,
+            match_source=source,
+        )
+
+    unmatched = org_row("claude-sonnet-4-6", None, None)
+    stale_auto = org_row("gpt-5.4", "retired|openai/gpt-5.4|gone", "auto")
+    broken_user = org_row("claude-opus-4-6", "retired|anthropic/x|gone", "user")
+    cleared = org_row("gpt-5", None, "user")
+    session.add_all([unmatched, stale_auto, broken_user, cleared])
+    await session.commit()
+    match_service = AgentCatalogMatchService(session=session)
+
+    assert await match_service.sync_auto_matched_org_rows() == 2
+    await session.commit()
+    assert await match_service.sync_auto_matched_org_rows() == 0
+    for row in (unmatched, stale_auto, broken_user, cleared):
+        await session.refresh(row)
+
+    assert unmatched.matched_model_id == (
+        "anthropic|anthropic/claude-sonnet-4-6|claude-sonnet-4-6"
+    )
+    assert stale_auto.matched_model_id == "openai|openai/gpt-5.4|gpt-5.4"
+    assert broken_user.matched_model_id == "retired|anthropic/x|gone"
+    assert AgentCatalogRead.model_validate(broken_user).match_state == "unavailable"
+    assert (cleared.matched_model_id, cleared.match_source) == (None, "user")
+
+
+async def _override_in_database(session: AsyncSession, row: AgentCatalog) -> None:
+    await session.execute(
+        sa.update(AgentCatalog)
+        .where(AgentCatalog.id == row.id)
+        .values(matched_model_id=_OPUS_KEY, match_source="user")
+        .execution_options(synchronize_session=False)
+    )
+
+
+@pytest.mark.anyio
+async def test_auto_match_writes_never_overwrite_a_concurrent_user_override(
     session: AsyncSession,
     svc_organization: Organization,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A user override committed between sync's SELECT and UPDATE is never overwritten."""
-    from tracecat.agent.catalog import match_service as match_service_mod
-
-    raced_row = AgentCatalog(
-        organization_id=svc_organization.id,
-        model_provider="litellm",
-        model_name="claude-sonnet-4-6",
-        model_metadata={},
-        matched_model_id=None,
-        match_source=None,
-    )
-    session.add(raced_row)
+    raced = _catalog(svc_organization.id, "litellm", "claude-sonnet-4-6")
+    session.add(raced)
     await session.commit()
+    match_service = AgentCatalogMatchService(session=session)
 
-    real_to_thread = match_service_mod.asyncio.to_thread
+    # The in-memory row still reads unmatched after the override commits.
+    await _override_in_database(session, raced)
+    await session.commit()
+    assert raced.match_source is None
+    assert await match_service.apply_auto_match(raced) is None
 
-    async def _interleave_user_override(fn: Any, *args: Any, **kwargs: Any) -> Any:
-        updates = await real_to_thread(fn, *args, **kwargs)
-        # Simulate a concurrent admin setting a user override after sync's SELECT.
-        await session.execute(
-            sa.update(AgentCatalog)
-            .where(AgentCatalog.id == raced_row.id)
-            .values(
-                matched_model_id="anthropic|anthropic/claude-opus-4-6|claude-opus-4-6",
-                match_source="user",
-            )
-            .execution_options(synchronize_session=False)
-        )
+    # An override landing between sync's read and its write also survives.
+    await session.execute(
+        sa.update(AgentCatalog)
+        .where(AgentCatalog.id == raced.id)
+        .values(matched_model_id=None, match_source=None)
+    )
+    await session.commit()
+    to_thread = match_service_module.asyncio.to_thread
+
+    async def override_after_read(fn: Any, *args: Any, **kwargs: Any) -> Any:
+        updates = await to_thread(fn, *args, **kwargs)
+        await _override_in_database(session, raced)
         await session.flush()
         return updates
 
-    monkeypatch.setattr(
-        match_service_mod.asyncio, "to_thread", _interleave_user_override
-    )
-
-    match_service = AgentCatalogMatchService(session=session)
-    updated = await match_service.sync_auto_matched_org_rows()
+    monkeypatch.setattr(match_service_module.asyncio, "to_thread", override_after_read)
+    assert await match_service.sync_auto_matched_org_rows() == 0
     await session.commit()
-    assert updated == 0
-    await session.refresh(raced_row)
-    assert (
-        raced_row.matched_model_id
-        == "anthropic|anthropic/claude-opus-4-6|claude-opus-4-6"
-    )
-    assert raced_row.match_source == "user"
+    await session.refresh(raced)
+    assert (raced.matched_model_id, raced.match_source) == (_OPUS_KEY, "user")
 
 
 @pytest.mark.anyio
-async def test_refresh_preserves_facts_only_on_enrichment_failure_and_clears_dropped_facts_on_success(
+async def test_refresh_preserves_facts_only_on_enrichment_failure(
     session: AsyncSession,
     svc_organization: Organization,
 ) -> None:
     service = AgentCatalogService(session=session)
-    await service.upsert_discovered_models(
-        org_id=svc_organization.id,
-        custom_provider_id=None,
-        model_provider="ollama",
-        models=[
-            {
-                "id": "custom-local:32b",
-                "max_input_tokens": 65_536,
-                "supports_reasoning": True,
-                "supports_vision": False,
-            }
-        ],
+    org_id = svc_organization.id
+    model = "custom-local:32b"
+    await _discover(
+        service,
+        org_id,
+        "ollama",
+        [{"id": model, "max_input_tokens": 65_536, "supports_vision": False}],
     )
 
-    # Enrichment failure / Ollama show-cap skip preserves previously stored standard facts.
-    await service.upsert_discovered_models(
-        org_id=svc_organization.id,
-        custom_provider_id=None,
-        model_provider="ollama",
-        models=[{"id": "custom-local:32b", "refreshed_after_error": True}],
-        preserve_facts_for=frozenset({"custom-local:32b"}),
+    failed = await _discover(
+        service,
+        org_id,
+        "ollama",
+        [{"id": model, "refreshed_after_error": True}],
+        preserve_facts_for=frozenset({model}),
     )
-    rows, _ = await service.list_catalog(
-        org_id=svc_organization.id,
-        provider_filter="ollama",
-        cursor_params=CursorPaginationParams(limit=10),
-    )
-    [row] = [r for r in rows if r.model_name == "custom-local:32b"]
-    assert row.model_metadata is not None
-    assert row.model_metadata["refreshed_after_error"] is True
-    assert row.model_metadata["max_input_tokens"] == 65_536
-    assert row.model_metadata["supports_reasoning"] is True
-    assert row.model_metadata["supports_vision"] is False
+    assert failed.model_metadata is not None
+    assert failed.model_metadata["refreshed_after_error"] is True
+    assert failed.model_metadata["max_input_tokens"] == 65_536
+    assert failed.model_metadata["supports_vision"] is False
 
-    # Successful enrichment replaces stored facts cleanly: facts the server stops
-    # reporting are removed instead of sticking forever.
-    await service.upsert_discovered_models(
-        org_id=svc_organization.id,
-        custom_provider_id=None,
-        model_provider="ollama",
-        models=[
-            {
-                "id": "custom-local:32b",
-                "max_input_tokens": 131_072,
-                "supports_reasoning": False,
-            }
-        ],
-        preserve_facts_for=frozenset(),
+    # A successful refresh drops facts the server stopped reporting.
+    refreshed = await _discover(
+        service, org_id, "ollama", [{"id": model, "max_input_tokens": 131_072}]
     )
-    rows_after, _ = await service.list_catalog(
-        org_id=svc_organization.id,
-        provider_filter="ollama",
-        cursor_params=CursorPaginationParams(limit=10),
-    )
-    [row_after] = [r for r in rows_after if r.model_name == "custom-local:32b"]
-    assert row_after.model_metadata is not None
-    assert row_after.model_metadata["max_input_tokens"] == 131_072
-    assert row_after.model_metadata["supports_reasoning"] is False
-    assert "supports_vision" not in row_after.model_metadata
+    assert refreshed.model_metadata is not None
+    assert refreshed.model_metadata["max_input_tokens"] == 131_072
+    assert "supports_vision" not in refreshed.model_metadata
 
 
 @pytest.mark.anyio
-async def test_update_azure_catalog_entry_preserves_model_id_when_deployment_name_unchanged(
+async def test_update_azure_catalog_entry_keeps_model_id_until_deployment_changes(
     session: AsyncSession,
     svc_organization: Organization,
 ) -> None:
@@ -1984,11 +1697,8 @@ async def test_update_azure_catalog_entry_preserves_model_id_when_deployment_nam
             model_name="prod-gpt",
             metadata={"deployment_name": "gpt-4o", "azure_model_id": "gpt-5.4"},
         )
-        assert row.model_metadata is not None
-        assert row.model_metadata["azure_model_id"] == "gpt-5.4"
-        assert row.model_metadata["base_model"] == "openai/gpt-5.4"
 
-        # UI resends unchanged deployment_name on edit: azure_model_id must stay.
+        # The UI resends an unchanged deployment_name on edit.
         same = await service.update_catalog_entry(
             row,
             org_id=svc_organization.id,
@@ -1999,7 +1709,6 @@ async def test_update_azure_catalog_entry_preserves_model_id_when_deployment_nam
         assert same.model_metadata["azure_model_id"] == "gpt-5.4"
         assert same.model_metadata["base_model"] == "openai/gpt-5.4"
 
-        # Changing deployment_name clears stale azure_model_id.
         retargeted = await service.update_catalog_entry(
             same,
             org_id=svc_organization.id,

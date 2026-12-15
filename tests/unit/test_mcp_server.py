@@ -47,6 +47,7 @@ import tracecat.response_actions.check_runs as check_runs
 from tracecat import __version__ as APP_VERSION
 from tracecat import config as tracecat_config
 from tracecat.agent import authoring_context
+from tracecat.agent.authoring_context import EnabledModelInfo
 from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.common.stream_types import (
     StreamEventType,
@@ -63,7 +64,6 @@ from tracecat.agent.preset.schemas import (
     AgentPresetChannelToolsRead,
     AgentPresetRead,
 )
-from tracecat.agent.preset.service import resolve_legacy_enable_thinking
 from tracecat.agent.resources.enums import ResourceAccess, ResourceKind
 from tracecat.agent.resources.types import ResourceBinding
 from tracecat.agent.session.search_schemas import (
@@ -9114,6 +9114,20 @@ async def test_get_agent_preset_authoring_context_includes_output_type_guidance(
                 )
             ]
 
+    catalog_id = uuid.uuid4()
+
+    async def _enabled_models(*, role: Any) -> list[EnabledModelInfo]:
+        return [
+            EnabledModelInfo(
+                catalog_id=str(catalog_id),
+                model_name="gpt-4o-mini",
+                model_provider="openai",
+                reasoning_levels=[ReasoningLevel.LOW, ReasoningLevel.HIGH],
+                default_reasoning_level=ReasoningLevel.LOW,
+            )
+        ]
+
+    monkeypatch.setattr(mcp_server, "build_enabled_models", _enabled_models)
     monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
     monkeypatch.setattr(mcp_server, "load_secret_inventory", _secret_inventory)
     monkeypatch.setattr(
@@ -9150,92 +9164,14 @@ async def test_get_agent_preset_authoring_context_includes_output_type_guidance(
     assert payload["output_type_context"]["accepts_json_schema"] is True
     assert payload["output_type_context"]["examples"]["structured"]["type"] == "object"
     assert payload["truncation"]["collections"]["models"]["truncated"] is False
-
-
-@pytest.mark.anyio
-async def test_get_agent_preset_authoring_context_exposes_catalog_reasoning_levels(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from tracecat.agent.authoring_context import EnabledModelInfo
-    from tracecat.agent.catalog.enums import ReasoningLevel
-
-    workspace_id = uuid.uuid4()
-    catalog_id = uuid.uuid4()
-    role = SimpleNamespace(
-        workspace_id=workspace_id,
-        scopes=frozenset({"agent:read"}),
-    )
-
-    async def _resolve(_workspace_id: str) -> tuple[uuid.UUID, SimpleNamespace]:
-        return workspace_id, role
-
-    async def _secret_inventory(_role: Any) -> dict[str, set[str]]:
-        return {}
-
-    async def _integrations_inventory(_role: Any) -> Any:
-        return mcp_server.IntegrationsInventoryResponse()
-
-    async def _enabled_models(*, role: Any) -> list[EnabledModelInfo]:
-        return [
-            EnabledModelInfo(
-                catalog_id=str(catalog_id),
-                model_name="gpt-5.4",
-                model_provider="openai",
-                reasoning_levels=[
-                    ReasoningLevel.LOW,
-                    ReasoningLevel.MEDIUM,
-                    ReasoningLevel.HIGH,
-                ],
-                default_reasoning_level=ReasoningLevel.MEDIUM,
-            )
-        ]
-
-    class _Model:
-        def __init__(self, name: str, provider: str) -> None:
-            self.name = name
-            self.provider = provider
-
-        def model_dump(self, *, mode: str = "json") -> dict[str, Any]:
-            assert mode == "json"
-            return {"name": self.name, "provider": self.provider}
-
-    class _AgentManagementService:
-        async def list_models(self) -> dict[str, _Model]:
-            return {"gpt-5.4": _Model("gpt-5.4", "openai")}
-
-        async def get_default_model(self) -> str | None:
-            return "gpt-5.4"
-
-        async def get_providers_status(self) -> dict[str, bool]:
-            return {"openai": True}
-
-        async def get_workspace_providers_status(self) -> dict[str, bool]:
-            return {"openai": True}
-
-    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
-    monkeypatch.setattr(mcp_server, "load_secret_inventory", _secret_inventory)
-    monkeypatch.setattr(
-        mcp_server, "_build_integrations_inventory", _integrations_inventory
-    )
-    monkeypatch.setattr(mcp_server, "build_enabled_models", _enabled_models)
-    monkeypatch.setattr(
-        mcp_server.AgentManagementService,
-        "with_session",
-        lambda role: _AsyncContext(_AgentManagementService()),
-    )
-
-    result = await _tool(mcp_server.get_agent_preset_authoring_context)(
-        workspace_id=str(workspace_id)
-    )
-
-    payload = _payload(result)
+    # Catalog reasoning levels reach preset authors on enabled models only.
     assert payload["enabled_models"] == [
         {
             "catalog_id": str(catalog_id),
-            "model_name": "gpt-5.4",
+            "model_name": "gpt-4o-mini",
             "model_provider": "openai",
-            "reasoning_levels": ["low", "medium", "high"],
-            "default_reasoning_level": "medium",
+            "reasoning_levels": ["low", "high"],
+            "default_reasoning_level": "low",
             "context_window_warning": None,
         }
     ]
@@ -9345,7 +9281,7 @@ async def test_create_agent_preset_uses_default_model_and_passes_optional_fields
 
 
 @pytest.mark.anyio
-async def test_update_agent_preset_clear_output_type_sets_explicit_none(
+async def test_update_agent_preset_clears_set_explicit_none(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     workspace_id = uuid.uuid4()
@@ -9403,11 +9339,13 @@ async def test_update_agent_preset_clear_output_type_sets_explicit_none(
         workspace_id=str(workspace_id),
         preset_slug="security-triage",
         clear_output_type=True,
+        clear_reasoning_effort=True,
     )
 
     params = captured["params"]
-    assert "output_type" in params.model_fields_set
+    assert {"output_type", "reasoning_effort"} <= params.model_fields_set
     assert params.output_type is None
+    assert params.reasoning_effort is None
 
 
 @pytest.mark.anyio
@@ -9431,72 +9369,6 @@ async def test_update_agent_preset_rejects_output_type_with_clear(
             output_type={"type": "object"},
             clear_output_type=True,
         )
-
-
-@pytest.mark.anyio
-async def test_update_agent_preset_clear_reasoning_effort_sets_explicit_none(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    workspace_id = uuid.uuid4()
-    role = SimpleNamespace(workspace_id=workspace_id)
-    captured: dict[str, Any] = {}
-    now = datetime.now(UTC)
-    preset = SimpleNamespace(
-        id=uuid.uuid4(),
-        workspace_id=workspace_id,
-        name="Security triage",
-        slug="security-triage",
-        description=None,
-        instructions="Original prompt",
-        model_name="gpt-4o-mini",
-        model_provider="openai",
-        catalog_id=None,
-        base_url=None,
-        output_type={"type": "object"},
-        actions=None,
-        namespaces=None,
-        tool_approvals=None,
-        mcp_integrations=None,
-        agents={},
-        retries=3,
-        reasoning_effort="low",
-        enable_internet_access=False,
-        current_version_id=None,
-        created_at=now,
-        updated_at=now,
-    )
-
-    async def _resolve(_workspace_id: str) -> tuple[uuid.UUID, SimpleNamespace]:
-        return workspace_id, role
-
-    class _PresetService(_PresetReadBuilder):
-        async def get_preset_by_slug(self, preset_slug: str) -> SimpleNamespace:
-            assert preset_slug == "security-triage"
-            return preset
-
-        async def update_preset(
-            self, current_preset: Any, params: Any
-        ) -> SimpleNamespace:
-            assert current_preset is preset
-            captured["params"] = params
-            return SimpleNamespace(**{**preset.__dict__, "updated_at": now})
-
-    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
-    monkeypatch.setattr(
-        mcp_server.AgentPresetService,
-        "with_session",
-        lambda role: _AsyncContext(_PresetService()),
-    )
-
-    await _tool(mcp_server.update_agent_preset)(
-        workspace_id=str(workspace_id),
-        preset_slug="security-triage",
-        clear_reasoning_effort=True,
-    )
-
-    params = captured["params"]
-    assert "reasoning_effort" in params.model_fields_set
-    assert params.reasoning_effort is None
 
 
 @pytest.mark.anyio
@@ -9670,30 +9542,19 @@ async def test_update_agent_preset_forwards_legacy_enable_thinking(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     workspace_id = uuid.uuid4()
-    role = SimpleNamespace(workspace_id=workspace_id)
+    captured: dict[str, Any] = {}
 
     async def _resolve(_workspace_id: str) -> tuple[uuid.UUID, SimpleNamespace]:
-        return workspace_id, role
+        return workspace_id, SimpleNamespace(workspace_id=workspace_id)
 
     class _PresetService(_PresetReadBuilder):
         async def get_preset_by_slug(self, preset_slug: str) -> SimpleNamespace:
-            return SimpleNamespace(reasoning_effort=ReasoningLevel.OFF)
+            return SimpleNamespace()
 
         async def update_preset(self, preset: Any, params: Any) -> SimpleNamespace:
-            resolved = resolve_legacy_enable_thinking(params, preset.reasoning_effort)
-            now = datetime.now(UTC)
-            return SimpleNamespace(
-                id=uuid.uuid4(),
-                workspace_id=workspace_id,
-                name="Triage",
-                slug="triage",
-                model_name="gpt-5-mini",
-                model_provider="openai",
-                reasoning_effort=resolved.reasoning_effort,
-                current_version_id=None,
-                created_at=now,
-                updated_at=now,
-            )
+            captured["params"] = params
+            # Ends the call once the params are seen.
+            raise RuntimeError("stop")
 
     monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
     monkeypatch.setattr(
@@ -9702,15 +9563,13 @@ async def test_update_agent_preset_forwards_legacy_enable_thinking(
         lambda role: _AsyncContext(_PresetService()),
     )
 
-    result = await _tool(mcp_server.update_agent_preset)(
-        workspace_id=str(workspace_id),
-        preset_slug="triage",
-        enable_thinking=True,
-    )
+    with pytest.raises(ToolError):
+        await _tool(mcp_server.update_agent_preset)(
+            workspace_id=str(workspace_id), preset_slug="triage", enable_thinking=True
+        )
 
-    payload = _payload(result)
-    assert payload["reasoning_effort"] == ReasoningLevel.HIGH.value
-    assert payload["enable_thinking"] is True
+    # The service resolves the legacy flag against the stored level.
+    assert captured["params"].enable_thinking is True
 
 
 @pytest.mark.anyio
@@ -16429,32 +16288,24 @@ async def test_agent_catalog_model_match_mcp_tools(
         ],
     )
     now = datetime.now(UTC)
-    updated_manual = SimpleNamespace(
-        id=catalog_id,
-        organization_id=org_id,
-        custom_provider_id=None,
-        model_provider="vllm",
-        model_name="prod-qwen",
-        model_metadata={"max_model_len": 65_536},
-        matched_model_id="deepinfra:Qwen/Qwen3-32B",
-        match_source="user",
-        last_refreshed_at=now,
-        created_at=now,
-        updated_at=now,
-    )
-    updated_cleared = SimpleNamespace(
-        id=catalog_id,
-        organization_id=org_id,
-        custom_provider_id=None,
-        model_provider="vllm",
-        model_name="prod-qwen",
-        model_metadata={"max_model_len": 65_536},
-        matched_model_id=None,
-        match_source="user",
-        last_refreshed_at=now,
-        created_at=now,
-        updated_at=now,
-    )
+
+    def catalog_row(matched_model_id: str | None) -> SimpleNamespace:
+        return SimpleNamespace(
+            id=catalog_id,
+            organization_id=org_id,
+            custom_provider_id=None,
+            model_provider="vllm",
+            model_name="prod-qwen",
+            model_metadata={"max_model_len": 65_536},
+            matched_model_id=matched_model_id,
+            match_source="user",
+            last_refreshed_at=now,
+            created_at=now,
+            updated_at=now,
+        )
+
+    updated_manual = catalog_row("deepinfra:Qwen/Qwen3-32B")
+    updated_cleared = catalog_row(None)
 
     fake_service = SimpleNamespace(
         get_catalog_model_match=AsyncMock(return_value=suggestion),

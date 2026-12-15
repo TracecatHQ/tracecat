@@ -77,67 +77,79 @@ function renderPicker(
   return { onSaveOverride, onClear, onOpenChange }
 }
 
-beforeEach(() => {
-  jest.clearAllMocks()
-  jest.mocked(getCatalogModelMatch).mockResolvedValue({
-    catalog_id: "cat-1",
+const ANTHROPIC_KEY = "anthropic|anthropic/claude-sonnet-4-6|claude-sonnet-4-6"
+
+function row(
+  overrides: Partial<MatchableCatalogRow> = {}
+): MatchableCatalogRow {
+  return {
+    id: "cat-1",
     model_provider: "custom-model-provider",
     model_name: "claude-sonnet-4-6",
-    matched_model_id: "anthropic|anthropic/claude-sonnet-4-6|claude-sonnet-4-6",
-    match_state: "auto",
+    matched_model_id: ANTHROPIC_KEY,
     matched_entry: ANTHROPIC_CANDIDATE,
+    match_state: "auto",
+    ...overrides,
+  }
+}
+
+function mockMatch(entry: MatchableCatalogRow) {
+  jest.mocked(getCatalogModelMatch).mockResolvedValue({
+    catalog_id: entry.id,
+    model_provider: entry.model_provider,
+    model_name: entry.model_name,
+    matched_model_id: entry.matched_model_id,
+    match_state: entry.match_state,
+    matched_entry: entry.matched_entry,
     suggestions: [ANTHROPIC_CANDIDATE, BEDROCK_CANDIDATE],
   } as never)
+}
+
+function renderStatusRow(model: MatchableCatalogRow, onClearMatch = jest.fn()) {
+  render(
+    <ModelMatchStatusRow
+      disabled={false}
+      model={model}
+      onClearMatch={onClearMatch}
+      onOpenMatchPicker={jest.fn()}
+    />
+  )
+  return onClearMatch
+}
+
+beforeEach(() => {
+  jest.clearAllMocks()
+  mockMatch(row())
 })
 
 describe("ModelMatchPickerDialog", () => {
-  it("formats estimated per-million pricing summaries including embeddings and reasoning rates", () => {
-    expect(formatMatchPricingSummary(ANTHROPIC_CANDIDATE)).toBe(
-      "est. $3.00 in / $15 out per 1M"
-    )
-    expect(
-      formatMatchPricingSummary({
+  it.each([
+    [ANTHROPIC_CANDIDATE, "est. $3.00 in / $15 out per 1M"],
+    [
+      {
         input_cost_per_token: 4e-7,
         output_cost_per_token: 1.2e-6,
         output_cost_per_reasoning_token: 4e-6,
-      })
-    ).toBe("est. $0.40 in / $1.20 out / $4.00 reasoning per 1M")
-    expect(
-      formatMatchPricingSummary({
-        input_cost_per_token: null,
-        output_cost_per_token: null,
-      })
-    ).toBe("No price")
-    expect(
-      formatMatchPricingSummary({
-        input_cost_per_token: 2e-8,
-        output_cost_per_token: null,
-      })
-    ).toBe("est. $0.02 in per 1M")
+      },
+      "est. $0.40 in / $1.20 out / $4.00 reasoning per 1M",
+    ],
+    [{ input_cost_per_token: null, output_cost_per_token: null }, "No price"],
+    [
+      { input_cost_per_token: 2e-8, output_cost_per_token: null },
+      "est. $0.02 in per 1M",
+    ],
+  ])("formats pricing summary %#", (rates, expected) => {
+    expect(formatMatchPricingSummary(rates)).toBe(expected)
   })
 
   it("marks auto-matched rows and allows clearing them to no price or overriding", async () => {
     const user = userEvent.setup()
-    const onClearRow = jest.fn().mockResolvedValue(undefined)
-    const onOpenPicker = jest.fn()
-    const autoRow: MatchableCatalogRow = {
-      id: "cat-1",
-      model_provider: "custom-model-provider",
-      model_name: "claude-sonnet-4-6",
-      matched_model_id:
-        "anthropic|anthropic/claude-sonnet-4-6|claude-sonnet-4-6",
-      matched_entry: ANTHROPIC_CANDIDATE,
-      match_state: "auto",
-    }
-
-    render(
-      <ModelMatchStatusRow
-        disabled={false}
-        model={autoRow}
-        onClearMatch={onClearRow}
-        onOpenMatchPicker={onOpenPicker}
-      />
+    const autoRow = row()
+    const onClearRow = renderStatusRow(
+      autoRow,
+      jest.fn().mockResolvedValue(undefined)
     )
+
     expect(screen.getByText(/Auto-matched:/)).toBeInTheDocument()
     expect(
       screen.getByText(/est\. \$3\.00 in \/ \$15 out per 1M/)
@@ -152,23 +164,14 @@ describe("ModelMatchPickerDialog", () => {
   })
 
   it("hides Clear when a row is already cleared to no price by the user", () => {
-    const clearedRow: MatchableCatalogRow = {
-      id: "cat-cleared",
-      model_provider: "custom-model-provider",
-      model_name: "claude-sonnet-4-6",
-      matched_model_id: null,
-      matched_entry: null,
-      match_state: "cleared",
-    }
-
-    render(
-      <ModelMatchStatusRow
-        disabled={false}
-        model={clearedRow}
-        onClearMatch={jest.fn().mockResolvedValue(undefined)}
-        onOpenMatchPicker={jest.fn()}
-      />
+    renderStatusRow(
+      row({
+        matched_model_id: null,
+        matched_entry: null,
+        match_state: "cleared",
+      })
     )
+
     expect(screen.getByText(/Set by you/)).toBeInTheDocument()
     expect(screen.getByText(/No price/)).toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "Clear" })).toBeNull()
@@ -176,32 +179,20 @@ describe("ModelMatchPickerDialog", () => {
 
   it("filters by provider rail, excludes off-only models from Reasoning tag, and saves an override", async () => {
     const user = userEvent.setup()
-    const { onSaveOverride } = renderPicker({
-      id: "cat-1",
-      model_provider: "custom-model-provider",
-      model_name: "claude-sonnet-4-6",
-      matched_model_id:
-        "anthropic|anthropic/claude-sonnet-4-6|claude-sonnet-4-6",
-      matched_entry: ANTHROPIC_CANDIDATE,
-      match_state: "auto",
-    })
+    const { onSaveOverride } = renderPicker(row())
 
     const anthropicOption = await screen.findByRole("option", {
       name: /Anthropic.*est\. \$3\.00 in \/ \$15 out per 1M/,
     })
     expect(anthropicOption).toHaveTextContent("Reasoning")
-    const bedrockBefore = screen.getByRole("option", {
-      name: /Amazon Bedrock/,
-    })
-    expect(bedrockBefore).not.toHaveTextContent("Reasoning")
+    expect(
+      screen.getByRole("option", { name: /Amazon Bedrock/ })
+    ).not.toHaveTextContent("Reasoning")
 
     await user.click(screen.getByRole("button", { name: /Amazon Bedrock/ }))
     expect(screen.queryByRole("option", { name: /Anthropic/ })).toBeNull()
 
-    const bedrockOption = screen.getByRole("option", {
-      name: /Amazon Bedrock/,
-    })
-    await user.click(bedrockOption)
+    await user.click(screen.getByRole("option", { name: /Amazon Bedrock/ }))
     await user.click(screen.getByRole("button", { name: "Save override" }))
 
     await waitFor(() => {
@@ -214,26 +205,9 @@ describe("ModelMatchPickerDialog", () => {
 
   it("shows Set by you, disables Save override when unchanged, and clears to no price", async () => {
     const user = userEvent.setup()
-    jest.mocked(getCatalogModelMatch).mockResolvedValue({
-      catalog_id: "cat-1",
-      model_provider: "custom-model-provider",
-      model_name: "claude-sonnet-4-6",
-      matched_model_id:
-        "anthropic|anthropic/claude-sonnet-4-6|claude-sonnet-4-6",
-      match_state: "user",
-      matched_entry: ANTHROPIC_CANDIDATE,
-      suggestions: [ANTHROPIC_CANDIDATE, BEDROCK_CANDIDATE],
-    } as never)
-
-    const { onClear } = renderPicker({
-      id: "cat-1",
-      model_provider: "custom-model-provider",
-      model_name: "claude-sonnet-4-6",
-      matched_model_id:
-        "anthropic|anthropic/claude-sonnet-4-6|claude-sonnet-4-6",
-      matched_entry: ANTHROPIC_CANDIDATE,
-      match_state: "user",
-    })
+    const pinned = row({ match_state: "user" })
+    mockMatch(pinned)
+    const { onClear } = renderPicker(pinned)
 
     await screen.findByRole("option", { name: /Anthropic/ })
     expect(screen.getByText("Set by you")).toBeInTheDocument()
@@ -246,33 +220,15 @@ describe("ModelMatchPickerDialog", () => {
   })
 
   it("shows Your match is no longer in the catalog and prices nothing when a user override disappears", async () => {
-    const onOpenMatchPicker = jest.fn()
-    jest.mocked(getCatalogModelMatch).mockResolvedValue({
-      catalog_id: "cat-gone",
-      model_provider: "custom-model-provider",
-      model_name: "claude-sonnet-4-6",
-      matched_model_id: "retired-provider|anthropic/claude-sonnet-4-6|old",
-      match_state: "unavailable",
-      matched_entry: null,
-      suggestions: [ANTHROPIC_CANDIDATE, BEDROCK_CANDIDATE],
-    } as never)
-
-    const unavailableRow: MatchableCatalogRow = {
+    const unavailable = row({
       id: "cat-gone",
-      model_provider: "custom-model-provider",
-      model_name: "claude-sonnet-4-6",
       matched_model_id: "retired-provider|anthropic/claude-sonnet-4-6|old",
       matched_entry: null,
       match_state: "unavailable",
-    }
+    })
+    mockMatch(unavailable)
+    renderStatusRow(unavailable)
 
-    render(
-      <ModelMatchStatusRow
-        disabled={false}
-        model={unavailableRow}
-        onOpenMatchPicker={onOpenMatchPicker}
-      />
-    )
     expect(
       screen.getByText(/Your match is no longer in the catalog/)
     ).toBeInTheDocument()
@@ -280,7 +236,7 @@ describe("ModelMatchPickerDialog", () => {
     expect(screen.queryByText(/Auto-matched:/)).toBeNull()
     expect(screen.getByRole("button", { name: "Change" })).toBeInTheDocument()
 
-    renderPicker(unavailableRow)
+    renderPicker(unavailable)
     await screen.findByRole("option", { name: /Anthropic/ })
     expect(
       screen.getAllByText(
