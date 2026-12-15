@@ -1239,7 +1239,7 @@
         "stdio_command": "uvx",
         "stdio_args": [
           "--from",
-          "okta-mcp-server==1.1.3",
+          "okta-mcp-server==1.1.9",
           "okta-mcp-server"
         ],
         "stdio_env": [
@@ -1255,10 +1255,10 @@
             "command": "uvx",
             "args": [
               "--from",
-              "okta-mcp-server==1.1.3",
+              "okta-mcp-server==1.1.9",
               "okta-mcp-server"
             ],
-            "package": "okta-mcp-server==1.1.3"
+            "package": "okta-mcp-server==1.1.9"
           }
         ],
         "credentials": [
@@ -1312,7 +1312,7 @@
         "_research": {
           "confidence": "high",
           "docker_only": false,
-          "notes": "QA PIN (2026-07-15): direct uvx installation and CLI launch were verified for Okta release v1.1.3 at commit f9f6157f62d3d436bfbfce84ac20f198fcb94dde. The catalog installs the exact official PyPI package okta-mcp-server==1.1.3. Only the browserless Private Key JWT flow is supported: OKTA_ORG_URL, OKTA_CLIENT_ID, OKTA_PRIVATE_KEY, OKTA_KEY_ID, and OKTA_SCOPES are required. Store the PEM private key as a workspace secret and reference it from stdio_env.",
+          "notes": "QA PIN (2026-12-15): uvx installed and launched Okta release v1.1.9 through credential validation at commit 4be4ca36f7457c750d058f9118321110ae25d842. The catalog installs the exact official PyPI package okta-mcp-server==1.1.9. Only the browserless Private Key JWT flow is supported: OKTA_ORG_URL, OKTA_CLIENT_ID, OKTA_PRIVATE_KEY, OKTA_KEY_ID, and OKTA_SCOPES are required. Store the PEM private key as a workspace secret and reference it from stdio_env.",
           "sources": [
             "https://github.com/okta/okta-mcp-server",
             "https://raw.githubusercontent.com/okta/okta-mcp-server/main/README.md",
