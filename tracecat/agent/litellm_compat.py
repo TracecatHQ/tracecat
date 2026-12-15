@@ -546,16 +546,12 @@ def apply_patch() -> None:
             # resolve effort support from ``base_model`` when provided.
             base_model = completion_kwargs.get("base_model")
             if isinstance(base_model, str) and base_model:
-                had_model = "model" in completion_kwargs
-                original_model = completion_kwargs.get("model")
+                original_model = completion_kwargs["model"]
                 completion_kwargs["model"] = base_model
                 try:
                     original_normalize_reasoning_effort(completion_kwargs)
                 finally:
-                    if had_model:
-                        completion_kwargs["model"] = original_model
-                    else:
-                        completion_kwargs.pop("model", None)
+                    completion_kwargs["model"] = original_model
                 return
             original_normalize_reasoning_effort(completion_kwargs)
 

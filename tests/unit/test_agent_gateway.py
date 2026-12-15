@@ -1182,8 +1182,8 @@ async def test_pre_call_hook_preset_reasoning_wins_over_workflow_model_settings(
 @pytest.mark.parametrize(
     ("provider", "data", "expected"),
     [
-        pytest.param("mistral", {"model": "mistral/mistral-medium-2508", "thinking": {"type": "adaptive"}, "output_config": {"effort": "high"}, "allowed_openai_params": ["parallel_tool_calls"]},
-                     {"model": "mistral/mistral-medium-2508", "reasoning_effort": "high", "allowed_openai_params": ["parallel_tool_calls", "reasoning_effort"]}, id="joins-allowed-params"),
+        pytest.param("mistral", {"model": "mistral/mistral-medium-2508", "thinking": {"type": "adaptive"}, "output_config": {"effort": "high"}},
+                     {"model": "mistral/mistral-medium-2508", "reasoning_effort": "high", "allowed_openai_params": ["reasoning_effort"]}, id="mistral-allows-reasoning-effort"),
         pytest.param("anthropic", {"model": "anthropic/claude-opus-4-5", "thinking": {"type": "adaptive"}, "output_config": {"effort": "off"}, "max_tokens": 32000},
                      {"model": "anthropic/claude-opus-4-5", "thinking": {"type": "disabled"}, "max_tokens": 32000}, id="malformed-adaptive-off-disables-thinking"),
         pytest.param("gemini", {"model": "gemini/synthetic", "output_config": {"effort": "low"}}, {"model": "gemini/synthetic"}, id="effort-without-thinking-dropped"),
@@ -1206,12 +1206,11 @@ def test_send_reasoning_level_as_provider_parameter(
     assert data == expected
 
 
-def test_azure_custom_deployment_joins_allowed_params() -> None:
+def test_azure_custom_deployment_allows_reasoning_effort() -> None:
     data: dict[str, Any] = {
         "model": "azure/my-custom-deployment",
         "thinking": {"type": "adaptive"},
         "output_config": {"effort": "high"},
-        "allowed_openai_params": ["parallel_tool_calls"],
     }
     send_reasoning_level_as_provider_parameter(
         data, "azure_openai", target_model="gpt-5.4"
@@ -1219,28 +1218,8 @@ def test_azure_custom_deployment_joins_allowed_params() -> None:
     assert data == {
         "model": "azure/my-custom-deployment",
         "reasoning_effort": "high",
-        "allowed_openai_params": ["parallel_tool_calls", "reasoning_effort"],
+        "allowed_openai_params": ["reasoning_effort"],
     }
-
-
-@pytest.mark.parametrize(
-    "malformed_allowed",
-    [123, True, "no_reasoning_effort", {"reasoning_effort": False}, [123, None]],
-)
-def test_allow_reasoning_effort_ignores_malformed_allowed_openai_params(
-    malformed_allowed: Any,
-) -> None:
-    data: dict[str, Any] = {
-        "model": "azure/my-custom-deployment",
-        "thinking": {"type": "adaptive"},
-        "output_config": {"effort": "high"},
-        "allowed_openai_params": malformed_allowed,
-    }
-    send_reasoning_level_as_provider_parameter(
-        data, "azure_openai", target_model="gpt-5.4"
-    )
-    assert data["reasoning_effort"] == "high"
-    assert data["allowed_openai_params"] == ["reasoning_effort"]
 
 
 @pytest.mark.anyio

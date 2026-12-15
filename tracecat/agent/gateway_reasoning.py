@@ -106,7 +106,7 @@ def send_reasoning_level_as_provider_parameter(
             data["reasoning_effort"] = _openai_reasoning_effort(level)
             if target_model is not None:
                 # Custom deployment names are absent from LiteLLM's map, which otherwise drops reasoning_effort.
-                _allow_reasoning_effort(data)
+                data["allowed_openai_params"] = ["reasoning_effort"]
         case _:
             data["reasoning_effort"] = _openai_reasoning_effort(level)
 
@@ -131,19 +131,6 @@ def _openai_reasoning_effort(level: ReasoningLevel) -> str:
     return "none" if level == ReasoningLevel.OFF else level.value
 
 
-def _allow_reasoning_effort(data: dict) -> None:
-    """Make LiteLLM forward ``reasoning_effort`` to a model its map does not list."""
-    raw_allowed = data.get("allowed_openai_params")
-    allowed_params = (
-        [param for param in raw_allowed if isinstance(param, str)]
-        if isinstance(raw_allowed, list)
-        else []
-    )
-    if "reasoning_effort" not in allowed_params:
-        allowed_params.append("reasoning_effort")
-    data["allowed_openai_params"] = allowed_params
-
-
 def _send_mistral_reasoning_effort(
     data: dict, model_name: str, level: ReasoningLevel
 ) -> None:
@@ -153,7 +140,7 @@ def _send_mistral_reasoning_effort(
         return
     # LiteLLM 1.112.1 drops ``reasoning_effort`` for Mistral models unless it is allowed.
     data["reasoning_effort"] = _openai_reasoning_effort(level)
-    _allow_reasoning_effort(data)
+    data["allowed_openai_params"] = ["reasoning_effort"]
 
 
 def _ollama_think(model_name: str, level: ReasoningLevel) -> bool | str:
