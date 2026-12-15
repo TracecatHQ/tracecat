@@ -120,16 +120,12 @@ Read-only. Returns each per-organization concurrency limit (`limit` null means
 unlimited) with its observed usage (`in_use` null means unknown, not zero).
 Needs the `org:read` scope. There is no write tool: the platform sets limits.
 
-## Action discovery and authoring context
+## Action discovery and templates
 
 - `list_actions(workspace_id, query=None, namespace=None, limit=50, cursor=None)`
-- `get_action_context(workspace_id, action_name)`
-- `get_workflow_authoring_context(workspace_id, action_names_json=None, query=None)`
+- `get_action(workspace_id, action_name)`
 - `prepare_template_file_upload(workspace_id, relative_path)`
 - `validate_template_action(workspace_id, artifact_id, check_db=False)`
-
-`get_workflow_authoring_context` now caps embedded collections and returns
-truncation metadata under `truncation.collections`.
 
 ## Webhook and case trigger tools
 
@@ -619,7 +615,7 @@ secrets, OAuth integrations and variables in the `default` environment.
 ## Integration and agent tools
 
 - `list_integrations(workspace_id)`
-- `get_agent_preset_authoring_context(workspace_id)` — includes `enabled_models` (with each catalog row's `reasoning_levels` and `default_reasoning_level`, matching `get_workflow_authoring_context`) as well as integrations and `output_type` guidance
+- `list_agent_models(workspace_id, provider=None, search=None)` — returns the workspace's enabled LLM models (`id`, `model_name`, `model_provider`, `reasoning_levels`, `default_reasoning_level`, `context_window_warning`, `lifecycle`, `custom_provider_name`, `custom_provider_base_url`), `default_catalog_id`, `has_org_default`, and `workspace_subset_disabled`; needs `agent:read`
 - `list_skills(workspace_id, limit=20, cursor=None)`
 - `list_skill_tree(workspace_id, path="/", depth=1, include_skills=True, limit=20, cursor=None)`
 - `create_skill_folder(workspace_id, path, parents=False)`
@@ -648,8 +644,8 @@ secrets, OAuth integrations and variables in the `default` environment.
 - `move_agent_presets(workspace_id, preset_slugs, destination_path="/", dry_run=False)`
 - `run_agent_preset(workspace_id, preset_slug, prompt, preset_version=None, timeout_seconds=120)`
 
-`list_integrations` and `get_agent_preset_authoring_context` keep object
-responses but cap embedded collections and expose `truncation.collections`.
+`list_integrations` keeps its object response, caps embedded collections, and
+exposes `truncation.collections`.
 
 `get_agent_preset` also returns `channel_tools`: tools the agent's channel
 connections grant (for example Slack), grouped by provider. They are not

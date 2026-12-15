@@ -47,8 +47,11 @@ import tracecat.response_actions.check_runs as check_runs
 from tracecat import __version__ as APP_VERSION
 from tracecat import config as tracecat_config
 from tracecat.agent import authoring_context
-from tracecat.agent.authoring_context import EnabledModelInfo
 from tracecat.agent.catalog.enums import ReasoningLevel
+from tracecat.agent.catalog.schemas import (
+    WorkspaceAgentModelListResponse,
+    WorkspaceAgentModelRead,
+)
 from tracecat.agent.common.stream_types import (
     StreamEventType,
     ToolCallContent,
@@ -4023,7 +4026,7 @@ async def test_load_oauth_inventory_includes_only_connected(monkeypatch):
 
 @pytest.mark.anyio
 @pytest.mark.usefixtures("resolved_workspace")
-async def test_get_action_context_includes_configuration(monkeypatch):
+async def test_get_action_includes_configuration(monkeypatch):
     indexed_action = SimpleNamespace(
         manifest=SimpleNamespace(),
         index_entry=SimpleNamespace(options=None),
@@ -4072,7 +4075,7 @@ async def test_get_action_context_includes_configuration(monkeypatch):
     )
     monkeypatch.setattr(mcp_server, "create_tool_from_registry", _create_tool)
 
-    result = await _tool(mcp_server.get_action_context)(
+    result = await _tool(mcp_server.get_action)(
         workspace_id=str(uuid.uuid4()),
         action_name="tools.slack.post_message",
     )
@@ -4106,7 +4109,7 @@ def _github_oauth_registry_service() -> SimpleNamespace:
 
 @pytest.mark.anyio
 @pytest.mark.usefixtures("resolved_workspace")
-async def test_get_action_context_oauth_configured_when_integration_exists(monkeypatch):
+async def test_get_action_oauth_configured_when_integration_exists(monkeypatch):
     async def _create_tool(_action_name, _indexed):
         return SimpleNamespace(
             description="Get a GitHub issue",
@@ -4131,7 +4134,7 @@ async def test_get_action_context_oauth_configured_when_integration_exists(monke
     )
     monkeypatch.setattr(mcp_server, "create_tool_from_registry", _create_tool)
 
-    result = await _tool(mcp_server.get_action_context)(
+    result = await _tool(mcp_server.get_action)(
         workspace_id=str(uuid.uuid4()),
         action_name="tools.github.get_issue",
     )
@@ -8962,220 +8965,174 @@ async def test_integrations_inventory_ranks_status_deterministically(
     assert inventory.oauth_providers[0].integration_status == expected_status.value
 
 
+def _sample_workspace_model(
+    *,
+    model_id: uuid.UUID | None = None,
+    model_provider: str = "openai",
+    model_name: str = "gpt-5.4",
+    custom_provider_name: str | None = None,
+    custom_provider_base_url: str | None = None,
+    model_metadata: dict[str, Any] | None = None,
+) -> WorkspaceAgentModelRead:
+    return WorkspaceAgentModelRead(
+        id=model_id or uuid.uuid4(),
+        custom_provider_id=uuid.uuid4() if custom_provider_name else None,
+        organization_id=None,
+        model_provider=model_provider,
+        model_name=model_name,
+        model_metadata=model_metadata,
+        custom_provider_name=custom_provider_name,
+        custom_provider_base_url=custom_provider_base_url,
+    )
+
+
 @pytest.mark.anyio
-async def test_get_workflow_authoring_context_truncates_embedded_collections(
+async def test_list_agent_models_returns_workspace_models_and_default(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     workspace_id = uuid.uuid4()
-    role = SimpleNamespace(
-        workspace_id=workspace_id,
-        scopes=frozenset({"secret:read", "variable:read"}),
-    )
+    role = SimpleNamespace(workspace_id=workspace_id, scopes=frozenset({"agent:read"}))
+    anthropic_id = uuid.uuid4()
+    custom_id = uuid.uuid4()
 
-    async def _resolve(_workspace_id: str) -> tuple[uuid.UUID, SimpleNamespace]:
+    async def _resolve(_workspace_id: Any) -> tuple[uuid.UUID, SimpleNamespace]:
         return workspace_id, role
 
-    async def _secret_inventory(
-        _role: Any, *, session: Any = None
-    ) -> dict[str, set[str]]:
-        return {"alpha": {"TOKEN"}, "beta": {"TOKEN"}}
-
-    class _IndexEntry:
-        def __init__(self, namespace: str, name: str) -> None:
-            self.namespace = namespace
-            self.name = name
-
-    indexed_action = SimpleNamespace(manifest=SimpleNamespace())
-
-    class _RegistryService:
-        async def get_action_from_index(self, _action_name: str) -> Any:
-            return indexed_action
-
-        async def search_actions_from_index(
-            self, _query: str, limit: int = 20
-        ) -> list[tuple[_IndexEntry, str]]:
-            _ = limit
-            return [
-                (_IndexEntry("tools", "one"), "platform"),
-                (_IndexEntry("tools", "two"), "platform"),
-            ]
-
-        def aggregate_secrets_from_manifest(
-            self, _manifest: Any, action_name: str
-        ) -> list[Any]:
-            return [RegistrySecret(name=action_name, keys=["TOKEN"])]
-
-    class _VariablesService:
-        async def list_variables(self, environment: str) -> list[Any]:
-            assert environment == "default"
-            return [
-                SimpleNamespace(
-                    name="var_one", values={"k": "v"}, environment="default"
-                ),
-                SimpleNamespace(
-                    name="var_two", values={"k": "v"}, environment="default"
-                ),
-            ]
-
-    class _Tool:
-        description = "desc"
-        parameters_json_schema = {"type": "object", "properties": {}}
-
-    async def _create_tool(*_args: Any) -> _Tool:
-        return _Tool()
+    class _AccessService:
+        async def list_workspace_models(
+            self, requested_workspace_id: uuid.UUID
+        ) -> WorkspaceAgentModelListResponse:
+            assert requested_workspace_id == workspace_id
+            return WorkspaceAgentModelListResponse(
+                items=[
+                    _sample_workspace_model(
+                        model_id=anthropic_id,
+                        model_provider="anthropic",
+                        model_name="claude-sonnet-4-6",
+                    ),
+                    _sample_workspace_model(
+                        model_id=custom_id,
+                        model_provider="custom",
+                        model_name="llama-3.3-70b",
+                        custom_provider_name="Internal vLLM",
+                        custom_provider_base_url="https://vllm.internal/v1",
+                    ),
+                ],
+                default_catalog_id=anthropic_id,
+                has_org_default=True,
+                workspace_subset_disabled=False,
+            )
 
     monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
-    monkeypatch.setattr(mcp_server, "load_secret_inventory", _secret_inventory)
-    monkeypatch.setattr(mcp_server, "load_oauth_inventory", _empty_oauth_inventory)
-    monkeypatch.setattr(mcp_server, "_MCP_EMBEDDED_COLLECTION_LIMIT", 1)
-    monkeypatch.setattr(mcp_server, "create_tool_from_registry", _create_tool)
     monkeypatch.setattr(
-        "tracecat.registry.actions.service.RegistryActionsService.with_session",
-        lambda role, session=None: _AsyncContext(_RegistryService()),
-    )
-    monkeypatch.setattr(
-        "tracecat.agent.authoring_context.VariablesService.with_session",
-        lambda role, session=None: _AsyncContext(_VariablesService()),
-    )
-    monkeypatch.setattr(
-        "tracecat.agent.authoring_context.load_secret_inventory",
-        _secret_inventory,
+        mcp_server.AgentModelAccessService,
+        "with_session",
+        lambda role: _AsyncContext(_AccessService()),
     )
 
     payload = _payload(
-        await _tool(mcp_server.get_workflow_authoring_context)(
-            workspace_id=str(workspace_id),
-            query="tools",
-        )
+        await _tool(mcp_server.list_agent_models)(workspace_id=str(workspace_id))
     )
-    assert len(payload["actions"]) == 1
-    assert len(payload["variable_hints"]) == 1
-    assert len(payload["secret_hints"]) == 1
-    assert payload["truncation"]["collections"]["actions"]["truncated"] is True
-    assert payload["truncation"]["collections"]["variable_hints"]["truncated"] is True
-    assert payload["truncation"]["collections"]["secret_hints"]["truncated"] is True
+    assert payload["default_catalog_id"] == str(anthropic_id)
+    assert payload["has_org_default"] is True
+    assert payload["workspace_subset_disabled"] is False
+    assert [item["model_name"] for item in payload["items"]] == [
+        "claude-sonnet-4-6",
+        "llama-3.3-70b",
+    ]
+    assert payload["items"][1]["custom_provider_name"] == "Internal vLLM"
+    assert payload["items"][1]["custom_provider_base_url"] == "https://vllm.internal/v1"
 
 
 @pytest.mark.anyio
-async def test_get_agent_preset_authoring_context_includes_output_types_and_reasoning(
+async def test_list_agent_models_filters_by_provider_and_search(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     workspace_id = uuid.uuid4()
-    role = SimpleNamespace(
-        workspace_id=workspace_id,
-        scopes=frozenset({"variable:read", "secret:read"}),
-    )
+    role = SimpleNamespace(workspace_id=workspace_id, scopes=frozenset({"agent:read"}))
+    models = [
+        _sample_workspace_model(
+            model_provider="anthropic", model_name="claude-sonnet-4-6"
+        ),
+        _sample_workspace_model(model_provider="openai", model_name="gpt-5.4"),
+        _sample_workspace_model(
+            model_provider="custom",
+            model_name="qwen-32b",
+            custom_provider_name="Corp Gateway",
+        ),
+    ]
 
-    async def _resolve(_workspace_id: str) -> tuple[uuid.UUID, SimpleNamespace]:
+    async def _resolve(_workspace_id: Any) -> tuple[uuid.UUID, SimpleNamespace]:
         return workspace_id, role
 
-    async def _secret_inventory(_role: Any) -> dict[str, set[str]]:
-        return {"slack": {"TOKEN"}}
+    class _AccessService:
+        async def list_workspace_models(
+            self, _workspace_id: uuid.UUID
+        ) -> WorkspaceAgentModelListResponse:
+            return WorkspaceAgentModelListResponse(items=models)
 
-    async def _integrations_inventory(_role: Any) -> Any:
-        return mcp_server.IntegrationsInventoryResponse()
-
-    class _Model:
-        def __init__(self, name: str, provider: str) -> None:
-            self.name = name
-            self.provider = provider
-            self._payload = {
-                "name": name,
-                "provider": provider,
-                "org_secret_name": provider,
-                "secrets": {"required": ["API_KEY"]},
-            }
-
-        def model_dump(self, *, mode: str = "json") -> dict[str, Any]:
-            assert mode == "json"
-            return self._payload
-
-    class _AgentManagementService:
-        async def list_models(self) -> dict[str, _Model]:
-            return {"gpt-4o-mini": _Model("gpt-4o-mini", "openai")}
-
-        async def get_default_model(self) -> str | None:
-            return "gpt-4o-mini"
-
-        async def get_providers_status(self) -> dict[str, bool]:
-            return {"openai": True}
-
-        async def get_workspace_providers_status(self) -> dict[str, bool]:
-            return {"openai": False}
-
-    class _VariablesService:
-        async def list_variables(self, environment: str):
-            assert environment == "default"
-            return [
-                SimpleNamespace(
-                    name="splunk",
-                    values={"base_url": "https://splunk.example.com"},
-                    environment="default",
-                )
-            ]
-
-    catalog_id = uuid.uuid4()
-
-    async def _enabled_models(*, role: Any) -> list[EnabledModelInfo]:
-        return [
-            EnabledModelInfo(
-                catalog_id=str(catalog_id),
-                model_name="gpt-4o-mini",
-                model_provider="openai",
-                reasoning_levels=[ReasoningLevel.LOW, ReasoningLevel.HIGH],
-                default_reasoning_level=ReasoningLevel.LOW,
-            )
-        ]
-
-    monkeypatch.setattr(mcp_server, "build_enabled_models", _enabled_models)
     monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
-    monkeypatch.setattr(mcp_server, "load_secret_inventory", _secret_inventory)
     monkeypatch.setattr(
-        mcp_server, "_build_integrations_inventory", _integrations_inventory
-    )
-    monkeypatch.setattr(
-        mcp_server.AgentManagementService,
+        mcp_server.AgentModelAccessService,
         "with_session",
-        lambda role: _AsyncContext(_AgentManagementService()),
-    )
-    monkeypatch.setattr(
-        mcp_server.VariablesService,
-        "with_session",
-        lambda role: _AsyncContext(_VariablesService()),
+        lambda role: _AsyncContext(_AccessService()),
     )
 
-    result = await _tool(mcp_server.get_agent_preset_authoring_context)(
-        workspace_id=str(workspace_id)
+    by_provider = _payload(
+        await _tool(mcp_server.list_agent_models)(
+            workspace_id=str(workspace_id),
+            provider="ANTHROPIC",
+        )
     )
-
-    payload = _payload(result)
-    assert payload["default_model"] == "gpt-4o-mini"
-    assert payload["models"][0]["provider"] == "openai"
-    assert payload["agent_credentials"]["providers"][0]["provider"] == "openai"
-    assert payload["agent_credentials"]["providers"][0]["configured_org"] is True
-    assert payload["agent_credentials"]["providers"][0]["configured_workspace"] is False
-    assert (
-        payload["agent_credentials"]["providers"][0]["ready_for_agent_presets"] is False
-    )
-    assert payload["agent_credentials"]["default_model_workspace_ready"] is False
-    assert payload["workspace_variables"][0]["name"] == "splunk"
-    assert payload["workspace_secret_hints"][0]["name"] == "slack"
-    assert "str" in payload["output_type_context"]["supported_literals"]
-    assert payload["output_type_context"]["accepts_json_schema"] is True
-    assert payload["output_type_context"]["examples"]["structured"]["type"] == "object"
-    assert payload["truncation"]["collections"]["models"]["truncated"] is False
-    # Catalog reasoning levels reach preset authors on enabled models only.
-    assert payload["enabled_models"] == [
-        {
-            "catalog_id": str(catalog_id),
-            "model_name": "gpt-4o-mini",
-            "model_provider": "openai",
-            "reasoning_levels": ["low", "high"],
-            "default_reasoning_level": "low",
-            "context_window_warning": None,
-        }
+    assert [item["model_name"] for item in by_provider["items"]] == [
+        "claude-sonnet-4-6"
     ]
-    assert "reasoning_levels" not in payload["models"][0]
+
+    by_search = _payload(
+        await _tool(mcp_server.list_agent_models)(
+            workspace_id=str(workspace_id),
+            search="gateway",
+        )
+    )
+    assert [item["model_name"] for item in by_search["items"]] == ["qwen-32b"]
+
+
+@pytest.mark.anyio
+async def test_list_agent_models_propagates_scope_denied(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = uuid.uuid4()
+    role = SimpleNamespace(workspace_id=workspace_id, scopes=frozenset())
+
+    async def _resolve(_workspace_id: Any) -> tuple[uuid.UUID, SimpleNamespace]:
+        return workspace_id, role
+
+    class _AccessService:
+        async def list_workspace_models(
+            self, _workspace_id: uuid.UUID
+        ) -> WorkspaceAgentModelListResponse:
+            raise mcp_server.ScopeDeniedError(["agent:read"], ["agent:read"])
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.AgentModelAccessService,
+        "with_session",
+        lambda role: _AsyncContext(_AccessService()),
+    )
+
+    with pytest.raises(ToolError, match="Missing required scope: agent:read"):
+        await _tool(mcp_server.list_agent_models)(workspace_id=str(workspace_id))
+
+
+@pytest.mark.anyio
+async def test_removed_authoring_context_tools_not_registered() -> None:
+    tools = await mcp_server.mcp.list_tools()
+    tool_names = {tool.name for tool in tools}
+    assert "list_agent_models" in tool_names
+    assert "get_action" in tool_names
+    assert "get_agent_preset_authoring_context" not in tool_names
+    assert "get_workflow_authoring_context" not in tool_names
+    assert "get_action_context" not in tool_names
 
 
 @pytest.mark.anyio

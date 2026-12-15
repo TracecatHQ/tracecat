@@ -121,24 +121,14 @@
   Pulls the latest code from the custom registry repo registered in the caller's organization, builds a versioned tarball, and makes the synced actions available to agents and workflows. Use this after pushing changes to the custom integrations repo, or to roll forward/back to a specific commit. Existing published workflows must be republished to pick up newly synced action versions.
 </ResponseField>
 
-<ResponseField name="get_action_context" type="tool">
-  Get full schema and configuration context for a single action.
+<ResponseField name="get_action" type="tool">
+  Get full schema and configuration status for a single action.
 
   Use this after discovering an action via `list_actions` to get the complete parameter schema needed to write the `args:` block in a workflow definition.
 
   Example action names: "core.http_request", "core.script.run_python", "core.transform.reshape".
 
   For grouped counts and metrics in workflows, use `core.cases.aggregate_cases` for cases or `core.table.aggregate_rows` for table rows. Pass either action name to this tool to get its input schema.
-</ResponseField>
-
-<ResponseField name="get_workflow_authoring_context" type="tool">
-  Get compact workflow authoring context for selected actions.
-
-  Returns everything needed to write a workflow definition: action schemas, available secrets, and workspace variables. Use this before calling `create_workflow` or `update_workflow`.
-
-  Two input modes (provide one or neither):
-  -> **By name**: pass `actions` with an `action_names` list.
-  -> **By search**: pass `query` to search for actions by name/description
 </ResponseField>
 
 <ResponseField name="validate_workflow" type="tool">
@@ -916,8 +906,12 @@
   List workspace integrations useful for workflow and preset authoring.
 </ResponseField>
 
-<ResponseField name="get_agent_preset_authoring_context" type="tool">
-  Get models, integrations, `output_type` guidance, and other preset authoring context.
+<ResponseField name="list_agent_models" type="tool">
+  List LLM models enabled for a workspace, along with its default model.
+
+  Returns every model the workspace is allowed to use in agent presets and AI workflow actions, including `id` (catalog ID), `model_name`, `model_provider`, `reasoning_levels`, `default_reasoning_level`, `context_window_warning`, `lifecycle`, `custom_provider_name`, and `custom_provider_base_url`, plus `default_catalog_id`, `has_org_default`, and `workspace_subset_disabled`.
+
+  Pass `model_name` and `model_provider` from an item in `items` to `create_agent_preset` or `update_agent_preset`, or `id` as `catalog_id` in workflow `ai.*` actions. Requires `agent:read`.
 </ResponseField>
 
 <ResponseField name="create_agent_preset" type="tool">

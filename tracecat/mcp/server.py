@@ -13,7 +13,7 @@ import json
 import logging
 import re
 import uuid
-from collections import defaultdict, deque
+from collections import deque
 from collections.abc import (
     AsyncIterator,
     Awaitable,
@@ -33,7 +33,6 @@ from typing import (
     NotRequired,
     TypedDict,
     cast,
-    get_args,
 )
 
 import orjson
@@ -82,23 +81,20 @@ from tracecat.agent.access.service import AgentModelAccessService
 from tracecat.agent.authoring_context import (
     ActionContextResponse,
     ActionDiscoveryResponse,
-    EnabledModelInfo,
-    build_enabled_models,
     build_example_from_schema,
-    build_secret_hints,
-    build_variable_hints,
     evaluate_configuration,
     load_oauth_inventory,
     load_secret_inventory,
     optional_secret_names,
     secrets_to_requirements,
 )
-from tracecat.agent.authoring_context import (
-    WorkflowAuthoringContextResponse as SharedWorkflowAuthoringContextResponse,
-)
 from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.catalog.match_service import AgentCatalogMatchService
-from tracecat.agent.catalog.schemas import AgentCatalogRead, CatalogModelMatchRead
+from tracecat.agent.catalog.schemas import (
+    AgentCatalogRead,
+    CatalogModelMatchRead,
+    WorkspaceAgentModelListResponse,
+)
 from tracecat.agent.common.stream_types import StreamEventType, UnifiedStreamEvent
 from tracecat.agent.folders.service import AgentFolderService
 from tracecat.agent.peers.constants import (
@@ -601,6 +597,11 @@ _PRESET_RESOURCE_BINDINGS_DESCRIPTION = (
     "`table:update` or `case:update` for `write`. Get table IDs from "
     "`list_tables` and case IDs from `list_cases`."
 )
+_PRESET_OUTPUT_TYPE_DESCRIPTION = (
+    "Optional output schema: a primitive literal ('str', 'int', 'float', 'bool') "
+    "or a JSON Schema object. Leave unset unless the user explicitly asks for "
+    "structured output (prefer tool side effects over structured return values)."
+)
 
 
 def _coerce_uuid_arg(value: uuid.UUID | str, field_name: str) -> uuid.UUID:
@@ -774,55 +775,6 @@ def _normalize_folder_path_arg(path: str, *, allow_root: bool = True) -> str:
             return "/"
         raise ToolError("Root path '/' is not valid for this operation")
     return f"/{'/'.join(parts)}/"
-
-
-def _get_supported_output_type_literals() -> list[str]:
-    """Return the supported primitive output_type literal values."""
-    output_type_value = getattr(OutputType, "__value__", OutputType)
-    for arg in get_args(output_type_value):
-        literal_values = get_args(arg)
-        if literal_values and all(isinstance(value, str) for value in literal_values):
-            return sorted(literal_values)
-    return []
-
-
-def _build_output_type_context() -> dict[str, Any]:
-    """Return compact authoring guidance for preset output_type."""
-    return {
-        "supported_literals": _get_supported_output_type_literals(),
-        "accepts_json_schema": True,
-        "examples": {
-            "primitive": "str",
-            "structured": {
-                "type": "object",
-                "properties": {
-                    "summary": {"type": "string"},
-                    "severity": {"type": "string"},
-                },
-                "required": ["summary"],
-            },
-        },
-        "notes": [
-            "Set an output_type only when the user explicitly asks for "
-            "structured output. Otherwise leave it unset.",
-            "When the user does ask: use a literal string output_type for a "
-            "primitive response, or a JSON Schema object for structured output.",
-            "Prefer no output_type at all. The agent's side effects — cases "
-            "opened, messages sent, rows written — are its output.",
-            "Define an output_type only when a downstream deterministic step "
-            "must branch on the returned value. If nothing consumes it, it is "
-            "ceremony that duplicates data the tool calls already recorded, and "
-            "the two copies can silently disagree.",
-            "An agent whose job is to communicate (Slack, Teams, chat, opening "
-            "a case) should call the tool that does it rather than returning a "
-            "message-shaped object for something else to send.",
-            "Ask the user before adding an output_type schema.",
-            "Omitting output_type on update_agent_preset leaves the existing "
-            "value unchanged. Pass clear_output_type=true on update_agent_preset "
-            "to remove it. core.presets.update_preset still cannot clear it; "
-            "the REST PATCH accepts an explicit null.",
-        ],
-    }
 
 
 async def _build_integrations_inventory(role: Role) -> IntegrationsInventoryResponse:
@@ -1352,22 +1304,6 @@ class WorkflowPublishResponse(BaseModel):
     errors: list[MCPValidationErrorPayload] = Field(default_factory=list)
 
 
-class ActionNamesPayload(BaseModel):
-    """Selected workflow action names for authoring context."""
-
-    action_names: list[str] = Field(default_factory=list)
-
-
-class WorkflowAuthoringContextResponse(SharedWorkflowAuthoringContextResponse):
-    """MCP workflow authoring context response.
-
-    Extends the shared response (action schemas + variable/secret hints) with the
-    MCP-only ``truncation`` summary for embedded collections.
-    """
-
-    truncation: MCPTruncationSummary | None = None
-
-
 class TemplateValidationResponse(BaseModel):
     """Template action validation response."""
 
@@ -1732,23 +1668,6 @@ class IntegrationsInventoryResponse(BaseModel):
     oauth_providers: list[OAuthProviderInventoryItem] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)
     truncation: MCPTruncationSummary | None = None
-
-
-class AgentPresetAuthoringContextResponse(BaseModel):
-    """Agent preset authoring context."""
-
-    default_model: str | None = Field(default=None)
-    models: list[dict[str, Any]] = Field(default_factory=list)
-    enabled_models: list[EnabledModelInfo] = Field(default_factory=list)
-    provider_status_org: dict[str, bool] = Field(default_factory=dict)
-    provider_status_workspace: dict[str, bool] = Field(default_factory=dict)
-    agent_credentials: dict[str, Any] = Field(default_factory=dict)
-    workspace_variables: list[dict[str, Any]] = Field(default_factory=list)
-    workspace_secret_hints: list[dict[str, Any]] = Field(default_factory=list)
-    integrations: IntegrationsInventoryResponse
-    output_type_context: dict[str, Any]
-    notes: list[str] = Field(default_factory=list)
-    truncation: MCPTruncationSummary | None = Field(default=None)
 
 
 class AgentPresetWithChannelToolsRead(AgentPresetRead):
@@ -2788,8 +2707,7 @@ inside workflow YAML under `definition.actions[*].action`.
 `search_table_rows`
 - Action namespaces: `core.*` built-ins, `ai.*` LLM actions, and \
 `tools.<integration_slug>.<action_name>` third-party integration actions
-- Discover actions with `list_actions`; inspect exact schemas with \
-`get_action_context` or `get_workflow_authoring_context`
+- Discover actions with `list_actions`; inspect exact schemas with `get_action`
 - `tracecat://platform/dsl-reference` is a workflow YAML/DSL reference, not an \
 MCP tool argument reference. MCP tool schemas and tool docstrings are the source \
 of truth for tool calls.
@@ -2898,7 +2816,7 @@ ancestor's `ACTIONS.<ref>.result`, so add an edge only when it must wait.
 - `join_strategy` — `all` (default) or `any`
 
 ## Recommended authoring sequence
-1. `get_workflow_authoring_context` — get action schemas, secrets, and variables
+1. `list_actions` / `get_action`, `list_variables`, `list_secrets_metadata`, and `list_agent_models` — inspect action schemas, credentials, and enabled models
 2. `create_workflow` for new workflows, or `get_workflow` for current draft state
 3. Prefer `edit_workflow` for focused existing-workflow edits
 4. `validate_workflow`, then publish and run only when appropriate
@@ -3150,7 +3068,7 @@ extract_ipv4, extract_ipv6, extract_mac, extract_urls, normalize_email
 ## Registered Core and AI Actions
 
 Use these exact registered action names. For argument schemas, call
-`list_actions` and `get_action_context`.
+`list_actions` and `get_action`.
 
 HTTP: `core.http_request`, `core.http_paginate`, `core.http_poll`
 
@@ -3686,12 +3604,12 @@ helpers call Tracecat APIs.
 
 ## Agent preset authoring
 
-1. `get_agent_preset_authoring_context` — inspect models, integrations,
-   variables, and output_type options
+1. `list_agent_models` — inspect enabled models, providers, reasoning levels, and default model
 2. `list_integrations` — inspect attachable MCP integrations and provider status
-3. `list_actions` / `get_action_context` — choose exact tools and schemas
-4. `create_agent_preset` or `update_agent_preset`
-5. `list_agent_presets`, `get_agent_preset`, or `run_agent_preset` as needed
+3. `list_actions` / `get_action` — choose exact tools and schemas
+4. `list_variables` / `list_secrets_metadata` — inspect workspace variables and secrets if needed
+5. `create_agent_preset` or `update_agent_preset`
+6. `list_agent_presets`, `get_agent_preset`, or `run_agent_preset` as needed
 
 ### Where tools live
 - Preset tools: registry `actions`, plus MCP integrations attached via
@@ -5720,10 +5638,10 @@ async def sync_custom_registry(
 
 
 @mcp.tool()
-async def get_action_context(
+async def get_action(
     workspace_id: uuid.UUID, action_name: str
 ) -> ActionContextResponse:
-    """Get full schema and configuration context for a single action.
+    """Get full schema and configuration status for a single action.
 
     Use this after discovering an action via `list_actions` to get the complete
     parameter schema needed to write the `args:` block in a workflow definition.
@@ -5785,116 +5703,8 @@ async def get_action_context(
     except ValueError as e:
         raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to get action context", error=str(e))
-        raise ToolError(f"Failed to get action context: {e}") from None
-
-
-@mcp.tool()
-async def get_workflow_authoring_context(
-    workspace_id: uuid.UUID,
-    actions: ActionNamesPayload | None = None,
-    query: str | None = None,
-) -> WorkflowAuthoringContextResponse:
-    """Get compact workflow authoring context for selected actions.
-
-    Returns everything needed to write a workflow definition: action schemas,
-    available secrets, and workspace variables. Use this before calling
-    `create_workflow` or `update_workflow`.
-
-    Two input modes (provide one or neither):
-    - **By name**: pass `actions` with an `action_names` list.
-    - **By search**: pass `query` to search for actions by name/description
-
-    Args:
-        workspace_id: The workspace ID (from list_workspaces).
-        actions: Object containing fully qualified action names.
-        query: Search string to find actions by name or description.
-
-    Returns JSON with sections:
-    - actions: Array of action contexts (schema, secrets, examples for each action)
-    - variable_hints: Available workspace variables ({name, keys, environment})
-    - secret_hints: Available workspace secrets ({name, keys, environment})
-    - notes: Additional context about the response
-    """
-
-    try:
-        _, role = await _resolve_workspace_role(workspace_id)
-        action_names = list(actions.action_names) if actions is not None else []
-
-        workspace_inventory = await load_secret_inventory(role)
-        oauth_inventory = await load_oauth_inventory(role)
-        action_contexts: list[ActionContextResponse] = []
-        async with RegistryActionsService.with_session(role=role) as registry_svc:
-            if not action_names and query:
-                entries = await registry_svc.search_actions_from_index(query, limit=20)
-                action_names = [
-                    f"{entry.namespace}.{entry.name}" for entry, _ in entries
-                ]
-            for action_name in action_names:
-                indexed = await registry_svc.get_action_from_index(action_name)
-                if indexed is None:
-                    continue
-                tool = await create_tool_from_registry(action_name, indexed)
-                requirements = secrets_to_requirements(
-                    registry_svc.aggregate_secrets_from_manifest(
-                        indexed.manifest, action_name
-                    )
-                )
-                configured, missing = evaluate_configuration(
-                    requirements, workspace_inventory, oauth_inventory
-                )
-                action_contexts.append(
-                    ActionContextResponse(
-                        action_name=action_name,
-                        description=tool.description,
-                        parameters_json_schema=tool.parameters_json_schema,
-                        required_secrets=requirements,
-                        configured=configured,
-                        missing_requirements=missing,
-                        optional_secrets=optional_secret_names(requirements),
-                        examples=[
-                            build_example_from_schema(tool.parameters_json_schema)
-                        ],
-                    )
-                )
-
-        variable_hints = await build_variable_hints(role=role)
-        secret_hints = await build_secret_hints(role=role)
-        enabled_models = await build_enabled_models(role=role)
-
-        truncated_sections, truncation = _truncate_named_sections(
-            {
-                "actions": action_contexts,
-                "variable_hints": variable_hints,
-                "secret_hints": secret_hints,
-                "enabled_models": enabled_models,
-            },
-            limit=_MCP_EMBEDDED_COLLECTION_LIMIT,
-        )
-
-        return WorkflowAuthoringContextResponse(
-            actions=truncated_sections["actions"],
-            variable_hints=truncated_sections["variable_hints"],
-            secret_hints=truncated_sections["secret_hints"],
-            enabled_models=truncated_sections["enabled_models"],
-            notes=[
-                "configured means required secret names and keys exist in the "
-                "default environment, and any required OAuth integrations are "
-                "configured for the workspace",
-                "enabled_models lists the models available in this workspace; "
-                "when configuring an AI action (ai.action, ai.agent) or agent "
-                "preset, select a catalog_id from this list instead of guessing "
-                "a model name",
-            ],
-            truncation=truncation,
-        )
-    except ToolError:
-        raise
-    except ValueError as e:
-        raise ToolError(str(e)) from e
-    except Exception as e:
-        logger.error("Failed to build workflow authoring context", error=str(e))
-        raise ToolError(f"Failed to build workflow authoring context: {e}") from None
+        logger.error("Failed to get action", error=str(e))
+        raise ToolError(f"Failed to get action: {e}") from None
 
 
 @mcp.tool()
@@ -13869,123 +13679,6 @@ async def get_secret_metadata(
         raise ToolError(f"Failed to get secret metadata: {e}") from None
 
 
-async def _build_agent_preset_authoring_context(
-    role: Role,
-) -> AgentPresetAuthoringContextResponse:
-    """Build authoring context for MCP preset creation."""
-    async with AgentManagementService.with_session(role=role) as svc:
-        models = await svc.list_models()
-        default_model = await svc.get_default_model()
-        provider_status_org = await svc.get_providers_status()
-        provider_status_workspace = await svc.get_workspace_providers_status()
-
-    scopes = role.scopes or frozenset()
-    # Gate the secret/variable inventory reads the same way build_secret_hints/
-    # build_variable_hints do: do not enumerate workspace secret or variable
-    # names/keys to a preset author who lacks secret:read/variable:read.
-    can_read_variables = has_scope(scopes, "variable:read")
-
-    if can_read_variables:
-        async with VariablesService.with_session(role=role) as svc:
-            variables = await svc.list_variables(
-                environment=DEFAULT_SECRETS_ENVIRONMENT
-            )
-    else:
-        variables = []
-
-    workspace_inventory = await load_secret_inventory(role)
-    enabled_models = await build_enabled_models(role=role)
-    models_by_provider: dict[str, list[str]] = defaultdict(list)
-    for model_name, model in sorted(models.items(), key=lambda item: item[0]):
-        models_by_provider[model.provider].append(model_name)
-    agent_credentials = {
-        "providers": [
-            {
-                "provider": provider,
-                "configured_org": provider_status_org.get(provider, False),
-                "configured_workspace": provider_status_workspace.get(provider, False),
-                "ready_for_agent_presets": provider_status_workspace.get(
-                    provider, False
-                ),
-                "models": model_names,
-            }
-            for provider, model_names in sorted(models_by_provider.items())
-        ],
-        "default_model_workspace_ready": (
-            provider_status_workspace.get(
-                models[default_model].provider,
-                False,
-            )
-            if default_model in models
-            else None
-        ),
-        "notes": [
-            "Agent preset sessions require workspace-scoped credentials for the selected provider.",
-            "configured_org may still be useful for other agent flows, but it is not sufficient for run_agent_preset.",
-        ],
-    }
-
-    integrations = await _build_integrations_inventory(role)
-
-    truncated_sections, truncation = _truncate_named_sections(
-        {
-            "models": [
-                model.model_dump(mode="json")
-                for _, model in sorted(models.items(), key=lambda item: item[0])
-            ],
-            "enabled_models": enabled_models,
-            "agent_credentials.providers": agent_credentials["providers"],
-            "workspace_variables": [
-                {
-                    "name": variable.name,
-                    "keys": sorted(variable.values.keys()),
-                    "environment": variable.environment,
-                }
-                for variable in variables
-            ],
-            "workspace_secret_hints": [
-                {
-                    "name": secret_name,
-                    "keys": sorted(keys),
-                    "environment": DEFAULT_SECRETS_ENVIRONMENT,
-                }
-                for secret_name, keys in sorted(workspace_inventory.items())
-            ],
-            "integrations.mcp_integrations": integrations.mcp_integrations,
-            "integrations.oauth_providers": integrations.oauth_providers,
-        },
-        limit=_MCP_EMBEDDED_COLLECTION_LIMIT,
-    )
-
-    integrations = integrations.model_copy(
-        update={
-            "mcp_integrations": truncated_sections["integrations.mcp_integrations"],
-            "oauth_providers": truncated_sections["integrations.oauth_providers"],
-        }
-    )
-
-    return AgentPresetAuthoringContextResponse(
-        default_model=default_model,
-        models=truncated_sections["models"],
-        enabled_models=truncated_sections["enabled_models"],
-        provider_status_org=provider_status_org,
-        provider_status_workspace=provider_status_workspace,
-        agent_credentials={
-            **agent_credentials,
-            "providers": truncated_sections["agent_credentials.providers"],
-        },
-        workspace_variables=truncated_sections["workspace_variables"],
-        workspace_secret_hints=truncated_sections["workspace_secret_hints"],
-        integrations=integrations,
-        output_type_context=_build_output_type_context(),
-        notes=[
-            "provider_status_org describes organization-scoped model credentials.",
-            "provider_status_workspace describes workspace-scoped model credentials used by some agent flows.",
-        ],
-        truncation=truncation,
-    )
-
-
 @mcp.tool()
 async def list_integrations(workspace_id: uuid.UUID) -> IntegrationsInventoryResponse:
     """List workspace integrations useful for workflow and preset authoring."""
@@ -14017,23 +13710,81 @@ async def list_integrations(workspace_id: uuid.UUID) -> IntegrationsInventoryRes
 
 
 @mcp.tool()
-async def get_agent_preset_authoring_context(
+async def list_agent_models(
     workspace_id: uuid.UUID,
-) -> AgentPresetAuthoringContextResponse:
-    """Get models, integrations, `output_type` guidance, and other preset authoring context."""
+    provider: Annotated[
+        str | None,
+        Field(
+            description=(
+                "Optional case-insensitive provider filter (e.g. 'anthropic', "
+                "'openai', 'bedrock', 'google', or a custom provider slug)."
+            )
+        ),
+    ] = None,
+    search: Annotated[
+        str | None,
+        Field(
+            description=(
+                "Optional case-insensitive substring filter matched against "
+                "`model_name`, `model_provider`, and `custom_provider_name`."
+            )
+        ),
+    ] = None,
+) -> WorkspaceAgentModelListResponse:
+    """List LLM models enabled for a workspace, along with its default model.
+
+    Returns every model the workspace is allowed to use in agent presets and
+    AI workflow actions, including `id` (catalog ID), `model_name`,
+    `model_provider`, `reasoning_levels`, `default_reasoning_level`,
+    `context_window_warning`, `lifecycle`, `custom_provider_name`, and
+    `custom_provider_base_url`, plus `default_catalog_id`, `has_org_default`,
+    and `workspace_subset_disabled`.
+
+    Pass `model_name` and `model_provider` from an item in `items` to
+    `create_agent_preset` or `update_agent_preset`, or `id` as `catalog_id` in
+    workflow `ai.*` actions. Requires `agent:read`.
+    """
 
     try:
-        _, role = await _resolve_workspace_role(workspace_id)
-        return await _build_agent_preset_authoring_context(role)
+        resolved_workspace_id, role = await _resolve_workspace_role(workspace_id)
+        async with AgentModelAccessService.with_session(role=role) as access_svc:
+            result = await access_svc.list_workspace_models(resolved_workspace_id)
+
+        items = result.items
+        if provider is not None:
+            provider_norm = provider.strip().lower()
+            if provider_norm:
+                items = [
+                    item
+                    for item in items
+                    if item.model_provider.lower() == provider_norm
+                ]
+        if search is not None:
+            search_norm = search.strip().lower()
+            if search_norm:
+                items = [
+                    item
+                    for item in items
+                    if search_norm in item.model_name.lower()
+                    or search_norm in item.model_provider.lower()
+                    or (
+                        item.custom_provider_name is not None
+                        and search_norm in item.custom_provider_name.lower()
+                    )
+                ]
+        if len(items) != len(result.items):
+            result = result.model_copy(update={"items": items})
+        return result
     except ToolError:
         raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except ValueError as e:
         raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to build agent preset authoring context", error=str(e))
-        raise ToolError(
-            f"Failed to build agent preset authoring context: {e}"
-        ) from None
+        logger.error("Failed to list agent models", error=str(e))
+        raise ToolError(f"Failed to list agent models: {e}") from None
 
 
 @mcp.tool()
@@ -14060,7 +13811,9 @@ async def create_agent_preset(
     model_name: str | None = None,
     model_provider: str | None = None,
     base_url: str | None = None,
-    output_type: OutputType | None = None,
+    output_type: Annotated[
+        OutputType | None, Field(description=_PRESET_OUTPUT_TYPE_DESCRIPTION)
+    ] = None,
     actions: list[str] | None = None,
     namespaces: list[str] | None = None,
     tool_approvals: dict[str, bool] | None = None,
@@ -14219,7 +13972,9 @@ async def update_agent_preset(
     model_name: str | None = None,
     model_provider: str | None = None,
     base_url: str | None = None,
-    output_type: OutputType | None = None,
+    output_type: Annotated[
+        OutputType | None, Field(description=_PRESET_OUTPUT_TYPE_DESCRIPTION)
+    ] = None,
     clear_output_type: bool = False,
     actions: list[str] | None = None,
     namespaces: list[str] | None = None,
