@@ -1,10 +1,15 @@
 """Singleton Temporal workflow and hourly schedule that prune trigger receipts.
 
-``trigger_emission_receipt`` stores one row per delivered event-queue emission
-for deduplication. The relay rejects emissions older than ``DEDUPE_HORIZON_DAYS``
-(7 days), so rows older than ``TRACECAT__TRIGGER_EMISSION_RECEIPT_RETENTION_DAYS``
-(default and minimum 8 days, leaving a 1-day buffer for clock skew) are deleted
-in bounded batches.
+``trigger_emission_receipt`` stores one row per delivered trigger-extension
+emission for deduplication. Receipt writers reject emissions older than the
+admission horizon (``receipt_admission_horizon()``, 24 hours by default), so a
+receipt older than the horizon plus a buffer (``receipt_retention_period()``, 30
+hours by default) can no longer stop a duplicate and is deleted in bounded
+batches.
+
+Pruning is off unless ``TRACECAT__TRIGGER_EMISSION_RECEIPT_RETENTION_ENABLED``
+is set. While off, the background worker does not register the schedule, and
+the activity does nothing, so a schedule registered earlier is a no-op.
 
 Hosted on the background worker following the ``SearchIndexDispatcher`` schedule
 pattern (``tracecat.search.indexing_schedule``):
@@ -56,11 +61,23 @@ with workflow.unsafe.imports_passed_through():
     from tracecat.db.engine import get_async_session_bypass_rls_context_manager
     from tracecat.logger import logger
 
-DEDUPE_HORIZON_DAYS = 7
-"""Maximum emission age the event-queue relay will still admit or redrive."""
+MIN_RETENTION_BUFFER = timedelta(hours=1)
+"""Smallest gap allowed between the admission horizon and the prune cutoff."""
 
-MIN_RETENTION_DAYS = DEDUPE_HORIZON_DAYS + 1
-"""Minimum receipt retention (8 days): 7-day relay horizon plus 1-day skew buffer."""
+
+def receipt_admission_horizon() -> timedelta:
+    """Oldest emission age a receipt writer still admits (24 hours by default)."""
+    return timedelta(
+        hours=config.TRACECAT__TRIGGER_EMISSION_RECEIPT_ADMISSION_HORIZON_HOURS
+    )
+
+
+def receipt_retention_period() -> timedelta:
+    """Receipt age past which rows are pruned: admission horizon plus buffer."""
+    return receipt_admission_horizon() + timedelta(
+        hours=config.TRACECAT__TRIGGER_EMISSION_RECEIPT_RETENTION_BUFFER_HOURS
+    )
+
 
 DEFAULT_BATCH_SIZE = 5_000
 """Rows deleted per committed transaction."""
@@ -172,7 +189,7 @@ async def delete_expired_receipt_batch(
 
 async def prune_expired_trigger_emission_receipts(
     *,
-    retention_days: int | None = None,
+    retention: timedelta | None = None,
     batch_size: int | None = None,
     max_rows: int | None = None,
     now: datetime | None = None,
@@ -186,11 +203,7 @@ async def prune_expired_trigger_emission_receipts(
     is transaction-local, so committing after a batch clears the previous
     transaction's RLS bypass flag.
     """
-    effective_retention = (
-        config.TRACECAT__TRIGGER_EMISSION_RECEIPT_RETENTION_DAYS
-        if retention_days is None
-        else retention_days
-    )
+    effective_retention = receipt_retention_period() if retention is None else retention
     effective_batch_size = DEFAULT_BATCH_SIZE if batch_size is None else batch_size
     effective_max_rows = DEFAULT_MAX_ROWS_PER_RUN if max_rows is None else max_rows
     effective_session_factory = (
@@ -198,17 +211,19 @@ async def prune_expired_trigger_emission_receipts(
         if session_factory is None
         else session_factory
     )
-    if effective_retention < MIN_RETENTION_DAYS:
+    minimum_retention = receipt_admission_horizon() + MIN_RETENTION_BUFFER
+    if effective_retention < minimum_retention:
         raise ValueError(
-            f"retention_days ({effective_retention}) must be at least "
-            f"{MIN_RETENTION_DAYS} (relay redrive horizon is {DEDUPE_HORIZON_DAYS} days)"
+            f"retention ({effective_retention}) must be at least {minimum_retention} "
+            f"(admission horizon {receipt_admission_horizon()} plus "
+            f"{MIN_RETENTION_BUFFER})"
         )
     if effective_batch_size < 1:
         raise ValueError("batch_size must be at least 1")
     if effective_max_rows < 1:
         raise ValueError("max_rows must be at least 1")
 
-    cutoff = (now or datetime.now(UTC)) - timedelta(days=effective_retention)
+    cutoff = (now or datetime.now(UTC)) - effective_retention
     deleted_total = 0
     batches = 0
     hit_cap = False
@@ -262,7 +277,15 @@ def _prior_deleted_from_heartbeat() -> int:
 
 @activity.defn
 async def prune_trigger_emission_receipts_activity() -> ReceiptRetentionReport:
-    """Prune expired ``trigger_emission_receipt`` rows with per-batch heartbeats."""
+    """Prune expired ``trigger_emission_receipt`` rows with per-batch heartbeats.
+
+    Does nothing while retention is disabled, so a schedule registered while it
+    was enabled cannot prune.
+    """
+    if not config.TRACECAT__TRIGGER_EMISSION_RECEIPT_RETENTION_ENABLED:
+        logger.info("Trigger emission receipt retention is disabled; skipping run")
+        return ReceiptRetentionReport()
+
     prior_deleted = _prior_deleted_from_heartbeat()
     remaining_budget = DEFAULT_MAX_ROWS_PER_RUN - prior_deleted
     if remaining_budget <= 0:
@@ -282,7 +305,7 @@ async def prune_trigger_emission_receipts_activity() -> ReceiptRetentionReport:
             deleted=total_deleted,
             batches=report.batches,
             hit_cap=report.hit_cap,
-            retention_days=config.TRACECAT__TRIGGER_EMISSION_RECEIPT_RETENTION_DAYS,
+            retention_hours=receipt_retention_period() / timedelta(hours=1),
         )
     return ReceiptRetentionReport(
         deleted=total_deleted,
@@ -383,7 +406,13 @@ async def _reconcile_retention_schedule(client: Client, task_queue: str) -> None
 async def trigger_receipt_retention_schedule_lifespan(
     client: Client, task_queue: str
 ) -> AsyncIterator[None]:
-    """Reconcile the retention schedule without delaying worker startup or shutdown."""
+    """Reconcile the retention schedule without delaying worker startup or shutdown.
+
+    Registers nothing while retention is disabled.
+    """
+    if not config.TRACECAT__TRIGGER_EMISSION_RECEIPT_RETENTION_ENABLED:
+        yield
+        return
     task = asyncio.create_task(_reconcile_retention_schedule(client, task_queue))
     try:
         yield

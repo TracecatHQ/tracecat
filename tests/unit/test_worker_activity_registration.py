@@ -124,6 +124,11 @@ async def test_background_worker_runs_search_and_trigger_dispatchers_on_backgrou
         side_effect=lambda *_: _started("receipt_retention")
     )
     monkeypatch.setattr(
+        receipt_retention.config,
+        "TRACECAT__TRIGGER_EMISSION_RECEIPT_RETENTION_ENABLED",
+        True,
+    )
+    monkeypatch.setattr(
         receipt_retention,
         "ensure_trigger_receipt_retention_schedule",
         receipt_retention_schedule,

@@ -30,8 +30,7 @@ from tracecat.background.sandbox import new_sandbox_runner
 from tracecat.db.models import Organization, Trigger, TriggerEmissionReceipt, Workspace
 from tracecat.triggers import receipt_retention as retention
 from tracecat.triggers.receipt_retention import (
-    DEDUPE_HORIZON_DAYS,
-    MIN_RETENTION_DAYS,
+    MIN_RETENTION_BUFFER,
     RETENTION_SCHEDULE_ID,
     RETENTION_SCHEDULE_INTERVAL,
     RETENTION_WORKFLOW_ID,
@@ -40,6 +39,8 @@ from tracecat.triggers.receipt_retention import (
     ensure_trigger_receipt_retention_schedule,
     prune_expired_trigger_emission_receipts,
     prune_trigger_emission_receipts_activity,
+    receipt_admission_horizon,
+    receipt_retention_period,
 )
 
 pytestmark = pytest.mark.anyio
@@ -55,6 +56,13 @@ def workflow_bucket() -> Iterator[None]:
 def clean_redis_db() -> Iterator[None]:
     """No Redis needed."""
     yield
+
+
+@pytest.fixture
+def retention_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        retention.config, "TRACECAT__TRIGGER_EMISSION_RECEIPT_RETENTION_ENABLED", True
+    )
 
 
 @pytest.fixture
@@ -162,7 +170,7 @@ async def test_prune_deletes_only_rows_past_retention_in_batches(
 ) -> None:
     sessions, _org_id, workspace_id, trigger_id = receipt_db
     now = datetime(2026, 12, 14, 12, 0, tzinfo=UTC)
-    cutoff = now - timedelta(days=MIN_RETENTION_DAYS)
+    cutoff = now - receipt_retention_period()
 
     # 12 expired rows including tied timestamps so cursor advancement with >=
     # is exercised without skipping tied rows.
@@ -180,8 +188,8 @@ async def test_prune_deletes_only_rows_past_retention_in_batches(
     )
     kept_rows = [
         ("kept-exact-cutoff", cutoff),
-        ("kept-7d", now - timedelta(days=DEDUPE_HORIZON_DAYS)),
-        ("kept-1d", now - timedelta(days=1)),
+        ("kept-horizon", now - receipt_admission_horizon()),
+        ("kept-1h", now - timedelta(hours=1)),
         ("kept-now", now),
     ]
     await _insert_receipts(
@@ -202,7 +210,7 @@ async def test_prune_deletes_only_rows_past_retention_in_batches(
             yield session
 
     report = await prune_expired_trigger_emission_receipts(
-        retention_days=MIN_RETENTION_DAYS,
+        retention=receipt_retention_period(),
         batch_size=5,
         max_rows=100,
         now=now,
@@ -223,7 +231,7 @@ async def test_prune_respects_per_run_cap_and_resumes_on_next_run(
 ) -> None:
     sessions, _org_id, workspace_id, trigger_id = receipt_db
     now = datetime(2026, 12, 14, 12, 0, tzinfo=UTC)
-    expired_at = now - timedelta(days=MIN_RETENTION_DAYS + 3)
+    expired_at = now - receipt_retention_period() - timedelta(days=3)
 
     await _insert_receipts(
         sessions,
@@ -234,7 +242,7 @@ async def test_prune_respects_per_run_cap_and_resumes_on_next_run(
     )
 
     first = await prune_expired_trigger_emission_receipts(
-        retention_days=MIN_RETENTION_DAYS,
+        retention=receipt_retention_period(),
         batch_size=5,
         max_rows=7,
         now=now,
@@ -244,7 +252,7 @@ async def test_prune_respects_per_run_cap_and_resumes_on_next_run(
     assert len(await _remaining_keys(sessions, trigger_id)) == 6
 
     second = await prune_expired_trigger_emission_receipts(
-        retention_days=MIN_RETENTION_DAYS,
+        retention=receipt_retention_period(),
         batch_size=5,
         max_rows=7,
         now=now,
@@ -254,8 +262,12 @@ async def test_prune_respects_per_run_cap_and_resumes_on_next_run(
     assert await _remaining_keys(sessions, trigger_id) == {"fresh"}
 
 
-async def test_prune_rejects_retention_below_relay_horizon() -> None:
-    assert MIN_RETENTION_DAYS - DEDUPE_HORIZON_DAYS >= 1
+async def test_default_retention_is_24h_horizon_plus_6h_buffer() -> None:
+    assert receipt_admission_horizon() == timedelta(hours=24)
+    assert receipt_retention_period() == timedelta(hours=30)
+
+
+async def test_prune_rejects_retention_inside_admission_horizon_plus_buffer() -> None:
     table = TriggerEmissionReceipt.__table__
     assert isinstance(table, sa.Table)
     assert any(
@@ -263,18 +275,21 @@ async def test_prune_rejects_retention_below_relay_horizon() -> None:
     )
     with pytest.raises(ValueError, match="must be at least"):
         await prune_expired_trigger_emission_receipts(
-            retention_days=DEDUPE_HORIZON_DAYS
+            retention=receipt_admission_horizon()
+            + MIN_RETENTION_BUFFER
+            - timedelta(seconds=1)
         )
 
 
 async def test_prune_activity_heartbeats_per_batch_and_respects_retry_budget(
+    retention_enabled: None,
     monkeypatch: pytest.MonkeyPatch,
     receipt_db: tuple[
         async_sessionmaker[AsyncSession], uuid.UUID, uuid.UUID, uuid.UUID
     ],
 ) -> None:
     sessions, _org_id, workspace_id, trigger_id = receipt_db
-    expired_at = datetime.now(UTC) - timedelta(days=MIN_RETENTION_DAYS + 2)
+    expired_at = datetime.now(UTC) - receipt_retention_period() - timedelta(days=2)
     await _insert_receipts(
         sessions,
         workspace_id=workspace_id,
@@ -306,6 +321,47 @@ async def test_prune_activity_heartbeats_per_batch_and_respects_retry_budget(
     remaining = await _remaining_keys(sessions, trigger_id)
     assert "act-fresh" in remaining
     assert len(remaining) == 4
+
+
+async def test_prune_activity_is_a_no_op_while_retention_is_disabled(
+    monkeypatch: pytest.MonkeyPatch,
+    receipt_db: tuple[
+        async_sessionmaker[AsyncSession], uuid.UUID, uuid.UUID, uuid.UUID
+    ],
+) -> None:
+    sessions, _org_id, workspace_id, trigger_id = receipt_db
+    expired_at = datetime.now(UTC) - receipt_retention_period() - timedelta(days=2)
+    await _insert_receipts(
+        sessions,
+        workspace_id=workspace_id,
+        trigger_id=trigger_id,
+        rows=[("off-expired", expired_at)],
+    )
+    monkeypatch.setattr(
+        retention,
+        "get_async_session_bypass_rls_context_manager",
+        _session_factory(sessions),
+    )
+    assert (
+        retention.config.TRACECAT__TRIGGER_EMISSION_RECEIPT_RETENTION_ENABLED is False
+    )
+
+    report = await ActivityEnvironment().run(prune_trigger_emission_receipts_activity)
+
+    assert report == ReceiptRetentionReport()
+    assert await _remaining_keys(sessions, trigger_id) == {"off-expired"}
+
+
+async def test_schedule_lifespan_registers_nothing_while_retention_is_disabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ensure = AsyncMock()
+    monkeypatch.setattr(retention, "ensure_trigger_receipt_retention_schedule", ensure)
+    async with retention.trigger_receipt_retention_schedule_lifespan(
+        Mock(spec=Client), "synthetic-queue"
+    ):
+        await asyncio.sleep(0)
+    ensure.assert_not_awaited()
 
 
 @pytest.mark.temporal
@@ -393,7 +449,7 @@ async def test_schedule_registers_hourly_skip_and_preserves_operator_pause() -> 
 
 @pytest.mark.parametrize("failure", ["create", "update", "timeout"])
 async def test_schedule_reconcile_retries_without_exiting_worker(
-    monkeypatch: pytest.MonkeyPatch, failure: str
+    retention_enabled: None, monkeypatch: pytest.MonkeyPatch, failure: str
 ) -> None:
     client = Mock(spec=Client)
     recovered = asyncio.Event()
@@ -439,6 +495,7 @@ async def test_schedule_reconcile_retries_without_exiting_worker(
 
 
 async def test_schedule_lifespan_cancels_cleanly_on_shutdown(
+    retention_enabled: None,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     entered = asyncio.Event()
