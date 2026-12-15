@@ -1081,6 +1081,7 @@ async def _pre_call_reasoning(
         return {
             "OPENAI_API_KEY": "test-key",
             "GEMINI_API_KEY": "test-key",
+            "MISTRAL_API_KEY": "test-key",
             "AWS_ACCESS_KEY_ID": "test-key",
             "AWS_SECRET_ACCESS_KEY": "test-secret",
             "AWS_MODEL_ID": model,
@@ -1181,8 +1182,10 @@ async def test_pre_call_hook_preset_reasoning_wins_over_workflow_model_settings(
 @pytest.mark.parametrize(
     ("provider", "data", "expected"),
     [
-        pytest.param("mistral", {"model": "mistral/magistral-medium-latest", "thinking": {"type": "adaptive"}, "output_config": {"effort": "high"}, "allowed_openai_params": ["parallel_tool_calls"]},
-                     {"model": "mistral/magistral-medium-latest", "reasoning_effort": "high", "allowed_openai_params": ["parallel_tool_calls", "reasoning_effort"]}, id="joins-allowed-params"),
+        pytest.param("mistral", {"model": "mistral/mistral-medium-2508", "thinking": {"type": "adaptive"}, "output_config": {"effort": "high"}},
+                     {"model": "mistral/mistral-medium-2508", "reasoning_effort": "high", "allowed_openai_params": ["reasoning_effort"]}, id="mistral-allows-reasoning-effort"),
+        pytest.param("anthropic", {"model": "anthropic/claude-opus-4-5", "thinking": {"type": "adaptive"}, "output_config": {"effort": "off"}, "max_tokens": 32000},
+                     {"model": "anthropic/claude-opus-4-5", "thinking": {"type": "disabled"}, "max_tokens": 32000}, id="malformed-adaptive-off-disables-thinking"),
         pytest.param("gemini", {"model": "gemini/synthetic", "output_config": {"effort": "low"}}, {"model": "gemini/synthetic"}, id="effort-without-thinking-dropped"),
         pytest.param("bedrock", {"model": "bedrock/amazon.nova-2-lite-v1:0", "thinking": {"type": "enabled", "budget_tokens": 1024}},
                      {"model": "bedrock/amazon.nova-2-lite-v1:0"}, id="non-claude-bedrock-thinking-dropped"),
@@ -1203,26 +1206,71 @@ def test_send_reasoning_level_as_provider_parameter(
     assert data == expected
 
 
+def test_azure_custom_deployment_allows_reasoning_effort() -> None:
+    data: dict[str, Any] = {
+        "model": "azure/my-custom-deployment",
+        "thinking": {"type": "adaptive"},
+        "output_config": {"effort": "high"},
+    }
+    send_reasoning_level_as_provider_parameter(
+        data, "azure_openai", target_model="gpt-5.4"
+    )
+    assert data == {
+        "model": "azure/my-custom-deployment",
+        "reasoning_effort": "high",
+        "allowed_openai_params": ["reasoning_effort"],
+    }
+
+
+@pytest.mark.anyio
+async def test_pre_call_hook_strips_client_allowed_openai_params(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    result = await _pre_call_reasoning(
+        monkeypatch,
+        provider="mistral",
+        model="mistral-medium-2508",
+        data={
+            "model": "mistral/mistral-medium-2508",
+            "thinking": {"type": "adaptive"},
+            "output_config": {"effort": "high"},
+            "allowed_openai_params": ["smuggled_param"],
+        },
+    )
+    assert result["reasoning_effort"] == "high"
+    assert result["allowed_openai_params"] == ["reasoning_effort"]
+
+
 _APP_PROFILE_ARN = (
     "arn:aws:bedrock:us-east-1:111111111111:application-inference-profile/abc"
 )
 
 
 @pytest.mark.parametrize(
-    ("model_id", "metadata"),
+    ("model_id", "metadata", "expected_thinking", "expected_output_config"),
     [
-        ("us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0", {}),
+        (
+            "us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0",
+            {},
+            {"type": "enabled", "budget_tokens": 4096},
+            None,
+        ),
         (
             _APP_PROFILE_ARN,
             {
                 "inference_profile_id": _APP_PROFILE_ARN,
                 "foundation_model_id": "anthropic.claude-sonnet-4-6",
             },
+            {"type": "adaptive"},
+            {"effort": "high"},
         ),
     ],
 )
 def test_bedrock_claude_with_matched_catalog_facts_keeps_thinking(
-    model_id: str, metadata: dict[str, Any]
+    model_id: str,
+    metadata: dict[str, Any],
+    expected_thinking: dict[str, Any],
+    expected_output_config: dict[str, str] | None,
 ) -> None:
     # A profile ARN names no model; the foundation model ID carries it.
     model_name = "" if metadata else model_id
@@ -1242,8 +1290,8 @@ def test_bedrock_claude_with_matched_catalog_facts_keeps_thinking(
     }
     send_reasoning_level_as_provider_parameter(data, "bedrock", model_facts=facts)
 
-    assert data["thinking"] == {"type": "adaptive"}
-    assert data["output_config"] == {"effort": "high"}
+    assert data["thinking"] == expected_thinking
+    assert data.get("output_config") == expected_output_config
 
 
 @pytest.mark.parametrize(

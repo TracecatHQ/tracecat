@@ -1,9 +1,18 @@
 """Compatibility with the pinned LiteLLM Anthropic adapter."""
 
+import copy
+import json
+from collections.abc import Iterator
+from pathlib import Path
 from typing import Any, cast
 from unittest.mock import Mock
 
+import litellm
 import pytest
+from litellm.litellm_core_utils import model_cost_table
+from litellm.llms.anthropic.messages.adapters.handler import (
+    LiteLLMMessagesToCompletionTransformationHandler,
+)
 from litellm.llms.anthropic.messages.adapters.transformation import (
     LiteLLMAnthropicMessagesAdapter,
 )
@@ -16,10 +25,35 @@ from litellm.types.llms.anthropic import (
 )
 
 from tracecat.agent.litellm_compat import (
+    _GEMINI_MINIMAL_EFFORT_ALIASES,
+    _VERTEX_GEMINI_MINIMAL_EFFORT_ALIASES,
     PROVIDER_MAX_TOOLS_PER_REQUEST,
     apply_patch,
     truncate_tool_call_id,
 )
+
+
+@pytest.fixture(autouse=True)
+def _restore_litellm_model_cost() -> Iterator[None]:
+    """Snapshot and restore model_cost entries mutated by apply_patch()."""
+    keys = (
+        *_GEMINI_MINIMAL_EFFORT_ALIASES,
+        *_VERTEX_GEMINI_MINIMAL_EFFORT_ALIASES,
+    )
+    saved = {
+        key: copy.deepcopy(litellm.model_cost[key])
+        for key in keys
+        if key in litellm.model_cost
+    }
+    try:
+        yield
+    finally:
+        for key in keys:
+            if key in saved:
+                litellm.model_cost[key] = saved[key]
+            else:
+                litellm.model_cost.pop(key, None)
+        model_cost_table.changed_in_place()
 
 
 def _patch_litellm_for_test(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -38,6 +72,13 @@ def _patch_litellm_for_test(monkeypatch: pytest.MonkeyPatch) -> None:
         LiteLLMAnthropicToResponsesAPIAdapter,
         "translate_messages_to_responses_input",
         LiteLLMAnthropicToResponsesAPIAdapter.translate_messages_to_responses_input,
+    )
+    monkeypatch.setattr(
+        LiteLLMMessagesToCompletionTransformationHandler,
+        "_normalize_reasoning_effort",
+        staticmethod(
+            LiteLLMMessagesToCompletionTransformationHandler._normalize_reasoning_effort
+        ),
     )
     apply_patch()
 
@@ -72,6 +113,11 @@ def test_adapter_forwards_provider_and_preserves_tool_call_pairs(
         LiteLLMAnthropicToResponsesAPIAdapter,
         "translate_messages_to_responses_input",
         LiteLLMAnthropicToResponsesAPIAdapter.translate_messages_to_responses_input,
+    )
+    monkeypatch.setattr(
+        LiteLLMMessagesToCompletionTransformationHandler,
+        "_normalize_reasoning_effort",
+        LiteLLMMessagesToCompletionTransformationHandler._normalize_reasoning_effort,
     )
     apply_patch()
 
@@ -325,3 +371,48 @@ def test_apply_patch_wraps_mock_even_after_prior_apply_patch(
     adapter = LiteLLMAnthropicMessagesAdapter()
     adapter.translate_anthropic_to_openai(request, custom_llm_provider="openai")
     wrapped_mock.assert_called_once_with(adapter, request, custom_llm_provider="openai")
+
+
+def test_litellm_still_omits_flash_lite_minimal_effort_flags_and_patch_sets_them(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Pin LiteLLM's missing flash-lite minimal flags so the patch fails loudly once fixed upstream."""
+    backup_path = (
+        Path(litellm.__file__).parent / "model_prices_and_context_window_backup.json"
+    )
+    raw_cost_map = json.loads(backup_path.read_text())
+    for key in _GEMINI_MINIMAL_EFFORT_ALIASES:
+        assert not raw_cost_map[key].get("supports_minimal_reasoning_effort"), (
+            f"LiteLLM now marks {key} as supports_minimal_reasoning_effort; drop compat patch"
+        )
+    for vertex_key in _VERTEX_GEMINI_MINIMAL_EFFORT_ALIASES:
+        assert vertex_key not in raw_cost_map or not raw_cost_map[vertex_key].get(
+            "supports_minimal_reasoning_effort"
+        ), (
+            f"LiteLLM now marks {vertex_key} as supports_minimal_reasoning_effort; drop compat patch"
+        )
+
+    _patch_litellm_for_test(monkeypatch)
+    for key in (
+        *_GEMINI_MINIMAL_EFFORT_ALIASES,
+        *_VERTEX_GEMINI_MINIMAL_EFFORT_ALIASES,
+    ):
+        assert litellm.model_cost[key]["supports_minimal_reasoning_effort"] is True
+
+
+def test_normalize_reasoning_effort_uses_base_model_for_custom_deployment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Wildcard Azure deployments resolve xhigh support from base_model."""
+    _patch_litellm_for_test(monkeypatch)
+    kwargs: dict[str, Any] = {
+        "model": "my-custom-deploy",
+        "base_model": "gpt-5.5",
+        "custom_llm_provider": "azure",
+        "reasoning_effort": "xhigh",
+    }
+    LiteLLMMessagesToCompletionTransformationHandler._normalize_reasoning_effort(
+        cast(Any, kwargs)
+    )
+    assert kwargs["reasoning_effort"] == "xhigh"
+    assert kwargs["model"] == "my-custom-deploy"

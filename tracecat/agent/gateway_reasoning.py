@@ -19,8 +19,8 @@ from tracecat.agent.catalog.reasoning import (
     routes_to_claude,
 )
 from tracecat.agent.catalog.types import CatalogModelFacts
+from tracecat.agent.llm_routing import strip_provider_model_prefix
 
-# LiteLLM 1.112.1 reads minimal/xhigh/max as off on Ollama gpt-oss and sends "none".
 _GPT_OSS_THINK_LEVELS = {
     ReasoningLevel.MINIMAL: ReasoningLevel.LOW,
     ReasoningLevel.XHIGH: ReasoningLevel.HIGH,
@@ -28,24 +28,20 @@ _GPT_OSS_THINK_LEVELS = {
 }
 
 
-def _extract_reasoning_level(data: dict) -> tuple[ReasoningLevel | None, bool]:
-    """Pop explicit ``reasoning_effort`` if present; else decode Anthropic thinking fields.
-
-    Returns ``(level, was_explicit)`` where ``was_explicit`` is True when the proxy
-    sent ``reasoning_effort`` directly.
-    """
+def _extract_reasoning_level(data: dict) -> ReasoningLevel | None:
+    """Pop explicit ``reasoning_effort`` if present; else decode Anthropic thinking fields."""
     raw_effort = data.pop("reasoning_effort", None)
     if isinstance(raw_effort, str) and raw_effort in ReasoningLevel:
-        return ReasoningLevel(raw_effort), True
+        return ReasoningLevel(raw_effort)
     match data.get("thinking"), data.get("output_config"):
         case {"type": "adaptive" | "enabled"}, {"effort": str(effort)} if (
             effort in ReasoningLevel
         ):
-            return ReasoningLevel(effort), False
+            return ReasoningLevel(effort)
         case {"type": "disabled"}, _:
-            return ReasoningLevel.OFF, False
+            return ReasoningLevel.OFF
         case _:
-            return None, False
+            return None
 
 
 # ``data`` is LiteLLM's proxy request body, whose keys differ per provider and
@@ -61,12 +57,11 @@ def send_reasoning_level_as_provider_parameter(
     model = data.get("model")
     if not isinstance(model, str):
         data.pop("reasoning_effort", None)
-        _keep_claude_reasoning_fields(data)
         return
 
-    model_name = target_model or (model.partition("/")[2] if "/" in model else model)
+    model_name = target_model or strip_provider_model_prefix(model, provider)
     levels = model_facts.reasoning_levels if model_facts is not None else None
-    level, explicit = _extract_reasoning_level(data)
+    level = _extract_reasoning_level(data)
 
     # Off-only / non-reasoning models stay off with no thinking or effort parameter.
     # Bedrock also rejects thinking/effort on models with unknown levels (e.g. Claude 3 / 3.5 Haiku).
@@ -79,8 +74,10 @@ def send_reasoning_level_as_provider_parameter(
 
     effective_model = f"{provider}/{target_model}" if target_model else model
     if routes_to_claude(effective_model):
-        if explicit and level is not None:
-            rewritten = apply_claude_reasoning_level(data, level)
+        if level is not None:
+            rewritten = apply_claude_reasoning_level(
+                data, level, provider=provider, model_name=model_name
+            )
             data.clear()
             data.update(rewritten)
         else:
@@ -94,34 +91,35 @@ def send_reasoning_level_as_provider_parameter(
 
     match provider:
         case "openrouter":
-            # LiteLLM 1.112.1 forwards ``reasoning_effort`` only to reasoning-mapped models.
+            # LiteLLM degrades bare xhigh/max to high on OpenRouter models.
             data["reasoning"] = {"effort": _openai_reasoning_effort(level)}
         case "ollama":
             data["think"] = _ollama_think(model_name, level)
         case "mistral":
             _send_mistral_reasoning_effort(data, model_name, level)
         case "bedrock":
-            # LiteLLM 1.112.1 rejects Bedrock Nova "none" and sends it raw to gpt-oss.
+            # LiteLLM rejects Nova 2 "none" and sends it raw to gpt-oss;
+            # Nova runs without reasoning by default.
             if level != ReasoningLevel.OFF:
                 data["reasoning_effort"] = level.value
         case "azure_openai":
             data["reasoning_effort"] = _openai_reasoning_effort(level)
             if target_model is not None:
                 # Custom deployment names are absent from LiteLLM's map, which otherwise drops reasoning_effort.
-                _allow_reasoning_effort(data)
+                data["allowed_openai_params"] = ["reasoning_effort"]
         case _:
             data["reasoning_effort"] = _openai_reasoning_effort(level)
 
 
 def _keep_claude_reasoning_fields(data: dict) -> None:
-    """Keep the thinking fields Claude reads: no effort beside a budget, none below low."""
+    """Keep the thinking fields Claude reads, dropping effort beside a budget."""
     match data.get("thinking"), data.get("output_config"):
-        case {"type": "enabled"}, {"effort": str()} as output_config:
+        case {"type": "enabled"}, {"effort": _} as output_config:
             del output_config["effort"]
             if not output_config:
                 data.pop("output_config")
         case _, {"effort": "minimal"} as output_config:
-            output_config["effort"] = "low"
+            output_config["effort"] = ReasoningLevel.LOW.value
         case _:
             pass
     # Model settings can lower max_tokens after the host proxy set the budget.
@@ -133,13 +131,6 @@ def _openai_reasoning_effort(level: ReasoningLevel) -> str:
     return "none" if level == ReasoningLevel.OFF else level.value
 
 
-def _allow_reasoning_effort(data: dict) -> None:
-    """Make LiteLLM forward ``reasoning_effort`` to a model its map does not list."""
-    allowed_params = data.get("allowed_openai_params") or []
-    if "reasoning_effort" not in allowed_params:
-        data["allowed_openai_params"] = [*allowed_params, "reasoning_effort"]
-
-
 def _send_mistral_reasoning_effort(
     data: dict, model_name: str, level: ReasoningLevel
 ) -> None:
@@ -149,11 +140,15 @@ def _send_mistral_reasoning_effort(
         return
     # LiteLLM 1.112.1 drops ``reasoning_effort`` for Mistral models unless it is allowed.
     data["reasoning_effort"] = _openai_reasoning_effort(level)
-    _allow_reasoning_effort(data)
+    data["allowed_openai_params"] = ["reasoning_effort"]
 
 
 def _ollama_think(model_name: str, level: ReasoningLevel) -> bool | str:
-    """Return Ollama's ``think`` value: a level for gpt-oss, else on or off."""
+    """Return Ollama's ``think`` value: a level for gpt-oss, else on or off.
+
+    LiteLLM 1.112.1 reads minimal/xhigh/max as off on Ollama gpt-oss (sending
+    "none"), so minimal maps to low and xhigh/max map to high.
+    """
     if level == ReasoningLevel.OFF:
         return False
     if model_name.startswith("gpt-oss"):

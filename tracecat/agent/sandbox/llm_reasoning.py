@@ -15,7 +15,7 @@ from tracecat.agent.catalog.reasoning import apply_claude_reasoning_level
 
 
 def _is_non_thinking_side_request(data: dict[str, Any], level: ReasoningLevel) -> bool:
-    """Side requests such as forced web search turn thinking off; keep them off."""
+    """Side requests (such as title or forced web search) omit or disable thinking; leave them untouched."""
     if level == ReasoningLevel.OFF:
         return False
     sent_thinking = data.get("thinking")
@@ -35,10 +35,18 @@ def with_gateway_reasoning_level(
     return forwarded
 
 
-def with_reasoning_level(data: dict[str, Any], level: ReasoningLevel) -> dict[str, Any]:
+def with_reasoning_level(
+    data: dict[str, Any],
+    level: ReasoningLevel,
+    *,
+    provider: str,
+    model: str,
+) -> dict[str, Any]:
     """Rewrite a direct passthrough Messages request body to ask for ``level``."""
     if _is_non_thinking_side_request(data, level):
         forwarded = dict(data)
         forwarded.pop("reasoning_effort", None)
         return forwarded
-    return apply_claude_reasoning_level(data, level)
+    return apply_claude_reasoning_level(
+        data, level, provider=provider, model_name=model
+    )

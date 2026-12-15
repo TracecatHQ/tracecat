@@ -77,6 +77,7 @@ from tracecat.agent.gateway_providers import (
 from tracecat.agent.llm_routing import (
     get_agent_request_model,
     get_subagent_request_model,
+    strip_provider_model_prefix,
 )
 from tracecat.agent.metrics import UNKNOWN_LABEL, record_llm_ttft
 from tracecat.agent.observability import get_load_tracker
@@ -795,6 +796,17 @@ class LLMRoute:
         """Whether this route rewrites requests down to the whitelisted surface."""
         return self.local_provider_cleanup and self.model_provider != "anthropic"
 
+    def _target_model_name(self, data: dict[str, Any]) -> str:
+        """Return the unprefixed model name this direct route sends upstream."""
+        if self.upstream_model_name:
+            return self.upstream_model_name
+        raw_model = data.get("model")
+        return (
+            strip_provider_model_prefix(raw_model, self.model_provider)
+            if isinstance(raw_model, str)
+            else ""
+        )
+
     def _forward_data(
         self, data: dict[str, Any], reasoning: ReasoningLevel | None
     ) -> dict[str, Any] | None:
@@ -802,7 +814,12 @@ class LLMRoute:
         # Each branch returns a copy.
         if reasoning is not None:
             forward_data = (
-                with_reasoning_level(data, reasoning)
+                with_reasoning_level(
+                    data,
+                    reasoning,
+                    provider=self.model_provider,
+                    model=self._target_model_name(data),
+                )
                 if self.is_direct
                 else with_gateway_reasoning_level(data, reasoning)
             )

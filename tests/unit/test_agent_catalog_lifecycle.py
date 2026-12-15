@@ -11,6 +11,7 @@ from tracecat.agent.catalog.bundled import (
     parse_retired_models,
     read_platform_catalog_document,
 )
+from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.catalog.lifecycle import read_model_lifecycle
 from tracecat.agent.catalog.loader import get_platform_catalog_models
 from tracecat.agent.catalog.schemas import AgentCatalogRead
@@ -132,3 +133,34 @@ def test_bundled_retired_models_point_at_current_replacements() -> None:
         assert read_model_lifecycle(replacement) is None, (
             f"{key.model_name}: {target.model_name} is itself deprecated"
         )
+
+
+def test_platform_catalog_active_rows_declare_valid_reasoning_levels() -> None:
+    valid_levels = frozenset(level.value for level in ReasoningLevel)
+    canonical_order = tuple(level.value for level in ReasoningLevel)
+    entries = get_platform_catalog_models()
+    assert entries, "platform_catalog.json must contain active models"
+    for entry in entries:
+        model_id = f"{entry.model_provider}/{entry.model_name}"
+        levels = entry.metadata.get("reasoning_levels")
+        assert isinstance(levels, list) and levels, (
+            f"{model_id} is missing metadata.reasoning_levels"
+        )
+        assert set(levels) <= valid_levels, f"{model_id} has unknown levels: {levels}"
+        expected_order = [level for level in canonical_order if level in levels]
+        assert levels == expected_order, (
+            f"{model_id} reasoning_levels must follow canonical order: {levels}"
+        )
+        if not entry.metadata.get("supports_reasoning"):
+            assert levels == ["off"], (
+                f"Non-reasoning model {model_id} must offer only ['off'], got {levels}"
+            )
+        else:
+            assert any(level != "off" for level in levels), (
+                f"Reasoning model {model_id} must offer at least one active level"
+            )
+        default_level = entry.metadata.get("default_reasoning_level")
+        if default_level is not None:
+            assert default_level in levels, (
+                f"{model_id} default_reasoning_level={default_level!r} not in {levels}"
+            )
