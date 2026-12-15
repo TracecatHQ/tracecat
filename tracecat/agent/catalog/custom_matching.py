@@ -103,7 +103,11 @@ def candidate_from_profile(
 def expected_row_modality(
     model_provider: str, model_name: str, metadata: Mapping[str, Any] | None
 ) -> str:
-    """Return ``'embedding'`` for embedding rows, else ``'chat'``."""
+    """Return ``'embedding'`` or ``'chat'`` for a catalog row.
+
+    Server-declared embedding wins, then the models.dev type of the entry a
+    reference exactly names, then an ``embed`` check on the references.
+    """
     meta = metadata or {}
     for key in ("mode", "type"):
         value = meta.get(key)
@@ -115,19 +119,16 @@ def expected_row_modality(
         for cap in capabilities
     ):
         return "embedding"
-    # Server-declared embedding wins, then the models.dev entry; "embed" only when unrecognized.
-    if recognized := _recognized_model_type(model_provider, model_name, meta):
-        return recognized
     references = model_references(model_provider, meta, model_name)
+    if recognized := _recognized_model_type(model_provider, references):
+        return recognized
     return "embedding" if any("embed" in ref.lower() for ref in references) else "chat"
 
 
-def _recognized_model_type(
-    model_provider: str, model_name: str, metadata: Mapping[str, Any]
-) -> str | None:
-    """models.dev type of the first chat or embedding entry a row reference exactly names."""
+def _recognized_model_type(model_provider: str, references: list[str]) -> str | None:
+    """models.dev type of the first matchable entry a reference exactly names."""
     type_by_id = _base_model_index().type_by_id
-    for reference in model_references(model_provider, metadata, model_name):
+    for reference in references:
         if (base_model := _exact_match_query(model_provider, reference)) and (
             model_type := type_by_id.get(base_model)
         ):
