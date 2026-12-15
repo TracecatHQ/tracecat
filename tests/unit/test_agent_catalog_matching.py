@@ -45,9 +45,8 @@ def _auto_matched_cloud_facts(
     assignment = compute_stored_auto_match(model_provider, model_name, metadata)
     return resolve_catalog_row_facts(
         metadata,
-        organization_id="org-1",
+        organization_id=uuid.UUID("00000000-0000-0000-0000-000000000001"),
         model_provider=model_provider,
-        model_name=model_name,
         matched_model_id=assignment.matched_model_id,
         match_source=assignment.match_source,
     )

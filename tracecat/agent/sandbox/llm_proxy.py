@@ -410,7 +410,6 @@ def _http_error_classification(
         or error_code == "context_length_exceeded"
     ):
         return agent_llm_context_window_exceeded(
-            model=model,
             max_input_tokens=max_input_tokens,
             first_call=first_call,
         )

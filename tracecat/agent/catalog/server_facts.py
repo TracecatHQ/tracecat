@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, replace
 from typing import Any
+from uuid import UUID
 
 from tracecat.agent.catalog.cloud_matching import (
     is_cloud_catalog_provider,
@@ -255,11 +256,10 @@ def compute_stored_auto_match(
 
 def resolve_catalog_model_match(
     *,
-    organization_id: object | None,
+    organization_id: UUID | None,
     model_provider: str,
-    model_name: str = "",
     matched_model_id: str | None = None,
-    match_source: CatalogMatchSource | str | None = None,
+    match_source: CatalogMatchSource | None = None,
 ) -> CatalogModelMatchResolution:
     """Resolve an org-scoped catalog row's stored match state without read-time auto-matching.
 
@@ -314,27 +314,31 @@ def resolve_catalog_model_match(
 def resolve_catalog_row_facts(
     metadata: Mapping[str, Any] | None,
     *,
-    organization_id: object | None,
+    organization_id: UUID | None,
     model_provider: str,
-    model_name: str = "",
     matched_model_id: str | None = None,
-    match_source: CatalogMatchSource | str | None = None,
+    match_source: CatalogMatchSource | None = None,
+    resolution: CatalogModelMatchResolution | None = None,
 ) -> CatalogModelFacts:
     """Resolve effective model facts and live snapshot pricing from a row's stored match.
 
     - Org-scoped rows (both custom and cloud): look up the stored match key live
-      against the bundled snapshot. Custom rows keep server-reported token limits
-      when present; cloud rows resolve prices and facts live from the snapshot.
+      against the bundled snapshot (or reuse a pre-resolved ``resolution``).
+      Custom rows keep server-reported token limits when present; cloud rows
+      resolve prices and facts live from the snapshot.
     - Platform rows (``organization_id is None``): read directly from validated
       platform ``model_metadata``.
     """
     if organization_id is not None:
-        resolved = resolve_catalog_model_match(
-            organization_id=organization_id,
-            model_provider=model_provider,
-            model_name=model_name,
-            matched_model_id=matched_model_id,
-            match_source=match_source,
+        resolved = (
+            resolution
+            if resolution is not None
+            else resolve_catalog_model_match(
+                organization_id=organization_id,
+                model_provider=model_provider,
+                matched_model_id=matched_model_id,
+                match_source=match_source,
+            )
         )
         if resolved.profile is None:
             return extract_server_reported_facts(metadata)

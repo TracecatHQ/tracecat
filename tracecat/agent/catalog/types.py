@@ -129,6 +129,19 @@ MODEL_REFERENCE_METADATA_KEYS: dict[str, tuple[str, ...]] = {
     "azure_ai": ("azure_ai_model_name",),
     "vertex_ai": ("vertex_model",),
 }
+# Keys naming the underlying target model for request routing (foundation IDs beat ARNs;
+# deployment names are excluded because they are customer aliases, not model IDs).
+CLOUD_TARGET_MODEL_KEYS: dict[str, tuple[str, ...]] = {
+    "bedrock": (
+        BEDROCK_FOUNDATION_MODEL_METADATA_KEY,
+        "base_model",
+        "inference_profile_id",
+        "model_id",
+    ),
+    "azure_openai": (AZURE_MODEL_ID_METADATA_KEY, "base_model"),
+    "azure_ai": ("azure_ai_model_name", "base_model"),
+    "vertex_ai": ("vertex_model", "base_model"),
+}
 _DEFAULT_MODEL_REFERENCE_KEYS: tuple[str, ...] = ("root", "id", "model_name")
 
 

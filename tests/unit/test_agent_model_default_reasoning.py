@@ -5,6 +5,7 @@ levels on a shared model route leave thinking fields as the runtime sent them.
 """
 
 from typing import Any
+from uuid import UUID
 
 import orjson
 import pytest
@@ -200,9 +201,8 @@ def _bedrock_facts(model_name: str) -> CatalogModelFacts:
     assignment = compute_stored_auto_match("bedrock", model_name, {})
     return resolve_catalog_row_facts(
         {},
-        organization_id="org-1",
+        organization_id=UUID("00000000-0000-0000-0000-000000000001"),
         model_provider="bedrock",
-        model_name=model_name,
         matched_model_id=assignment.matched_model_id,
         match_source=assignment.match_source,
     )

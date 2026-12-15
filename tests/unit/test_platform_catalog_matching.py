@@ -45,7 +45,6 @@ _PLAIN_FACTS: dict[str, Any] = {
     "supports_structured_output": False,
     "supports_reasoning": False,
     "reasoning_levels": ["off"],
-    "default_reasoning_level": None,
 }
 _OMEGA_PRICE = {
     "cache_creation_input_token_cost": 3.125e-06,
@@ -116,7 +115,6 @@ def test_base_models_keep_their_lab_facts(models_dev: Path) -> None:
             "supports_structured_output": False,
             "supports_reasoning": True,
             "reasoning_levels": None,
-            "default_reasoning_level": None,
         },
         "otherlab/guest-1": _PLAIN_FACTS,
     }
@@ -160,7 +158,6 @@ def test_rows_keep_full_facts_and_the_merged_price(models_dev: Path) -> None:
         "supports_structured_output": True,
         "supports_reasoning": True,
         "reasoning_levels": ["off", "low", "high"],
-        "default_reasoning_level": "off",
     }
     # Embedding models are kept, typed as models.dev types them.
     embed = rows["embed-1"]
@@ -246,7 +243,6 @@ def test_rendered_rows_store_facts_as_deltas_from_their_base_model(
         "supports_tool_choice": True,
         "supports_structured_output": True,
         "reasoning_levels": ["off", "low", "high"],
-        "default_reasoning_level": "off",
     }
     # A row without a base model carries its full facts.
     small = next(row for row in acme_rows if row["id"] == "small-1")

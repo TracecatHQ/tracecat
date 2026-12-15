@@ -38,7 +38,6 @@ class ModelFacts(BaseModel):
     supports_structured_output: bool
     supports_reasoning: bool
     reasoning_levels: tuple[ReasoningLevel, ...] | None
-    default_reasoning_level: ReasoningLevel | None
 
 
 _MODEL_FACT_KEYS = frozenset(ModelFacts.model_fields)
@@ -371,37 +370,13 @@ def _first_party_facts_by_base_model() -> Mapping[str, ModelFacts]:
 def _with_first_party_reasoning_fallback(
     base_model: str | None, facts: ModelFacts
 ) -> ModelFacts:
-    """Fill unstated reasoning levels/default from the canonical lab provider entry."""
-    if base_model is None or (
-        facts.reasoning_levels is not None and facts.default_reasoning_level is not None
-    ):
+    """Fill unstated reasoning levels from the canonical lab provider entry."""
+    if base_model is None or facts.reasoning_levels is not None:
         return facts
     first_party = _first_party_facts_by_base_model().get(base_model)
-    if first_party is None:
+    if first_party is None or first_party.reasoning_levels is None:
         return facts
-    levels = (
-        facts.reasoning_levels
-        if facts.reasoning_levels is not None
-        else first_party.reasoning_levels
-    )
-    default_level = facts.default_reasoning_level
-    if (
-        default_level is None
-        and first_party.default_reasoning_level is not None
-        and (levels is None or first_party.default_reasoning_level in levels)
-    ):
-        default_level = first_party.default_reasoning_level
-    if (
-        levels == facts.reasoning_levels
-        and default_level == facts.default_reasoning_level
-    ):
-        return facts
-    return facts.model_copy(
-        update={
-            "reasoning_levels": levels,
-            "default_reasoning_level": default_level,
-        }
-    )
+    return facts.model_copy(update={"reasoning_levels": first_party.reasoning_levels})
 
 
 @functools.cache

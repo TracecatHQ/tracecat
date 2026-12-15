@@ -103,6 +103,25 @@ class AgentCatalogMatchService(BaseService):
             raise TracecatNotFoundError(f"Catalog entry {catalog_id} not found")
         return row
 
+    async def _guarded_write(
+        self, row_id: UUID, assignment: AutoMatchAssignment
+    ) -> bool:
+        """Write an auto-match only if no user override/clear won the race."""
+        result = await self.session.execute(
+            sa.update(AgentCatalog)
+            .where(
+                AgentCatalog.id == row_id,
+                AgentCatalog.match_source.is_distinct_from(CatalogMatchSource.USER),
+            )
+            .values(
+                matched_model_id=assignment.matched_model_id,
+                match_source=assignment.match_source,
+            )
+            .returning(AgentCatalog.id)
+            .execution_options(synchronize_session=False)
+        )
+        return result.scalar_one_or_none() is not None
+
     async def apply_auto_match(self, row: AgentCatalog) -> AutoMatchAssignment | None:
         """Recompute and write an auto-match on ``row`` guarded against concurrent user edits.
 
@@ -117,20 +136,7 @@ class AgentCatalogMatchService(BaseService):
             row.model_provider, row.model_name, row.model_metadata or {}
         )
         await self.session.flush()
-        result = await self.session.execute(
-            sa.update(AgentCatalog)
-            .where(
-                AgentCatalog.id == row.id,
-                AgentCatalog.match_source.is_distinct_from(CatalogMatchSource.USER),
-            )
-            .values(
-                matched_model_id=assignment.matched_model_id,
-                match_source=assignment.match_source,
-            )
-            .returning(AgentCatalog.id)
-            .execution_options(synchronize_session=False)
-        )
-        if result.scalar_one_or_none() is None:
+        if not await self._guarded_write(row.id, assignment):
             await self.session.refresh(
                 row, attribute_names=["matched_model_id", "match_source"]
             )
@@ -166,20 +172,7 @@ class AgentCatalogMatchService(BaseService):
         updates = await asyncio.to_thread(_compute_sync_updates, rows)
         updated = 0
         for row_id, assignment in updates:
-            update_result = await self.session.execute(
-                sa.update(AgentCatalog)
-                .where(
-                    AgentCatalog.id == row_id,
-                    AgentCatalog.match_source.is_distinct_from(CatalogMatchSource.USER),
-                )
-                .values(
-                    matched_model_id=assignment.matched_model_id,
-                    match_source=assignment.match_source,
-                )
-                .returning(AgentCatalog.id)
-                .execution_options(synchronize_session=False)
-            )
-            if update_result.scalar_one_or_none() is not None:
+            if await self._guarded_write(row_id, assignment):
                 updated += 1
         if updated:
             await self.session.flush()
@@ -199,7 +192,6 @@ class AgentCatalogMatchService(BaseService):
         resolution = resolve_catalog_model_match(
             organization_id=row.organization_id,
             model_provider=row.model_provider,
-            model_name=row.model_name,
             matched_model_id=row.matched_model_id,
             match_source=row.match_source,
         )

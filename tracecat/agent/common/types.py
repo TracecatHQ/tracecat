@@ -12,6 +12,7 @@ from pydantic import (
     Field,
     TypeAdapter,
     ValidationError,
+    field_validator,
     model_validator,
 )
 from pydantic_core import ArgsKwargs
@@ -299,21 +300,13 @@ class SandboxAgentConfig(BaseModel):
     @classmethod
     def read_enable_thinking(cls, data: Any) -> Any:
         """Accept activity inputs that older or newer workers scheduled."""
-        normalized = drop_preset_id(read_enable_thinking_as_reasoning_effort(data))
-        if isinstance(normalized, ArgsKwargs):
-            if (
-                normalized.kwargs is not None
-                and "reasoning_effort" in normalized.kwargs
-                and normalized.kwargs["reasoning_effort"] is None
-            ):
-                return ArgsKwargs(
-                    normalized.args,
-                    {**normalized.kwargs, "reasoning_effort": DEFAULT_REASONING_EFFORT},
-                )
-            return normalized
-        if isinstance(normalized, dict) and normalized.get("reasoning_effort") is None:
-            return {**normalized, "reasoning_effort": DEFAULT_REASONING_EFFORT}
-        return normalized
+        return drop_preset_id(read_enable_thinking_as_reasoning_effort(data))
+
+    @field_validator("reasoning_effort", mode="before")
+    @classmethod
+    def _default_null_reasoning_effort(cls, value: Any) -> Any:
+        """Coerce an explicit null reasoning effort to the sandbox default."""
+        return DEFAULT_REASONING_EFFORT if value is None else value
 
     @classmethod
     def from_agent_config(cls, config: AgentConfig) -> SandboxAgentConfig:
@@ -324,19 +317,21 @@ class SandboxAgentConfig(BaseModel):
         Args:
             config: AgentConfig instance (or any object with matching attributes).
         """
-        return cls(
-            model_name=config.model_name,
-            model_provider=config.model_provider,
-            catalog_id=config.catalog_id,
-            base_url=config.base_url,
-            passthrough=config.passthrough,
-            instructions=config.instructions,
-            tool_approvals=config.tool_approvals,
-            mcp_servers=config.mcp_servers,
-            agents=config.agents,
-            output_type=config.output_type,
-            reasoning_effort=config.reasoning_effort or DEFAULT_REASONING_EFFORT,
-            enable_internet_access=config.enable_internet_access,
+        return cls.model_validate(
+            {
+                "model_name": config.model_name,
+                "model_provider": config.model_provider,
+                "catalog_id": config.catalog_id,
+                "base_url": config.base_url,
+                "passthrough": config.passthrough,
+                "instructions": config.instructions,
+                "tool_approvals": config.tool_approvals,
+                "mcp_servers": config.mcp_servers,
+                "agents": config.agents,
+                "output_type": config.output_type,
+                "reasoning_effort": config.reasoning_effort,
+                "enable_internet_access": config.enable_internet_access,
+            }
         )
 
 

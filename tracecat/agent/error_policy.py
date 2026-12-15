@@ -532,7 +532,6 @@ def agent_llm_budget_exceeded() -> RuntimeErrorClassification:
 
 def agent_llm_context_window_exceeded(
     *,
-    model: str | None = None,
     max_input_tokens: int | None,
     first_call: bool = False,
 ) -> RuntimeErrorClassification:
@@ -547,7 +546,6 @@ def agent_llm_context_window_exceeded(
     logs that message verbatim and customer-configured deployment or model
     names must not appear in application logs.
     """
-    del model
     limit = f" of {max_input_tokens:,} tokens" if max_input_tokens is not None else ""
     if first_call:
         message = (

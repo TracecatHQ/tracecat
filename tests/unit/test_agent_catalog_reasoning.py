@@ -88,7 +88,6 @@ def test_resolve_reasoning_effort_fallback_and_warnings(
     resolved = resolve_reasoning_effort(
         requested,
         supported,
-        model_name="model-x",
         runtime_supported=runtime_supported,
     )
 

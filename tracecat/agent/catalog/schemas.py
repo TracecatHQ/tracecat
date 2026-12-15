@@ -63,7 +63,6 @@ class AgentCatalogRead(BaseModel):
             self._cached_resolution = resolve_catalog_model_match(
                 organization_id=self.organization_id,
                 model_provider=self.model_provider,
-                model_name=self.model_name,
                 matched_model_id=self.matched_model_id,
                 match_source=self.match_source,
             )
@@ -75,9 +74,7 @@ class AgentCatalogRead(BaseModel):
                 self.model_metadata,
                 organization_id=self.organization_id,
                 model_provider=self.model_provider,
-                model_name=self.model_name,
-                matched_model_id=self.matched_model_id,
-                match_source=self.match_source,
+                resolution=self._resolved_match(),
             )
         return self._cached_facts
 

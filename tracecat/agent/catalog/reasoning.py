@@ -197,7 +197,6 @@ def resolve_reasoning_effort(
     requested: ReasoningLevel,
     supported: Sequence[ReasoningLevel] | None,
     *,
-    model_name: str,
     runtime_supported: Collection[ReasoningLevel] | None = None,
 ) -> ReasoningLevel:
     """Return the level to send for ``requested`` on a model accepting ``supported``.
@@ -206,7 +205,6 @@ def resolve_reasoning_effort(
     lowest, with a warning; a level above off never drops to off on a reasoning
     model. ``None`` means the model's levels are unknown.
     """
-    del model_name
     resolved, rounded = _nearest_supported_level(
         requested, supported, runtime_supported=runtime_supported
     )

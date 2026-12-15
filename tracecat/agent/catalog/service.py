@@ -922,6 +922,7 @@ class AgentCatalogService(BaseService):
             if ref is not None
         }
         existing_names: set[str] = set()
+        match_service = AgentCatalogMatchService(session=self.session)
         for row in rows:
             metadata = dict(row.model_metadata or {})
             if (
@@ -944,7 +945,7 @@ class AgentCatalogService(BaseService):
                 "bedrock", metadata, model_name=row.model_name
             )
             row.last_refreshed_at = now
-            await AgentCatalogMatchService(session=self.session).apply_auto_match(row)
+            await match_service.apply_auto_match(row)
 
         for model in models:
             if model.model_name in existing_names:

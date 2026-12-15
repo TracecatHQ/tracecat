@@ -146,7 +146,6 @@ class AgentUsageService(BaseWorkspaceService):
                 select(
                     AgentCatalog.organization_id,
                     AgentCatalog.model_provider,
-                    AgentCatalog.model_name,
                     AgentCatalog.model_metadata,
                     AgentCatalog.matched_model_id,
                     AgentCatalog.match_source,
@@ -164,7 +163,6 @@ class AgentUsageService(BaseWorkspaceService):
         (
             organization_id,
             model_provider,
-            model_name,
             metadata,
             matched_model_id,
             match_source,
@@ -173,7 +171,6 @@ class AgentUsageService(BaseWorkspaceService):
             metadata,
             organization_id=organization_id,
             model_provider=model_provider,
-            model_name=model_name,
             matched_model_id=matched_model_id,
             match_source=match_source,
         )

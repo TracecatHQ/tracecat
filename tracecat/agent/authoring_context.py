@@ -19,6 +19,7 @@ from tracecat_registry._internal.models import RegistryOAuthSecret, RegistrySecr
 
 from tracecat.agent.access.service import AgentModelAccessService
 from tracecat.agent.catalog.enums import ReasoningLevel
+from tracecat.agent.catalog.reasoning import DEFAULT_REASONING_EFFORT
 from tracecat.agent.catalog.types import ModelContextWindowWarning
 from tracecat.agent.tools import create_tool_from_registry
 from tracecat.auth.types import Role
@@ -95,7 +96,7 @@ class EnabledModelInfo(BaseModel):
     model_name: str
     model_provider: str
     reasoning_levels: list[ReasoningLevel] | None = Field(default=None)
-    default_reasoning_level: ReasoningLevel | None = Field(default=None)
+    default_reasoning_level: ReasoningLevel = Field(default=DEFAULT_REASONING_EFFORT)
     context_window_warning: ModelContextWindowWarning | None = Field(default=None)
 
 

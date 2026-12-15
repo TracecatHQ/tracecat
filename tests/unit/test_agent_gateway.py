@@ -1211,13 +1211,13 @@ def test_bedrock_govcloud_and_stored_base_model_facts_keep_thinking() -> None:
         resolve_catalog_row_facts,
     )
 
+    org_id = uuid.UUID("00000000-0000-0000-0000-000000000001")
     gov_model_id = "us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0"
     gov_assignment = compute_stored_auto_match("bedrock", gov_model_id, {})
     gov_facts = resolve_catalog_row_facts(
         {},
-        organization_id="org-1",
+        organization_id=org_id,
         model_provider="bedrock",
-        model_name=gov_model_id,
         matched_model_id=gov_assignment.matched_model_id,
         match_source=gov_assignment.match_source,
     )
@@ -1252,7 +1252,7 @@ def test_bedrock_govcloud_and_stored_base_model_facts_keep_thinking() -> None:
     assignment = compute_stored_auto_match("bedrock", "", app_arn_meta)
     facts = resolve_catalog_row_facts(
         app_arn_meta,
-        organization_id="org-1",
+        organization_id=org_id,
         model_provider="bedrock",
         matched_model_id=assignment.matched_model_id,
         match_source=assignment.match_source,

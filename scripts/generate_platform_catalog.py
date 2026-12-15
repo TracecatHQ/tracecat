@@ -223,16 +223,6 @@ def reasoning_levels(reasoning: ReasoningSupport) -> list[ReasoningLevel] | None
     return [level for level in ReasoningLevel if level in levels]
 
 
-def default_reasoning_level(reasoning: ReasoningSupport) -> ReasoningLevel | None:
-    if not reasoning.supported:
-        return None
-    match reasoning.default:
-        case ReasoningDefault(type="effort", value=str(effort)) if effort != "default":
-            return _effort_level(effort)
-        case _:
-            return None
-
-
 def _model_facts_from_model(model: ModelsDevModel) -> ModelFacts:
     reasoning = model.capabilities.reasoning
     levels = reasoning_levels(reasoning)
@@ -249,7 +239,6 @@ def _model_facts_from_model(model: ModelsDevModel) -> ModelFacts:
         supports_structured_output=model.capabilities.structured_output,
         supports_reasoning=reasoning.supported,
         reasoning_levels=None if levels is None else tuple(levels),
-        default_reasoning_level=default_reasoning_level(reasoning),
     )
 
 
@@ -1572,8 +1561,6 @@ def catalog_metadata(
     metadata["provider"] = model_provider
     if facts.name is not None:
         metadata["display_name"] = facts.name
-    if facts.default_reasoning_level is not None:
-        metadata["default_reasoning_level"] = facts.default_reasoning_level.value
     if release_date is not None:
         metadata["release_date"] = release_date
     return metadata
@@ -1595,8 +1582,8 @@ def _row_problems(
     key: ModelKey, facts: ModelFacts, prices: TextPrices | None
 ) -> list[str]:
     """The checks a listed models.dev row fails; aliases copy these rows."""
+    del key
     levels = facts.reasoning_levels or ()
-    default = facts.default_reasoning_level
     tiers = prices.long_context_tiers if prices else {}
     checks = {
         "Rows without input and output prices": prices is None,
@@ -1613,12 +1600,6 @@ def _row_problems(
         < MIN_AGENT_CONTEXT_WINDOW_TOKENS,
         "Output caps above the context window": (facts.output_limit or 0)
         > (facts.context_window or facts.input_limit or 0),
-        # models.dev omits Claude defaults; the overrides state the level Claude Code runs.
-        "Reasoning Claude rows need a default level": key.model_provider == "anthropic"
-        and bool(set(levels) - {ReasoningLevel.OFF})
-        and default is None,
-        "Default levels the row does not accept": default is not None
-        and default not in levels,
         "Reasoning rows without a level above off": facts.supports_reasoning
         and tuple(levels) == (ReasoningLevel.OFF,),
     }

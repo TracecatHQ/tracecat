@@ -172,7 +172,7 @@ def test_record_llm_ttft_labels_backend_and_route(
             AgentExecutorResult(
                 success=False,
                 classification=agent_llm_context_window_exceeded(
-                    model="synthetic-model", max_input_tokens=64_000
+                    max_input_tokens=64_000
                 ),
             ),
             TurnOutcome.MODEL_ERROR,

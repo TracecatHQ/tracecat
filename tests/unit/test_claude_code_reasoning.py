@@ -283,15 +283,16 @@ async def _gateway_upstream(
             if row is not None:
                 results.append(CatalogModelFacts.from_metadata(row["metadata"]))
             elif is_cloud_catalog_provider(selection.model_provider):
+                from uuid import UUID
+
                 assignment = compute_stored_auto_match(
                     selection.model_provider, selection.model_name, cred_meta
                 )
                 results.append(
                     resolve_catalog_row_facts(
                         cred_meta,
-                        organization_id="00000000-0000-0000-0000-000000000002",
+                        organization_id=UUID("00000000-0000-0000-0000-000000000002"),
                         model_provider=selection.model_provider,
-                        model_name=selection.model_name,
                         matched_model_id=assignment.matched_model_id,
                         match_source=assignment.match_source,
                     )
@@ -1037,7 +1038,6 @@ def test_anthropic_models_send_cli_thinking_flags(
             }
         ).reasoning_effort,
         None,
-        model_name=model_name,
         runtime_supported=claude_code_reasoning_levels(
             model_provider="anthropic", model_name=model_name
         ),

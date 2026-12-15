@@ -586,7 +586,6 @@ def _config_with_catalog_facts(
     reasoning_effort = resolve_reasoning_effort(
         config.reasoning_effort,
         facts.reasoning_levels,
-        model_name=config.model_name,
         runtime_supported=claude_code_reasoning_levels(
             model_provider=config.model_provider,
             model_name=get_agent_target_model_name(config),

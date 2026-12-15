@@ -163,7 +163,6 @@ def test_synthetic_models_dev_tree_builds_expected_catalog(models_dev: Path) -> 
                     "cache_creation_input_token_cost": 3.125e-06,
                     "cache_read_input_token_cost": 2.5e-07,
                     "cache_read_input_token_cost_above_200k_tokens": 5e-07,
-                    "default_reasoning_level": "off",
                     "display_name": "Omega 1",
                     "input_cost_per_token": 2.5e-06,
                     "input_cost_per_token_above_200k_tokens": 5e-06,
@@ -305,7 +304,6 @@ def test_max_input_tokens_leaves_room_for_output(
         supports_structured_output=False,
         supports_reasoning=False,
         reasoning_levels=(ReasoningLevel.OFF,),
-        default_reasoning_level=None,
     )
 
     assert max_input_tokens(facts) == expected
@@ -730,26 +728,6 @@ def test_other_negations_fail_a_listed_row(models_dev: Path, negated: str) -> No
             ),
             "Reasoning rows without a level above off",
             id="reasoning-only-off",
-        ),
-        pytest.param(
-            "providers/anthropic/models/reason-1.toml",
-            replaced(
-                TOGGLE_ONLY,
-                'default = { type = "toggle", value = false }',
-                'effort = ["low", "high"]',
-            ),
-            "Reasoning Claude rows need a default level",
-            id="claude-without-default",
-        ),
-        pytest.param(
-            "providers/google/models/toggle-1.toml",
-            replaced(
-                TOGGLE_ONLY,
-                'default = { type = "toggle", value = false }',
-                'default = { type = "effort", value = "low" }',
-            ),
-            "Default levels the row does not accept",
-            id="default-outside-levels",
         ),
     ],
 )
