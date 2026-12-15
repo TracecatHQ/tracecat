@@ -265,7 +265,7 @@ async def test_update_rotates_values_in_place(
         "OPENAI_API_KEY": "sk-new",
         "OPENAI_BASE_URL": "https://proxy.example.com/v1",
     }
-    assert provider_key_service_module._decrypt_credentials(stored) == expected
+    assert provider_key_service_module.decrypt_provider_key_values(stored) == expected
     assert CHECKED_KEYS[-1] == expected
     assert [b.id for b in (await service.list_bindings(PageParams())).items] == [
         binding.id
@@ -298,7 +298,7 @@ async def test_update_drops_omitted_fields_and_requires_the_rest(
     )
     stored = await session.get(AgentProviderKey, created.id)
     assert stored is not None
-    assert provider_key_service_module._decrypt_credentials(stored) == {
+    assert provider_key_service_module.decrypt_provider_key_values(stored) == {
         "OPENAI_API_KEY": "sk-old"
     }
 
@@ -376,7 +376,7 @@ async def test_workload_identity_key_stores_settings_and_binds(
     assert CHECKED_KEYS == []
     stored = await session.get(AgentProviderKey, created.id)
     assert stored is not None
-    values = provider_key_service_module._decrypt_credentials(stored)
+    values = provider_key_service_module.decrypt_provider_key_values(stored)
     assert settings.items() <= values.items()
     if provider.startswith("azure"):
         assert values["AZURE_USE_WORKLOAD_IDENTITY"] == "true"
@@ -460,7 +460,7 @@ async def test_update_switches_auth_method_only_with_new_credentials(
     assert switched.auth_method == "workload_identity"
     assert switched.credential_keys == sorted(settings)
     assert stored is not None
-    assert provider_key_service_module._decrypt_credentials(stored) == settings
+    assert provider_key_service_module.decrypt_provider_key_values(stored) == settings
 
     back = await service.update_key(
         created.id,
@@ -521,7 +521,7 @@ async def test_undecryptable_key_lists_and_is_repaired_by_full_replacement(
     assert not repaired.is_corrupted
     stored = await session.get(AgentProviderKey, broken.id)
     assert stored is not None
-    assert provider_key_service_module._decrypt_credentials(stored) == {
+    assert provider_key_service_module.decrypt_provider_key_values(stored) == {
         "OPENAI_API_KEY": "sk-new"
     }
 
@@ -547,7 +547,7 @@ async def test_key_whose_values_disagree_with_its_auth_method_lists_as_corrupted
     stored = await session.get(AgentProviderKey, created.id)
     assert stored is not None
     with pytest.raises(ProviderKeyAuthMethodMismatchError):
-        provider_key_service_module._decrypt_credentials(stored)
+        provider_key_service_module.decrypt_provider_key_values(stored)
 
 
 @pytest.mark.anyio
