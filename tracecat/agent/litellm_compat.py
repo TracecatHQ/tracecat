@@ -422,25 +422,21 @@ def _rewrite_tool_references_as_text(
 
 def _patch_model_cost_reasoning_capabilities() -> None:
     updated = False
-    for key in _GEMINI_MINIMAL_EFFORT_ALIASES:
+    for vertex_key, source_key in _VERTEX_GEMINI_MINIMAL_EFFORT_ALIASES.items():
+        if not isinstance(litellm.model_cost.get(vertex_key), dict) and isinstance(
+            source := litellm.model_cost.get(source_key), dict
+        ):
+            litellm.model_cost[vertex_key] = {**source, "litellm_provider": "vertex_ai"}
+            updated = True
+    for key in (
+        *_GEMINI_MINIMAL_EFFORT_ALIASES,
+        *_VERTEX_GEMINI_MINIMAL_EFFORT_ALIASES,
+    ):
         entry = litellm.model_cost.get(key)
         if isinstance(entry, dict) and not entry.get(
             "supports_minimal_reasoning_effort"
         ):
             entry["supports_minimal_reasoning_effort"] = True
-            updated = True
-    for vertex_key, source_key in _VERTEX_GEMINI_MINIMAL_EFFORT_ALIASES.items():
-        existing = litellm.model_cost.get(vertex_key)
-        if isinstance(existing, dict):
-            if not existing.get("supports_minimal_reasoning_effort"):
-                existing["supports_minimal_reasoning_effort"] = True
-                updated = True
-        elif isinstance(source := litellm.model_cost.get(source_key), dict):
-            litellm.model_cost[vertex_key] = {
-                **source,
-                "litellm_provider": "vertex_ai",
-                "supports_minimal_reasoning_effort": True,
-            }
             updated = True
     if updated:
         model_cost_table.changed_in_place()

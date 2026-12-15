@@ -10,7 +10,6 @@ without calling any external provider.
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
-from functools import cache
 from pathlib import Path
 from typing import Any, cast
 
@@ -28,13 +27,13 @@ from litellm.proxy._types import UserAPIKeyAuth
 from litellm.router import Router
 from litellm.rust_bridge.host import http_transport as litellm_rust_http_transport
 
-from tracecat.agent.catalog.bundled import read_platform_catalog_document
+from tracecat.agent.catalog.bundled import get_bundled_platform_model_facts
 from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.catalog.reasoning import (
     reads_anthropic_thinking,
     routes_to_claude,
 )
-from tracecat.agent.catalog.types import CatalogModelFacts
+from tracecat.agent.catalog.types import CatalogModelFacts, ModelKey
 from tracecat.agent.gateway import TracecatCallbackHandler
 from tracecat.agent.llm_routing import get_litellm_route_model
 from tracecat.agent.runtime.claude_code.reasoning import claude_code_reasoning_options
@@ -141,18 +140,6 @@ def cli_request(
     return body
 
 
-@cache
-def _platform_catalog_facts() -> dict[tuple[str, str], CatalogModelFacts]:
-    models = read_platform_catalog_document().get("models")
-    assert isinstance(models, list)
-    return {
-        (entry["model_provider"], entry["model_name"]): CatalogModelFacts.from_metadata(
-            entry["metadata"]
-        )
-        for entry in models
-    }
-
-
 def proxy_forwarded(
     route: LLMRoute, body: dict[str, Any], level: ForwardReasoning | None
 ) -> dict[str, Any]:
@@ -255,12 +242,12 @@ async def gateway_upstream(
     monkeypatch: pytest.MonkeyPatch,
     sent: list[dict[str, Any]],
     *,
+    router: Router,
     provider: str,
     model_name: str,
     body: dict[str, Any],
     credentials: dict[str, str] | None = None,
     routes: dict[str, dict[str, Any]] | None = None,
-    router: Router | None = None,
 ) -> dict[str, Any]:
     """Run a Messages body through the gateway hook and LiteLLM's router."""
 
@@ -273,10 +260,10 @@ async def gateway_upstream(
         *, organization_id: object, selections: list[Any]
     ) -> list[CatalogModelFacts]:
         del organization_id
-        facts_by_key = _platform_catalog_facts()
+        facts_by_key = get_bundled_platform_model_facts()
         return [
             facts_by_key.get(
-                (selection.model_provider, selection.model_name),
+                ModelKey(selection.model_provider, selection.model_name),
                 CatalogModelFacts(),
             )
             for selection in selections
@@ -315,12 +302,9 @@ async def gateway_upstream(
         and (loopback := CREDENTIALS["vertex_ai"].get("_LOOPBACK_API_BASE"))
     ):
         data["api_base"] = loopback
-    active_router = router or Router(
-        model_list=LITELLM_CONFIG["model_list"], num_retries=0, retry_after=0
-    )
     sent.clear()
     with pytest.raises(Exception):  # noqa: B017 - every upstream answers 400
-        await active_router.aanthropic_messages(**data)
+        await router.aanthropic_messages(**data)
     [upstream] = sent
     return upstream
 

@@ -97,6 +97,16 @@ class ModelContextWindowWarning(BaseModel):
     message: str
 
 
+class RawPlatformCatalogEntry(BaseModel):
+    """Model row from bundled platform_catalog.json (trust boundary)."""
+
+    model_config = ConfigDict(extra="ignore", protected_namespaces=())
+
+    model_provider: str = Field(min_length=1)
+    model_name: str = Field(min_length=1)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
 class RawRetiredModel(BaseModel):
     """Bundled ``retired`` entry: a model kept only for its lifecycle."""
 

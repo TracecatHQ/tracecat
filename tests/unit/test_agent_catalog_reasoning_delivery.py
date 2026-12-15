@@ -180,6 +180,15 @@ def _adaptive_body(model: str) -> dict[str, Any]:
     }
 
 
+def _budget_body(model: str) -> dict[str, Any]:
+    return {
+        "model": model,
+        "max_tokens": 32000,
+        "messages": [{"role": "user", "content": "hi"}],
+        "thinking": {"type": "enabled", "budget_tokens": 1024},
+    }
+
+
 def _is_azure_openai_model(model_id: str) -> bool:
     return model_id.startswith(("gpt-", "o1", "o3", "o4", "codex-", "computer-use-"))
 
@@ -497,6 +506,32 @@ async def _deliver_level(
     return upstream["body"]
 
 
+async def _deliver_levels(
+    *,
+    monkeypatch: pytest.MonkeyPatch,
+    upstream_requests: list[dict[str, Any]],
+    litellm_router: Router,
+    provider: str,
+    model_name: str,
+    levels: tuple[ReasoningLevel, ...],
+    inbound_body: dict[str, Any],
+    credentials: dict[str, str] | None = None,
+) -> dict[str, dict[str, Any]]:
+    return {
+        level.value: await _deliver_level(
+            monkeypatch=monkeypatch,
+            upstream_requests=upstream_requests,
+            litellm_router=litellm_router,
+            provider=provider,
+            model_name=model_name,
+            level=level,
+            inbound_body=inbound_body,
+            credentials=credentials,
+        )
+        for level in levels
+    }
+
+
 @pytest.mark.anyio
 @pytest.mark.parametrize("entry", _active_catalog_entries(), ids=_catalog_entry_id)
 async def test_every_platform_catalog_row_delivers_every_reasoning_level(
@@ -508,17 +543,15 @@ async def test_every_platform_catalog_row_delivers_every_reasoning_level(
     route_model = get_litellm_route_model(
         model_provider=entry.model_provider, model_name=entry.model_name
     )
-    payloads: dict[str, dict[str, Any]] = {}
-    for level in _reasoning_levels(entry):
-        payloads[level.value] = await _deliver_level(
-            monkeypatch=monkeypatch,
-            upstream_requests=upstream_requests,
-            litellm_router=litellm_router,
-            provider=entry.model_provider,
-            model_name=entry.model_name,
-            level=level,
-            inbound_body=_adaptive_body(route_model),
-        )
+    payloads = await _deliver_levels(
+        monkeypatch=monkeypatch,
+        upstream_requests=upstream_requests,
+        litellm_router=litellm_router,
+        provider=entry.model_provider,
+        model_name=entry.model_name,
+        levels=_reasoning_levels(entry),
+        inbound_body=_adaptive_body(route_model),
+    )
     _assert_provider_payloads(
         provider=entry.model_provider,
         model_id=_catalog_entry_id(entry),
@@ -539,32 +572,25 @@ async def test_anthropic_budget_requests_match_adaptive_delivery(
     route_model = get_litellm_route_model(
         model_provider=entry.model_provider, model_name=entry.model_name
     )
-    budget_payloads: dict[str, dict[str, Any]] = {}
-    adaptive_payloads: dict[str, dict[str, Any]] = {}
-    for level in _reasoning_levels(entry):
-        budget_payloads[level.value] = await _deliver_level(
-            monkeypatch=monkeypatch,
-            upstream_requests=upstream_requests,
-            litellm_router=litellm_router,
-            provider=entry.model_provider,
-            model_name=entry.model_name,
-            level=level,
-            inbound_body={
-                "model": route_model,
-                "max_tokens": 32000,
-                "messages": [{"role": "user", "content": "hi"}],
-                "thinking": {"type": "enabled", "budget_tokens": 1024},
-            },
-        )
-        adaptive_payloads[level.value] = await _deliver_level(
-            monkeypatch=monkeypatch,
-            upstream_requests=upstream_requests,
-            litellm_router=litellm_router,
-            provider=entry.model_provider,
-            model_name=entry.model_name,
-            level=level,
-            inbound_body=_adaptive_body(route_model),
-        )
+    levels = _reasoning_levels(entry)
+    budget_payloads = await _deliver_levels(
+        monkeypatch=monkeypatch,
+        upstream_requests=upstream_requests,
+        litellm_router=litellm_router,
+        provider=entry.model_provider,
+        model_name=entry.model_name,
+        levels=levels,
+        inbound_body=_budget_body(route_model),
+    )
+    adaptive_payloads = await _deliver_levels(
+        monkeypatch=monkeypatch,
+        upstream_requests=upstream_requests,
+        litellm_router=litellm_router,
+        provider=entry.model_provider,
+        model_name=entry.model_name,
+        levels=levels,
+        inbound_body=_adaptive_body(route_model),
+    )
     _assert_provider_payloads(
         provider=entry.model_provider,
         model_id=_catalog_entry_id(entry),
@@ -579,28 +605,13 @@ def test_passthrough_converts_claude_thinking_shape_to_model_mode() -> None:
     route = LLMRoute(base_url="https://upstream.synthetic", model_provider="anthropic")
 
     opus_47 = proxy_forwarded(
-        route,
-        {
-            "model": "claude-opus-4-7",
-            "max_tokens": 32000,
-            "messages": [{"role": "user", "content": "hi"}],
-            "thinking": {"type": "enabled", "budget_tokens": 1024},
-        },
-        ReasoningLevel.MAX,
+        route, _budget_body("claude-opus-4-7"), ReasoningLevel.MAX
     )
     assert opus_47["thinking"] == {"type": "adaptive"}
     assert opus_47["output_config"] == {"effort": "max"}
 
     opus_45 = proxy_forwarded(
-        route,
-        {
-            "model": "claude-opus-4-5",
-            "max_tokens": 32000,
-            "messages": [{"role": "user", "content": "hi"}],
-            "thinking": {"type": "adaptive"},
-            "output_config": {"effort": "high"},
-        },
-        ReasoningLevel.LOW,
+        route, _adaptive_body("claude-opus-4-5"), ReasoningLevel.LOW
     )
     assert opus_45["thinking"] == {"type": "enabled", "budget_tokens": 1024}
     assert "output_config" not in opus_45
@@ -623,18 +634,16 @@ async def test_bundled_cloud_row_delivers_every_reasoning_level(
     route_model = get_litellm_route_model(
         model_provider=row.provider, model_name=row.model_name
     )
-    payloads: dict[str, dict[str, Any]] = {}
-    for level in row.levels:
-        payloads[level.value] = await _deliver_level(
-            monkeypatch=monkeypatch,
-            upstream_requests=upstream_requests,
-            litellm_router=litellm_router,
-            provider=row.provider,
-            model_name=row.model_name,
-            level=level,
-            inbound_body=_adaptive_body(route_model),
-            credentials=row.credentials,
-        )
+    payloads = await _deliver_levels(
+        monkeypatch=monkeypatch,
+        upstream_requests=upstream_requests,
+        litellm_router=litellm_router,
+        provider=row.provider,
+        model_name=row.model_name,
+        levels=row.levels,
+        inbound_body=_adaptive_body(route_model),
+        credentials=row.credentials,
+    )
     _assert_provider_payloads(
         provider=row.provider,
         model_id=row.row_id,

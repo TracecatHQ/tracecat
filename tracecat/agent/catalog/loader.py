@@ -3,26 +3,17 @@
 import logging
 from typing import Any, cast
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import ValidationError
 
 from tracecat.agent.catalog.bundled import (
     read_platform_catalog_document,
 )
 from tracecat.agent.catalog.match_service import AgentCatalogMatchService
 from tracecat.agent.catalog.service import AgentCatalogService, PlatformCatalogEntry
+from tracecat.agent.catalog.types import RawPlatformCatalogEntry
 from tracecat.db.engine import get_async_session_bypass_rls_context_manager
 
 logger = logging.getLogger(__name__)
-
-
-class RawPlatformCatalogEntry(BaseModel):
-    """Model row from bundled platform_catalog.json (trust boundary)."""
-
-    model_config = ConfigDict(extra="ignore", protected_namespaces=())
-
-    model_provider: str = Field(min_length=1)
-    model_name: str = Field(min_length=1)
-    metadata: dict[str, Any] = Field(default_factory=dict)
 
 
 def get_platform_catalog_models() -> list[PlatformCatalogEntry]:

@@ -2,6 +2,7 @@
 
 from collections.abc import Collection, Mapping, Sequence
 from enum import StrEnum
+from functools import cache
 from typing import Any
 
 from pydantic import TypeAdapter, ValidationError
@@ -69,6 +70,7 @@ class ClaudeThinkingMode(StrEnum):
     PRESERVE = "preserve"
 
 
+@cache
 def claude_thinking_mode(model: str, provider: str) -> ClaudeThinkingMode:
     """Return whether ``model`` on ``provider`` takes adaptive thinking, a budget, or unknown.
 
@@ -76,7 +78,9 @@ def claude_thinking_mode(model: str, provider: str) -> ClaudeThinkingMode:
     distinguish adaptive Claude 4.6+ models from budget-only 4.5 models.
     """
     model_name = model.removeprefix(f"{provider}/") if provider else model
-    if not model_name or not routes_to_claude(f"{provider}/{model_name}"):
+    if not model_name or not reads_anthropic_thinking(
+        model_provider=provider, model_name=model_name
+    ):
         return ClaudeThinkingMode.PRESERVE
     # Import LiteLLM lazily so non-gateway services importing catalog types do not load it.
     from litellm.llms.anthropic.chat.transformation import AnthropicConfig
