@@ -13002,7 +13002,12 @@ async def test_trigger_run_tools_read_through_the_runs_service(
         status="COMPLETED",
         start_time=datetime.now(UTC),
     )
-    origin = mcp_server.TriggerRunOrigin(trigger_id=trigger_id, name="Uploads")
+    origin = mcp_server.TriggerRunOrigin(
+        trigger_id=trigger_id,
+        name="Firewall queue",
+        kind="event_queue",
+        deleted=False,
+    )
     runs = SimpleNamespace(
         list_runs=AsyncMock(
             return_value=SimpleNamespace(

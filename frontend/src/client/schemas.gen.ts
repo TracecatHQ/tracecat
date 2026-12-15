@@ -54876,7 +54876,8 @@ export const $TriggerRunOrigin = {
         },
       ],
       title: "Name",
-      description: "Null if the trigger was deleted since",
+      description:
+        "Null if the trigger was deleted or its kind is not installed",
     },
     kind: {
       anyOf: [
@@ -54884,9 +54885,20 @@ export const $TriggerRunOrigin = {
           $ref: "#/components/schemas/TriggerKind",
         },
         {
+          type: "string",
+        },
+        {
           type: "null",
         },
       ],
+      title: "Kind",
+    },
+    deleted: {
+      type: "boolean",
+      title: "Deleted",
+      description:
+        "True only when no trigger row exists for this ID in the workspace",
+      default: false,
     },
   },
   type: "object",
@@ -55205,9 +55217,13 @@ export const $TriggerSummary = {
           $ref: "#/components/schemas/TriggerKind",
         },
         {
+          type: "string",
+        },
+        {
           type: "null",
         },
       ],
+      title: "Kind",
       description:
         "Trigger kind, or None if the trigger cannot be read in this workspace",
     },

@@ -20,6 +20,7 @@ import {
   type FilterOption,
 } from "@/components/filters/filter-multi-select"
 import { describeTriggerError } from "@/components/triggers/trigger-errors"
+import { getTriggerOriginHref } from "@/components/triggers/trigger-kind-icons"
 import { Button } from "@/components/ui/button"
 import {
   type TriggerPagedList,
@@ -348,7 +349,17 @@ export function StartedByTrigger({
   if (canReadTriggers !== true || !origin) {
     return null
   }
-  const label = origin.name ?? "a deleted trigger"
+  let label: string
+  if (origin.name) {
+    label = origin.name
+  } else if (origin.deleted === true) {
+    label = "a deleted trigger"
+  } else {
+    label = "a trigger"
+  }
+  const href = origin.name
+    ? getTriggerOriginHref(workspaceId, origin.trigger_id, origin.kind)
+    : null
   return (
     <span
       className={cn(
@@ -358,15 +369,22 @@ export function StartedByTrigger({
     >
       <ZapIcon className="size-3 shrink-0" />
       <span className="shrink-0">Started by</span>
-      {origin.name ? (
+      {href ? (
         <Link
-          href={`/workspaces/${workspaceId}/triggers/${origin.trigger_id}`}
+          href={href}
           className="truncate font-medium text-foreground hover:underline"
         >
           {label}
         </Link>
       ) : (
-        <span className="truncate">{label}</span>
+        <span
+          className={cn(
+            "truncate",
+            origin.name && "font-medium text-foreground"
+          )}
+        >
+          {label}
+        </span>
       )}
     </span>
   )

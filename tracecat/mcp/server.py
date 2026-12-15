@@ -7661,8 +7661,10 @@ async def get_trigger_run_origin(
         wf_exec_id: A workflow execution ID.
         session_id: An agent session ID.
 
-    Returns JSON with trigger_id, name and kind (both null if the trigger was
-    deleted since), or null when no trigger started it.
+    Returns JSON with trigger_id, name, kind (both null if the trigger was
+    deleted or its kind is not installed), and deleted (true only when the
+    trigger no longer exists in the workspace), or null when no trigger
+    started it.
     """
     async with _triggers_service(
         workspace_id, "get trigger run origin", "trigger:read"

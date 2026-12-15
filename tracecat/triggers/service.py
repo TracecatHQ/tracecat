@@ -61,8 +61,11 @@ from tracecat.triggers.enums import (
     TriggerTargetType,
 )
 from tracecat.triggers.exceptions import TriggerError
-from tracecat.triggers.extensions import execute_scope_for
+from tracecat.triggers.extensions import execute_scope_for, extension_kind_read_access
 from tracecat.triggers.handlers import TRIGGER_HANDLERS, HandlerContext, get_handler
+from tracecat.triggers.handlers.base import (
+    KNOWN_TRIGGER_KINDS,
+)
 from tracecat.triggers.handlers.base import (
     check_can_run as _check_can_run,
 )
@@ -76,6 +79,7 @@ from tracecat.triggers.handlers.schedule import sync_schedule_action
 from tracecat.triggers.handlers.webhook import (
     check_targets_change as check_webhook_targets_change,
 )
+from tracecat.triggers.runs.schemas import TriggerRunOrigin
 from tracecat.triggers.schemas import (
     AgentBindingTarget,
     AwsSnsManagedSourceConfig,
@@ -690,6 +694,53 @@ class TriggersService(BaseWorkspaceService):
         await self._check_kind_readable(TriggerKind(trigger.kind))
         (item,) = await self._read_triggers([trigger])
         return item
+
+    async def get_trigger_origin(self, trigger_id: uuid.UUID) -> TriggerRunOrigin:
+        """Resolve a trigger's display identity for a run or session origin.
+
+        Checks the trigger kind's entitlement and read scope for both built-in
+        kinds and installed trigger extension kinds. A live row whose kind is
+        not installed returns without a name and with ``deleted=False``; only
+        a missing row sets ``deleted=True``.
+
+        Raises:
+            EntitlementRequired: If the plan lacks the kind's feature.
+            ScopeDeniedError: Without the kind's read scope.
+        """
+        row = (
+            (
+                await self.session.execute(
+                    select(Trigger.name, Trigger.kind).where(
+                        Trigger.workspace_id == self.workspace_id,
+                        Trigger.id == trigger_id,
+                    )
+                )
+            )
+            .tuples()
+            .one_or_none()
+        )
+        if row is None:
+            return TriggerRunOrigin(trigger_id=trigger_id, deleted=True)
+        name, raw_kind = row
+        if raw_kind in KNOWN_TRIGGER_KINDS:
+            kind = TriggerKind(raw_kind)
+            await self._check_kind_readable(kind)
+            return TriggerRunOrigin(
+                trigger_id=trigger_id, name=name, kind=kind, deleted=False
+            )
+        ext_access = extension_kind_read_access(raw_kind)
+        if ext_access is None:
+            return TriggerRunOrigin(trigger_id=trigger_id, deleted=False)
+        if ext_access.entitlement is not None:
+            await self.require_entitlement(ext_access.entitlement)
+        if ext_access.read_scope is not None:
+            check_scopes(self.role, ext_access.read_scope)
+        return TriggerRunOrigin(
+            trigger_id=trigger_id,
+            name=name,
+            kind=ext_access.kind,
+            deleted=False,
+        )
 
     @audit_log(resource_type="trigger", action="create")
     async def create_trigger(

@@ -429,4 +429,63 @@ describe("StartedByTrigger", () => {
 
     expect(container).toBeEmptyDOMElement()
   })
+
+  it("shows a deleted trigger only when the origin is confirmed deleted", async () => {
+    jest.mocked(triggersGetTriggerRunOrigin).mockResolvedValue({
+      trigger_id: "trigger-gone",
+      name: null,
+      kind: null,
+      deleted: true,
+    })
+
+    renderWithClient(
+      <StartedByTrigger
+        workspaceId="workspace-1"
+        target={{ wfExecId: "wf_abc/exec_def" }}
+      />
+    )
+
+    expect(await screen.findByText("a deleted trigger")).toBeInTheDocument()
+    expect(screen.queryByRole("link")).not.toBeInTheDocument()
+  })
+
+  it("does not label an unnamed origin as deleted when deleted is false or omitted", async () => {
+    jest.mocked(triggersGetTriggerRunOrigin).mockResolvedValue({
+      trigger_id: "trigger-ext",
+      name: null,
+      kind: null,
+      deleted: false,
+    })
+
+    renderWithClient(
+      <StartedByTrigger
+        workspaceId="workspace-1"
+        target={{ wfExecId: "wf_abc/exec_def" }}
+      />
+    )
+
+    expect(await screen.findByText("a trigger")).toBeInTheDocument()
+    expect(screen.queryByText("a deleted trigger")).not.toBeInTheDocument()
+    expect(screen.queryByRole("link")).not.toBeInTheDocument()
+  })
+
+  it("renders a named extension trigger without a broken trigger-detail link", async () => {
+    jest.mocked(triggersGetTriggerRunOrigin).mockResolvedValue({
+      trigger_id: "trigger-eq",
+      name: "Firewall queue",
+      kind: "event_queue",
+      deleted: false,
+    })
+
+    renderWithClient(
+      <StartedByTrigger
+        workspaceId="workspace-1"
+        target={{ wfExecId: "wf_abc/exec_def" }}
+      />
+    )
+
+    expect(await screen.findByText("Firewall queue")).toBeInTheDocument()
+    expect(screen.queryByText("a deleted trigger")).not.toBeInTheDocument()
+    expect(screen.queryByRole("link")).not.toBeInTheDocument()
+  })
 })
