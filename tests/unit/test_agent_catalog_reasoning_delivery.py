@@ -756,37 +756,40 @@ async def test_bundled_cloud_row_delivers_every_reasoning_level(
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
-    ("level", "expected_effort"),
+    ("azure_model_id", "level", "expected_effort"),
     [
-        (ReasoningLevel.OFF, "none"),
-        (ReasoningLevel.LOW, "low"),
-        (ReasoningLevel.MEDIUM, "medium"),
-        (ReasoningLevel.HIGH, "high"),
-        (ReasoningLevel.XHIGH, "xhigh"),
+        ("gpt-5.5", ReasoningLevel.OFF, "none"),
+        ("gpt-5.5", ReasoningLevel.LOW, "low"),
+        ("gpt-5.5", ReasoningLevel.MEDIUM, "medium"),
+        ("gpt-5.5", ReasoningLevel.HIGH, "high"),
+        ("gpt-5.5", ReasoningLevel.XHIGH, "xhigh"),
+        # Off-only base model matched via AZURE_MODEL_ID_METADATA_KEY emits no effort.
+        ("gpt-4.1", ReasoningLevel.HIGH, None),
     ],
 )
 async def test_azure_openai_custom_deployment_delivers_base_model_levels(
+    azure_model_id: str,
     level: ReasoningLevel,
-    expected_effort: str,
+    expected_effort: str | None,
     litellm_router: Router,
     upstream_requests: list[dict[str, Any]],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Custom Azure deployment names resolve effort support from AZURE_MODEL_ID."""
     route_model = get_litellm_route_model(
-        model_provider="azure_openai", model_name="custom-prod-gpt55"
+        model_provider="azure_openai", model_name="custom-prod-deploy"
     )
     body = await _deliver_level(
         monkeypatch=monkeypatch,
         upstream_requests=upstream_requests,
         litellm_router=litellm_router,
         provider="azure_openai",
-        model_name="custom-prod-gpt55",
+        model_name="custom-prod-deploy",
         level=level,
         inbound_body=_adaptive_body(route_model),
         credentials={
             "AZURE_DEPLOYMENT_NAME": "my-custom-deploy",
-            "AZURE_MODEL_ID": "gpt-5.5",
+            "AZURE_MODEL_ID": azure_model_id,
         },
     )
     assert body.get("reasoning_effort") == expected_effort

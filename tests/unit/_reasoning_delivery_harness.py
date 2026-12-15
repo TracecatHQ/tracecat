@@ -14,6 +14,7 @@ from contextlib import asynccontextmanager
 from functools import cache
 from pathlib import Path
 from typing import Any, cast
+from uuid import UUID
 
 import httpx
 import litellm
@@ -46,7 +47,8 @@ from tracecat.agent.catalog.server_facts import (
     resolve_catalog_row_facts,
 )
 from tracecat.agent.catalog.types import CatalogModelFacts, ModelKey
-from tracecat.agent.gateway import TracecatCallbackHandler
+from tracecat.agent.gateway import TracecatCallbackHandler, _model_facts_cache
+from tracecat.agent.gateway_credentials import _CLOUD_METADATA_TO_CREDENTIAL_KEY
 from tracecat.agent.llm_routing import get_litellm_route_model
 from tracecat.agent.runtime.claude_code.reasoning import claude_code_reasoning_options
 from tracecat.agent.sandbox.llm_proxy import LLMRoute
@@ -285,16 +287,9 @@ async def gateway_upstream(
         facts_by_key = _bundled_platform_model_facts()
         merged_creds = {**CREDENTIALS[provider], **(credentials or {})}
         cred_meta = {
-            k: v
-            for k, v in {
-                "foundation_model_id": merged_creds.get("AWS_FOUNDATION_MODEL_ID"),
-                "inference_profile_id": merged_creds.get("AWS_INFERENCE_PROFILE_ID"),
-                "model_id": merged_creds.get("AWS_MODEL_ID")
-                or merged_creds.get("AZURE_MODEL_ID"),
-                "vertex_ai_model": merged_creds.get("VERTEX_AI_MODEL"),
-                "azure_ai_model_name": merged_creds.get("AZURE_AI_MODEL_NAME"),
-            }.items()
-            if v
+            meta_key: value
+            for meta_key, cred_key in _CLOUD_METADATA_TO_CREDENTIAL_KEY.items()
+            if (value := merged_creds.get(cred_key))
         }
         results: list[CatalogModelFacts] = []
         for selection in selections:
@@ -308,9 +303,8 @@ async def gateway_upstream(
                 results.append(
                     resolve_catalog_row_facts(
                         cred_meta,
-                        organization_id="00000000-0000-0000-0000-000000000002",
+                        organization_id=UUID("00000000-0000-0000-0000-000000000002"),
                         model_provider=selection.model_provider,
-                        model_name=selection.model_name,
                         matched_model_id=assignment.matched_model_id,
                         match_source=assignment.match_source,
                     )
@@ -325,6 +319,7 @@ async def gateway_upstream(
     monkeypatch.setattr(
         "tracecat.agent.gateway.load_selected_model_facts", platform_facts
     )
+    await _model_facts_cache.clear()
     metadata: dict[str, Any] = {
         "workspace_id": "00000000-0000-0000-0000-000000000001",
         "organization_id": "00000000-0000-0000-0000-000000000002",
