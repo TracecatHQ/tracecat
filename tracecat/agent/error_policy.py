@@ -532,7 +532,7 @@ def agent_llm_budget_exceeded() -> RuntimeErrorClassification:
 
 def agent_llm_context_window_exceeded(
     *,
-    model: str | None,
+    model: str | None = None,
     max_input_tokens: int | None,
     first_call: bool = False,
 ) -> RuntimeErrorClassification:
@@ -542,18 +542,22 @@ def agent_llm_context_window_exceeded(
     same way. When the overflow happens on the first call of a session, the
     fixed prompt (instructions and tools) already exceeds the model's window, so
     starting a new session would fail the same way.
+
+    Model aliases are omitted from ``classification.message`` because the proxy
+    logs that message verbatim and customer-configured deployment or model
+    names must not appear in application logs.
     """
-    target = f"model {model}" if model is not None else "the model"
+    del model
     limit = f" of {max_input_tokens:,} tokens" if max_input_tokens is not None else ""
     if first_call:
         message = (
-            f"The context window{limit} for {target} is too small for this agent's "
+            f"The model's context window{limit} is too small for this agent's "
             "instructions and tools; choose a model with a larger window or reduce "
             "instructions and tools"
         )
     else:
         message = (
-            f"The prompt exceeds the context window{limit} for {target}; "
+            f"The prompt exceeds the model's context window{limit}; "
             "start a new session or reduce the input"
         )
     return RuntimeErrorClassification.user(

@@ -1572,6 +1572,8 @@ def catalog_metadata(
     metadata["provider"] = model_provider
     if facts.name is not None:
         metadata["display_name"] = facts.name
+    if facts.default_reasoning_level is not None:
+        metadata["default_reasoning_level"] = facts.default_reasoning_level.value
     if release_date is not None:
         metadata["release_date"] = release_date
     return metadata

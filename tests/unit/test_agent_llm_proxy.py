@@ -3376,13 +3376,13 @@ def test_routing_plan_keeps_the_smallest_window_of_agents_sharing_a_route() -> N
     [
         pytest.param(
             200_000,
-            "The prompt exceeds the context window of 200,000 tokens for model "
-            "synthetic-model; start a new session or reduce the input",
+            "The prompt exceeds the model's context window of 200,000 tokens; "
+            "start a new session or reduce the input",
             id="catalog-window",
         ),
         pytest.param(
             None,
-            "The prompt exceeds the context window for model synthetic-model; "
+            "The prompt exceeds the model's context window; "
             "start a new session or reduce the input",
             id="no-catalog-window",
         ),
@@ -3419,6 +3419,7 @@ async def test_context_window_overflow_names_the_model_limit(
     assert classification.owner is RuntimeErrorOwner.USER
     assert classification.retry_disposition is RetryDisposition.NON_RETRYABLE
     assert classification.message == message
+    assert "synthetic-model" not in classification.message
 
 
 @pytest.mark.parametrize(

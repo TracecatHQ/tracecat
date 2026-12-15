@@ -671,7 +671,7 @@ function PickerBody({
           </div>
         ) : null}
 
-        <div className="flex h-12 shrink-0 items-center gap-3 border-b px-4">
+        <div className="flex h-12 shrink-0 items-center gap-3 border-b px-4 focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring">
           <Search className="size-4 text-muted-foreground" />
           <input
             ref={searchRef}
@@ -682,7 +682,7 @@ function PickerBody({
               setProviderFilter(PROVIDER_ALL)
             }}
             placeholder="Search bundled models or providers (for example Anthropic, OpenAI, OpenRouter)..."
-            className="h-9 min-w-0 flex-1 border-0 bg-transparent text-sm outline-none focus-visible:ring-0"
+            className="h-9 min-w-0 flex-1 border-0 bg-transparent text-sm outline-none focus-visible:outline-none focus-visible:ring-0"
           />
           {isFetching ? (
             <Loader2 className="size-4 animate-spin text-muted-foreground" />
