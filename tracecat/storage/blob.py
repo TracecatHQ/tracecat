@@ -167,15 +167,17 @@ def _safe_storage_error_code(value: object) -> str | None:
     return value
 
 
-# Shared S3/MinIO client config: explicit standard-mode retries so transient
-# failures (throttling, 5xx, connection resets) are retried with backoff instead
-# of surfacing on the first error.
+# Shared S3/MinIO client config: pin SigV4 so presigned URLs never fall back to
+# deprecated SigV2 on custom endpoints, and use explicit standard-mode retries
+# so transient failures (throttling, 5xx, connection resets) are retried with
+# backoff instead of surfacing on the first error.
 # Size the connection pool against the default worker concurrency
 # (TEMPORAL__THREADPOOL_MAX_WORKERS / TEMPORAL__MAX_CONCURRENT_ACTIVITIES = 100)
 # because sync DSL activities share one background I/O loop and S3 client
 # instead of creating one client (10 connections each) per worker thread.
 _STORAGE_CLIENT_MAX_POOL_CONNECTIONS = 100
 _STORAGE_CLIENT_CONFIG = AioConfig(
+    signature_version="s3v4",
     max_pool_connections=_STORAGE_CLIENT_MAX_POOL_CONNECTIONS,
     retries={
         # botocore's "max_attempts" means retries-after-initial; use
@@ -186,14 +188,13 @@ _STORAGE_CLIENT_CONFIG = AioConfig(
 )
 
 
-# AWS S3 (no custom endpoint) additionally pins SigV4 and virtual-host
-# addressing. Left to its defaults, botocore presigns against the legacy global
-# `<bucket>.s3.amazonaws.com` host using the deprecated SigV2, while the
-# deployment CSP only allows the regional `<bucket>.s3.<region>.amazonaws.com`
-# origin, so the browser would block every presigned request.
+# AWS S3 (no custom endpoint) additionally pins virtual-host addressing. Left to
+# its defaults, botocore presigns against the legacy global
+# `<bucket>.s3.amazonaws.com` host, while the deployment CSP only allows the
+# regional `<bucket>.s3.<region>.amazonaws.com` origin, so the browser would
+# block every presigned request.
 _AWS_STORAGE_CLIENT_CONFIG = _STORAGE_CLIENT_CONFIG.merge(
     AioConfig(
-        signature_version="s3v4",
         s3={"addressing_style": "virtual"},
     )
 )
