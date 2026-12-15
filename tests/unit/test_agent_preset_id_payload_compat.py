@@ -18,6 +18,10 @@ from pydantic import BaseModel
 from tracecat.agent.backends.schemas import AgentWorkflowArgs
 from tracecat.agent.common.types import SandboxAgentConfig, SandboxSubagentConfig
 from tracecat.agent.executor.activity import AgentExecutorInput
+from tracecat.agent.preset.activities import (
+    AgentPresetRef,
+    ResolveAgentConfigActivityInput,
+)
 from tracecat.agent.preset.resolver import (
     ResolvedAgentsRuntimeConfig,
     ResolvedSubagentConfig,
@@ -242,3 +246,21 @@ def test_stdio_mcp_server_with_unknown_keys_still_decodes_as_stdio() -> None:
     assert [server["type"] for server in servers] == ["stdio", "http"]
     assert "future_key" not in json.dumps(servers)
     assert "url" not in servers[0]
+
+
+def test_config_naming_a_preset_with_unknown_keys_stays_a_config() -> None:
+    converter = PydanticORJSONPayloadConverter()
+    activity_input = ResolveAgentConfigActivityInput(
+        role=_role(), source=agent_config_to_payload(_agent_config())
+    )
+    payload = _with_config_keys(
+        activity_input,
+        lambda data: [data["source"]],
+        {"preset_id": str(uuid.uuid4()), "future_key": "value"},
+    )
+
+    decoded = converter.from_payload(payload, ResolveAgentConfigActivityInput)
+
+    assert isinstance(decoded.source, AgentConfigPayload)
+    assert not isinstance(decoded.source, AgentPresetRef)
+    assert decoded == activity_input
