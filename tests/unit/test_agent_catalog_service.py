@@ -1575,19 +1575,30 @@ async def test_custom_model_match_lifecycle_and_refresh_preservation(
         assert AgentCatalogRead.model_validate(cleared).suggested_match is None
         await session.commit()
 
-        # Unknown, path-traversal, and non-chat (embedding/image) match_ids are rejected cleanly.
-        for non_chat_id in (
+        # Embedding entries are accepted alongside chat entries.
+        for embedding_match_id in (
             "alibaba/gte-large-en-v1.5",
-            "302ai:gemini-2.5-flash-image",
+            "opencode:text-embedding-3-small",
         ):
-            non_chat_profile = resolve_match_target_profile(non_chat_id)
-            assert (
-                non_chat_profile is not None and non_chat_profile.facts.type != "chat"
+            emb_profile = resolve_match_target_profile(embedding_match_id)
+            assert emb_profile is not None and emb_profile.facts.type == "embedding"
+            matched_emb = await match_service.set_catalog_model_match(
+                org_id=svc_organization.id,
+                catalog_id=vllm_row.id,
+                match_id=embedding_match_id,
             )
+            assert matched_emb.matched_model_id == embedding_match_id
+        await match_service.clear_catalog_model_match(
+            org_id=svc_organization.id, catalog_id=vllm_row.id
+        )
+        await session.commit()
+
+        # Unknown, path-traversal, and non-matchable (image, etc.) match_ids are rejected cleanly.
+        image_profile = resolve_match_target_profile("302ai:gemini-2.5-flash-image")
+        assert image_profile is not None and image_profile.facts.type == "image"
         for invalid_match_id in (
             "not-a-lab/nonexistent-model",
             "../base_models:x",
-            "alibaba/gte-large-en-v1.5",
             "302ai:gemini-2.5-flash-image",
         ):
             with pytest.raises(TracecatValidationError, match="Unknown bundled"):

@@ -12,8 +12,9 @@ from dataclasses import dataclass
 from typing import Any, NamedTuple
 
 from tracecat.agent.catalog.snapshot import (
+    MATCHABLE_MODEL_TYPES,
     ResolvedModelProfile,
-    load_all_chat_provider_profiles,
+    load_all_matchable_provider_profiles,
     load_base_models,
     lookup_provider_profile,
     max_input_tokens,
@@ -61,6 +62,7 @@ class _ProviderRank(NamedTuple):
 
 class _SearchRank(NamedTuple):
     exact_hit: int
+    type_tier: int
     pricing_tier: int
     provider_hit: int
     provider_slug: str
@@ -69,7 +71,7 @@ class _SearchRank(NamedTuple):
 
 @dataclass(frozen=True, slots=True)
 class _BaseModelIndex:
-    """Precomputed token-key index over bundled chat base models."""
+    """Precomputed token-key index over bundled matchable (chat and embedding) base models."""
 
     exact_by_id: Mapping[str, str]
     by_tokens: Mapping[tuple[frozenset[str], frozenset[str]], tuple[str, ...]]
@@ -173,7 +175,7 @@ def _base_model_index() -> _BaseModelIndex:
     entries: list[tuple[str, frozenset[str], frozenset[str]]] = []
 
     for base_id, facts in load_base_models().items():
-        if facts.type != "chat":
+        if facts.type not in MATCHABLE_MODEL_TYPES:
             continue
         exact_by_id[base_id.lower()] = base_id
         tokens, sizes = _tokenize_model_name(base_id)
@@ -341,21 +343,40 @@ def _provider_sort_key(
     )
 
 
+def _is_embedding_row(model_name: str, metadata: Mapping[str, Any] | None) -> bool:
+    """Whether a custom catalog row represents an embedding model."""
+    meta = metadata or {}
+    for key in ("mode", "type"):
+        value = meta.get(key)
+        if isinstance(value, str) and value.strip().lower() == "embedding":
+            return True
+    capabilities = meta.get("capabilities")
+    if isinstance(capabilities, list) and any(
+        isinstance(cap, str) and cap.strip().lower() == "embedding"
+        for cap in capabilities
+    ):
+        return True
+    names = (model_name, meta.get("root"), meta.get("id"))
+    return any(isinstance(name, str) and "embed" in name.lower() for name in names)
+
+
 def _search_bundled_match_candidates(
     query: str,
     *,
     model_provider: str,
+    prefer_embedding: bool = False,
     limit: int,
 ) -> list[ModelMatchCandidateRead]:
-    """Search across all bundled provider entries and unpriced base models."""
+    """Search across bundled chat and embedding provider entries and unpriced base models."""
     needle = query.strip().lower()
     if not needle:
         return []
     terms = [term for term in re.split(r"\s+", needle) if term]
+    preferred_type = "embedding" if prefer_embedding else "chat"
     matches: list[tuple[_SearchRank, ResolvedModelProfile]] = []
 
     by_base = provider_profiles_by_base_model()
-    for profile in load_all_chat_provider_profiles():
+    for profile in load_all_matchable_provider_profiles():
         haystack = " ".join(
             part
             for part in (
@@ -385,6 +406,7 @@ def _search_bundled_match_candidates(
             (
                 _SearchRank(
                     exact_hit=exact_hit,
+                    type_tier=0 if profile.facts.type == preferred_type else 1,
                     pricing_tier=0 if is_priceable_rates(profile.price) else 1,
                     provider_hit=0 if profile.provider_slug == model_provider else 1,
                     provider_slug=profile.provider_slug or "",
@@ -394,9 +416,9 @@ def _search_bundled_match_candidates(
             )
         )
 
-    # Also include chat base models that have no bundled provider entry at all.
+    # Also include matchable base models that have no bundled provider entry at all.
     for base_id, facts in load_base_models().items():
-        if facts.type != "chat" or base_id in by_base:
+        if facts.type not in MATCHABLE_MODEL_TYPES or base_id in by_base:
             continue
         haystack = f"{base_id} {facts.name or ''}".lower()
         if not all(term in haystack for term in terms):
@@ -408,6 +430,7 @@ def _search_bundled_match_candidates(
             (
                 _SearchRank(
                     exact_hit=0 if needle == base_id.lower() else 1,
+                    type_tier=0 if facts.type == preferred_type else 1,
                     pricing_tier=2,
                     provider_hit=1,
                     provider_slug="",
@@ -438,7 +461,10 @@ def suggest_custom_base_model_candidates(
     """Return ranked provider-specific bundled model suggestions for a custom-provider row."""
     if query and query.strip():
         return _search_bundled_match_candidates(
-            query, model_provider=model_provider, limit=limit
+            query,
+            model_provider=model_provider,
+            prefer_embedding=_is_embedding_row(model_name, metadata),
+            limit=limit,
         )
 
     meta = metadata or {}

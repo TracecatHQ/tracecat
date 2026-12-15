@@ -234,7 +234,7 @@ _SUGGESTION_MATCH_BATTERY: tuple[tuple[str, str, str | None], ...] = (
     ("litellm", "mistral/mistral-small-latest", "mistral/mistral-small-latest"),
     ("litellm", "groq/llama-3.1-8b-instant", None),
     ("litellm", "together_ai/meta-llama/Llama-3-70b-chat-hf", None),
-    ("litellm", "text-embedding-3-small", None),
+    ("litellm", "text-embedding-3-small", "openai/text-embedding-3-small"),
     ("litellm", "my-gpt", None),
     ("litellm", "prod-chat", None),
     ("litellm", "gpt-5", "openai/gpt-5"),
@@ -654,6 +654,61 @@ def test_conditional_price_entries_are_left_unpriced(match_id: str) -> None:
     )
     assert facts.price_rates is None
     assert facts.max_input_tokens is not None
+
+
+def test_embedding_models_are_matchable_and_searchable_while_chat_stays_first_for_chat_rows() -> (
+    None
+):
+    # An embedding row suggests and searches bundled embedding entries.
+    suggested = suggest_top_custom_model_match(
+        "vllm",
+        "Qwen/Qwen3-Embedding-8B",
+        {"id": "Qwen/Qwen3-Embedding-8B", "mode": "embedding"},
+    )
+    assert suggested is not None
+    assert suggested.base_model == "alibaba/qwen3-embedding-8b"
+
+    embedding_search = suggest_custom_base_model_candidates(
+        "vllm",
+        "my-embedder",
+        {"mode": "embedding"},
+        query="qwen3",
+        limit=10,
+    )
+    assert embedding_search
+    first_emb_profile = resolve_match_target_profile(embedding_search[0].match_id)
+    assert first_emb_profile is not None and first_emb_profile.facts.type == "embedding"
+
+    # A chat row stays chat-first for ambiguous queries, still finds explicit embedding queries,
+    # and never surfaces image models.
+    chat_search = suggest_custom_base_model_candidates(
+        "vllm",
+        "my-chat-model",
+        {},
+        query="qwen3",
+        limit=10,
+    )
+    assert chat_search
+    first_chat_profile = resolve_match_target_profile(chat_search[0].match_id)
+    assert first_chat_profile is not None and first_chat_profile.facts.type == "chat"
+
+    explicit_emb = suggest_custom_base_model_candidates(
+        "vllm",
+        "my-chat-model",
+        {},
+        query="text-embedding-3-small",
+        limit=10,
+    )
+    assert any(c.base_model == "openai/text-embedding-3-small" for c in explicit_emb)
+
+    image_search = suggest_custom_base_model_candidates(
+        "vllm",
+        "my-chat-model",
+        {},
+        query="gemini-2.5-flash-image",
+        limit=10,
+    )
+    assert image_search == []
 
 
 @pytest.mark.parametrize(

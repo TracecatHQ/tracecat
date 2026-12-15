@@ -12,7 +12,10 @@ from tracecat.agent.catalog.custom_matching import (
 )
 from tracecat.agent.catalog.schemas import CatalogModelMatchRead
 from tracecat.agent.catalog.server_facts import is_custom_catalog_row
-from tracecat.agent.catalog.snapshot import resolve_match_target_profile
+from tracecat.agent.catalog.snapshot import (
+    MATCHABLE_MODEL_TYPES,
+    resolve_match_target_profile,
+)
 from tracecat.audit.logger import audit_log
 from tracecat.authz.controls import require_scope
 from tracecat.db.models import AgentCatalog
@@ -81,7 +84,7 @@ class AgentCatalogMatchService(BaseService):
         """Confirm or change a custom-provider row's bundled model match (sets limits, levels, and price)."""
         row = await self._get_custom_matchable_row(org_id=org_id, catalog_id=catalog_id)
         profile = resolve_match_target_profile(match_id)
-        if profile is None or profile.facts.type != "chat":
+        if profile is None or profile.facts.type not in MATCHABLE_MODEL_TYPES:
             raise TracecatValidationError(f"Unknown bundled model match: {match_id!r}")
         row.matched_model_id = profile.match_id
         row.match_suggestions_dismissed = False

@@ -66,6 +66,7 @@ class ResolvedModelProfile:
 
 
 _CONDITIONAL_PRICE_KEYS = frozenset({"schedule", "input_image_rates", "thinking_rates"})
+MATCHABLE_MODEL_TYPES = frozenset({"chat", "embedding"})
 
 
 def max_input_tokens(facts: ModelFacts) -> int | None:
@@ -326,21 +327,21 @@ def load_provider_matching_models(
 
 
 @functools.cache
-def load_all_chat_provider_profiles() -> tuple[ResolvedModelProfile, ...]:
-    """All bundled chat provider entries across every provider file."""
+def load_all_matchable_provider_profiles() -> tuple[ResolvedModelProfile, ...]:
+    """All bundled chat and embedding provider entries across every provider file."""
     profiles: list[ResolvedModelProfile] = []
     for slug in list_provider_slugs():
         for profile in load_provider_matching_models(slug).values():
-            if profile.facts.type == "chat":
+            if profile.facts.type in MATCHABLE_MODEL_TYPES:
                 profiles.append(profile)
     return tuple(profiles)
 
 
 @functools.cache
 def provider_profiles_by_base_model() -> Mapping[str, tuple[ResolvedModelProfile, ...]]:
-    """Map canonical ``lab/model`` to every bundled chat provider entry referencing it."""
+    """Map canonical ``lab/model`` to every bundled matchable provider entry referencing it."""
     grouped: dict[str, list[ResolvedModelProfile]] = {}
-    for profile in load_all_chat_provider_profiles():
+    for profile in load_all_matchable_provider_profiles():
         if profile.base_model:
             grouped.setdefault(profile.base_model, []).append(profile)
     return {base_id: tuple(entries) for base_id, entries in grouped.items()}
