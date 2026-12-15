@@ -625,14 +625,15 @@ function WorkspaceModelsDialog({
 }) {
   const queryClient = useQueryClient()
   const [inheritAll, setInheritAll] = useState(access.inherit_all)
-  const [selected, setSelected] = useState<Set<string>>(
-    () =>
-      new Set(
-        access.inherit_all
-          ? access.candidates.map((candidate) => candidate.id)
-          : access.catalog_ids
-      )
-  )
+  // Models the organization since disabled are dropped: they cannot be shown or saved.
+  const [selected, setSelected] = useState<Set<string>>(() => {
+    const candidateIds = access.candidates.map((candidate) => candidate.id)
+    if (access.inherit_all) {
+      return new Set(candidateIds)
+    }
+    const saved = new Set(access.catalog_ids)
+    return new Set(candidateIds.filter((id) => saved.has(id)))
+  })
   const [query, setQuery] = useState("")
   const [pending, setPending] = useState(false)
 
