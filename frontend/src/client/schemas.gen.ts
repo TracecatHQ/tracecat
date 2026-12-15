@@ -1514,6 +1514,27 @@ export const $AgentCatalogRead = {
       ],
       title: "Model Metadata",
     },
+    matched_model_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Matched Model Id",
+    },
+    match_source: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CatalogMatchSource",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
     lifecycle: {
       anyOf: [
         {
@@ -1527,6 +1548,61 @@ export const $AgentCatalogRead = {
         "Deprecation of a platform model; ``None`` while it is current.",
       readOnly: true,
     },
+    reasoning_levels: {
+      anyOf: [
+        {
+          items: {
+            $ref: "#/components/schemas/ReasoningLevel",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Reasoning Levels",
+      description:
+        "Reasoning efforts the model accepts; ``None`` when unknown.",
+      readOnly: true,
+    },
+    default_reasoning_level: {
+      $ref: "#/components/schemas/ReasoningLevel",
+      description:
+        "Default reasoning effort when a preset leaves it unset (medium, rounded to supported; off for non-reasoning).",
+      readOnly: true,
+    },
+    context_window_warning: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ModelContextWindowWarning",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Advisory warning when the model's context window is below the recommended minimum.",
+      readOnly: true,
+    },
+    matched_entry: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ModelMatchCandidateRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Effective active bundled match (user override or stored auto match) for an org row.",
+      readOnly: true,
+    },
+    match_state: {
+      $ref: "#/components/schemas/CatalogMatchState",
+      description:
+        "Derived match state (``auto``, ``user``, ``cleared``, ``unavailable``, ``unmatched``).",
+      readOnly: true,
+    },
   },
   type: "object",
   required: [
@@ -1537,6 +1613,11 @@ export const $AgentCatalogRead = {
     "model_name",
     "model_metadata",
     "lifecycle",
+    "reasoning_levels",
+    "default_reasoning_level",
+    "context_window_warning",
+    "matched_entry",
+    "match_state",
   ],
   title: "AgentCatalogRead",
   description: "Single catalog model entry.",
@@ -3481,10 +3562,15 @@ export const $AgentPresetCreate = {
       title: "Retries",
       default: 3,
     },
-    enable_thinking: {
-      type: "boolean",
-      title: "Enable Thinking",
-      default: true,
+    reasoning_effort: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ReasoningLevel",
+        },
+        {
+          type: "null",
+        },
+      ],
     },
     enable_internet_access: {
       type: "boolean",
@@ -3849,10 +3935,15 @@ export const $AgentPresetRead = {
       title: "Retries",
       default: 3,
     },
-    enable_thinking: {
-      type: "boolean",
-      title: "Enable Thinking",
-      default: true,
+    reasoning_effort: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ReasoningLevel",
+        },
+        {
+          type: "null",
+        },
+      ],
     },
     enable_internet_access: {
       type: "boolean",
@@ -3943,6 +4034,18 @@ export const $AgentPresetRead = {
       title: "Skill Resource Bindings",
       description: "Tables and cases the attached skills declare; read-only.",
     },
+    context_window_warning: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ModelContextWindowWarning",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Advisory warning when the selected model's context window is below the recommended minimum for agents.",
+    },
     created_at: {
       type: "string",
       format: "date-time",
@@ -3953,9 +4056,25 @@ export const $AgentPresetRead = {
       format: "date-time",
       title: "Updated At",
     },
+    enable_thinking: {
+      type: "boolean",
+      title: "Enable Thinking",
+      description:
+        "Deprecated: API readers written before ``reasoning_effort`` read this.",
+      deprecated: true,
+      readOnly: true,
+    },
   },
   type: "object",
-  required: ["id", "workspace_id", "name", "slug", "created_at", "updated_at"],
+  required: [
+    "id",
+    "workspace_id",
+    "name",
+    "slug",
+    "created_at",
+    "updated_at",
+    "enable_thinking",
+  ],
   title: "AgentPresetRead",
   description: "API model for reading agent presets.",
 } as const
@@ -4779,16 +4898,15 @@ export const $AgentPresetUpdate = {
       ],
       title: "Retries",
     },
-    enable_thinking: {
+    reasoning_effort: {
       anyOf: [
         {
-          type: "boolean",
+          $ref: "#/components/schemas/ReasoningLevel",
         },
         {
           type: "null",
         },
       ],
-      title: "Enable Thinking",
     },
     enable_internet_access: {
       anyOf: [
@@ -4829,6 +4947,20 @@ export const $AgentPresetUpdate = {
         },
       ],
       title: "Resource Bindings",
+    },
+    enable_thinking: {
+      anyOf: [
+        {
+          type: "boolean",
+          const: true,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Enable Thinking",
+      description:
+        "Deprecated: use reasoning_effort. True turns a preset at off on.",
     },
   },
   type: "object",
@@ -5295,10 +5427,15 @@ export const $AgentPresetVersionRead = {
       title: "Retries",
       default: 3,
     },
-    enable_thinking: {
-      type: "boolean",
-      title: "Enable Thinking",
-      default: true,
+    reasoning_effort: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ReasoningLevel",
+        },
+        {
+          type: "null",
+        },
+      ],
     },
     enable_internet_access: {
       type: "boolean",
@@ -5366,6 +5503,18 @@ export const $AgentPresetVersionRead = {
       title: "Skill Resource Bindings",
       description: "Tables and cases the attached skills declare; read-only.",
     },
+    context_window_warning: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ModelContextWindowWarning",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Advisory warning when the selected model's context window is below the recommended minimum for agents.",
+    },
     created_at: {
       type: "string",
       format: "date-time",
@@ -5375,6 +5524,14 @@ export const $AgentPresetVersionRead = {
       type: "string",
       format: "date-time",
       title: "Updated At",
+    },
+    enable_thinking: {
+      type: "boolean",
+      title: "Enable Thinking",
+      description:
+        "Deprecated: API readers written before ``reasoning_effort`` read this.",
+      deprecated: true,
+      readOnly: true,
     },
   },
   type: "object",
@@ -5386,6 +5543,7 @@ export const $AgentPresetVersionRead = {
     "restore_skills",
     "created_at",
     "updated_at",
+    "enable_thinking",
   ],
   title: "AgentPresetVersionRead",
   description: "Full response model for an immutable preset version.",
@@ -18808,6 +18966,94 @@ export const $CatalogMappingSelection = {
   title: "CatalogMappingSelection",
   description:
     "User-selected target catalog row for one source catalog reference.",
+} as const
+
+export const $CatalogMatchSource = {
+  type: "string",
+  enum: ["auto", "user"],
+  title: "CatalogMatchSource",
+  description:
+    "Stored provenance of an org-scoped catalog row's bundled model match.",
+} as const
+
+export const $CatalogMatchState = {
+  type: "string",
+  enum: ["auto", "user", "cleared", "unavailable", "unmatched"],
+  title: "CatalogMatchState",
+  description:
+    "Derived API/display state of an org-scoped catalog row's bundled match.",
+} as const
+
+export const $CatalogModelMatchRead = {
+  properties: {
+    catalog_id: {
+      type: "string",
+      format: "uuid",
+      title: "Catalog Id",
+    },
+    model_provider: {
+      type: "string",
+      title: "Model Provider",
+    },
+    model_name: {
+      type: "string",
+      title: "Model Name",
+    },
+    matched_model_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Matched Model Id",
+    },
+    match_state: {
+      $ref: "#/components/schemas/CatalogMatchState",
+      default: "unmatched",
+    },
+    matched_entry: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ModelMatchCandidateRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    suggestions: {
+      items: {
+        $ref: "#/components/schemas/ModelMatchCandidateRead",
+      },
+      type: "array",
+      title: "Suggestions",
+    },
+  },
+  type: "object",
+  required: ["catalog_id", "model_provider", "model_name"],
+  title: "CatalogModelMatchRead",
+  description:
+    "Active bundled match (override or automatic) and ranked override options for one org row.",
+} as const
+
+export const $CatalogModelMatchUpdate = {
+  properties: {
+    match_id: {
+      type: "string",
+      maxLength: 255,
+      minLength: 1,
+      title: "Match Id",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  required: ["match_id"],
+  title: "CatalogModelMatchUpdate",
+  description:
+    "Set a persistent bundled model match override on an org-scoped catalog row.",
 } as const
 
 export const $CategoryRead = {
@@ -34469,6 +34715,28 @@ export const $ModelConfig = {
   title: "ModelConfig",
 } as const
 
+export const $ModelContextWindowWarning = {
+  properties: {
+    max_input_tokens: {
+      type: "integer",
+      title: "Max Input Tokens",
+    },
+    recommended_min_tokens: {
+      type: "integer",
+      title: "Recommended Min Tokens",
+    },
+    message: {
+      type: "string",
+      title: "Message",
+    },
+  },
+  type: "object",
+  required: ["max_input_tokens", "recommended_min_tokens", "message"],
+  title: "ModelContextWindowWarning",
+  description:
+    "Advisory warning when a model's context window is below the recommended minimum.",
+} as const
+
 export const $ModelCredentialCreate = {
   properties: {
     provider: {
@@ -34577,6 +34845,160 @@ export const $ModelLifecycleRead = {
 export const $ModelLifecycleStatus = {
   type: "string",
   enum: ["deprecated", "retired"],
+} as const
+
+export const $ModelMatchCandidateRead = {
+  properties: {
+    match_id: {
+      type: "string",
+      title: "Match Id",
+    },
+    base_model: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Base Model",
+    },
+    provider_slug: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Provider Slug",
+    },
+    provider_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Provider Name",
+    },
+    provider_model_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Provider Model Id",
+    },
+    name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Name",
+    },
+    score: {
+      anyOf: [
+        {
+          type: "number",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Score",
+    },
+    input_cost_per_token: {
+      anyOf: [
+        {
+          type: "number",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Input Cost Per Token",
+    },
+    output_cost_per_token: {
+      anyOf: [
+        {
+          type: "number",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Output Cost Per Token",
+    },
+    output_cost_per_reasoning_token: {
+      anyOf: [
+        {
+          type: "number",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Output Cost Per Reasoning Token",
+    },
+    has_long_context_pricing: {
+      type: "boolean",
+      title: "Has Long Context Pricing",
+      default: false,
+    },
+    max_input_tokens: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Max Input Tokens",
+    },
+    max_output_tokens: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Max Output Tokens",
+    },
+    reasoning_levels: {
+      anyOf: [
+        {
+          items: {
+            $ref: "#/components/schemas/ReasoningLevel",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Reasoning Levels",
+    },
+  },
+  type: "object",
+  required: ["match_id"],
+  title: "ModelMatchCandidateRead",
+  description:
+    "One bundled model entry (confirmed match or ranked suggestion) for a custom row.",
 } as const
 
 export const $ModelSecretConfig = {
@@ -39022,6 +39444,14 @@ export const $RateLimitInfo = {
   title: "RateLimitInfo",
 } as const
 
+export const $ReasoningLevel = {
+  type: "string",
+  enum: ["off", "minimal", "low", "medium", "high", "xhigh", "max"],
+  title: "ReasoningLevel",
+  description:
+    "Reasoning effort a model accepts; member order (none to most) ranks levels.",
+} as const
+
 export const $ReasoningUIPart = {
   properties: {
     type: {
@@ -43207,6 +43637,7 @@ export const $RuntimeErrorKind = {
     "agent.llm.gateway_auth_failed",
     "agent.llm.provider_auth_failed",
     "agent.llm.budget_exceeded",
+    "agent.llm.context_window_exceeded",
     "agent.llm.rate_limited",
     "agent.llm.read_timeout",
     "agent.llm.stream_interrupted",
@@ -62582,6 +63013,27 @@ export const $WorkspaceAgentModelCandidate = {
       ],
       title: "Model Metadata",
     },
+    matched_model_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Matched Model Id",
+    },
+    match_source: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CatalogMatchSource",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
     custom_provider_name: {
       anyOf: [
         {
@@ -62606,6 +63058,61 @@ export const $WorkspaceAgentModelCandidate = {
         "Deprecation of a platform model; ``None`` while it is current.",
       readOnly: true,
     },
+    reasoning_levels: {
+      anyOf: [
+        {
+          items: {
+            $ref: "#/components/schemas/ReasoningLevel",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Reasoning Levels",
+      description:
+        "Reasoning efforts the model accepts; ``None`` when unknown.",
+      readOnly: true,
+    },
+    default_reasoning_level: {
+      $ref: "#/components/schemas/ReasoningLevel",
+      description:
+        "Default reasoning effort when a preset leaves it unset (medium, rounded to supported; off for non-reasoning).",
+      readOnly: true,
+    },
+    context_window_warning: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ModelContextWindowWarning",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Advisory warning when the model's context window is below the recommended minimum.",
+      readOnly: true,
+    },
+    matched_entry: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ModelMatchCandidateRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Effective active bundled match (user override or stored auto match) for an org row.",
+      readOnly: true,
+    },
+    match_state: {
+      $ref: "#/components/schemas/CatalogMatchState",
+      description:
+        "Derived match state (``auto``, ``user``, ``cleared``, ``unavailable``, ``unmatched``).",
+      readOnly: true,
+    },
   },
   type: "object",
   required: [
@@ -62616,6 +63123,11 @@ export const $WorkspaceAgentModelCandidate = {
     "model_name",
     "model_metadata",
     "lifecycle",
+    "reasoning_levels",
+    "default_reasoning_level",
+    "context_window_warning",
+    "matched_entry",
+    "match_state",
   ],
   title: "WorkspaceAgentModelCandidate",
   description:
@@ -62717,6 +63229,27 @@ export const $WorkspaceAgentModelRead = {
       ],
       title: "Model Metadata",
     },
+    matched_model_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Matched Model Id",
+    },
+    match_source: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CatalogMatchSource",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
     custom_provider_name: {
       anyOf: [
         {
@@ -62752,6 +63285,61 @@ export const $WorkspaceAgentModelRead = {
         "Deprecation of a platform model; ``None`` while it is current.",
       readOnly: true,
     },
+    reasoning_levels: {
+      anyOf: [
+        {
+          items: {
+            $ref: "#/components/schemas/ReasoningLevel",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Reasoning Levels",
+      description:
+        "Reasoning efforts the model accepts; ``None`` when unknown.",
+      readOnly: true,
+    },
+    default_reasoning_level: {
+      $ref: "#/components/schemas/ReasoningLevel",
+      description:
+        "Default reasoning effort when a preset leaves it unset (medium, rounded to supported; off for non-reasoning).",
+      readOnly: true,
+    },
+    context_window_warning: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ModelContextWindowWarning",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Advisory warning when the model's context window is below the recommended minimum.",
+      readOnly: true,
+    },
+    matched_entry: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ModelMatchCandidateRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Effective active bundled match (user override or stored auto match) for an org row.",
+      readOnly: true,
+    },
+    match_state: {
+      $ref: "#/components/schemas/CatalogMatchState",
+      description:
+        "Derived match state (``auto``, ``user``, ``cleared``, ``unavailable``, ``unmatched``).",
+      readOnly: true,
+    },
   },
   type: "object",
   required: [
@@ -62762,6 +63350,11 @@ export const $WorkspaceAgentModelRead = {
     "model_name",
     "model_metadata",
     "lifecycle",
+    "reasoning_levels",
+    "default_reasoning_level",
+    "context_window_warning",
+    "matched_entry",
+    "match_state",
   ],
   title: "WorkspaceAgentModelRead",
   description:

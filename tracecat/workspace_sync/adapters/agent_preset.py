@@ -243,7 +243,7 @@ class AgentPresetAdapter(DirectoryManifestAdapter):
                 mcp_integrations=mcp_integrations,
                 mcp_integration_hints=mcp_integration_hints,
                 retries=execution.retries,
-                enable_thinking=execution.enable_thinking,
+                reasoning_effort=execution.reasoning_effort,
                 enable_internet_access=execution.enable_internet_access,
             )
             specs[source_id] = head_spec
@@ -1798,7 +1798,7 @@ class AgentPresetAdapter(DirectoryManifestAdapter):
             "tool_approvals": _tool_approvals(spec.tool_approvals),
             "mcp_integrations": spec.mcp_integrations or None,
             "retries": spec.retries,
-            "enable_thinking": spec.enable_thinking,
+            "reasoning_effort": spec.reasoning_effort,
             "enable_internet_access": spec.enable_internet_access,
         }
 

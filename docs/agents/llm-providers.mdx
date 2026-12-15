@@ -52,6 +52,11 @@ Ollama, vLLM, and LiteLLM base URLs must include the `/v1` segment and be reacha
 
     Ollama, vLLM, LiteLLM, and OpenRouter discover models from the provider's `/models` endpoint when you save credentials. Click Refresh models on the row after you add or remove models upstream.
   </Step>
+  <Step title="Review or override model matches (optional)">
+    Custom-provider and cloud catalog rows are auto-matched on a best-effort basis against Tracecat's bundled catalog (exact cloud entry, then origin lab, then major reference hosts—never an arbitrary reseller). Estimated per-token rates, reasoning effort levels, and fallback context/output limits apply immediately, with server-reported limits always winning on custom rows.
+
+    Each row displays **Auto-matched** or **Set by you** alongside estimated rates. Click **Change** to override a row with another bundled provider entry, or **Clear** to record no estimated price for future runs (past usage records stay unchanged). Overrides persist across refreshes and catalog updates.
+  </Step>
   <Step title="Set the default model">
     Under Default model, pick one of the enabled models. Agents and AI actions use it whenever a preset or action does not set its own model.
   </Step>

@@ -947,6 +947,8 @@
 
   Set `clear_output_type=true` to remove an existing `output_type` (agent returns plain text). Omitting `output_type` leaves it unchanged.
 
+  Set `clear_reasoning_effort=true` to reset to the default (medium, rounded to the nearest supported level; off for non-reasoning models). Omitting `reasoning_effort` leaves it unchanged.
+
   Set `use_in_chat` only when the user explicitly asks to enable or disable the preset in chat. Omit it to leave chat availability unchanged.
 </ResponseField>
 
@@ -1094,6 +1096,24 @@
   Run an agent preset with a prompt and return text or approval status.
 
   Creates an ephemeral session, triggers the agent workflow, and waits for the response. The agent has access to all tools configured on the preset and its skills.
+</ResponseField>
+
+<ResponseField name="get_agent_catalog_model_match" type="tool">
+  Inspect an org catalog row's active match (override or auto) and override options.
+
+  Custom-provider and cloud catalog rows are auto-matched on a best-effort basis (exact cloud entry -> origin lab -> reference host); this tool returns the active match, its ``match_state`` (``auto``, ``user``, ``cleared``, ``unavailable``, or ``unmatched``), and ranked bundled candidates with estimated per-token rates so an admin can override the choice via ``set_agent_catalog_model_match``. Requires ``agent:read``.
+</ResponseField>
+
+<ResponseField name="set_agent_catalog_model_match" type="tool">
+  Set a persistent bundled model match override on an org catalog row (custom or cloud).
+
+  Overrides the row's automatic match with the chosen bundled entry's estimated per-token and long-context tier rates, reasoning levels, capability flags, and fallback context/output limits (server-reported limits still win on custom rows). Stored as a stable key that persists across catalog refreshes and snapshot updates. Requires ``agent:update``.
+</ResponseField>
+
+<ResponseField name="clear_agent_catalog_model_match" type="tool">
+  Override an org catalog row (custom or cloud) to unmatched / no price.
+
+  Clears any active auto-match or user override so future usage records no estimated cost (past ledger rows are unchanged) and inherited fallback facts are not applied. Persists across refreshes; reversible via ``set_agent_catalog_model_match``. Requires ``agent:update``.
 </ResponseField>
 
 <ResponseField name="list_tunnels" type="tool">

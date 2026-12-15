@@ -6,9 +6,19 @@ import uuid
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal, NotRequired, TypedDict, TypeGuard
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    TypeAdapter,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 from pydantic_core import ArgsKwargs
 
+from tracecat.agent.catalog.enums import ReasoningLevel
+from tracecat.agent.catalog.reasoning import DEFAULT_REASONING_EFFORT
 from tracecat.agent.subagents import AgentSubagentsConfig
 from tracecat.integrations.schemas import MCPToolStatus
 
@@ -16,26 +26,40 @@ if TYPE_CHECKING:
     from tracecat.agent.types import AgentConfig
 
 
-def read_reasoning_effort_as_enable_thinking(data: Any) -> Any:
-    """Replace a ``reasoning_effort`` key from newer app versions with ``enable_thinking``.
+_LEGACY_FLAG_ADAPTER = TypeAdapter(bool)
 
-    For ``mode="before"`` validators on configs that cross Temporal boundaries,
-    so this version can run payloads that a newer worker wrote. ``"off"`` maps to
-    ``False``; any other level, or null, maps to ``True``. An explicit
-    ``enable_thinking`` key takes precedence. Pydantic dataclass constructors
-    pass ``ArgsKwargs``, whose keyword arguments are mapped the same way.
+ENABLE_THINKING_ON_LEVEL = ReasoningLevel.HIGH
+"""Level a legacy ``enable_thinking: true`` runs at; Claude Code defaulted to it."""
+
+
+def read_enable_thinking_as_reasoning_effort(data: object) -> object:
+    """Replace a legacy ``enable_thinking`` key with ``reasoning_effort``.
+
+    The flag coerces as the old boolean did: true is high, false is off, null is
+    unset. An explicit ``reasoning_effort`` wins.
     """
     if isinstance(data, ArgsKwargs):
         if data.kwargs is None:
             return data
+        mapped = read_enable_thinking_as_reasoning_effort(data.kwargs)
         return ArgsKwargs(
-            data.args, read_reasoning_effort_as_enable_thinking(data.kwargs)
+            data.args, mapped if isinstance(mapped, dict) else data.kwargs
         )
-    if not isinstance(data, dict) or "reasoning_effort" not in data:
+    if not isinstance(data, dict) or "enable_thinking" not in data:
         return data
     data = dict(data)
-    reasoning_effort = data.pop("reasoning_effort")
-    data.setdefault("enable_thinking", reasoning_effort != "off")
+    if (enable_thinking := data.pop("enable_thinking")) is None:
+        return data
+    try:
+        level = (
+            ENABLE_THINKING_ON_LEVEL
+            if _LEGACY_FLAG_ADAPTER.validate_python(enable_thinking)
+            else ReasoningLevel.OFF
+        )
+    except ValidationError:
+        # Let field validation reject a value the old boolean field rejected.
+        level = enable_thinking
+    data.setdefault("reasoning_effort", level)
     return data
 
 
@@ -239,6 +263,13 @@ class SandboxAgentConfig(BaseModel):
     catalog_id: uuid.UUID | None = None
     base_url: str | None = None
     passthrough: bool = False
+    # Set by the executor from the catalog row; unset in activity input.
+    max_input_tokens: int | None = Field(default=None)
+    """Context window of the model in tokens, when its catalog row has one."""
+    max_output_tokens: int | None = Field(default=None)
+    """Most tokens the model may emit per request, when its catalog row has one."""
+    target_model_name: str | None = Field(default=None)
+    """Provider model a cloud row's requests reach, when its metadata names one."""
 
     # Agent
     instructions: str | None = None
@@ -260,16 +291,22 @@ class SandboxAgentConfig(BaseModel):
     """Expected output type for structured outputs (e.g., "int", "str", or a JSON schema dict)."""
 
     # Sandbox
-    enable_thinking: bool = True
-    """Whether to enable extended thinking for the Claude Code CLI."""
+    reasoning_effort: ReasoningLevel = Field(default=DEFAULT_REASONING_EFFORT)
+    """Resolved reasoning effort for sandbox execution (defaults to medium)."""
     enable_internet_access: bool = False
     """Whether to enable internet access tools (WebSearch, WebFetch)."""
 
     @model_validator(mode="before")
     @classmethod
-    def read_reasoning_effort(cls, data: Any) -> Any:
-        """Accept activity inputs that a newer worker scheduled."""
-        return drop_preset_id(read_reasoning_effort_as_enable_thinking(data))
+    def read_enable_thinking(cls, data: Any) -> Any:
+        """Accept activity inputs that older or newer workers scheduled."""
+        return drop_preset_id(read_enable_thinking_as_reasoning_effort(data))
+
+    @field_validator("reasoning_effort", mode="before")
+    @classmethod
+    def _default_null_reasoning_effort(cls, value: Any) -> Any:
+        """Coerce an explicit null reasoning effort to the sandbox default."""
+        return DEFAULT_REASONING_EFFORT if value is None else value
 
     @classmethod
     def from_agent_config(cls, config: AgentConfig) -> SandboxAgentConfig:
@@ -280,19 +317,21 @@ class SandboxAgentConfig(BaseModel):
         Args:
             config: AgentConfig instance (or any object with matching attributes).
         """
-        return cls(
-            model_name=config.model_name,
-            model_provider=config.model_provider,
-            catalog_id=config.catalog_id,
-            base_url=config.base_url,
-            passthrough=config.passthrough,
-            instructions=config.instructions,
-            tool_approvals=config.tool_approvals,
-            mcp_servers=config.mcp_servers,
-            agents=config.agents,
-            output_type=config.output_type,
-            enable_thinking=config.enable_thinking,
-            enable_internet_access=config.enable_internet_access,
+        return cls.model_validate(
+            {
+                "model_name": config.model_name,
+                "model_provider": config.model_provider,
+                "catalog_id": config.catalog_id,
+                "base_url": config.base_url,
+                "passthrough": config.passthrough,
+                "instructions": config.instructions,
+                "tool_approvals": config.tool_approvals,
+                "mcp_servers": config.mcp_servers,
+                "agents": config.agents,
+                "output_type": config.output_type,
+                "reasoning_effort": config.reasoning_effort,
+                "enable_internet_access": config.enable_internet_access,
+            }
         )
 
 

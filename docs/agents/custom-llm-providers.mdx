@@ -92,6 +92,17 @@ Discovery confirms that the gateway exposes a model ID. It does not confirm that
 Enable the models you want available to agent presets and organization defaults.
 On open source, Tracecat enables discovered custom source models automatically after refresh.
 
+## Automatic model matching and overrides
+
+Tracecat automatically matches discovered custom-provider (and cloud) models on a best-effort basis against its bundled catalog—using the origin lab's entry first (or a major reference host such as OpenRouter, Bedrock, Vertex, or Azure when no first-party entry exists) and never auto-selecting an arbitrary reseller. Estimated per-token rates, reasoning levels, and fallback limits apply immediately.
+
+- Each row shows **Auto-matched** or **Set by you** along with estimated per-1M-token rates (`est.`).
+- Click **Change** to open the override picker and select another bundled provider entry, or click **Clear** to override the row to **No price** (leaving past usage records unchanged).
+- **Limits and reasoning:** A match supplies supported reasoning effort levels and fallback context/output limits when the upstream `/models` response omits them. Server-reported limits always take precedence over matched defaults.
+- **Persistence:** Overrides are stored using stable keys separately from discovered metadata and persist across catalog refreshes and bundled snapshot updates. If an overridden entry is later removed from the catalog, Tracecat falls back to automatic matching and flags the row.
+
+You can also inspect active matches, set overrides, or clear matches programmatically via the catalog match REST endpoints or MCP tools (`get_agent_catalog_model_match`, `set_agent_catalog_model_match`, `clear_agent_catalog_model_match`).
+
 ## Use the provider
 
 Choose the enabled custom source model anywhere Tracecat lets you select an agent model, such as the default model selector or a preset agent configuration.

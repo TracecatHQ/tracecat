@@ -33,6 +33,7 @@ from tests.support.models_dev_tree import (
     UNPRICED,
     replaced,
 )
+from tracecat.agent.catalog import enums as catalog_enums
 from tracecat.agent.catalog.types import ModelKey
 
 _PLAIN_METADATA = {
@@ -162,7 +163,6 @@ def test_synthetic_models_dev_tree_builds_expected_catalog(models_dev: Path) -> 
                     "cache_creation_input_token_cost": 3.125e-06,
                     "cache_read_input_token_cost": 2.5e-07,
                     "cache_read_input_token_cost_above_200k_tokens": 5e-07,
-                    "default_reasoning_level": "off",
                     "display_name": "Omega 1",
                     "input_cost_per_token": 2.5e-06,
                     "input_cost_per_token_above_200k_tokens": 5e-06,
@@ -304,7 +304,6 @@ def test_max_input_tokens_leaves_room_for_output(
         supports_structured_output=False,
         supports_reasoning=False,
         reasoning_levels=(ReasoningLevel.OFF,),
-        default_reasoning_level=None,
     )
 
     assert max_input_tokens(facts) == expected
@@ -730,26 +729,6 @@ def test_other_negations_fail_a_listed_row(models_dev: Path, negated: str) -> No
             "Reasoning rows without a level above off",
             id="reasoning-only-off",
         ),
-        pytest.param(
-            "providers/anthropic/models/reason-1.toml",
-            replaced(
-                TOGGLE_ONLY,
-                'default = { type = "toggle", value = false }',
-                'effort = ["low", "high"]',
-            ),
-            "Reasoning Claude rows need a default level",
-            id="claude-without-default",
-        ),
-        pytest.param(
-            "providers/google/models/toggle-1.toml",
-            replaced(
-                TOGGLE_ONLY,
-                'default = { type = "toggle", value = false }',
-                'default = { type = "effort", value = "low" }',
-            ),
-            "Default levels the row does not accept",
-            id="default-outside-levels",
-        ),
     ],
 )
 def test_build_rejects_rows_that_fail_a_check(
@@ -768,3 +747,7 @@ def test_models_dev_folder_must_be_a_git_checkout(tmp_path: Path) -> None:
 
 def test_committed_overrides_parse() -> None:
     assert load_overrides().models_dev.commit
+
+
+def test_generator_reuses_runtime_reasoning_level_enum() -> None:
+    assert ReasoningLevel is catalog_enums.ReasoningLevel

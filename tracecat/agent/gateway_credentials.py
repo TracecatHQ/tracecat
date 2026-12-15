@@ -23,6 +23,11 @@ from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.agent.access.effective import effective_catalog_ids
+from tracecat.agent.catalog.types import (
+    AZURE_MODEL_ID_METADATA_KEY,
+    BEDROCK_FOUNDATION_MODEL_METADATA_KEY,
+    MODEL_REFERENCE_METADATA_KEYS,
+)
 from tracecat.agent.federation.credentials import (
     parse_federation_settings,
     reject_workspace_federation,
@@ -69,15 +74,31 @@ class _CloudTargetKey:
     credential_key: str
 
 
+# Credential env vars corresponding to cloud catalog metadata keys.
+_CLOUD_METADATA_TO_CREDENTIAL_KEY: dict[str, str] = {
+    "inference_profile_id": "AWS_INFERENCE_PROFILE_ID",
+    BEDROCK_FOUNDATION_MODEL_METADATA_KEY: "AWS_FOUNDATION_MODEL_ID",
+    "model_id": "AWS_MODEL_ID",
+    "use_converse": "AWS_BEDROCK_USE_CONVERSE",
+    "deployment_name": "AZURE_DEPLOYMENT_NAME",
+    AZURE_MODEL_ID_METADATA_KEY: "AZURE_MODEL_ID",
+    "azure_ai_model_name": "AZURE_AI_MODEL_NAME",
+    "vertex_model": "VERTEX_AI_MODEL",
+}
+_CLOUD_RUNTIME_ONLY_METADATA_KEYS: dict[CloudProviderSlug, tuple[str, ...]] = {
+    "bedrock": ("use_converse",),
+    "azure_openai": ("deployment_name",),
+}
 _CLOUD_PROVIDER_TARGET_KEYS: dict[CloudProviderSlug, tuple[_CloudTargetKey, ...]] = {
-    "bedrock": (
-        _CloudTargetKey("inference_profile_id", "AWS_INFERENCE_PROFILE_ID"),
-        _CloudTargetKey("model_id", "AWS_MODEL_ID"),
-        _CloudTargetKey("use_converse", "AWS_BEDROCK_USE_CONVERSE"),
-    ),
-    "azure_openai": (_CloudTargetKey("deployment_name", "AZURE_DEPLOYMENT_NAME"),),
-    "azure_ai": (_CloudTargetKey("azure_ai_model_name", "AZURE_AI_MODEL_NAME"),),
-    "vertex_ai": (_CloudTargetKey("vertex_model", "VERTEX_AI_MODEL"),),
+    provider: tuple(
+        _CloudTargetKey(key, _CLOUD_METADATA_TO_CREDENTIAL_KEY[key])
+        for key in (
+            *MODEL_REFERENCE_METADATA_KEYS[provider],
+            *_CLOUD_RUNTIME_ONLY_METADATA_KEYS.get(provider, ()),
+        )
+        if key in _CLOUD_METADATA_TO_CREDENTIAL_KEY
+    )
+    for provider in ("bedrock", "azure_openai", "azure_ai", "vertex_ai")
 }
 
 _LEGACY_CUSTOM_PROVIDER_CONFIG_KEYS = frozenset(

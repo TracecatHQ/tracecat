@@ -29,6 +29,8 @@ from tests.unit.test_agent_llm_proxy import (
 )
 from tracecat.agent import llm as llm_module
 from tracecat.agent import metrics as agent_metrics
+from tracecat.agent.catalog.enums import CatalogMatchSource
+from tracecat.agent.catalog.snapshot import resolve_match_target_profile
 from tracecat.agent.gateway import TracecatCallbackHandler, user_api_key_auth
 from tracecat.agent.preset.types import AgentPresetVersionRef
 from tracecat.agent.sandbox.llm_proxy import LLMRoute
@@ -42,8 +44,10 @@ from tracecat.agent.usage import service as usage_service
 from tracecat.agent.usage.parsers import (
     usage_from_chat_completions,
     usage_from_messages,
+    usage_from_responses,
 )
-from tracecat.agent.usage.service import cost_at_catalog_rates, record_llm_usage
+from tracecat.agent.usage.pricing import cost_at_catalog_rates
+from tracecat.agent.usage.service import record_llm_usage
 from tracecat.agent.usage.types import (
     LLMCallTarget,
     LLMUsage,
@@ -85,12 +89,16 @@ async def _catalog(
     *,
     model_provider: str = "openai",
     organization_id: uuid.UUID | None = None,
+    matched_model_id: str | None = None,
+    match_source: str | None = None,
 ) -> AgentCatalog:
     row = AgentCatalog(
         organization_id=organization_id,
         model_provider=model_provider,
         model_name=f"model-{uuid.uuid4()}",
         model_metadata=metadata,
+        matched_model_id=matched_model_id,
+        match_source=match_source,
     )
     session.add(row)
     await session.commit()
@@ -236,19 +244,15 @@ async def test_gateway_success_hook_records_managed_call_once(
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
-    ("model_provider", "metadata", "org_owned", "expected_cost"),
+    ("model_provider", "metadata", "org_owned", "matched_model_id", "match_source", "expected_cost"),
     [
-        pytest.param("openai", _LIST, False, Decimal("0.001"), id="platform-row"),
-        pytest.param("bedrock", _LIST, True, Decimal("0.001"), id="org-row-with-rates"),
-        pytest.param(
-            "bedrock",
-            {"model_id": "anthropic.claude-sonnet-4-5-20250929-v1:0"},
-            True,
-            None,
-            id="cloud-row-without-rates",
-        ),
+        pytest.param("openai", _LIST, False, None, None, Decimal("0.001"), id="platform-row"),
+        pytest.param("bedrock", {"model_id": "anthropic.claude-sonnet-4-5-20250929-v1:0"}, True,
+                     "amazon-bedrock|anthropic/claude-sonnet-4-5-20250929|anthropic.claude-sonnet-4-5-20250929-v1:0", "auto",
+                     Decimal("0.0033"), id="org-cloud-row-with-stored-match"),
+        pytest.param("bedrock", _LIST, True, None, None, None, id="org-cloud-row-ignores-frozen-metadata-rates-without-match"),
     ],
-)
+)  # fmt: skip
 async def test_call_is_priced_at_its_catalog_rows_list_rates(
     session: AsyncSession,
     svc_workspace: Workspace,
@@ -257,6 +261,8 @@ async def test_call_is_priced_at_its_catalog_rows_list_rates(
     model_provider: str,
     metadata: dict[str, Any],
     org_owned: bool,
+    matched_model_id: str | None,
+    match_source: str | None,
     expected_cost: Decimal | None,
 ) -> None:
     catalog = await _catalog(
@@ -264,6 +270,8 @@ async def test_call_is_priced_at_its_catalog_rows_list_rates(
         metadata,
         model_provider=model_provider,
         organization_id=svc_workspace.organization_id if org_owned else None,
+        matched_model_id=matched_model_id,
+        match_source=match_source,
     )
 
     await record_llm_usage(
@@ -717,6 +725,26 @@ def test_chat_completions_parser_reads_openrouter_cache_writes() -> None:
         }
     )
     assert (usage.input_tokens, usage.cache_write_tokens) == (94, 100)
+
+
+@pytest.mark.parametrize(
+    ("parse", "usage", "expected"),
+    [
+        (usage_from_chat_completions, {"prompt_tokens": 100, "completion_tokens": 80, "completion_tokens_details": {"reasoning_tokens": 50}}, (80, 50)),
+        # Reasoning tokens are clamped to output tokens.
+        (usage_from_chat_completions, {"prompt_tokens": 100, "completion_tokens": 40, "completion_tokens_details": {"reasoning_tokens": 99}}, (40, 40)),
+        (usage_from_responses, {"input_tokens": 100, "output_tokens": 60, "output_tokens_details": {"reasoning_tokens": 25}}, (60, 25)),
+        (usage_from_responses, {"input_tokens": 100, "output_tokens": 20, "output_tokens_details": {"reasoning_tokens": 50}}, (20, 20)),
+        (usage_from_messages, {"input_tokens": 100, "output_tokens": 60}, (60, 0)),
+    ],
+)  # fmt: skip
+def test_parsers_extract_and_clamp_reasoning_tokens(
+    parse: Callable[[dict[str, Any]], LLMUsage],
+    usage: dict[str, Any],
+    expected: tuple[int, int],
+) -> None:
+    parsed = parse(usage)
+    assert (parsed.output_tokens, parsed.reasoning_tokens) == expected
 
 
 def test_parsers_ignore_non_finite_values() -> None:
@@ -1318,3 +1346,69 @@ async def test_gateway_routes_managed_completion_and_records_catalog_model(
     assert data["model"] == "anthropic/claude-test"
     [row] = await _ledger(session, mock_agent_session.id)
     assert (row.model_name, row.user_id) == ("claude-test", user_id)
+
+
+@pytest.mark.anyio
+async def test_custom_model_match_pricing_lifecycle_and_provider_rates(
+    session: AsyncSession,
+    svc_workspace: Workspace,
+    recorder_uses_test_session: None,
+    mock_agent_session: AgentSession,
+) -> None:
+    """Calls price at the stored match's provider rates; past rows keep their cost."""
+    openai = resolve_match_target_profile("openai:gpt-5.4")
+    bedrock = resolve_match_target_profile("amazon-bedrock:openai.gpt-5.4")
+    assert openai is not None and openai.price is not None
+    assert bedrock is not None and bedrock.price is not None
+    assert openai.price != bedrock.price
+
+    # Server-supplied rates never price an unmatched row.
+    row = AgentCatalog(
+        organization_id=svc_workspace.organization_id,
+        model_provider="custom-model-provider",
+        model_name="claude-sonnet-4-6",
+        model_metadata={"input_cost_per_token": 0.5, "output_cost_per_token": 0.5},
+    )
+    session.add(row)
+    await session.commit()
+    attribution = LLMUsageAttribution(
+        organization_id=svc_workspace.organization_id,
+        workspace_id=svc_workspace.id,
+        session_id=mock_agent_session.id,
+    )
+    target = LLMCallTarget(
+        catalog_id=row.id, model_provider=row.model_provider, model_name=row.model_name
+    )
+    base = LLMUsage(input_tokens=1_000, output_tokens=500)
+    # Above gpt-5.4's 272k long-context threshold.
+    long = LLMUsage(input_tokens=280_000, output_tokens=1_000)
+
+    async def record(
+        match: tuple[str | None, CatalogMatchSource | None], *usages: LLMUsage
+    ) -> None:
+        row.matched_model_id, row.match_source = match
+        await session.commit()
+        for usage in usages:
+            await record_llm_usage(
+                service_id="tracecat-agent-executor",
+                attribution=attribution,
+                target=target,
+                usage=usage,
+            )
+
+    user = CatalogMatchSource.USER
+    await record((None, None), base)
+    await record((openai.stored_override_key, user), base, long)
+    await record((bedrock.match_id, user), base, long)
+    await record((None, user), base)
+
+    costs = [event.cost_usd for event in await _ledger(session, mock_agent_session.id)]
+    assert costs == [
+        None,
+        cost_at_catalog_rates(base, openai.price),
+        cost_at_catalog_rates(long, openai.price),
+        cost_at_catalog_rates(base, bedrock.price),
+        cost_at_catalog_rates(long, bedrock.price),
+        None,
+    ]
+    assert costs[1] != costs[3] and costs[2] != costs[4]

@@ -79,6 +79,7 @@ from tracecat.agent.gateway_providers import (
     resolve_gateway_provider_config,
 )
 from tracecat.agent.preset.service import AgentPresetService
+from tracecat.agent.provider.discovery import enrich_discovered_gateway_models
 from tracecat.agent.provider.service import (
     check_provider_key,
     discover_openai_compatible_models,
@@ -489,12 +490,19 @@ class AgentManagementService(BaseOrgService):
             runtime.base_url,
             api_key=runtime.api_key,
         )
+        enrichment = await enrich_discovered_gateway_models(
+            provider,
+            runtime.base_url,
+            models,
+            api_key=runtime.api_key,
+        )
         catalog_service = AgentCatalogService(session=self.session)
         count = await catalog_service.upsert_discovered_models(
             org_id=org_id,
             custom_provider_id=None,
             model_provider=provider,
-            models=models,
+            models=enrichment.models,
+            preserve_facts_for=enrichment.failed_model_ids,
         )
         await self._auto_grant_provider_access(provider)
         return count

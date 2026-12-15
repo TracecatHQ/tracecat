@@ -41,6 +41,14 @@ import {
 import { ProviderIcon } from "@/components/icons"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { AlertNotification } from "@/components/notifications"
+import {
+  type CatalogMatchFields,
+  type MatchableCatalogRow,
+  ModelMatchPickerDialog,
+  ModelMatchStatusRow,
+  pickCatalogMatchFields,
+  useCatalogModelMatch,
+} from "@/components/organization/model-match-picker-dialog"
 import { AgentCredentialsDialog } from "@/components/organization/org-agent-credentials-dialog"
 import { getProviderIconId } from "@/components/organization/org-settings-agent-utils"
 import {
@@ -412,7 +420,7 @@ type ModelSelection = {
   model_name: string
 }
 
-interface ModelCatalogEntry {
+interface ModelCatalogEntry extends Partial<CatalogMatchFields> {
   id: string
   source_id: string | null
   source_name: string | null
@@ -432,7 +440,6 @@ interface BuiltInCatalogEntry extends ModelCatalogEntry {
   credential_provider?: string | null
   credential_label?: string | null
   credentials_configured?: boolean
-  organization_id?: string | null
   metadata_display_name?: string | null
   bedrock_subscription_status?: BedrockSubscriptionStatus | null
 }
@@ -721,14 +728,26 @@ function formatTokenCount(value: number | null): string {
   }).format(value)
 }
 
-function getModelContextLabel(model: { metadata?: unknown | null }): string {
-  return formatTokenCount(getMetadataNumber(model.metadata, "max_input_tokens"))
+function getModelContextLabel(model: {
+  metadata?: unknown | null
+  matched_entry?: { max_input_tokens?: number | null } | null
+}): string {
+  return formatTokenCount(
+    getMetadataNumber(model.metadata, "max_input_tokens") ??
+      model.matched_entry?.max_input_tokens ??
+      null
+  )
 }
 
-function getModelOutputLabel(model: { metadata?: unknown | null }): string {
+function getModelOutputLabel(model: {
+  metadata?: unknown | null
+  matched_entry?: { max_output_tokens?: number | null } | null
+}): string {
   return formatTokenCount(
     getMetadataNumber(model.metadata, "max_output_tokens") ??
-      getMetadataNumber(model.metadata, "max_tokens")
+      getMetadataNumber(model.metadata, "max_tokens") ??
+      model.matched_entry?.max_output_tokens ??
+      null
   )
 }
 
@@ -1244,10 +1263,14 @@ function CustomProviderDialog({
 function CustomSourceModelRow({
   disabled,
   model,
+  onClearMatch,
+  onOpenMatchPicker,
   onToggle,
 }: {
   disabled: boolean
   model: ModelCatalogEntry
+  onClearMatch: (model: MatchableCatalogRow) => Promise<void>
+  onOpenMatchPicker: (model: MatchableCatalogRow) => void
   onToggle: (model: ModelCatalogEntry) => Promise<void>
 }) {
   const title = getCustomSourceModelTitle(model)
@@ -1284,6 +1307,12 @@ function CustomSourceModelRow({
             {capabilityParts.join(" · ")}
           </p>
         ) : null}
+        <ModelMatchStatusRow
+          disabled={disabled}
+          model={model}
+          onClearMatch={onClearMatch}
+          onOpenMatchPicker={onOpenMatchPicker}
+        />
       </div>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
@@ -1337,6 +1366,8 @@ function ProviderAllowlistModelRow({
   label,
   model,
   showCapabilityColumns,
+  onClearMatch,
+  onOpenMatchPicker,
   onToggle,
   onEdit,
   onDelete,
@@ -1347,6 +1378,8 @@ function ProviderAllowlistModelRow({
   label: string
   model: BuiltInCatalogEntry
   showCapabilityColumns: boolean
+  onClearMatch?: (model: MatchableCatalogRow) => Promise<void>
+  onOpenMatchPicker?: (model: MatchableCatalogRow) => void
   onToggle: (model: ModelCatalogEntry) => Promise<void>
   onEdit?: (model: BuiltInCatalogEntry) => void
   onDelete?: (model: BuiltInCatalogEntry) => void
@@ -1365,6 +1398,7 @@ function ProviderAllowlistModelRow({
   const statusMessage = model.readiness_message
   const isCloudCatalogModel = isCloudCatalogProvider(model.model_provider)
   const isOrgScoped = model.organization_id != null
+  const supportsModelMatch = isOrgScoped
   const showOverflowMenu =
     isOrgScoped && isCloudCatalogModel && (onEdit || onDelete)
 
@@ -1423,6 +1457,16 @@ function ProviderAllowlistModelRow({
           ) : null}
           {statusMessage ? (
             <p className="text-xs text-muted-foreground">{statusMessage}</p>
+          ) : null}
+          {supportsModelMatch ? (
+            <ModelMatchStatusRow
+              disabled={disabled || !canManageModels}
+              model={model}
+              onClearMatch={canManageModels ? onClearMatch : undefined}
+              onOpenMatchPicker={
+                canManageModels ? onOpenMatchPicker : undefined
+              }
+            />
           ) : null}
         </div>
         {showCapabilityColumns ? (
@@ -1490,6 +1534,7 @@ function ProviderConnectionItem({
   enabledCount,
   isExpanded,
   onAddCatalogModel,
+  onClearModelMatch,
   onConfigureProvider,
   onDeleteCatalogModel,
   onDeleteCredentials,
@@ -1497,6 +1542,7 @@ function ProviderConnectionItem({
   onEditCatalogModel,
   onEnableAllModels,
   onExpandedChange,
+  onOpenModelMatchPicker,
   onRefreshModels,
   onSubscribeModel,
   onToggleModel,
@@ -1508,6 +1554,7 @@ function ProviderConnectionItem({
   enabledCount: number
   isExpanded: boolean
   onAddCatalogModel?: (provider: string) => void
+  onClearModelMatch?: (model: MatchableCatalogRow) => Promise<void>
   onConfigureProvider: (provider: string) => void
   onRefreshModels?: (provider: string) => void
   onSubscribeModel?: (model: BuiltInCatalogEntry) => Promise<void>
@@ -1518,6 +1565,7 @@ function ProviderConnectionItem({
   onEditCatalogModel?: (model: BuiltInCatalogEntry) => void
   onEnableAllModels: (provider: string, label: string) => Promise<void>
   onExpandedChange: (expanded: boolean) => void
+  onOpenModelMatchPicker?: (model: MatchableCatalogRow) => void
   onToggleModel: (model: ModelCatalogEntry) => Promise<void>
   provider: BuiltInProviderConnection
 }) {
@@ -1790,8 +1838,10 @@ function ProviderConnectionItem({
                       key={getModelSelectionKey(toModelSelection(model))}
                       label={rowLabels.get(model.id) ?? model.model_name}
                       model={model}
+                      onClearMatch={onClearModelMatch}
                       onDelete={onDeleteCatalogModel}
                       onEdit={onEditCatalogModel}
+                      onOpenMatchPicker={onOpenModelMatchPicker}
                       onSubscribe={onSubscribeModel}
                       showCapabilityColumns={showCapabilityColumns}
                       onToggle={async (nextModel) => {
@@ -2134,6 +2184,8 @@ export function OrgSettingsAgentForm() {
   } | null>(null)
   const [deletingCatalogEntry, setDeletingCatalogEntry] =
     useState<AgentCatalogRead | null>(null)
+  const [matchingCatalogEntry, setMatchingCatalogEntry] =
+    useState<MatchableCatalogRow | null>(null)
 
   const { providerConfigs, providerConfigsLoading, providerConfigsError } =
     useProviderCredentialConfigs()
@@ -2311,7 +2363,7 @@ export function OrgSettingsAgentForm() {
               credentials_configured: credentialsConfigured,
               credential_provider: providerConfig.provider,
               credential_label: providerConfig.label,
-              organization_id: entry.organization_id,
+              ...pickCatalogMatchFields(entry),
               metadata_display_name: getCatalogMetadataString(
                 entry.model_metadata,
                 "display_name"
@@ -2390,6 +2442,7 @@ export function OrgSettingsAgentForm() {
               metadata: entry.model_metadata,
               base_url: provider.base_url,
               enabled: enabledCatalogIdToAccess.has(entry.id),
+              ...pickCatalogMatchFields(entry),
             })
           )
 
@@ -2551,6 +2604,10 @@ export function OrgSettingsAgentForm() {
       })
     },
   })
+  const {
+    saveMatchOverride: handleSaveModelMatchOverride,
+    clearMatch: handleClearModelMatch,
+  } = useCatalogModelMatch()
 
   async function handleDeleteBuiltInCredentials(
     provider: string,
@@ -3046,6 +3103,9 @@ export function OrgSettingsAgentForm() {
                         ? handleOpenAddCatalogModel
                         : undefined
                     }
+                    onClearModelMatch={async (model) => {
+                      await handleClearModelMatch(model.id, model.model_name)
+                    }}
                     onConfigureProvider={setCredentialsProvider}
                     onDeleteCatalogModel={
                       supportsCatalogAuthoring
@@ -3063,6 +3123,7 @@ export function OrgSettingsAgentForm() {
                     onExpandedChange={(expanded) => {
                       setExpandedProvider(expanded ? provider.provider : null)
                     }}
+                    onOpenModelMatchPicker={setMatchingCatalogEntry}
                     onRefreshModels={
                       supportsModelRefresh(provider.provider)
                         ? handleRefreshBuiltInProvider
@@ -3213,6 +3274,13 @@ export function OrgSettingsAgentForm() {
                           disabled={!agentAddonsEnabled || isSelectionUpdating}
                           key={getModelSelectionKey(toModelSelection(model))}
                           model={model}
+                          onClearMatch={async (target) => {
+                            await handleClearModelMatch(
+                              target.id,
+                              target.model_name
+                            )
+                          }}
+                          onOpenMatchPicker={setMatchingCatalogEntry}
                           onToggle={handleModelToggle}
                         />
                       ))}
@@ -3305,6 +3373,23 @@ export function OrgSettingsAgentForm() {
         }}
         open={cloudModelDialog !== null}
         provider={cloudModelDialog?.provider ?? null}
+      />
+
+      <ModelMatchPickerDialog
+        entry={matchingCatalogEntry}
+        onClear={async (catalogId) => {
+          await handleClearModelMatch(
+            catalogId,
+            matchingCatalogEntry?.model_name
+          )
+        }}
+        onSaveOverride={handleSaveModelMatchOverride}
+        onOpenChange={(open) => {
+          if (!open) {
+            setMatchingCatalogEntry(null)
+          }
+        }}
+        open={matchingCatalogEntry !== null}
       />
 
       <AlertDialog

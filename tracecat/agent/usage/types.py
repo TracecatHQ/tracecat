@@ -14,19 +14,33 @@ from tracecat.identifiers import OrganizationID, WorkspaceID
 class LLMUsage:
     """Tokens of one LLM call.
 
-    ``input_tokens`` excludes cache reads and writes, so the four counts are
-    disjoint and each is billed at its own rate.
+    ``input_tokens`` excludes cache reads and writes, so the four primary
+    counts are disjoint. ``reasoning_tokens`` is a subset of ``output_tokens``
+    (``0 <= reasoning_tokens <= output_tokens``) used only when pricing entries
+    with a separate ``output_cost_per_reasoning_token`` rate; ``output_tokens``
+    retains the full completion count so token sums stay unchanged.
     """
 
     input_tokens: int = 0
     output_tokens: int = 0
     cache_read_tokens: int = 0
     cache_write_tokens: int = 0
+    reasoning_tokens: int = 0
+
+    def __post_init__(self) -> None:
+        clamped = min(max(self.reasoning_tokens, 0), max(self.output_tokens, 0))
+        if clamped != self.reasoning_tokens:
+            object.__setattr__(self, "reasoning_tokens", clamped)
 
     @property
     def is_empty(self) -> bool:
         """Whether the call reported no tokens."""
         return self == LLMUsage()
+
+    @property
+    def total_input_tokens(self) -> int:
+        """Total prompt tokens including cache reads and writes."""
+        return self.input_tokens + self.cache_read_tokens + self.cache_write_tokens
 
 
 @dataclass(frozen=True, slots=True)

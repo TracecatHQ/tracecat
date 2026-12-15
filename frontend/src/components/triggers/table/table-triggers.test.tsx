@@ -18,6 +18,9 @@ import { QueryClient, QueryClientProvider } from "@/lib/query"
 
 jest.mock("@/client", () => ({
   $WebhookMethod: { enum: ["GET", "POST"] },
+  $ReasoningLevel: {
+    enum: ["off", "minimal", "low", "medium", "high", "xhigh", "max"],
+  },
   $WebhookStatus: { enum: ["online", "offline"] },
   triggersCreateTrigger: jest.fn(),
   triggersGetTrigger: jest.fn(),

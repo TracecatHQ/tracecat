@@ -18,6 +18,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from tracecat_registry._internal.models import RegistryOAuthSecret, RegistrySecret
 
 from tracecat.agent.access.service import AgentModelAccessService
+from tracecat.agent.catalog.enums import ReasoningLevel
+from tracecat.agent.catalog.reasoning import DEFAULT_REASONING_EFFORT
+from tracecat.agent.catalog.types import ModelContextWindowWarning
 from tracecat.agent.tools import create_tool_from_registry
 from tracecat.auth.types import Role
 from tracecat.authz.controls import has_scope
@@ -92,6 +95,9 @@ class EnabledModelInfo(BaseModel):
     catalog_id: str
     model_name: str
     model_provider: str
+    reasoning_levels: list[ReasoningLevel] | None = Field(default=None)
+    default_reasoning_level: ReasoningLevel = Field(default=DEFAULT_REASONING_EFFORT)
+    context_window_warning: ModelContextWindowWarning | None = Field(default=None)
 
 
 class WorkflowAuthoringContextResponse(BaseModel):
@@ -475,6 +481,9 @@ async def build_enabled_models(
             catalog_id=str(model.id),
             model_name=model.model_name,
             model_provider=model.model_provider,
+            reasoning_levels=model.reasoning_levels,
+            default_reasoning_level=model.default_reasoning_level,
+            context_window_warning=model.context_window_warning,
         )
         for model in models
     ]

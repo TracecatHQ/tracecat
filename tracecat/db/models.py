@@ -68,6 +68,7 @@ from sqlalchemy.orm import (
 from tracecat import config
 from tracecat.agent.approvals.enums import ApprovalStatus
 from tracecat.agent.approvals.types import PersistedApprovalDecision
+from tracecat.agent.catalog.enums import CatalogMatchSource, ReasoningLevel
 from tracecat.agent.channels.enums import ChannelAccessPolicy
 from tracecat.agent.control.enums import CommandState, CommandType
 from tracecat.agent.resources.enums import ResourceAccess
@@ -5778,6 +5779,15 @@ class AgentCatalog(Base, TimestampMixin):
             "custom_provider_id IS NULL OR organization_id IS NOT NULL",
             name="custom_provider_requires_org",
         ),
+        CheckConstraint(
+            "organization_id IS NOT NULL OR (matched_model_id IS NULL AND match_source IS NULL)",
+            name="platform_no_match",
+        ),
+        CheckConstraint(
+            "(matched_model_id IS NULL AND match_source IS DISTINCT FROM 'auto') "
+            "OR (matched_model_id IS NOT NULL AND length(btrim(matched_model_id)) > 0 AND match_source IS NOT NULL)",
+            name="match_state_valid",
+        ),
         ForeignKeyConstraint(
             ["organization_id", "custom_provider_id"],
             ["agent_custom_provider.organization_id", "agent_custom_provider.id"],
@@ -5811,6 +5821,16 @@ class AgentCatalog(Base, TimestampMixin):
     model_provider: Mapped[str] = mapped_column(String(120), nullable=False)
     model_name: Mapped[str] = mapped_column(String(500), nullable=False)
     model_metadata: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    matched_model_id: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True,
+        doc="Stored bundled models.dev match key (stable provider|base|id or lab/model)",
+    )
+    match_source: Mapped[CatalogMatchSource | None] = mapped_column(
+        String(16),
+        nullable=True,
+        doc="Provenance of matched_model_id: 'auto', 'user' (NULL matched_model_id = explicit no price), or NULL",
+    )
     encrypted_config: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     last_refreshed_at: Mapped[datetime | None] = mapped_column(
         TIMESTAMP(timezone=True), nullable=True
@@ -7023,8 +7043,17 @@ class AgentPreset(SoftDeleteMixin, WorkspaceModel):
         default=True,
         server_default=text("true"),
         nullable=False,
-        doc="Whether to enable high thinking for agent runs",
+        doc="Deprecated: kept in sync with reasoning_effort for older app versions",
     )
+    reasoning_effort: Mapped[ReasoningLevel | None] = mapped_column(
+        String(16),
+        nullable=True,
+        # Explicit NULL overrides the legacy 'high' server_default on new-pod inserts.
+        default=lambda: None,
+        server_default=text("'high'"),
+        doc="Reasoning effort agent runs request; NULL defaults to medium (or off for non-reasoning)",
+    )
+
     enable_internet_access: Mapped[bool] = mapped_column(
         Boolean,
         default=False,
@@ -7186,8 +7215,17 @@ class AgentPresetVersion(WorkspaceModel):
         default=True,
         server_default=text("true"),
         nullable=False,
-        doc="Whether to enable high thinking for agent runs",
+        doc="Deprecated: kept in sync with reasoning_effort for older app versions",
     )
+    reasoning_effort: Mapped[ReasoningLevel | None] = mapped_column(
+        String(16),
+        nullable=True,
+        # Explicit NULL overrides the legacy 'high' server_default on new-pod inserts.
+        default=lambda: None,
+        server_default=text("'high'"),
+        doc="Reasoning effort agent runs request; NULL defaults to medium (or off for non-reasoning)",
+    )
+
     enable_internet_access: Mapped[bool] = mapped_column(
         Boolean,
         default=False,

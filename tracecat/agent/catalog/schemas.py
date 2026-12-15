@@ -3,13 +3,36 @@
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PrivateAttr,
+    computed_field,
+    model_validator,
+)
 
+from tracecat.agent.catalog.custom_matching import candidate_from_profile
+from tracecat.agent.catalog.enums import (
+    CatalogMatchSource,
+    CatalogMatchState,
+    ReasoningLevel,
+)
 from tracecat.agent.catalog.lifecycle import read_platform_model_lifecycle
+from tracecat.agent.catalog.model_lookup import get_context_window_warning
+from tracecat.agent.catalog.reasoning import effective_default_reasoning_level
+from tracecat.agent.catalog.server_facts import (
+    CatalogModelMatchResolution,
+    resolve_catalog_model_match,
+    resolve_catalog_row_facts,
+)
 from tracecat.agent.catalog.types import (
+    CatalogModelFacts,
+    ModelContextWindowWarning,
     ModelKey,
     ModelLifecycle,
     ModelLifecycleStatus,
+    ModelMatchCandidateRead,
 )
 
 
@@ -30,6 +53,30 @@ class AgentCatalogRead(BaseModel):
     model_provider: str
     model_name: str
     model_metadata: dict[str, Any] | None
+    matched_model_id: str | None = Field(default=None)
+    match_source: CatalogMatchSource | None = Field(default=None)
+    _cached_resolution: CatalogModelMatchResolution | None = PrivateAttr(default=None)
+    _cached_facts: CatalogModelFacts | None = PrivateAttr(default=None)
+
+    def _resolved_match(self) -> CatalogModelMatchResolution:
+        if self._cached_resolution is None:
+            self._cached_resolution = resolve_catalog_model_match(
+                organization_id=self.organization_id,
+                model_provider=self.model_provider,
+                matched_model_id=self.matched_model_id,
+                match_source=self.match_source,
+            )
+        return self._cached_resolution
+
+    def _resolved_facts(self) -> CatalogModelFacts:
+        if self._cached_facts is None:
+            self._cached_facts = resolve_catalog_row_facts(
+                self.model_metadata,
+                organization_id=self.organization_id,
+                model_provider=self.model_provider,
+                resolution=self._resolved_match(),
+            )
+        return self._cached_facts
 
     @computed_field
     @property
@@ -46,24 +93,80 @@ class AgentCatalogRead(BaseModel):
             **lifecycle.model_dump(), status=lifecycle.status_on()
         )
 
+    @computed_field
+    @property
+    def reasoning_levels(self) -> list[ReasoningLevel] | None:
+        """Reasoning efforts the model accepts; ``None`` when unknown."""
+        facts = self._resolved_facts()
+        return (
+            list(facts.reasoning_levels) if facts.reasoning_levels is not None else None
+        )
+
+    @computed_field
+    @property
+    def default_reasoning_level(self) -> ReasoningLevel:
+        """Default reasoning effort when a preset leaves it unset (medium, rounded to supported; off for non-reasoning)."""
+        return effective_default_reasoning_level(
+            self._resolved_facts().reasoning_levels
+        )
+
+    @computed_field
+    @property
+    def context_window_warning(self) -> ModelContextWindowWarning | None:
+        """Advisory warning when the model's context window is below the recommended minimum."""
+        return get_context_window_warning(self.model_name, self._resolved_facts())
+
+    @computed_field
+    @property
+    def matched_entry(self) -> ModelMatchCandidateRead | None:
+        """Effective active bundled match (user override or stored auto match) for an org row."""
+        profile = self._resolved_match().profile
+        return candidate_from_profile(profile) if profile is not None else None
+
+    @computed_field
+    @property
+    def match_state(self) -> CatalogMatchState:
+        """Derived match state (``auto``, ``user``, ``cleared``, ``unavailable``, ``unmatched``)."""
+        return self._resolved_match().state
+
+
+class CatalogModelMatchRead(BaseModel):
+    """Active bundled match (override or automatic) and ranked override options for one org row."""
+
+    catalog_id: UUID
+    model_provider: str
+    model_name: str
+    matched_model_id: str | None = Field(default=None)
+    match_state: CatalogMatchState = Field(default=CatalogMatchState.UNMATCHED)
+    matched_entry: ModelMatchCandidateRead | None = Field(default=None)
+    suggestions: list[ModelMatchCandidateRead] = Field(default_factory=list)
+
+
+class CatalogModelMatchUpdate(BaseModel):
+    """Set a persistent bundled model match override on an org-scoped catalog row."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    match_id: str = Field(min_length=1, max_length=255)
+
 
 class AgentCatalogListResponse(BaseModel):
     """List catalog entries with pagination."""
 
     items: list[AgentCatalogRead]
-    next_cursor: str | None = None
+    next_cursor: str | None = Field(default=None)
 
 
 class WorkspaceAgentModelCandidate(AgentCatalogRead):
     """Catalog entry a workspace can pick, labelled with its custom provider."""
 
-    custom_provider_name: str | None = None
+    custom_provider_name: str | None = Field(default=None)
 
 
 class WorkspaceAgentModelRead(WorkspaceAgentModelCandidate):
     """Catalog entry a workspace can use, with its provider's runtime URL."""
 
-    custom_provider_base_url: str | None = None
+    custom_provider_base_url: str | None = Field(default=None)
 
 
 class WorkspaceAgentModelListResponse(BaseModel):

@@ -82,6 +82,7 @@ from tracecat.agent.access.service import AgentModelAccessService
 from tracecat.agent.authoring_context import (
     ActionContextResponse,
     ActionDiscoveryResponse,
+    EnabledModelInfo,
     build_enabled_models,
     build_example_from_schema,
     build_secret_hints,
@@ -95,6 +96,9 @@ from tracecat.agent.authoring_context import (
 from tracecat.agent.authoring_context import (
     WorkflowAuthoringContextResponse as SharedWorkflowAuthoringContextResponse,
 )
+from tracecat.agent.catalog.enums import ReasoningLevel
+from tracecat.agent.catalog.match_service import AgentCatalogMatchService
+from tracecat.agent.catalog.schemas import AgentCatalogRead, CatalogModelMatchRead
 from tracecat.agent.common.stream_types import StreamEventType, UnifiedStreamEvent
 from tracecat.agent.folders.service import AgentFolderService
 from tracecat.agent.peers.constants import (
@@ -259,6 +263,7 @@ from tracecat.content_pack.service import (
     ContentPackDisabledError,
     ContentPackService,
 )
+from tracecat.contexts import ctx_role
 from tracecat.db.engine import get_async_session_context_manager
 from tracecat.db.models import (
     Action,
@@ -565,6 +570,20 @@ type MCPWorkflowUUID = Annotated[
 ]
 
 
+_PRESET_REASONING_EFFORT_DESCRIPTION = (
+    "Reasoning effort agent runs request, from off to max. A level the model "
+    "does not support runs as the nearest lower supported level. Omit it on "
+    "create to default to medium (rounded to the nearest supported level; off "
+    "for non-reasoning models)."
+)
+_PRESET_ENABLE_THINKING_DESCRIPTION = (
+    "Deprecated: use reasoning_effort. true sets high, false sets off; "
+    "reasoning_effort wins when both are given."
+)
+_PRESET_UPDATE_ENABLE_THINKING_DESCRIPTION = (
+    "Deprecated: use reasoning_effort. true keeps a level above off and turns "
+    "off into high; false sets off. reasoning_effort wins when both are given."
+)
 _PRESET_USE_IN_CHAT_DESCRIPTION = (
     "Make this preset selectable in workspace chat. Only set this when the user "
     "explicitly asks to enable or disable the preset in chat; otherwise omit it."
@@ -1718,8 +1737,9 @@ class IntegrationsInventoryResponse(BaseModel):
 class AgentPresetAuthoringContextResponse(BaseModel):
     """Agent preset authoring context."""
 
-    default_model: str | None = None
+    default_model: str | None = Field(default=None)
     models: list[dict[str, Any]] = Field(default_factory=list)
+    enabled_models: list[EnabledModelInfo] = Field(default_factory=list)
     provider_status_org: dict[str, bool] = Field(default_factory=dict)
     provider_status_workspace: dict[str, bool] = Field(default_factory=dict)
     agent_credentials: dict[str, Any] = Field(default_factory=dict)
@@ -1728,7 +1748,7 @@ class AgentPresetAuthoringContextResponse(BaseModel):
     integrations: IntegrationsInventoryResponse
     output_type_context: dict[str, Any]
     notes: list[str] = Field(default_factory=list)
-    truncation: MCPTruncationSummary | None = None
+    truncation: MCPTruncationSummary | None = Field(default=None)
 
 
 class AgentPresetWithChannelToolsRead(AgentPresetRead):
@@ -13872,6 +13892,7 @@ async def _build_agent_preset_authoring_context(
         variables = []
 
     workspace_inventory = await load_secret_inventory(role)
+    enabled_models = await build_enabled_models(role=role)
     models_by_provider: dict[str, list[str]] = defaultdict(list)
     for model_name, model in sorted(models.items(), key=lambda item: item[0]):
         models_by_provider[model.provider].append(model_name)
@@ -13910,6 +13931,7 @@ async def _build_agent_preset_authoring_context(
                 model.model_dump(mode="json")
                 for _, model in sorted(models.items(), key=lambda item: item[0])
             ],
+            "enabled_models": enabled_models,
             "agent_credentials.providers": agent_credentials["providers"],
             "workspace_variables": [
                 {
@@ -13943,6 +13965,7 @@ async def _build_agent_preset_authoring_context(
     return AgentPresetAuthoringContextResponse(
         default_model=default_model,
         models=truncated_sections["models"],
+        enabled_models=truncated_sections["enabled_models"],
         provider_status_org=provider_status_org,
         provider_status_workspace=provider_status_workspace,
         agent_credentials={
@@ -14044,7 +14067,14 @@ async def create_agent_preset(
     ] = None,
     mcp_integration_ids: list[str] | None = None,
     retries: int | None = None,
-    enable_thinking: bool | None = None,
+    reasoning_effort: Annotated[
+        ReasoningLevel | None,
+        Field(description=_PRESET_REASONING_EFFORT_DESCRIPTION),
+    ] = None,
+    enable_thinking: Annotated[
+        bool | None,
+        Field(description=_PRESET_ENABLE_THINKING_DESCRIPTION),
+    ] = None,
     enable_internet_access: bool | None = None,
     skills: list[AgentPresetSkillBindingBase] | None = None,
     subagents: list[AttachedSubagentRef] | None = None,
@@ -14124,6 +14154,7 @@ async def create_agent_preset(
             "tool_tunnels": tool_tunnels,
             "mcp_integrations": mcp_integration_ids,
             "retries": retries,
+            "reasoning_effort": reasoning_effort,
             "enable_thinking": enable_thinking,
             "enable_internet_access": enable_internet_access,
             "skills": skills,
@@ -14196,7 +14227,15 @@ async def update_agent_preset(
     ] = None,
     mcp_integration_ids: list[str] | None = None,
     retries: int | None = None,
-    enable_thinking: bool | None = None,
+    reasoning_effort: Annotated[
+        ReasoningLevel | None,
+        Field(description=_PRESET_REASONING_EFFORT_DESCRIPTION),
+    ] = None,
+    clear_reasoning_effort: bool = False,
+    enable_thinking: Annotated[
+        bool | None,
+        Field(description=_PRESET_UPDATE_ENABLE_THINKING_DESCRIPTION),
+    ] = None,
     enable_internet_access: bool | None = None,
     skills: list[AgentPresetSkillBindingBase] | None = None,
     subagents: list[AttachedSubagentRef] | None = None,
@@ -14237,6 +14276,10 @@ async def update_agent_preset(
     Set `clear_output_type=true` to remove an existing `output_type` (agent
     returns plain text). Omitting `output_type` leaves it unchanged.
 
+    Set `clear_reasoning_effort=true` to reset to the default (medium, rounded
+    to the nearest supported level; off for non-reasoning models). Omitting
+    `reasoning_effort` leaves it unchanged.
+
     Set `use_in_chat` only when the user explicitly asks to enable or disable
     the preset in chat. Omit it to leave chat availability unchanged.
     """
@@ -14258,6 +14301,7 @@ async def update_agent_preset(
             "tool_tunnels": tool_tunnels,
             "mcp_integrations": mcp_integration_ids,
             "retries": retries,
+            "reasoning_effort": reasoning_effort,
             "enable_thinking": enable_thinking,
             "enable_internet_access": enable_internet_access,
             "skills": skills,
@@ -14279,6 +14323,16 @@ async def update_agent_preset(
             raise ToolError("Pass either output_type or clear_output_type, not both")
         if clear_output_type:
             update_data["output_type"] = None
+        if clear_reasoning_effort and reasoning_effort is not None:
+            raise ToolError(
+                "Pass either reasoning_effort or clear_reasoning_effort, not both"
+            )
+        if clear_reasoning_effort and enable_thinking is not None:
+            raise ToolError(
+                "Pass either enable_thinking or clear_reasoning_effort, not both"
+            )
+        if clear_reasoning_effort:
+            update_data["reasoning_effort"] = None
         if inherit_default_model is True:
             if (
                 model_name is not None
@@ -16040,6 +16094,156 @@ async def run_agent_preset(
     except Exception as e:
         logger.error("Failed to run agent preset", error=str(e))
         raise ToolError(f"Failed to run agent preset: {e}") from None
+
+
+# ---------------------------------------------------------------------------
+# Agent catalog model matching
+# ---------------------------------------------------------------------------
+
+
+def _catalog_match_tool_error(exc: Exception, action: str) -> ToolError:
+    """Map an agent catalog model-match failure to a clear MCP tool error."""
+    match exc:
+        case ToolError():
+            return exc
+        case ScopeDeniedError():
+            return ToolError(
+                f"Missing required scope: {', '.join(exc.required_scopes)}"
+            )
+        case TracecatNotFoundError() | TracecatValidationError() | ValueError():
+            return ToolError(str(exc))
+    logger.error(f"Failed to {action}", error=str(exc))
+    return ToolError(f"Failed to {action}")
+
+
+@mcp.tool()
+async def get_agent_catalog_model_match(
+    catalog_id: uuid.UUID,
+    org_id: uuid.UUID | None = None,
+    query: str | None = None,
+    limit: int = 20,
+) -> CatalogModelMatchRead:
+    """Inspect an org catalog row's active match (override or auto) and override options.
+
+    Custom-provider and cloud catalog rows are auto-matched on a best-effort
+    basis (exact cloud entry -> origin lab -> reference host); this tool returns
+    the active match, its ``match_state`` (``auto``, ``user``, ``cleared``,
+    ``unavailable``, or ``unmatched``), and ranked bundled candidates with
+    estimated per-token rates so an admin can override the choice via
+    ``set_agent_catalog_model_match``. Requires ``agent:read``.
+
+    Args:
+        catalog_id: Catalog entry ID.
+        org_id: Organization ID. Required when the connection covers more than
+            one organization; may be omitted for single-org connections.
+        query: Optional search string to filter across bundled provider models
+            of the same modality (matches provider name, model name, and base model ID).
+        limit: Maximum number of ranked candidates to return (1-100, default 20).
+    """
+    try:
+        if not 1 <= limit <= 100:
+            raise ToolError("limit must be between 1 and 100")
+        role = await _resolve_org_role(org_id)
+        resolved_org_id = _role_organization_id(role)
+        check_scopes(role, "agent:read")
+        resolved_catalog_id = _coerce_uuid_arg(catalog_id, "catalog_id")
+        token = ctx_role.set(role)
+        try:
+            async with get_async_session_context_manager() as session:
+                service = AgentCatalogMatchService(session=session)
+                return await service.get_catalog_model_match(
+                    org_id=resolved_org_id,
+                    catalog_id=resolved_catalog_id,
+                    query=query,
+                    limit=limit,
+                )
+        finally:
+            ctx_role.reset(token)
+    except Exception as e:
+        raise _catalog_match_tool_error(e, "get agent catalog model match") from e
+
+
+@mcp.tool()
+async def set_agent_catalog_model_match(
+    catalog_id: uuid.UUID,
+    match_id: str,
+    org_id: uuid.UUID | None = None,
+) -> AgentCatalogRead:
+    """Set a persistent bundled model match override on an org catalog row (custom or cloud).
+
+    Overrides the row's automatic match with the chosen bundled entry's
+    estimated per-token and long-context tier rates, reasoning levels,
+    capability flags, and fallback context/output limits (server-reported limits
+    still win on custom rows). Stored as a stable key that persists across
+    catalog refreshes and snapshot updates. Requires ``agent:update``.
+
+    Args:
+        catalog_id: Catalog entry ID.
+        match_id: Bundled match ID returned by ``get_agent_catalog_model_match``,
+            either a provider-specific entry (e.g. ``anthropic:claude-sonnet-4-6``
+            or ``openrouter:meta-llama/llama-3.3-70b-instruct``) or a canonical
+            ``lab/model`` base model ID when no priced provider entry exists.
+        org_id: Organization ID. Required when the connection covers more than
+            one organization; may be omitted for single-org connections.
+    """
+    try:
+        role = await _resolve_org_role(org_id)
+        resolved_org_id = _role_organization_id(role)
+        check_scopes(role, "agent:update")
+        resolved_catalog_id = _coerce_uuid_arg(catalog_id, "catalog_id")
+        token = ctx_role.set(role)
+        try:
+            async with get_async_session_context_manager() as session:
+                service = AgentCatalogMatchService(session=session)
+                updated = await service.set_catalog_model_match(
+                    org_id=resolved_org_id,
+                    catalog_id=resolved_catalog_id,
+                    match_id=match_id,
+                )
+                await session.commit()
+                return AgentCatalogRead.model_validate(updated)
+        finally:
+            ctx_role.reset(token)
+    except Exception as e:
+        raise _catalog_match_tool_error(e, "set agent catalog model match") from e
+
+
+@mcp.tool()
+async def clear_agent_catalog_model_match(
+    catalog_id: uuid.UUID,
+    org_id: uuid.UUID | None = None,
+) -> AgentCatalogRead:
+    """Override an org catalog row (custom or cloud) to unmatched / no price.
+
+    Clears any active auto-match or user override so future usage records no
+    estimated cost (past ledger rows are unchanged) and inherited fallback facts
+    are not applied. Persists across refreshes; reversible via
+    ``set_agent_catalog_model_match``. Requires ``agent:update``.
+
+    Args:
+        catalog_id: Catalog entry ID.
+        org_id: Organization ID. Required when the connection covers more than
+            one organization; may be omitted for single-org connections.
+    """
+    try:
+        role = await _resolve_org_role(org_id)
+        resolved_org_id = _role_organization_id(role)
+        check_scopes(role, "agent:update")
+        resolved_catalog_id = _coerce_uuid_arg(catalog_id, "catalog_id")
+        token = ctx_role.set(role)
+        try:
+            async with get_async_session_context_manager() as session:
+                service = AgentCatalogMatchService(session=session)
+                updated = await service.clear_catalog_model_match(
+                    org_id=resolved_org_id,
+                    catalog_id=resolved_catalog_id,
+                )
+                await session.commit()
+                return AgentCatalogRead.model_validate(updated)
+        finally:
+            ctx_role.reset(token)
+    except Exception as e:
+        raise _catalog_match_tool_error(e, "clear agent catalog model match") from e
 
 
 # ---------------------------------------------------------------------------

@@ -472,6 +472,22 @@ class AgentCustomProviderService(BaseOrgService):
         )
 
 
+def build_gateway_auth_headers(
+    *,
+    api_key: str | None,
+    api_key_header: str | None = None,
+    custom_headers: dict[str, str] | None = None,
+) -> dict[str, str]:
+    """Build outbound auth/custom headers for an OpenAI-compatible gateway request."""
+    headers = custom_headers.copy() if custom_headers else {}
+    if api_key:
+        if not api_key_header:
+            headers["Authorization"] = f"Bearer {api_key}"
+        else:
+            headers[api_key_header] = api_key
+    return headers
+
+
 async def fetch_openai_compatible_models(
     *,
     base_url: str,
@@ -481,12 +497,11 @@ async def fetch_openai_compatible_models(
     timeout: float,
 ) -> httpx.Response:
     """Make a GET /models request against an OpenAI-compatible base URL."""
-    headers = custom_headers.copy() if custom_headers else {}
-    if api_key:
-        if not api_key_header:
-            headers["Authorization"] = f"Bearer {api_key}"
-        else:
-            headers[api_key_header] = api_key
+    headers = build_gateway_auth_headers(
+        api_key=api_key,
+        api_key_header=api_key_header,
+        custom_headers=custom_headers,
+    )
     async with create_outbound_http_client(
         origin_url=base_url, timeout=timeout
     ) as client:
