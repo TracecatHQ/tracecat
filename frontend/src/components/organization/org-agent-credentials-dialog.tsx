@@ -34,6 +34,13 @@ import {
   FormMessage,
 } from "@/components/ui/form"
 import { Input } from "@/components/ui/input"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
@@ -92,6 +99,8 @@ interface CredentialLayoutSection {
   description?: string
   rows: string[][]
 }
+
+const KEEP_VALUE = "__keep__"
 
 function isJsonCredentialField(fieldKey: string): boolean {
   return fieldKey === "GOOGLE_API_CREDENTIALS"
@@ -433,6 +442,26 @@ export function AgentCredentialsForm({
     field: ProviderCredentialField,
     formField: ControllerRenderProps<Record<string, string>, string>
   ) {
+    if (field.type === "boolean" && valuesOptional) {
+      // Stored values are never read back, so an untouched field must say it keeps them.
+      return (
+        <Select
+          value={formField.value || KEEP_VALUE}
+          onValueChange={(value) =>
+            formField.onChange(value === KEEP_VALUE ? "" : value)
+          }
+        >
+          <SelectTrigger className="h-9" aria-label={field.label}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={KEEP_VALUE}>Keep current</SelectItem>
+            <SelectItem value="true">On</SelectItem>
+            <SelectItem value="false">Off</SelectItem>
+          </SelectContent>
+        </Select>
+      )
+    }
     if (field.type === "boolean") {
       return (
         <div className="flex h-9 items-center">
