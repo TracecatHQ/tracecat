@@ -542,18 +542,29 @@ async def get_case(
     )
 
 
+class CaseCreateInternal(CaseCreate):
+    """Case create request with tags support for the registry SDK."""
+
+    tags: list[str] | None = Field(default=None)
+    create_missing_tags: bool = Field(default=False)
+
+
 @router.post("", status_code=HTTP_201_CREATED)
 @require_scope("case:create")
 async def create_case(
     *,
     role: ExecutorWorkspaceRole,
     session: AsyncDBSession,
-    params: CaseCreate,
+    params: CaseCreateInternal,
 ) -> CaseRead:
     service = CasesService(session, role)
     try:
-        case = await service.create_case(params)
-    except (ValueError, TracecatValidationError) as e:
+        case = await service.create_case(
+            params,
+            tags=params.tags or (),
+            create_missing_tags=params.create_missing_tags,
+        )
+    except (NoResultFound, ValueError, TracecatValidationError) as e:
         raise HTTPException(
             status_code=HTTP_400_BAD_REQUEST,
             detail=str(e),
@@ -1309,14 +1320,12 @@ async def delete_task_by_id(
 # =============================================================================
 
 
-class CaseCreateWithTags(CaseCreate):
+class CaseCreateWithTags(CaseCreateInternal):
     """Extended case create request with tags support for UDFs.
 
     The inherited UUID-only ``parent_id`` is ignored; use ``parent_case_id``.
     """
 
-    tags: list[str] | None = None
-    create_missing_tags: bool = False
     parent_case_id: str | None = Field(
         default=None,
         description=(
