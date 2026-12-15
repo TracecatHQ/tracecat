@@ -13,6 +13,7 @@ import sqlalchemy as sa
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import load_only
 
 from tracecat.agent.access.effective import effective_catalog_ids
 from tracecat.agent.catalog.model_lookup import visible_to_organization
@@ -127,6 +128,17 @@ class _BudgetTarget:
 _EMPTY_CREDENTIALS: Mapping[str, UUID | None] = MappingProxyType({})
 
 
+_CATALOG_PRICE_COLUMNS = load_only(
+    AgentCatalog.id,
+    AgentCatalog.organization_id,
+    AgentCatalog.model_provider,
+    AgentCatalog.model_name,
+    AgentCatalog.model_metadata,
+    AgentCatalog.matched_model_id,
+    AgentCatalog.match_source,
+)
+
+
 def _catalog_price_rates(
     row: AgentCatalog | AgentCatalogRead,
 ) -> Mapping[str, float] | None:
@@ -151,9 +163,9 @@ async def _load_catalog_model_prices(
     if not ids:
         return {}
     rows = await session.scalars(
-        select(AgentCatalog).where(
-            AgentCatalog.id.in_(ids), visible_to_organization(org_id)
-        )
+        select(AgentCatalog)
+        .options(_CATALOG_PRICE_COLUMNS)
+        .where(AgentCatalog.id.in_(ids), visible_to_organization(org_id))
     )
     return {row.id: ModelPrice(rates=_catalog_price_rates(row)) for row in rows}
 
@@ -677,6 +689,7 @@ class AgentBudgetService(BaseOrgService):
             conditions.append(AgentCatalog.model_provider == model_provider)
         rows = await self.session.scalars(
             select(AgentCatalog)
+            .options(_CATALOG_PRICE_COLUMNS)
             .where(*conditions)
             .order_by(AgentCatalog.model_provider.asc(), AgentCatalog.model_name.asc())
         )
