@@ -184,6 +184,16 @@ import "@/components/tiptap-templates/simple/simple-editor.scss"
 // untrusted indicators, so bare URLs load as literal text (no strikethrough or
 // emphasis inside them) and only explicit Markdown links become links.
 const MARKDOWN_ESCAPE = /\\([!"#$%&'()*+,\-./:;<=>?@[\]\\^_`{|}~])/g
+const EMBEDDED_LINK = /\[[^\]]*\]\(/
+
+// GFM's URL rule also swallows a directly following `[text](href)` link and
+// the backslash of a trailing escape or hard break; leave those to marked.
+function trimPlainUrl(raw: string) {
+  const linkStart = raw.search(EMBEDDED_LINK)
+  const url = linkStart === -1 ? raw : raw.slice(0, linkStart)
+  const trailingBackslashes = url.length - url.replace(/\\+$/, "").length
+  return trailingBackslashes % 2 === 1 ? url.slice(0, -1) : url
+}
 
 function createPlainUrlTokenizer() {
   const { Tokenizer } = new MarkdownManager({ extensions: [] }).instance
@@ -193,14 +203,11 @@ function createPlainUrlTokenizer() {
   tokenizer.url = () => undefined
   tokenizer.inlineText = (src) => {
     const url = tokenizeUrl(src)
-    if (!url) {
+    const raw = url && trimPlainUrl(url.raw)
+    if (!raw) {
       return tokenizeText(src)
     }
-    return {
-      type: "text",
-      raw: url.raw,
-      text: url.raw.replace(MARKDOWN_ESCAPE, "$1"),
-    }
+    return { type: "text", raw, text: raw.replace(MARKDOWN_ESCAPE, "$1") }
   }
   return tokenizer
 }
