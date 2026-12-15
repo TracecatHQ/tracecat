@@ -17,12 +17,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from tracecat import config as tracecat_config
 from tracecat.agent.exceptions import (
     ProviderKeyAlreadyBoundError,
+    ProviderKeyAuthMethodMismatchError,
     ProviderKeyCheckError,
     ProviderKeyCheckErrorCode,
     ProviderKeyNameTakenError,
 )
 from tracecat.agent.preset.service import AgentPresetService
 from tracecat.agent.provider_key import service as provider_key_service_module
+from tracecat.agent.provider_key.enums import ProviderKeyAuthMethod
 from tracecat.agent.provider_key.schemas import (
     AgentProviderKeyBindingCreate,
     AgentProviderKeyCreate,
@@ -522,6 +524,30 @@ async def test_undecryptable_key_lists_and_is_repaired_by_full_replacement(
     assert provider_key_service_module._decrypt_credentials(stored) == {
         "OPENAI_API_KEY": "sk-new"
     }
+
+
+@pytest.mark.anyio
+async def test_key_whose_values_disagree_with_its_auth_method_lists_as_corrupted(
+    service: AgentProviderKeyService, session: AsyncSession
+) -> None:
+    created = await service.create_key(
+        _workload_identity_key(
+            "openai", "federated", WORKLOAD_IDENTITY_SETTINGS["openai"]
+        )
+    )
+    await session.execute(
+        sa.update(AgentProviderKey)
+        .where(AgentProviderKey.id == created.id)
+        .values(auth_method=ProviderKeyAuthMethod.API_KEY)
+    )
+    await session.commit()
+
+    (listed,) = (await service.list_keys(PageParams())).items
+    assert listed.is_corrupted
+    stored = await session.get(AgentProviderKey, created.id)
+    assert stored is not None
+    with pytest.raises(ProviderKeyAuthMethodMismatchError):
+        provider_key_service_module._decrypt_credentials(stored)
 
 
 @pytest.mark.anyio

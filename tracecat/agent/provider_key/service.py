@@ -9,7 +9,7 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from cryptography.fernet import InvalidToken
-from pydantic import SecretStr, ValidationError
+from pydantic import SecretStr, TypeAdapter, ValidationError
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 
@@ -17,11 +17,15 @@ from tracecat.agent.config import PROVIDER_CREDENTIAL_CONFIGS
 from tracecat.agent.exceptions import (
     ProviderFederationSettingsError,
     ProviderKeyAlreadyBoundError,
+    ProviderKeyAuthMethodMismatchError,
     ProviderKeyCheckError,
     ProviderKeyCheckErrorCode,
     ProviderKeyNameTakenError,
 )
-from tracecat.agent.federation.credentials import prepare_credentials_for_save
+from tracecat.agent.federation.credentials import (
+    prepare_credentials_for_save,
+    stored_auth_method,
+)
 from tracecat.agent.federation.issuer import build_subject, get_issuer_url
 from tracecat.agent.gateway_providers import CUSTOM_MODEL_PROVIDER_SLUG
 from tracecat.agent.provider.service import check_provider_key
@@ -67,8 +71,14 @@ _BINDING_REFERENCE_CONSTRAINTS = (
 _FALLBACK_WORKSPACE_CONSTRAINT = (
     "fk_agent_provider_key_workspace_fallback_workspace_id_workspace"
 )
-# Raised when stored values cannot be decrypted, as in SecretsService.
-_UNDECRYPTABLE_ERRORS = (InvalidToken, ValidationError, ValueError)
+# Raised when stored values cannot be decrypted, as in SecretsService, or
+# disagree with the key's auth method.
+_UNDECRYPTABLE_ERRORS = (
+    InvalidToken,
+    ValidationError,
+    ValueError,
+    ProviderKeyAuthMethodMismatchError,
+)
 
 
 def _validate_key_provider(provider: str) -> None:
@@ -95,10 +105,13 @@ def _validate_credentials(provider: str, credentials: Mapping[str, str]) -> None
         )
 
 
-_AUTH_METHODS: dict[ProviderKeyAuthMethod, ProviderAuthMethod] = {
-    ProviderKeyAuthMethod.API_KEY: "api_key",
-    ProviderKeyAuthMethod.WORKLOAD_IDENTITY: "workload_identity",
-}
+_PROVIDER_AUTH_METHOD = TypeAdapter[ProviderAuthMethod](ProviderAuthMethod)
+
+
+def _provider_auth_method(auth_method: ProviderKeyAuthMethod) -> ProviderAuthMethod:
+    """Return the organization credentials' auth method with the same value."""
+    # The ORM loads the column as a plain str.
+    return _PROVIDER_AUTH_METHOD.validate_python(str(auth_method))
 
 
 async def _prepare_credentials(
@@ -116,7 +129,10 @@ async def _prepare_credentials(
     _validate_credentials(provider, credentials)
     try:
         prepared = prepare_credentials_for_save(
-            provider, _AUTH_METHODS[auth_method], credentials, submitted=credentials
+            provider,
+            _provider_auth_method(auth_method),
+            credentials,
+            submitted=credentials,
         )
     except ProviderFederationSettingsError as e:
         raise ProviderKeyCheckError(
@@ -139,8 +155,15 @@ def _encrypt_credentials(credentials: Mapping[str, str]) -> bytes:
 
 
 def _decrypt_credentials(key: AgentProviderKey) -> dict[str, str]:
+    """Decrypt a key's values; the ``auth_method`` column must agree with them."""
     keyvalues = decrypt_keyvalues(key.encrypted_keys, key=get_db_encryption_key())
-    return {kv.key: kv.value.get_secret_value() for kv in keyvalues}
+    values = {kv.key: kv.value.get_secret_value() for kv in keyvalues}
+    stored = stored_auth_method(key.provider, values) or "api_key"
+    if stored != _provider_auth_method(key.auth_method):
+        raise ProviderKeyAuthMethodMismatchError(
+            f"Provider key {key.id} is {key.auth_method} but its values are {stored}"
+        )
+    return values
 
 
 def _key_read(key: AgentProviderKey) -> AgentProviderKeyRead:
