@@ -15,6 +15,8 @@ from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.agent.access.effective import effective_catalog_ids
+from tracecat.agent.catalog.model_lookup import visible_to_organization
+from tracecat.agent.catalog.schemas import AgentCatalogRead
 from tracecat.agent.catalog.server_facts import resolve_catalog_row_facts
 from tracecat.agent.default_model import resolve_org_default_model
 from tracecat.agent.usage.budget import (
@@ -31,10 +33,6 @@ from tracecat.agent.usage.enums import (
     AgentBudgetAuthorLevel,
     AgentBudgetPeriod,
     AgentBudgetScope,
-)
-from tracecat.agent.usage.pricing import (
-    is_priceable_rates,
-    model_price_from_metadata,
 )
 from tracecat.agent.usage.rls import org_rls_read_scope
 from tracecat.agent.usage.schemas import (
@@ -129,6 +127,19 @@ class _BudgetTarget:
 _EMPTY_CREDENTIALS: Mapping[str, UUID | None] = MappingProxyType({})
 
 
+def _catalog_price_rates(
+    row: AgentCatalog | AgentCatalogRead,
+) -> Mapping[str, float] | None:
+    """Resolve a catalog row's per-token list rates as the usage ledger does."""
+    return resolve_catalog_row_facts(
+        row.model_metadata,
+        organization_id=row.organization_id,
+        model_provider=row.model_provider,
+        matched_model_id=row.matched_model_id,
+        match_source=row.match_source,
+    ).price_rates
+
+
 async def _load_catalog_model_prices(
     session: AsyncSession,
     *,
@@ -139,48 +150,12 @@ async def _load_catalog_model_prices(
     ids = set(catalog_ids)
     if not ids:
         return {}
-    rows = (
-        (
-            await session.execute(
-                select(
-                    AgentCatalog.id,
-                    AgentCatalog.organization_id,
-                    AgentCatalog.model_provider,
-                    AgentCatalog.model_metadata,
-                    AgentCatalog.matched_model_id,
-                    AgentCatalog.match_source,
-                ).where(
-                    AgentCatalog.id.in_(ids),
-                    or_(
-                        AgentCatalog.organization_id == org_id,
-                        AgentCatalog.organization_id.is_(None),
-                    ),
-                )
-            )
+    rows = await session.scalars(
+        select(AgentCatalog).where(
+            AgentCatalog.id.in_(ids), visible_to_organization(org_id)
         )
-        .tuples()
-        .all()
     )
-    prices: dict[UUID, ModelPrice] = {}
-    for (
-        catalog_id,
-        row_org_id,
-        model_provider,
-        metadata,
-        matched_model_id,
-        match_source,
-    ) in rows:
-        facts = resolve_catalog_row_facts(
-            metadata,
-            organization_id=row_org_id,
-            model_provider=model_provider,
-            matched_model_id=matched_model_id,
-            match_source=match_source,
-        )
-        prices[catalog_id] = model_price_from_metadata(
-            model_provider, facts.price_rates
-        )
-    return prices
+    return {row.id: ModelPrice(rates=_catalog_price_rates(row)) for row in rows}
 
 
 async def load_run_budget(
@@ -697,62 +672,23 @@ class AgentBudgetService(BaseOrgService):
             if not ids:
                 return []
             id_filter = AgentCatalog.id.in_(ids)
-        conditions = [
-            id_filter,
-            or_(
-                AgentCatalog.organization_id == self.organization_id,
-                AgentCatalog.organization_id.is_(None),
-            ),
-        ]
+        conditions = [id_filter, visible_to_organization(self.organization_id)]
         if model_provider is not None:
             conditions.append(AgentCatalog.model_provider == model_provider)
-        rows = (
-            (
-                await self.session.execute(
-                    select(
-                        AgentCatalog.id,
-                        AgentCatalog.organization_id,
-                        AgentCatalog.model_provider,
-                        AgentCatalog.model_name,
-                        AgentCatalog.model_metadata,
-                        AgentCatalog.matched_model_id,
-                        AgentCatalog.match_source,
-                    )
-                    .where(*conditions)
-                    .order_by(
-                        AgentCatalog.model_provider.asc(), AgentCatalog.model_name.asc()
-                    )
-                )
-            )
-            .tuples()
-            .all()
+        rows = await self.session.scalars(
+            select(AgentCatalog)
+            .where(*conditions)
+            .order_by(AgentCatalog.model_provider.asc(), AgentCatalog.model_name.asc())
         )
-        unpriced: list[UnpricedModelWarning] = []
-        for (
-            catalog_id,
-            row_org_id,
-            provider,
-            model_name,
-            metadata,
-            matched_model_id,
-            match_source,
-        ) in rows:
-            facts = resolve_catalog_row_facts(
-                metadata,
-                organization_id=row_org_id,
-                model_provider=provider,
-                matched_model_id=matched_model_id,
-                match_source=match_source,
+        return [
+            UnpricedModelWarning(
+                catalog_id=row.id,
+                model_provider=row.model_provider,
+                model_name=row.model_name,
             )
-            if not is_priceable_rates(facts.price_rates):
-                unpriced.append(
-                    UnpricedModelWarning(
-                        catalog_id=catalog_id,
-                        model_provider=provider,
-                        model_name=model_name,
-                    )
-                )
-        return unpriced
+            for row in rows
+            if _catalog_price_rates(row) is None
+        ]
 
     async def _unpriced_models_in_scope(
         self,
@@ -778,22 +714,17 @@ class AgentBudgetService(BaseOrgService):
             default_model = await resolve_org_default_model(
                 self.session, self.organization_id
             )
-            if default_model is not None:
-                facts = resolve_catalog_row_facts(
-                    default_model.model_metadata,
-                    organization_id=default_model.organization_id,
-                    model_provider=default_model.model_provider,
-                    matched_model_id=default_model.matched_model_id,
-                    match_source=default_model.match_source,
-                )
-                if not is_priceable_rates(facts.price_rates):
-                    return [
-                        UnpricedModelWarning(
-                            catalog_id=default_model.id,
-                            model_provider=default_model.model_provider,
-                            model_name=default_model.model_name,
-                        )
-                    ]
+            if (
+                default_model is not None
+                and _catalog_price_rates(default_model) is None
+            ):
+                return [
+                    UnpricedModelWarning(
+                        catalog_id=default_model.id,
+                        model_provider=default_model.model_provider,
+                        model_name=default_model.model_name,
+                    )
+                ]
             return []
 
         # Workspace and session scopes both evaluate the workspace's effective catalog.

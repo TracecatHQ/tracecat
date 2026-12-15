@@ -39,7 +39,6 @@ from tracecat.agent.usage.types import (
     LLMUsage,
     LLMUsageAttribution,
     ModelPrice,
-    TokenRates,
 )
 from tracecat.auth.types import Role
 from tracecat.contexts import ctx_role
@@ -521,13 +520,12 @@ async def test_author_level_dual_cap_enforcement(
         root_preset_id=preset_id,
     )
     price = ModelPrice(
-        model_provider="anthropic",
-        rates=TokenRates(
-            input_cost_per_token=0.001,
-            output_cost_per_token=0.002,
-            cache_read_input_token_cost=0.001,
-            cache_creation_input_token_cost=0.001,
-        ),
+        rates={
+            "input_cost_per_token": 0.001,
+            "output_cost_per_token": 0.002,
+            "cache_read_input_token_cost": 0.001,
+            "cache_creation_input_token_cost": 0.001,
+        },
     )
     async with sessions() as session:
         await AgentBudgetService(session=session, role=org_admin).upsert_budget(

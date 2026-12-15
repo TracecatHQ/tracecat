@@ -58,7 +58,6 @@ from tracecat.agent.usage.types import (
     BudgetCap,
     LLMUsage,
     ModelPrice,
-    TokenRates,
 )
 from tracecat.db.models import AgentBudget, AgentUsageCounter
 from tracecat.runtime.errors import RetryDisposition, RuntimeErrorKind
@@ -73,13 +72,12 @@ def workflow_bucket() -> Iterator[None]:
 
 
 _PRICE = ModelPrice(
-    model_provider="anthropic",
-    rates=TokenRates(
-        input_cost_per_token=0.0001,
-        output_cost_per_token=0.001,
-        cache_read_input_token_cost=0.00001,
-        cache_creation_input_token_cost=0.0001,
-    ),
+    rates={
+        "input_cost_per_token": 0.0001,
+        "output_cost_per_token": 0.001,
+        "cache_read_input_token_cost": 0.00001,
+        "cache_creation_input_token_cost": 0.0001,
+    },
 )
 
 
@@ -112,7 +110,7 @@ def test_build_run_budget_fails_closed_for_unpriced_usd_but_allows_token_only() 
     """USD budgets reject unpriced models; token-only budgets allow them."""
     cat_id = uuid.uuid4()
     agents = {"claude-test": BudgetedAgent("claude-test", cat_id)}
-    unpriced = {cat_id: ModelPrice(model_provider="custom", rates=None)}
+    unpriced = {cat_id: ModelPrice(rates=None)}
 
     with pytest.raises(AgentModelUnpricedError, match="claude-test"):
         build_run_budget(
@@ -282,7 +280,7 @@ async def test_refresh_scenarios(
         },
         prices={
             root_cid: _PRICE,
-            child_cid: ModelPrice(model_provider="custom", rates=None),
+            child_cid: ModelPrice(rates=None),
         },
         refresh=_refresh_adds_usd,
     )
@@ -356,7 +354,7 @@ async def test_direct_route_mid_run_cap_and_unpriced_refusal_through_proxy(
         },
         prices={
             root_cid: _PRICE,
-            unpriced_cid: ModelPrice(model_provider="custom", rates=None),
+            unpriced_cid: ModelPrice(rates=None),
         },
         refresh=refresh,
         allow_empty=True,
