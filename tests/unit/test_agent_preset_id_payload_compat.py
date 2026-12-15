@@ -3,7 +3,8 @@
 A newer app version adds ``preset_id`` to the agent configs it writes to
 Temporal. While both versions share task queues, or after a rollback, this
 version must decode those payloads through the production converter. It
-neither uses nor re-emits the key, and still rejects any other unknown key.
+neither uses nor re-emits the key, and ignores any other unknown key the same
+way.
 """
 
 import json
@@ -12,7 +13,7 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel
 
 from tracecat.agent.backends.schemas import AgentWorkflowArgs
 from tracecat.agent.common.types import SandboxAgentConfig, SandboxSubagentConfig
@@ -26,7 +27,11 @@ from tracecat.agent.session.types import AgentSessionEntity
 from tracecat.agent.subagents import ResolvedAttachedSubagentRef
 from tracecat.agent.types import AgentConfig
 from tracecat.agent.workflow_config import agent_config_to_payload
-from tracecat.agent.workflow_schemas import AgentConfigPayload
+from tracecat.agent.workflow_schemas import (
+    AgentConfigPayload,
+    MCPHttpServerConfigPayload,
+    MCPStdioServerConfigPayload,
+)
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
 from tracecat.dsl._converter import PydanticORJSONPayloadConverter
@@ -166,6 +171,22 @@ def test_payload_without_a_preset_decodes_as_today(
     assert decoded == obj
 
 
+@pytest.mark.parametrize(("build", "config_paths"), PAYLOAD_CASES, ids=PAYLOAD_CASE_IDS)
+def test_payload_with_an_unknown_future_key_decodes_and_never_reemits_it(
+    build: Callable[[], BaseModel], config_paths: ConfigPaths
+) -> None:
+    obj = build()
+    converter = PydanticORJSONPayloadConverter()
+    payload = _with_config_keys(obj, config_paths, {"future_key": {"nested": 1}})
+
+    decoded = converter.from_payload(payload, type(obj))
+
+    assert decoded == obj
+    reencoded = converter.to_payload(decoded)
+    assert reencoded is not None
+    assert "future_key" not in json.dumps(config_paths(json.loads(reencoded.data)))
+
+
 @pytest.mark.parametrize(
     ("config_type", "required"),
     [
@@ -177,11 +198,47 @@ def test_payload_without_a_preset_decodes_as_today(
     ],
     ids=["sandbox-config", "config-payload"],
 )
-def test_strict_configs_drop_only_the_preset_key(
+def test_configs_drop_preset_and_unknown_keys(
     config_type: type[BaseModel], required: dict[str, Any]
 ) -> None:
     config = config_type.model_validate(required | {"preset_id": str(uuid.uuid4())})
     assert "preset_id" not in config.model_dump()
 
-    with pytest.raises(ValidationError, match="extra_forbidden|Extra inputs"):
-        config_type.model_validate(required | {"unknown_key": "value"})
+    config = config_type.model_validate(required | {"unknown_key": "value"})
+    assert "unknown_key" not in config.model_dump()
+
+
+def test_stdio_mcp_server_with_unknown_keys_still_decodes_as_stdio() -> None:
+    converter = PydanticORJSONPayloadConverter()
+    payload = converter.to_payload(agent_config_to_payload(_agent_config()))
+    assert payload is not None
+    data = json.loads(payload.data)
+    # A stdio server carrying an HTTP-only key and a future key.
+    data["mcp_servers"] = [
+        {
+            "type": "stdio",
+            "name": "local-tools",
+            "command": "npx",
+            "args": ["server"],
+            "url": "http://unused.example",
+            "future_key": "value",
+        },
+        {"name": "remote-tools", "url": "https://mcp.example", "future_key": 1},
+    ]
+    payload.data = json.dumps(data).encode()
+
+    decoded = converter.from_payload(payload, AgentConfigPayload)
+
+    assert decoded.mcp_servers is not None
+    stdio, http = decoded.mcp_servers
+    assert isinstance(stdio, MCPStdioServerConfigPayload)
+    assert stdio.command == "npx"
+    assert stdio.args == ["server"]
+    assert isinstance(http, MCPHttpServerConfigPayload)
+    assert http.url == "https://mcp.example"
+    reencoded = converter.to_payload(decoded)
+    assert reencoded is not None
+    servers = json.loads(reencoded.data)["mcp_servers"]
+    assert [server["type"] for server in servers] == ["stdio", "http"]
+    assert "future_key" not in json.dumps(servers)
+    assert "url" not in servers[0]

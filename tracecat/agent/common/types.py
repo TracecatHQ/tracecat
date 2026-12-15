@@ -253,7 +253,8 @@ class SandboxAgentConfig(BaseModel):
     the fields needed by the sandboxed runtime.
     """
 
-    model_config = ConfigDict(extra="forbid")
+    # Workers of different versions share task queues during a rollout.
+    model_config = ConfigDict(extra="ignore")
 
     # Model
     model_name: str
@@ -342,7 +343,7 @@ class SandboxSubagentConfig(BaseModel):
     scope-specific tokens before this reaches the sandbox runtime.
     """
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="ignore")
 
     alias: str
     description: str

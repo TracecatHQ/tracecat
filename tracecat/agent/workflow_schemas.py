@@ -41,7 +41,7 @@ def _normalize_legacy_mcp_server_payload(value: Any) -> Any:
 class MCPHttpServerConfigPayload(BaseModel):
     """Workflow-safe HTTP/SSE MCP server config."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="ignore")
 
     type: Literal["http"] = Field(default="http")
     name: str
@@ -62,7 +62,7 @@ class MCPHttpServerConfigPayload(BaseModel):
 class MCPServerToolSummaryPayload(BaseModel):
     """Workflow-safe, non-secret summary of a verified user MCP tool."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="ignore")
 
     name: str
     description: str | None = Field(default=None)
@@ -74,7 +74,7 @@ class MCPServerToolSummaryPayload(BaseModel):
 class MCPStdioServerConfigPayload(BaseModel):
     """Workflow-safe stdio MCP server config."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="ignore")
 
     type: Literal["stdio"] = Field(default="stdio")
     name: str
@@ -99,7 +99,7 @@ type MCPServerConfigPayload = Annotated[
 class ResolvedSkillRefPayload(BaseModel):
     """Workflow-safe resolved skill version reference."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="ignore")
 
     origin: Literal[SkillOrigin.WORKSPACE] = Field(default=SkillOrigin.WORKSPACE)
     skill_id: uuid.UUID
@@ -115,7 +115,8 @@ class AgentConfigPayload(BaseModel):
     boundaries. Runtime-only fields like deps_type and custom_tools are omitted.
     """
 
-    model_config = ConfigDict(extra="forbid")
+    # Workers of different versions share task queues during a rollout.
+    model_config = ConfigDict(extra="ignore")
 
     @model_validator(mode="before")
     @classmethod
