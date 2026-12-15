@@ -133,9 +133,15 @@ def _openai_reasoning_effort(level: ReasoningLevel) -> str:
 
 def _allow_reasoning_effort(data: dict) -> None:
     """Make LiteLLM forward ``reasoning_effort`` to a model its map does not list."""
-    allowed_params = data.get("allowed_openai_params") or []
+    raw_allowed = data.get("allowed_openai_params")
+    allowed_params = (
+        [param for param in raw_allowed if isinstance(param, str)]
+        if isinstance(raw_allowed, list)
+        else []
+    )
     if "reasoning_effort" not in allowed_params:
-        data["allowed_openai_params"] = [*allowed_params, "reasoning_effort"]
+        allowed_params.append("reasoning_effort")
+    data["allowed_openai_params"] = allowed_params
 
 
 def _send_mistral_reasoning_effort(

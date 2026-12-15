@@ -114,6 +114,11 @@ def test_adapter_forwards_provider_and_preserves_tool_call_pairs(
         "translate_messages_to_responses_input",
         LiteLLMAnthropicToResponsesAPIAdapter.translate_messages_to_responses_input,
     )
+    monkeypatch.setattr(
+        LiteLLMMessagesToCompletionTransformationHandler,
+        "_normalize_reasoning_effort",
+        LiteLLMMessagesToCompletionTransformationHandler._normalize_reasoning_effort,
+    )
     apply_patch()
 
     tool_id = "synthetic_tool_call_" + "a" * 48

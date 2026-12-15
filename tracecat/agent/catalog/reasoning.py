@@ -109,7 +109,11 @@ def apply_claude_reasoning_level(
     thinking = dict(sent_thinking) if isinstance(sent_thinking, dict) else {}
     output_config = without_output_config_effort(data.get("output_config"))
     max_tokens = data.get("max_tokens")
-    budget_ceiling = max_tokens - 1 if isinstance(max_tokens, int) else None
+    budget_ceiling = (
+        max_tokens - 1
+        if isinstance(max_tokens, int) and not isinstance(max_tokens, bool)
+        else None
+    )
     use_budget = mode is ClaudeThinkingMode.BUDGET or (
         mode is ClaudeThinkingMode.UNKNOWN and thinking.get("type") == "enabled"
     )

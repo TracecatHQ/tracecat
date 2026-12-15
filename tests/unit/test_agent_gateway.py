@@ -1081,6 +1081,7 @@ async def _pre_call_reasoning(
         return {
             "OPENAI_API_KEY": "test-key",
             "GEMINI_API_KEY": "test-key",
+            "MISTRAL_API_KEY": "test-key",
             "AWS_ACCESS_KEY_ID": "test-key",
             "AWS_SECRET_ACCESS_KEY": "test-secret",
             "AWS_MODEL_ID": model,
@@ -1220,6 +1221,45 @@ def test_azure_custom_deployment_joins_allowed_params() -> None:
         "reasoning_effort": "high",
         "allowed_openai_params": ["parallel_tool_calls", "reasoning_effort"],
     }
+
+
+@pytest.mark.parametrize(
+    "malformed_allowed",
+    [123, True, "no_reasoning_effort", {"reasoning_effort": False}, [123, None]],
+)
+def test_allow_reasoning_effort_ignores_malformed_allowed_openai_params(
+    malformed_allowed: Any,
+) -> None:
+    data: dict[str, Any] = {
+        "model": "azure/my-custom-deployment",
+        "thinking": {"type": "adaptive"},
+        "output_config": {"effort": "high"},
+        "allowed_openai_params": malformed_allowed,
+    }
+    send_reasoning_level_as_provider_parameter(
+        data, "azure_openai", target_model="gpt-5.4"
+    )
+    assert data["reasoning_effort"] == "high"
+    assert data["allowed_openai_params"] == ["reasoning_effort"]
+
+
+@pytest.mark.anyio
+async def test_pre_call_hook_strips_client_allowed_openai_params(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    result = await _pre_call_reasoning(
+        monkeypatch,
+        provider="mistral",
+        model="mistral-medium-2508",
+        data={
+            "model": "mistral/mistral-medium-2508",
+            "thinking": {"type": "adaptive"},
+            "output_config": {"effort": "high"},
+            "allowed_openai_params": ["smuggled_param"],
+        },
+    )
+    assert result["reasoning_effort"] == "high"
+    assert result["allowed_openai_params"] == ["reasoning_effort"]
 
 
 _APP_PROFILE_ARN = (

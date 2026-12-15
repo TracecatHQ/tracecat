@@ -1007,6 +1007,8 @@ class TracecatCallbackHandler(CustomLogger):
             model_settings.pop("reasoning_effort", None)
         data.update(model_settings)
         if call_type == "anthropic_messages":
+            # Drop untrusted client-supplied allowed_openai_params before reasoning translation.
+            data.pop("allowed_openai_params", None)
             model_facts = await _get_gateway_model_facts(
                 organization_id=organization_id,
                 catalog_id=catalog_id,
