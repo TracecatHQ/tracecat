@@ -1,5 +1,5 @@
 from fastapi import APIRouter, HTTPException, Query, Response, status
-from tracecat_registry import RegistrySecret
+from tracecat_registry._internal.models import RegistrySecret
 
 from tracecat.agent.authoring_context import list_unconfigured_actions
 from tracecat.auth.credentials import RoleACL

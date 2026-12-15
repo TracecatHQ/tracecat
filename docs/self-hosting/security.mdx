@@ -47,6 +47,7 @@ Tracecat requires four cryptographic secrets, plus an optional keyring if you en
 | `TRACECAT__SIGNING_SECRET` | Webhook URL signing and HMAC operations. |
 | `USER_AUTH_SECRET` | Password reset tokens, email verification, OAuth state, the MCP OIDC issuer keypair, and the internal OIDC client secret. |
 | `TEMPORAL__PAYLOAD_ENCRYPTION_KEYRING` | Versioned keyring for Temporal payload encryption. Optional. Tracecat reads it only when `TEMPORAL__PAYLOAD_ENCRYPTION_ENABLED` is true. |
+| `TRACECAT__WORKLOAD_IDENTITY_KEYRING` | API-only versioned keyring that encrypts and authenticates workload identity signing keys. Optional on single-tenant installs (falls back to `TRACECAT__DB_ENCRYPTION_KEY`); required on multi-tenant installs. |
 
 <GenerateSecrets />
 
@@ -65,6 +66,32 @@ openssl rand -hex 32
 ```
 
 Tracecat derives a separate AES-256-GCM key per workspace from the root secret, and stamps the key ID into every payload it encrypts. That stamp is what lets you rotate the keyring while older histories stay readable. On AWS, supply `TEMPORAL__PAYLOAD_ENCRYPTION_KEYRING_ARN` instead, and Tracecat fetches the keyring from Secrets Manager at runtime.
+
+### Workload identity keyring
+
+`TRACECAT__WORKLOAD_IDENTITY_KEYRING` uses the same versioned JSON keyring format as `TEMPORAL__PAYLOAD_ENCRYPTION_KEYRING`, scoped to the `api` service only:
+
+```json
+{"current_key_id": "v1", "keys": {"v1": "<root secret>"}}
+```
+
+Generate each root secret with `openssl rand -hex 32`. Do not pass `TRACECAT__WORKLOAD_IDENTITY_KEYRING` to `litellm`, `worker`, `executor`, `agent-worker`, `agent-executor`, `background-worker`, or `mcp`.
+
+Tracecat derives separate AES-256-GCM wrapping and HMAC-SHA256 integrity keys from the active keyring entry, encrypting stored private keys and authenticating each published key row's `(kid, status, public_jwk)`. On single-tenant self-hosted installs where `TRACECAT__WORKLOAD_IDENTITY_KEYRING` is unset, the API falls back to `TRACECAT__DB_ENCRYPTION_KEY` and logs a startup warning; on multi-tenant installs (`TRACECAT__EE_MULTI_TENANT=true`), `TRACECAT__WORKLOAD_IDENTITY_KEYRING` is required before workload identity endpoints or exchanges will succeed.
+
+Rotating `USER_AUTH_SECRET` or `TRACECAT__DB_ENCRYPTION_KEY` does not change or invalidate workload identity signing keys when `TRACECAT__WORKLOAD_IDENTITY_KEYRING` is configured. To rotate `TRACECAT__WORKLOAD_IDENTITY_KEYRING` with zero downtime:
+
+1. Add the new key to `keys` and point `current_key_id` at it, keeping the previous key in `keys`, then roll out `api`.
+2. Re-wrap stored keys in the `api` container:
+   ```bash
+   python -m tracecat.agent.federation.cli rewrap --dry-run
+   python -m tracecat.agent.federation.cli rewrap
+   ```
+3. Confirm `--dry-run` reports `would rewrap 0`, then remove the old key from `keys` and roll out `api`.
+
+To migrate a single-tenant install from the `TRACECAT__DB_ENCRYPTION_KEY` fallback to a dedicated keyring, `rewrap` refuses rows wrapped under `db-fallback` because other services could have read that RSA key. Instead, add `"db-fallback": "<your TRACECAT__DB_ENCRYPTION_KEY>"` alongside `"v1"` in `TRACECAT__WORKLOAD_IDENTITY_KEYRING`, roll out `api`, rotate to a fresh signing keypair (`stage` -> wait at least 2 minutes / update Copy JWKS orgs -> `promote` -> wait -> `retire`), and then remove `"db-fallback"` from `keys` and roll out `api`. Do not leave `db-fallback` in `TRACECAT__WORKLOAD_IDENTITY_KEYRING` after rotation finishes: while present, other services holding `TRACECAT__DB_ENCRYPTION_KEY` can still forge signing-key row MACs and the API logs an error on startup.
+
+**Recovering from a signing-key or database-writer compromise:** while live, a compromised gateway or database writer can trigger online exchanges via `TRACECAT__SERVICE_KEY` (until rotated) and delete, corrupt, or replay previously saved key rows via its shared `app` database login. Because retired rows clear their MAC, a writer that saved an older active row and its MAC can replay that row while its wrapping key version stays in `TRACECAT__WORKLOAD_IDENTITY_KEYRING`. To invalidate every previously saved row, rotate the signing keypair (`stage` -> `promote` -> `retire`) and then rotate `TRACECAT__WORKLOAD_IDENTITY_KEYRING` (`rewrap` and remove the old keyring version).
 
 ### Database encryption
 
@@ -142,6 +169,7 @@ Rotation support differs by secret. Check the differences before you plan a rota
 | Secret | Overlap window | Rotation procedure | Blast radius |
 | --- | --- | --- | --- |
 | `TEMPORAL__PAYLOAD_ENCRYPTION_KEYRING` | Yes | Add the new key to `keys` and let every service pick it up, then point `current_key_id` at it. Keep retired keys as long as you retain their histories. | None for existing histories, which stay readable under the key they were written with. Between the two steps, a service still on the old keyring cannot decrypt payloads written under the new key. In ARN mode that gap lasts up to `TEMPORAL__PAYLOAD_ENCRYPTION_CACHE_TTL_SECONDS`. |
+| `TRACECAT__WORKLOAD_IDENTITY_KEYRING` | Yes | Add the new key to `keys` and point `current_key_id` at it on `api`, run `python -m tracecat.agent.federation.cli rewrap`, then remove the old key from `keys` and restart `api`. | None when following the overlap steps. Does not rotate the OIDC signing keypair itself or break provider trust rules. Removing the old key before `rewrap` finishes makes wrapped signing keys unreadable until restored. |
 | `TRACECAT__DB_ENCRYPTION_KEY` | Yes | Follow [Rotate the database key](#rotate-the-database-key). | MCP clients sign in again. Removing the old key before every service has restarted with the new key, and before re-encryption finishes, makes rows still encrypted under the old key unreadable. |
 | `TRACECAT__SIGNING_SECRET` | No | Rotate, then reissue every affected URL. | Every webhook URL and agent channel endpoint URL. Breaks in-flight Slack OAuth installs, and pending Slack approval buttons for up to 24 hours. |
 | `TRACECAT__SERVICE_KEY` | Yes | Follow [Rotate the service key](#rotate-the-service-key). | Previous keys stay accepted until removed from `TRACECAT__SERVICE_PREVIOUS_KEYS`. Removing the old key before every service that holds `TRACECAT__SERVICE_KEY` restarts, or before in-flight tokens expire, rejects requests signed under the old key. |

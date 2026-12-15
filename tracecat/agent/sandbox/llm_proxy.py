@@ -1881,9 +1881,14 @@ class LLMSocketProxy:
         if version not in {"HTTP/1.0", "HTTP/1.1"}:
             raise HTTPRequestError("Unsupported HTTP version")
         headers: dict[str, str] = {}
+        seen_authorization = False
         for line in header_lines:
             if line:
                 key, value = line.decode("latin-1").split(":", 1)
+                if key.lower() == "authorization":
+                    if seen_authorization:
+                        raise HTTPRequestError("Duplicate Authorization header")
+                    seen_authorization = True
                 headers[key] = value.strip()
 
         return {
@@ -2220,15 +2225,14 @@ class LLMSocketProxy:
                                         response,
                                         method=method,
                                         route_path=route_path,
+                                        headers=headers,
+                                        request_model=request_model,
                                         target=LLMCallTarget(
                                             model_provider=route.model_provider,
                                             # Direct routes match the exact request model.
                                             model_name=route.upstream_model_name
                                             or str(request_model),
                                             catalog_id=route.catalog_id,
-                                            subagent_preset=recorder.subagent_presets.get(
-                                                str(request_model)
-                                            ),
                                         ),
                                     )
 

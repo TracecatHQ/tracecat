@@ -38,6 +38,9 @@ cat > /etc/caddy/Caddyfile <<'CONFIG'
 
 :80 {
   handle_path /api* {
+    # Internal service routes are reachable only inside the network.
+    @internal path /internal /internal/*
+    respond @internal 404
     header {
       Cache-Control "no-cache, no-transform"
       Pragma "no-cache"

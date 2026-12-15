@@ -194,6 +194,23 @@ resource "aws_iam_policy" "smtp_password_access" {
   })
 }
 
+resource "aws_iam_policy" "workload_identity_keyring_access" {
+  count       = var.workload_identity_keyring_arn != null ? 1 : 0
+  name        = "${var.iam_name_prefix}WorkloadIdentityKeyringAccessPolicy"
+  description = "Policy for accessing the workload identity signing keyring (API service only)"
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect   = "Allow"
+        Action   = ["secretsmanager:GetSecretValue"]
+        Resource = [var.workload_identity_keyring_arn]
+      }
+    ]
+  })
+}
+
 resource "aws_iam_policy" "temporal_payload_encryption_keyring_access" {
   count       = var.temporal_payload_encryption_keyring_arn != null ? 1 : 0
   name        = "${var.iam_name_prefix}TemporalPayloadEncryptionKeyringAccessPolicy"
@@ -343,6 +360,12 @@ resource "aws_iam_role_policy_attachment" "api_execution_api_only_secrets" {
 resource "aws_iam_role_policy_attachment" "api_execution_smtp_password" {
   count      = var.smtp_password_arn != null ? 1 : 0
   policy_arn = aws_iam_policy.smtp_password_access[0].arn
+  role       = aws_iam_role.api_execution.name
+}
+
+resource "aws_iam_role_policy_attachment" "api_execution_workload_identity_keyring" {
+  count      = var.workload_identity_keyring_arn != null ? 1 : 0
+  policy_arn = aws_iam_policy.workload_identity_keyring_access[0].arn
   role       = aws_iam_role.api_execution.name
 }
 

@@ -15,7 +15,7 @@ from typing import Any, Literal, TypedDict, cast
 
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
-from tracecat_registry import RegistryOAuthSecret, RegistrySecret
+from tracecat_registry._internal.models import RegistryOAuthSecret, RegistrySecret
 
 from tracecat.agent.access.service import AgentModelAccessService
 from tracecat.agent.tools import create_tool_from_registry

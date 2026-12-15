@@ -10,7 +10,8 @@ import pytest
 from pydantic import SecretStr, TypeAdapter, ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from tracecat_registry import RegistryOAuthSecret, registry
+from tracecat_registry import registry
+from tracecat_registry._internal.models import RegistryOAuthSecret
 from typing_extensions import Doc
 
 from tests.support.executor_backend import TestBackend

@@ -21,8 +21,10 @@ from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
 from tracecat.secrets.types import ActionSecrets
 
 if TYPE_CHECKING:
-    from tracecat_registry import RegistrySecretType
-    from tracecat_registry._internal.models import RegistryOAuthSecret
+    from tracecat_registry._internal.models import (
+        RegistryOAuthSecret,
+        RegistrySecretType,
+    )
 
 
 @overload

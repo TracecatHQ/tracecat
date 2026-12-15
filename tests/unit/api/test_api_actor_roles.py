@@ -546,6 +546,7 @@ def test_org_agent_routes_remain_user_only() -> None:
         agent_router.get_providers_status,
         agent_router.list_provider_credential_configs,
         agent_router.get_provider_credential_config,
+        agent_router.get_provider_workload_identity_setup,
         agent_router.create_provider_credentials,
         agent_router.update_provider_credentials,
         agent_router.delete_provider_credentials,

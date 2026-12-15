@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from claude_agent_sdk.types import UserMessage
-from tracecat_registry import RegistryOAuthSecret
+from tracecat_registry._internal.models import RegistryOAuthSecret
 
 from tracecat.agent.backends import registry
 from tracecat.agent.backends.default import DefaultBackend

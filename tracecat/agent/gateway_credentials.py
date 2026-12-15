@@ -23,6 +23,10 @@ from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.agent.access.effective import effective_catalog_ids
+from tracecat.agent.federation.credentials import (
+    parse_federation_settings,
+    reject_workspace_federation,
+)
 from tracecat.auth.secrets import get_db_encryption_key
 from tracecat.auth.types import Role
 from tracecat.authz.controls import check_scopes
@@ -86,7 +90,7 @@ _LEGACY_CUSTOM_PROVIDER_CONFIG_KEYS = frozenset(
 )
 
 
-def _is_cloud_provider(slug: str) -> TypeGuard[CloudProviderSlug]:
+def is_cloud_provider(slug: str) -> TypeGuard[CloudProviderSlug]:
     return slug in _CLOUD_PROVIDER_TARGET_KEYS
 
 
@@ -372,6 +376,9 @@ async def augment_runtime_provider_credentials(
     resolve_azure_ad_token_fn: AzureTokenResolver = resolve_azure_ad_token,
 ) -> dict[str, str]:
     """Augment provider credentials with runtime-only values when required."""
+    # Federated tokens are exchanged by the API only when the gateway calls.
+    if parse_federation_settings(provider, credentials) is not None:
+        return credentials
     match provider:
         case "bedrock" if (
             "AWS_ROLE_ARN" in credentials
@@ -395,7 +402,7 @@ async def augment_runtime_provider_credentials(
 
 def catalog_target_credentials(row: AgentCatalog) -> dict[str, str]:
     """Project cloud catalog target metadata into runtime credential keys."""
-    if not _is_cloud_provider(row.model_provider):
+    if not is_cloud_provider(row.model_provider):
         return {}
     target_keys = _CLOUD_PROVIDER_TARGET_KEYS[row.model_provider]
     metadata = row.model_metadata if isinstance(row.model_metadata, dict) else {}
@@ -411,7 +418,7 @@ def catalog_target_credentials(row: AgentCatalog) -> dict[str, str]:
 
 def _catalog_encrypted_target_credentials(row: AgentCatalog) -> dict[str, str]:
     """Decrypt migrated catalog config for cloud target keys only."""
-    if not _is_cloud_provider(row.model_provider) or row.encrypted_config is None:
+    if not is_cloud_provider(row.model_provider) or row.encrypted_config is None:
         return {}
     target_keys = _CLOUD_PROVIDER_TARGET_KEYS[row.model_provider]
     allowed_keys = {spec.credential_key for spec in target_keys}
@@ -517,9 +524,13 @@ async def get_workspace_provider_credentials(
         from tracecat_ee.secrets.resolver import resolve_external_references
 
         values = await resolve_external_references([reference])
-        return values.get(secret_name)
-    decrypted_keys = svc.decrypt_keys(secret.encrypted_keys)
-    return {kv.key: kv.value.get_secret_value() for kv in decrypted_keys}
+        credentials = values.get(secret_name)
+    else:
+        decrypted_keys = svc.decrypt_keys(secret.encrypted_keys)
+        credentials = {kv.key: kv.value.get_secret_value() for kv in decrypted_keys}
+    if credentials is not None:
+        reject_workspace_federation(provider, credentials)
+    return credentials
 
 
 async def get_workspace_runtime_provider_credentials(
@@ -554,6 +565,7 @@ async def get_catalog_credentials(
     *,
     role: Role,
     catalog_id: uuid.UUID,
+    expected_provider: str | None = None,
     secrets_service: SecretsService | None = None,
     is_catalog_enabled_fn: CatalogEnabledChecker | None = None,
     resolve_azure_ad_token_fn: AzureTokenResolver = resolve_azure_ad_token,
@@ -587,6 +599,10 @@ async def get_catalog_credentials(
     row = (await session.execute(stmt)).scalar_one_or_none()
     if row is None:
         return None
+    if expected_provider is not None and row.model_provider != expected_provider:
+        raise TracecatValidationError(
+            f"Catalog row {catalog_id!s} is for {row.model_provider}, not {expected_provider}."
+        )
 
     if is_catalog_enabled_fn is not None:
         enabled = await is_catalog_enabled_fn(catalog_id, role.workspace_id)
@@ -624,7 +640,7 @@ async def get_catalog_credentials(
             credentials["CUSTOM_MODEL_PROVIDER_MODEL_NAME"] = row.model_name
         return credentials or None
 
-    if _is_cloud_provider(row.model_provider):
+    if is_cloud_provider(row.model_provider):
         credentials = await get_org_provider_credentials(
             session,
             role=role,

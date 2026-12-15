@@ -12,7 +12,8 @@ from pydantic import SecretStr
 from sqlalchemy import event
 from sqlalchemy.engine import Engine
 from sqlalchemy.ext.asyncio import AsyncSession
-from tracecat_registry import RegistryOAuthSecret, SecretNotFoundError
+from tracecat_registry import SecretNotFoundError
+from tracecat_registry._internal.models import RegistryOAuthSecret
 
 from tests.support.executor_backend import TestBackend
 from tracecat import config
