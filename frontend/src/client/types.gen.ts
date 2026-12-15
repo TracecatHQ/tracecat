@@ -17414,10 +17414,14 @@ export type TriggerRead = {
 export type TriggerRunOrigin = {
   trigger_id: string
   /**
-   * Null if the trigger was deleted since
+   * Null if the trigger was deleted or its kind is not installed
    */
   name?: string | null
-  kind?: TriggerKind | null
+  kind?: TriggerKind | string | null
+  /**
+   * True only when no trigger row exists for this ID in the workspace
+   */
+  deleted?: boolean
 }
 
 /**
@@ -17560,7 +17564,7 @@ export type TriggerSummary = {
   /**
    * Trigger kind, or None if the trigger cannot be read in this workspace
    */
-  kind?: TriggerKind | null
+  kind?: TriggerKind | string | null
 }
 
 /**

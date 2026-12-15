@@ -63,6 +63,11 @@ class TriggerRunOrigin(Schema):
 
     trigger_id: uuid.UUID
     name: str | None = Field(
-        default=None, description="Null if the trigger was deleted since"
+        default=None,
+        description="Null if the trigger was deleted or its kind is not installed",
     )
-    kind: TriggerKind | None = Field(default=None)
+    kind: TriggerKind | str | None = Field(default=None)
+    deleted: bool = Field(
+        default=False,
+        description="True only when no trigger row exists for this ID in the workspace",
+    )

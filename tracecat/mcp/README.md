@@ -255,7 +255,12 @@ lists an `object_storage` trigger's events (or a `webhook` trigger's requests,
 with wait mode off) that hit the attempt cap, with the
 redacted error and never the event; it also needs `workflow:read` and `agent:read`. `get_trigger_run_origin` goes the other
 way, from a run (`workflow:read`) or an agent session (`agent:read`) to its
-trigger.
+trigger: it resolves both built-in trigger kinds and installed trigger
+extension kinds (with their entitlement and read-scope checks), returning
+`trigger_id`, `name`, `kind`, and `deleted`. A null `name`/`kind` does not by
+itself mean the trigger was deleted (an existing row of an uninstalled kind
+returns `name: null`, `kind: null`, `deleted: false`); consumers should check
+`deleted: true` to confirm deletion.
 
 An event source is an inbound feed (kind `aws_sns`: a customer SNS topic; kind
 `aws_sns_managed`: an SNS topic Tracecat owns for one S3 bucket). A
@@ -400,7 +405,7 @@ Case views are an enterprise feature: these tools, and `search_cases(view_id=...
 
 ### Agent sessions and saved views
 
-- `search_agent_sessions(workspace_id, limit=..., cursor=None, search=None, status=None, entity_type=None, created_by=None, agent_preset_id=None, created_after=None, created_before=None, updated_after=None, updated_before=None, case_id=None, order_by=None, sort=None)` searches the sessions shown on the Sessions page. `status` takes `approval_required`, `running`, `error`, and `completed`. For trigger-started `agent_preset` sessions when the caller has `trigger:read`, each item includes `trigger` (`id`, `name`, and `kind` are populated only when the caller can read the trigger in this workspace, and are null otherwise)
+- `search_agent_sessions(workspace_id, limit=..., cursor=None, search=None, status=None, entity_type=None, created_by=None, agent_preset_id=None, created_after=None, created_before=None, updated_after=None, updated_before=None, case_id=None, order_by=None, sort=None)` searches the sessions shown on the Sessions page. `status` takes `approval_required`, `running`, `error`, and `completed`. For trigger-started `agent_preset` sessions when the caller has `trigger:read`, each item includes `trigger` (`id`, `name`, and `kind`, for both built-in and installed trigger extension kinds, are populated only when the caller can read the trigger in this workspace, and are null otherwise)
 
 Saved session and run views are an enterprise feature and need the custom views entitlement. The built-in `approval_required` session view needs no entitlement.
 

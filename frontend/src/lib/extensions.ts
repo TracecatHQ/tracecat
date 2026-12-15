@@ -130,6 +130,8 @@ export interface TriggerKindExtension {
   deleteDescription?: string
   /** Optional link target for trigger rows (defaults to the trigger detail route). */
   getHref?: (workspaceId: string, trigger: TriggerRead) => string
+  /** Optional link target for run-origin references ("Started by" labels and session source badges). */
+  getOriginHref?: (workspaceId: string, triggerId: string) => string | null
 }
 
 /** Props passed to an extension binding target picker inside `AddTargetDialog`. */

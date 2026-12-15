@@ -33,7 +33,7 @@ class TriggerSummary(BaseModel):
         default=None,
         description="Trigger name, or None if the trigger cannot be read in this workspace",
     )
-    kind: TriggerKind | None = Field(
+    kind: TriggerKind | str | None = Field(
         default=None,
         description="Trigger kind, or None if the trigger cannot be read in this workspace",
     )
