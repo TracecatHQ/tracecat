@@ -53,6 +53,7 @@ import {
   useWorkspaceModelAccess,
   workspaceModelAccessQueryKey,
 } from "@/hooks/use-agent-provider-keys"
+import { useEntitlements } from "@/hooks/use-entitlements"
 import { getApiErrorDetail } from "@/lib/errors"
 import {
   useModelProvidersStatus,
@@ -184,6 +185,9 @@ function WorkspaceAccessDetail({
   const [expanded, setExpanded] = useState<string[]>([])
   const [routeDialog, setRouteDialog] = useState<RouteDialog>(null)
   const [editingModels, setEditingModels] = useState(false)
+  const { hasEntitlement } = useEntitlements()
+  // Workspace model subsets are a paid add-on; the backend checks scopes only.
+  const canEditModels = hasEntitlement("agent_addons")
   const [confirmingFallback, setConfirmingFallback] = useState(false)
 
   const allowsDefault = fallback?.allow_default_provider_credentials ?? true
@@ -309,13 +313,15 @@ function WorkspaceAccessDetail({
             </p>
           ) : null}
         </div>
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={() => setEditingModels(true)}
-        >
-          Edit models
-        </Button>
+        {canEditModels ? (
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => setEditingModels(true)}
+          >
+            Edit models
+          </Button>
+        ) : null}
       </div>
 
       <div className="flex items-center justify-between gap-4 rounded-md border px-3 py-2.5">
@@ -472,7 +478,7 @@ function WorkspaceAccessDetail({
           defaultConfigured={providersStatus?.[routeDialog.provider] ?? false}
         />
       ) : null}
-      {editingModels ? (
+      {editingModels && canEditModels ? (
         <WorkspaceModelsDialog
           open
           onOpenChange={setEditingModels}
