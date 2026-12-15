@@ -147,7 +147,7 @@ async def query_selected_model_facts(
             AgentCatalog.model_name,
             AgentCatalog.model_metadata,
             AgentCatalog.matched_model_id,
-            AgentCatalog.match_suggestions_dismissed,
+            AgentCatalog.match_source,
         ).where(
             sa.or_(*(selected_model_row(key) for key in dict.fromkeys(keys))),
             visible_to_organization(org_id),
@@ -162,7 +162,7 @@ async def query_selected_model_facts(
         name,
         metadata,
         matched_model_id,
-        match_suggestions_dismissed,
+        match_source,
     ) in rows.tuples().all():
         facts = resolve_catalog_row_facts(
             metadata,
@@ -170,7 +170,7 @@ async def query_selected_model_facts(
             model_provider=provider,
             model_name=name,
             matched_model_id=matched_model_id,
-            match_suggestions_dismissed=match_suggestions_dismissed,
+            match_source=match_source,
         )
         if cloud_target := catalog_target_model_name(provider, metadata):
             facts = replace(facts, target_model_name=cloud_target)

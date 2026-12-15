@@ -93,7 +93,7 @@ beforeEach(() => {
 })
 
 describe("ModelMatchPickerDialog", () => {
-  it("formats estimated per-million pricing summaries and shows No price when unpriceable", () => {
+  it("formats estimated per-million pricing summaries including input-only embeddings", () => {
     expect(formatMatchPricingSummary(ANTHROPIC_CANDIDATE)).toBe(
       "est. $3.00 in / $15 out per 1M"
     )
@@ -105,10 +105,10 @@ describe("ModelMatchPickerDialog", () => {
     ).toBe("No price")
     expect(
       formatMatchPricingSummary({
-        input_cost_per_token: 3e-6,
+        input_cost_per_token: 2e-8,
         output_cost_per_token: null,
       })
-    ).toBe("No price")
+    ).toBe("est. $0.02 in per 1M")
   })
 
   it("marks auto-matched rows and allows clearing them to no price or overriding", async () => {
@@ -119,8 +119,8 @@ describe("ModelMatchPickerDialog", () => {
       id: "cat-1",
       model_provider: "custom-model-provider",
       model_name: "claude-sonnet-4-6",
-      matched_model_id: null,
-      match_suggestions_dismissed: false,
+      matched_model_id:
+        "anthropic|anthropic/claude-sonnet-4-6|claude-sonnet-4-6",
       matched_entry: ANTHROPIC_CANDIDATE,
       match_source: "auto",
       override_unavailable: false,
@@ -147,14 +147,38 @@ describe("ModelMatchPickerDialog", () => {
     })
   })
 
+  it("hides Clear when a row is already cleared to no price by the user", () => {
+    const clearedRow: MatchableCatalogRow = {
+      id: "cat-cleared",
+      model_provider: "custom-model-provider",
+      model_name: "claude-sonnet-4-6",
+      matched_model_id: null,
+      matched_entry: null,
+      match_source: "user",
+      override_unavailable: false,
+    }
+
+    render(
+      <ModelMatchStatusRow
+        disabled={false}
+        model={clearedRow}
+        onClearMatch={jest.fn().mockResolvedValue(undefined)}
+        onOpenMatchPicker={jest.fn()}
+      />
+    )
+    expect(screen.getByText(/Set by you/)).toBeInTheDocument()
+    expect(screen.getByText(/No price/)).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Clear" })).toBeNull()
+  })
+
   it("filters by provider rail, excludes off-only models from Reasoning tag, and saves an override", async () => {
     const user = userEvent.setup()
     const { onSaveOverride } = renderPicker({
       id: "cat-1",
       model_provider: "custom-model-provider",
       model_name: "claude-sonnet-4-6",
-      matched_model_id: null,
-      match_suggestions_dismissed: false,
+      matched_model_id:
+        "anthropic|anthropic/claude-sonnet-4-6|claude-sonnet-4-6",
       matched_entry: ANTHROPIC_CANDIDATE,
       match_source: "auto",
       override_unavailable: false,
@@ -207,7 +231,6 @@ describe("ModelMatchPickerDialog", () => {
       model_name: "claude-sonnet-4-6",
       matched_model_id:
         "anthropic|anthropic/claude-sonnet-4-6|claude-sonnet-4-6",
-      match_suggestions_dismissed: false,
       matched_entry: ANTHROPIC_CANDIDATE,
       match_source: "user",
       override_unavailable: false,
@@ -223,17 +246,17 @@ describe("ModelMatchPickerDialog", () => {
     })
   })
 
-  it("shows Your match is no longer in the catalog with auto-match fallback when an override disappears", async () => {
+  it("shows Your match is no longer in the catalog and prices nothing when a user override disappears", async () => {
     const onOpenMatchPicker = jest.fn()
     jest.mocked(getCatalogModelMatch).mockResolvedValue({
       catalog_id: "cat-gone",
       model_provider: "custom-model-provider",
       model_name: "claude-sonnet-4-6",
       matched_model_id: "retired-provider|anthropic/claude-sonnet-4-6|old",
-      match_source: "auto",
+      match_source: "user",
       cleared_by_user: false,
       override_unavailable: true,
-      matched_entry: ANTHROPIC_CANDIDATE,
+      matched_entry: null,
       suggestions: [ANTHROPIC_CANDIDATE, BEDROCK_CANDIDATE],
     } as never)
 
@@ -242,9 +265,8 @@ describe("ModelMatchPickerDialog", () => {
       model_provider: "custom-model-provider",
       model_name: "claude-sonnet-4-6",
       matched_model_id: "retired-provider|anthropic/claude-sonnet-4-6|old",
-      match_suggestions_dismissed: false,
-      matched_entry: ANTHROPIC_CANDIDATE,
-      match_source: "auto",
+      matched_entry: null,
+      match_source: "user",
       override_unavailable: true,
     }
 
@@ -258,16 +280,17 @@ describe("ModelMatchPickerDialog", () => {
     expect(
       screen.getByText(/Your match is no longer in the catalog/)
     ).toBeInTheDocument()
-    expect(screen.getByText(/Auto-matched:/)).toBeInTheDocument()
+    expect(screen.getByText(/No price/)).toBeInTheDocument()
+    expect(screen.queryByText(/Auto-matched:/)).toBeNull()
     expect(screen.getByRole("button", { name: "Change" })).toBeInTheDocument()
 
     renderPicker(unavailableRow)
     await screen.findByRole("option", { name: /Anthropic/ })
     expect(
-      screen.getByText(
-        /Your match is no longer in the catalog\. Falling back to Anthropic · Claude Sonnet 4\.6\./
-      )
-    ).toBeInTheDocument()
+      screen.getAllByText(
+        /Your match is no longer in the catalog\. Pick a replacement or clear it\./
+      ).length
+    ).toBeGreaterThanOrEqual(1)
     expect(
       screen.getByRole("button", { name: "Clear (no price)" })
     ).not.toBeDisabled()

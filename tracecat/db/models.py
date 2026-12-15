@@ -5779,6 +5779,19 @@ class AgentCatalog(Base, TimestampMixin):
             "custom_provider_id IS NULL OR organization_id IS NOT NULL",
             name="custom_provider_requires_org",
         ),
+        CheckConstraint(
+            "match_source IS NULL OR match_source IN ('auto', 'user')",
+            name="match_source_valid",
+        ),
+        CheckConstraint(
+            "organization_id IS NOT NULL OR (matched_model_id IS NULL AND match_source IS NULL)",
+            name="platform_no_match",
+        ),
+        CheckConstraint(
+            "(matched_model_id IS NULL AND match_source IS DISTINCT FROM 'auto') "
+            "OR (matched_model_id IS NOT NULL AND length(btrim(matched_model_id)) > 0 AND match_source IS NOT NULL)",
+            name="match_state_valid",
+        ),
         ForeignKeyConstraint(
             ["organization_id", "custom_provider_id"],
             ["agent_custom_provider.organization_id", "agent_custom_provider.id"],
@@ -5815,14 +5828,12 @@ class AgentCatalog(Base, TimestampMixin):
     matched_model_id: Mapped[str | None] = mapped_column(
         String(255),
         nullable=True,
-        doc="User-confirmed bundled models.dev match ID (provider:model or lab/model)",
+        doc="Stored bundled models.dev match key (stable provider|base|id or lab/model)",
     )
-    match_suggestions_dismissed: Mapped[bool] = mapped_column(
-        Boolean,
-        nullable=False,
-        default=False,
-        server_default=text("false"),
-        doc="Whether default bundled match suggestions were dismissed for this row",
+    match_source: Mapped[str | None] = mapped_column(
+        String(16),
+        nullable=True,
+        doc="Provenance of matched_model_id: 'auto', 'user' (NULL matched_model_id = explicit no price), or NULL",
     )
     encrypted_config: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     last_refreshed_at: Mapped[datetime | None] = mapped_column(

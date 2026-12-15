@@ -9,6 +9,7 @@ from pydantic import (
     Field,
     PrivateAttr,
     computed_field,
+    field_validator,
     model_validator,
 )
 
@@ -51,19 +52,23 @@ class AgentCatalogRead(BaseModel):
     model_name: str
     model_metadata: dict[str, Any] | None
     matched_model_id: str | None = Field(default=None)
-    match_suggestions_dismissed: bool = Field(default=False)
+    match_source: MatchSource = Field(default="none")
     _cached_resolution: CatalogModelMatchResolution | None = PrivateAttr(default=None)
     _cached_facts: CatalogModelFacts | None = PrivateAttr(default=None)
+
+    @field_validator("match_source", mode="before")
+    @classmethod
+    def _coerce_null_match_source(cls, value: object) -> object:
+        return "none" if value is None else value
 
     def _resolved_match(self) -> CatalogModelMatchResolution:
         if self._cached_resolution is None:
             self._cached_resolution = resolve_catalog_model_match(
-                self.model_metadata,
                 organization_id=self.organization_id,
                 model_provider=self.model_provider,
                 model_name=self.model_name,
                 matched_model_id=self.matched_model_id,
-                match_suggestions_dismissed=self.match_suggestions_dismissed,
+                match_source=None if self.match_source == "none" else self.match_source,
             )
         return self._cached_resolution
 
@@ -75,7 +80,7 @@ class AgentCatalogRead(BaseModel):
                 model_provider=self.model_provider,
                 model_name=self.model_name,
                 matched_model_id=self.matched_model_id,
-                match_suggestions_dismissed=self.match_suggestions_dismissed,
+                match_source=None if self.match_source == "none" else self.match_source,
                 resolution=self._resolved_match(),
             )
         return self._cached_facts
@@ -121,15 +126,9 @@ class AgentCatalogRead(BaseModel):
     @computed_field
     @property
     def matched_entry(self) -> ModelMatchCandidateRead | None:
-        """Effective active bundled match (user override or automatic match) for an org row."""
+        """Effective active bundled match (user override or stored auto match) for an org row."""
         profile = self._resolved_match().profile
         return candidate_from_profile(profile) if profile is not None else None
-
-    @computed_field
-    @property
-    def match_source(self) -> MatchSource:
-        """Provenance of the row's current match state: ``user``, ``auto``, or ``none``."""
-        return self._resolved_match().source
 
     @computed_field
     @property

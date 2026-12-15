@@ -152,7 +152,11 @@ def candidate_from_profile(
     Pricing fields are populated only when ``is_priceable_rates`` passes so the
     shown rates always match what ``cost_at_catalog_rates`` will charge.
     """
-    price = profile.price if is_priceable_rates(profile.price) else None
+    price = (
+        profile.price
+        if is_priceable_rates(profile.price, model_type=profile.facts.type)
+        else None
+    )
     return ModelMatchCandidateRead(
         match_id=profile.match_id,
         base_model=profile.base_model,
@@ -163,7 +167,9 @@ def candidate_from_profile(
         provider_model_id=profile.provider_model_id,
         input_cost_per_token=price.get("input_cost_per_token") if price else None,
         output_cost_per_token=price.get("output_cost_per_token") if price else None,
-        has_long_context_pricing=has_long_context_tier(price),
+        has_long_context_pricing=has_long_context_tier(
+            price, model_type=profile.facts.type
+        ),
         max_input_tokens=max_input_tokens(profile.facts),
         max_output_tokens=profile.facts.output_limit,
         reasoning_levels=(
@@ -411,6 +417,7 @@ def _candidate_queries(
             for raw in (
                 metadata.get(AZURE_MODEL_ID_METADATA_KEY),
                 metadata.get("deployment_name"),
+                model_name,
             )
             if (text := non_empty_str(raw))
         ]
@@ -465,7 +472,9 @@ def _provider_sort_key(
     )
     return _ProviderRank(
         is_reseller=0 if tier <= REFERENCE_HOST_TIER else 1,
-        unpriced=0 if is_priceable_rates(profile.price) else 1,
+        unpriced=0
+        if is_priceable_rates(profile.price, model_type=profile.facts.type)
+        else 1,
         provider_tier=tier,
         ref_host_rank=_REFERENCE_HOST_RANK.get(slug, len(REFERENCE_HOST_SLUGS)),
         exact_model_id=exact_id,
@@ -528,7 +537,9 @@ def _search_bundled_match_candidates(
                 _SearchRank(
                     exact_hit=exact_hit,
                     is_reseller=0 if tier <= REFERENCE_HOST_TIER else 1,
-                    pricing_tier=0 if is_priceable_rates(profile.price) else 1,
+                    pricing_tier=0
+                    if is_priceable_rates(profile.price, model_type=profile.facts.type)
+                    else 1,
                     provider_tier=tier,
                     ref_host_rank=_REFERENCE_HOST_RANK.get(
                         slug, len(REFERENCE_HOST_SLUGS)

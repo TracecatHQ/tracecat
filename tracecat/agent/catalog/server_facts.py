@@ -11,7 +11,7 @@ from tracecat.agent.catalog.cloud_matching import (
     resolve_cloud_model_profile,
 )
 from tracecat.agent.catalog.custom_matching import resolve_auto_model_match
-from tracecat.agent.catalog.enums import ReasoningLevel
+from tracecat.agent.catalog.enums import CatalogMatchSource, ReasoningLevel
 from tracecat.agent.catalog.reasoning import read_reasoning_levels
 from tracecat.agent.catalog.snapshot import (
     MATCHABLE_MODEL_TYPES,
@@ -56,6 +56,8 @@ __all__ = [
     "CatalogModelMatchResolution",
     "MatchSource",
     "MatchTier",
+    "compute_auto_model_match",
+    "compute_stored_auto_match",
     "decode_discovered_model_metadata",
     "decode_litellm_facts",
     "decode_ollama_facts",
@@ -213,57 +215,21 @@ def _base_model_facts(base_model: str) -> CatalogModelFacts | None:
     return catalog_facts_from_model_facts(profile.facts)
 
 
-def resolve_catalog_model_match(
+def compute_auto_model_match(
     metadata: Mapping[str, Any] | None,
     *,
-    organization_id: object | None,
     model_provider: str,
     model_name: str = "",
-    matched_model_id: str | None = None,
-    match_suggestions_dismissed: bool = False,
 ) -> CatalogModelMatchResolution:
-    """Resolve the active bundled match for an org-scoped catalog row (custom or cloud).
+    """Compute the best-effort automatic match for an org-scoped catalog row (write/sync time).
 
-    Single resolution chain shared by UI display, runtime sizing, and usage pricing:
-    1. User override (explicit pick, or explicit clear to no price). If a stored
-       override no longer resolves in the bundled snapshot, log it and fall back
-       to automatic matching with ``override_unavailable=True``.
+    Resolution order:
     2. Cloud rows: exact bundled cloud provider entry (Bedrock, Vertex, Azure).
-    3. Origin lab: derive canonical base model from the name and price from the
-       lab's own first-party entry.
+    3. Origin lab: derive canonical base model from the name and pick the lab's own entry.
     4. Reference hosts (OpenRouter, Bedrock, Vertex, Azure) for that base model.
-    5. Otherwise unmatched: no price, server-reported facts only.
-    Only tiers 1–4 auto-apply; arbitrary resellers are never auto-picked.
+    5. Otherwise unmatched (no price, server-reported facts only).
+    Never auto-picks an arbitrary Tier 3 reseller.
     """
-    if organization_id is None:
-        return CatalogModelMatchResolution(
-            profile=None, source="none", tier="unmatched"
-        )
-    if matched_model_id is None and match_suggestions_dismissed:
-        return CatalogModelMatchResolution(
-            profile=None,
-            source="user",
-            tier="unmatched",
-            cleared_by_user=True,
-        )
-    override_unavailable = False
-    if matched_model_id is not None:
-        override = resolve_match_target_profile(matched_model_id)
-        if override is not None and override.facts.type in MATCHABLE_MODEL_TYPES:
-            return CatalogModelMatchResolution(
-                profile=override,
-                source="user",
-                tier="user_override",
-            )
-        logger.warning(
-            "Stored catalog model match override is no longer in bundled catalog; "
-            "falling back to automatic match",
-            model_provider=model_provider,
-            model_name=model_name,
-            matched_model_id=matched_model_id,
-        )
-        override_unavailable = True
-
     if is_cloud_catalog_provider(model_provider):
         cloud_profile = resolve_cloud_model_profile(
             model_provider, metadata or {}, model_name=model_name or None
@@ -273,7 +239,6 @@ def resolve_catalog_model_match(
                 profile=cloud_profile,
                 source="auto",
                 tier="cloud_exact",
-                override_unavailable=override_unavailable,
             )
 
     if auto := resolve_auto_model_match(model_provider, model_name, metadata):
@@ -282,15 +247,122 @@ def resolve_catalog_model_match(
             profile=profile,
             source="auto",
             tier=auto_tier,
-            override_unavailable=override_unavailable,
         )
 
     return CatalogModelMatchResolution(
         profile=None,
         source="none",
         tier="unmatched",
-        override_unavailable=override_unavailable,
     )
+
+
+def compute_stored_auto_match(
+    model_provider: str,
+    model_name: str,
+    metadata: Mapping[str, Any] | None,
+) -> tuple[str | None, str | None]:
+    """Return ``(matched_model_id, match_source)`` to store on insert/refresh/sync."""
+    resolution = compute_auto_model_match(
+        metadata,
+        model_provider=model_provider,
+        model_name=model_name,
+    )
+    if resolution.profile is None:
+        return None, None
+    return resolution.profile.stored_override_key, CatalogMatchSource.AUTO.value
+
+
+def resolve_catalog_model_match(
+    *,
+    organization_id: object | None,
+    model_provider: str,
+    model_name: str = "",
+    matched_model_id: str | None = None,
+    match_source: str | None = None,
+) -> CatalogModelMatchResolution:
+    """Resolve an org-scoped catalog row's stored match state without read-time auto-matching.
+
+    Stored ``(matched_model_id, match_source)`` states:
+    - ``(id, 'user')``: explicit user override; if target disappeared from the
+      bundled snapshot, log a warning, price nothing, and flag ``override_unavailable=True``.
+    - ``(NULL, 'user')``: user explicitly chose no price (``cleared_by_user=True``).
+    - ``(id, 'auto')``: stored automatic match; repaired on startup/refresh sync if stale.
+    - ``(NULL, NULL)`` / platform rows: unmatched (no price, server-reported facts only).
+    """
+    if organization_id is None:
+        return CatalogModelMatchResolution(
+            profile=None, source="none", tier="unmatched"
+        )
+    if matched_model_id is None:
+        if match_source == CatalogMatchSource.USER:
+            return CatalogModelMatchResolution(
+                profile=None,
+                source="user",
+                tier="unmatched",
+                cleared_by_user=True,
+            )
+        return CatalogModelMatchResolution(
+            profile=None, source="none", tier="unmatched"
+        )
+
+    profile = resolve_match_target_profile(matched_model_id)
+    if match_source == CatalogMatchSource.USER:
+        if profile is not None and profile.facts.type in MATCHABLE_MODEL_TYPES:
+            return CatalogModelMatchResolution(
+                profile=profile,
+                source="user",
+                tier="user_override",
+            )
+        logger.warning(
+            "Stored catalog model match override is no longer in bundled catalog; "
+            "leaving row unpriced",
+            model_provider=model_provider,
+            model_name=model_name,
+            matched_model_id=matched_model_id,
+        )
+        return CatalogModelMatchResolution(
+            profile=None,
+            source="user",
+            tier="unmatched",
+            override_unavailable=True,
+        )
+
+    if profile is not None and profile.facts.type in MATCHABLE_MODEL_TYPES:
+        return CatalogModelMatchResolution(
+            profile=profile,
+            source="auto",
+            tier=(
+                "cloud_exact"
+                if is_cloud_catalog_provider(model_provider)
+                else "origin_lab"
+            ),
+        )
+    logger.warning(
+        "Stored automatic catalog model match is no longer in bundled catalog; "
+        "will be rematched on next sync",
+        model_provider=model_provider,
+        model_name=model_name,
+        matched_model_id=matched_model_id,
+    )
+    return CatalogModelMatchResolution(
+        profile=None,
+        source="none",
+        tier="unmatched",
+    )
+
+
+def _effective_price_rates(
+    profile: ResolvedModelProfile,
+) -> dict[str, float] | None:
+    """Return validated per-token rates for ``profile`` (embedding input-only allowed)."""
+    if not profile.price or not is_priceable_rates(
+        profile.price, model_type=profile.facts.type
+    ):
+        return None
+    rates = dict(profile.price)
+    if profile.facts.type == "embedding" and "output_cost_per_token" not in rates:
+        rates["output_cost_per_token"] = 0.0
+    return rates
 
 
 def resolve_catalog_row_facts(
@@ -300,16 +372,14 @@ def resolve_catalog_row_facts(
     model_provider: str,
     model_name: str = "",
     matched_model_id: str | None = None,
-    match_suggestions_dismissed: bool = False,
+    match_source: str | None = None,
     resolution: CatalogModelMatchResolution | None = None,
 ) -> CatalogModelFacts:
-    """Resolve effective model facts and live pricing for any catalog row.
+    """Resolve effective model facts and live snapshot pricing from a row's stored match.
 
-    - Org-scoped rows (both custom and cloud): resolved live through
-      ``resolve_catalog_model_match`` (override -> cloud exact -> origin lab ->
-      reference host -> unmatched). Custom rows keep server-reported token limits
-      when present; cloud rows resolve prices and facts live from the bundled
-      snapshot rather than freezing them in ``model_metadata``.
+    - Org-scoped rows (both custom and cloud): look up the stored match key live
+      against the bundled snapshot. Custom rows keep server-reported token limits
+      when present; cloud rows resolve prices and facts live from the snapshot.
     - Platform rows (``organization_id is None``): read directly from validated
       platform ``model_metadata``.
     """
@@ -318,30 +388,24 @@ def resolve_catalog_row_facts(
             resolution
             if resolution is not None
             else resolve_catalog_model_match(
-                metadata,
                 organization_id=organization_id,
                 model_provider=model_provider,
                 model_name=model_name,
                 matched_model_id=matched_model_id,
-                match_suggestions_dismissed=match_suggestions_dismissed,
+                match_source=match_source,
             )
         )
+        if resolved.profile is None:
+            return extract_server_reported_facts(metadata)
         custom_row = is_custom_catalog_row(organization_id, model_provider)
         server_facts = (
             extract_server_reported_facts(metadata)
             if custom_row
             else CatalogModelFacts()
         )
-        if resolved.profile is None:
-            return server_facts
-        price_rates = (
-            resolved.profile.price
-            if is_priceable_rates(resolved.profile.price)
-            else None
-        )
         matched_facts = catalog_facts_from_model_facts(
             resolved.profile.facts,
-            price_rates=price_rates,
+            price_rates=_effective_price_rates(resolved.profile),
             target_model_name=resolved.profile.base_model,
         )
         merged = merge_catalog_facts(matched_facts, server_facts)

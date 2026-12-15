@@ -86,12 +86,16 @@ async def _catalog(
     *,
     model_provider: str = "openai",
     organization_id: uuid.UUID | None = None,
+    matched_model_id: str | None = None,
+    match_source: str | None = None,
 ) -> AgentCatalog:
     row = AgentCatalog(
         organization_id=organization_id,
         model_provider=model_provider,
         model_name=f"model-{uuid.uuid4()}",
         model_metadata=metadata,
+        matched_model_id=matched_model_id,
+        match_source=match_source,
     )
     session.add(row)
     await session.commit()
@@ -237,16 +241,41 @@ async def test_gateway_success_hook_records_managed_call_once(
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
-    ("model_provider", "metadata", "org_owned", "expected_cost"),
+    (
+        "model_provider",
+        "metadata",
+        "org_owned",
+        "matched_model_id",
+        "match_source",
+        "expected_cost",
+    ),
     [
-        pytest.param("openai", _LIST, False, Decimal("0.001"), id="platform-row"),
-        pytest.param("bedrock", _LIST, True, Decimal("0.001"), id="org-row-with-rates"),
+        pytest.param(
+            "openai",
+            _LIST,
+            False,
+            None,
+            None,
+            Decimal("0.001"),
+            id="platform-row",
+        ),
         pytest.param(
             "bedrock",
             {"model_id": "anthropic.claude-sonnet-4-5-20250929-v1:0"},
             True,
+            "amazon-bedrock|anthropic/claude-sonnet-4-5-20250929|anthropic.claude-sonnet-4-5-20250929-v1:0",
+            "auto",
+            Decimal("0.0033"),
+            id="org-cloud-row-with-stored-match",
+        ),
+        pytest.param(
+            "bedrock",
+            _LIST,
+            True,
             None,
-            id="cloud-row-without-rates",
+            None,
+            None,
+            id="org-cloud-row-ignores-frozen-metadata-rates-without-match",
         ),
     ],
 )
@@ -258,6 +287,8 @@ async def test_call_is_priced_at_its_catalog_rows_list_rates(
     model_provider: str,
     metadata: dict[str, Any],
     org_owned: bool,
+    matched_model_id: str | None,
+    match_source: str | None,
     expected_cost: Decimal | None,
 ) -> None:
     catalog = await _catalog(
@@ -265,6 +296,8 @@ async def test_call_is_priced_at_its_catalog_rows_list_rates(
         metadata,
         model_provider=model_provider,
         organization_id=svc_workspace.organization_id if org_owned else None,
+        matched_model_id=matched_model_id,
+        match_source=match_source,
     )
 
     await record_llm_usage(
@@ -1346,9 +1379,8 @@ async def test_custom_model_match_pricing_lifecycle_and_provider_rates(
         session_id=mock_agent_session.id,
     )
 
-    # 1. Unconfirmed suggestion: custom row whose model_name strongly suggests a bundled model
-    #    (and even carries server-supplied rate keys in metadata) starts unmatched and must
-    #    record cost_usd=None.
+    # 1. Unmatched custom row (even with server-supplied rate keys in metadata)
+    #    records cost_usd=None until a match is stored.
     custom_row = AgentCatalog(
         organization_id=org_id,
         model_provider="custom-model-provider",
@@ -1360,7 +1392,7 @@ async def test_custom_model_match_pricing_lifecycle_and_provider_rates(
             "output_cost_per_token": 0.5,
         },
         matched_model_id=None,
-        match_suggestions_dismissed=False,
+        match_source=None,
     )
     session.add(custom_row)
     await session.commit()
@@ -1382,9 +1414,9 @@ async def test_custom_model_match_pricing_lifecycle_and_provider_rates(
     [unmatched_event] = await _ledger(session, mock_agent_session.id)
     assert unmatched_event.cost_usd is None
 
-    # 2. Confirmed match (openai:gpt-5.4) prices both base tier and long-context tier (>272k).
-    custom_row.matched_model_id = openai_profile.match_id
-    custom_row.match_suggestions_dismissed = False
+    # 2. Stored match (openai:gpt-5.4) prices both base tier and long-context tier (>272k).
+    custom_row.matched_model_id = openai_profile.stored_override_key
+    custom_row.match_source = "user"
     await session.commit()
 
     await record_llm_usage(
@@ -1439,7 +1471,7 @@ async def test_custom_model_match_pricing_lifecycle_and_provider_rates(
 
     # 4. Clearing the match stops pricing new calls while keeping past ledger rows intact.
     custom_row.matched_model_id = None
-    custom_row.match_suggestions_dismissed = True
+    custom_row.match_source = "user"
     await session.commit()
 
     await record_llm_usage(
@@ -1476,16 +1508,16 @@ async def test_same_base_model_different_provider_entries_price_differently(
         model_provider="custom-model-provider",
         model_name="qwen3-deepinfra",
         model_metadata={"id": "qwen3-deepinfra"},
-        matched_model_id=deepinfra_profile.match_id,
-        match_suggestions_dismissed=False,
+        matched_model_id=deepinfra_profile.stored_override_key,
+        match_source="user",
     )
     bedrock_row = AgentCatalog(
         organization_id=org_id,
         model_provider="custom-model-provider",
         model_name="qwen3-bedrock",
         model_metadata={"id": "qwen3-bedrock"},
-        matched_model_id=bedrock_profile.match_id,
-        match_suggestions_dismissed=False,
+        matched_model_id=bedrock_profile.stored_override_key,
+        match_source="user",
     )
     session.add_all([deepinfra_row, bedrock_row])
     await session.commit()

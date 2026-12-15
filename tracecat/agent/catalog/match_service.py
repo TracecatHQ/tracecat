@@ -11,6 +11,7 @@ from tracecat.agent.catalog.custom_matching import (
     expected_row_modality,
     suggest_custom_base_model_candidates,
 )
+from tracecat.agent.catalog.enums import CatalogMatchSource
 from tracecat.agent.catalog.schemas import CatalogModelMatchRead
 from tracecat.agent.catalog.server_facts import resolve_catalog_model_match
 from tracecat.agent.catalog.snapshot import (
@@ -52,12 +53,11 @@ class AgentCatalogMatchService(BaseService):
         """Return an org catalog row's active match (override or auto) and ranked override options."""
         row = await self._get_org_matchable_row(org_id=org_id, catalog_id=catalog_id)
         resolution = resolve_catalog_model_match(
-            row.model_metadata,
             organization_id=row.organization_id,
             model_provider=row.model_provider,
             model_name=row.model_name,
             matched_model_id=row.matched_model_id,
-            match_suggestions_dismissed=row.match_suggestions_dismissed,
+            match_source=row.match_source,
         )
         candidates = suggest_custom_base_model_candidates(
             row.model_provider,
@@ -103,7 +103,7 @@ class AgentCatalogMatchService(BaseService):
                 f"{profile.facts.type} entry {match_id!r}"
             )
         row.matched_model_id = profile.stored_override_key
-        row.match_suggestions_dismissed = False
+        row.match_source = CatalogMatchSource.USER.value
         await self.session.flush()
         return row
 
@@ -118,6 +118,6 @@ class AgentCatalogMatchService(BaseService):
         """Override an org catalog row to unmatched / no price; persists across refreshes."""
         row = await self._get_org_matchable_row(org_id=org_id, catalog_id=catalog_id)
         row.matched_model_id = None
-        row.match_suggestions_dismissed = True
+        row.match_source = CatalogMatchSource.USER.value
         await self.session.flush()
         return row

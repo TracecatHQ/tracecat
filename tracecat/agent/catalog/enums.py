@@ -11,3 +11,10 @@ class ReasoningLevel(StrEnum):
     HIGH = "high"
     XHIGH = "xhigh"
     MAX = "max"
+
+
+class CatalogMatchSource(StrEnum):
+    """Stored provenance of an org-scoped catalog row's bundled model match."""
+
+    AUTO = "auto"
+    USER = "user"

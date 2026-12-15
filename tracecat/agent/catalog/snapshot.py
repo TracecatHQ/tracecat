@@ -380,7 +380,7 @@ def _lookup_provider_by_base_model(
         return None
     candidates.sort(
         key=lambda p: (
-            0 if is_priceable_rates(p.price) else 1,
+            0 if is_priceable_rates(p.price, model_type=p.facts.type) else 1,
             len(p.provider_model_id or ""),
             p.provider_model_id or "",
         )

@@ -20,7 +20,11 @@ from tracecat.agent.catalog.cloud_matching import (
     strip_derived_catalog_facts,
 )
 from tracecat.agent.catalog.enums import ReasoningLevel
-from tracecat.agent.catalog.server_facts import resolve_catalog_row_facts
+from tracecat.agent.catalog.server_facts import (
+    compute_stored_auto_match,
+    resolve_catalog_row_facts,
+)
+from tracecat.agent.catalog.types import CatalogModelFacts
 from tracecat.agent.gateway_credentials import org_credential_secret_name
 from tracecat.agent.usage.pricing import cost_at_catalog_rates
 from tracecat.agent.usage.types import LLMUsage
@@ -28,6 +32,25 @@ from tracecat.auth.types import Role
 from tracecat.db.models import Organization, OrganizationSecret
 from tracecat.secrets.encryption import encrypt_keyvalues
 from tracecat.secrets.schemas import SecretKeyValue, SecretType
+
+
+def _auto_matched_cloud_facts(
+    model_provider: str,
+    metadata: dict[str, Any],
+    *,
+    model_name: str = "",
+) -> CatalogModelFacts:
+    matched_id, match_source = compute_stored_auto_match(
+        model_provider, model_name, metadata
+    )
+    return resolve_catalog_row_facts(
+        metadata,
+        organization_id="org-1",
+        model_provider=model_provider,
+        model_name=model_name,
+        matched_model_id=matched_id,
+        match_source=match_source,
+    )
 
 
 def test_bedrock_regional_profile_uses_region_price_and_base_limits() -> None:
@@ -43,12 +66,8 @@ def test_bedrock_regional_profile_uses_region_price_and_base_limits() -> None:
     # Cloud prices resolve live from the snapshot instead of being frozen in metadata.
     assert "input_cost_per_token" not in eu
 
-    eu_facts = resolve_catalog_row_facts(
-        eu_meta, organization_id="org-1", model_provider="bedrock"
-    )
-    global_facts = resolve_catalog_row_facts(
-        global_meta, organization_id="org-1", model_provider="bedrock"
-    )
+    eu_facts = _auto_matched_cloud_facts("bedrock", eu_meta)
+    global_facts = _auto_matched_cloud_facts("bedrock", global_meta)
     assert eu_facts.price_rates is not None and global_facts.price_rates is not None
     # Regional Bedrock profiles carry a 10% premium over global profiles.
     assert (
@@ -72,9 +91,7 @@ def test_bedrock_application_profile_arn_resolves_via_foundation_model_id() -> N
         "foundation_model_id": "amazon.nova-2-lite-v1:0",
     }
     enriched = enrich_cloud_catalog_metadata("bedrock", metadata)
-    facts = resolve_catalog_row_facts(
-        metadata, organization_id="org-1", model_provider="bedrock"
-    )
+    facts = _auto_matched_cloud_facts("bedrock", metadata)
 
     assert enriched["base_model"] == "amazon/nova-2-lite"
     assert enriched["max_input_tokens"] > 0
@@ -87,9 +104,7 @@ def test_bedrock_application_profile_arn_resolves_via_foundation_model_id() -> N
 def test_bedrock_unknown_regional_prefix_falls_back_to_foundation_id() -> None:
     metadata = {"inference_profile_id": "ca.amazon.nova-pro-v1:0"}
     enriched = enrich_cloud_catalog_metadata("bedrock", metadata)
-    facts = resolve_catalog_row_facts(
-        metadata, organization_id="org-1", model_provider="bedrock"
-    )
+    facts = _auto_matched_cloud_facts("bedrock", metadata)
 
     assert enriched["base_model"] == "amazon/nova-pro"
     assert enriched["max_input_tokens"] > 0
@@ -116,9 +131,7 @@ def test_vertex_normalizes_and_inherits_limits_levels_and_price(
 ) -> None:
     metadata = {"vertex_model": vertex_model}
     enriched = enrich_cloud_catalog_metadata("vertex_ai", metadata)
-    facts = resolve_catalog_row_facts(
-        metadata, organization_id="org-1", model_provider="vertex_ai"
-    )
+    facts = _auto_matched_cloud_facts("vertex_ai", metadata)
 
     assert enriched["base_model"] == expected_base
     assert enriched["max_input_tokens"] > 0
@@ -136,12 +149,8 @@ def test_azure_ai_and_azure_openai_resolve_including_long_context_tier() -> None
     }
     azure_ai = enrich_cloud_catalog_metadata("azure_ai", azure_ai_meta)
     azure_openai = enrich_cloud_catalog_metadata("azure_openai", azure_openai_meta)
-    azure_ai_facts = resolve_catalog_row_facts(
-        azure_ai_meta, organization_id="org-1", model_provider="azure_ai"
-    )
-    azure_openai_facts = resolve_catalog_row_facts(
-        azure_openai_meta, organization_id="org-1", model_provider="azure_openai"
-    )
+    azure_ai_facts = _auto_matched_cloud_facts("azure_ai", azure_ai_meta)
+    azure_openai_facts = _auto_matched_cloud_facts("azure_openai", azure_openai_meta)
 
     assert azure_ai["base_model"] == "anthropic/claude-sonnet-4-6"
     assert azure_ai["max_input_tokens"] > 0
@@ -167,9 +176,7 @@ def test_azure_ai_and_azure_openai_resolve_including_long_context_tier() -> None
 def test_azure_openai_direct_deployment_name_match_without_probe() -> None:
     metadata = {"deployment_name": "gpt-5.4"}
     enriched = enrich_cloud_catalog_metadata("azure_openai", metadata)
-    facts = resolve_catalog_row_facts(
-        metadata, organization_id="org-1", model_provider="azure_openai"
-    )
+    facts = _auto_matched_cloud_facts("azure_openai", metadata)
 
     assert enriched["base_model"] == "openai/gpt-5.4"
     assert enriched["max_input_tokens"] > 0
@@ -304,9 +311,7 @@ async def test_save_time_bedrock_application_profile_arn_resolves_foundation_mod
     assert resolved == ("foundation_model_id", "amazon.nova-2-lite-v1:0")
     metadata[resolved[0]] = resolved[1]
     enriched = enrich_cloud_catalog_metadata("bedrock", metadata)
-    facts = resolve_catalog_row_facts(
-        metadata, organization_id="org-1", model_provider="bedrock"
-    )
+    facts = _auto_matched_cloud_facts("bedrock", metadata)
     assert enriched["base_model"] == "amazon/nova-2-lite"
     assert "input_cost_per_token" not in enriched
     assert facts.price_rates is not None
@@ -399,11 +404,8 @@ async def test_save_time_azure_openai_deployment_probe(
     enriched = enrich_cloud_catalog_metadata(
         "azure_openai", metadata, model_name=model_name
     )
-    facts = resolve_catalog_row_facts(
-        metadata,
-        organization_id="org-1",
-        model_provider="azure_openai",
-        model_name=model_name or "",
+    facts = _auto_matched_cloud_facts(
+        "azure_openai", metadata, model_name=model_name or ""
     )
     assert enriched["base_model"] == "openai/gpt-5.4"
     assert "input_cost_per_token" not in enriched
@@ -436,36 +438,42 @@ def test_bedrock_us_gov_and_inference_profile_arn_and_stored_base_model_resolve(
     assert arn.facts.reasoning_levels is not None
 
     # Application inference profile ARN with stored base_model inherits reasoning levels.
-    app_arn_facts = resolve_catalog_row_facts(
+    app_arn_facts = _auto_matched_cloud_facts(
+        "bedrock",
         {
             "inference_profile_id": (
                 "arn:aws:bedrock:us-east-1:111111111111:application-inference-profile/abc123"
             ),
             "base_model": "anthropic/claude-sonnet-4-6",
         },
-        organization_id="org-1",
-        model_provider="bedrock",
     )
     assert app_arn_facts.reasoning_levels is not None
     assert ReasoningLevel.HIGH in app_arn_facts.reasoning_levels
 
 
-def test_azure_openai_retarget_to_unresolved_deployment_does_not_fall_back_to_display_name() -> (
-    None
-):
-    # Retargeting an Azure row named "gpt-4o" to an unresolved deployment must leave facts unknown.
+def test_azure_openai_falls_back_to_model_name_when_deployment_name_misses() -> None:
+    # When deployment_name misses azure.json, model_name provides a fallback match.
+    fallback = resolve_cloud_model_profile(
+        "azure_openai",
+        {"deployment_name": "unmapped-custom-deployment"},
+        model_name="gpt-4o",
+    )
+    assert fallback is not None
+    assert fallback.base_model == "openai/gpt-4o"
+
+    # When both deployment_name and model_name are unrecognized, facts stay unknown.
     assert (
         resolve_cloud_model_profile(
             "azure_openai",
             {"deployment_name": "unmapped-custom-deployment"},
-            model_name="gpt-4o",
+            model_name="unmapped-custom-model",
         )
         is None
     )
     enriched = enrich_cloud_catalog_metadata(
         "azure_openai",
         {"deployment_name": "unmapped-custom-deployment"},
-        model_name="gpt-4o",
+        model_name="unmapped-custom-model",
     )
     assert "input_cost_per_token" not in enriched
     assert "reasoning_levels" not in enriched
@@ -478,9 +486,7 @@ def test_enriched_cloud_row_preserves_provider_specific_limits_over_base_model()
     deepseek_meta = enrich_cloud_catalog_metadata(
         "bedrock", {"model_id": "deepseek.v3-v1:0"}
     )
-    deepseek_facts = resolve_catalog_row_facts(
-        deepseek_meta, organization_id="org-1", model_provider="bedrock"
-    )
+    deepseek_facts = _auto_matched_cloud_facts("bedrock", deepseek_meta)
     assert deepseek_meta["base_model"] == "deepseek/deepseek-v3.1"
     assert deepseek_facts.max_input_tokens == 163_840
     assert deepseek_facts.max_output_tokens == 81_920
@@ -489,9 +495,7 @@ def test_enriched_cloud_row_preserves_provider_specific_limits_over_base_model()
     qwen_meta = enrich_cloud_catalog_metadata(
         "bedrock", {"model_id": "qwen.qwen3-32b-v1:0"}
     )
-    qwen_facts = resolve_catalog_row_facts(
-        qwen_meta, organization_id="org-1", model_provider="bedrock"
-    )
+    qwen_facts = _auto_matched_cloud_facts("bedrock", qwen_meta)
     assert qwen_meta["base_model"] == "alibaba/qwen3-32b"
     assert qwen_facts.max_input_tokens == 32_768
     assert qwen_facts.max_output_tokens == 16_384

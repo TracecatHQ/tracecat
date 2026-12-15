@@ -149,7 +149,7 @@ class AgentUsageService(BaseWorkspaceService):
                     AgentCatalog.model_name,
                     AgentCatalog.model_metadata,
                     AgentCatalog.matched_model_id,
-                    AgentCatalog.match_suggestions_dismissed,
+                    AgentCatalog.match_source,
                 ).where(
                     AgentCatalog.id == catalog_id,
                     or_(
@@ -167,7 +167,7 @@ class AgentUsageService(BaseWorkspaceService):
             model_name,
             metadata,
             matched_model_id,
-            match_suggestions_dismissed,
+            match_source,
         ) = row
         facts = resolve_catalog_row_facts(
             metadata,
@@ -175,7 +175,7 @@ class AgentUsageService(BaseWorkspaceService):
             model_provider=model_provider,
             model_name=model_name,
             matched_model_id=matched_model_id,
-            match_suggestions_dismissed=match_suggestions_dismissed,
+            match_source=match_source,
         )
         return (
             None

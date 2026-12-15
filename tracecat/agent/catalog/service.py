@@ -4,7 +4,7 @@ from collections.abc import Collection, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any, Literal, TypedDict
+from typing import Any, Literal, NotRequired, TypedDict
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -24,10 +24,12 @@ from tracecat.agent.bedrock import (
 )
 from tracecat.agent.catalog.cloud_matching import enrich_cloud_catalog_metadata
 from tracecat.agent.catalog.cloud_resolution import clear_stale_cloud_target_keys
+from tracecat.agent.catalog.enums import CatalogMatchSource
 from tracecat.agent.catalog.lifecycle import read_platform_model_lifecycle
 from tracecat.agent.catalog.schemas import AgentCatalogRead
 from tracecat.agent.catalog.server_facts import (
     STANDARD_SERVER_FACT_KEYS,
+    compute_stored_auto_match,
     decode_discovered_model_metadata,
 )
 from tracecat.agent.catalog.types import ModelKey, ModelLifecycle, ModelReplacement
@@ -57,6 +59,8 @@ class _CatalogRowValues(TypedDict):
     model_provider: str
     model_name: str
     model_metadata: dict[str, Any]
+    matched_model_id: NotRequired[str | None]
+    match_source: NotRequired[str | None]
     last_refreshed_at: datetime
 
 
@@ -632,14 +636,39 @@ class AgentCatalogService(BaseService):
     ) -> AgentCatalogRead:
         """Insert or update one catalog row."""
         now = datetime.now(UTC)
+        stored_metadata = metadata or {}
+        if org_id is not None:
+            matched_model_id, match_source = compute_stored_auto_match(
+                model_provider, model_name, stored_metadata
+            )
+        else:
+            matched_model_id, match_source = None, None
         stmt = insert(AgentCatalog).values(
             organization_id=org_id,
             custom_provider_id=custom_provider_id,
             model_provider=model_provider,
             model_name=model_name,
-            model_metadata=metadata or {},
+            model_metadata=stored_metadata,
+            matched_model_id=matched_model_id,
+            match_source=match_source,
             last_refreshed_at=now,
         )
+        update_fields: dict[str, Any] = {
+            "model_metadata": stmt.excluded.model_metadata,
+            "last_refreshed_at": stmt.excluded.last_refreshed_at,
+        }
+        if org_id is not None:
+            is_user_override = (
+                AgentCatalog.match_source == CatalogMatchSource.USER.value
+            )
+            update_fields["matched_model_id"] = sa.case(
+                (is_user_override, AgentCatalog.matched_model_id),
+                else_=stmt.excluded.matched_model_id,
+            )
+            update_fields["match_source"] = sa.case(
+                (is_user_override, AgentCatalog.match_source),
+                else_=stmt.excluded.match_source,
+            )
         stmt = stmt.on_conflict_do_update(
             index_elements=[
                 "organization_id",
@@ -647,10 +676,7 @@ class AgentCatalogService(BaseService):
                 "model_provider",
                 "model_name",
             ],
-            set_={
-                "model_metadata": stmt.excluded.model_metadata,
-                "last_refreshed_at": stmt.excluded.last_refreshed_at,
-            },
+            set_=update_fields,
         ).returning(AgentCatalog)
         row = (await self.session.execute(stmt)).scalar_one()
         await self.session.commit()
@@ -676,12 +702,17 @@ class AgentCatalogService(BaseService):
         stored_metadata = enrich_cloud_catalog_metadata(
             model_provider, metadata or {}, model_name=model_name
         )
+        matched_model_id, match_source = compute_stored_auto_match(
+            model_provider, model_name, stored_metadata
+        )
         row = AgentCatalog(
             organization_id=org_id,
             custom_provider_id=None,
             model_provider=model_provider,
             model_name=model_name,
             model_metadata=stored_metadata,
+            matched_model_id=matched_model_id,
+            match_source=match_source,
             last_refreshed_at=now,
         )
         self.session.add(row)
@@ -735,6 +766,10 @@ class AgentCatalogService(BaseService):
             model_name=row.model_name,
         )
         row.model_metadata = merged_metadata
+        if row.match_source != CatalogMatchSource.USER.value:
+            row.matched_model_id, row.match_source = compute_stored_auto_match(
+                row.model_provider, row.model_name, merged_metadata
+            )
         row.last_refreshed_at = datetime.now(UTC)
         await self.session.commit()
         await self.session.refresh(row)
@@ -782,6 +817,9 @@ class AgentCatalogService(BaseService):
             if not isinstance(model_name, str):
                 continue
             raw_metadata = decode_discovered_model_metadata(raw)
+            matched_model_id, match_source = compute_stored_auto_match(
+                model_provider, model_name, raw_metadata
+            )
             values.append(
                 {
                     "organization_id": org_id,
@@ -789,6 +827,8 @@ class AgentCatalogService(BaseService):
                     "model_provider": model_provider,
                     "model_name": model_name,
                     "model_metadata": raw_metadata,
+                    "matched_model_id": matched_model_id,
+                    "match_source": match_source,
                     "last_refreshed_at": now,
                 }
             )
@@ -817,7 +857,16 @@ class AgentCatalogService(BaseService):
                 )
             else:
                 updated_metadata = stmt.excluded.model_metadata
-            # Discovery never auto-links or overwrites user-confirmed/cleared matches.
+            # Discovery refreshes stored auto-matches, but never overwrites
+            # user-pinned or user-cleared rows (or rows whose probe failed).
+            preserve_match: Any = (
+                AgentCatalog.match_source == CatalogMatchSource.USER.value
+            )
+            if preserve_facts_for:
+                preserve_match = sa.or_(
+                    preserve_match,
+                    AgentCatalog.model_name.in_(preserve_facts_for),
+                )
             stmt = stmt.on_conflict_do_update(
                 index_elements=[
                     "organization_id",
@@ -827,6 +876,14 @@ class AgentCatalogService(BaseService):
                 ],
                 set_={
                     "model_metadata": updated_metadata,
+                    "matched_model_id": sa.case(
+                        (preserve_match, AgentCatalog.matched_model_id),
+                        else_=stmt.excluded.matched_model_id,
+                    ),
+                    "match_source": sa.case(
+                        (preserve_match, AgentCatalog.match_source),
+                        else_=stmt.excluded.match_source,
+                    ),
                     "last_refreshed_at": stmt.excluded.last_refreshed_at,
                 },
             )
@@ -910,6 +967,10 @@ class AgentCatalogService(BaseService):
             row.model_metadata = enrich_cloud_catalog_metadata(
                 "bedrock", metadata, model_name=row.model_name
             )
+            if row.match_source != CatalogMatchSource.USER.value:
+                row.matched_model_id, row.match_source = compute_stored_auto_match(
+                    "bedrock", row.model_name, row.model_metadata
+                )
             row.last_refreshed_at = now
 
         for model in models:
@@ -919,15 +980,21 @@ class AgentCatalogService(BaseService):
             raw_metadata = model.to_metadata(
                 subscription or {"status": "unknown", "checked_at": now.isoformat()}
             )
+            enriched_metadata = enrich_cloud_catalog_metadata(
+                "bedrock", raw_metadata, model_name=model.model_name
+            )
+            matched_model_id, match_source = compute_stored_auto_match(
+                "bedrock", model.model_name, enriched_metadata
+            )
             self.session.add(
                 AgentCatalog(
                     organization_id=org_id,
                     custom_provider_id=None,
                     model_provider="bedrock",
                     model_name=model.model_name,
-                    model_metadata=enrich_cloud_catalog_metadata(
-                        "bedrock", raw_metadata, model_name=model.model_name
-                    ),
+                    model_metadata=enriched_metadata,
+                    matched_model_id=matched_model_id,
+                    match_source=match_source,
                     last_refreshed_at=now,
                 )
             )
@@ -954,4 +1021,44 @@ class AgentCatalogService(BaseService):
             row.model_metadata = enrich_cloud_catalog_metadata(
                 "bedrock", metadata, model_name=row.model_name
             )
+            if row.match_source != CatalogMatchSource.USER.value:
+                row.matched_model_id, row.match_source = compute_stored_auto_match(
+                    "bedrock", row.model_name, row.model_metadata
+                )
         await self.session.commit()
+
+    async def sync_auto_matched_org_rows(self) -> int:
+        """Recompute stored auto-matches for org rows without a user override.
+
+        Runs at startup after the bundled platform catalog snapshot loads so
+        new or updated snapshot entries backfill unmatched rows and repair
+        stale ``match_source='auto'`` targets. Rows with
+        ``match_source='user'`` (both pinned overrides and cleared no-price
+        rows) are never modified.
+        """
+        result = await self.session.execute(
+            select(AgentCatalog).where(
+                AgentCatalog.organization_id.is_not(None),
+                AgentCatalog.match_source.is_distinct_from(
+                    CatalogMatchSource.USER.value
+                ),
+            )
+        )
+        rows = result.scalars().all()
+        updated = 0
+        for row in rows:
+            matched_model_id, match_source = compute_stored_auto_match(
+                row.model_provider,
+                row.model_name,
+                row.model_metadata or {},
+            )
+            if (
+                row.matched_model_id != matched_model_id
+                or row.match_source != match_source
+            ):
+                row.matched_model_id = matched_model_id
+                row.match_source = match_source
+                updated += 1
+        if updated:
+            await self.session.commit()
+        return updated

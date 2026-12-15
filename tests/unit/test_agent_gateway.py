@@ -1194,7 +1194,10 @@ def test_bedrock_claude_with_unknown_reasoning_levels_strips_thinking(
 
 
 def test_bedrock_govcloud_and_stored_base_model_facts_keep_thinking() -> None:
-    from tracecat.agent.catalog.server_facts import resolve_catalog_row_facts
+    from tracecat.agent.catalog.server_facts import (
+        compute_stored_auto_match,
+        resolve_catalog_row_facts,
+    )
 
     gov_data: dict[str, Any] = {
         "model": "bedrock/us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0",
@@ -1207,10 +1210,17 @@ def test_bedrock_govcloud_and_stored_base_model_facts_keep_thinking() -> None:
     assert gov_data["output_config"] == {"effort": "high"}
 
     app_arn = "arn:aws:bedrock:us-east-1:111111111111:application-inference-profile/abc"
+    app_arn_meta = {
+        "inference_profile_id": app_arn,
+        "base_model": "anthropic/claude-sonnet-4-6",
+    }
+    matched_id, match_source = compute_stored_auto_match("bedrock", "", app_arn_meta)
     facts = resolve_catalog_row_facts(
-        {"inference_profile_id": app_arn, "base_model": "anthropic/claude-sonnet-4-6"},
+        app_arn_meta,
         organization_id="org-1",
         model_provider="bedrock",
+        matched_model_id=matched_id,
+        match_source=match_source,
     )
     arn_data: dict[str, Any] = {
         "model": f"bedrock/{app_arn}",

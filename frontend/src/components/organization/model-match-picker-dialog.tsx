@@ -33,7 +33,6 @@ export type CatalogMatchFields = Pick<
   AgentCatalogRead,
   | "organization_id"
   | "matched_model_id"
-  | "match_suggestions_dismissed"
   | "matched_entry"
   | "match_source"
   | "override_unavailable"
@@ -46,7 +45,6 @@ export function pickCatalogMatchFields(
   return {
     organization_id: entry.organization_id,
     matched_model_id: entry.matched_model_id,
-    match_suggestions_dismissed: entry.match_suggestions_dismissed,
     matched_entry: entry.matched_entry,
     match_source: entry.match_source,
     override_unavailable: entry.override_unavailable,
@@ -112,6 +110,9 @@ export function formatMatchPricingSummary(
   const outputRate = formatRatePerMillion(candidate.output_cost_per_token)
   if (inputRate && outputRate) {
     return `est. ${inputRate} in / ${outputRate} out per 1M`
+  }
+  if (inputRate) {
+    return `est. ${inputRate} in per 1M`
   }
   return "No price"
 }
@@ -253,10 +254,11 @@ export function ModelMatchStatusRow({
   const source = model.match_source ?? "none"
   const activeEntry = model.matched_entry ?? null
   const isOverrideUnavailable = model.override_unavailable === true
-  const isClearedByUser = source === "user" && activeEntry === null
+  const isClearedByUser =
+    source === "user" && activeEntry === null && !isOverrideUnavailable
   const canClear =
     onClearMatch !== undefined &&
-    (activeEntry !== null || model.matched_model_id != null)
+    (activeEntry !== null || isOverrideUnavailable)
 
   function renderStatusLabel() {
     if (isOverrideUnavailable) {
@@ -265,17 +267,7 @@ export function ModelMatchStatusRow({
           <span className="text-amber-600 dark:text-amber-400">
             Your match is no longer in the catalog
           </span>
-          {activeEntry ? (
-            <span>
-              · Auto-matched:{" "}
-              <span className="font-medium text-foreground">
-                {getMatchCandidateLabel(activeEntry)}
-              </span>{" "}
-              · {formatMatchPricingSummary(activeEntry)}
-            </span>
-          ) : (
-            <span>· Unmatched · No price</span>
-          )}
+          <span>· No price</span>
         </span>
       )
     }
@@ -451,7 +443,7 @@ function PickerBody({
   const activeMatchId = activeEntry?.match_id ?? null
   const showUnavailableBanner =
     data?.override_unavailable ?? isOverrideUnavailable
-  const canClear = activeEntry !== null || entry.matched_model_id != null
+  const canClear = activeEntry !== null || showUnavailableBanner
 
   const providerOptions = useMemo<ProviderRailOption[]>(() => {
     const grouped = new Map<string, ProviderRailOption>()
@@ -672,10 +664,8 @@ function PickerBody({
       <DialogBody className="gap-0 p-0">
         {showUnavailableBanner ? (
           <div className="shrink-0 border-b px-4 py-2 text-xs text-amber-600 dark:text-amber-400">
-            Your match is no longer in the catalog.
-            {activeEntry
-              ? ` Falling back to ${getMatchCandidateLabel(activeEntry)}.`
-              : " Pick a replacement or clear it."}
+            Your match is no longer in the catalog. Pick a replacement or clear
+            it.
           </div>
         ) : null}
 

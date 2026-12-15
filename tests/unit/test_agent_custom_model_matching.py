@@ -12,6 +12,8 @@ from tracecat.agent.catalog.custom_matching import (
 from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.catalog.reasoning import reads_anthropic_thinking
 from tracecat.agent.catalog.server_facts import (
+    compute_auto_model_match,
+    compute_stored_auto_match,
     extract_server_reported_facts,
     resolve_catalog_model_match,
     resolve_catalog_row_facts,
@@ -22,6 +24,8 @@ from tracecat.agent.catalog.snapshot import (
     resolve_match_target_profile,
 )
 from tracecat.agent.provider.discovery import enrich_discovered_gateway_models
+from tracecat.agent.usage.pricing import cost_at_catalog_rates, is_priceable_rates
+from tracecat.agent.usage.types import LLMUsage
 
 
 def test_openrouter_slug_auto_matches_without_admin_input() -> None:
@@ -36,11 +40,21 @@ def test_openrouter_slug_auto_matches_without_admin_input() -> None:
     assert profile.provider_slug == "openrouter"
     assert tier == "reference_host"
 
+    matched_id, match_source = compute_stored_auto_match(
+        "openrouter",
+        "anthropic/claude-sonnet-4.6",
+        {"id": "anthropic/claude-sonnet-4.6"},
+    )
+    assert matched_id == profile.stored_override_key
+    assert match_source == "auto"
+
     facts = resolve_catalog_row_facts(
         {"id": "anthropic/claude-sonnet-4.6"},
         organization_id="org-1",
         model_provider="openrouter",
         model_name="anthropic/claude-sonnet-4.6",
+        matched_model_id=matched_id,
+        match_source=match_source,
     )
     assert facts.max_input_tokens is not None and facts.max_input_tokens >= 200_000
     assert facts.max_output_tokens is not None and facts.max_output_tokens > 0
@@ -59,11 +73,14 @@ def test_vllm_root_hf_repo_auto_matches_base_model() -> None:
     profile, _ = auto
     assert profile.base_model == "alibaba/qwen3-32b"
 
+    matched_id, match_source = compute_stored_auto_match("vllm", "prod-qwen", metadata)
     facts = resolve_catalog_row_facts(
         metadata,
         organization_id="org-1",
         model_provider="vllm",
         model_name="prod-qwen",
+        matched_model_id=matched_id,
+        match_source=match_source,
     )
     assert facts.max_input_tokens == 32_768
     assert facts.max_output_tokens == 16_384
@@ -83,11 +100,14 @@ def test_vllm_recognized_root_takes_precedence_over_compatibility_alias() -> Non
     assert candidates[0].match_id == auto[0].match_id
     assert all(c.base_model != "openai/gpt-4o" for c in candidates)
 
+    matched_id, match_source = compute_stored_auto_match("vllm", "gpt-4o", metadata)
     facts = resolve_catalog_row_facts(
         metadata,
         organization_id="org-1",
         model_provider="vllm",
         model_name="gpt-4o",
+        matched_model_id=matched_id,
+        match_source=match_source,
     )
     assert facts.supports_reasoning is True
     assert facts.reasoning_levels != (ReasoningLevel.OFF,)
@@ -636,7 +656,16 @@ def test_top_suggestion_and_provider_search_query() -> None:
             "openrouter",
             id="openrouter-exact-provider",
         ),
-        # Unmatched tier: internal aliases, retargeted unknown Azure deployments, unsized Ollama
+        # Azure OpenAI falls back to model_name when deployment_name does not resolve.
+        pytest.param(
+            "azure_openai",
+            "gpt-4o",
+            {"deployment_name": "unmapped-custom-deployment"},
+            "cloud_exact",
+            "azure",
+            id="azure-deployment-miss-falls-back-to-model-name",
+        ),
+        # Unmatched tier: internal aliases, unmapped Azure deployments+names, unsized Ollama
         pytest.param(
             "litellm",
             "my-internal-finetune",
@@ -647,11 +676,11 @@ def test_top_suggestion_and_provider_search_query() -> None:
         ),
         pytest.param(
             "azure_openai",
-            "gpt-4o",
+            "custom-internal-name",
             {"deployment_name": "unmapped-custom-deployment"},
             "unmatched",
             None,
-            id="retargeted-azure-deployment-unmatched",
+            id="unmapped-azure-deployment-and-name-unmatched",
         ),
         pytest.param(
             "ollama",
@@ -670,9 +699,8 @@ def test_resolution_chain_synthetic_name_shapes_and_tiers(
     expected_tier: str,
     expected_slug: str | None,
 ) -> None:
-    resolution = resolve_catalog_model_match(
+    resolution = compute_auto_model_match(
         metadata,
-        organization_id="org-1",
         model_provider=provider,
         model_name=model_name,
     )
@@ -688,9 +716,8 @@ def test_resolution_chain_synthetic_name_shapes_and_tiers(
 
 def test_auto_match_never_picks_arbitrary_reseller() -> None:
     # A model served only by Tier 3 resellers (no origin lab or reference host) stays unmatched.
-    resolution = resolve_catalog_model_match(
+    resolution = compute_auto_model_match(
         {},
-        organization_id="org-1",
         model_provider="litellm",
         model_name="deepseek-v4-flash",
     )
@@ -705,7 +732,7 @@ def test_auto_match_never_picks_arbitrary_reseller() -> None:
         }
 
 
-def test_stable_override_key_survives_provider_model_id_churn_and_falls_back_when_dropped() -> (
+def test_stable_override_key_survives_provider_model_id_churn_and_leaves_broken_override_unpriced() -> (
     None
 ):
     profile = resolve_match_target_profile("anthropic:claude-opus-4-6")
@@ -728,24 +755,50 @@ def test_stable_override_key_survives_provider_model_id_churn_and_falls_back_whe
     assert churned.provider_slug == "anthropic"
     assert churned.base_model == "anthropic/claude-opus-4-6"
 
-    # If the overridden provider/model is completely gone from the snapshot, fall back to
-    # auto-match and flag override_unavailable=True.
-    dropped = resolve_catalog_model_match(
-        {},
+    # Option B: when a user override target disappears from the snapshot, keep the row
+    # unpriced (no read-time auto-match) and flag override_unavailable=True.
+    dropped_user = resolve_catalog_model_match(
         organization_id="org-1",
         model_provider="litellm",
         model_name="claude-opus-4-6",
         matched_model_id="retired-provider|anthropic/claude-opus-4-6|gone-id",
+        match_source="user",
     )
-    assert dropped.override_unavailable is True
-    assert dropped.source == "auto"
-    assert dropped.tier == "origin_lab"
-    assert dropped.profile is not None
-    assert dropped.profile.provider_slug == "anthropic"
+    assert dropped_user.override_unavailable is True
+    assert dropped_user.source == "user"
+    assert dropped_user.tier == "unmatched"
+    assert dropped_user.profile is None
+
+    # A stale stored auto-match waits for startup/refresh sync and does not auto-match on read.
+    dropped_auto = resolve_catalog_model_match(
+        organization_id="org-1",
+        model_provider="litellm",
+        model_name="claude-opus-4-6",
+        matched_model_id="retired-provider|anthropic/claude-opus-4-6|gone-id",
+        match_source="auto",
+    )
+    assert dropped_auto.override_unavailable is False
+    assert dropped_auto.source == "none"
+    assert dropped_auto.profile is None
+
+    # Unmatched (None, None) never auto-matches on read.
+    unmatched_read = resolve_catalog_model_match(
+        organization_id="org-1",
+        model_provider="litellm",
+        model_name="claude-opus-4-6",
+        matched_model_id=None,
+        match_source=None,
+    )
+    assert unmatched_read.profile is None
+    assert unmatched_read.source == "none"
 
 
-def test_resolve_catalog_row_facts_auto_matches_overrides_and_clears() -> None:
-    # Auto-matched custom row applies origin-lab pricing immediately while server limit wins.
+def test_resolve_catalog_row_facts_uses_stored_match_overrides_clears_and_embedding_pricing() -> (
+    None
+):
+    # Stored auto-match applies origin-lab pricing immediately while server limit wins.
+    matched_id, match_source = compute_stored_auto_match("vllm", "gpt-5.4", {})
+    assert match_source == "auto"
     auto_facts = resolve_catalog_row_facts(
         {
             "id": "gpt-5.4",
@@ -756,6 +809,8 @@ def test_resolve_catalog_row_facts_auto_matches_overrides_and_clears() -> None:
         organization_id="org-1",
         model_provider="vllm",
         model_name="gpt-5.4",
+        matched_model_id=matched_id,
+        match_source=match_source,
     )
     openai_profile = resolve_match_target_profile("openai:gpt-5.4")
     assert openai_profile is not None and openai_profile.price is not None
@@ -774,12 +829,12 @@ def test_resolve_catalog_row_facts_auto_matches_overrides_and_clears() -> None:
         model_provider="vllm",
         model_name="gpt-5.4",
         matched_model_id=None,
-        match_suggestions_dismissed=True,
+        match_source="user",
     )
     assert cleared_facts.price_rates is None
     assert cleared_facts.max_input_tokens == 100_000
 
-    # Unmatched row with no auto-match is unpriced even when server metadata has rate keys.
+    # Unmatched row with no stored match is unpriced even when server metadata has rate keys.
     unmatched = resolve_catalog_row_facts(
         {
             "id": "internal-finetune-v1",
@@ -794,16 +849,44 @@ def test_resolve_catalog_row_facts_auto_matches_overrides_and_clears() -> None:
     assert unmatched.price_rates is None
     assert unmatched.max_input_tokens == 100_000
 
-    # A vanished override on an unrecognized model leaves no price or target model.
+    # A vanished user override leaves no price or target model (never auto-matches on read).
     vanished = resolve_catalog_row_facts(
-        {"id": "internal-finetune-v1", "input_cost_per_token": 0.5},
+        {"id": "claude-opus-4-6", "input_cost_per_token": 0.5},
         organization_id="org-1",
         model_provider="vllm",
-        model_name="internal-finetune-v1",
+        model_name="claude-opus-4-6",
         matched_model_id="gone:model",
+        match_source="user",
     )
     assert vanished.price_rates is None
     assert vanished.target_model_name is None
+
+    # Embedding entries with input-only rates are priceable and compute non-null USD cost.
+    emb_matched_id, emb_source = compute_stored_auto_match(
+        "litellm", "text-embedding-3-small", {"mode": "embedding"}
+    )
+    assert emb_matched_id is not None and emb_source == "auto"
+    emb_profile = resolve_match_target_profile(emb_matched_id)
+    assert emb_profile is not None and emb_profile.facts.type == "embedding"
+    assert emb_profile.price is not None
+    assert is_priceable_rates(emb_profile.price, model_type="embedding") is True
+    assert is_priceable_rates(emb_profile.price, model_type="chat") is False
+    emb_candidate = candidate_from_profile(emb_profile)
+    assert emb_candidate.input_cost_per_token is not None
+    assert emb_candidate.output_cost_per_token is None
+    emb_facts = resolve_catalog_row_facts(
+        {"mode": "embedding"},
+        organization_id="org-1",
+        model_provider="litellm",
+        model_name="text-embedding-3-small",
+        matched_model_id=emb_matched_id,
+        match_source=emb_source,
+    )
+    assert emb_facts.price_rates is not None
+    emb_cost = cost_at_catalog_rates(
+        LLMUsage(input_tokens=1_000_000, output_tokens=0), emb_facts.price_rates
+    )
+    assert emb_cost is not None and emb_cost > 0
 
     # Provider-specific overrides carry distinct provider rates and long-context tiers.
     bedrock_profile = resolve_match_target_profile("amazon-bedrock:openai.gpt-5.4")
@@ -815,11 +898,12 @@ def test_resolve_catalog_row_facts_auto_matches_overrides_and_clears() -> None:
         model_provider="custom-model-provider",
         model_name="corp-gpt54",
         matched_model_id="amazon-bedrock:openai.gpt-5.4",
+        match_source="user",
     )
     assert bedrock_facts.price_rates == dict(bedrock_profile.price)
     assert bedrock_facts.max_input_tokens == 100_000
 
-    # Platform rows price from validated metadata rates; cloud rows resolve live from snapshot.
+    # Platform rows price from validated metadata rates; unmatched cloud rows stay unpriced.
     platform_facts = resolve_catalog_row_facts(
         {"input_cost_per_token": 1e-6, "output_cost_per_token": 2e-6},
         organization_id=None,
@@ -909,6 +993,29 @@ def test_unpriceable_multi_threshold_entry_shows_no_price_and_resolves_no_rates(
         matched_model_id=profile.match_id,
     )
     assert facts.price_rates is None
+
+
+def test_separate_reasoning_token_rate_entry_is_left_unpriced() -> None:
+    profile = resolve_match_target_profile("alibaba:qwen-plus")
+    assert profile is not None
+    assert profile.price is not None
+    assert "output_cost_per_reasoning_token" in profile.price
+    assert is_priceable_rates(profile.price, model_type=profile.facts.type) is False
+
+    candidate = candidate_from_profile(profile, score=1.0)
+    assert candidate.input_cost_per_token is None
+    assert candidate.output_cost_per_token is None
+    assert candidate.has_long_context_pricing is False
+
+    facts = resolve_catalog_row_facts(
+        {"id": "qwen-plus"},
+        organization_id="org-1",
+        model_provider="custom-model-provider",
+        matched_model_id=profile.stored_override_key,
+        match_source="user",
+    )
+    assert facts.price_rates is None
+    assert facts.max_input_tokens is not None
 
 
 @pytest.mark.parametrize(
@@ -1092,7 +1199,7 @@ def test_server_reported_limits_win_over_matched_base_model() -> None:
         organization_id="org-1",
         model_provider="vllm",
         matched_model_id=None,
-        match_suggestions_dismissed=True,
+        match_source="user",
     )
     assert cleared.max_input_tokens == 32_768
     assert cleared.max_output_tokens is None
@@ -1161,7 +1268,7 @@ def test_server_reported_wins_for_limits_only_and_base_model_wins_for_capabiliti
         organization_id="org-1",
         model_provider="litellm",
         matched_model_id=None,
-        match_suggestions_dismissed=True,
+        match_source="user",
     )
     assert unmatched.max_input_tokens == 8_000
     assert unmatched.supports_reasoning is False

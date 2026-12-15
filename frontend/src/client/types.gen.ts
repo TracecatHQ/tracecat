@@ -468,7 +468,7 @@ export type AgentCatalogRead = {
     [key: string]: unknown
   } | null
   matched_model_id?: string | null
-  match_suggestions_dismissed?: boolean
+  match_source?: MatchSource
   /**
    * Deprecation of a platform model; ``None`` while it is current.
    */
@@ -486,13 +486,9 @@ export type AgentCatalogRead = {
    */
   readonly context_window_warning: ModelContextWindowWarning | null
   /**
-   * Effective active bundled match (user override or automatic match) for an org row.
+   * Effective active bundled match (user override or stored auto match) for an org row.
    */
   readonly matched_entry: ModelMatchCandidateRead | null
-  /**
-   * Provenance of the row's current match state: ``user``, ``auto``, or ``none``.
-   */
-  readonly match_source: MatchSource
   /**
    * True when a stored user override is no longer in the bundled catalog.
    */
@@ -19830,7 +19826,7 @@ export type WorkspaceAgentModelCandidate = {
     [key: string]: unknown
   } | null
   matched_model_id?: string | null
-  match_suggestions_dismissed?: boolean
+  match_source?: MatchSource
   custom_provider_name?: string | null
   /**
    * Deprecation of a platform model; ``None`` while it is current.
@@ -19849,13 +19845,9 @@ export type WorkspaceAgentModelCandidate = {
    */
   readonly context_window_warning: ModelContextWindowWarning | null
   /**
-   * Effective active bundled match (user override or automatic match) for an org row.
+   * Effective active bundled match (user override or stored auto match) for an org row.
    */
   readonly matched_entry: ModelMatchCandidateRead | null
-  /**
-   * Provenance of the row's current match state: ``user``, ``auto``, or ``none``.
-   */
-  readonly match_source: MatchSource
   /**
    * True when a stored user override is no longer in the bundled catalog.
    */
@@ -19894,7 +19886,7 @@ export type WorkspaceAgentModelRead = {
     [key: string]: unknown
   } | null
   matched_model_id?: string | null
-  match_suggestions_dismissed?: boolean
+  match_source?: MatchSource
   custom_provider_name?: string | null
   custom_provider_base_url?: string | null
   /**
@@ -19914,13 +19906,9 @@ export type WorkspaceAgentModelRead = {
    */
   readonly context_window_warning: ModelContextWindowWarning | null
   /**
-   * Effective active bundled match (user override or automatic match) for an org row.
+   * Effective active bundled match (user override or stored auto match) for an org row.
    */
   readonly matched_entry: ModelMatchCandidateRead | null
-  /**
-   * Provenance of the row's current match state: ``user``, ``auto``, or ``none``.
-   */
-  readonly match_source: MatchSource
   /**
    * True when a stored user override is no longer in the bundled catalog.
    */

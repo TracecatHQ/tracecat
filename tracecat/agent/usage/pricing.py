@@ -80,10 +80,24 @@ class _ValidatedRates:
 
 
 def _validated_rates(
-    rates: Mapping[str, Any] | None, *, log_multi_tier: bool = False
+    rates: Mapping[str, Any] | None,
+    *,
+    log_multi_tier: bool = False,
+    allow_input_only: bool = False,
 ) -> _ValidatedRates | None:
-    """Validate base input/output rates and at most one long-context tier."""
+    """Validate base input/output rates and at most one long-context tier.
+
+    Embedding models are billed on input tokens alone, so ``allow_input_only=True``
+    accepts an input rate without an output rate (defaulting output rate to 0).
+    """
     if not rates:
+        return None
+    # Entries with separate reasoning-token pricing cannot be billed accurately
+    # until LLMUsage carries a reasoning-token count breakdown.
+    if any(
+        isinstance(key, str) and key.startswith("output_cost_per_reasoning_token")
+        for key in rates
+    ):
         return None
     tiers = long_context_tiers(rates)
     if len(tiers) > 1:
@@ -95,8 +109,12 @@ def _validated_rates(
         return None
     input_rate = _rate(rates, "input_cost_per_token")
     output_rate = _rate(rates, "output_cost_per_token")
-    if input_rate is None or output_rate is None:
+    if input_rate is None:
         return None
+    if output_rate is None:
+        if not allow_input_only:
+            return None
+        output_rate = Decimal(0)
     return _ValidatedRates(
         input_rate=input_rate,
         output_rate=output_rate,
@@ -106,29 +124,45 @@ def _validated_rates(
     )
 
 
-def is_priceable_rates(rates: Mapping[str, Any] | None) -> bool:
+def is_priceable_rates(
+    rates: Mapping[str, Any] | None, *, model_type: str | None = None
+) -> bool:
     """Whether ``cost_at_catalog_rates`` can price calls from ``rates``.
 
-    Requires both base input and output rates and at most one long-context tier.
+    Chat rows require both base input and output rates (and at most one
+    long-context tier); embedding rows are priceable with an input rate alone.
     """
-    return _validated_rates(rates) is not None
+    return (
+        _validated_rates(rates, allow_input_only=(model_type == "embedding"))
+        is not None
+    )
 
 
-def has_long_context_tier(rates: Mapping[str, Any] | None) -> bool:
+def has_long_context_tier(
+    rates: Mapping[str, Any] | None, *, model_type: str | None = None
+) -> bool:
     """Whether ``rates`` has a single usable long-context pricing tier."""
-    validated = _validated_rates(rates)
+    validated = _validated_rates(rates, allow_input_only=(model_type == "embedding"))
     return validated is not None and validated.long_context_tier is not None
 
 
-def cost_at_catalog_rates(usage: LLMUsage, rates: Mapping[str, Any]) -> Decimal | None:
+def cost_at_catalog_rates(
+    usage: LLMUsage,
+    rates: Mapping[str, Any],
+    *,
+    allow_input_only: bool = False,
+) -> Decimal | None:
     """Price ``usage`` at a catalog row's per-token list rates.
 
     A call whose total input exceeds the row's long-context threshold is priced
     entirely at tier rates, falling back per token type to the base rate. A
-    missing cache rate falls back to the input rate in effect. Rows with more
-    than one threshold, or without both base input and output rates, return None.
+    missing cache rate falls back to the input rate in effect. Chat rows without
+    both base input and output rates, or any row with more than one threshold,
+    return None; pass ``allow_input_only=True`` for embedding rows.
     """
-    validated = _validated_rates(rates, log_multi_tier=True)
+    validated = _validated_rates(
+        rates, log_multi_tier=True, allow_input_only=allow_input_only
+    )
     if validated is None:
         return None
     input_rate = validated.input_rate

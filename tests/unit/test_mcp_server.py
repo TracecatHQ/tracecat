@@ -16439,7 +16439,7 @@ async def test_agent_catalog_model_match_mcp_tools(
         model_name="prod-qwen",
         model_metadata={"max_model_len": 65_536},
         matched_model_id="deepinfra:Qwen/Qwen3-32B",
-        match_suggestions_dismissed=False,
+        match_source="user",
         last_refreshed_at=now,
         created_at=now,
         updated_at=now,
@@ -16452,7 +16452,7 @@ async def test_agent_catalog_model_match_mcp_tools(
         model_name="prod-qwen",
         model_metadata={"max_model_len": 65_536},
         matched_model_id=None,
-        match_suggestions_dismissed=True,
+        match_source="user",
         last_refreshed_at=now,
         created_at=now,
         updated_at=now,
@@ -16485,14 +16485,14 @@ async def test_agent_catalog_model_match_mcp_tools(
         catalog_id=catalog_id, match_id="deepinfra:Qwen/Qwen3-32B", org_id=org_id
     )
     assert set_result.matched_model_id == "deepinfra:Qwen/Qwen3-32B"
-    assert set_result.match_suggestions_dismissed is False
+    assert set_result.match_source == "user"
     assert session.commit.await_count == 1
 
     cleared_result = await _tool(mcp_server.clear_agent_catalog_model_match)(
         catalog_id=catalog_id, org_id=org_id
     )
     assert cleared_result.matched_model_id is None
-    assert cleared_result.match_suggestions_dismissed is True
+    assert cleared_result.match_source == "user"
     assert session.commit.await_count == 2
 
     # Unknown match_id surfaces as ToolError.

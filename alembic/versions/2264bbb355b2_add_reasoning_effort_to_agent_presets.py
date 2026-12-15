@@ -5,8 +5,9 @@ Expand-only:
   (server_default 'high', backfilled to 'off' where enable_thinking is false)
   with a bidirectional trigger keeping enable_thinking and reasoning_effort in
   sync for both old and new writers during rollout.
-- agent_catalog gains matched_model_id and match_suggestions_dismissed
-  so custom-provider models.dev matches persist separately from model_metadata.
+- agent_catalog gains matched_model_id and nullable match_source ('auto'|'user')
+  with CHECK constraints so auto-matches and user overrides persist separately
+  from model_metadata.
 
 Revision ID: 2264bbb355b2
 Revises: c4e7a2d91b05
@@ -90,18 +91,38 @@ def upgrade() -> None:
     )
     op.add_column(
         "agent_catalog",
-        sa.Column(
-            "match_suggestions_dismissed",
-            sa.Boolean(),
-            nullable=False,
-            server_default=sa.false(),
-        ),
+        sa.Column("match_source", sa.String(length=16), nullable=True),
+    )
+    op.create_check_constraint(
+        "match_source_valid",
+        "agent_catalog",
+        "match_source IS NULL OR match_source IN ('auto', 'user')",
+    )
+    op.create_check_constraint(
+        "platform_no_match",
+        "agent_catalog",
+        "organization_id IS NOT NULL OR (matched_model_id IS NULL AND match_source IS NULL)",
+    )
+    op.create_check_constraint(
+        "match_state_valid",
+        "agent_catalog",
+        "(matched_model_id IS NULL AND match_source IS DISTINCT FROM 'auto') "
+        "OR (matched_model_id IS NOT NULL AND length(btrim(matched_model_id)) > 0 AND match_source IS NOT NULL)",
     )
 
 
 def downgrade() -> None:
     op.execute("SET LOCAL lock_timeout = '10s'")
-    op.drop_column("agent_catalog", "match_suggestions_dismissed")
+    op.drop_constraint(
+        op.f("ck_agent_catalog_match_state_valid"), "agent_catalog", type_="check"
+    )
+    op.drop_constraint(
+        op.f("ck_agent_catalog_platform_no_match"), "agent_catalog", type_="check"
+    )
+    op.drop_constraint(
+        op.f("ck_agent_catalog_match_source_valid"), "agent_catalog", type_="check"
+    )
+    op.drop_column("agent_catalog", "match_source")
     op.drop_column("agent_catalog", "matched_model_id")
     for table in SYNC_TABLES:
         op.execute(f"DROP TRIGGER IF EXISTS {SYNC_NAME} ON {table}")

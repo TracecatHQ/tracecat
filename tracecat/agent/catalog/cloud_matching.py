@@ -149,11 +149,10 @@ def _resolve_azure_profile(
         for raw in (
             metadata.get(AZURE_MODEL_ID_METADATA_KEY),
             metadata.get("deployment_name"),
+            model_name,
         ):
             if ref := non_empty_str(raw):
                 candidates.append(ref)
-        if not candidates and (ref := non_empty_str(model_name)):
-            candidates.append(ref)
     for candidate in dict.fromkeys(candidates):
         if match := lookup_provider_profile("azure", candidate):
             return match

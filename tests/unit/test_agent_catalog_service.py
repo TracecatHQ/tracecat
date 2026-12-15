@@ -1487,12 +1487,15 @@ async def test_custom_model_match_lifecycle_and_refresh_preservation(
         )
     ).scalar_one()
 
-    assert or_row.matched_model_id is None
-    assert or_row.match_suggestions_dismissed is False
-    assert vllm_row.matched_model_id is None
-    assert vllm_row.match_suggestions_dismissed is False
+    assert (
+        or_row.matched_model_id
+        == "openrouter|anthropic/claude-sonnet-4-6|anthropic/claude-sonnet-4.6"
+    )
+    assert or_row.match_source == "auto"
+    assert vllm_row.matched_model_id == "openrouter|alibaba/qwen3-32b|qwen/qwen3-32b"
+    assert vllm_row.match_source == "auto"
 
-    # Read schema auto-matches immediately without a confirmation step.
+    # Read schema reflects the stored auto-match immediately without a confirmation step.
     or_read = AgentCatalogRead.model_validate(or_row)
     vllm_read = AgentCatalogRead.model_validate(vllm_row)
     assert or_read.match_source == "auto"
@@ -1523,7 +1526,9 @@ async def test_custom_model_match_lifecycle_and_refresh_preservation(
             catalog_id=vllm_row.id,
             limit=5,
         )
-        assert suggested.matched_model_id is None
+        assert (
+            suggested.matched_model_id == "openrouter|alibaba/qwen3-32b|qwen/qwen3-32b"
+        )
         assert suggested.match_source == "auto"
         assert suggested.cleared_by_user is False
         assert suggested.matched_entry is not None
@@ -1555,7 +1560,7 @@ async def test_custom_model_match_lifecycle_and_refresh_preservation(
             overridden_vllm.matched_model_id
             == "deepinfra|alibaba/qwen3-32b|Qwen/Qwen3-32B"
         )
-        assert overridden_vllm.match_suggestions_dismissed is False
+        assert overridden_vllm.match_source == "user"
         (overridden_vllm_facts,) = await query_selected_model_facts(
             session,
             org_id=svc_organization.id,
@@ -1575,7 +1580,7 @@ async def test_custom_model_match_lifecycle_and_refresh_preservation(
             overridden_or.matched_model_id
             == "anthropic|anthropic/claude-opus-4-6|claude-opus-4-6"
         )
-        assert overridden_or.match_suggestions_dismissed is False
+        assert overridden_or.match_source == "user"
         overridden_read = AgentCatalogRead.model_validate(overridden_or)
         assert overridden_read.match_source == "user"
         assert overridden_read.matched_entry is not None
@@ -1588,7 +1593,7 @@ async def test_custom_model_match_lifecycle_and_refresh_preservation(
             catalog_id=vllm_row.id,
         )
         assert cleared.matched_model_id is None
-        assert cleared.match_suggestions_dismissed is True
+        assert cleared.match_source == "user"
         cleared_read = AgentCatalogRead.model_validate(cleared)
         assert cleared_read.match_source == "user"
         assert cleared_read.matched_entry is None
@@ -1726,12 +1731,68 @@ async def test_custom_model_match_lifecycle_and_refresh_preservation(
     assert (
         or_row.matched_model_id == "anthropic|anthropic/claude-opus-4-6|claude-opus-4-6"
     )
-    assert or_row.match_suggestions_dismissed is False
+    assert or_row.match_source == "user"
 
     assert vllm_row.model_metadata is not None
     assert vllm_row.model_metadata["max_model_len"] == 98_304
     assert vllm_row.matched_model_id is None
-    assert vllm_row.match_suggestions_dismissed is True
+    assert vllm_row.match_source == "user"
+
+    # Startup sync backfills unmatched rows and repairs stale auto matches,
+    # while never touching user overrides (pinned, cleared, or unavailable).
+    backfill_row = AgentCatalog(
+        organization_id=svc_organization.id,
+        model_provider="litellm",
+        model_name="claude-sonnet-4-6",
+        model_metadata={},
+        matched_model_id=None,
+        match_source=None,
+    )
+    stale_auto_row = AgentCatalog(
+        organization_id=svc_organization.id,
+        model_provider="litellm",
+        model_name="gpt-5.4",
+        model_metadata={},
+        matched_model_id="retired|openai/gpt-5.4|gone",
+        match_source="auto",
+    )
+    broken_user_row = AgentCatalog(
+        organization_id=svc_organization.id,
+        model_provider="litellm",
+        model_name="claude-opus-4-6",
+        model_metadata={},
+        matched_model_id="retired|anthropic/claude-opus-4-6|gone",
+        match_source="user",
+    )
+    session.add_all([backfill_row, stale_auto_row, broken_user_row])
+    await session.commit()
+
+    synced_count = await service.sync_auto_matched_org_rows()
+    assert synced_count == 2
+    await session.refresh(backfill_row)
+    await session.refresh(stale_auto_row)
+    await session.refresh(broken_user_row)
+    await session.refresh(or_row)
+    await session.refresh(vllm_row)
+
+    assert (
+        backfill_row.matched_model_id
+        == "anthropic|anthropic/claude-sonnet-4-6|claude-sonnet-4-6"
+    )
+    assert backfill_row.match_source == "auto"
+    assert stale_auto_row.matched_model_id == "openai|openai/gpt-5.4|gpt-5.4"
+    assert stale_auto_row.match_source == "auto"
+    assert broken_user_row.matched_model_id == "retired|anthropic/claude-opus-4-6|gone"
+    assert broken_user_row.match_source == "user"
+    broken_user_read = AgentCatalogRead.model_validate(broken_user_row)
+    assert broken_user_read.override_unavailable is True
+    assert broken_user_read.matched_entry is None
+    assert (
+        or_row.matched_model_id == "anthropic|anthropic/claude-opus-4-6|claude-opus-4-6"
+    )
+    assert or_row.match_source == "user"
+    assert vllm_row.matched_model_id is None
+    assert vllm_row.match_source == "user"
 
     # Cleared row falls back to server-reported max_model_len and has no pricing.
     (cleared_facts, manual_facts) = await query_selected_model_facts(

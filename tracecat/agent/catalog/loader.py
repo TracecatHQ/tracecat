@@ -68,6 +68,10 @@ async def load_platform_catalog_on_startup() -> None:
             upserted = await service.upsert_platform_catalog(
                 get_platform_catalog_models()
             )
-            logger.info(f"Platform catalog loaded: {upserted} models upserted")
+            synced = await service.sync_auto_matched_org_rows()
+            logger.info(
+                f"Platform catalog loaded: {upserted} models upserted, "
+                f"{synced} org model matches synced"
+            )
     except Exception as e:
         logger.error(f"Unexpected error loading platform catalog: {e}")
