@@ -80,6 +80,7 @@ from tracecat.sandbox.exceptions import (
 from tracecat.sandbox.executor import (
     ActionSandboxConfig,
     NsjailExecutor,
+    has_valid_baked_minimal_runner,
     workload_stderr_tail,
 )
 from tracecat.sandbox.networking import gateway_only_network_policy
@@ -321,6 +322,7 @@ class ActionRunner:
         # Track the job directory in a shared container so cleanup still runs if
         # cancellation arrives while preparation is executing in a worker thread.
         job_dir_ref: list[Path] = []
+        rootfs_path = Path(config.TRACECAT__SANDBOX_ROOTFS_PATH)
         minimal_runner_src = Path(__file__).with_name("minimal_runner.py")
 
         try:
@@ -342,16 +344,20 @@ class ActionRunner:
                     timeout + config.TRACECAT__EXECUTOR_SUBPROCESS_STARTUP_GRACE
                 )
 
-                def _prepare_job_dir() -> Path:
+                def _prepare_job_dir() -> tuple[Path, bool]:
                     created = Path(tempfile.mkdtemp(prefix="tracecat_action_"))
                     job_dir_ref.append(created)
                     input_json = to_json(payload)
                     (created / "input.json").write_bytes(input_json)
-                    shutil.copy2(minimal_runner_src, created / "minimal_runner.py")
-                    return created
+                    use_baked = has_valid_baked_minimal_runner(
+                        rootfs_path, minimal_runner_src
+                    )
+                    if not use_baked:
+                        shutil.copy2(minimal_runner_src, created / "minimal_runner.py")
+                    return created, use_baked
 
                 try:
-                    job_dir = await run_blocking_rejoin_on_cancel(
+                    job_dir, use_baked_runner = await run_blocking_rejoin_on_cancel(
                         _prepare_job_dir,
                         executor=get_blocking_io_executor(),
                     )
@@ -425,6 +431,7 @@ class ActionRunner:
                         timeout_seconds=math.ceil(hard_timeout),
                     ),
                     timeout_seconds=hard_timeout,
+                    use_baked_runner=use_baked_runner,
                 )
 
                 logger.debug(
@@ -442,7 +449,9 @@ class ActionRunner:
                 raise SandboxInfrastructureError(
                     "Sandbox cgroup v2 delegation is unavailable"
                 ) from exc
-            executor = NsjailExecutor(cgroup_mount=cgroup_mount)
+            executor = NsjailExecutor(
+                rootfs_path=str(rootfs_path), cgroup_mount=cgroup_mount
+            )
             result = await executor.execute_action(job_dir, sandbox_config)
             elapsed_ms = (time.monotonic() - start_time) * 1000
             logger.info(
