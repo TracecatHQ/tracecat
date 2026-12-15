@@ -392,7 +392,10 @@ async def test_unusable_bound_key_raises_instead_of_falling_back(
     encrypted = _encrypt({}) if stored == "empty" else _encrypt(_values("x"), lost_key)
     await _bound_key(session, svc_workspace, encrypted, preset=preset)
 
-    with pytest.raises(AgentProviderCredentialsNotFoundError, match="openai key"):
+    with pytest.raises(
+        AgentProviderCredentialsNotFoundError,
+        match="openai key.*Ask an organization admin",
+    ):
         await resolve_provider_credentials(
             session,
             role=role,
@@ -617,7 +620,9 @@ async def test_catalog_run_with_fallback_off_never_uses_the_legacy_secret(
     row = await _catalog_row(session, svc_workspace)
     await _given(session, svc_workspace, None, {"workspace_secret", "fallback_off"})
 
-    with pytest.raises(AgentProviderKeyRequiredError):
+    with pytest.raises(
+        AgentProviderKeyRequiredError, match="Ask an organization admin"
+    ):
         await resolve_provider_credentials(
             session,
             role=role,

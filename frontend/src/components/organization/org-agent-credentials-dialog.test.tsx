@@ -241,4 +241,39 @@ describe("AgentCredentialsForm workload identity", () => {
       )
     ).toBeInTheDocument()
   })
+
+  it("saves a named key through onSave, keeping blank values", async () => {
+    const onSave = jest.fn().mockResolvedValue(undefined)
+
+    render(
+      <AgentCredentialsForm
+        layout="inline"
+        provider="openai"
+        providerConfigured={false}
+        onSuccess={jest.fn()}
+        onSave={onSave}
+        valuesOptional
+        initialAuthMethod="workload_identity"
+      />
+    )
+
+    const inputs = screen.getAllByPlaceholderText(
+      "Leave blank to keep the current value"
+    )
+    expect(inputs).toHaveLength(2)
+    fireEvent.change(inputs[1], { target: { value: "sa_2" } })
+    fireEvent.click(screen.getByRole("button", { name: "Save credentials" }))
+
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledWith({
+        credentials: {
+          OPENAI_IDENTITY_PROVIDER_ID: "",
+          OPENAI_SERVICE_ACCOUNT_ID: "sa_2",
+        },
+        authMethod: "workload_identity",
+      })
+    })
+    expect(mockCreateProviderCredentials).not.toHaveBeenCalled()
+    expect(mockUpdateProviderCredentials).not.toHaveBeenCalled()
+  })
 })

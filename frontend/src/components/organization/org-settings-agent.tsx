@@ -50,6 +50,11 @@ import {
   useCatalogModelMatch,
 } from "@/components/organization/model-match-picker-dialog"
 import { AgentCredentialsDialog } from "@/components/organization/org-agent-credentials-dialog"
+import {
+  AllKeysView,
+  ProviderKeysSection,
+  useProviderKeyData,
+} from "@/components/organization/org-agent-provider-keys-panel"
 import { getProviderIconId } from "@/components/organization/org-settings-agent-utils"
 import {
   RbacListContainer,
@@ -504,6 +509,12 @@ function BedrockSubscriptionBadge({
     </Badge>
   )
 }
+
+/** What the providers rail has selected. */
+type RailSelection =
+  | { kind: "all-keys" }
+  | { kind: "provider"; id: string }
+  | { kind: "source"; id: string }
 
 interface BuiltInProviderConnection {
   provider: string
@@ -2175,7 +2186,12 @@ export function OrgSettingsAgentForm() {
     useState<AgentCustomProviderRead | null>(null)
   const [deletingProvider, setDeletingProvider] =
     useState<AgentCustomProviderRead | null>(null)
-  const [expandedProvider, setExpandedProvider] = useState<string | null>(null)
+  // The provider panel starts expanded; this holds the one the user collapsed.
+  const [collapsedProvider, setCollapsedProvider] = useState<string | null>(
+    null
+  )
+  const [selection, setSelection] = useState<RailSelection | null>(null)
+  const providerKeyData = useProviderKeyData()
   const [customProviderDialogOpen, setCustomProviderDialogOpen] =
     useState(false)
   const [cloudModelDialog, setCloudModelDialog] = useState<{
@@ -2881,6 +2897,21 @@ export function OrgSettingsAgentForm() {
     }
   }
 
+  const firstProvider = builtInProviders[0]
+  let railSelection: RailSelection = { kind: "all-keys" }
+  if (selection) {
+    railSelection = selection
+  } else if (firstProvider) {
+    railSelection = { kind: "provider", id: firstProvider.provider }
+  }
+  const selectedProviderId =
+    railSelection.kind === "provider" ? railSelection.id : null
+  const selectedSourceId =
+    railSelection.kind === "source" ? railSelection.id : null
+  const selectedProvider = builtInProviders.find(
+    (provider) => provider.provider === selectedProviderId
+  )
+
   if (pageLoading) {
     return <CenteredSpinner />
   }
@@ -3056,258 +3087,405 @@ export function OrgSettingsAgentForm() {
       </section>
 
       <section className="space-y-4">
-        <div className="flex items-start justify-between gap-4">
-          <div className="space-y-1">
-            <h3 className="text-lg font-semibold tracking-tight">
-              Provider connections
-            </h3>
-            <p className="text-sm text-muted-foreground">
-              Connect a provider, open it, and allow the organization-level
-              models your workspaces can draw from.
-            </p>
-          </div>
-        </div>
         <div className="space-y-1">
-          <p className="text-xs text-muted-foreground">
+          <h3 className="text-lg font-semibold tracking-tight">
+            Providers and keys
+          </h3>
+          <p className="text-sm text-muted-foreground">
             {agentAddonsEnabled
-              ? "The platform catalog stays shared, while each workspace can still restrict itself to a smaller subset of the organization-enabled catalog."
-              : "Connect providers here. Upgrade to manage which organization-level models are enabled."}
+              ? "Connect providers, allow the models workspaces can draw from, and add named keys for workspaces and presets."
+              : "Connect providers and add named keys. Upgrade to manage which organization-level models are enabled."}
           </p>
         </div>
-        <div className="space-y-4">
-          {providerSectionLoading ? (
-            <CenteredSpinner />
-          ) : builtInProviders.length ? (
-            <RbacListContainer>
-              {builtInProviders.map((provider) => {
-                const enabledCount = provider.discovered_models.filter(
-                  (model) => model.enabled
-                ).length
-
-                const isCloudProvider = isCloudCatalogProvider(
-                  provider.provider
-                )
-                const supportsCatalogAuthoring = isCloudProvider
-                const canManageModels = agentAddonsEnabled
-                return (
-                  <ProviderConnectionItem
-                    canManageModels={canManageModels}
-                    disabled={
-                      isSelectionUpdating || credentialDeleteMutation.isPending
-                    }
-                    enabledCount={enabledCount}
-                    isExpanded={expandedProvider === provider.provider}
-                    key={provider.provider}
-                    onAddCatalogModel={
-                      supportsCatalogAuthoring
-                        ? handleOpenAddCatalogModel
-                        : undefined
-                    }
-                    onClearModelMatch={async (model) => {
-                      await handleClearModelMatch(model.id, model.model_name)
-                    }}
-                    onConfigureProvider={setCredentialsProvider}
-                    onDeleteCatalogModel={
-                      supportsCatalogAuthoring
-                        ? handleOpenDeleteCatalogModel
-                        : undefined
-                    }
-                    onDeleteCredentials={handleDeleteBuiltInCredentials}
-                    onDisableAllModels={handleDisableAllProviderModels}
-                    onEditCatalogModel={
-                      supportsCatalogAuthoring
-                        ? handleOpenEditCatalogModel
-                        : undefined
-                    }
-                    onEnableAllModels={handleEnableAllProviderModels}
-                    onExpandedChange={(expanded) => {
-                      setExpandedProvider(expanded ? provider.provider : null)
-                    }}
-                    onOpenModelMatchPicker={setMatchingCatalogEntry}
-                    onRefreshModels={
-                      supportsModelRefresh(provider.provider)
-                        ? handleRefreshBuiltInProvider
-                        : undefined
-                    }
-                    onSubscribeModel={
-                      provider.provider === "bedrock"
-                        ? handleSubscribeBedrockModel
-                        : undefined
-                    }
-                    onToggleModel={handleModelToggle}
-                    provider={provider}
-                    refreshPending={refreshBuiltInProviderMutation.isPending}
-                  />
-                )
-              })}
-            </RbacListContainer>
-          ) : (
-            <div className="rounded-md border border-dashed px-3 py-4 text-sm text-muted-foreground">
-              No platform providers are available.
-            </div>
-          )}
-        </div>
-      </section>
-
-      <section className="space-y-4">
-        <div className="flex items-start justify-between gap-4">
-          <div className="space-y-1">
-            <h3 className="text-lg font-semibold tracking-tight">
-              Custom sources
-            </h3>
-            <p className="text-sm text-muted-foreground">
-              Add any other OpenAI-compatible gateway. Ollama, vLLM, LiteLLM,
-              and OpenRouter are available as built-in providers above.
-            </p>
-          </div>
-          <Button
-            onClick={() => {
-              setEditingProvider(null)
-              setCustomProviderDialogOpen(true)
-            }}
-            variant="outline"
-          >
-            Add custom source
-          </Button>
-        </div>
-
-        {customSourcesSectionLoading ? (
+        {providerSectionLoading || customSourcesSectionLoading ? (
           <CenteredSpinner />
-        ) : customSourceCards.length ? (
-          <div className="space-y-4">
-            {customSourceCards.map((source) => (
-              <Card key={source.id}>
-                <CardHeader className="space-y-4">
-                  <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-                    <div className="flex items-start gap-3">
+        ) : (
+          <div className="grid gap-6 md:grid-cols-[13rem_minmax(0,1fr)]">
+            <nav aria-label="Providers and sources" className="space-y-4">
+              <button
+                type="button"
+                aria-current={railSelection.kind === "all-keys"}
+                className={cn(
+                  "flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted/60",
+                  railSelection.kind === "all-keys" && "bg-muted font-medium"
+                )}
+                onClick={() => setSelection({ kind: "all-keys" })}
+              >
+                <span>All keys</span>
+                <span className="text-xs text-muted-foreground">
+                  {providerKeyData.keys.length}
+                </span>
+              </button>
+              <div className="space-y-1">
+                <p className="px-2 text-xs text-muted-foreground">Providers</p>
+                {builtInProviders.map((provider) => {
+                  const enabledCount = provider.discovered_models.filter(
+                    (model) => model.enabled
+                  ).length
+                  const needsRepair = providerKeyData.keys.some(
+                    (key) =>
+                      key.provider === provider.provider && key.is_corrupted
+                  )
+                  const active =
+                    railSelection.kind === "provider" &&
+                    railSelection.id === provider.provider
+                  return (
+                    <button
+                      key={provider.provider}
+                      type="button"
+                      aria-current={active}
+                      className={cn(
+                        "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted/60",
+                        active && "bg-muted font-medium"
+                      )}
+                      onClick={() =>
+                        setSelection({
+                          kind: "provider",
+                          id: provider.provider,
+                        })
+                      }
+                    >
                       <ProviderIcon
-                        className="size-8 rounded-md"
+                        className="size-4 shrink-0 rounded-sm"
+                        providerId={getProviderIconId(provider.provider)}
+                      />
+                      <span className="min-w-0 flex-1 truncate">
+                        {provider.label}
+                      </span>
+                      {needsRepair ? (
+                        <span
+                          className="size-1.5 shrink-0 rounded-full bg-destructive"
+                          aria-label="A key needs repair"
+                        />
+                      ) : null}
+                      <span className="shrink-0 text-xs font-normal text-muted-foreground">
+                        {enabledCount}/{provider.discovered_models.length}
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+              <div className="space-y-1">
+                <p className="px-2 text-xs text-muted-foreground">
+                  Custom sources
+                </p>
+                {customSourceCards.map((source) => {
+                  const active =
+                    railSelection.kind === "source" &&
+                    railSelection.id === source.id
+                  return (
+                    <button
+                      key={source.id}
+                      type="button"
+                      aria-current={active}
+                      className={cn(
+                        "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted/60",
+                        active && "bg-muted font-medium"
+                      )}
+                      onClick={() =>
+                        setSelection({ kind: "source", id: source.id })
+                      }
+                    >
+                      <ProviderIcon
+                        className="size-4 shrink-0 rounded-sm"
                         providerId={getCustomSourceIconId(source)}
                       />
-                      <div className="space-y-2">
-                        <CardTitle>{source.display_name}</CardTitle>
-                        <CardDescription>
-                          {getCustomSourceTypeLabel(source.type)}
-                          {getCustomSourceFlavorLabel(source.flavor)
-                            ? ` · ${getCustomSourceFlavorLabel(source.flavor)}`
-                            : ""}
-                          {` · ${formatStatus(source.discovery_status)}`}
-                        </CardDescription>
-                      </div>
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                      <Button
-                        disabled={
-                          refreshProviderMutation.isPending ||
-                          deleteCustomProviderMutation.isPending
-                        }
-                        onClick={() => {
-                          setEditingProvider(source.provider)
-                          setCustomProviderDialogOpen(true)
-                        }}
-                        size="sm"
-                        variant="outline"
-                      >
-                        Edit
-                      </Button>
-                      <Button
-                        disabled={
-                          refreshProviderMutation.isPending ||
-                          deleteCustomProviderMutation.isPending
-                        }
-                        onClick={() => {
-                          void handleRefreshCustomProvider(source)
-                        }}
-                        size="sm"
-                        variant="outline"
-                      >
-                        Refresh
-                      </Button>
-                      <Button
-                        disabled={
-                          refreshProviderMutation.isPending ||
-                          deleteCustomProviderMutation.isPending
-                        }
-                        onClick={() => setDeletingProvider(source.provider)}
-                        size="sm"
-                        variant="outline"
-                      >
-                        Delete
-                      </Button>
-                    </div>
-                  </div>
-                  <div className="grid gap-2 text-xs text-muted-foreground sm:grid-cols-2">
-                    <p>
-                      Last refreshed: {formatDateTime(source.last_refreshed_at)}
-                    </p>
-                    {source.base_url ? (
-                      <p>
-                        Base URL:{" "}
-                        <span className="font-mono">{source.base_url}</span>
-                      </p>
-                    ) : null}
-                  </div>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  {source.last_error ? (
-                    <div className="rounded-lg border border-destructive/40 p-4 text-sm text-destructive">
-                      {source.last_error}
-                    </div>
-                  ) : null}
-
-                  {!source.base_url ? (
-                    <div className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
-                      Set a base URL before refreshing this custom endpoint.
-                    </div>
-                  ) : null}
-
-                  {source.models.length ? (
-                    <>
-                      {!agentAddonsEnabled ? (
-                        <div className="rounded-lg border border-dashed p-3 text-xs text-muted-foreground">
-                          Upgrade to enable or disable specific source-backed
-                          models for presets and defaults.
-                        </div>
-                      ) : null}
-                      {source.models.map((model) => (
-                        <CustomSourceModelRow
-                          disabled={!agentAddonsEnabled || isSelectionUpdating}
-                          key={getModelSelectionKey(toModelSelection(model))}
-                          model={model}
-                          onClearMatch={async (target) => {
-                            await handleClearModelMatch(
-                              target.id,
-                              target.model_name
-                            )
-                          }}
-                          onOpenMatchPicker={setMatchingCatalogEntry}
-                          onToggle={handleModelToggle}
-                        />
-                      ))}
-                    </>
-                  ) : (
-                    <div className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
-                      Refresh this source, then enable the entries you want
-                      available to presets and defaults.
-                    </div>
-                  )}
-                </CardContent>
-              </Card>
-            ))}
-          </div>
-        ) : (
-          <Card>
-            <CardContent className="flex flex-col items-center justify-center gap-3 py-10 text-center">
-              <div className="space-y-1">
-                <p className="text-sm font-medium">No custom sources yet</p>
-                <p className="text-sm text-muted-foreground">
-                  Use custom sources only when you need a user-defined endpoint
-                  beyond the platform provider cards and shared platform
-                  catalog.
-                </p>
+                      <span className="min-w-0 flex-1 truncate">
+                        {source.display_name}
+                      </span>
+                      <span className="shrink-0 text-xs font-normal text-muted-foreground">
+                        {source.models.filter((model) => model.enabled).length}/
+                        {source.models.length}
+                      </span>
+                    </button>
+                  )
+                })}
+                <Button
+                  className="w-full justify-start px-2"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    setEditingProvider(null)
+                    setCustomProviderDialogOpen(true)
+                  }}
+                >
+                  Add custom source
+                </Button>
               </div>
-            </CardContent>
-          </Card>
+            </nav>
+
+            <div className="min-w-0 space-y-6">
+              {railSelection.kind === "all-keys" ? (
+                <AllKeysView
+                  data={providerKeyData}
+                  providerLabel={getProviderDisplayLabel}
+                  onOpenProvider={(provider) =>
+                    setSelection({ kind: "provider", id: provider })
+                  }
+                />
+              ) : null}
+              {selectedProvider ? (
+                <>
+                  <div className="flex items-center gap-3">
+                    <ProviderIcon
+                      className="size-8 rounded-md"
+                      providerId={getProviderIconId(selectedProvider.provider)}
+                    />
+                    <div className="space-y-0.5">
+                      <h3 className="text-lg font-semibold tracking-tight">
+                        {selectedProvider.label}
+                      </h3>
+                      <p className="text-xs text-muted-foreground">
+                        {
+                          selectedProvider.discovered_models.filter(
+                            (model) => model.enabled
+                          ).length
+                        }{" "}
+                        of {selectedProvider.discovered_models.length} models
+                        enabled
+                      </p>
+                    </div>
+                  </div>
+                  <ProviderKeysSection
+                    provider={selectedProvider.provider}
+                    providerLabel={selectedProvider.label}
+                    orgCredentialsConfigured={
+                      selectedProvider.credentials_configured
+                    }
+                    onEditOrgCredentials={() =>
+                      setCredentialsProvider(selectedProvider.provider)
+                    }
+                    data={providerKeyData}
+                  />
+                  <section className="space-y-3">
+                    <h4 className="text-sm font-semibold">Models</h4>
+                    <RbacListContainer>
+                      {builtInProviders
+                        .filter(
+                          (provider) => provider.provider === selectedProviderId
+                        )
+                        .map((provider) => {
+                          const enabledCount =
+                            provider.discovered_models.filter(
+                              (model) => model.enabled
+                            ).length
+
+                          const isCloudProvider = isCloudCatalogProvider(
+                            provider.provider
+                          )
+                          const supportsCatalogAuthoring = isCloudProvider
+                          const canManageModels = agentAddonsEnabled
+                          return (
+                            <ProviderConnectionItem
+                              canManageModels={canManageModels}
+                              disabled={
+                                isSelectionUpdating ||
+                                credentialDeleteMutation.isPending
+                              }
+                              enabledCount={enabledCount}
+                              isExpanded={
+                                collapsedProvider !== provider.provider
+                              }
+                              key={provider.provider}
+                              onAddCatalogModel={
+                                supportsCatalogAuthoring
+                                  ? handleOpenAddCatalogModel
+                                  : undefined
+                              }
+                              onClearModelMatch={async (model) => {
+                                await handleClearModelMatch(
+                                  model.id,
+                                  model.model_name
+                                )
+                              }}
+                              onConfigureProvider={setCredentialsProvider}
+                              onDeleteCatalogModel={
+                                supportsCatalogAuthoring
+                                  ? handleOpenDeleteCatalogModel
+                                  : undefined
+                              }
+                              onDeleteCredentials={
+                                handleDeleteBuiltInCredentials
+                              }
+                              onDisableAllModels={
+                                handleDisableAllProviderModels
+                              }
+                              onEditCatalogModel={
+                                supportsCatalogAuthoring
+                                  ? handleOpenEditCatalogModel
+                                  : undefined
+                              }
+                              onEnableAllModels={handleEnableAllProviderModels}
+                              onExpandedChange={(expanded) => {
+                                setCollapsedProvider(
+                                  expanded ? null : provider.provider
+                                )
+                              }}
+                              onOpenModelMatchPicker={setMatchingCatalogEntry}
+                              onRefreshModels={
+                                supportsModelRefresh(provider.provider)
+                                  ? handleRefreshBuiltInProvider
+                                  : undefined
+                              }
+                              onSubscribeModel={
+                                provider.provider === "bedrock"
+                                  ? handleSubscribeBedrockModel
+                                  : undefined
+                              }
+                              onToggleModel={handleModelToggle}
+                              provider={provider}
+                              refreshPending={
+                                refreshBuiltInProviderMutation.isPending
+                              }
+                            />
+                          )
+                        })}
+                    </RbacListContainer>
+                  </section>
+                </>
+              ) : null}
+              {railSelection.kind === "source" ? (
+                <div className="space-y-4">
+                  {customSourceCards
+                    .filter((source) => source.id === selectedSourceId)
+                    .map((source) => (
+                      <Card key={source.id}>
+                        <CardHeader className="space-y-4">
+                          <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+                            <div className="flex items-start gap-3">
+                              <ProviderIcon
+                                className="size-8 rounded-md"
+                                providerId={getCustomSourceIconId(source)}
+                              />
+                              <div className="space-y-2">
+                                <CardTitle>{source.display_name}</CardTitle>
+                                <CardDescription>
+                                  {getCustomSourceTypeLabel(source.type)}
+                                  {getCustomSourceFlavorLabel(source.flavor)
+                                    ? ` · ${getCustomSourceFlavorLabel(source.flavor)}`
+                                    : ""}
+                                  {` · ${formatStatus(source.discovery_status)}`}
+                                </CardDescription>
+                              </div>
+                            </div>
+                            <div className="flex flex-wrap gap-2">
+                              <Button
+                                disabled={
+                                  refreshProviderMutation.isPending ||
+                                  deleteCustomProviderMutation.isPending
+                                }
+                                onClick={() => {
+                                  setEditingProvider(source.provider)
+                                  setCustomProviderDialogOpen(true)
+                                }}
+                                size="sm"
+                                variant="outline"
+                              >
+                                Edit
+                              </Button>
+                              <Button
+                                disabled={
+                                  refreshProviderMutation.isPending ||
+                                  deleteCustomProviderMutation.isPending
+                                }
+                                onClick={() => {
+                                  void handleRefreshCustomProvider(source)
+                                }}
+                                size="sm"
+                                variant="outline"
+                              >
+                                Refresh
+                              </Button>
+                              <Button
+                                disabled={
+                                  refreshProviderMutation.isPending ||
+                                  deleteCustomProviderMutation.isPending
+                                }
+                                onClick={() =>
+                                  setDeletingProvider(source.provider)
+                                }
+                                size="sm"
+                                variant="outline"
+                              >
+                                Delete
+                              </Button>
+                            </div>
+                          </div>
+                          <div className="grid gap-2 text-xs text-muted-foreground sm:grid-cols-2">
+                            <p>
+                              Last refreshed:{" "}
+                              {formatDateTime(source.last_refreshed_at)}
+                            </p>
+                            {source.base_url ? (
+                              <p>
+                                Base URL:{" "}
+                                <span className="font-mono">
+                                  {source.base_url}
+                                </span>
+                              </p>
+                            ) : null}
+                          </div>
+                        </CardHeader>
+                        <CardContent className="space-y-4">
+                          {source.last_error ? (
+                            <div className="rounded-lg border border-destructive/40 p-4 text-sm text-destructive">
+                              {source.last_error}
+                            </div>
+                          ) : null}
+
+                          {!source.base_url ? (
+                            <div className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
+                              Set a base URL before refreshing this custom
+                              endpoint.
+                            </div>
+                          ) : null}
+
+                          {source.models.length ? (
+                            <>
+                              {!agentAddonsEnabled ? (
+                                <div className="rounded-lg border border-dashed p-3 text-xs text-muted-foreground">
+                                  Upgrade to enable or disable specific
+                                  source-backed models for presets and defaults.
+                                </div>
+                              ) : null}
+                              {source.models.map((model) => (
+                                <CustomSourceModelRow
+                                  disabled={
+                                    !agentAddonsEnabled || isSelectionUpdating
+                                  }
+                                  key={getModelSelectionKey(
+                                    toModelSelection(model)
+                                  )}
+                                  model={model}
+                                  onClearMatch={async (target) => {
+                                    await handleClearModelMatch(
+                                      target.id,
+                                      target.model_name
+                                    )
+                                  }}
+                                  onOpenMatchPicker={setMatchingCatalogEntry}
+                                  onToggle={handleModelToggle}
+                                />
+                              ))}
+                            </>
+                          ) : (
+                            <div className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
+                              Refresh this source, then enable the entries you
+                              want available to presets and defaults.
+                            </div>
+                          )}
+                        </CardContent>
+                      </Card>
+                    ))}
+                </div>
+              ) : null}
+              {railSelection.kind === "provider" && !selectedProvider ? (
+                <p className="text-sm text-muted-foreground">
+                  No platform providers are available.
+                </p>
+              ) : null}
+            </div>
+          </div>
         )}
       </section>
 
