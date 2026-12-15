@@ -100,7 +100,7 @@ _BEDROCK_CLAUDE = {"AWS_MODEL_ID": "us.anthropic.claude-sonnet-4-6"}
 _BUDGET_CLAUDE_MODELS = ("claude-haiku-4-5",)
 
 
-def _cli_request(provider: str, model_name: str, level: ReasoningLevel | None) -> dict:
+def _cli_request(provider: str, model_name: str, level: ReasoningLevel) -> dict:
     """The Messages body the bundled CLI sends for the runtime's options."""
     options = claude_code_reasoning_options(
         level, model_provider=provider, model_name=model_name
@@ -931,10 +931,9 @@ async def test_unset_agent_defaults_to_medium_and_keeps_off_only_off(
     credentials: dict[str, str] | None,
     expected: dict[str, Any],
 ) -> None:
-    plan = build_llm_routing_plan(
-        SandboxAgentConfig(model_name=model_name, model_provider=provider)
-    )
-    cli_body = _cli_request(provider, model_name, None)
+    config = SandboxAgentConfig(model_name=model_name, model_provider=provider)
+    plan = build_llm_routing_plan(config)
+    cli_body = _cli_request(provider, model_name, config.reasoning_effort)
     request = plan.managed_route.prepare_forward_request(
         path="/v1/messages",
         headers={"Content-Type": "application/json"},
@@ -995,17 +994,21 @@ def test_mistral_reasoning_rows_match_litellm(model: dict[str, Any]) -> None:
 def test_anthropic_models_send_cli_thinking_flags(
     model_name: str, level: ReasoningLevel | None
 ) -> None:
-    resolved = (
-        resolve_reasoning_effort(
-            level,
-            None,
-            model_name=model_name,
-            runtime_supported=claude_code_reasoning_levels(
-                model_provider="anthropic", model_name=model_name
-            ),
-        )
+    resolved = resolve_reasoning_effort(
+        level
         if level is not None
-        else None
+        else SandboxAgentConfig.model_validate(
+            {
+                "model_provider": "anthropic",
+                "model_name": model_name,
+                "reasoning_effort": None,
+            }
+        ).reasoning_effort,
+        None,
+        model_name=model_name,
+        runtime_supported=claude_code_reasoning_levels(
+            model_provider="anthropic", model_name=model_name
+        ),
     )
     options = claude_code_reasoning_options(
         resolved, model_provider="anthropic", model_name=model_name

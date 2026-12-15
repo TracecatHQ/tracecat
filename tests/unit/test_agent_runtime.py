@@ -1256,8 +1256,8 @@ class TestClaudeAgentRuntimeRun:
 
         payload = replace(
             sample_init_payload,
-            config=sample_init_payload.config.model_copy(
-                update={"reasoning_effort": None}
+            config=SandboxAgentConfig.model_validate(
+                {**sample_init_payload.config.model_dump(), "reasoning_effort": None}
             ),
             subagents=[
                 child("low", ReasoningLevel.LOW),

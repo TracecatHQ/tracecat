@@ -48,10 +48,7 @@ from tracecat.agent.catalog.model_lookup import (
     load_selected_model_facts,
     log_context_window_warnings,
 )
-from tracecat.agent.catalog.reasoning import (
-    DEFAULT_REASONING_EFFORT,
-    resolve_reasoning_effort,
-)
+from tracecat.agent.catalog.reasoning import resolve_reasoning_effort
 from tracecat.agent.catalog.types import CatalogModelFacts
 from tracecat.agent.common.config import (
     TRACECAT__AGENT_SANDBOX_MEMORY_MB,
@@ -586,9 +583,8 @@ def _config_with_catalog_facts(
             "target_model_name": facts.target_model_name,
         }
     )
-    requested = config.reasoning_effort or DEFAULT_REASONING_EFFORT
     reasoning_effort = resolve_reasoning_effort(
-        requested,
+        config.reasoning_effort,
         facts.reasoning_levels,
         model_name=config.model_name,
         runtime_supported=claude_code_reasoning_levels(

@@ -17,6 +17,7 @@ from pydantic import (
 from pydantic_core import ArgsKwargs
 
 from tracecat.agent.catalog.enums import ReasoningLevel
+from tracecat.agent.catalog.reasoning import DEFAULT_REASONING_EFFORT
 from tracecat.agent.subagents import AgentSubagentsConfig
 from tracecat.integrations.schemas import MCPToolStatus
 
@@ -289,9 +290,8 @@ class SandboxAgentConfig(BaseModel):
     """Expected output type for structured outputs (e.g., "int", "str", or a JSON schema dict)."""
 
     # Sandbox
-    reasoning_effort: ReasoningLevel | None = Field(default=None)
-    """Reasoning effort, resolved against the model's supported levels; ``None``
-    defaults to medium (rounded to nearest supported; off for non-reasoning)."""
+    reasoning_effort: ReasoningLevel = Field(default=DEFAULT_REASONING_EFFORT)
+    """Resolved reasoning effort for sandbox execution (defaults to medium)."""
     enable_internet_access: bool = False
     """Whether to enable internet access tools (WebSearch, WebFetch)."""
 
@@ -299,7 +299,21 @@ class SandboxAgentConfig(BaseModel):
     @classmethod
     def read_enable_thinking(cls, data: Any) -> Any:
         """Accept activity inputs that older or newer workers scheduled."""
-        return drop_preset_id(read_enable_thinking_as_reasoning_effort(data))
+        normalized = drop_preset_id(read_enable_thinking_as_reasoning_effort(data))
+        if isinstance(normalized, ArgsKwargs):
+            if (
+                normalized.kwargs is not None
+                and "reasoning_effort" in normalized.kwargs
+                and normalized.kwargs["reasoning_effort"] is None
+            ):
+                return ArgsKwargs(
+                    normalized.args,
+                    {**normalized.kwargs, "reasoning_effort": DEFAULT_REASONING_EFFORT},
+                )
+            return normalized
+        if isinstance(normalized, dict) and normalized.get("reasoning_effort") is None:
+            return {**normalized, "reasoning_effort": DEFAULT_REASONING_EFFORT}
+        return normalized
 
     @classmethod
     def from_agent_config(cls, config: AgentConfig) -> SandboxAgentConfig:
@@ -321,7 +335,7 @@ class SandboxAgentConfig(BaseModel):
             mcp_servers=config.mcp_servers,
             agents=config.agents,
             output_type=config.output_type,
-            reasoning_effort=config.reasoning_effort,
+            reasoning_effort=config.reasoning_effort or DEFAULT_REASONING_EFFORT,
             enable_internet_access=config.enable_internet_access,
         )
 

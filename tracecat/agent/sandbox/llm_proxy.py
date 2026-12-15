@@ -38,10 +38,7 @@ from tenacity import (
 
 from tracecat import config as app_config
 from tracecat.agent.catalog.enums import ReasoningLevel
-from tracecat.agent.catalog.reasoning import (
-    DEFAULT_REASONING_EFFORT,
-    keep_only_output_config_effort,
-)
+from tracecat.agent.catalog.reasoning import keep_only_output_config_effort
 from tracecat.agent.common.exceptions import (
     AgentPreparationError,
     AgentSandboxValidationError,
@@ -1045,8 +1042,7 @@ def _per_model_agent_facts(
             windows[request_model] = min(
                 windows.get(request_model, max_input_tokens), max_input_tokens
             )
-        level = agent_config.reasoning_effort or DEFAULT_REASONING_EFFORT
-        levels.setdefault(request_model, set()).add(level)
+        levels.setdefault(request_model, set()).add(agent_config.reasoning_effort)
     for request_model, model_levels in levels.items():
         if len(model_levels) == 1:
             reasoning[request_model] = next(iter(model_levels))

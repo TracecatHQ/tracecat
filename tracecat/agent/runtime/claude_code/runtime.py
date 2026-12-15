@@ -50,7 +50,6 @@ from claude_agent_sdk.types import (
     UserMessage,
 )
 
-from tracecat.agent.catalog.reasoning import DEFAULT_REASONING_EFFORT
 from tracecat.agent.common.config import (
     AGENT_RUNTIME_PROTECTED_ENV_VARS,
     TRACECAT__AGENT_MCP_BRIDGE_PORT,
@@ -1638,9 +1637,7 @@ class ClaudeAgentRuntime:
                 mcpServers=mcp_server_configs or None,
                 disallowedTools=disallowed_tools,
                 maxTurns=subagent.max_turns,
-                effort=claude_code_effort(
-                    subagent.config.reasoning_effort or DEFAULT_REASONING_EFFORT
-                ),
+                effort=claude_code_effort(subagent.config.reasoning_effort),
             )
 
         return definitions
@@ -1858,13 +1855,9 @@ class ClaudeAgentRuntime:
         )
         # Dynamic subagents inherit the root's thinking flag and effort; preset-backed
         # subagents carry their own effort and the host proxy restates each model's level.
-        root_level = payload.config.reasoning_effort or DEFAULT_REASONING_EFFORT
         levels = [
-            root_level,
-            *(
-                subagent.config.reasoning_effort or DEFAULT_REASONING_EFFORT
-                for subagent in payload.subagents
-            ),
+            payload.config.reasoning_effort,
+            *(subagent.config.reasoning_effort for subagent in payload.subagents),
         ]
         reasoning = claude_code_reasoning_options(
             claude_code_thinking_level(levels),
