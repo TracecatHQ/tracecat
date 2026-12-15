@@ -517,6 +517,8 @@ interface BuiltInProviderConnection {
   label: string
   source_type: string
   credentials_configured: boolean
+  /** Organization credentials or a usable named key, so its models can be allowed. */
+  models_available: boolean
   base_url?: string | null
   runtime_target?: string | null
   discovery_status: string
@@ -1639,7 +1641,7 @@ function ProviderConnectionItem({
     <RbacListItem
       actions={
         <div className="flex flex-wrap items-center justify-end gap-2">
-          {provider.credentials_configured ? (
+          {provider.models_available ? (
             <ProviderMetaPill active={enabledSelectableProviderCount > 0}>
               {enabledSelectableProviderCount} enabled
             </ProviderMetaPill>
@@ -1733,7 +1735,7 @@ function ProviderConnectionItem({
               checked={allowAllChecked}
               disabled={
                 disabled ||
-                !provider.credentials_configured ||
+                !provider.models_available ||
                 !selectableProviderModelCount
               }
               onCheckedChange={(checked) => {
@@ -1767,7 +1769,7 @@ function ProviderConnectionItem({
           </SettingsRow>
         ) : null}
 
-        {provider.credentials_configured ? (
+        {provider.models_available ? (
           <div className="space-y-3">
             <div className="flex items-center gap-2">
               <Input
@@ -1869,8 +1871,8 @@ function ProviderConnectionItem({
         ) : (
           <ListEmptyState
             className="!min-h-40"
-            title="Provider not connected"
-            description="Connect this provider to manage its models."
+            title="No credentials"
+            description="Add a key or connect this provider to manage its models."
           />
         )}
       </div>
@@ -2173,6 +2175,15 @@ export function OrgSettingsAgentForm() {
   )
   const [selection, setSelection] = useState<RailSelection | null>(null)
   const providerKeyData = useProviderKeyData()
+  const providersWithUsableKey = useMemo(
+    () =>
+      new Set(
+        providerKeyData.keys
+          .filter((key) => !key.is_corrupted)
+          .map((key) => key.provider)
+      ),
+    [providerKeyData.keys]
+  )
   const [customProviderDialogOpen, setCustomProviderDialogOpen] =
     useState(false)
   const [cloudModelDialog, setCloudModelDialog] = useState<{
@@ -2328,6 +2339,9 @@ export function OrgSettingsAgentForm() {
       .map(({ providerConfig }): BuiltInProviderConnection => {
         const credentialsConfigured =
           providersStatus?.[providerConfig.provider] ?? false
+        const modelsAvailable =
+          credentialsConfigured ||
+          providersWithUsableKey.has(providerConfig.provider)
         const discoveredModels = [
           ...(entriesByProvider.get(providerConfig.provider) ?? []),
         ]
@@ -2355,8 +2369,8 @@ export function OrgSettingsAgentForm() {
               metadata: entry.model_metadata,
               base_url: null,
               enabled: enabledCatalogIdToAccess.has(entry.id),
-              enableable: credentialsConfigured,
-              ready: credentialsConfigured,
+              enableable: modelsAvailable,
+              ready: modelsAvailable,
               credentials_configured: credentialsConfigured,
               credential_provider: providerConfig.provider,
               credential_label: providerConfig.label,
@@ -2369,9 +2383,9 @@ export function OrgSettingsAgentForm() {
                 entry.model_provider === "bedrock"
                   ? getBedrockSubscriptionStatus(entry.model_metadata)
                   : null,
-              readiness_message: credentialsConfigured
+              readiness_message: modelsAvailable
                 ? null
-                : "Connect this provider before allowing its platform models.",
+                : "Add a key or connect this provider before allowing its platform models.",
             })
           )
 
@@ -2380,6 +2394,7 @@ export function OrgSettingsAgentForm() {
           label: providerConfig.label,
           source_type: "platform",
           credentials_configured: credentialsConfigured,
+          models_available: modelsAvailable,
           base_url: null,
           runtime_target: null,
           discovery_status: discoveredModels.length ? "loaded" : "unknown",
@@ -2393,6 +2408,7 @@ export function OrgSettingsAgentForm() {
     builtInCatalogEntries,
     providerConfigs,
     providersStatus,
+    providersWithUsableKey,
   ])
   const builtInProvidersById = useMemo(
     () =>

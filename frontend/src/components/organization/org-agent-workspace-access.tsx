@@ -73,6 +73,8 @@ interface ProviderRoute {
   models: string[]
   key: ResolvedKey
   presetKeys: string[]
+  /** Preset keys that cannot be decrypted; those presets' runs fail. */
+  presetRepairs: number
   missing: boolean
 }
 
@@ -224,20 +226,25 @@ function WorkspaceAccessDetail({
         allowsDefault,
         defaultConfigured: providersStatus?.[provider] ?? false,
       })
-      const presetKeys = data.bindings
+      const presetBound = data.bindings
         .filter(
           (binding) =>
             binding.workspace_id === workspace.id &&
             binding.provider === provider &&
             binding.preset_id
         )
-        .map((binding) => data.keysById.get(binding.key_id)?.name ?? "")
+        .map((binding) => data.keysById.get(binding.key_id))
+      const presetKeys = presetBound.map((key) => key?.name ?? "")
+      const presetRepairs = presetBound.filter(
+        (key) => key?.is_corrupted
+      ).length
       return {
         provider,
         label: labelOf(provider),
         models,
         key,
         presetKeys,
+        presetRepairs,
         missing: models.length > 0 && key.source === "missing",
       }
     })
@@ -265,6 +272,11 @@ function WorkspaceAccessDetail({
     route.key.source === "default" && !route.presetKeys.length
   const defaultsCollapsed = !expanded.includes("defaults")
   const sourcesCollapsed = !expanded.includes("sources")
+  const repairs = routes.reduce(
+    (sum, route) =>
+      sum + route.presetRepairs + (route.key.source === "repair" ? 1 : 0),
+    0
+  )
   const shown = routes.filter(
     (route) => !(defaultsCollapsed && collapsible(route))
   )
@@ -289,6 +301,11 @@ function WorkspaceAccessDetail({
           {gap ? (
             <p className="text-xs font-medium text-amber-700 dark:text-amber-400">
               {plural(gap, "model")} {gap === 1 ? "needs" : "need"} a key
+            </p>
+          ) : null}
+          {repairs ? (
+            <p className="text-xs font-medium text-destructive">
+              {plural(repairs, "key")} {repairs === 1 ? "needs" : "need"} repair
             </p>
           ) : null}
         </div>
@@ -348,9 +365,7 @@ function WorkspaceAccessDetail({
               {route.models.length}
             </span>
             <RouteKey route={route} />
-            <span className="truncate text-xs text-muted-foreground">
-              {presetKeysLabel(route.presetKeys)}
-            </span>
+            <PresetKeys route={route} />
           </button>
         ))}
         {defaultsCollapsed && defaultRoutes.length ? (
@@ -479,6 +494,23 @@ function WorkspaceAccessDetail({
         )}
       />
     </div>
+  )
+}
+
+function PresetKeys({ route }: { route: ProviderRoute }) {
+  if (route.presetRepairs) {
+    return (
+      <span className="truncate text-xs font-medium text-destructive">
+        {route.presetRepairs === route.presetKeys.length
+          ? `${presetKeysLabel(route.presetKeys)} · Needs repair`
+          : `${route.presetRepairs} of ${plural(route.presetKeys.length, "preset")} need repair`}
+      </span>
+    )
+  }
+  return (
+    <span className="truncate text-xs text-muted-foreground">
+      {presetKeysLabel(route.presetKeys)}
+    </span>
   )
 }
 
