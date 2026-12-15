@@ -2,7 +2,7 @@
 
 import { zodResolver } from "@hookform/resolvers/zod"
 import { KeyIcon } from "lucide-react"
-import { useEffect, useState } from "react"
+import { type ReactNode, useEffect, useState } from "react"
 import { type ControllerRenderProps, useForm } from "react-hook-form"
 import { z } from "zod"
 import {
@@ -60,6 +60,23 @@ export interface AgentCredentialsFormProps {
   hideSubmit?: boolean
   onPendingChange?: (pending: boolean) => void
   onReadyChange?: (ready: boolean) => void
+  /** Saves the values in place of the organization credentials. */
+  onSave?: (values: AgentCredentialsValues) => Promise<void>
+  /** Blank values keep the stored ones, so no field is required. */
+  valuesOptional?: boolean
+  /** The auth method to start on, in place of the organization's. */
+  initialAuthMethod?: ProviderAuthMethod
+  /** Fields shown above the credential fields. */
+  leadingFields?: ReactNode
+  /** Actions shown before the submit button in the dialog footer. */
+  footerActions?: ReactNode
+  submitDisabled?: boolean
+}
+
+/** Credential values and auth method the form submits. */
+export interface AgentCredentialsValues {
+  credentials: Record<string, string>
+  authMethod: ProviderAuthMethod
 }
 
 interface AgentCredentialsDialogProps {
@@ -255,6 +272,12 @@ export function AgentCredentialsForm({
   hideSubmit = false,
   onPendingChange,
   onReadyChange,
+  onSave,
+  valuesOptional = false,
+  initialAuthMethod,
+  leadingFields,
+  footerActions,
+  submitDisabled = false,
 }: AgentCredentialsFormProps) {
   const [loading, setLoading] = useState(false)
   const [selectedAuthMethod, setSelectedAuthMethod] = useState<{
@@ -269,6 +292,7 @@ export function AgentCredentialsForm({
     (selectedAuthMethod?.provider === provider
       ? selectedAuthMethod.method
       : null) ??
+    initialAuthMethod ??
     providerConfig?.auth_method ??
     "api_key"
   const supportsWorkloadIdentity =
@@ -288,7 +312,7 @@ export function AgentCredentialsForm({
       z.ZodString | z.ZodOptional<z.ZodString>
     > = {}
     for (const field of activeFields) {
-      if (field.required === false) {
+      if (field.required === false || valuesOptional) {
         schemaFields[field.key] = z.string().optional()
       } else {
         schemaFields[field.key] = z
@@ -308,12 +332,16 @@ export function AgentCredentialsForm({
 
   useEffect(() => {
     if (provider && providerConfig) {
+      // A default would overwrite the stored value it stands in for.
       const defaults = Object.fromEntries(
-        providerConfig.fields.map((field) => [field.key, field.default ?? ""])
+        providerConfig.fields.map((field) => [
+          field.key,
+          valuesOptional ? "" : (field.default ?? ""),
+        ])
       )
       form.reset(defaults)
     }
-  }, [provider, providerConfig, form])
+  }, [provider, providerConfig, form, valuesOptional])
 
   useEffect(() => {
     onPendingChange?.(loading)
@@ -343,7 +371,12 @@ export function AgentCredentialsForm({
         })
       )
 
-      if (providerConfigured) {
+      if (onSave) {
+        await onSave({
+          credentials: normalizedCredentials,
+          authMethod,
+        })
+      } else if (providerConfigured) {
         await agentUpdateProviderCredentials({
           provider,
           requestBody: {
@@ -427,14 +460,18 @@ export function AgentCredentialsForm({
             form.clearErrors(field.key)
           }}
           placeholder="Drag & drop the JSON key (.json) or choose a file"
-          existingConfigured={false}
+          existingConfigured={valuesOptional}
           hasError={Boolean(form.formState.errors[field.key])}
         />
       )
     }
     return (
       <Input
-        placeholder={`Enter your ${field.label.toLowerCase()}`}
+        placeholder={
+          valuesOptional
+            ? "Leave blank to keep the current value"
+            : `Enter your ${field.label.toLowerCase()}`
+        }
         type={field.type}
         {...formField}
         value={formField.value ?? ""}
@@ -468,6 +505,7 @@ export function AgentCredentialsForm({
 
   const fieldsContent = (
     <>
+      {leadingFields}
       {supportsWorkloadIdentity ? (
         <div className="space-y-2">
           <p className="text-sm font-medium">Authentication</p>
@@ -538,7 +576,7 @@ export function AgentCredentialsForm({
                       <FormItem>
                         <FormLabel>
                           {field.label}
-                          {field.required !== false && (
+                          {field.required !== false && !valuesOptional && (
                             <span className="ml-1 text-red-500">*</span>
                           )}
                         </FormLabel>
@@ -569,7 +607,7 @@ export function AgentCredentialsForm({
     <Button
       size="sm"
       type="submit"
-      disabled={loading}
+      disabled={loading || submitDisabled}
       className={submitClassName}
     >
       {loading && <Spinner className="mr-2 size-4" />}
@@ -592,7 +630,10 @@ export function AgentCredentialsForm({
         {layout === "dialog" ? (
           <>
             <DialogBody>{fieldsContent}</DialogBody>
-            <DialogFooter>{submitButton}</DialogFooter>
+            <DialogFooter>
+              {footerActions}
+              {submitButton}
+            </DialogFooter>
           </>
         ) : (
           <>
