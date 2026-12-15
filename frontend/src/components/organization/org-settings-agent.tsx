@@ -1657,7 +1657,7 @@ function ProviderConnectionItem({
               Refresh models
             </Button>
           ) : null}
-          {onAddCatalogModel && provider.credentials_configured ? (
+          {onAddCatalogModel && provider.models_available ? (
             <Button
               disabled={disabled}
               onClick={() => onAddCatalogModel(provider.provider)}
