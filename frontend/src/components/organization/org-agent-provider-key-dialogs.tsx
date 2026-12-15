@@ -132,13 +132,19 @@ export function ProviderKeyDialog({
       const keepsValues =
         authMethod === providerKey.auth_method &&
         Object.values(credentials).every((value) => !value)
+      // Unreadable stored values cannot fill blanks, so a repair sends only what was entered.
+      const given = repairing
+        ? Object.fromEntries(
+            Object.entries(credentials).filter(([, value]) => value)
+          )
+        : credentials
       saved = await updateAgentProviderKey({
         keyId: providerKey.id,
         requestBody: {
           name: trimmedName,
           ...(keepsValues
             ? {}
-            : { auth_method: authMethod, credentials: credentials }),
+            : { auth_method: authMethod, credentials: given }),
         },
       })
     }
