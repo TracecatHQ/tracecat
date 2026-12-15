@@ -36,7 +36,9 @@ from tracecat.search import indexing_schedule
 from tracecat.search.indexing_workflow import SearchIndexDispatcher
 from tracecat.tables import row_change_partitions
 from tracecat.triggers import dispatcher as trigger_event_dispatcher
+from tracecat.triggers import receipt_retention
 from tracecat.triggers.dispatcher import TriggerEventDispatcher
+from tracecat.triggers.receipt_retention import TriggerEmissionReceiptRetentionWorkflow
 
 
 @pytest.fixture(autouse=True)
@@ -89,6 +91,7 @@ async def test_background_worker_runs_search_and_trigger_dispatchers_on_backgrou
             "trigger_events",
             "partitions",
             "usage_partitions",
+            "receipt_retention",
         }:
             shutdown_event.set()
 
@@ -116,6 +119,19 @@ async def test_background_worker_runs_search_and_trigger_dispatchers_on_backgrou
     )
     monkeypatch.setattr(
         usage_partitions, "run_partition_maintenance", usage_partition_maintenance
+    )
+    receipt_retention_schedule = AsyncMock(
+        side_effect=lambda *_: _started("receipt_retention")
+    )
+    monkeypatch.setattr(
+        receipt_retention.config,
+        "TRACECAT__TRIGGER_EMISSION_RECEIPT_RETENTION_ENABLED",
+        True,
+    )
+    monkeypatch.setattr(
+        receipt_retention,
+        "ensure_trigger_receipt_retention_schedule",
+        receipt_retention_schedule,
     )
     captured: dict[str, object] = {}
 
@@ -150,10 +166,14 @@ async def test_background_worker_runs_search_and_trigger_dispatchers_on_backgrou
     assert event_dispatcher.await_args.args[1] == "test-bg-queue"
     partitions.assert_awaited_once()
     usage_partition_maintenance.assert_awaited_once()
+    receipt_retention_schedule.assert_awaited_once()
+    assert receipt_retention_schedule.await_args is not None
+    assert receipt_retention_schedule.await_args.args[1] == "test-bg-queue"
     workflows = cast(Sequence[type], captured["workflows"])
     assert SearchIndexDispatcher in workflows
     assert CaseTriggerDispatcher in workflows
     assert TriggerEventDispatcher in workflows
+    assert TriggerEmissionReceiptRetentionWorkflow in workflows
     assert {
         "discover_search_collections",
         "index_search_collection",
@@ -161,6 +181,7 @@ async def test_background_worker_runs_search_and_trigger_dispatchers_on_backgrou
         "dispatch_case_trigger_outbox_batch",
         "wait_for_trigger_events",
         "dispatch_trigger_event_batch",
+        "prune_trigger_emission_receipts_activity",
     } <= _activity_names(cast(Sequence[object], captured["activities"]))
 
 

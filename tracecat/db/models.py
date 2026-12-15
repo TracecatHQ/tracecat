@@ -2753,6 +2753,10 @@ class TriggerEmissionReceipt(Base):
             "workspace_id",
             "created_at",
         ),
+        Index(
+            "ix_trigger_emission_receipt_created_at",
+            "created_at",
+        ),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)

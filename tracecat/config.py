@@ -1876,6 +1876,48 @@ drops a month once all of it is older than this, so up to a month more than
 this is kept. Session totals in ``agent_session_usage`` are not dropped.
 """
 
+TRACECAT__TRIGGER_EMISSION_RECEIPT_RETENTION_ENABLED = env_bool(
+    "TRACECAT__TRIGGER_EMISSION_RECEIPT_RETENTION_ENABLED", default=False
+)
+"""Prune trigger emission receipts older than the admission horizon plus buffer.
+
+Off by default. While off, the background worker does not register the hourly
+retention schedule, and a schedule registered earlier runs as a no-op. Turn it
+on only after every trigger-extension writer that inserts receipts rejects
+emissions older than the admission horizon. Once pruning has run, pausing it
+does not bring deleted receipts back: a writer rolled back to a version without
+that age check would admit old emissions as new.
+"""
+
+TRACECAT__TRIGGER_EMISSION_RECEIPT_ADMISSION_HORIZON_HOURS = max(
+    1,
+    int(
+        os.environ.get("TRACECAT__TRIGGER_EMISSION_RECEIPT_ADMISSION_HORIZON_HOURS")
+        or 24
+    ),
+)
+"""Oldest emission age, in hours, a receipt writer still admits. Defaults to 24.
+
+Trigger-extension writers reject an emission older than this without writing a
+receipt, so an outage longer than this drops emissions that were never
+attempted. Shorten it before shortening retention, and never lengthen it past
+history that has already been pruned.
+"""
+
+TRACECAT__TRIGGER_EMISSION_RECEIPT_RETENTION_BUFFER_HOURS = max(
+    1,
+    int(
+        os.environ.get("TRACECAT__TRIGGER_EMISSION_RECEIPT_RETENTION_BUFFER_HOURS") or 6
+    ),
+)
+"""Hours receipts are kept past the admission horizon. Defaults to 6.
+
+Receipts older than the admission horizon plus this buffer (30 hours by
+default) are deleted in bounded batches by an hourly background workflow. The
+buffer covers clock skew and lets a writer confirm, from the receipt, that an
+emission just past the horizon was already delivered.
+"""
+
 TRACECAT__CASE_TRIGGER_DISPATCH_CONCURRENCY = max(
     1, int(os.environ.get("TRACECAT__CASE_TRIGGER_DISPATCH_CONCURRENCY") or 8)
 )
