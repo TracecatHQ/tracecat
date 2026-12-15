@@ -398,6 +398,7 @@ describe("SetupTracecatDialog", () => {
         requestBody: {
           provider: "openai",
           credentials: { OPENAI_API_KEY: "sk-test-secret-value-123" },
+          auth_method: "api_key",
         },
       })
     })

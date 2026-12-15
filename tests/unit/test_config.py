@@ -344,6 +344,43 @@ def test_smtp_env_is_wired_to_api_deployments() -> None:
             assert name in source, f"{tf}: {name}"
 
 
+def test_workload_identity_keyring_is_wired_only_to_api_deployments() -> None:
+    for path in SANDBOX_POLICY_COMPOSE_ENV_FILES:
+        source = path.read_text()
+        matches = re.findall(
+            r"(?ms)^  ([a-z][a-z0-9_-]*):\n(.*?)(?=^  [a-z][a-z0-9_-]*:\n|\Z)",
+            source,
+        )
+        services_with_keyring = [
+            svc
+            for svc, body in matches
+            if "TRACECAT__WORKLOAD_IDENTITY_KEYRING" in body
+        ]
+        assert services_with_keyring == ["api"], f"{path.name}: {services_with_keyring}"
+
+    fargate = REPO_ROOT / "deployments/fargate"
+    for rel in ("variables.tf", "main.tf", "modules/ecs/variables.tf"):
+        assert "workload_identity_keyring_arn" in (fargate / rel).read_text(), rel
+
+    secrets_tf = (fargate / "modules/ecs/secrets.tf").read_text()
+    assert re.search(r'name\s*=\s*"TRACECAT__WORKLOAD_IDENTITY_KEYRING"', secrets_tf)
+    assert "local.workload_identity_keyring_secret" in secrets_tf
+    for forbidden in (
+        "required_tracecat_base_secrets",
+        "worker_secrets",
+        "agent_worker_secrets",
+        "executor_secrets",
+        "litellm_secrets",
+        "mcp_secrets",
+    ):
+        block = re.search(rf"{forbidden}\s*=.*?(?=\n\n|\Z)", secrets_tf, re.S)
+        assert block is not None and "workload_identity_keyring" not in block.group(0)
+
+    iam_tf = (fargate / "modules/ecs/iam.tf").read_text()
+    assert "workload_identity_keyring_access" in iam_tf
+    assert "api_execution_workload_identity_keyring" in iam_tf
+
+
 def test_sandbox_policy_env_vars_are_wired_to_compose_files() -> None:
     missing_by_file = {
         str(path.relative_to(REPO_ROOT)): sorted(

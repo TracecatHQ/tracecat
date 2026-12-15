@@ -652,6 +652,8 @@ def _key_check_message(code: ProviderKeyCheckErrorCode, label: str) -> str:
                 f"Couldn't reach {label} to check this API key. Please check your "
                 "network settings and try again."
             )
+        case ProviderKeyCheckErrorCode.FEDERATION_INVALID:
+            return f"{label} workload identity settings are incomplete or conflicting."
 
 
 def _provider_error_code(response: httpx.Response) -> str | None:

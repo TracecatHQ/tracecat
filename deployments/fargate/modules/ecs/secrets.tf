@@ -65,6 +65,11 @@ data "aws_secretsmanager_secret" "smtp_password" {
   arn   = var.smtp_password_arn
 }
 
+data "aws_secretsmanager_secret" "workload_identity_keyring" {
+  count = var.workload_identity_keyring_arn != null ? 1 : 0
+  arn   = var.workload_identity_keyring_arn
+}
+
 # Temporal UI authentication
 
 data "aws_secretsmanager_secret" "temporal_auth_client_id" {
@@ -288,6 +293,14 @@ locals {
     }
   ] : []
 
+  # API-only wrapping keyring for workload identity signing keys (ARN only).
+  workload_identity_keyring_secret = var.workload_identity_keyring_arn != null ? [
+    {
+      name      = "TRACECAT__WORKLOAD_IDENTITY_KEYRING"
+      valueFrom = data.aws_secretsmanager_secret.workload_identity_keyring[0].arn
+    }
+  ] : []
+
   temporal_auth_client_id_secret = var.temporal_auth_client_id_arn != null ? [
     {
       name      = "TEMPORAL_AUTH_CLIENT_ID"
@@ -311,7 +324,8 @@ locals {
     local.oidc_client_secret_secret,
     local.user_auth_secret_secret,
     local.saml_idp_metadata_url_secret,
-    local.smtp_password_secret
+    local.smtp_password_secret,
+    local.workload_identity_keyring_secret
   )
 
   tracecat_ui_secrets = var.ui_legacy_service_key_enabled ? [

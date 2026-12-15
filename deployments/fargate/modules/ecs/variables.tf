@@ -539,6 +539,14 @@ variable "smtp_password_arn" {
   default     = null
 }
 
+# LLM workload identity federation (API service only)
+
+variable "workload_identity_keyring_arn" {
+  type        = string
+  description = "The ARN of the optional API-only secret containing the JSON keyring for workload identity signing keys"
+  default     = null
+}
+
 variable "smtp_host" {
   type        = string
   description = "The SMTP relay host for invitation emails"

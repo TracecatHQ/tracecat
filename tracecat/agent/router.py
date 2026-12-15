@@ -2,7 +2,10 @@ import uuid
 
 from fastapi import APIRouter, HTTPException, status
 
-from tracecat.agent.exceptions import ProviderKeyCheckError
+from tracecat.agent.exceptions import (
+    ProviderFederationSettingsError,
+    ProviderKeyCheckError,
+)
 from tracecat.agent.schemas import (
     BedrockSubscriptionRead,
     DefaultModelSelection,
@@ -11,6 +14,8 @@ from tracecat.agent.schemas import (
     ModelCredentialCreate,
     ModelCredentialUpdate,
     ProviderCredentialConfig,
+    ProviderCredentialConfigRead,
+    WorkloadIdentitySetupRead,
 )
 from tracecat.agent.service import AgentManagementService
 from tracecat.auth.dependencies import OrgUserRole, WorkspaceActorRouteRole
@@ -78,7 +83,7 @@ async def get_provider_credential_config(
     provider: str,
     role: OrgUserRole,
     session: AsyncDBSession,
-) -> ProviderCredentialConfig:
+) -> ProviderCredentialConfigRead:
     """Get credential field configuration for a specific provider."""
     service = AgentManagementService(session, role=role)
     try:
@@ -87,6 +92,29 @@ async def get_provider_credential_config(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Provider {provider} not found",
+        ) from e
+
+
+@router.get("/providers/{provider}/workload-identity")
+@require_scope("agent:read")
+async def get_provider_workload_identity_setup(
+    *,
+    provider: str,
+    role: OrgUserRole,
+    session: AsyncDBSession,
+) -> WorkloadIdentitySetupRead:
+    """Get the issuer, subject, audience, and keys a provider must trust."""
+    service = AgentManagementService(session, role=role)
+    try:
+        return await service.get_workload_identity_setup(provider)
+    except TracecatNotFoundError as e:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Provider {provider} not found",
+        ) from e
+    except ProviderFederationSettingsError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)
         ) from e
 
 
