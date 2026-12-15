@@ -785,9 +785,52 @@ _SUBAGENT_END_TO_END_CASES = [
     pytest.param(
         ("openai", "gpt-5", None),
         ("openai", "gpt-5", ReasoningLevel.LOW),
-        {},
+        {"reasoning": {"effort": "medium", "summary": "detailed"}},
         {"reasoning": {"effort": "low", "summary": "detailed"}},
         id="same-openai-model-default-root-low-sub",
+    ),
+    pytest.param(
+        ("anthropic", "claude-opus-4-7", ReasoningLevel.HIGH),
+        ("anthropic", "claude-opus-4-7", None),
+        {
+            "thinking": {"type": "adaptive", "display": "summarized"},
+            "output_config": {"effort": "high"},
+        },
+        {
+            "thinking": {"type": "adaptive", "display": "summarized"},
+            "output_config": {"effort": "medium"},
+        },
+        id="claude-root-high-unset-adaptive-claude-sub-defaults-medium",
+    ),
+    pytest.param(
+        ("anthropic", "claude-opus-4-7", ReasoningLevel.HIGH),
+        ("anthropic", "claude-opus-4-5", None),
+        {
+            "thinking": {"type": "adaptive", "display": "summarized"},
+            "output_config": {"effort": "high"},
+        },
+        {"thinking": {"type": "enabled", "budget_tokens": 2048, "display": "summarized"}},
+        id="claude-root-high-unset-budget-claude-sub-defaults-medium",
+    ),
+    pytest.param(
+        ("anthropic", "claude-opus-4-7", ReasoningLevel.HIGH),
+        ("openai", "gpt-5", None),
+        {
+            "thinking": {"type": "adaptive", "display": "summarized"},
+            "output_config": {"effort": "high"},
+        },
+        {"reasoning": {"effort": "medium", "summary": "detailed"}},
+        id="claude-root-high-unset-openai-sub-defaults-medium",
+    ),
+    pytest.param(
+        ("anthropic", "claude-opus-4-7", ReasoningLevel.HIGH),
+        ("mistral", "codestral-latest", None),
+        {
+            "thinking": {"type": "adaptive", "display": "summarized"},
+            "output_config": {"effort": "high"},
+        },
+        {},
+        id="claude-root-high-unset-off-only-sub-stays-off",
     ),
     pytest.param(
         ("openai", "gpt-5", ReasoningLevel.HIGH),

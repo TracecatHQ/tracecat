@@ -44,7 +44,6 @@ from tracecat.agent.gateway import TracecatCallbackHandler
 from tracecat.agent.llm_routing import get_litellm_route_model
 from tracecat.agent.runtime.claude_code.reasoning import claude_code_reasoning_options
 from tracecat.agent.sandbox.llm_proxy import LLMRoute
-from tracecat.agent.sandbox.llm_reasoning import ForwardReasoning
 
 LITELLM_CONFIG: dict[str, Any] = yaml.safe_load(
     (
@@ -159,7 +158,7 @@ def cli_request(
 
 
 def proxy_forwarded(
-    route: LLMRoute, body: dict[str, Any], level: ForwardReasoning | None
+    route: LLMRoute, body: dict[str, Any], level: ReasoningLevel | None
 ) -> dict[str, Any]:
     """The body the host LLM proxy forwards for an agent at ``level``."""
     request = route.prepare_forward_request(
