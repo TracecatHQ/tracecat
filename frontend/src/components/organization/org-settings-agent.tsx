@@ -50,6 +50,11 @@ import {
   useCatalogModelMatch,
 } from "@/components/organization/model-match-picker-dialog"
 import { AgentCredentialsDialog } from "@/components/organization/org-agent-credentials-dialog"
+import {
+  AllKeysView,
+  ProviderKeysSection,
+  useProviderKeyData,
+} from "@/components/organization/org-agent-provider-keys-panel"
 import { getProviderIconId } from "@/components/organization/org-settings-agent-utils"
 import { RbacListItem } from "@/components/organization/rbac-list-item"
 import {
@@ -500,6 +505,12 @@ function BedrockSubscriptionBadge({
     </Badge>
   )
 }
+
+/** What the providers rail has selected. */
+type RailSelection =
+  | { kind: "all-keys" }
+  | { kind: "provider"; id: string }
+  | { kind: "source"; id: string }
 
 interface BuiltInProviderConnection {
   provider: string
@@ -2156,7 +2167,12 @@ export function OrgSettingsAgentForm() {
     useState<AgentCustomProviderRead | null>(null)
   const [deletingProvider, setDeletingProvider] =
     useState<AgentCustomProviderRead | null>(null)
-  const [expandedProvider, setExpandedProvider] = useState<string | null>(null)
+  // The provider panel starts expanded; this holds the one the user collapsed.
+  const [collapsedProvider, setCollapsedProvider] = useState<string | null>(
+    null
+  )
+  const [selection, setSelection] = useState<RailSelection | null>(null)
+  const providerKeyData = useProviderKeyData()
   const [customProviderDialogOpen, setCustomProviderDialogOpen] =
     useState(false)
   const [cloudModelDialog, setCloudModelDialog] = useState<{
@@ -2862,6 +2878,21 @@ export function OrgSettingsAgentForm() {
     }
   }
 
+  const firstProvider = builtInProviders[0]
+  let railSelection: RailSelection = { kind: "all-keys" }
+  if (selection) {
+    railSelection = selection
+  } else if (firstProvider) {
+    railSelection = { kind: "provider", id: firstProvider.provider }
+  }
+  const selectedProviderId =
+    railSelection.kind === "provider" ? railSelection.id : null
+  const selectedSourceId =
+    railSelection.kind === "source" ? railSelection.id : null
+  const selectedProvider = builtInProviders.find(
+    (provider) => provider.provider === selectedProviderId
+  )
+
   if (pageLoading) {
     return <CenteredSpinner />
   }
@@ -3033,104 +3064,266 @@ export function OrgSettingsAgentForm() {
         </SettingsCard>
       </SettingsSection>
 
-      <SettingsSection title="Provider connections">
-        <SettingsCard>
-          {providerSectionLoading ? (
-            <CenteredSpinner />
-          ) : builtInProviders.length ? (
-            <>
-              {builtInProviders.map((provider) => {
-                const enabledCount = provider.discovered_models.filter(
-                  (model) => model.enabled
-                ).length
-
-                const isCloudProvider = isCloudCatalogProvider(
-                  provider.provider
-                )
-                const supportsCatalogAuthoring = isCloudProvider
-                const canManageModels = agentAddonsEnabled
-                return (
-                  <ProviderConnectionItem
-                    canManageModels={canManageModels}
-                    disabled={
-                      isSelectionUpdating || credentialDeleteMutation.isPending
-                    }
-                    enabledCount={enabledCount}
-                    isExpanded={expandedProvider === provider.provider}
-                    key={provider.provider}
-                    onAddCatalogModel={
-                      supportsCatalogAuthoring
-                        ? handleOpenAddCatalogModel
-                        : undefined
-                    }
-                    onClearModelMatch={async (model) => {
-                      await handleClearModelMatch(model.id, model.model_name)
-                    }}
-                    onConfigureProvider={setCredentialsProvider}
-                    onDeleteCatalogModel={
-                      supportsCatalogAuthoring
-                        ? handleOpenDeleteCatalogModel
-                        : undefined
-                    }
-                    onDeleteCredentials={handleDeleteBuiltInCredentials}
-                    onDisableAllModels={handleDisableAllProviderModels}
-                    onEditCatalogModel={
-                      supportsCatalogAuthoring
-                        ? handleOpenEditCatalogModel
-                        : undefined
-                    }
-                    onEnableAllModels={handleEnableAllProviderModels}
-                    onExpandedChange={(expanded) => {
-                      setExpandedProvider(expanded ? provider.provider : null)
-                    }}
-                    onOpenModelMatchPicker={setMatchingCatalogEntry}
-                    onRefreshModels={
-                      supportsModelRefresh(provider.provider)
-                        ? handleRefreshBuiltInProvider
-                        : undefined
-                    }
-                    onSubscribeModel={
-                      provider.provider === "bedrock"
-                        ? handleSubscribeBedrockModel
-                        : undefined
-                    }
-                    onToggleModel={handleModelToggle}
-                    provider={provider}
-                    refreshPending={refreshBuiltInProviderMutation.isPending}
-                  />
-                )
-              })}
-            </>
-          ) : (
-            <ListEmptyState
-              className="!min-h-40"
-              title="No providers"
-              description="No platform providers are available to connect."
-            />
-          )}
-        </SettingsCard>
-      </SettingsSection>
-
       <SettingsSection
-        title="Custom sources"
-        action={
-          <Button
-            onClick={() => {
-              setEditingProvider(null)
-              setCustomProviderDialogOpen(true)
-            }}
-            variant="outline"
-            size="sm"
-          >
-            Add custom source
-          </Button>
+        title="Providers and keys"
+        description={
+          agentAddonsEnabled
+            ? "Connect providers, allow the models workspaces can draw from, and add named keys for workspaces and presets."
+            : "Connect providers and add named keys. Upgrade to manage which organization-level models are enabled."
         }
       >
-        <SettingsCard>
-          {customSourcesSectionLoading ? (
-            <CenteredSpinner />
-          ) : customSourceCards.length ? (
-            customSourceCards.map((source) => (
+        {providerSectionLoading || customSourcesSectionLoading ? (
+          <CenteredSpinner />
+        ) : (
+          <div className="grid gap-6 md:grid-cols-[13rem_minmax(0,1fr)]">
+            <nav aria-label="Providers and sources" className="space-y-4">
+              <button
+                type="button"
+                aria-current={railSelection.kind === "all-keys"}
+                className={cn(
+                  "flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted/60",
+                  railSelection.kind === "all-keys" && "bg-muted font-medium"
+                )}
+                onClick={() => setSelection({ kind: "all-keys" })}
+              >
+                <span>All keys</span>
+                <span className="text-xs text-muted-foreground">
+                  {providerKeyData.keys.length}
+                </span>
+              </button>
+              <div className="space-y-1">
+                <p className="px-2 text-xs text-muted-foreground">Providers</p>
+                {builtInProviders.map((provider) => {
+                  const enabledCount = provider.discovered_models.filter(
+                    (model) => model.enabled
+                  ).length
+                  const needsRepair = providerKeyData.keys.some(
+                    (key) =>
+                      key.provider === provider.provider && key.is_corrupted
+                  )
+                  const active =
+                    railSelection.kind === "provider" &&
+                    railSelection.id === provider.provider
+                  return (
+                    <button
+                      key={provider.provider}
+                      type="button"
+                      aria-current={active}
+                      className={cn(
+                        "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted/60",
+                        active && "bg-muted font-medium"
+                      )}
+                      onClick={() =>
+                        setSelection({
+                          kind: "provider",
+                          id: provider.provider,
+                        })
+                      }
+                    >
+                      <ProviderIcon
+                        className="size-4 shrink-0 rounded-sm"
+                        providerId={getProviderIconId(provider.provider)}
+                      />
+                      <span className="min-w-0 flex-1 truncate">
+                        {provider.label}
+                      </span>
+                      {needsRepair ? (
+                        <span
+                          className="size-1.5 shrink-0 rounded-full bg-destructive"
+                          aria-label="A key needs repair"
+                        />
+                      ) : null}
+                      <span className="shrink-0 text-xs font-normal text-muted-foreground">
+                        {enabledCount}/{provider.discovered_models.length}
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+              <div className="space-y-1">
+                <p className="px-2 text-xs text-muted-foreground">
+                  Custom sources
+                </p>
+                {customSourceCards.map((source) => {
+                  const active =
+                    railSelection.kind === "source" &&
+                    railSelection.id === source.id
+                  return (
+                    <button
+                      key={source.id}
+                      type="button"
+                      aria-current={active}
+                      className={cn(
+                        "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted/60",
+                        active && "bg-muted font-medium"
+                      )}
+                      onClick={() =>
+                        setSelection({ kind: "source", id: source.id })
+                      }
+                    >
+                      <ProviderIcon
+                        className="size-4 shrink-0 rounded-sm"
+                        providerId={getCustomSourceIconId(source)}
+                      />
+                      <span className="min-w-0 flex-1 truncate">
+                        {source.display_name}
+                      </span>
+                      <span className="shrink-0 text-xs font-normal text-muted-foreground">
+                        {source.models.filter((model) => model.enabled).length}/
+                        {source.models.length}
+                      </span>
+                    </button>
+                  )
+                })}
+                <Button
+                  className="w-full justify-start px-2"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    setEditingProvider(null)
+                    setCustomProviderDialogOpen(true)
+                  }}
+                >
+                  Add custom source
+                </Button>
+              </div>
+            </nav>
+
+            <div className="min-w-0 space-y-6">
+              {railSelection.kind === "all-keys" ? (
+                <AllKeysView
+                  data={providerKeyData}
+                  providerLabel={getProviderDisplayLabel}
+                  onOpenProvider={(provider) =>
+                    setSelection({ kind: "provider", id: provider })
+                  }
+                />
+              ) : null}
+              {selectedProvider ? (
+                <>
+                  <div className="flex items-center gap-3">
+                    <ProviderIcon
+                      className="size-8 rounded-md"
+                      providerId={getProviderIconId(selectedProvider.provider)}
+                    />
+                    <div className="space-y-0.5">
+                      <h3 className="text-lg font-semibold tracking-tight">
+                        {selectedProvider.label}
+                      </h3>
+                      <p className="text-xs text-muted-foreground">
+                        {
+                          selectedProvider.discovered_models.filter(
+                            (model) => model.enabled
+                          ).length
+                        }{" "}
+                        of {selectedProvider.discovered_models.length} models
+                        enabled
+                      </p>
+                    </div>
+                  </div>
+                  <ProviderKeysSection
+                    provider={selectedProvider.provider}
+                    providerLabel={selectedProvider.label}
+                    orgCredentialsConfigured={
+                      selectedProvider.credentials_configured
+                    }
+                    onEditOrgCredentials={() =>
+                      setCredentialsProvider(selectedProvider.provider)
+                    }
+                    data={providerKeyData}
+                  />
+                  <section className="space-y-3">
+                    <h4 className="text-sm font-semibold">Models</h4>
+                    <SettingsCard>
+                      {builtInProviders
+                        .filter(
+                          (provider) => provider.provider === selectedProviderId
+                        )
+                        .map((provider) => {
+                          const enabledCount =
+                            provider.discovered_models.filter(
+                              (model) => model.enabled
+                            ).length
+
+                          const isCloudProvider = isCloudCatalogProvider(
+                            provider.provider
+                          )
+                          const supportsCatalogAuthoring = isCloudProvider
+                          const canManageModels = agentAddonsEnabled
+                          return (
+                            <ProviderConnectionItem
+                              canManageModels={canManageModels}
+                              disabled={
+                                isSelectionUpdating ||
+                                credentialDeleteMutation.isPending
+                              }
+                              enabledCount={enabledCount}
+                              isExpanded={
+                                collapsedProvider !== provider.provider
+                              }
+                              key={provider.provider}
+                              onAddCatalogModel={
+                                supportsCatalogAuthoring
+                                  ? handleOpenAddCatalogModel
+                                  : undefined
+                              }
+                              onClearModelMatch={async (model) => {
+                                await handleClearModelMatch(
+                                  model.id,
+                                  model.model_name
+                                )
+                              }}
+                              onConfigureProvider={setCredentialsProvider}
+                              onDeleteCatalogModel={
+                                supportsCatalogAuthoring
+                                  ? handleOpenDeleteCatalogModel
+                                  : undefined
+                              }
+                              onDeleteCredentials={
+                                handleDeleteBuiltInCredentials
+                              }
+                              onDisableAllModels={
+                                handleDisableAllProviderModels
+                              }
+                              onEditCatalogModel={
+                                supportsCatalogAuthoring
+                                  ? handleOpenEditCatalogModel
+                                  : undefined
+                              }
+                              onEnableAllModels={handleEnableAllProviderModels}
+                              onExpandedChange={(expanded) => {
+                                setCollapsedProvider(
+                                  expanded ? null : provider.provider
+                                )
+                              }}
+                              onOpenModelMatchPicker={setMatchingCatalogEntry}
+                              onRefreshModels={
+                                supportsModelRefresh(provider.provider)
+                                  ? handleRefreshBuiltInProvider
+                                  : undefined
+                              }
+                              onSubscribeModel={
+                                provider.provider === "bedrock"
+                                  ? handleSubscribeBedrockModel
+                                  : undefined
+                              }
+                              onToggleModel={handleModelToggle}
+                              provider={provider}
+                              refreshPending={
+                                refreshBuiltInProviderMutation.isPending
+                              }
+                            />
+                          )
+                        })}
+                    </SettingsCard>
+                  </section>
+                </>
+              ) : null}
+              {railSelection.kind === "source" ? (
+                <SettingsCard>
+                  {customSourceCards
+                    .filter((source) => source.id === selectedSourceId)
+                    .map((source) => (
               <div key={source.id}>
                 <SettingsRow
                   label={
@@ -3253,15 +3446,19 @@ export function OrgSettingsAgentForm() {
                   )}
                 </div>
               </div>
-            ))
-          ) : (
-            <ListEmptyState
-              className="!min-h-40"
-              title="No custom sources"
-              description="Add a custom source to connect another OpenAI-compatible gateway."
-            />
-          )}
-        </SettingsCard>
+                    ))}
+                </SettingsCard>
+              ) : null}
+              {railSelection.kind === "provider" && !selectedProvider ? (
+                <ListEmptyState
+                  className="!min-h-40"
+                  title="No providers"
+                  description="No platform providers are available to connect."
+                />
+              ) : null}
+            </div>
+          </div>
+        )}
       </SettingsSection>
 
       <AgentCredentialsDialog
