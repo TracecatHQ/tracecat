@@ -59,7 +59,7 @@ async def test_create_key_response_omits_values(
         id=KEY_ID,
         provider="openai",
         name="SOC budget",
-        auth_method=ProviderKeyAuthMethod.STATIC,
+        auth_method=ProviderKeyAuthMethod.API_KEY,
         credential_keys=["OPENAI_API_KEY"],
         created_at=now,
         updated_at=now,
@@ -77,6 +77,7 @@ async def test_create_key_response_omits_values(
         "auth_method",
         "credential_keys",
         "is_corrupted",
+        "workload_identity",
         "created_at",
         "updated_at",
     }
