@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from typing import cast
 from uuid import UUID
 
+import orjson
 import sqlalchemy as sa
 from cryptography.fernet import InvalidToken
 from pydantic import SecretStr, TypeAdapter, ValidationError
@@ -71,12 +72,12 @@ _BINDING_REFERENCE_CONSTRAINTS = (
 _FALLBACK_WORKSPACE_CONSTRAINT = (
     "fk_agent_provider_key_workspace_fallback_workspace_id_workspace"
 )
-# Raised when stored values cannot be decrypted, as in SecretsService, or
-# disagree with the key's auth method.
-_UNDECRYPTABLE_ERRORS = (
+# Decrypting stored values raises these for bad ciphertext, JSON or shape, and
+# the mismatch error when they disagree with the key's auth method.
+UNDECRYPTABLE_ERRORS = (
     InvalidToken,
+    orjson.JSONDecodeError,
     ValidationError,
-    ValueError,
     ProviderKeyAuthMethodMismatchError,
 )
 
@@ -154,8 +155,11 @@ def _encrypt_credentials(credentials: Mapping[str, str]) -> bytes:
     )
 
 
-def _decrypt_credentials(key: AgentProviderKey) -> dict[str, str]:
-    """Decrypt a key's values; the ``auth_method`` column must agree with them."""
+def decrypt_provider_key_values(key: AgentProviderKey) -> dict[str, str]:
+    """Decrypt a key's values, which must agree with its ``auth_method`` column.
+
+    Raises one of ``UNDECRYPTABLE_ERRORS``.
+    """
     keyvalues = decrypt_keyvalues(key.encrypted_keys, key=get_db_encryption_key())
     values = {kv.key: kv.value.get_secret_value() for kv in keyvalues}
     stored = stored_auth_method(key.provider, values) or "api_key"
@@ -168,9 +172,9 @@ def _decrypt_credentials(key: AgentProviderKey) -> dict[str, str]:
 
 def _key_read(key: AgentProviderKey) -> AgentProviderKeyRead:
     try:
-        credential_keys = sorted(_decrypt_credentials(key))
+        credential_keys = sorted(decrypt_provider_key_values(key))
         is_corrupted = False
-    except _UNDECRYPTABLE_ERRORS as e:
+    except UNDECRYPTABLE_ERRORS as e:
         credential_keys = []
         is_corrupted = True
         logger.warning(
@@ -208,8 +212,8 @@ def _merge_credentials(
     """
     stored: dict[str, str] = {}
     try:
-        stored = _decrypt_credentials(key)
-    except _UNDECRYPTABLE_ERRORS as e:
+        stored = decrypt_provider_key_values(key)
+    except UNDECRYPTABLE_ERRORS as e:
         # Undecryptable values can be replaced only when every value is given.
         if any(not value for value in given.values()):
             message = "Stored provider key values cannot be decrypted. Re-enter every value to replace them."
