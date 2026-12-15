@@ -37,7 +37,6 @@ from tracecat.agent.usage.types import (
     LLMUsage,
     LLMUsageAttribution,
     ModelPrice,
-    TokenRates,
 )
 from tracecat.db.models import (
     AgentBudget,
@@ -91,12 +90,12 @@ def test_subagent_with_no_bound_key_is_not_charged_to_root_key_usd_cap() -> None
     key_a = uuid.uuid4()
     root_cid = uuid.uuid4()
     sub_priced_cid = uuid.uuid4()
-    rates = TokenRates(
-        input_cost_per_token=0.001,
-        output_cost_per_token=0.001,
-        cache_read_input_token_cost=0.0,
-        cache_creation_input_token_cost=0.0,
-    )
+    rates = {
+        "input_cost_per_token": 0.001,
+        "output_cost_per_token": 0.001,
+        "cache_read_input_token_cost": 0.0,
+        "cache_creation_input_token_cost": 0.0,
+    }
     caps = [
         BudgetCap(
             unit="usd",
@@ -111,8 +110,8 @@ def test_subagent_with_no_bound_key_is_not_charged_to_root_key_usd_cap() -> None
         "sub-unpriced": BudgetedAgent("sub-unpriced", None),
     }
     prices = {
-        root_cid: ModelPrice(model_provider="anthropic", rates=rates),
-        sub_priced_cid: ModelPrice(model_provider="openai", rates=rates),
+        root_cid: ModelPrice(rates=rates),
+        sub_priced_cid: ModelPrice(rates=rates),
     }
 
     # Root is bound to key A; both subagents have no bound key (None).

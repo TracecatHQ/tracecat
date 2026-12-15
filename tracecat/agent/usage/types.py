@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, Literal, NotRequired, TypedDict
@@ -59,65 +60,17 @@ class LLMUsage:
         return self.input_tokens + self.cache_read_tokens + self.cache_write_tokens
 
 
-class TokenRates(BaseModel):
-    """USD per token for each usage kind, cache fallbacks already applied."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    input_cost_per_token: float = Field(ge=0)
-    output_cost_per_token: float = Field(ge=0)
-    cache_read_input_token_cost: float = Field(ge=0)
-    cache_creation_input_token_cost: float = Field(ge=0)
-    output_cost_per_reasoning_token: float | None = Field(default=None, ge=0)
-    long_context_threshold: int | None = Field(default=None, gt=0)
-    long_context_rates: TokenRates | None = Field(default=None)
-
-    def cost_of(self, usage: LLMUsage) -> Decimal:
-        """Price one call's tokens."""
-        active = (
-            self.long_context_rates
-            if self.long_context_threshold is not None
-            and self.long_context_rates is not None
-            and usage.total_input_tokens > self.long_context_threshold
-            else self
-        )
-        input_rate = Decimal(str(active.input_cost_per_token))
-        output_rate = Decimal(str(active.output_cost_per_token))
-        reasoning_rate = (
-            Decimal(str(active.output_cost_per_reasoning_token))
-            if active.output_cost_per_reasoning_token is not None
-            else output_rate
-        )
-        cache_read_rate = Decimal(str(active.cache_read_input_token_cost))
-        cache_write_rate = Decimal(str(active.cache_creation_input_token_cost))
-        ordinary_output_tokens = usage.output_tokens - usage.reasoning_tokens
-        return (
-            usage.input_tokens * input_rate
-            + ordinary_output_tokens * output_rate
-            + usage.reasoning_tokens * reasoning_rate
-            + usage.cache_read_tokens * cache_read_rate
-            + usage.cache_write_tokens * cache_write_rate
-        )
-
-
-TokenRates.model_rebuild()
-
-
 @dataclass(frozen=True, slots=True)
 class ModelPrice:
     """How one model's calls are priced."""
 
-    model_provider: str
-    rates: TokenRates | None
+    rates: Mapping[str, float] | None
+    """Resolved catalog per-token list rates, or None when unpriced."""
 
     @property
     def is_priced(self) -> bool:
         """Whether calls can be priced at all."""
         return self.rates is not None
-
-    def cost_of(self, usage: LLMUsage) -> Decimal | None:
-        """Price one call's tokens at its rates, or None when unpriced."""
-        return self.rates.cost_of(usage) if self.rates is not None else None
 
 
 @dataclass(frozen=True, slots=True)

@@ -21,6 +21,7 @@ from tracecat.agent.llm_routing import (
     get_agent_request_model,
     get_subagent_request_model,
 )
+from tracecat.agent.usage.pricing import cost_at_catalog_rates
 from tracecat.agent.usage.types import BudgetCap, CapUnit, LLMUsage, ModelPrice
 from tracecat.logger import logger
 
@@ -300,7 +301,11 @@ class RunBudget:
     def record(self, request_model: str | None, usage: LLMUsage) -> None:
         """Add one completed call's cost and tokens to run-wide and route credential buckets."""
         price = self._price_for_model(request_model)
-        cost = (price.cost_of(usage) if price is not None else None) or Decimal(0)
+        cost = (
+            cost_at_catalog_rates(usage, price.rates)
+            if price is not None and price.rates is not None
+            else None
+        ) or Decimal(0)
         tokens = Decimal(usage.total_tokens)
         self._latest["usd"] = cost
         self._latest["tokens"] = tokens
