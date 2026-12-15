@@ -311,7 +311,7 @@ async def test_executor_resolves_efforts_by_each_rows_target(
         root_row=bedrock_claude,
         subagent_row=vertex_gemini,
         root_effort=OFF,
-        subagent_effort=MAX,
+        subagent_effort=MINIMAL,
     )
     payload = await executor._with_catalog_model_facts(
         executor._build_runtime_init_payload()
@@ -320,10 +320,11 @@ async def test_executor_resolves_efforts_by_each_rows_target(
     root, [subagent] = payload.config, payload.subagents
     assert root.target_model_name == "anthropic.claude-sonnet-4-5-20250929-v1:0"
     assert subagent.config.target_model_name == "gemini-3-flash-preview"
-    # Claude cannot turn reasoning off and Claude Code has no minimal for it.
+    # Claude cannot turn reasoning off and Claude Code has no minimal for it;
+    # the Vertex row named like Claude is classed by its Gemini target.
     assert root.reasoning_effort == LOW
-    assert subagent.config.reasoning_effort == HIGH
-    assert len(warning_caplog.records) == 2
+    assert subagent.config.reasoning_effort == MINIMAL
+    assert len(warning_caplog.records) == 1
 
 
 def test_registry_reasoning_effort_matches_levels() -> None:

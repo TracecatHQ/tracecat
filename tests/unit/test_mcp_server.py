@@ -9057,7 +9057,7 @@ async def test_get_workflow_authoring_context_truncates_embedded_collections(
 
 
 @pytest.mark.anyio
-async def test_get_agent_preset_authoring_context_includes_output_type_guidance(
+async def test_get_agent_preset_authoring_context_includes_output_types_and_reasoning(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     workspace_id = uuid.uuid4()

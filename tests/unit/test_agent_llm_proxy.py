@@ -3354,7 +3354,7 @@ _HI = {"role": "user", "content": "hello"}
         pytest.param(None, [_HI, {"role": "assistant", "content": "hi"}, _HI],
                      "The prompt exceeds the model's context window; start a new session or reduce the input", id="no-catalog-window"),
         # The first call overflowing means the window cannot fit the agent itself.
-        pytest.param(32_768, [_HI], "too small for this agent's instructions and tools", id="first-call"),
+        pytest.param(32_768, [_HI], "The model's context window of 32,768 tokens is too small for this agent's instructions and tools; choose a model with a larger window or reduce instructions and tools", id="first-call"),
     ],
 )  # fmt: skip
 async def test_context_window_overflow_names_the_model_limit(
@@ -3390,8 +3390,7 @@ async def test_context_window_overflow_names_the_model_limit(
     assert classification.kind is RuntimeErrorKind.AGENT_LLM_CONTEXT_WINDOW_EXCEEDED
     assert classification.owner is RuntimeErrorOwner.USER
     assert classification.retry_disposition is RetryDisposition.NON_RETRYABLE
-    assert message in classification.message
-    assert "synthetic-model" not in classification.message
+    assert classification.message == message
 
 
 def test_direct_openai_context_length_code_is_a_context_window_overflow() -> None:
@@ -4794,8 +4793,9 @@ _CLI_DEFAULT = {"thinking": {"type": "adaptive"}, "output_config": {"effort": "h
         # The CLI's web search forces its tool, which thinking would reject.
         ("/v1/messages", ReasoningLevel.HIGH, _WEB_SEARCH, {**_WEB_SEARCH, "output_config": None}),
     ],
+    ids=["messages", "count-tokens-unchanged", "web-search-unchanged"],
 )  # fmt: skip
-async def test_forward_request_restates_agent_reasoning_level_on_messages(
+async def test_forward_request_restates_reasoning_level_except_on_side_requests(
     tmp_path: Path,
     path: str,
     level: ReasoningLevel,

@@ -63,6 +63,8 @@ _APP_PROFILE_ARN = (
         ("bedrock", {"inference_profile_id": "ca.amazon.nova-pro-v1:0"}, "", "amazon/nova-pro"),
         ("vertex_ai", {"vertex_model": "claude-sonnet-4-6@default"}, "", "anthropic/claude-sonnet-4-6"),
         ("vertex_ai", {"vertex_model": "claude-haiku-4-5@20251001"}, "", "anthropic/claude-haiku-4-5-20251001"),
+        # A dashed date suffix is tried as Vertex's @date version.
+        ("vertex_ai", {"vertex_model": "claude-haiku-4-5-20251001"}, "", "anthropic/claude-haiku-4-5-20251001"),
         ("vertex_ai", {"vertex_model": "publishers/anthropic/models/claude-opus-4-6"}, "", "anthropic/claude-opus-4-6"),
         ("vertex_ai", {"vertex_model": "gemini-3.1-pro-preview"}, "", "google/gemini-3.1-pro-preview"),
         ("azure_ai", {"azure_ai_model_name": "claude-sonnet-4-6"}, "", "anthropic/claude-sonnet-4-6"),

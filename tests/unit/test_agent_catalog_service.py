@@ -349,7 +349,12 @@ async def test_query_selected_model_facts_resolves_the_selected_row(
         custom_provider_id=provider.id,
         metadata={"max_input_tokens": 32_768},
     )
-    other_row = _catalog(other_org.id, "bedrock", "synthetic-other-model")
+    other_row = _catalog(
+        other_org.id,
+        "bedrock",
+        "synthetic-other-model",
+        metadata={"max_input_tokens": 16_000},
+    )
     session.add_all([platform_row, org_row, other_row])
     await session.commit()
 
@@ -1473,6 +1478,9 @@ async def test_custom_model_match_lifecycle_and_refresh_preservation(
             org_id=org_id, catalog_id=row.id, query="amazon-bedrock qwen3-32b"
         )
         assert suggested.match_state == "auto"
+        # Only search suggestions carry a score.
+        assert suggested.matched_entry is not None
+        assert suggested.matched_entry.score is None
         assert any(
             c.match_id == "amazon-bedrock:qwen.qwen3-32b-v1:0"
             for c in suggested.suggestions

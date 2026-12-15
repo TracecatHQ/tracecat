@@ -11,6 +11,7 @@ import pytest
 from tracecat.agent.catalog.custom_matching import (
     _exact_match_query,
     candidate_from_profile,
+    expected_row_modality,
     resolve_auto_model_match,
     suggest_custom_base_model_candidates,
 )
@@ -129,9 +130,14 @@ def test_auto_matched_rows_carry_matched_facts() -> None:
         ("ollama", "qwen2.5:72b-instruct-fp16", "alibaba/qwen2.5-72b-instruct"),
         ("ollama", "qwen2.5-coder:7b", None),
         ("ollama", "gemma3:4b-it-qat", "google/gemma-3-4b-it"),
+        # Only an instruct sibling exists, so the bare name takes it.
+        ("ollama", "gemma3:27b", "google/gemma-3-27b-it"),
+        ("ollama", "llama3.3:70b", "meta/llama-3.3-70b-instruct"),
         ("ollama", "gpt-oss:20b-cloud", "openai/gpt-oss-20b"),
         ("ollama", "phi4-mini-reasoning", "microsoft/phi-4-mini-reasoning"),
         ("ollama", "deepseek-r1:7b", None),
+        # An unsized Ollama family name never picks one of its sized models.
+        ("ollama", "deepseek-r1", None),
         ("custom-model-provider", "meta-llama/Meta-Llama-3.1-70B-Instruct-AWQ", "meta/llama-3.1-70b-instruct"),
         ("custom-model-provider", "Qwen/Qwen2.5-72B-Instruct-GPTQ-Int4", "alibaba/qwen2.5-72b-instruct"),
         ("custom-model-provider", "mistralai/Mistral-7B-Instruct-v0.2", None),
@@ -375,29 +381,44 @@ def test_match_id_validation_rejects_traversal_and_preserves_cache_size() -> Non
     assert load_provider_matching_models.cache_info().currsize == before_size
 
 
+_USER_MATCH = CatalogMatchState.USER
+
+
 @pytest.mark.parametrize(
-    "match_id",
+    ("match_id", "state"),
     [
-        pytest.param("302ai:qwen3-max-2025-09-23", id="multi-threshold"),
-        pytest.param("alibaba-cn:qwen-plus", id="multi-threshold-reasoning"),
-        pytest.param("tokenharbor:deepseek-v4-flash", id="schedule"),
-        pytest.param("qiniu-ai:qwen3-32b", id="thinking-rates"),
-        pytest.param("decisionmodels:s1-vision", id="input-image-rates"),
+        pytest.param("302ai:qwen3-max-2025-09-23", _USER_MATCH, id="multi-threshold"),
+        pytest.param("alibaba-cn:qwen-plus", _USER_MATCH, id="multi-threshold-reasoning"),
+        pytest.param("tokenharbor:deepseek-v4-flash", _USER_MATCH, id="schedule"),
+        pytest.param("qiniu-ai:qwen3-32b", _USER_MATCH, id="thinking-rates"),
+        # Not a chat entry, so a chat row cannot use it at all.
+        pytest.param("decisionmodels:s1-vision", CatalogMatchState.UNAVAILABLE, id="input-image-rates"),
     ],
-)
-def test_unpriceable_entries_are_left_unpriced(match_id: str) -> None:
+)  # fmt: skip
+def test_unpriceable_entries_are_left_unpriced(
+    match_id: str, state: CatalogMatchState
+) -> None:
     profile = resolve_match_target_profile(match_id)
     assert profile is not None
     candidate = candidate_from_profile(profile)
     assert candidate.input_cost_per_token is None
     assert candidate.output_cost_per_token is None
     assert candidate.has_long_context_pricing is False
+    match = resolve_catalog_model_match(
+        organization_id=_ORG_ID,
+        model_provider="custom-model-provider",
+        matched_model_id=profile.stored_override_key,
+        match_source=CatalogMatchSource.USER,
+    )
+    assert match.state == state
     facts = _row_facts(
         {"id": "alias"},
         matched_model_id=profile.stored_override_key,
         match_source=CatalogMatchSource.USER,
     )
     assert facts.price_rates is None
+    # A usable unpriced match still sizes the row.
+    assert (facts.max_input_tokens is not None) is (state == _USER_MATCH)
 
 
 @pytest.mark.parametrize(
@@ -433,6 +454,19 @@ def test_separate_reasoning_rate_prices_reasoning_tokens(
     )
     assert facts.price_rates is not None
     assert cost_at_catalog_rates(usage, facts.price_rates) == expected
+
+
+@pytest.mark.parametrize(
+    ("provider", "model_name"),
+    [("vllm", "BAAI/bge-m3"), ("ollama", "bge-m3")],
+)
+def test_row_modality_comes_from_the_recognized_catalog_entry(
+    provider: str, model_name: str
+) -> None:
+    metadata = {"id": model_name, "root": model_name}
+    assert expected_row_modality(provider, model_name, metadata) == "embedding"
+    auto = resolve_auto_model_match(provider, model_name, metadata)
+    assert auto is not None and auto.base_model == "baai/bge-m3"
 
 
 def test_embedding_and_chat_modalities_are_isolated() -> None:

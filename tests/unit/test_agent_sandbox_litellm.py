@@ -3384,20 +3384,22 @@ async def test_executor_warns_once_and_runs_when_model_window_is_below_recommend
     )
     executor = _sized_executor(organization_id=uuid.uuid4())
 
-    async def warnings_for(child_window: int | None) -> list[dict[str, object]]:
+    async def warnings_for(
+        child_window: int | None,
+    ) -> list[tuple[str, dict[str, object]]]:
         warnings.clear()
         facts_by_model["customer-alias"] = CatalogModelFacts(max_input_tokens=400_000)
         facts_by_model["synthetic-child"] = CatalogModelFacts(
             max_input_tokens=child_window
         )
         await executor._with_catalog_model_facts(executor._build_runtime_init_payload())
-        return [
-            fields for msg, fields in warnings if "below recommended minimum" in msg
-        ]
+        return list(warnings)
 
-    [fields] = await warnings_for(32_768)
+    [(msg, fields)] = await warnings_for(32_768)
+    assert "below recommended minimum" in msg
     assert fields["session_id"] == str(executor.input.session_id)
     assert "model_name" not in fields
+    assert "affected_models" not in fields
     assert fields["max_input_tokens"] == 32_768
     assert fields["recommended_min_tokens"] == MIN_AGENT_CONTEXT_WINDOW_TOKENS
     assert await warnings_for(None) == []

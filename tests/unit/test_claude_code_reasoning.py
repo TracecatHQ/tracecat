@@ -388,6 +388,7 @@ _MANAGED_CASES = [
     pytest.param("openrouter", "google/gemini-2.5-pro", None, ReasoningLevel.OFF, {"reasoning": {"effort": "none"}}, id="openrouter-off"),
     pytest.param("ollama", "gpt-oss:20b", None, ReasoningLevel.LOW, {"think": "low"}, id="ollama-low"),
     pytest.param("ollama", "gpt-oss:20b", None, ReasoningLevel.XHIGH, {"think": "high"}, id="ollama-gpt-oss-xhigh"),
+    pytest.param("ollama", "gpt-oss:20b", None, ReasoningLevel.OFF, {"think": False}, id="ollama-gpt-oss-off"),
     pytest.param("ollama", "qwen3:8b", None, ReasoningLevel.MINIMAL, {"think": True}, id="ollama-minimal"),
     pytest.param("ollama", "qwen3:8b", None, ReasoningLevel.OFF, {"think": False}, id="ollama-off"),
     pytest.param("vllm", "synthetic/reasoner", None, ReasoningLevel.LOW, {"reasoning_effort": "low"}, id="vllm-low"),
