@@ -413,6 +413,46 @@ async def test_save_time_azure_openai_deployment_probe(
     assert "input_cost_per_token_above_272k_tokens" in facts.price_rates
 
 
+@pytest.mark.anyio
+async def test_azure_openai_probe_failure_log_omits_deployment_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    warnings: list[tuple[str, dict[str, object]]] = []
+
+    def capture_warning(msg: str, **kwargs: object) -> None:
+        warnings.append((msg, kwargs))
+
+    def fail_handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("connection refused", request=request)
+
+    monkeypatch.setattr(cloud_resolution.logger, "warning", capture_warning)
+    monkeypatch.setattr(
+        cloud_resolution,
+        "create_outbound_http_client",
+        lambda **kwargs: httpx.AsyncClient(
+            transport=httpx.MockTransport(fail_handler),
+            timeout=kwargs.get("timeout", 10.0),
+        ),
+    )
+
+    probe = cloud_resolution.CloudModelProbe(
+        model_provider="azure_openai",
+        target_value="synthetic-deployment-alias",
+        credentials={
+            "AZURE_API_BASE": "https://synthetic.openai.azure.com",
+            "AZURE_API_VERSION": "2024-06-01",
+            "AZURE_API_KEY": "synthetic-key",
+        },
+    )
+    assert await cloud_resolution.probe_cloud_customer_model_id(probe) is None
+    assert warnings == [
+        (
+            "Failed to resolve Azure OpenAI deployment model",
+            {"error_type": "ConnectError"},
+        )
+    ]
+
+
 def test_bedrock_us_gov_and_inference_profile_arn_and_stored_base_model_resolve() -> (
     None
 ):

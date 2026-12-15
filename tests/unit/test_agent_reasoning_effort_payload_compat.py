@@ -20,6 +20,7 @@ from tracecat_ee.agent.schemas import AgentActionArgs
 
 from tracecat.agent.backends.schemas import AgentWorkflowArgs
 from tracecat.agent.catalog.enums import ReasoningLevel
+from tracecat.agent.catalog.reasoning import DEFAULT_REASONING_EFFORT
 from tracecat.agent.common.types import SandboxAgentConfig, SandboxSubagentConfig
 from tracecat.agent.executor.activity import AgentExecutorInput
 from tracecat.agent.preset.resolver import (
@@ -135,15 +136,18 @@ def _action_args() -> AgentActionArgs:
 type ConfigPaths = Callable[[dict[str, Any]], list[dict[str, Any]]]
 type ThinkingChoices = Callable[[Any], list[ReasoningLevel]]
 
-# (payload built by today's writer, its serialized configs, decoded thinking choices)
-PAYLOAD_CASES: list[tuple[Callable[[], BaseModel], ConfigPaths, ThinkingChoices]] = [
+# (payload built by today's writer, its serialized configs, decoded thinking choices, sandbox flags)
+PAYLOAD_CASES: list[
+    tuple[Callable[[], BaseModel], ConfigPaths, ThinkingChoices, tuple[bool, ...]]
+] = [
     # Durable agent workflow input.
     (
         _workflow_args,
         lambda data: [data["agent_args"]["config"]],
         lambda args: [args.agent_args.config.reasoning_effort],
+        (False,),
     ),
-    # run_agent_activity input: root config and each subagent's sandbox config.
+    # run_agent_activity input: root config (AgentConfig) and each subagent's SandboxAgentConfig.
     (
         _executor_input,
         lambda data: [data["config"], data["subagents"][0]["config"]],
@@ -151,30 +155,34 @@ PAYLOAD_CASES: list[tuple[Callable[[], BaseModel], ConfigPaths, ThinkingChoices]
             args.config.reasoning_effort,
             args.subagents[0].config.reasoning_effort,
         ],
+        (False, True),
     ),
     # resolve_agent_preset_config_activity result.
     (
         lambda: agent_config_to_payload(_agent_config()),
         lambda data: [data],
         lambda payload: [payload.reasoning_effort],
+        (False,),
     ),
     # resolve_agents_config_activity result.
     (
         _resolved_subagents,
         lambda data: [data["subagents"][0]["config"]],
         lambda result: [result.subagents[0].config.reasoning_effort],
+        (False,),
     ),
     # build_agent_args_activity result.
     (
         _action_args,
         lambda data: [data],
         lambda args: [args.reasoning_effort],
+        (False,),
     ),
 ]
 
 
 @pytest.mark.parametrize(
-    ("build", "config_paths", "thinking_choices"),
+    ("build", "config_paths", "thinking_choices", "is_sandbox_config"),
     PAYLOAD_CASES,
     ids=[
         "workflow-args",
@@ -189,6 +197,7 @@ def test_payload_keeps_thinking_choice(
     build: Callable[[], BaseModel],
     config_paths: ConfigPaths,
     thinking_choices: ThinkingChoices,
+    is_sandbox_config: tuple[bool, ...],
     config_keys: dict[str, Any],
     expected: ReasoningLevel | None,
 ) -> None:
@@ -205,7 +214,11 @@ def test_payload_keeps_thinking_choice(
 
     decoded = converter.from_payload(payload, type(obj))
 
-    assert thinking_choices(decoded) == [expected] * len(config_paths(data))
+    expected_choices = [
+        DEFAULT_REASONING_EFFORT if is_sandbox and expected is None else expected
+        for is_sandbox in is_sandbox_config
+    ]
+    assert thinking_choices(decoded) == expected_choices
 
 
 # (config type, its required constructor arguments)
@@ -242,4 +255,9 @@ def test_constructor_keeps_thinking_choice(
     """Pydantic dataclass constructors validate ``ArgsKwargs``, not a dict."""
     config = config_type(**required, **config_keys)
 
-    assert config.reasoning_effort == expected
+    expected_level = (
+        DEFAULT_REASONING_EFFORT
+        if config_type is SandboxAgentConfig and expected is None
+        else expected
+    )
+    assert config.reasoning_effort == expected_level

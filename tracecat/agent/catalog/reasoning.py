@@ -141,7 +141,11 @@ def _read_metadata[T](
     try:
         return adapter.validate_python(raw)
     except ValidationError as e:
-        logger.warning("Ignoring malformed model metadata", key=key, error=str(e))
+        logger.warning(
+            "Ignoring malformed model metadata",
+            key=key,
+            error_type=type(e).__name__,
+        )
         return None
 
 
@@ -202,14 +206,14 @@ def resolve_reasoning_effort(
     lowest, with a warning; a level above off never drops to off on a reasoning
     model. ``None`` means the model's levels are unknown.
     """
+    del model_name
     resolved, rounded = _nearest_supported_level(
         requested, supported, runtime_supported=runtime_supported
     )
     if rounded:
         logger.warning(
-            f"Model {model_name} does not support reasoning effort {requested.value}, "
+            f"Model does not support reasoning effort {requested.value}, "
             f"running {resolved.value}",
-            model_name=model_name,
             requested_reasoning_effort=requested.value,
             reasoning_effort=resolved.value,
         )

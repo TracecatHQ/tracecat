@@ -154,7 +154,6 @@ async def _resolve_azure_openai_deployment_model(
     except (httpx.HTTPError, DisallowedUrlError, ValueError) as exc:
         logger.warning(
             "Failed to resolve Azure OpenAI deployment model",
-            deployment_name=deployment_name,
             error_type=type(exc).__name__,
         )
         return None

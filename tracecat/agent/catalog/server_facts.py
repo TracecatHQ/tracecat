@@ -292,7 +292,6 @@ def resolve_catalog_model_match(
             "Stored catalog model match override is no longer in bundled catalog; "
             "leaving row unpriced",
             model_provider=model_provider,
-            model_name=model_name,
             matched_model_id=matched_model_id,
         )
         return CatalogModelMatchResolution(
@@ -307,7 +306,6 @@ def resolve_catalog_model_match(
         "Stored automatic catalog model match is no longer in bundled catalog; "
         "will be rematched on next sync",
         model_provider=model_provider,
-        model_name=model_name,
         matched_model_id=matched_model_id,
     )
     return CatalogModelMatchResolution(profile=None, state=CatalogMatchState.UNMATCHED)

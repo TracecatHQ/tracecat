@@ -98,7 +98,7 @@ def test_resolve_reasoning_effort_fallback_and_warnings(
     else:
         assert len(warning_caplog.records) == 1
         message = warning_caplog.records[0].getMessage()
-        assert "'model_name': 'model-x'" in message
+        assert "model-x" not in message
         assert f"'requested_reasoning_effort': '{requested.value}'" in message
         assert f"'reasoning_effort': '{expected.value}'" in message
 

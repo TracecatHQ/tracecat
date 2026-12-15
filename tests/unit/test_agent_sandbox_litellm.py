@@ -3409,7 +3409,8 @@ async def test_executor_warns_once_and_runs_when_model_window_is_below_recommend
     msg, fields = warnings[0]
     assert "below recommended minimum" in msg
     assert fields["session_id"] == str(executor.input.session_id)
-    assert fields["model_name"] == "synthetic-child"
+    assert "model_name" not in fields
+    assert "affected_models" not in fields
     assert fields["max_input_tokens"] == 32_768
     assert fields["recommended_min_tokens"] == MIN_AGENT_CONTEXT_WINDOW_TOKENS
 
