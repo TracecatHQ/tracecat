@@ -5323,19 +5323,10 @@ async def test_llm_socket_proxy_records_against_the_gateway_token(
     captured: dict[str, Any] = {}
     failures: list[str] = []
 
-    async def _materialize(_plan: object, _role: Role | None) -> object:
-        return SimpleNamespace(direct_routes=())
-
     def _capture_proxy(**kwargs: Any) -> object:
         captured.update(kwargs)
         return SimpleNamespace()
 
-    monkeypatch.setattr(
-        executor_activity,
-        "build_llm_routing_plan",
-        lambda *_args: SimpleNamespace(direct_routes=()),
-    )
-    monkeypatch.setattr(executor_activity, "materialize_routing_plan", _materialize)
     monkeypatch.setattr(executor_activity, "LLMSocketProxy", _capture_proxy)
     monkeypatch.setattr(
         executor_activity,
@@ -5345,7 +5336,7 @@ async def test_llm_socket_proxy_records_against_the_gateway_token(
 
     executor = SandboxedAgentExecutor(input=executor_input)
     await executor._create_llm_socket_proxy(
-        tmp_path / "llm.sock", executor._build_runtime_init_payload()
+        tmp_path / "llm.sock", cast(Any, SimpleNamespace(direct_routes={}))
     )
 
     recorder = captured["usage_recorder"]

@@ -27,7 +27,6 @@ from tracecat.logger import logger
 
 if TYPE_CHECKING:
     from tracecat.agent.common.types import SandboxAgentConfig, SandboxSubagentConfig
-    from tracecat.agent.types import AgentConfig
 
 # Static, so the cached prompt prefix survives across turns.
 RUN_BUDGET_SYSTEM_PROMPT = (
@@ -379,7 +378,7 @@ class BudgetedAgent:
 
 
 def budgeted_agents(
-    root_config: SandboxAgentConfig | AgentConfig,
+    root_config: SandboxAgentConfig,
     subagents: Sequence[SandboxSubagentConfig],
     *,
     root_model: str | None = None,
