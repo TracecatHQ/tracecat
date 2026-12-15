@@ -101,6 +101,14 @@ class AgentProviderKeyBindingCreate(BaseModel):
     )
 
 
+class AgentProviderKeyBindingUpdate(BaseModel):
+    """Replace the key a binding uses, keeping its workspace or preset."""
+
+    key_id: UUID = Field(
+        ..., description="The new key. It must be for the binding's provider."
+    )
+
+
 class AgentProviderKeyBindingRead(BaseModel):
     """A provider key's binding to a workspace, or to one agent preset in it."""
 
