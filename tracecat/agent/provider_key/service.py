@@ -15,20 +15,28 @@ from sqlalchemy.exc import IntegrityError
 
 from tracecat.agent.config import PROVIDER_CREDENTIAL_CONFIGS
 from tracecat.agent.exceptions import (
+    ProviderFederationSettingsError,
     ProviderKeyAlreadyBoundError,
+    ProviderKeyCheckError,
+    ProviderKeyCheckErrorCode,
     ProviderKeyNameTakenError,
 )
+from tracecat.agent.federation.credentials import prepare_credentials_for_save
+from tracecat.agent.federation.issuer import build_subject, get_issuer_url
 from tracecat.agent.gateway_providers import CUSTOM_MODEL_PROVIDER_SLUG
 from tracecat.agent.provider.service import check_provider_key
+from tracecat.agent.provider_key.enums import ProviderKeyAuthMethod
 from tracecat.agent.provider_key.schemas import (
     AgentProviderKeyBindingCreate,
     AgentProviderKeyBindingRead,
     AgentProviderKeyCreate,
     AgentProviderKeyRead,
     AgentProviderKeyUpdate,
+    AgentProviderKeyWorkloadIdentityRead,
     AgentProviderKeyWorkspaceFallbackRead,
     AgentProviderKeyWorkspaceFallbackUpdate,
 )
+from tracecat.agent.schemas import ProviderAuthMethod
 from tracecat.audit.logger import AuditEventDetails, audit_log
 from tracecat.auth.secrets import get_db_encryption_key
 from tracecat.authz.controls import require_scope
@@ -87,6 +95,38 @@ def _validate_credentials(provider: str, credentials: Mapping[str, str]) -> None
         )
 
 
+_AUTH_METHODS: dict[ProviderKeyAuthMethod, ProviderAuthMethod] = {
+    ProviderKeyAuthMethod.API_KEY: "api_key",
+    ProviderKeyAuthMethod.WORKLOAD_IDENTITY: "workload_identity",
+}
+
+
+async def _prepare_credentials(
+    provider: str, auth_method: ProviderKeyAuthMethod, credentials: Mapping[str, str]
+) -> dict[str, str]:
+    """Keep the auth method's fields, validated as organization credentials are.
+
+    An API key is checked with the provider; workload identity settings are not.
+
+    Raises:
+        TracecatValidationError: A field is unknown or missing.
+        ProviderKeyCheckError: The settings are invalid for the auth method, or
+            the provider rejects the API key.
+    """
+    _validate_credentials(provider, credentials)
+    try:
+        prepared = prepare_credentials_for_save(
+            provider, _AUTH_METHODS[auth_method], credentials, submitted=credentials
+        )
+    except ProviderFederationSettingsError as e:
+        raise ProviderKeyCheckError(
+            str(e), code=ProviderKeyCheckErrorCode.FEDERATION_INVALID, field=e.field
+        ) from e
+    if auth_method == ProviderKeyAuthMethod.API_KEY:
+        await check_provider_key(provider, prepared)
+    return prepared
+
+
 def _credential_values(credentials: Mapping[str, SecretStr]) -> dict[str, str]:
     return {key: value.get_secret_value() for key, value in credentials.items()}
 
@@ -115,6 +155,13 @@ def _key_read(key: AgentProviderKey) -> AgentProviderKeyRead:
             key_id=str(key.id),
             error_type=type(e).__name__,
         )
+    workload_identity = (
+        AgentProviderKeyWorkloadIdentityRead(
+            issuer_url=get_issuer_url(), subject=build_subject(key.organization_id)
+        )
+        if key.auth_method == ProviderKeyAuthMethod.WORKLOAD_IDENTITY
+        else None
+    )
     return AgentProviderKeyRead(
         id=key.id,
         provider=key.provider,
@@ -122,6 +169,7 @@ def _key_read(key: AgentProviderKey) -> AgentProviderKeyRead:
         auth_method=key.auth_method,
         credential_keys=credential_keys,
         is_corrupted=is_corrupted,
+        workload_identity=workload_identity,
         created_at=key.created_at,
         updated_at=key.updated_at,
     )
@@ -211,14 +259,15 @@ class AgentProviderKeyService(BaseOrgService):
     @require_scope("agent:update")
     @audit_log(resource_type="agent_provider_key", action="create")
     async def create_key(self, params: AgentProviderKeyCreate) -> AgentProviderKeyRead:
-        """Create a named key after checking its values with the provider."""
-        credentials = _credential_values(params.credentials)
-        _validate_credentials(params.provider, credentials)
-        await check_provider_key(params.provider, credentials)
+        """Create a named key; an API key is checked with the provider first."""
+        credentials = await _prepare_credentials(
+            params.provider, params.auth_method, _credential_values(params.credentials)
+        )
         key = AgentProviderKey(
             organization_id=self.organization_id,
             provider=params.provider,
             name=params.name,
+            auth_method=params.auth_method,
             encrypted_keys=_encrypt_credentials(credentials),
         )
         self.session.add(key)
@@ -235,18 +284,25 @@ class AgentProviderKeyService(BaseOrgService):
     ) -> AgentProviderKeyRead:
         """Rename a key or replace its values in place, keeping its bindings.
 
-        Blank credential values keep the stored value.
+        Blank credential values keep the stored value. Switching the auth
+        method replaces the values with the new method's.
         """
         key = await self._get_key(key_id, for_update=True)
         if params.name is not None:
             key.name = params.name
-        if params.credentials is not None:
-            credentials = _merge_credentials(
-                key, _credential_values(params.credentials)
+        auth_method = ProviderKeyAuthMethod(params.auth_method or key.auth_method)
+        if params.credentials is None and auth_method != key.auth_method:
+            raise TracecatValidationError(
+                "Switching a key's auth method requires its new credentials."
             )
-            _validate_credentials(key.provider, credentials)
-            await check_provider_key(key.provider, credentials)
+        if params.credentials is not None:
+            credentials = await _prepare_credentials(
+                key.provider,
+                auth_method,
+                _merge_credentials(key, _credential_values(params.credentials)),
+            )
             key.encrypted_keys = _encrypt_credentials(credentials)
+            key.auth_method = auth_method
         await self._flush_key(key)
         await self.session.refresh(key)
         return _key_read(key)
