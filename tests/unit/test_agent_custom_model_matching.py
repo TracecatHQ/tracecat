@@ -995,17 +995,16 @@ def test_unpriceable_multi_threshold_entry_shows_no_price_and_resolves_no_rates(
     assert facts.price_rates is None
 
 
-def test_separate_reasoning_token_rate_entry_is_left_unpriced() -> None:
+def test_separate_reasoning_token_rate_entry_prices_at_output_rate_estimate() -> None:
     profile = resolve_match_target_profile("alibaba:qwen-plus")
     assert profile is not None
     assert profile.price is not None
     assert "output_cost_per_reasoning_token" in profile.price
-    assert is_priceable_rates(profile.price, model_type=profile.facts.type) is False
+    assert is_priceable_rates(profile.price, model_type=profile.facts.type) is True
 
     candidate = candidate_from_profile(profile, score=1.0)
-    assert candidate.input_cost_per_token is None
-    assert candidate.output_cost_per_token is None
-    assert candidate.has_long_context_pricing is False
+    assert candidate.input_cost_per_token == profile.price["input_cost_per_token"]
+    assert candidate.output_cost_per_token == profile.price["output_cost_per_token"]
 
     facts = resolve_catalog_row_facts(
         {"id": "qwen-plus"},
@@ -1014,8 +1013,11 @@ def test_separate_reasoning_token_rate_entry_is_left_unpriced() -> None:
         matched_model_id=profile.stored_override_key,
         match_source="user",
     )
-    assert facts.price_rates is None
-    assert facts.max_input_tokens is not None
+    assert facts.price_rates == dict(profile.price)
+    cost = cost_at_catalog_rates(
+        LLMUsage(input_tokens=1_000, output_tokens=500), facts.price_rates
+    )
+    assert cost is not None and cost > 0
 
 
 @pytest.mark.parametrize(

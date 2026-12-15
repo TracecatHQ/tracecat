@@ -92,13 +92,6 @@ def _validated_rates(
     """
     if not rates:
         return None
-    # Entries with separate reasoning-token pricing cannot be billed accurately
-    # until LLMUsage carries a reasoning-token count breakdown.
-    if any(
-        isinstance(key, str) and key.startswith("output_cost_per_reasoning_token")
-        for key in rates
-    ):
-        return None
     tiers = long_context_tiers(rates)
     if len(tiers) > 1:
         if log_multi_tier:
