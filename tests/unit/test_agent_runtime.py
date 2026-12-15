@@ -1064,11 +1064,11 @@ class TestClaudeAgentRuntimeRun:
         [
             pytest.param(
                 {},
-                # No level passes no thinking flags, so the CLI's default applies.
+                # Unset reasoning_effort defaults to medium.
                 {
                     "max_buffer_size": CLAUDE_SDK_MAX_BUFFER_SIZE_BYTES,
-                    "effort": None,
-                    "thinking": None,
+                    "effort": "medium",
+                    "thinking": {"type": "enabled", "budget_tokens": 1024},
                 },
                 id="defaults",
             ),
@@ -1187,16 +1187,15 @@ class TestClaudeAgentRuntimeRun:
 
     @pytest.mark.anyio
     @pytest.mark.parametrize(
-        ("root_level", "child_level", "thinking", "effort"),
+        ("root_level", "child_level", "thinking", "effort", "child_effort"),
         [
-            # A subagent's level still needs the thinking flag, but the root sends no
-            # effort; the host proxy restates high for a Claude agent without a level.
-            (None, ReasoningLevel.LOW, {"type": "enabled", "budget_tokens": 1024}, None),
-            (ReasoningLevel.HIGH, None, {"type": "enabled", "budget_tokens": 1024}, "high"),
-            # An off agent beside a model-default one leaves the CLI default on;
-            # the host proxy turns the off agent's requests off.
-            (ReasoningLevel.OFF, None, None, None),
-            (None, None, None, None),
+            # Unset levels default to medium; process effort follows the root (or the
+            # first thinking subagent when the root is off).
+            (None, ReasoningLevel.LOW, {"type": "enabled", "budget_tokens": 1024}, "medium", "low"),
+            (ReasoningLevel.HIGH, None, {"type": "enabled", "budget_tokens": 1024}, "high", "medium"),
+            (ReasoningLevel.OFF, None, {"type": "enabled", "budget_tokens": 1024}, "medium", "medium"),
+            (None, None, {"type": "enabled", "budget_tokens": 1024}, "medium", "medium"),
+            (ReasoningLevel.OFF, ReasoningLevel.OFF, {"type": "disabled"}, None, None),
         ],
     )  # fmt: skip
     async def test_thinking_flag_follows_any_level_and_effort_follows_the_root(
@@ -1208,6 +1207,7 @@ class TestClaudeAgentRuntimeRun:
         child_level: ReasoningLevel | None,
         thinking: dict[str, Any] | None,
         effort: str | None,
+        child_effort: str | None,
     ) -> None:
         child = SandboxSubagentConfig(
             alias="analyst",
@@ -1234,12 +1234,10 @@ class TestClaudeAgentRuntimeRun:
         [options, *_] = captured_options
         assert options.thinking == thinking
         assert options.effort == effort
-        assert options.agents["analyst"].effort == (
-            None if child_level is None else child_level.value
-        )
+        assert options.agents["analyst"].effort == child_effort
 
     @pytest.mark.anyio
-    async def test_model_default_root_sends_no_effort_beside_two_levels_on_its_model(
+    async def test_unset_root_defaults_to_medium_effort_beside_two_levels_on_its_model(
         self,
         mock_socket_writer: MagicMock,
         captured_options: list[Any],
@@ -1277,8 +1275,8 @@ class TestClaudeAgentRuntimeRun:
 
         [options, *_] = captured_options
         assert options.thinking == {"type": "enabled", "budget_tokens": 1024}
-        # The root runs the CLI's default effort, not its first subagent's low.
-        assert options.effort is None
+        # An unset root defaults to medium, not its first subagent's low.
+        assert options.effort == "medium"
         assert options.agents["low"].effort == "low"
         assert options.agents["high"].effort == "high"
 

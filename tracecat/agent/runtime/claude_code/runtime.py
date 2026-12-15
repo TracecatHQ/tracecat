@@ -1876,7 +1876,7 @@ class ClaudeAgentRuntime:
             resume=resume_session_id,
             fork_session=fork_session,
             thinking=reasoning.thinking,
-            effort=claude_code_effort(root_level),
+            effort=reasoning.effort,
             setting_sources=["user"],
             env=self._sdk_env(payload),
             model=get_agent_request_model(payload.config),
