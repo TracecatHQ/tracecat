@@ -8,7 +8,6 @@ from tracecat.agent.gateway_providers import GATEWAY_PROVIDER_SPECS
 
 if TYPE_CHECKING:
     from tracecat.agent.common.types import SandboxAgentConfig, SandboxSubagentConfig
-    from tracecat.agent.types import AgentConfig
 
 _LITELLM_ROUTE_PREFIXES: dict[str, str] = {
     "openai": "openai",
@@ -69,7 +68,7 @@ def strip_provider_model_prefix(model: str, provider: str) -> str:
     return model
 
 
-def get_agent_request_model(config: SandboxAgentConfig | AgentConfig) -> str:
+def get_agent_request_model(config: SandboxAgentConfig) -> str:
     """Return the model string an agent's requests send."""
     return get_litellm_route_model(
         model_provider=config.model_provider,
