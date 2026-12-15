@@ -15,13 +15,12 @@ from __future__ import annotations
 from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.catalog.reasoning import (
     apply_claude_reasoning_level,
-    claude_thinking_mode,
     fit_thinking_budget_to_max_tokens,
     routes_to_claude,
 )
 from tracecat.agent.catalog.types import CatalogModelFacts
+from tracecat.agent.llm_routing import strip_provider_model_prefix
 
-# LiteLLM 1.112.1 degrades gpt-oss xhigh to high and sends "none".
 _GPT_OSS_THINK_LEVELS = {
     ReasoningLevel.MINIMAL: ReasoningLevel.LOW,
     ReasoningLevel.XHIGH: ReasoningLevel.HIGH,
@@ -60,7 +59,7 @@ def send_reasoning_level_as_provider_parameter(
         data.pop("reasoning_effort", None)
         return
 
-    model_name = target_model or (model.partition("/")[2] if "/" in model else model)
+    model_name = target_model or strip_provider_model_prefix(model, provider)
     levels = model_facts.reasoning_levels if model_facts is not None else None
     level = _extract_reasoning_level(data)
 
@@ -76,8 +75,9 @@ def send_reasoning_level_as_provider_parameter(
     effective_model = f"{provider}/{target_model}" if target_model else model
     if routes_to_claude(effective_model):
         if level is not None:
-            mode = claude_thinking_mode(model_name, provider)
-            rewritten = apply_claude_reasoning_level(data, level, mode=mode)
+            rewritten = apply_claude_reasoning_level(
+                data, level, provider=provider, model_name=model_name
+            )
             data.clear()
             data.update(rewritten)
         else:
@@ -90,13 +90,13 @@ def send_reasoning_level_as_provider_parameter(
         return
 
     match provider:
-        case "mistral":
-            _send_mistral_reasoning_effort(data, model_name, level)
         case "openrouter":
             # LiteLLM degrades bare xhigh/max to high on OpenRouter models.
             data["reasoning"] = {"effort": _openai_reasoning_effort(level)}
         case "ollama":
             data["think"] = _ollama_think(model_name, level)
+        case "mistral":
+            _send_mistral_reasoning_effort(data, model_name, level)
         case "bedrock":
             # LiteLLM rejects Nova 2 "none" and sends it raw to gpt-oss;
             # Nova runs without reasoning by default.
@@ -105,9 +105,7 @@ def send_reasoning_level_as_provider_parameter(
         case "azure_openai":
             data["reasoning_effort"] = _openai_reasoning_effort(level)
             if target_model is not None:
-                # Custom deployment names are absent from LiteLLM's map, which
-                # otherwise drops or downgrades reasoning_effort.
-                data["base_model"] = target_model
+                # Custom deployment names are absent from LiteLLM's map, which otherwise drops reasoning_effort.
                 _allow_reasoning_effort(data)
         case _:
             data["reasoning_effort"] = _openai_reasoning_effort(level)
@@ -128,17 +126,6 @@ def _keep_claude_reasoning_fields(data: dict) -> None:
     fit_thinking_budget_to_max_tokens(data)
 
 
-def _send_mistral_reasoning_effort(
-    data: dict, model_name: str, level: ReasoningLevel
-) -> None:
-    """Send Mistral effort; leave Magistral off silent and allow unmapped models."""
-    if level == ReasoningLevel.OFF and "magistral" in model_name:
-        return
-    data["reasoning_effort"] = _openai_reasoning_effort(level)
-    # LiteLLM strips reasoning_effort on Mistral models missing from its static map.
-    _allow_reasoning_effort(data)
-
-
 def _openai_reasoning_effort(level: ReasoningLevel) -> str:
     """Return the OpenAI-style effort for ``level``, where off is ``none``."""
     return "none" if level == ReasoningLevel.OFF else level.value
@@ -151,10 +138,23 @@ def _allow_reasoning_effort(data: dict) -> None:
         data["allowed_openai_params"] = [*allowed_params, "reasoning_effort"]
 
 
+def _send_mistral_reasoning_effort(
+    data: dict, model_name: str, level: ReasoningLevel
+) -> None:
+    """Send Mistral reasoning models the resolved effort; Magistral gets no effort at off."""
+    if level == ReasoningLevel.OFF and "magistral" in model_name:
+        # LiteLLM 1.112.1 prompts Magistral to reason on any effort, none included.
+        return
+    # LiteLLM 1.112.1 drops ``reasoning_effort`` for Mistral models unless it is allowed.
+    data["reasoning_effort"] = _openai_reasoning_effort(level)
+    _allow_reasoning_effort(data)
+
+
 def _ollama_think(model_name: str, level: ReasoningLevel) -> bool | str:
     """Return Ollama's ``think`` value: a level for gpt-oss, else on or off.
 
-    LiteLLM degrades gpt-oss xhigh to high and sends gpt-oss "none".
+    LiteLLM 1.112.1 reads minimal/xhigh/max as off on Ollama gpt-oss (sending
+    "none"), so minimal maps to low and xhigh/max map to high.
     """
     if level == ReasoningLevel.OFF:
         return False

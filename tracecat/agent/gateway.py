@@ -79,7 +79,10 @@ from tracecat.agent.gateway_providers import (
 )
 from tracecat.agent.gateway_reasoning import send_reasoning_level_as_provider_parameter
 from tracecat.agent.litellm_compat import apply_patch
-from tracecat.agent.llm_routing import get_litellm_route_model
+from tracecat.agent.llm_routing import (
+    get_litellm_route_model,
+    strip_provider_model_prefix,
+)
 from tracecat.agent.preset.types import AgentPresetVersionRef
 from tracecat.agent.tokens import verify_llm_token
 from tracecat.agent.usage.parsers import usage_from_chat_completions
@@ -271,7 +274,7 @@ async def _get_gateway_model_facts(
     model: str,
 ) -> CatalogModelFacts:
     """Resolve one model's facts via the same loader run start uses, TTL-cached."""
-    catalog_model_name = model.removeprefix(f"{provider}/")
+    catalog_model_name = strip_provider_model_prefix(model, provider)
     cache_key = (
         f"{organization_id}:{catalog_id}"
         if catalog_id is not None

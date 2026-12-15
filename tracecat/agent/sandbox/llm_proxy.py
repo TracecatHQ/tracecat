@@ -77,6 +77,7 @@ from tracecat.agent.gateway_providers import (
 from tracecat.agent.llm_routing import (
     get_agent_request_model,
     get_subagent_request_model,
+    strip_provider_model_prefix,
 )
 from tracecat.agent.metrics import UNKNOWN_LABEL, record_llm_ttft
 from tracecat.agent.observability import get_load_tracker
@@ -795,28 +796,33 @@ class LLMRoute:
         """Whether this route rewrites requests down to the whitelisted surface."""
         return self.local_provider_cleanup and self.model_provider != "anthropic"
 
+    def _target_model_name(self, data: dict[str, Any]) -> str:
+        """Return the unprefixed model name this direct route sends upstream."""
+        if self.upstream_model_name:
+            return self.upstream_model_name
+        raw_model = data.get("model")
+        return (
+            strip_provider_model_prefix(raw_model, self.model_provider)
+            if isinstance(raw_model, str)
+            else ""
+        )
+
     def _forward_data(
         self, data: dict[str, Any], reasoning: ReasoningLevel | None
     ) -> dict[str, Any] | None:
         """Return rewritten request JSON, or None when the original can pass through."""
         # Each branch returns a copy.
         if reasoning is not None:
-            if self.is_direct:
-                raw_model = data.get("model")
-                fallback_model = (
-                    raw_model.removeprefix(f"{self.model_provider}/")
-                    if isinstance(raw_model, str) and self.model_provider
-                    else (raw_model if isinstance(raw_model, str) else "")
-                )
-                target_model = self.upstream_model_name or fallback_model
-                forward_data = with_reasoning_level(
+            forward_data = (
+                with_reasoning_level(
                     data,
                     reasoning,
                     provider=self.model_provider,
-                    model=target_model,
+                    model=self._target_model_name(data),
                 )
-            else:
-                forward_data = with_gateway_reasoning_level(data, reasoning)
+                if self.is_direct
+                else with_gateway_reasoning_level(data, reasoning)
+            )
         else:
             forward_data = dict(data)
         if self.upstream_model_name is not None:

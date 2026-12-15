@@ -11,10 +11,7 @@ from __future__ import annotations
 from typing import Any
 
 from tracecat.agent.catalog.enums import ReasoningLevel
-from tracecat.agent.catalog.reasoning import (
-    apply_claude_reasoning_level,
-    claude_thinking_mode,
-)
+from tracecat.agent.catalog.reasoning import apply_claude_reasoning_level
 
 
 def _is_non_thinking_side_request(data: dict[str, Any], level: ReasoningLevel) -> bool:
@@ -50,5 +47,6 @@ def with_reasoning_level(
         forwarded = dict(data)
         forwarded.pop("reasoning_effort", None)
         return forwarded
-    mode = claude_thinking_mode(model, provider)
-    return apply_claude_reasoning_level(data, level, mode=mode)
+    return apply_claude_reasoning_level(
+        data, level, provider=provider, model_name=model
+    )

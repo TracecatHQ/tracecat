@@ -2,7 +2,7 @@
 
 from collections.abc import Collection, Mapping, Sequence
 from enum import StrEnum
-from functools import cache
+from functools import lru_cache
 from typing import Any
 
 from pydantic import TypeAdapter, ValidationError
@@ -70,7 +70,7 @@ class ClaudeThinkingMode(StrEnum):
     UNKNOWN = "unknown"
 
 
-@cache
+@lru_cache(maxsize=512)
 def claude_thinking_mode(model_name: str, provider: str) -> ClaudeThinkingMode:
     """Return whether ``model_name`` on ``provider`` takes adaptive thinking, a budget, or unknown.
 
@@ -98,9 +98,11 @@ def apply_claude_reasoning_level(
     data: dict[str, Any],
     level: ReasoningLevel,
     *,
-    mode: ClaudeThinkingMode,
+    provider: str,
+    model_name: str,
 ) -> dict[str, Any]:
     """Return a copy of ``data`` with ``level`` written as Claude's Anthropic thinking fields."""
+    mode = claude_thinking_mode(model_name, provider)
     rewritten = dict(data)
     rewritten.pop("reasoning_effort", None)
     sent_thinking = data.get("thinking")

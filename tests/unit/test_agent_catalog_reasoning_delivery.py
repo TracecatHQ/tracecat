@@ -14,18 +14,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-import litellm
 import pytest
-from litellm.llms.bedrock.chat.converse_transformation import (
-    AmazonConverseConfig,
-    bedrock_model_is_unknown,
-)
-from litellm.llms.bedrock.common_utils import (
-    bedrock_runtime_chat_completions_is_default,
-)
-from litellm.llms.vertex_ai.gemini.vertex_and_google_ai_studio_gemini import (
-    VertexGeminiConfig,
-)
 from litellm.router import Router
 from tracecat_ee.agent.workflows.durable import _subagent_litellm_route_model
 
@@ -37,8 +26,6 @@ from tests.unit._reasoning_delivery_harness import (
 from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.catalog.loader import get_platform_catalog_models
 from tracecat.agent.catalog.reasoning import (
-    ClaudeThinkingMode,
-    claude_thinking_mode,
     read_reasoning_levels,
     routes_to_claude,
 )
@@ -47,10 +34,6 @@ from tracecat.agent.catalog.snapshot import load_provider_matching_models
 from tracecat.agent.common.types import SandboxAgentConfig, SandboxSubagentConfig
 from tracecat.agent.llm_routing import get_litellm_route_model
 from tracecat.agent.sandbox.llm_proxy import LLMRoute, build_llm_routing_plan
-
-pytest_plugins = ["tests.unit._reasoning_delivery_harness"]
-
-_BEDROCK_CONVERSE_CONFIG = AmazonConverseConfig()
 
 _ALL_REASONING_KEYS = frozenset(
     {
@@ -259,6 +242,306 @@ def _supported_cloud_rows() -> list[_CloudRow]:
     ]
 
 
+# Hand-pinned expected wire-shape families, independent of production classifiers.
+_ADAPTIVE_CLAUDE_FAMILIES = (
+    "claude-opus-4-6",
+    "claude-sonnet-4-6",
+    "claude-opus-4-7",
+    "claude-opus-4-8",
+    "claude-opus-5",
+    "claude-sonnet-5",
+    "claude-haiku-5",
+    "claude-fable-5",
+)
+_BUDGET_CLAUDE_FAMILIES = (
+    "claude-haiku-4-5",
+    "claude-opus-4-5",
+    "claude-sonnet-4-5",
+    "claude-opus-4-1",
+    "claude-opus-4@",
+    "claude-sonnet-4@",
+)
+_GEMINI_BUDGET_MODELS = frozenset(
+    {"gemini-2.5-flash-lite", "gemma-4-26b-a4b-it", "gemma-4-31b-it"}
+)
+_AZURE_OPENAI_RESPONSES_MODELS = frozenset(
+    {
+        "gpt-5-codex",
+        "gpt-5-pro",
+        "gpt-5.1-codex",
+        "gpt-5.1-codex-mini",
+        "gpt-5.3-codex",
+        "gpt-5.4-pro",
+    }
+)
+_BEDROCK_RESPONSES_MODELS = frozenset(
+    {"in.openai.gpt-5.6-luna", "in.openai.gpt-5.6-terra"}
+)
+_BEDROCK_CHAT_EFFORT_PREFIXES = (
+    "global.openai.gpt-",
+    "us.openai.gpt-5.6",
+    "us.openai.gpt-6",
+)
+_BEDROCK_CONVERSE_REASONING_MODELS = frozenset(
+    {
+        "openai.gpt-6-luna",
+        "openai.gpt-6-sol",
+        "openai.gpt-6.2-astra",
+        "openai.gpt-6.2-sol",
+        "us.openai.gpt-5.4",
+        "us.openai.gpt-5.5",
+    }
+)
+_BEDROCK_CONVERSE_NOVA_MODELS = frozenset(
+    {
+        "amazon.nova-2-lite-v1:0",
+        "eu.amazon.nova-2-lite-v1:0",
+        "us.amazon.nova-2-lite-v1:0",
+    }
+)
+_BEDROCK_CONVERSE_EFFORT_PREFIXES = (
+    "deepseek.",
+    "google.gemma-",
+    "openai.gpt-oss-",
+    "us-gov.openai.gpt-oss-",
+    "xai.grok-",
+)
+_BEDROCK_CONVERSE_THINKING_PREFIXES = (
+    "global.amazon.ergo-",
+    "us.amazon.ergo-",
+    "global.amazon.nova-2-",
+    "jp.amazon.nova-2-",
+    "global.moonshotai.kimi-",
+    "in.moonshotai.kimi-",
+    "us.moonshotai.kimi-",
+    "nvidia.nemotron-",
+    "qwen.qwen3-",
+    "zai.glm-",
+)
+
+# Exact expected wire reasoning fields keyed by (shape, level).
+_EXPECTED_REASONING_FIELDS: dict[str, dict[str, dict[str, Any]]] = {
+    "claude-adaptive": {
+        "off": {"thinking": {"type": "disabled"}},
+        "low": {
+            "thinking": {"type": "adaptive", "display": "summarized"},
+            "output_config": {"effort": "low"},
+        },
+        "medium": {
+            "thinking": {"type": "adaptive", "display": "summarized"},
+            "output_config": {"effort": "medium"},
+        },
+        "high": {
+            "thinking": {"type": "adaptive", "display": "summarized"},
+            "output_config": {"effort": "high"},
+        },
+        "xhigh": {
+            "thinking": {"type": "adaptive", "display": "summarized"},
+            "output_config": {"effort": "xhigh"},
+        },
+        "max": {
+            "thinking": {"type": "adaptive", "display": "summarized"},
+            "output_config": {"effort": "max"},
+        },
+    },
+    "claude-budget": {
+        "off": {"thinking": {"type": "disabled"}},
+        "low": {
+            "thinking": {
+                "type": "enabled",
+                "budget_tokens": 1024,
+                "display": "summarized",
+            }
+        },
+        "medium": {
+            "thinking": {
+                "type": "enabled",
+                "budget_tokens": 2048,
+                "display": "summarized",
+            }
+        },
+        "high": {
+            "thinking": {
+                "type": "enabled",
+                "budget_tokens": 4096,
+                "display": "summarized",
+            }
+        },
+    },
+    "gemini-level": {
+        "off": {"thinkingConfig": {"thinkingBudget": 0, "includeThoughts": False}},
+        "minimal": {
+            "thinkingConfig": {"thinkingLevel": "minimal", "includeThoughts": True}
+        },
+        "low": {"thinkingConfig": {"thinkingLevel": "low", "includeThoughts": True}},
+        "medium": {
+            "thinkingConfig": {"thinkingLevel": "medium", "includeThoughts": True}
+        },
+        "high": {"thinkingConfig": {"thinkingLevel": "high", "includeThoughts": True}},
+        "xhigh": {
+            "thinkingConfig": {"thinkingLevel": "xhigh", "includeThoughts": True}
+        },
+    },
+    "gemini-budget": {
+        "off": {"thinkingConfig": {"thinkingBudget": 0, "includeThoughts": False}},
+        "low": {"thinkingConfig": {"thinkingBudget": 1024, "includeThoughts": True}},
+        "medium": {"thinkingConfig": {"thinkingBudget": 2048, "includeThoughts": True}},
+        "high": {"thinkingConfig": {"thinkingBudget": 4096, "includeThoughts": True}},
+    },
+    "openai-responses": {
+        "off": {"reasoning": {"effort": "none", "summary": "detailed"}},
+        "minimal": {"reasoning": {"effort": "minimal", "summary": "detailed"}},
+        "low": {"reasoning": {"effort": "low", "summary": "detailed"}},
+        "medium": {"reasoning": {"effort": "medium", "summary": "detailed"}},
+        "high": {"reasoning": {"effort": "high", "summary": "detailed"}},
+        "xhigh": {"reasoning": {"effort": "xhigh", "summary": "detailed"}},
+        "max": {"reasoning": {"effort": "max", "summary": "detailed"}},
+    },
+    "chat-effort": {
+        "off": {"reasoning_effort": "none"},
+        "minimal": {"reasoning_effort": "minimal"},
+        "low": {"reasoning_effort": "low"},
+        "medium": {"reasoning_effort": "medium"},
+        "high": {"reasoning_effort": "high"},
+        "xhigh": {"reasoning_effort": "xhigh"},
+        "max": {"reasoning_effort": "max"},
+    },
+    "bedrock-responses": {
+        "off": {},
+        "low": {"reasoning": {"effort": "low", "summary": "detailed"}},
+        "medium": {"reasoning": {"effort": "medium", "summary": "detailed"}},
+        "high": {"reasoning": {"effort": "high", "summary": "detailed"}},
+        "xhigh": {"reasoning": {"effort": "xhigh", "summary": "detailed"}},
+        "max": {"reasoning": {"effort": "max", "summary": "detailed"}},
+    },
+    "bedrock-chat-effort": {
+        "off": {},
+        "low": {"reasoning_effort": "low"},
+        "medium": {"reasoning_effort": "medium"},
+        "high": {"reasoning_effort": "high"},
+        "xhigh": {"reasoning_effort": "xhigh"},
+        "max": {"reasoning_effort": "max"},
+    },
+    "bedrock-converse-effort": {
+        "off": {},
+        "low": {"additionalModelRequestFields": {"reasoning_effort": "low"}},
+        "medium": {"additionalModelRequestFields": {"reasoning_effort": "medium"}},
+        "high": {"additionalModelRequestFields": {"reasoning_effort": "high"}},
+    },
+    "bedrock-converse-reasoning": {
+        "off": {},
+        "low": {"additionalModelRequestFields": {"reasoning": {"effort": "low"}}},
+        "medium": {"additionalModelRequestFields": {"reasoning": {"effort": "medium"}}},
+        "high": {"additionalModelRequestFields": {"reasoning": {"effort": "high"}}},
+        "xhigh": {"additionalModelRequestFields": {"reasoning": {"effort": "xhigh"}}},
+        "max": {"additionalModelRequestFields": {"reasoning": {"effort": "max"}}},
+    },
+    "bedrock-converse-nova": {
+        "off": {},
+        "low": {
+            "additionalModelRequestFields": {
+                "reasoningConfig": {"type": "enabled", "maxReasoningEffort": "low"}
+            }
+        },
+        "medium": {
+            "additionalModelRequestFields": {
+                "reasoningConfig": {"type": "enabled", "maxReasoningEffort": "medium"}
+            }
+        },
+        "high": {
+            "additionalModelRequestFields": {
+                "reasoningConfig": {"type": "enabled", "maxReasoningEffort": "high"}
+            }
+        },
+    },
+    "bedrock-converse-thinking": {
+        "off": {},
+        "low": {
+            "additionalModelRequestFields": {
+                "thinking": {"type": "enabled", "budget_tokens": 1024}
+            }
+        },
+        "medium": {
+            "additionalModelRequestFields": {
+                "thinking": {"type": "enabled", "budget_tokens": 2048}
+            }
+        },
+        "high": {
+            "additionalModelRequestFields": {
+                "thinking": {"type": "enabled", "budget_tokens": 4096}
+            }
+        },
+        "xhigh": {
+            "additionalModelRequestFields": {
+                "thinking": {"type": "enabled", "budget_tokens": 8192}
+            }
+        },
+        "max": {
+            "additionalModelRequestFields": {
+                "thinking": {"type": "enabled", "budget_tokens": 16384}
+            }
+        },
+    },
+}
+
+
+def _claude_expected_shape(model_id: str) -> str:
+    if any(family in model_id for family in _ADAPTIVE_CLAUDE_FAMILIES):
+        return "claude-adaptive"
+    if any(family in model_id for family in _BUDGET_CLAUDE_FAMILIES):
+        return "claude-budget"
+    pytest.fail(
+        f"Unclassified Claude model {model_id!r}; pin it in _ADAPTIVE_CLAUDE_FAMILIES or _BUDGET_CLAUDE_FAMILIES"
+    )
+
+
+def _expected_shape(provider: str, model_id: str) -> str:
+    _, _, model_name = model_id.partition("/")
+    if routes_to_claude(model_id):
+        return _claude_expected_shape(model_id)
+    match provider:
+        case "openai":
+            return "openai-responses"
+        case "mistral" | "azure_ai":
+            return "chat-effort"
+        case "gemini":
+            return (
+                "gemini-budget"
+                if model_name in _GEMINI_BUDGET_MODELS
+                else "gemini-level"
+            )
+        case "vertex_ai":
+            return (
+                "gemini-level"
+                if model_name.startswith(("gemini-", "gemma-"))
+                else "chat-effort"
+            )
+        case "azure_openai":
+            return (
+                "openai-responses"
+                if model_name in _AZURE_OPENAI_RESPONSES_MODELS
+                else "chat-effort"
+            )
+        case "bedrock":
+            if model_name in _BEDROCK_RESPONSES_MODELS:
+                return "bedrock-responses"
+            if model_name.startswith(_BEDROCK_CHAT_EFFORT_PREFIXES):
+                return "bedrock-chat-effort"
+            if model_name in _BEDROCK_CONVERSE_REASONING_MODELS:
+                return "bedrock-converse-reasoning"
+            if model_name in _BEDROCK_CONVERSE_NOVA_MODELS:
+                return "bedrock-converse-nova"
+            if model_name.startswith(_BEDROCK_CONVERSE_EFFORT_PREFIXES):
+                return "bedrock-converse-effort"
+            if model_name.startswith(_BEDROCK_CONVERSE_THINKING_PREFIXES):
+                return "bedrock-converse-thinking"
+            pytest.fail(
+                f"Unclassified Bedrock model {model_id!r}; pin its expected wire shape"
+            )
+        case _:
+            pytest.fail(f"Unhandled provider {provider!r} for {model_id!r}")
+
+
 def _assert_no_foreign_reasoning_fields(
     body: dict[str, Any], *, provider: str, model_id: str, level: str
 ) -> None:
@@ -269,228 +552,6 @@ def _assert_no_foreign_reasoning_fields(
     )
 
 
-def _assert_strictly_increasing_budgets(
-    model_id: str, label: str, budgets_by_level: list[tuple[str, int]]
-) -> None:
-    if len(budgets_by_level) <= 1:
-        return
-    ordered = [budget for _, budget in budgets_by_level]
-    assert ordered == sorted(set(ordered)), (
-        f"{model_id} {label} must strictly increase across levels: {budgets_by_level}"
-    )
-
-
-def _check_claude_level(model_id: str, level: str, body: dict[str, Any]) -> int | None:
-    provider, _, model_name = model_id.partition("/")
-    expected_mode = claude_thinking_mode(model_name, provider)
-    assert expected_mode in {
-        ClaudeThinkingMode.ADAPTIVE,
-        ClaudeThinkingMode.BUDGET,
-    }, f"{model_id} has unknown Claude thinking mode"
-    thinking = body.get("thinking")
-    output_config = body.get("output_config")
-    effort = output_config.get("effort") if isinstance(output_config, dict) else None
-    if level == "off":
-        assert thinking == {"type": "disabled"}, (
-            f"{model_id} at 'off' must disable thinking, got {thinking!r}"
-        )
-        assert effort is None, (
-            f"{model_id} at 'off' must not send output_config.effort, got {effort!r}"
-        )
-        return None
-    assert isinstance(thinking, dict), (
-        f"{model_id} at {level!r} dropped thinking: {body!r}"
-    )
-    if expected_mode is ClaudeThinkingMode.ADAPTIVE:
-        assert thinking.get("type") == "adaptive", (
-            f"{model_id} at {level!r} expected adaptive thinking, got {thinking!r}"
-        )
-        assert "budget_tokens" not in thinking, (
-            f"{model_id} at {level!r} leaked budget_tokens on adaptive thinking: {thinking!r}"
-        )
-        assert effort == level, (
-            f"{model_id} at {level!r} sent adaptive thinking with output_config={output_config!r}"
-        )
-        return None
-    assert thinking.get("type") == "enabled", (
-        f"{model_id} at {level!r} expected budget thinking, got {thinking!r}"
-    )
-    assert effort is None, (
-        f"{model_id} at {level!r} leaked output_config.effort on budget thinking: {output_config!r}"
-    )
-    budget = thinking.get("budget_tokens")
-    assert isinstance(budget, int) and budget >= 1024, (
-        f"{model_id} at {level!r} sent invalid budget_tokens={budget!r}"
-    )
-    return budget
-
-
-def _check_gemini_level(model_id: str, level: str, body: dict[str, Any]) -> int | None:
-    _, _, model_name = model_id.partition("/")
-    generation_config = body.get("generationConfig")
-    thinking_config = (
-        generation_config.get("thinkingConfig")
-        if isinstance(generation_config, dict)
-        else None
-    )
-    assert isinstance(thinking_config, dict), (
-        f"{model_id} at {level!r} emitted no thinkingConfig: {body!r}"
-    )
-    if level == "off":
-        assert thinking_config.get("thinkingBudget") == 0, (
-            f"{model_id} at 'off' expected thinkingBudget=0, got {thinking_config!r}"
-        )
-        assert thinking_config.get("includeThoughts") is False, (
-            f"{model_id} at 'off' expected includeThoughts=False, got {thinking_config!r}"
-        )
-        return None
-    if VertexGeminiConfig.is_gemini_3_or_newer(model_name):
-        assert thinking_config.get("thinkingLevel") == level, (
-            f"{model_id} at {level!r} expected thinkingLevel={level!r}, got {thinking_config!r}"
-        )
-        assert "thinkingBudget" not in thinking_config, (
-            f"{model_id} at {level!r} leaked thinkingBudget alongside thinkingLevel: {thinking_config!r}"
-        )
-        return None
-    assert "thinkingLevel" not in thinking_config, (
-        f"{model_id} at {level!r} unexpectedly sent thinkingLevel: {thinking_config!r}"
-    )
-    budget = thinking_config.get("thinkingBudget")
-    assert isinstance(budget, int) and budget > 0, (
-        f"{model_id} at {level!r} sent invalid thinkingBudget={thinking_config!r}"
-    )
-    assert thinking_config.get("includeThoughts") is True, (
-        f"{model_id} at {level!r} must enable includeThoughts: {thinking_config!r}"
-    )
-    return budget
-
-
-def _check_openai_responses_level(
-    model_id: str, level: str, body: dict[str, Any]
-) -> int | None:
-    expected = "none" if level == "off" else level
-    reasoning = body.get("reasoning")
-    assert isinstance(reasoning, dict), (
-        f"{model_id} at {level!r} emitted no reasoning: {body!r}"
-    )
-    assert reasoning.get("effort") == expected, (
-        f"{model_id} at {level!r} sent reasoning.effort={reasoning.get('effort')!r}, expected {expected!r}"
-    )
-    assert reasoning.get("summary") == "detailed", (
-        f"{model_id} at {level!r} lost reasoning.summary='detailed': {reasoning!r}"
-    )
-    return None
-
-
-def _check_reasoning_effort_level(
-    model_id: str, level: str, body: dict[str, Any]
-) -> int | None:
-    expected = "none" if level == "off" else level
-    assert body.get("reasoning_effort") == expected, (
-        f"{model_id} at {level!r} sent reasoning_effort={body.get('reasoning_effort')!r}, expected {expected!r}"
-    )
-    return None
-
-
-def _check_bedrock_level(model_id: str, level: str, body: dict[str, Any]) -> int | None:
-    if routes_to_claude(model_id):
-        return _check_claude_level(model_id, level, body)
-    if level == "off":
-        assert reasoning_fields({"body": body}) == {}, (
-            f"{model_id} at 'off' should omit Bedrock reasoning fields, got {body!r}"
-        )
-        return None
-    _, _, model_name = model_id.partition("/")
-    model_info = (
-        litellm.model_cost.get(f"bedrock/{model_name}")
-        or litellm.model_cost.get(model_name)
-        or {}
-    )
-    if model_info.get("mode") == "responses":
-        return _check_openai_responses_level(model_id, level, body)
-    if bedrock_runtime_chat_completions_is_default(model_name):
-        assert body.get("reasoning_effort") == level, (
-            f"{model_id} at {level!r} expected top-level reasoning_effort={level!r}, got {body!r}"
-        )
-        return None
-    extra = body.get("additionalModelRequestFields")
-    assert isinstance(extra, dict), (
-        f"{model_id} at {level!r} emitted no Bedrock Converse additionalModelRequestFields: {body!r}"
-    )
-    if (
-        "gpt-oss" in model_name
-        or "deepseek" in model_name
-        or bedrock_model_is_unknown(model_name)
-    ):
-        assert extra.get("reasoning_effort") == level, (
-            f"{model_id} at {level!r} expected Converse reasoning_effort={level!r}, got {extra!r}"
-        )
-        return None
-    if AmazonConverseConfig._is_openai_gpt_reasoning_model(model_name):
-        reasoning = extra.get("reasoning")
-        assert isinstance(reasoning, dict) and reasoning.get("effort") == level, (
-            f"{model_id} at {level!r} expected Converse reasoning.effort={level!r}, got {extra!r}"
-        )
-        return None
-    if _BEDROCK_CONVERSE_CONFIG._is_nova_2_model(model_name):
-        rc = extra.get("reasoningConfig")
-        expected = "low" if level == "minimal" else level
-        assert isinstance(rc, dict) and rc.get("maxReasoningEffort") == expected, (
-            f"{model_id} at {level!r} expected reasoningConfig.maxReasoningEffort={expected!r}, got {extra!r}"
-        )
-        return None
-    thinking = extra.get("thinking")
-    assert isinstance(thinking, dict) and thinking.get("type") == "enabled", (
-        f"{model_id} at {level!r} expected Converse enabled thinking, got {extra!r}"
-    )
-    budget = thinking.get("budget_tokens")
-    assert isinstance(budget, int) and budget >= 1024, (
-        f"{model_id} at {level!r} sent invalid Converse budget={thinking!r}"
-    )
-    return budget
-
-
-def _check_vertex_level(model_id: str, level: str, body: dict[str, Any]) -> int | None:
-    if routes_to_claude(model_id):
-        return _check_claude_level(model_id, level, body)
-    _, _, model_name = model_id.partition("/")
-    if model_name.startswith(("gemini-", "gemma-")):
-        return _check_gemini_level(model_id, level, body)
-    return _check_reasoning_effort_level(model_id, level, body)
-
-
-def _check_azure_openai_level(
-    model_id: str, level: str, body: dict[str, Any]
-) -> int | None:
-    _, _, model_name = model_id.partition("/")
-    model_info = litellm.model_cost.get(f"azure/{model_name}") or {}
-    if model_info.get("mode") == "responses":
-        return _check_openai_responses_level(model_id, level, body)
-    return _check_reasoning_effort_level(model_id, level, body)
-
-
-def _check_azure_ai_level(
-    model_id: str, level: str, body: dict[str, Any]
-) -> int | None:
-    if routes_to_claude(model_id):
-        return _check_claude_level(model_id, level, body)
-    return _check_reasoning_effort_level(model_id, level, body)
-
-
-_PROVIDER_LEVEL_CHECKERS: dict[
-    str, Callable[[str, str, dict[str, Any]], int | None]
-] = {
-    "anthropic": _check_claude_level,
-    "gemini": _check_gemini_level,
-    "openai": _check_openai_responses_level,
-    "mistral": _check_reasoning_effort_level,
-    "bedrock": _check_bedrock_level,
-    "vertex_ai": _check_vertex_level,
-    "azure_openai": _check_azure_openai_level,
-    "azure_ai": _check_azure_ai_level,
-}
-
-
 def _assert_provider_payloads(
     *,
     provider: str,
@@ -498,23 +559,22 @@ def _assert_provider_payloads(
     supports_reasoning: bool,
     payloads: dict[str, dict[str, Any]],
 ) -> None:
-    checker = _PROVIDER_LEVEL_CHECKERS.get(provider)
-    assert checker is not None, f"Unhandled provider {provider!r} for {model_id}"
-    budgets: list[tuple[str, int]] = []
-    for level, body in payloads.items():
-        if not supports_reasoning:
+    if not supports_reasoning:
+        for level, body in payloads.items():
             leaked = sorted(_ALL_REASONING_KEYS & body.keys())
             assert not leaked, (
                 f"Non-reasoning {model_id} at {level!r} emitted reasoning fields: {leaked}"
             )
-            continue
+        return
+    shape = _expected_shape(provider, model_id)
+    expected_by_level = _EXPECTED_REASONING_FIELDS[shape]
+    for level, body in payloads.items():
         _assert_no_foreign_reasoning_fields(
             body, provider=provider, model_id=model_id, level=level
         )
-        budget = checker(model_id, level, body)
-        if budget is not None:
-            budgets.append((level, budget))
-    _assert_strictly_increasing_budgets(model_id, "thinking budget", budgets)
+        assert reasoning_fields({"body": body}) == expected_by_level[level], (
+            f"{model_id} ({shape}) at {level!r} emitted unexpected reasoning fields"
+        )
 
 
 async def _deliver_level(

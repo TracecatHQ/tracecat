@@ -10,6 +10,7 @@ without calling any external provider.
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Mapping
+from contextlib import asynccontextmanager
 from functools import cache
 from pathlib import Path
 from typing import Any, cast
@@ -171,8 +172,7 @@ def proxy_forwarded(
     return orjson.loads(request.body)
 
 
-@pytest.fixture(scope="module")
-def litellm_router() -> Router:
+def build_litellm_router() -> Router:
     return Router(
         model_list=LITELLM_CONFIG["model_list"],
         **LITELLM_CONFIG["router_settings"],
@@ -181,8 +181,8 @@ def litellm_router() -> Router:
     )
 
 
-@pytest.fixture
-async def upstream_requests(
+@asynccontextmanager
+async def capture_upstream_requests(
     monkeypatch: pytest.MonkeyPatch,
 ) -> AsyncIterator[list[dict[str, Any]]]:
     """Record each request LiteLLM sends upstream and answer it with a 400."""

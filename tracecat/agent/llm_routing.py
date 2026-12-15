@@ -59,6 +59,15 @@ def get_litellm_route_model(
     return f"{prefix}/{model_name}"
 
 
+def strip_provider_model_prefix(model: str, provider: str) -> str:
+    """Strip a leading LiteLLM route or provider slug prefix from ``model``."""
+    route_prefix = _LITELLM_ROUTE_PREFIXES.get(provider)
+    for prefix in (route_prefix, provider):
+        if prefix and model.startswith(f"{prefix}/"):
+            return model.removeprefix(f"{prefix}/")
+    return model
+
+
 def get_agent_request_model(config: SandboxAgentConfig) -> str:
     """Return the model string an agent's requests send."""
     return get_litellm_route_model(

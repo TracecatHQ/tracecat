@@ -51,7 +51,6 @@ from tracecat.agent.sandbox.llm_reasoning import (
     with_reasoning_level,
 )
 
-pytest_plugins = ["tests.unit._reasoning_delivery_harness"]
 
 _MANAGED_CASES = [
     # (provider, model, extra credentials, level, upstream reasoning fields)
