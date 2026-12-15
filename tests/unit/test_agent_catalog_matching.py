@@ -31,55 +31,70 @@ from tracecat.secrets.schemas import SecretKeyValue, SecretType
 
 
 def test_bedrock_regional_profile_uses_region_price_and_base_limits() -> None:
-    eu = enrich_cloud_catalog_metadata(
-        "bedrock",
-        {"inference_profile_id": "eu.anthropic.claude-sonnet-4-6"},
-    )
-    global_profile = enrich_cloud_catalog_metadata(
-        "bedrock",
-        {"inference_profile_id": "global.anthropic.claude-sonnet-4-6"},
-    )
+    eu_meta = {"inference_profile_id": "eu.anthropic.claude-sonnet-4-6"}
+    global_meta = {"inference_profile_id": "global.anthropic.claude-sonnet-4-6"}
+    eu = enrich_cloud_catalog_metadata("bedrock", eu_meta)
 
     assert eu["base_model"] == "anthropic/claude-sonnet-4-6"
     assert eu["max_input_tokens"] > 0
     assert eu["max_output_tokens"] > 0
     assert "high" in eu["reasoning_levels"]
     assert eu["default_reasoning_level"] == "high"
+    # Cloud prices resolve live from the snapshot instead of being frozen in metadata.
+    assert "input_cost_per_token" not in eu
+
+    eu_facts = resolve_catalog_row_facts(
+        eu_meta, organization_id="org-1", model_provider="bedrock"
+    )
+    global_facts = resolve_catalog_row_facts(
+        global_meta, organization_id="org-1", model_provider="bedrock"
+    )
+    assert eu_facts.price_rates is not None and global_facts.price_rates is not None
     # Regional Bedrock profiles carry a 10% premium over global profiles.
-    assert eu["input_cost_per_token"] > global_profile["input_cost_per_token"]
     assert (
-        cost_at_catalog_rates(LLMUsage(input_tokens=1000, output_tokens=100), eu)
+        eu_facts.price_rates["input_cost_per_token"]
+        > global_facts.price_rates["input_cost_per_token"]
+    )
+    assert (
+        cost_at_catalog_rates(
+            LLMUsage(input_tokens=1000, output_tokens=100), eu_facts.price_rates
+        )
         is not None
     )
 
 
 def test_bedrock_application_profile_arn_resolves_via_foundation_model_id() -> None:
-    enriched = enrich_cloud_catalog_metadata(
-        "bedrock",
-        {
-            "inference_profile_id": (
-                "arn:aws:bedrock:us-east-1:000000000000:"
-                "application-inference-profile/synthetic-nova"
-            ),
-            "foundation_model_id": "amazon.nova-2-lite-v1:0",
-        },
+    metadata = {
+        "inference_profile_id": (
+            "arn:aws:bedrock:us-east-1:000000000000:"
+            "application-inference-profile/synthetic-nova"
+        ),
+        "foundation_model_id": "amazon.nova-2-lite-v1:0",
+    }
+    enriched = enrich_cloud_catalog_metadata("bedrock", metadata)
+    facts = resolve_catalog_row_facts(
+        metadata, organization_id="org-1", model_provider="bedrock"
     )
 
     assert enriched["base_model"] == "amazon/nova-2-lite"
     assert enriched["max_input_tokens"] > 0
-    assert enriched["input_cost_per_token"] > 0
+    assert "input_cost_per_token" not in enriched
     assert "high" in enriched["reasoning_levels"]
+    assert facts.price_rates is not None
+    assert facts.price_rates["input_cost_per_token"] > 0
 
 
 def test_bedrock_unknown_regional_prefix_falls_back_to_foundation_id() -> None:
-    enriched = enrich_cloud_catalog_metadata(
-        "bedrock",
-        {"inference_profile_id": "ca.amazon.nova-pro-v1:0"},
+    metadata = {"inference_profile_id": "ca.amazon.nova-pro-v1:0"}
+    enriched = enrich_cloud_catalog_metadata("bedrock", metadata)
+    facts = resolve_catalog_row_facts(
+        metadata, organization_id="org-1", model_provider="bedrock"
     )
 
     assert enriched["base_model"] == "amazon/nova-pro"
     assert enriched["max_input_tokens"] > 0
-    assert enriched["input_cost_per_token"] > 0
+    assert facts.price_rates is not None
+    assert facts.price_rates["input_cost_per_token"] > 0
 
 
 @pytest.mark.parametrize(
@@ -99,59 +114,77 @@ def test_bedrock_unknown_regional_prefix_falls_back_to_foundation_id() -> None:
 def test_vertex_normalizes_and_inherits_limits_levels_and_price(
     vertex_model: str, expected_base: str
 ) -> None:
-    enriched = enrich_cloud_catalog_metadata(
-        "vertex_ai", {"vertex_model": vertex_model}
+    metadata = {"vertex_model": vertex_model}
+    enriched = enrich_cloud_catalog_metadata("vertex_ai", metadata)
+    facts = resolve_catalog_row_facts(
+        metadata, organization_id="org-1", model_provider="vertex_ai"
     )
 
     assert enriched["base_model"] == expected_base
     assert enriched["max_input_tokens"] > 0
     assert enriched["max_output_tokens"] > 0
-    assert enriched["input_cost_per_token"] > 0
+    assert "input_cost_per_token" not in enriched
+    assert facts.price_rates is not None
+    assert facts.price_rates["input_cost_per_token"] > 0
 
 
 def test_azure_ai_and_azure_openai_resolve_including_long_context_tier() -> None:
-    azure_ai = enrich_cloud_catalog_metadata(
-        "azure_ai", {"azure_ai_model_name": "claude-sonnet-4-6"}
+    azure_ai_meta = {"azure_ai_model_name": "claude-sonnet-4-6"}
+    azure_openai_meta = {
+        "deployment_name": "my-prod-deployment",
+        "azure_model_id": "gpt-5.4",
+    }
+    azure_ai = enrich_cloud_catalog_metadata("azure_ai", azure_ai_meta)
+    azure_openai = enrich_cloud_catalog_metadata("azure_openai", azure_openai_meta)
+    azure_ai_facts = resolve_catalog_row_facts(
+        azure_ai_meta, organization_id="org-1", model_provider="azure_ai"
     )
-    azure_openai = enrich_cloud_catalog_metadata(
-        "azure_openai",
-        {"deployment_name": "my-prod-deployment", "azure_model_id": "gpt-5.4"},
+    azure_openai_facts = resolve_catalog_row_facts(
+        azure_openai_meta, organization_id="org-1", model_provider="azure_openai"
     )
 
     assert azure_ai["base_model"] == "anthropic/claude-sonnet-4-6"
     assert azure_ai["max_input_tokens"] > 0
-    assert azure_ai["input_cost_per_token"] > 0
+    assert azure_ai_facts.price_rates is not None
+    assert azure_ai_facts.price_rates["input_cost_per_token"] > 0
 
     assert azure_openai["base_model"] == "openai/gpt-5.4"
     assert azure_openai["max_input_tokens"] > 0
-    assert azure_openai["input_cost_per_token"] > 0
-    assert "input_cost_per_token_above_272k_tokens" in azure_openai
+    assert azure_openai_facts.price_rates is not None
+    assert azure_openai_facts.price_rates["input_cost_per_token"] > 0
+    assert "input_cost_per_token_above_272k_tokens" in azure_openai_facts.price_rates
     short_cost = cost_at_catalog_rates(
-        LLMUsage(input_tokens=1_000, output_tokens=100), azure_openai
+        LLMUsage(input_tokens=1_000, output_tokens=100), azure_openai_facts.price_rates
     )
     long_cost = cost_at_catalog_rates(
-        LLMUsage(input_tokens=300_000, output_tokens=100), azure_openai
+        LLMUsage(input_tokens=300_000, output_tokens=100),
+        azure_openai_facts.price_rates,
     )
     assert short_cost is not None and long_cost is not None
     assert long_cost / Decimal(300_000) > short_cost / Decimal(1_000)
 
 
 def test_azure_openai_direct_deployment_name_match_without_probe() -> None:
-    enriched = enrich_cloud_catalog_metadata(
-        "azure_openai", {"deployment_name": "gpt-5.4"}
+    metadata = {"deployment_name": "gpt-5.4"}
+    enriched = enrich_cloud_catalog_metadata("azure_openai", metadata)
+    facts = resolve_catalog_row_facts(
+        metadata, organization_id="org-1", model_provider="azure_openai"
     )
 
     assert enriched["base_model"] == "openai/gpt-5.4"
     assert enriched["max_input_tokens"] > 0
-    assert enriched["input_cost_per_token"] > 0
+    assert facts.price_rates is not None
+    assert facts.price_rates["input_cost_per_token"] > 0
 
 
 def test_strip_derived_facts_clears_stale_limits_levels_and_tier_prices() -> None:
-    matched: dict[str, Any] = enrich_cloud_catalog_metadata(
-        "azure_openai", {"deployment_name": "gpt-5.4", "display_name": "Prod GPT"}
-    )
+    matched: dict[str, Any] = {
+        **enrich_cloud_catalog_metadata(
+            "azure_openai", {"deployment_name": "gpt-5.4", "display_name": "Prod GPT"}
+        ),
+        "input_cost_per_token_above_272k_tokens": 5e-6,
+    }
     assert "max_input_tokens" in matched
-    assert "input_cost_per_token_above_272k_tokens" in matched
 
     retargeted = enrich_cloud_catalog_metadata(
         "azure_openai",
@@ -271,8 +304,13 @@ async def test_save_time_bedrock_application_profile_arn_resolves_foundation_mod
     assert resolved == ("foundation_model_id", "amazon.nova-2-lite-v1:0")
     metadata[resolved[0]] = resolved[1]
     enriched = enrich_cloud_catalog_metadata("bedrock", metadata)
+    facts = resolve_catalog_row_facts(
+        metadata, organization_id="org-1", model_provider="bedrock"
+    )
     assert enriched["base_model"] == "amazon/nova-2-lite"
-    assert enriched["input_cost_per_token"] > 0
+    assert "input_cost_per_token" not in enriched
+    assert facts.price_rates is not None
+    assert facts.price_rates["input_cost_per_token"] > 0
 
 
 @pytest.mark.anyio
@@ -361,9 +399,17 @@ async def test_save_time_azure_openai_deployment_probe(
     enriched = enrich_cloud_catalog_metadata(
         "azure_openai", metadata, model_name=model_name
     )
+    facts = resolve_catalog_row_facts(
+        metadata,
+        organization_id="org-1",
+        model_provider="azure_openai",
+        model_name=model_name or "",
+    )
     assert enriched["base_model"] == "openai/gpt-5.4"
-    assert enriched["input_cost_per_token"] > 0
-    assert "input_cost_per_token_above_272k_tokens" in enriched
+    assert "input_cost_per_token" not in enriched
+    assert facts.price_rates is not None
+    assert facts.price_rates["input_cost_per_token"] > 0
+    assert "input_cost_per_token_above_272k_tokens" in facts.price_rates
 
 
 def test_bedrock_us_gov_and_inference_profile_arn_and_stored_base_model_resolve() -> (

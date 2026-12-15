@@ -45,7 +45,13 @@ def workflow_bucket() -> Iterator[None]:
 
 
 async def _delete_tenant(session: AsyncSession) -> None:
-    """Delete the test organization; its usage cascades with it."""
+    """Delete the test organization and synthetic platform row."""
+    await session.execute(
+        sa.delete(AgentCatalog).where(
+            AgentCatalog.organization_id.is_(None),
+            AgentCatalog.model_name == f"model-test-{_ORGANIZATION_ID.hex[:8]}",
+        )
+    )
     await session.execute(sa.delete(Workspace).where(Workspace.id == _WORKSPACE_ID))
     await session.execute(
         sa.delete(Organization).where(Organization.id == _ORGANIZATION_ID)
@@ -239,12 +245,12 @@ async def _agent_session(sessions: async_sessionmaker[AsyncSession]) -> uuid.UUI
 
 
 async def _priced_catalog(sessions: async_sessionmaker[AsyncSession]) -> uuid.UUID:
-    """An org-scoped cloud catalog row; deleted with the organization."""
+    """A synthetic platform catalog row with fixed per-token rates; deleted on teardown."""
     async with sessions() as session:
         row = AgentCatalog(
-            organization_id=_ORGANIZATION_ID,
-            model_provider="bedrock",
-            model_name="model-test",
+            organization_id=None,
+            model_provider="openai",
+            model_name=f"model-test-{_ORGANIZATION_ID.hex[:8]}",
             model_metadata={
                 "input_cost_per_token": 1e-6,
                 "output_cost_per_token": 2e-6,

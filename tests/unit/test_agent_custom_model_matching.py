@@ -4,58 +4,66 @@ import httpx
 import pytest
 
 from tracecat.agent.catalog.custom_matching import (
+    _exact_match_query,
     candidate_from_profile,
+    resolve_auto_model_match,
     suggest_custom_base_model_candidates,
-    suggest_top_custom_model_match,
 )
 from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.catalog.reasoning import reads_anthropic_thinking
 from tracecat.agent.catalog.server_facts import (
     extract_server_reported_facts,
+    resolve_catalog_model_match,
     resolve_catalog_row_facts,
 )
 from tracecat.agent.catalog.snapshot import (
     load_provider_matching_models,
+    provider_profiles_by_base_model,
     resolve_match_target_profile,
 )
 from tracecat.agent.provider.discovery import enrich_discovered_gateway_models
 
 
-def test_openrouter_slug_matches_known_model_without_admin_input() -> None:
-    suggested = suggest_top_custom_model_match(
+def test_openrouter_slug_auto_matches_without_admin_input() -> None:
+    auto = resolve_auto_model_match(
         "openrouter",
         "anthropic/claude-sonnet-4.6",
         {"id": "anthropic/claude-sonnet-4.6"},
     )
-    assert suggested is not None
-    assert suggested.base_model == "anthropic/claude-sonnet-4-6"
+    assert auto is not None
+    profile, tier = auto
+    assert profile.base_model == "anthropic/claude-sonnet-4-6"
+    assert profile.provider_slug == "openrouter"
+    assert tier == "reference_host"
 
     facts = resolve_catalog_row_facts(
         {"id": "anthropic/claude-sonnet-4.6"},
         organization_id="org-1",
         model_provider="openrouter",
-        matched_model_id=suggested.match_id,
+        model_name="anthropic/claude-sonnet-4.6",
     )
     assert facts.max_input_tokens is not None and facts.max_input_tokens >= 200_000
     assert facts.max_output_tokens is not None and facts.max_output_tokens > 0
+    assert facts.price_rates is not None
     assert (
         facts.reasoning_levels is not None
         and ReasoningLevel.HIGH in facts.reasoning_levels
     )
 
 
-def test_vllm_root_hf_repo_suggests_base_model() -> None:
+def test_vllm_root_hf_repo_auto_matches_base_model() -> None:
     metadata = {"id": "prod-qwen", "root": "Qwen/Qwen3-32B", "max_model_len": 32_768}
 
-    suggested = suggest_top_custom_model_match("vllm", "prod-qwen", metadata)
-    assert suggested is not None
-    assert suggested.base_model == "alibaba/qwen3-32b"
+    auto = resolve_auto_model_match("vllm", "prod-qwen", metadata)
+    assert auto is not None
+    profile, _ = auto
+    assert profile.base_model == "alibaba/qwen3-32b"
 
     facts = resolve_catalog_row_facts(
         metadata,
         organization_id="org-1",
         model_provider="vllm",
-        matched_model_id=suggested.match_id,
+        model_name="prod-qwen",
     )
     assert facts.max_input_tokens == 32_768
     assert facts.max_output_tokens == 16_384
@@ -64,22 +72,22 @@ def test_vllm_root_hf_repo_suggests_base_model() -> None:
 def test_vllm_recognized_root_takes_precedence_over_compatibility_alias() -> None:
     metadata = {"id": "gpt-4o", "root": "Qwen/Qwen3-32B", "max_model_len": 32_768}
 
-    suggested = suggest_top_custom_model_match("vllm", "gpt-4o", metadata)
-    assert suggested is not None
-    assert suggested.base_model == "alibaba/qwen3-32b"
+    auto = resolve_auto_model_match("vllm", "gpt-4o", metadata)
+    assert auto is not None
+    assert auto[0].base_model == "alibaba/qwen3-32b"
 
     candidates = suggest_custom_base_model_candidates(
         "vllm", "gpt-4o", metadata, limit=5
     )
     assert candidates[0].base_model == "alibaba/qwen3-32b"
-    assert candidates[0] == suggested
+    assert candidates[0].match_id == auto[0].match_id
     assert all(c.base_model != "openai/gpt-4o" for c in candidates)
 
     facts = resolve_catalog_row_facts(
         metadata,
         organization_id="org-1",
         model_provider="vllm",
-        matched_model_id=suggested.match_id,
+        model_name="gpt-4o",
     )
     assert facts.supports_reasoning is True
     assert facts.reasoning_levels != (ReasoningLevel.OFF,)
@@ -90,9 +98,9 @@ def test_vllm_recognized_root_takes_precedence_over_compatibility_alias() -> Non
 def test_vllm_unrecognized_local_root_falls_back_to_served_model_name() -> None:
     metadata = {"id": "qwen3-32b", "root": "/models/v2"}
 
-    suggested = suggest_top_custom_model_match("vllm", "qwen3-32b", metadata)
-    assert suggested is not None
-    assert suggested.base_model == "alibaba/qwen3-32b"
+    auto = resolve_auto_model_match("vllm", "qwen3-32b", metadata)
+    assert auto is not None
+    assert auto[0].base_model == "alibaba/qwen3-32b"
 
 
 _SUGGESTION_MATCH_BATTERY: tuple[tuple[str, str, str | None], ...] = (
@@ -430,8 +438,7 @@ _SUGGESTION_MATCH_BATTERY: tuple[tuple[str, str, str | None], ...] = (
 def test_custom_model_suggestion_battery(
     provider: str, model_name: str, expected: str | None
 ) -> None:
-    top = suggest_top_custom_model_match(provider, model_name, {"id": model_name})
-    assert (top.base_model if top is not None else None) == expected
+    assert _exact_match_query(provider, model_name) == expected
 
 
 def test_partial_variant_names_remain_manual_suggestions() -> None:
@@ -451,25 +458,51 @@ def test_candidates_are_ranked_and_bounded() -> None:
     assert candidates[0].base_model == "alibaba/qwen3-32b"
     assert candidates[0].match_id != ""
     assert candidates[0].provider_slug is not None
-    # Default top suggestion always matches the first entry of the ranked candidate list.
-    assert (
-        suggest_top_custom_model_match(
-            "vllm", "Qwen/Qwen3-32B", {"id": "Qwen/Qwen3-32B"}
+    auto = resolve_auto_model_match("vllm", "Qwen/Qwen3-32B", {"id": "Qwen/Qwen3-32B"})
+    assert auto is not None
+    assert auto[0].match_id == candidates[0].match_id
+
+
+def test_first_party_base_models_inferred_and_ranked_above_resellers() -> None:
+    by_base = provider_profiles_by_base_model()
+    for base_id, expected_slug in (
+        ("anthropic/claude-opus-4-6", "anthropic"),
+        ("anthropic/claude-haiku-4-5-20251001", "anthropic"),
+        ("openai/gpt-5.4", "openai"),
+        ("google/gemini-2.5-pro", "google"),
+    ):
+        entries = by_base.get(base_id, ())
+        assert any(p.provider_slug == expected_slug for p in entries), (
+            f"Expected first-party {expected_slug} entry for {base_id}"
         )
-        == candidates[0]
+
+    # Picker search and auto-match both rank origin lab above OpenRouter and arbitrary resellers.
+    search_hits = suggest_custom_base_model_candidates(
+        "litellm",
+        "claude-opus-4-6",
+        {},
+        query="claude-opus-4-6",
+        limit=10,
     )
+    assert search_hits
+    assert search_hits[0].provider_slug == "anthropic"
+
+    dated = resolve_auto_model_match("litellm", "claude-haiku-4-5-20251001", {})
+    assert dated is not None
+    assert dated[0].provider_slug == "anthropic"
+    assert dated[1] == "origin_lab"
 
 
 def test_top_suggestion_and_provider_search_query() -> None:
-    top = suggest_top_custom_model_match(
+    auto = resolve_auto_model_match(
         "openrouter",
         "anthropic/claude-sonnet-4.6",
         {"id": "anthropic/claude-sonnet-4.6"},
     )
-    assert top is not None
-    assert top.base_model == "anthropic/claude-sonnet-4-6"
-    assert top.provider_slug == "openrouter"
-    assert top.input_cost_per_token is not None
+    assert auto is not None
+    assert auto[0].base_model == "anthropic/claude-sonnet-4-6"
+    assert auto[0].provider_slug == "openrouter"
+    assert auto[0].price is not None
 
     bedrock_hits = suggest_custom_base_model_candidates(
         "custom-model-provider",
@@ -480,17 +513,240 @@ def test_top_suggestion_and_provider_search_query() -> None:
     )
     assert any(c.match_id == "amazon-bedrock:openai.gpt-5.4" for c in bedrock_hits)
 
-    # Ambiguous / refused names do not produce a top suggestion.
+    # Ambiguous / unsized names stay unmatched by auto-match.
+    assert resolve_auto_model_match("ollama", "llama3:8b", {"id": "llama3:8b"}) is None
+    assert resolve_auto_model_match("ollama", "qwen3", {"id": "qwen3"}) is None
+
+
+@pytest.mark.parametrize(
+    ("provider", "model_name", "metadata", "expected_tier", "expected_slug"),
+    [
+        # Cloud exact tier (Bedrock, Vertex, Azure exact entries)
+        pytest.param(
+            "bedrock",
+            "eu-sonnet",
+            {"inference_profile_id": "eu.anthropic.claude-sonnet-4-6"},
+            "cloud_exact",
+            "amazon-bedrock",
+            id="bedrock-regional-exact",
+        ),
+        pytest.param(
+            "vertex_ai",
+            "vertex-claude",
+            {"vertex_model": "claude-sonnet-4-6@default"},
+            "cloud_exact",
+            "google-vertex",
+            id="vertex-claude-exact",
+        ),
+        pytest.param(
+            "azure_openai",
+            "prod-gpt54",
+            {"deployment_name": "gpt-5.4"},
+            "cloud_exact",
+            "azure",
+            id="azure-openai-exact",
+        ),
+        # Origin lab tier: direct, reasoning suffix (-high), -cf suffix, dated ID, Azure misses, embeddings
+        pytest.param(
+            "litellm",
+            "claude-opus-4-6",
+            {},
+            "origin_lab",
+            "anthropic",
+            id="litellm-origin-lab",
+        ),
+        pytest.param(
+            "litellm",
+            "claude-sonnet-4-6-high",
+            {},
+            "origin_lab",
+            "anthropic",
+            id="reasoning-suffix-high",
+        ),
+        pytest.param(
+            "litellm",
+            "gpt-5.4-high",
+            {},
+            "origin_lab",
+            "openai",
+            id="openai-reasoning-suffix-high",
+        ),
+        pytest.param(
+            "litellm",
+            "claude-opus-4-6-cf",
+            {},
+            "origin_lab",
+            "anthropic",
+            id="cf-suffix",
+        ),
+        pytest.param(
+            "litellm",
+            "claude-haiku-4-5-20251001",
+            {},
+            "origin_lab",
+            "anthropic",
+            id="dated-id-origin-lab",
+        ),
+        pytest.param(
+            "azure_ai",
+            "claude-haiku-4-5-20251001",
+            {"azure_ai_model_name": "claude-haiku-4-5-20251001"},
+            "origin_lab",
+            "anthropic",
+            id="azure-ai-claude-origin-lab",
+        ),
+        pytest.param(
+            "azure_openai",
+            "my-friendly-alias",
+            {"deployment_name": "gpt-5.4-prod"},
+            "reference_host",
+            "azure",
+            id="azure-deployment-name-fallback",
+        ),
+        pytest.param(
+            "litellm",
+            "cohere/embed-v4.0",
+            {"mode": "embedding"},
+            "origin_lab",
+            "cohere",
+            id="cohere-embedding-origin-lab",
+        ),
+        pytest.param(
+            "litellm",
+            "text-embedding-3-small",
+            {"mode": "embedding"},
+            "origin_lab",
+            "openai",
+            id="openai-embedding-origin-lab",
+        ),
+        # Reference host tier: vendor prefix (nvidia/) and open-weight models without priced origin lab
+        pytest.param(
+            "litellm",
+            "nvidia/llama-3.3-70b-instruct",
+            {},
+            "reference_host",
+            "openrouter",
+            id="vendor-prefix-nvidia-reference-host",
+        ),
+        pytest.param(
+            "openrouter",
+            "anthropic/claude-opus-4-6",
+            {},
+            "reference_host",
+            "openrouter",
+            id="openrouter-exact-provider",
+        ),
+        # Unmatched tier: internal aliases, retargeted unknown Azure deployments, unsized Ollama
+        pytest.param(
+            "litellm",
+            "my-internal-finetune",
+            {},
+            "unmatched",
+            None,
+            id="unrecognized-custom-alias",
+        ),
+        pytest.param(
+            "azure_openai",
+            "gpt-4o",
+            {"deployment_name": "unmapped-custom-deployment"},
+            "unmatched",
+            None,
+            id="retargeted-azure-deployment-unmatched",
+        ),
+        pytest.param(
+            "ollama",
+            "qwen3",
+            {},
+            "unmatched",
+            None,
+            id="ollama-unsized-unmatched",
+        ),
+    ],
+)
+def test_resolution_chain_synthetic_name_shapes_and_tiers(
+    provider: str,
+    model_name: str,
+    metadata: dict[str, object],
+    expected_tier: str,
+    expected_slug: str | None,
+) -> None:
+    resolution = resolve_catalog_model_match(
+        metadata,
+        organization_id="org-1",
+        model_provider=provider,
+        model_name=model_name,
+    )
+    assert resolution.tier == expected_tier
+    if expected_slug is None:
+        assert resolution.profile is None
+        assert resolution.source == "none"
+    else:
+        assert resolution.profile is not None
+        assert resolution.source == "auto"
+        assert resolution.profile.provider_slug == expected_slug
+
+
+def test_auto_match_never_picks_arbitrary_reseller() -> None:
+    # A model served only by Tier 3 resellers (no origin lab or reference host) stays unmatched.
+    resolution = resolve_catalog_model_match(
+        {},
+        organization_id="org-1",
+        model_provider="litellm",
+        model_name="deepseek-v4-flash",
+    )
+    if resolution.profile is not None:
+        assert resolution.profile.provider_slug in {
+            "deepseek",
+            "openrouter",
+            "amazon-bedrock",
+            "google-vertex",
+            "google-vertex-anthropic",
+            "azure",
+        }
+
+
+def test_stable_override_key_survives_provider_model_id_churn_and_falls_back_when_dropped() -> (
+    None
+):
+    profile = resolve_match_target_profile("anthropic:claude-opus-4-6")
+    assert profile is not None
     assert (
-        suggest_top_custom_model_match("ollama", "llama3:8b", {"id": "llama3:8b"})
-        is None
+        profile.stored_override_key
+        == "anthropic|anthropic/claude-opus-4-6|claude-opus-4-6"
     )
 
+    # Exact stored key resolves directly.
+    exact = resolve_match_target_profile(profile.stored_override_key)
+    assert exact == profile
 
-def test_resolve_catalog_row_facts_prices_only_confirmed_provider_matches() -> None:
-    # Unmatched custom row is unpriced even when server metadata includes rate keys,
-    # and rate keys in metadata do not block raw vLLM limit extraction.
-    unmatched = resolve_catalog_row_facts(
+    # If the provider renames its model ID in a later snapshot, (provider_slug, base_model)
+    # still resolves cleanly on the same provider.
+    churned = resolve_match_target_profile(
+        "anthropic|anthropic/claude-opus-4-6|claude-opus-4-6-old-renamed-id"
+    )
+    assert churned is not None
+    assert churned.provider_slug == "anthropic"
+    assert churned.base_model == "anthropic/claude-opus-4-6"
+
+    # If the overridden provider/model is completely gone from the snapshot, fall back to
+    # auto-match and flag override_unavailable=True.
+    dropped = resolve_catalog_model_match(
+        {},
+        organization_id="org-1",
+        model_provider="litellm",
+        model_name="claude-opus-4-6",
+        matched_model_id="retired-provider|anthropic/claude-opus-4-6|gone-id",
+    )
+    assert dropped.override_unavailable is True
+    assert dropped.source == "auto"
+    assert dropped.tier == "origin_lab"
+    assert dropped.profile is not None
+    assert dropped.profile.provider_slug == "anthropic"
+
+
+def test_resolve_catalog_row_facts_auto_matches_overrides_and_clears() -> None:
+    # Auto-matched custom row applies origin-lab pricing immediately while server limit wins.
+    auto_facts = resolve_catalog_row_facts(
         {
             "id": "gpt-5.4",
             "max_model_len": 100_000,
@@ -499,61 +755,88 @@ def test_resolve_catalog_row_facts_prices_only_confirmed_provider_matches() -> N
         },
         organization_id="org-1",
         model_provider="vllm",
+        model_name="gpt-5.4",
+    )
+    openai_profile = resolve_match_target_profile("openai:gpt-5.4")
+    assert openai_profile is not None and openai_profile.price is not None
+    assert auto_facts.price_rates == dict(openai_profile.price)
+    assert auto_facts.max_input_tokens == 100_000
+
+    # User-cleared row ("no price") stays unpriced even when server metadata includes rate keys.
+    cleared_facts = resolve_catalog_row_facts(
+        {
+            "id": "gpt-5.4",
+            "max_model_len": 100_000,
+            "input_cost_per_token": 0.5,
+            "output_cost_per_token": 0.5,
+        },
+        organization_id="org-1",
+        model_provider="vllm",
+        model_name="gpt-5.4",
         matched_model_id=None,
+        match_suggestions_dismissed=True,
+    )
+    assert cleared_facts.price_rates is None
+    assert cleared_facts.max_input_tokens == 100_000
+
+    # Unmatched row with no auto-match is unpriced even when server metadata has rate keys.
+    unmatched = resolve_catalog_row_facts(
+        {
+            "id": "internal-finetune-v1",
+            "max_model_len": 100_000,
+            "input_cost_per_token": 0.5,
+            "output_cost_per_token": 0.5,
+        },
+        organization_id="org-1",
+        model_provider="vllm",
+        model_name="internal-finetune-v1",
     )
     assert unmatched.price_rates is None
     assert unmatched.max_input_tokens == 100_000
 
-    # A stored match that no longer exists in the bundled snapshot gives no price.
+    # A vanished override on an unrecognized model leaves no price or target model.
     vanished = resolve_catalog_row_facts(
-        {"id": "gpt-5.4", "input_cost_per_token": 0.5, "output_cost_per_token": 0.5},
+        {"id": "internal-finetune-v1", "input_cost_per_token": 0.5},
         organization_id="org-1",
         model_provider="vllm",
+        model_name="internal-finetune-v1",
         matched_model_id="gone:model",
     )
     assert vanished.price_rates is None
     assert vanished.target_model_name is None
 
-    # Provider-specific matches carry distinct provider rates and long-context tiers.
-    openai_profile = resolve_match_target_profile("openai:gpt-5.4")
+    # Provider-specific overrides carry distinct provider rates and long-context tiers.
     bedrock_profile = resolve_match_target_profile("amazon-bedrock:openai.gpt-5.4")
-    assert openai_profile is not None and openai_profile.price is not None
     assert bedrock_profile is not None and bedrock_profile.price is not None
 
-    openai_facts = resolve_catalog_row_facts(
-        {"id": "corp-gpt54", "max_model_len": 100_000},
-        organization_id="org-1",
-        model_provider="custom-model-provider",
-        matched_model_id="openai:gpt-5.4",
-    )
     bedrock_facts = resolve_catalog_row_facts(
         {"id": "corp-gpt54", "max_model_len": 100_000},
         organization_id="org-1",
         model_provider="custom-model-provider",
+        model_name="corp-gpt54",
         matched_model_id="amazon-bedrock:openai.gpt-5.4",
     )
-    assert openai_facts.price_rates == dict(openai_profile.price)
     assert bedrock_facts.price_rates == dict(bedrock_profile.price)
-    # Server-reported limit still wins over matched provider entry.
-    assert openai_facts.max_input_tokens == 100_000
     assert bedrock_facts.max_input_tokens == 100_000
 
-    # Platform and cloud rows use validated metadata rates and drop unpriceable ones.
+    # Platform rows price from validated metadata rates; cloud rows resolve live from snapshot.
     platform_facts = resolve_catalog_row_facts(
         {"input_cost_per_token": 1e-6, "output_cost_per_token": 2e-6},
         organization_id=None,
         model_provider="openai",
+        model_name="gpt-5.4",
     )
     assert platform_facts.price_rates == {
         "input_cost_per_token": 1e-6,
         "output_cost_per_token": 2e-6,
     }
-    unpriceable_cloud = resolve_catalog_row_facts(
-        {"input_cost_per_token": 1e-6},
+    unmatched_cloud = resolve_catalog_row_facts(
+        {"input_cost_per_token": 1e-6, "output_cost_per_token": 2e-6},
         organization_id="org-1",
         model_provider="bedrock",
+        model_name="unrecognized-cloud-model",
     )
-    assert unpriceable_cloud.price_rates is None
+    assert unmatched_cloud.price_rates is None
 
 
 def test_claude_detection_uses_matched_profile_base_model() -> None:
@@ -653,20 +936,20 @@ def test_conditional_price_entries_are_left_unpriced(match_id: str) -> None:
         matched_model_id=profile.match_id,
     )
     assert facts.price_rates is None
-    assert facts.max_input_tokens is not None
+    if profile.facts.type in {"chat", "embedding"}:
+        assert facts.max_input_tokens is not None
 
 
-def test_embedding_models_are_matchable_and_searchable_while_chat_stays_first_for_chat_rows() -> (
-    None
-):
-    # An embedding row suggests and searches bundled embedding entries.
-    suggested = suggest_top_custom_model_match(
+def test_embedding_and_chat_modalities_are_isolated() -> None:
+    # An embedding row auto-matches and searches bundled embedding entries only.
+    auto_emb = resolve_auto_model_match(
         "vllm",
         "Qwen/Qwen3-Embedding-8B",
         {"id": "Qwen/Qwen3-Embedding-8B", "mode": "embedding"},
     )
-    assert suggested is not None
-    assert suggested.base_model == "alibaba/qwen3-embedding-8b"
+    assert auto_emb is not None
+    assert auto_emb[0].base_model == "alibaba/qwen3-embedding-8b"
+    assert auto_emb[0].facts.type == "embedding"
 
     embedding_search = suggest_custom_base_model_candidates(
         "vllm",
@@ -676,11 +959,11 @@ def test_embedding_models_are_matchable_and_searchable_while_chat_stays_first_fo
         limit=10,
     )
     assert embedding_search
-    first_emb_profile = resolve_match_target_profile(embedding_search[0].match_id)
-    assert first_emb_profile is not None and first_emb_profile.facts.type == "embedding"
+    for cand in embedding_search:
+        prof = resolve_match_target_profile(cand.match_id)
+        assert prof is not None and prof.facts.type == "embedding"
 
-    # A chat row stays chat-first for ambiguous queries, still finds explicit embedding queries,
-    # and never surfaces image models.
+    # A chat row searches chat entries only (never embeddings or images).
     chat_search = suggest_custom_base_model_candidates(
         "vllm",
         "my-chat-model",
@@ -689,17 +972,20 @@ def test_embedding_models_are_matchable_and_searchable_while_chat_stays_first_fo
         limit=10,
     )
     assert chat_search
-    first_chat_profile = resolve_match_target_profile(chat_search[0].match_id)
-    assert first_chat_profile is not None and first_chat_profile.facts.type == "chat"
+    for cand in chat_search:
+        prof = resolve_match_target_profile(cand.match_id)
+        assert prof is not None and prof.facts.type == "chat"
 
-    explicit_emb = suggest_custom_base_model_candidates(
-        "vllm",
-        "my-chat-model",
-        {},
-        query="text-embedding-3-small",
-        limit=10,
+    assert (
+        suggest_custom_base_model_candidates(
+            "vllm",
+            "my-chat-model",
+            {},
+            query="text-embedding-3-small",
+            limit=10,
+        )
+        == []
     )
-    assert any(c.base_model == "openai/text-embedding-3-small" for c in explicit_emb)
 
     image_search = suggest_custom_base_model_candidates(
         "vllm",
@@ -806,6 +1092,7 @@ def test_server_reported_limits_win_over_matched_base_model() -> None:
         organization_id="org-1",
         model_provider="vllm",
         matched_model_id=None,
+        match_suggestions_dismissed=True,
     )
     assert cleared.max_input_tokens == 32_768
     assert cleared.max_output_tokens is None
@@ -868,12 +1155,13 @@ def test_server_reported_wins_for_limits_only_and_base_model_wins_for_capabiliti
     assert litellm_facts.reasoning_levels is not None
     assert len(litellm_facts.reasoning_levels) >= 4
 
-    # Without a matched base model, server-reported capability flags apply directly.
+    # When cleared (or without a match), server-reported capability flags apply directly.
     unmatched = resolve_catalog_row_facts(
         litellm_meta,
         organization_id="org-1",
         model_provider="litellm",
         matched_model_id=None,
+        match_suggestions_dismissed=True,
     )
     assert unmatched.max_input_tokens == 8_000
     assert unmatched.supports_reasoning is False

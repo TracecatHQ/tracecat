@@ -1099,21 +1099,21 @@
 </ResponseField>
 
 <ResponseField name="suggest_agent_catalog_model_match" type="tool">
-  Inspect a custom-provider model's confirmed match and ranked suggestions.
+  Inspect an org catalog row's active match (override or auto) and override options.
 
-  Matches are never applied automatically: this tool returns provider-specific bundled candidates with their per-token rates so an admin can explicitly confirm a choice via ``set_agent_catalog_model_match``. Applies to org-owned custom-provider catalog entries (OpenRouter, LiteLLM, vLLM, Ollama, and generic custom providers). Requires the ``agent:read`` scope.
+  Custom-provider and cloud catalog rows are auto-matched on a best-effort basis (exact cloud entry -> origin lab -> reference host); this tool returns the active match, its source (``auto``, ``user``, or ``none``), and ranked bundled candidates with estimated per-token rates so an admin can override the choice via ``set_agent_catalog_model_match``. Requires ``agent:read``.
 </ResponseField>
 
 <ResponseField name="set_agent_catalog_model_match" type="tool">
-  Confirm a bundled models.dev match for a custom-provider catalog row.
+  Set a persistent bundled model match override on an org catalog row (custom or cloud).
 
-  Confirming a match sets the model's pricing (using the matched provider entry's per-token and long-context tier rates for future usage metering), reasoning levels, capability flags, and fallback context/output limits when the custom server reports none (server-reported limits still win). Matches are never applied automatically and are preserved across provider refreshes. Requires the ``agent:update`` scope.
+  Overrides the row's automatic match with the chosen bundled entry's estimated per-token and long-context tier rates, reasoning levels, capability flags, and fallback context/output limits (server-reported limits still win on custom rows). Stored as a stable key that persists across catalog refreshes and snapshot updates. Requires ``agent:update``.
 </ResponseField>
 
 <ResponseField name="clear_agent_catalog_model_match" type="tool">
-  Clear a custom-provider catalog row's confirmed bundled model match.
+  Override an org catalog row (custom or cloud) to unmatched / no price.
 
-  Removes inherited reasoning levels, capability flags, fallback limits, and pricing (future usage records no cost; past ledger rows are unchanged), and suppresses default match suggestions on this row. Easily reversible via ``set_agent_catalog_model_match``. Requires the ``agent:update`` scope.
+  Clears any active auto-match or user override so future usage records no estimated cost (past ledger rows are unchanged) and inherited fallback facts are not applied. Persists across refreshes; reversible via ``set_agent_catalog_model_match``. Requires ``agent:update``.
 </ResponseField>
 
 <ResponseField name="list_tunnels" type="tool">

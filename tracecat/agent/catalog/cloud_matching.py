@@ -9,7 +9,6 @@ from typing import Any
 from tracecat.agent.bedrock import resolve_foundation_model_id
 from tracecat.agent.catalog.snapshot import (
     ResolvedModelProfile,
-    base_models_by_suffix,
     catalog_metadata_from_facts,
     lookup_provider_profile,
     non_empty_str,
@@ -131,18 +130,6 @@ def _resolve_vertex_profile(
         for candidate in candidates:
             if match := lookup_provider_profile(slug, candidate):
                 return match
-    # Unlisted Vertex model: fall back to base_models.json for limits/levels (no price).
-    base_by_suffix = base_models_by_suffix()
-    for candidate in candidates:
-        key = candidate.partition("@")[0].lower()
-        if found := base_by_suffix.get(key):
-            base_id, facts = found
-            return ResolvedModelProfile(
-                base_model=base_id,
-                provider_model_id=None,
-                facts=facts,
-                price=None,
-            )
     return None
 
 
@@ -213,7 +200,7 @@ def enrich_cloud_catalog_metadata(
     *,
     model_name: str | None = None,
 ) -> dict[str, Any]:
-    """Replace stale derived facts with the matched cloud profile; no-op for other providers."""
+    """Replace stale derived facts with the matched cloud profile; prices resolve live from snapshot."""
     if not is_cloud_catalog_provider(model_provider):
         return dict(metadata)
     cleaned = strip_derived_catalog_facts(metadata)
@@ -225,6 +212,6 @@ def enrich_cloud_catalog_metadata(
     return {
         **cleaned,
         **catalog_metadata_from_facts(
-            profile.facts, base_model=profile.base_model, prices=profile.price
+            profile.facts, base_model=profile.base_model, prices=None
         ),
     }

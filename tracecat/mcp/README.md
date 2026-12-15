@@ -673,13 +673,14 @@ then the action, then the registry default.
 
 ### Agent catalog model matching
 
-Custom-provider catalog rows (OpenRouter, LiteLLM, vLLM, Ollama, and generic
-custom providers) are never matched automatically at discovery time; they start
-unmatched and unpriced until an admin explicitly confirms a bundled `models.dev`
-match. The confirmed match (`matched_model_id`) and dismissal flag
-(`match_suggestions_dismissed`) are stored separately from `model_metadata` so
-refreshes never overwrite an admin's choice.
+Org-scoped catalog rows (both custom providers and cloud providers such as
+Bedrock, Vertex AI, and Azure) are auto-matched on a best-effort basis against
+Tracecat's bundled catalog (`user override -> exact cloud entry -> origin lab ->
+reference hosts -> unmatched`, never auto-picking an arbitrary reseller). Admins
+can override any row to a specific bundled entry or clear it to record no
+estimated price; overrides are stored as stable keys separately from
+`model_metadata` and persist across refreshes and snapshot updates.
 
-- `suggest_agent_catalog_model_match(catalog_id, org_id=None, query=None, limit=20)` returns the row's current confirmed match (`matched_model_id`, `match_suggestions_dismissed`, and `matched_entry`) and ranked provider-specific bundled suggestions with per-token rates; matches are never applied automatically; needs `agent:read`
-- `set_agent_catalog_model_match(catalog_id, match_id, org_id=None)` confirms or changes the row's bundled match (`matched_model_id`), setting its pricing (using the matched provider entry's per-token and long-context rates when priceable), reasoning levels, capabilities, and fallback limits when the server reports none; needs `agent:update`
-- `clear_agent_catalog_model_match(catalog_id, org_id=None)` clears the confirmed match (`matched_model_id=None`, `match_suggestions_dismissed=True`), removing inherited facts and stopping pricing for future runs while leaving past ledger rows unchanged; needs `agent:update`
+- `suggest_agent_catalog_model_match(catalog_id, org_id=None, query=None, limit=20)` returns the row's active match (`matched_entry`, `match_source`, `cleared_by_user`, `override_unavailable`) and ranked modality-matched bundled candidates with estimated per-token rates; needs `agent:read`
+- `set_agent_catalog_model_match(catalog_id, match_id, org_id=None)` saves a persistent override for the row, setting its estimated per-token and long-context rates, reasoning levels, capability flags, and fallback limits (server-reported limits still win on custom rows); needs `agent:update`
+- `clear_agent_catalog_model_match(catalog_id, org_id=None)` overrides the row to unmatched / no price (`matched_model_id=None`, `match_suggestions_dismissed=True`), stopping estimated pricing for future runs while leaving past ledger rows unchanged; needs `agent:update`

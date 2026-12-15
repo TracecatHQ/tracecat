@@ -260,7 +260,7 @@ async def get_catalog_model_match(
     query: str | None = Query(None, max_length=200),
     limit: int = Query(20, ge=1, le=100),
 ) -> CatalogModelMatchRead:
-    """Return a custom-provider catalog row's confirmed match and ranked suggestions."""
+    """Return an org-scoped catalog row's active bundled match and ranked override options."""
     assert role.organization_id is not None  # OrgUserRole guarantees this
     service = AgentCatalogMatchService(session=session)
     try:
@@ -294,7 +294,7 @@ async def set_catalog_model_match(
     session: AsyncDBSession,
     params: CatalogModelMatchUpdate = Body(...),
 ) -> AgentCatalogRead:
-    """Confirm or change a custom-provider catalog row's bundled model match."""
+    """Set a persistent bundled model match override on an org-scoped catalog row."""
     assert role.organization_id is not None  # OrgUserRole guarantees this
     service = AgentCatalogMatchService(session=session)
     try:
@@ -328,7 +328,7 @@ async def clear_catalog_model_match(
     role: OrgUserRole,
     session: AsyncDBSession,
 ) -> AgentCatalogRead:
-    """Clear a custom-provider catalog row's models.dev link."""
+    """Override an org-scoped catalog row to unmatched / no price."""
     assert role.organization_id is not None  # OrgUserRole guarantees this
     service = AgentCatalogMatchService(session=session)
     try:

@@ -19,7 +19,6 @@ from tracecat_registry._internal.models import RegistryOAuthSecret, RegistrySecr
 
 from tracecat.agent.access.service import AgentModelAccessService
 from tracecat.agent.catalog.enums import ReasoningLevel
-from tracecat.agent.catalog.schemas import ModelMatchCandidateRead
 from tracecat.agent.catalog.types import ModelContextWindowWarning
 from tracecat.agent.tools import create_tool_from_registry
 from tracecat.auth.types import Role
@@ -98,7 +97,6 @@ class EnabledModelInfo(BaseModel):
     reasoning_levels: list[ReasoningLevel] | None = Field(default=None)
     default_reasoning_level: ReasoningLevel | None = Field(default=None)
     context_window_warning: ModelContextWindowWarning | None = Field(default=None)
-    suggested_match: ModelMatchCandidateRead | None = Field(default=None)
 
 
 class WorkflowAuthoringContextResponse(BaseModel):
@@ -485,7 +483,6 @@ async def build_enabled_models(
             reasoning_levels=model.reasoning_levels,
             default_reasoning_level=model.default_reasoning_level,
             context_window_warning=model.context_window_warning,
-            suggested_match=model.suggested_match,
         )
         for model in models
     ]

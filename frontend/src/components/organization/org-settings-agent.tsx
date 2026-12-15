@@ -728,14 +728,26 @@ function formatTokenCount(value: number | null): string {
   }).format(value)
 }
 
-function getModelContextLabel(model: { metadata?: unknown | null }): string {
-  return formatTokenCount(getMetadataNumber(model.metadata, "max_input_tokens"))
+function getModelContextLabel(model: {
+  metadata?: unknown | null
+  matched_entry?: { max_input_tokens?: number | null } | null
+}): string {
+  return formatTokenCount(
+    getMetadataNumber(model.metadata, "max_input_tokens") ??
+      model.matched_entry?.max_input_tokens ??
+      null
+  )
 }
 
-function getModelOutputLabel(model: { metadata?: unknown | null }): string {
+function getModelOutputLabel(model: {
+  metadata?: unknown | null
+  matched_entry?: { max_output_tokens?: number | null } | null
+}): string {
   return formatTokenCount(
     getMetadataNumber(model.metadata, "max_output_tokens") ??
-      getMetadataNumber(model.metadata, "max_tokens")
+      getMetadataNumber(model.metadata, "max_tokens") ??
+      model.matched_entry?.max_output_tokens ??
+      null
   )
 }
 
@@ -1252,14 +1264,12 @@ function CustomSourceModelRow({
   disabled,
   model,
   onClearMatch,
-  onConfirmMatch,
   onOpenMatchPicker,
   onToggle,
 }: {
   disabled: boolean
   model: ModelCatalogEntry
   onClearMatch: (model: MatchableCatalogRow) => Promise<void>
-  onConfirmMatch: (model: MatchableCatalogRow, matchId: string) => Promise<void>
   onOpenMatchPicker: (model: MatchableCatalogRow) => void
   onToggle: (model: ModelCatalogEntry) => Promise<void>
 }) {
@@ -1301,7 +1311,6 @@ function CustomSourceModelRow({
           disabled={disabled}
           model={model}
           onClearMatch={onClearMatch}
-          onConfirmMatch={onConfirmMatch}
           onOpenMatchPicker={onOpenMatchPicker}
         />
       </div>
@@ -1358,7 +1367,6 @@ function ProviderAllowlistModelRow({
   model,
   showCapabilityColumns,
   onClearMatch,
-  onConfirmMatch,
   onOpenMatchPicker,
   onToggle,
   onEdit,
@@ -1371,10 +1379,6 @@ function ProviderAllowlistModelRow({
   model: BuiltInCatalogEntry
   showCapabilityColumns: boolean
   onClearMatch?: (model: MatchableCatalogRow) => Promise<void>
-  onConfirmMatch?: (
-    model: MatchableCatalogRow,
-    matchId: string
-  ) => Promise<void>
   onOpenMatchPicker?: (model: MatchableCatalogRow) => void
   onToggle: (model: ModelCatalogEntry) => Promise<void>
   onEdit?: (model: BuiltInCatalogEntry) => void
@@ -1394,7 +1398,7 @@ function ProviderAllowlistModelRow({
   const statusMessage = model.readiness_message
   const isCloudCatalogModel = isCloudCatalogProvider(model.model_provider)
   const isOrgScoped = model.organization_id != null
-  const supportsModelMatch = isOrgScoped && !isCloudCatalogModel
+  const supportsModelMatch = isOrgScoped
   const showOverflowMenu =
     isOrgScoped && isCloudCatalogModel && (onEdit || onDelete)
 
@@ -1459,7 +1463,6 @@ function ProviderAllowlistModelRow({
               disabled={disabled || !canManageModels}
               model={model}
               onClearMatch={canManageModels ? onClearMatch : undefined}
-              onConfirmMatch={canManageModels ? onConfirmMatch : undefined}
               onOpenMatchPicker={
                 canManageModels ? onOpenMatchPicker : undefined
               }
@@ -1533,7 +1536,6 @@ function ProviderConnectionItem({
   onAddCatalogModel,
   onClearModelMatch,
   onConfigureProvider,
-  onConfirmModelMatch,
   onDeleteCatalogModel,
   onDeleteCredentials,
   onDisableAllModels,
@@ -1554,10 +1556,6 @@ function ProviderConnectionItem({
   onAddCatalogModel?: (provider: string) => void
   onClearModelMatch?: (model: MatchableCatalogRow) => Promise<void>
   onConfigureProvider: (provider: string) => void
-  onConfirmModelMatch?: (
-    model: MatchableCatalogRow,
-    matchId: string
-  ) => Promise<void>
   onRefreshModels?: (provider: string) => void
   onSubscribeModel?: (model: BuiltInCatalogEntry) => Promise<void>
   refreshPending?: boolean
@@ -1841,7 +1839,6 @@ function ProviderConnectionItem({
                       label={rowLabels.get(model.id) ?? model.model_name}
                       model={model}
                       onClearMatch={onClearModelMatch}
-                      onConfirmMatch={onConfirmModelMatch}
                       onDelete={onDeleteCatalogModel}
                       onEdit={onEditCatalogModel}
                       onOpenMatchPicker={onOpenModelMatchPicker}
@@ -2608,7 +2605,7 @@ export function OrgSettingsAgentForm() {
     },
   })
   const {
-    confirmMatch: handleConfirmModelMatch,
+    saveMatchOverride: handleSaveModelMatchOverride,
     clearMatch: handleClearModelMatch,
   } = useCatalogModelMatch()
 
@@ -3110,9 +3107,6 @@ export function OrgSettingsAgentForm() {
                       await handleClearModelMatch(model.id, model.model_name)
                     }}
                     onConfigureProvider={setCredentialsProvider}
-                    onConfirmModelMatch={async (model, matchId) => {
-                      await handleConfirmModelMatch(model.id, matchId)
-                    }}
                     onDeleteCatalogModel={
                       supportsCatalogAuthoring
                         ? handleOpenDeleteCatalogModel
@@ -3286,9 +3280,6 @@ export function OrgSettingsAgentForm() {
                               target.model_name
                             )
                           }}
-                          onConfirmMatch={async (target, matchId) => {
-                            await handleConfirmModelMatch(target.id, matchId)
-                          }}
                           onOpenMatchPicker={setMatchingCatalogEntry}
                           onToggle={handleModelToggle}
                         />
@@ -3392,7 +3383,7 @@ export function OrgSettingsAgentForm() {
             matchingCatalogEntry?.model_name
           )
         }}
-        onConfirm={handleConfirmModelMatch}
+        onSaveOverride={handleSaveModelMatchOverride}
         onOpenChange={(open) => {
           if (!open) {
             setMatchingCatalogEntry(null)

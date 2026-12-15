@@ -9237,7 +9237,6 @@ async def test_get_agent_preset_authoring_context_exposes_catalog_reasoning_leve
             "reasoning_levels": ["low", "medium", "high"],
             "default_reasoning_level": "medium",
             "context_window_warning": None,
-            "suggested_match": None,
         }
     ]
     assert "reasoning_levels" not in payload["models"][0]
@@ -16413,7 +16412,9 @@ async def test_agent_catalog_model_match_mcp_tools(
         model_provider="vllm",
         model_name="prod-qwen",
         matched_model_id=None,
-        match_suggestions_dismissed=False,
+        match_source="auto",
+        cleared_by_user=False,
+        override_unavailable=False,
         matched_entry=None,
         suggestions=[
             ModelMatchCandidateRead(
@@ -16473,7 +16474,8 @@ async def test_agent_catalog_model_match_mcp_tools(
     )
     assert got.catalog_id == catalog_id
     assert got.matched_model_id is None
-    assert got.match_suggestions_dismissed is False
+    assert got.match_source == "auto"
+    assert got.cleared_by_user is False
     assert got.suggestions[0].match_id == "deepinfra:Qwen/Qwen3-32B"
     fake_service.suggest_catalog_model_match.assert_awaited_once_with(
         org_id=org_id, catalog_id=catalog_id, query="qwen3", limit=5

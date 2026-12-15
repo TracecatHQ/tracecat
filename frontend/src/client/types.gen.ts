@@ -486,13 +486,17 @@ export type AgentCatalogRead = {
    */
   readonly context_window_warning: ModelContextWindowWarning | null
   /**
-   * Resolved details (provider and rates) for a user-confirmed custom-model match.
+   * Effective active bundled match (user override or automatic match) for an org row.
    */
   readonly matched_entry: ModelMatchCandidateRead | null
   /**
-   * Top unconfirmed bundled suggestion for an unmatched custom-provider row.
+   * Provenance of the row's current match state: ``user``, ``auto``, or ``none``.
    */
-  readonly suggested_match: ModelMatchCandidateRead | null
+  readonly match_source: MatchSource
+  /**
+   * True when a stored user override is no longer in the bundled catalog.
+   */
+  readonly override_unavailable: boolean
 }
 
 /**
@@ -5476,20 +5480,22 @@ export type CatalogMappingSelection = {
 }
 
 /**
- * Current confirmed bundled match and ranked suggestions for one custom-provider row.
+ * Active bundled match (override or automatic) and ranked override options for one org row.
  */
 export type CatalogModelMatchRead = {
   catalog_id: string
   model_provider: string
   model_name: string
   matched_model_id?: string | null
-  match_suggestions_dismissed?: boolean
+  match_source?: MatchSource
+  cleared_by_user?: boolean
+  override_unavailable?: boolean
   matched_entry?: ModelMatchCandidateRead | null
   suggestions?: Array<ModelMatchCandidateRead>
 }
 
 /**
- * Confirm or change a custom-provider catalog row's bundled model match.
+ * Set a persistent bundled model match override on an org-scoped catalog row.
  */
 export type CatalogModelMatchUpdate = {
   match_id: string
@@ -10797,6 +10803,8 @@ export type ManagedWorkspaceRead = {
    */
   target_id?: string | null
 }
+
+export type MatchSource = "user" | "auto" | "none"
 
 export type McpIntegrationMappingAffectedPreset = {
   preset_slug: string
@@ -19841,13 +19849,17 @@ export type WorkspaceAgentModelCandidate = {
    */
   readonly context_window_warning: ModelContextWindowWarning | null
   /**
-   * Resolved details (provider and rates) for a user-confirmed custom-model match.
+   * Effective active bundled match (user override or automatic match) for an org row.
    */
   readonly matched_entry: ModelMatchCandidateRead | null
   /**
-   * Top unconfirmed bundled suggestion for an unmatched custom-provider row.
+   * Provenance of the row's current match state: ``user``, ``auto``, or ``none``.
    */
-  readonly suggested_match: ModelMatchCandidateRead | null
+  readonly match_source: MatchSource
+  /**
+   * True when a stored user override is no longer in the bundled catalog.
+   */
+  readonly override_unavailable: boolean
 }
 
 /**
@@ -19902,13 +19914,17 @@ export type WorkspaceAgentModelRead = {
    */
   readonly context_window_warning: ModelContextWindowWarning | null
   /**
-   * Resolved details (provider and rates) for a user-confirmed custom-model match.
+   * Effective active bundled match (user override or automatic match) for an org row.
    */
   readonly matched_entry: ModelMatchCandidateRead | null
   /**
-   * Top unconfirmed bundled suggestion for an unmatched custom-provider row.
+   * Provenance of the row's current match state: ``user``, ``auto``, or ``none``.
    */
-  readonly suggested_match: ModelMatchCandidateRead | null
+  readonly match_source: MatchSource
+  /**
+   * True when a stored user override is no longer in the bundled catalog.
+   */
+  readonly override_unavailable: boolean
 }
 
 export type WorkspaceCreate = {

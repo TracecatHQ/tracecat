@@ -12,16 +12,15 @@ from pydantic import (
     model_validator,
 )
 
-from tracecat.agent.catalog.custom_matching import (
-    resolve_match_candidate,
-    suggest_top_custom_model_match,
-)
+from tracecat.agent.catalog.custom_matching import candidate_from_profile
 from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.catalog.lifecycle import read_platform_model_lifecycle
 from tracecat.agent.catalog.model_lookup import get_context_window_warning
 from tracecat.agent.catalog.reasoning import effective_default_reasoning_level
 from tracecat.agent.catalog.server_facts import (
-    is_custom_catalog_row,
+    CatalogModelMatchResolution,
+    MatchSource,
+    resolve_catalog_model_match,
     resolve_catalog_row_facts,
 )
 from tracecat.agent.catalog.types import (
@@ -53,7 +52,20 @@ class AgentCatalogRead(BaseModel):
     model_metadata: dict[str, Any] | None
     matched_model_id: str | None = Field(default=None)
     match_suggestions_dismissed: bool = Field(default=False)
+    _cached_resolution: CatalogModelMatchResolution | None = PrivateAttr(default=None)
     _cached_facts: CatalogModelFacts | None = PrivateAttr(default=None)
+
+    def _resolved_match(self) -> CatalogModelMatchResolution:
+        if self._cached_resolution is None:
+            self._cached_resolution = resolve_catalog_model_match(
+                self.model_metadata,
+                organization_id=self.organization_id,
+                model_provider=self.model_provider,
+                model_name=self.model_name,
+                matched_model_id=self.matched_model_id,
+                match_suggestions_dismissed=self.match_suggestions_dismissed,
+            )
+        return self._cached_resolution
 
     def _resolved_facts(self) -> CatalogModelFacts:
         if self._cached_facts is None:
@@ -61,7 +73,10 @@ class AgentCatalogRead(BaseModel):
                 self.model_metadata,
                 organization_id=self.organization_id,
                 model_provider=self.model_provider,
+                model_name=self.model_name,
                 matched_model_id=self.matched_model_id,
+                match_suggestions_dismissed=self.match_suggestions_dismissed,
+                resolution=self._resolved_match(),
             )
         return self._cached_facts
 
@@ -106,38 +121,39 @@ class AgentCatalogRead(BaseModel):
     @computed_field
     @property
     def matched_entry(self) -> ModelMatchCandidateRead | None:
-        """Resolved details (provider and rates) for a user-confirmed custom-model match."""
-        return resolve_match_candidate(self.matched_model_id)
+        """Effective active bundled match (user override or automatic match) for an org row."""
+        profile = self._resolved_match().profile
+        return candidate_from_profile(profile) if profile is not None else None
 
     @computed_field
     @property
-    def suggested_match(self) -> ModelMatchCandidateRead | None:
-        """Top unconfirmed bundled suggestion for an unmatched custom-provider row."""
-        if (
-            not is_custom_catalog_row(self.organization_id, self.model_provider)
-            or self.matched_model_id is not None
-            or self.match_suggestions_dismissed
-        ):
-            return None
-        return suggest_top_custom_model_match(
-            self.model_provider, self.model_name, self.model_metadata
-        )
+    def match_source(self) -> MatchSource:
+        """Provenance of the row's current match state: ``user``, ``auto``, or ``none``."""
+        return self._resolved_match().source
+
+    @computed_field
+    @property
+    def override_unavailable(self) -> bool:
+        """True when a stored user override is no longer in the bundled catalog."""
+        return self._resolved_match().override_unavailable
 
 
 class CatalogModelMatchRead(BaseModel):
-    """Current confirmed bundled match and ranked suggestions for one custom-provider row."""
+    """Active bundled match (override or automatic) and ranked override options for one org row."""
 
     catalog_id: UUID
     model_provider: str
     model_name: str
     matched_model_id: str | None = Field(default=None)
-    match_suggestions_dismissed: bool = Field(default=False)
+    match_source: MatchSource = Field(default="none")
+    cleared_by_user: bool = Field(default=False)
+    override_unavailable: bool = Field(default=False)
     matched_entry: ModelMatchCandidateRead | None = Field(default=None)
     suggestions: list[ModelMatchCandidateRead] = Field(default_factory=list)
 
 
 class CatalogModelMatchUpdate(BaseModel):
-    """Confirm or change a custom-provider catalog row's bundled model match."""
+    """Set a persistent bundled model match override on an org-scoped catalog row."""
 
     model_config = ConfigDict(extra="forbid")
 

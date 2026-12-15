@@ -440,7 +440,7 @@ async def test_executor_classes_cloud_rows_by_their_target(
         levels,
         model_name="claude-alt",
         model_provider="vertex_ai",
-        extra_metadata={"vertex_model": "gemini-2.5-pro"},
+        extra_metadata={"vertex_model": "gemini-3-flash-preview"},
     )
     session.add_all([bedrock_claude, vertex_gemini])
     await session.flush()
@@ -458,7 +458,7 @@ async def test_executor_classes_cloud_rows_by_their_target(
 
     root, [subagent] = payload.config, payload.subagents
     assert root.target_model_name == "anthropic.claude-sonnet-4-5-20250929-v1:0"
-    assert subagent.config.target_model_name == "gemini-2.5-pro"
+    assert subagent.config.target_model_name == "gemini-3-flash-preview"
     # Claude Code cannot send minimal to Claude; Gemini takes it.
     assert root.reasoning_effort == LOW
     assert subagent.config.reasoning_effort == MINIMAL

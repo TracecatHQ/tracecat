@@ -3865,7 +3865,7 @@ export const deleteCatalogEntry = (
 
 /**
  * Get Catalog Model Match
- * Return a custom-provider catalog row's confirmed match and ranked suggestions.
+ * Return an org-scoped catalog row's active bundled match and ranked override options.
  * @param data The data for the request.
  * @param data.catalogId
  * @param data.query
@@ -3894,7 +3894,7 @@ export const getCatalogModelMatch = (
 
 /**
  * Set Catalog Model Match
- * Confirm or change a custom-provider catalog row's bundled model match.
+ * Set a persistent bundled model match override on an org-scoped catalog row.
  * @param data The data for the request.
  * @param data.catalogId
  * @param data.requestBody
@@ -3920,7 +3920,7 @@ export const setCatalogModelMatch = (
 
 /**
  * Clear Catalog Model Match
- * Clear a custom-provider catalog row's models.dev link.
+ * Override an org-scoped catalog row to unmatched / no price.
  * @param data The data for the request.
  * @param data.catalogId
  * @returns AgentCatalogRead Successful Response

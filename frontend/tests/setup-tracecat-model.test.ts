@@ -256,7 +256,8 @@ function makeModel(
     default_reasoning_level: "medium",
     context_window_warning: null,
     matched_entry: null,
-    suggested_match: null,
+    match_source: "none",
+    override_unavailable: false,
   }
 }
 

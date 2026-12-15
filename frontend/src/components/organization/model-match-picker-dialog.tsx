@@ -35,7 +35,8 @@ export type CatalogMatchFields = Pick<
   | "matched_model_id"
   | "match_suggestions_dismissed"
   | "matched_entry"
-  | "suggested_match"
+  | "match_source"
+  | "override_unavailable"
 >
 
 /** Pick the match-related fields from an {@link AgentCatalogRead} row. */
@@ -47,7 +48,8 @@ export function pickCatalogMatchFields(
     matched_model_id: entry.matched_model_id,
     match_suggestions_dismissed: entry.match_suggestions_dismissed,
     matched_entry: entry.matched_entry,
-    suggested_match: entry.suggested_match,
+    match_source: entry.match_source,
+    override_unavailable: entry.override_unavailable,
   }
 }
 
@@ -58,14 +60,14 @@ export interface MatchableCatalogRow extends Partial<CatalogMatchFields> {
   model_name: string
 }
 
-/** Props for the bundled model match picker dialog. */
+/** Props for the bundled model match override dialog. */
 export interface ModelMatchPickerDialogProps {
   entry: MatchableCatalogRow | null
   open: boolean
   onOpenChange: (open: boolean) => void
-  /** Called only when the user explicitly clicks Confirm match. */
-  onConfirm: (catalogId: string, matchId: string) => Promise<void>
-  /** Called only when the user explicitly clicks Clear match. */
+  /** Called when the user saves an override to a bundled catalog entry. */
+  onSaveOverride: (catalogId: string, matchId: string) => Promise<void>
+  /** Called when the user overrides the row to no price. */
   onClear: (catalogId: string) => Promise<void>
 }
 
@@ -99,7 +101,7 @@ export function formatRatePerMillion(
   return `$${perMillion.toFixed(4).replace(/0+$/, "").replace(/\.$/, "")}`
 }
 
-/** Build a compact pricing summary string for a match candidate. */
+/** Build a compact estimated pricing summary string for a match candidate. */
 export function formatMatchPricingSummary(
   candidate: Pick<
     ModelMatchCandidateRead,
@@ -109,7 +111,7 @@ export function formatMatchPricingSummary(
   const inputRate = formatRatePerMillion(candidate.input_cost_per_token)
   const outputRate = formatRatePerMillion(candidate.output_cost_per_token)
   if (inputRate && outputRate) {
-    return `${inputRate} in / ${outputRate} out per 1M`
+    return `est. ${inputRate} in / ${outputRate} out per 1M`
   }
   return "No price"
 }
@@ -147,7 +149,7 @@ export function getMatchCandidateLabel(
   return modelLabel
 }
 
-/** Mutations and toast handlers for confirming or clearing a catalog model match. */
+/** Mutations and toast handlers for overriding or clearing a catalog model match. */
 export function useCatalogModelMatch() {
   const queryClient = useQueryClient()
 
@@ -188,19 +190,19 @@ export function useCatalogModelMatch() {
     onSuccess: (_data, catalogId) => invalidateCatalog(catalogId),
   })
 
-  async function confirmMatch(catalogId: string, matchId: string) {
+  async function saveMatchOverride(catalogId: string, matchId: string) {
     try {
       const updated = await setMutation.mutateAsync({ catalogId, matchId })
       const matchLabel = updated.matched_entry
         ? getMatchCandidateLabel(updated.matched_entry)
         : matchId
       toast({
-        title: "Model match confirmed",
-        description: `${updated.model_name} now uses ${matchLabel} for pricing and fallback limits.`,
+        title: "Model match updated",
+        description: `${updated.model_name} now uses ${matchLabel} for estimated pricing and fallback limits.`,
       })
     } catch (error) {
       toast({
-        title: "Match failed",
+        title: "Override failed",
         description:
           getApiErrorDetail(error) ?? "Unable to save the bundled model match.",
         variant: "destructive",
@@ -214,7 +216,7 @@ export function useCatalogModelMatch() {
       const updated = await clearMutation.mutateAsync(catalogId)
       toast({
         title: "Model match cleared",
-        description: `${modelName ?? updated.model_name} no longer inherits bundled pricing or limits.`,
+        description: `${modelName ?? updated.model_name} is now set to no price.`,
       })
     } catch (error) {
       toast({
@@ -229,150 +231,117 @@ export function useCatalogModelMatch() {
   }
 
   return {
-    confirmMatch,
+    saveMatchOverride,
     clearMatch,
     isPending: setMutation.isPending || clearMutation.isPending,
   }
 }
 
-/** Inline match status and single-click confirm/change/clear controls for a catalog row. */
+/** Inline match provenance ("Auto-matched" vs "Set by you"), estimated price, and override controls. */
 export function ModelMatchStatusRow({
   disabled,
   model,
   onClearMatch,
-  onConfirmMatch,
   onOpenMatchPicker,
 }: {
   disabled: boolean
   model: MatchableCatalogRow
   onClearMatch?: (model: MatchableCatalogRow) => Promise<void>
-  onConfirmMatch?: (
-    model: MatchableCatalogRow,
-    matchId: string
-  ) => Promise<void>
   onOpenMatchPicker?: (model: MatchableCatalogRow) => void
 }) {
-  const [confirmPending, setConfirmPending] = useState(false)
   const [clearPending, setClearPending] = useState(false)
+  const source = model.match_source ?? "none"
+  const activeEntry = model.matched_entry ?? null
+  const isOverrideUnavailable = model.override_unavailable === true
+  const isClearedByUser = source === "user" && activeEntry === null
+  const canClear =
+    onClearMatch !== undefined &&
+    (activeEntry !== null || model.matched_model_id != null)
 
-  if (model.matched_model_id) {
-    const isUnavailable = model.matched_entry == null
-    return (
-      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-        {isUnavailable ? (
+  function renderStatusLabel() {
+    if (isOverrideUnavailable) {
+      return (
+        <span className="flex flex-wrap items-center gap-1.5">
           <span className="text-amber-600 dark:text-amber-400">
-            Matched model unavailable ({model.matched_model_id}) · no price or
-            inherited facts
+            Your match is no longer in the catalog
           </span>
-        ) : (
-          <span>
-            Matched:{" "}
-            <span className="font-medium text-foreground">
-              {getMatchCandidateLabel(model.matched_entry)}
-            </span>{" "}
-            · {formatMatchPricingSummary(model.matched_entry)}
-          </span>
-        )}
-        {onOpenMatchPicker ? (
-          <Button
-            className="h-6 px-2 text-xs"
-            disabled={disabled || clearPending}
-            onClick={() => onOpenMatchPicker(model)}
-            size="sm"
-            type="button"
-            variant="outline"
-          >
-            {isUnavailable ? "Choose match" : "Change match"}
-          </Button>
-        ) : null}
-        {onClearMatch ? (
-          <Button
-            className="h-6 px-2 text-xs"
-            disabled={disabled || clearPending}
-            onClick={async () => {
-              setClearPending(true)
-              try {
-                await onClearMatch(model)
-              } finally {
-                setClearPending(false)
-              }
-            }}
-            size="sm"
-            type="button"
-            variant="ghost"
-          >
-            {clearPending ? (
-              <Loader2 className="mr-1 size-3 animate-spin" />
-            ) : null}
-            Clear
-          </Button>
-        ) : null}
-      </div>
-    )
-  }
-
-  if (model.suggested_match) {
-    const suggestion = model.suggested_match
-    return (
-      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-        <span>
-          Suggested:{" "}
-          <span className="font-medium text-foreground">
-            {getMatchCandidateLabel(suggestion)}
-          </span>{" "}
-          · {formatMatchPricingSummary(suggestion)}
+          {activeEntry ? (
+            <span>
+              · Auto-matched:{" "}
+              <span className="font-medium text-foreground">
+                {getMatchCandidateLabel(activeEntry)}
+              </span>{" "}
+              · {formatMatchPricingSummary(activeEntry)}
+            </span>
+          ) : (
+            <span>· Unmatched · No price</span>
+          )}
         </span>
-        {onConfirmMatch ? (
-          <Button
-            className="h-6 px-2 text-xs"
-            disabled={disabled || confirmPending}
-            onClick={async () => {
-              setConfirmPending(true)
-              try {
-                await onConfirmMatch(model, suggestion.match_id)
-              } finally {
-                setConfirmPending(false)
-              }
-            }}
-            size="sm"
-            type="button"
-            variant="secondary"
-          >
-            {confirmPending ? (
-              <Loader2 className="mr-1 size-3 animate-spin" />
-            ) : null}
-            Confirm
-          </Button>
-        ) : null}
-        {onOpenMatchPicker ? (
-          <Button
-            className="h-6 px-2 text-xs"
-            disabled={disabled || confirmPending}
-            onClick={() => onOpenMatchPicker(model)}
-            size="sm"
-            type="button"
-            variant="outline"
-          >
-            Choose
-          </Button>
-        ) : null}
-      </div>
-    )
+      )
+    }
+
+    if (isClearedByUser) {
+      return (
+        <span>
+          <span className="font-medium text-foreground">Set by you</span> · No
+          price
+        </span>
+      )
+    }
+
+    if (activeEntry) {
+      const sourceLabel = source === "user" ? "Set by you" : "Auto-matched"
+      return (
+        <span>
+          {sourceLabel}:{" "}
+          <span className="font-medium text-foreground">
+            {getMatchCandidateLabel(activeEntry)}
+          </span>{" "}
+          · {formatMatchPricingSummary(activeEntry)}
+        </span>
+      )
+    }
+
+    return <span>Unmatched · No price</span>
   }
 
   return (
     <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-      <span>Unmatched · no price</span>
+      {renderStatusLabel()}
       {onOpenMatchPicker ? (
         <Button
           className="h-6 px-2 text-xs"
-          disabled={disabled}
+          disabled={disabled || clearPending}
           onClick={() => onOpenMatchPicker(model)}
           size="sm"
           type="button"
           variant="outline"
         >
-          Match model
+          {activeEntry || isClearedByUser || isOverrideUnavailable
+            ? "Change"
+            : "Match model"}
+        </Button>
+      ) : null}
+      {canClear ? (
+        <Button
+          className="h-6 px-2 text-xs"
+          disabled={disabled || clearPending}
+          onClick={async () => {
+            setClearPending(true)
+            try {
+              await onClearMatch(model)
+            } finally {
+              setClearPending(false)
+            }
+          }}
+          size="sm"
+          type="button"
+          variant="ghost"
+        >
+          {clearPending ? (
+            <Loader2 className="mr-1 size-3 animate-spin" />
+          ) : null}
+          Clear
         </Button>
       ) : null}
     </div>
@@ -393,12 +362,12 @@ function getProviderLabel(candidate: ModelMatchCandidateRead): string {
   return "Base model (no price)"
 }
 
-/** Tool-picker-style dialog for confirming or clearing a bundled model match. */
+/** Tool-picker-style dialog for overriding or clearing a catalog row's bundled model match. */
 export function ModelMatchPickerDialog({
   entry,
   open,
   onOpenChange,
-  onConfirm,
+  onSaveOverride,
   onClear,
 }: ModelMatchPickerDialogProps) {
   const searchRef = useRef<HTMLInputElement>(null)
@@ -426,8 +395,8 @@ export function ModelMatchPickerDialog({
           <PickerBody
             entry={entry}
             onClear={onClear}
-            onConfirm={onConfirm}
             onOpenChange={onOpenChange}
+            onSaveOverride={onSaveOverride}
             searchRef={searchRef}
           />
         </DialogContent>
@@ -439,31 +408,25 @@ export function ModelMatchPickerDialog({
 function PickerBody({
   entry,
   onOpenChange,
-  onConfirm,
+  onSaveOverride,
   onClear,
   searchRef,
 }: {
   entry: MatchableCatalogRow
   onOpenChange: (open: boolean) => void
-  onConfirm: (catalogId: string, matchId: string) => Promise<void>
+  onSaveOverride: (catalogId: string, matchId: string) => Promise<void>
   onClear: (catalogId: string) => Promise<void>
   searchRef: React.RefObject<HTMLInputElement>
 }) {
   const [queryInput, setQueryInput] = useState("")
   const [debouncedQuery] = useDebounce(queryInput.trim(), 200)
   const [providerFilter, setProviderFilter] = useState(PROVIDER_ALL)
-  const isStoredMatchUnavailable =
-    entry.matched_model_id != null && entry.matched_entry == null
-  const [selectedMatchId, setSelectedMatchId] = useState<string | null>(() => {
-    if (entry.matched_entry) {
-      return entry.matched_entry.match_id
-    }
-    if (entry.matched_model_id) {
-      return null
-    }
-    return entry.suggested_match?.match_id ?? null
-  })
-  const [submitting, setSubmitting] = useState<"confirm" | "clear" | null>(null)
+  const isOverrideUnavailable = entry.override_unavailable === true
+  const currentActiveMatchId = entry.matched_entry?.match_id ?? null
+  const [selectedMatchId, setSelectedMatchId] = useState<string | null>(
+    () => currentActiveMatchId
+  )
+  const [submitting, setSubmitting] = useState<"save" | "clear" | null>(null)
 
   const { data, isLoading, isFetching, isError } = useQuery({
     queryKey: [
@@ -483,7 +446,12 @@ function PickerBody({
   })
 
   const suggestions = data?.suggestions ?? []
-  const suggestedMatchId = entry.suggested_match?.match_id ?? null
+  const activeEntry = data?.matched_entry ?? entry.matched_entry ?? null
+  const activeSource = data?.match_source ?? entry.match_source ?? "none"
+  const activeMatchId = activeEntry?.match_id ?? null
+  const showUnavailableBanner =
+    data?.override_unavailable ?? isOverrideUnavailable
+  const canClear = activeEntry !== null || entry.matched_model_id != null
 
   const providerOptions = useMemo<ProviderRailOption[]>(() => {
     const grouped = new Map<string, ProviderRailOption>()
@@ -535,27 +503,27 @@ function PickerBody({
     if (fromResults) {
       return fromResults
     }
-    if (entry.matched_entry?.match_id === selectedMatchId) {
-      return entry.matched_entry
-    }
-    if (entry.suggested_match?.match_id === selectedMatchId) {
-      return entry.suggested_match
+    if (activeEntry?.match_id === selectedMatchId) {
+      return activeEntry
     }
     return null
-  }, [entry.matched_entry, entry.suggested_match, selectedMatchId, suggestions])
+  }, [activeEntry, selectedMatchId, suggestions])
 
-  const isUnchangedMatch =
-    selectedMatchId !== null && selectedMatchId === entry.matched_model_id
-  const canConfirm =
-    selectedMatchId !== null && !isUnchangedMatch && submitting === null
+  const isUnchangedUserOverride =
+    activeSource === "user" &&
+    !showUnavailableBanner &&
+    selectedMatchId !== null &&
+    selectedMatchId === activeMatchId
+  const canSave =
+    selectedMatchId !== null && !isUnchangedUserOverride && submitting === null
 
-  async function handleConfirm() {
-    if (!selectedMatchId || !canConfirm) {
+  async function handleSave() {
+    if (!selectedMatchId || !canSave) {
       return
     }
-    setSubmitting("confirm")
+    setSubmitting("save")
     try {
-      await onConfirm(entry.id, selectedMatchId)
+      await onSaveOverride(entry.id, selectedMatchId)
       onOpenChange(false)
     } finally {
       setSubmitting(null)
@@ -563,7 +531,7 @@ function PickerBody({
   }
 
   async function handleClear() {
-    if (!entry.matched_model_id || submitting !== null) {
+    if (!canClear || submitting !== null) {
       return
     }
     setSubmitting("clear")
@@ -582,10 +550,10 @@ function PickerBody({
     if (selectedMatchId) {
       return `Selected: ${selectedMatchId}`
     }
-    if (isStoredMatchUnavailable) {
-      return `Stored match "${entry.matched_model_id}" is no longer available. Pick a replacement or clear it.`
+    if (showUnavailableBanner) {
+      return "Your match is no longer in the catalog. Pick a replacement or clear it."
     }
-    return "Select a bundled model to confirm."
+    return "Select a bundled model to override."
   }
 
   function renderCandidatePane() {
@@ -600,8 +568,8 @@ function PickerBody({
     if (isError) {
       return (
         <div className="flex flex-1 items-center justify-center px-6 text-center text-sm text-destructive">
-          Unable to load bundled model suggestions. Try closing and reopening
-          this dialog.
+          Unable to load bundled model options. Try closing and reopening this
+          dialog.
         </div>
       )
     }
@@ -610,7 +578,7 @@ function PickerBody({
         <div className="flex flex-1 items-center justify-center px-6 text-center text-sm text-muted-foreground">
           {debouncedQuery
             ? `No bundled models matched "${debouncedQuery}".`
-            : "No bundled model suggestions found. Search by model name or provider above."}
+            : "No bundled model matches found. Search by model name or provider above."}
         </div>
       )
     }
@@ -618,17 +586,17 @@ function PickerBody({
       <div role="listbox" aria-label="Bundled model matches">
         {visibleCandidates.map((candidate) => {
           const isSelected = selectedMatchId === candidate.match_id
-          const isCurrent = entry.matched_model_id === candidate.match_id
-          const isSuggested =
-            suggestedMatchId === candidate.match_id && !isCurrent
+          const isActive = activeMatchId === candidate.match_id
           const contextLabel = formatTokenCountShort(candidate.max_input_tokens)
           const outputLabel = formatTokenCountShort(candidate.max_output_tokens)
-          const reasoningCount = candidate.reasoning_levels?.length ?? 0
+          const hasReasoning = (candidate.reasoning_levels ?? []).some(
+            (level) => level !== "off"
+          )
           const metaParts = [
             candidate.provider_model_id ?? candidate.match_id,
             contextLabel ? `${contextLabel} ctx` : null,
             outputLabel ? `${outputLabel} out` : null,
-            reasoningCount > 0 ? "Reasoning" : null,
+            hasReasoning ? "Reasoning" : null,
           ].filter(Boolean)
 
           return (
@@ -659,14 +627,9 @@ function PickerBody({
                       {candidate.provider_name}
                     </Badge>
                   ) : null}
-                  {isCurrent ? (
+                  {isActive ? (
                     <Badge variant="secondary" className="text-[11px]">
-                      Current
-                    </Badge>
-                  ) : null}
-                  {isSuggested ? (
-                    <Badge variant="secondary" className="text-[11px]">
-                      Suggested
+                      {activeSource === "user" ? "Set by you" : "Auto-matched"}
                     </Badge>
                   ) : null}
                 </div>
@@ -695,23 +658,24 @@ function PickerBody({
     <>
       <DialogHeader>
         <div className="flex flex-wrap items-center gap-2">
-          <DialogTitle>Match bundled model</DialogTitle>
+          <DialogTitle>Override model match</DialogTitle>
           <Badge variant="outline">{entry.model_name}</Badge>
           <Badge variant="secondary">{entry.model_provider}</Badge>
         </div>
         <DialogDescription>
-          Confirming a match applies that provider entry&apos;s per-token rates,
-          fallback limits, and reasoning levels. Server-reported limits always
-          take precedence.
+          Pick a bundled catalog entry to override estimated per-token rates,
+          fallback limits, and reasoning levels, or clear to record no price.
+          Overrides persist across catalog refreshes.
         </DialogDescription>
       </DialogHeader>
 
       <DialogBody className="gap-0 p-0">
-        {isStoredMatchUnavailable ? (
+        {showUnavailableBanner ? (
           <div className="shrink-0 border-b px-4 py-2 text-xs text-amber-600 dark:text-amber-400">
-            Previously matched entry ({entry.matched_model_id}) is no longer in
-            the bundled catalog; this row currently has no price or inherited
-            facts.
+            Your match is no longer in the catalog.
+            {activeEntry
+              ? ` Falling back to ${getMatchCandidateLabel(activeEntry)}.`
+              : " Pick a replacement or clear it."}
           </div>
         ) : null}
 
@@ -725,7 +689,7 @@ function PickerBody({
               setQueryInput(event.target.value)
               setProviderFilter(PROVIDER_ALL)
             }}
-            placeholder="Search bundled models or providers (for example Claude, DeepInfra, OpenRouter)..."
+            placeholder="Search bundled models or providers (for example Anthropic, OpenAI, OpenRouter)..."
             className="h-9 min-w-0 flex-1 border-0 bg-transparent text-sm outline-none focus-visible:ring-0"
           />
           {isFetching ? (
@@ -771,7 +735,7 @@ function PickerBody({
         <span className="mr-auto min-w-0 truncate text-xs text-muted-foreground">
           {getFooterSummary()}
         </span>
-        {entry.matched_model_id ? (
+        {canClear ? (
           <Button
             type="button"
             size="sm"
@@ -784,21 +748,21 @@ function PickerBody({
             {submitting === "clear" ? (
               <Loader2 className="mr-1.5 size-3.5 animate-spin" />
             ) : null}
-            Clear match
+            Clear (no price)
           </Button>
         ) : null}
         <Button
           type="button"
           size="sm"
-          disabled={!canConfirm}
+          disabled={!canSave}
           onClick={() => {
-            void handleConfirm()
+            void handleSave()
           }}
         >
-          {submitting === "confirm" ? (
+          {submitting === "save" ? (
             <Loader2 className="mr-1.5 size-3.5 animate-spin" />
           ) : null}
-          Confirm match
+          Save override
         </Button>
       </DialogFooter>
     </>

@@ -52,10 +52,10 @@ Ollama, vLLM, and LiteLLM base URLs must include the `/v1` segment and be reacha
 
     Ollama, vLLM, LiteLLM, and OpenRouter discover models from the provider's `/models` endpoint when you save credentials. Click Refresh models on the row after you add or remove models upstream.
   </Step>
-  <Step title="Match discovered models (optional)">
-    For discovered models under Ollama, vLLM, LiteLLM, or OpenRouter, Tracecat never matches a model to bundled catalog metadata automatically. When a discovered model looks like a known bundled model, the row displays a suggestion with its provider and rates. Click **Confirm** to accept it, or click **Choose** / **Match model** to search providers and rates in the match picker.
+  <Step title="Review or override model matches (optional)">
+    Custom-provider and cloud catalog rows are auto-matched on a best-effort basis against Tracecat's bundled catalog (exact cloud entry, then origin lab, then major reference hosts—never an arbitrary reseller). Estimated per-token rates, reasoning effort levels, and fallback context/output limits apply immediately, with server-reported limits always winning on custom rows.
 
-    Confirming a match applies that provider entry's per-token and long-context rates to usage tracking, enables its supported reasoning effort levels, and supplies fallback context/output limits when the server does not report them (server-reported limits always win). Unmatched models stay unpriced; clearing a match stops pricing future runs without changing past usage records.
+    Each row displays **Auto-matched** or **Set by you** alongside estimated rates. Click **Change** to override a row with another bundled provider entry, or **Clear** to record no estimated price for future runs (past usage records stay unchanged). Overrides persist across refreshes and catalog updates.
   </Step>
   <Step title="Set the default model">
     Under Default model, pick one of the enabled models. Agents and AI actions use it whenever a preset or action does not set its own model.

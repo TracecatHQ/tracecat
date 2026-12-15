@@ -146,8 +146,10 @@ class AgentUsageService(BaseWorkspaceService):
                 select(
                     AgentCatalog.organization_id,
                     AgentCatalog.model_provider,
+                    AgentCatalog.model_name,
                     AgentCatalog.model_metadata,
                     AgentCatalog.matched_model_id,
+                    AgentCatalog.match_suggestions_dismissed,
                 ).where(
                     AgentCatalog.id == catalog_id,
                     or_(
@@ -159,12 +161,21 @@ class AgentUsageService(BaseWorkspaceService):
         ).one_or_none()
         if row is None:
             return None
-        organization_id, model_provider, metadata, matched_model_id = row
+        (
+            organization_id,
+            model_provider,
+            model_name,
+            metadata,
+            matched_model_id,
+            match_suggestions_dismissed,
+        ) = row
         facts = resolve_catalog_row_facts(
             metadata,
             organization_id=organization_id,
             model_provider=model_provider,
+            model_name=model_name,
             matched_model_id=matched_model_id,
+            match_suggestions_dismissed=match_suggestions_dismissed,
         )
         return (
             None
