@@ -148,6 +148,7 @@ STANDARD_SERVER_FACT_KEYS: tuple[str, ...] = (
 TOKEN_RATE_METADATA_KEYS: tuple[str, ...] = (
     "input_cost_per_token",
     "output_cost_per_token",
+    "output_cost_per_reasoning_token",
     "cache_read_input_token_cost",
     "cache_creation_input_token_cost",
 )

@@ -42,6 +42,7 @@ from tracecat.agent.usage import service as usage_service
 from tracecat.agent.usage.parsers import (
     usage_from_chat_completions,
     usage_from_messages,
+    usage_from_responses,
 )
 from tracecat.agent.usage.pricing import cost_at_catalog_rates
 from tracecat.agent.usage.service import record_llm_usage
@@ -751,6 +752,50 @@ def test_chat_completions_parser_reads_openrouter_cache_writes() -> None:
         }
     )
     assert (usage.input_tokens, usage.cache_write_tokens) == (94, 100)
+
+
+def test_parsers_extract_and_clamp_reasoning_tokens() -> None:
+    chat = usage_from_chat_completions(
+        {
+            "prompt_tokens": 100,
+            "completion_tokens": 80,
+            "completion_tokens_details": {"reasoning_tokens": 50},
+        }
+    )
+    assert (chat.output_tokens, chat.reasoning_tokens) == (80, 50)
+
+    chat_clamped = usage_from_chat_completions(
+        {
+            "prompt_tokens": 100,
+            "completion_tokens": 40,
+            "completion_tokens_details": {"reasoning_tokens": 99},
+        }
+    )
+    assert (chat_clamped.output_tokens, chat_clamped.reasoning_tokens) == (40, 40)
+
+    responses = usage_from_responses(
+        {
+            "input_tokens": 100,
+            "output_tokens": 60,
+            "output_tokens_details": {"reasoning_tokens": 25},
+        }
+    )
+    assert (responses.output_tokens, responses.reasoning_tokens) == (60, 25)
+
+    responses_clamped = usage_from_responses(
+        {
+            "input_tokens": 100,
+            "output_tokens": 20,
+            "output_tokens_details": {"reasoning_tokens": 50},
+        }
+    )
+    assert (responses_clamped.output_tokens, responses_clamped.reasoning_tokens) == (
+        20,
+        20,
+    )
+
+    anthropic = usage_from_messages({"input_tokens": 100, "output_tokens": 60})
+    assert (anthropic.output_tokens, anthropic.reasoning_tokens) == (60, 0)
 
 
 def test_parsers_ignore_non_finite_values() -> None:

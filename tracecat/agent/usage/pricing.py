@@ -74,6 +74,7 @@ class _ValidatedRates:
 
     input_rate: Decimal
     output_rate: Decimal
+    reasoning_rate: Decimal | None
     cache_read_rate: Decimal | None
     cache_write_rate: Decimal | None
     long_context_tier: tuple[int, dict[str, Decimal]] | None
@@ -111,6 +112,7 @@ def _validated_rates(
     return _ValidatedRates(
         input_rate=input_rate,
         output_rate=output_rate,
+        reasoning_rate=_rate(rates, "output_cost_per_reasoning_token"),
         cache_read_rate=_rate(rates, "cache_read_input_token_cost"),
         cache_write_rate=_rate(rates, "cache_creation_input_token_cost"),
         long_context_tier=next(iter(tiers.items())) if tiers else None,
@@ -160,6 +162,7 @@ def cost_at_catalog_rates(
         return None
     input_rate = validated.input_rate
     output_rate = validated.output_rate
+    reasoning_rate = validated.reasoning_rate
     cache_read_rate = validated.cache_read_rate
     cache_write_rate = validated.cache_write_rate
     if validated.long_context_tier is not None:
@@ -167,15 +170,22 @@ def cost_at_catalog_rates(
         if usage.total_input_tokens > threshold_tokens:
             input_rate = tier_rates.get("input_cost_per_token", input_rate)
             output_rate = tier_rates.get("output_cost_per_token", output_rate)
+            reasoning_rate = tier_rates.get(
+                "output_cost_per_reasoning_token", reasoning_rate
+            )
             cache_read_rate = tier_rates.get(
                 "cache_read_input_token_cost", cache_read_rate
             )
             cache_write_rate = tier_rates.get(
                 "cache_creation_input_token_cost", cache_write_rate
             )
+    effective_reasoning_rate = output_rate if reasoning_rate is None else reasoning_rate
+    reasoning_tokens = min(max(usage.reasoning_tokens, 0), max(usage.output_tokens, 0))
+    ordinary_output_tokens = usage.output_tokens - reasoning_tokens
     return (
         usage.input_tokens * input_rate
-        + usage.output_tokens * output_rate
+        + ordinary_output_tokens * output_rate
+        + reasoning_tokens * effective_reasoning_rate
         + usage.cache_read_tokens
         * (input_rate if cache_read_rate is None else cache_read_rate)
         + usage.cache_write_tokens

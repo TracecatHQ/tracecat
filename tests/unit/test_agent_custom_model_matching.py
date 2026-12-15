@@ -1,5 +1,7 @@
 """Custom-provider models.dev matching and server-reported fact extraction."""
 
+from decimal import Decimal
+
 import httpx
 import pytest
 
@@ -995,16 +997,12 @@ def test_unpriceable_multi_threshold_entry_shows_no_price_and_resolves_no_rates(
     assert facts.price_rates is None
 
 
-def test_separate_reasoning_token_rate_entry_prices_at_output_rate_estimate() -> None:
+def test_separate_reasoning_token_rate_prices_reasoning_tokens_at_own_rate() -> None:
     profile = resolve_match_target_profile("alibaba:qwen-plus")
     assert profile is not None
     assert profile.price is not None
     assert "output_cost_per_reasoning_token" in profile.price
     assert is_priceable_rates(profile.price, model_type=profile.facts.type) is True
-
-    candidate = candidate_from_profile(profile, score=1.0)
-    assert candidate.input_cost_per_token == profile.price["input_cost_per_token"]
-    assert candidate.output_cost_per_token == profile.price["output_cost_per_token"]
 
     facts = resolve_catalog_row_facts(
         {"id": "qwen-plus"},
@@ -1014,10 +1012,63 @@ def test_separate_reasoning_token_rate_entry_prices_at_output_rate_estimate() ->
         match_source="user",
     )
     assert facts.price_rates == dict(profile.price)
-    cost = cost_at_catalog_rates(
-        LLMUsage(input_tokens=1_000, output_tokens=500), facts.price_rates
+
+    # 1. Reasoning tokens priced at output_cost_per_reasoning_token ($4/1M),
+    #    ordinary output tokens at output_cost_per_token ($1.20/1M).
+    split_cost = cost_at_catalog_rates(
+        LLMUsage(input_tokens=1_000, output_tokens=500, reasoning_tokens=300),
+        facts.price_rates,
     )
-    assert cost is not None and cost > 0
+    assert split_cost == (
+        1_000 * Decimal("4e-7") + 200 * Decimal("1.2e-6") + 300 * Decimal("4e-6")
+    )
+
+    # 2. Long-context tier (>256k) applies tier reasoning rate ($12/1M) and tier output rate ($3.60/1M).
+    long_split_cost = cost_at_catalog_rates(
+        LLMUsage(input_tokens=300_000, output_tokens=500, reasoning_tokens=300),
+        facts.price_rates,
+    )
+    assert long_split_cost == (
+        300_000 * Decimal("1.2e-6") + 200 * Decimal("3.6e-6") + 300 * Decimal("1.2e-5")
+    )
+
+    # 3. No reasoning split reported falls back to output rate for all output tokens.
+    no_split_cost = cost_at_catalog_rates(
+        LLMUsage(input_tokens=1_000, output_tokens=500),
+        facts.price_rates,
+    )
+    assert no_split_cost == 1_000 * Decimal("4e-7") + 500 * Decimal("1.2e-6")
+
+    # 4. reasoning_tokens > output_tokens is clamped to output_tokens.
+    clamped_cost = cost_at_catalog_rates(
+        LLMUsage(input_tokens=1_000, output_tokens=500, reasoning_tokens=900),
+        facts.price_rates,
+    )
+    assert clamped_cost == 1_000 * Decimal("4e-7") + 500 * Decimal("4e-6")
+
+    # 5. Entry without a separate reasoning rate is unchanged regardless of reasoning_tokens.
+    gpt_profile = resolve_match_target_profile("openai:gpt-5.4")
+    assert gpt_profile is not None and gpt_profile.price is not None
+    assert "output_cost_per_reasoning_token" not in gpt_profile.price
+    assert cost_at_catalog_rates(
+        LLMUsage(input_tokens=300_000, output_tokens=500, reasoning_tokens=300),
+        gpt_profile.price,
+    ) == cost_at_catalog_rates(
+        LLMUsage(input_tokens=300_000, output_tokens=500, reasoning_tokens=0),
+        gpt_profile.price,
+    )
+
+    # 6. Multi-threshold reasoning entry (alibaba-cn:qwen-plus, 128k + 256k) remains unpriced.
+    cn_profile = resolve_match_target_profile("alibaba-cn:qwen-plus")
+    assert cn_profile is not None
+    cn_facts = resolve_catalog_row_facts(
+        {"id": "qwen-plus-cn"},
+        organization_id="org-1",
+        model_provider="custom-model-provider",
+        matched_model_id=cn_profile.stored_override_key,
+        match_source="user",
+    )
+    assert cn_facts.price_rates is None
 
 
 @pytest.mark.parametrize(

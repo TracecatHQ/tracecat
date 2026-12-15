@@ -176,3 +176,38 @@ def test_cost_ignores_negative_or_non_finite_tier_rates() -> None:
     assert cost_at_catalog_rates(usage, metadata) == (
         200_001 * Decimal("1e-6") + 10 * Decimal("2e-6")
     )
+
+
+def test_long_context_tier_reasoning_rate_override_and_fallback() -> None:
+    # Tier with explicit reasoning rate uses it; tier without falls back to base reasoning rate.
+    with_tier_reasoning = {
+        **_BASE,
+        "output_cost_per_reasoning_token": 5e-6,
+        "input_cost_per_token_above_200k_tokens": 2e-6,
+        "output_cost_per_token_above_200k_tokens": 4e-6,
+        "output_cost_per_reasoning_token_above_200k_tokens": 10e-6,
+    }
+    usage = LLMUsage(input_tokens=200_001, output_tokens=100, reasoning_tokens=60)
+    assert cost_at_catalog_rates(usage, with_tier_reasoning) == (
+        200_001 * Decimal("2e-6") + 40 * Decimal("4e-6") + 60 * Decimal("10e-6")
+    )
+
+    fallback_to_base_reasoning = {
+        **_BASE,
+        "output_cost_per_reasoning_token": 5e-6,
+        "input_cost_per_token_above_200k_tokens": 2e-6,
+        "output_cost_per_token_above_200k_tokens": 4e-6,
+    }
+    assert cost_at_catalog_rates(usage, fallback_to_base_reasoning) == (
+        200_001 * Decimal("2e-6") + 40 * Decimal("4e-6") + 60 * Decimal("5e-6")
+    )
+
+    # Without any reasoning rate, reasoning tokens follow the tier output rate above threshold.
+    no_reasoning_rate = {
+        **_BASE,
+        "input_cost_per_token_above_200k_tokens": 2e-6,
+        "output_cost_per_token_above_200k_tokens": 4e-6,
+    }
+    assert cost_at_catalog_rates(usage, no_reasoning_rate) == (
+        200_001 * Decimal("2e-6") + 100 * Decimal("4e-6")
+    )
