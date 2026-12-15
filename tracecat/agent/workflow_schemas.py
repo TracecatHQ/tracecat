@@ -12,16 +12,11 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Discriminator, Field, model_validator
 
 from tracecat.agent.catalog.enums import ReasoningLevel
-from tracecat.agent.common.types import (
-    drop_preset_id,
-    read_enable_thinking_as_reasoning_effort,
-)
+from tracecat.agent.common.types import read_enable_thinking_as_reasoning_effort
 from tracecat.agent.resources.types import ResourceBinding
 from tracecat.agent.skill.types import SkillOrigin
 from tracecat.agent.subagents import AgentSubagentsConfig
 from tracecat.integrations.schemas import MCPToolStatus
-
-_LEGACY_AGENT_CONFIG_KEYS = frozenset({"deps_type", "custom_tools", "library_skills"})
 
 
 def _normalize_legacy_mcp_server_payload(value: Any) -> Any:
@@ -41,7 +36,7 @@ def _normalize_legacy_mcp_server_payload(value: Any) -> Any:
 class MCPHttpServerConfigPayload(BaseModel):
     """Workflow-safe HTTP/SSE MCP server config."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="ignore")
 
     type: Literal["http"] = Field(default="http")
     name: str
@@ -62,7 +57,7 @@ class MCPHttpServerConfigPayload(BaseModel):
 class MCPServerToolSummaryPayload(BaseModel):
     """Workflow-safe, non-secret summary of a verified user MCP tool."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="ignore")
 
     name: str
     description: str | None = Field(default=None)
@@ -74,7 +69,7 @@ class MCPServerToolSummaryPayload(BaseModel):
 class MCPStdioServerConfigPayload(BaseModel):
     """Workflow-safe stdio MCP server config."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="ignore")
 
     type: Literal["stdio"] = Field(default="stdio")
     name: str
@@ -99,7 +94,7 @@ type MCPServerConfigPayload = Annotated[
 class ResolvedSkillRefPayload(BaseModel):
     """Workflow-safe resolved skill version reference."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="ignore")
 
     origin: Literal[SkillOrigin.WORKSPACE] = Field(default=SkillOrigin.WORKSPACE)
     skill_id: uuid.UUID
@@ -115,26 +110,20 @@ class AgentConfigPayload(BaseModel):
     boundaries. Runtime-only fields like deps_type and custom_tools are omitted.
     """
 
-    model_config = ConfigDict(extra="forbid")
+    # Workers of different versions share task queues during a rollout. Nested
+    # AgentSubagentsConfig/AttachedSubagentRef and ResourceBinding still forbid.
+    model_config = ConfigDict(extra="ignore")
 
     @model_validator(mode="before")
     @classmethod
     def normalize_legacy_workflow_history(cls, value: Any) -> Any:
-        """Accept the pre-payload AgentConfig shape stored in workflow history,
-        the ``enable_thinking`` key that older workers write, and the
-        ``preset_id`` key that newer workers write."""
+        """Accept the ``enable_thinking`` key that older workers write and MCP
+        servers recorded without a ``type``."""
         if not isinstance(value, dict):
             return value
 
-        normalized = drop_preset_id(
-            read_enable_thinking_as_reasoning_effort(
-                {
-                    key: item
-                    for key, item in value.items()
-                    if key not in _LEGACY_AGENT_CONFIG_KEYS
-                }
-            )
-        )
+        # Copy so normalizing mcp_servers never mutates the caller's dict.
+        normalized = read_enable_thinking_as_reasoning_effort(dict(value))
         if isinstance(normalized, dict) and isinstance(
             mcp_servers := normalized.get("mcp_servers"), list
         ):

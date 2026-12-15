@@ -63,18 +63,6 @@ def read_enable_thinking_as_reasoning_effort(data: object) -> object:
     return data
 
 
-def drop_preset_id(data: Any) -> Any:
-    """Drop a ``preset_id`` key that newer app versions write.
-
-    For ``mode="before"`` validators on configs that cross Temporal boundaries,
-    so this version can run payloads that a newer worker wrote. This version
-    neither uses nor re-emits the key.
-    """
-    if not isinstance(data, dict) or "preset_id" not in data:
-        return data
-    return {key: value for key, value in data.items() if key != "preset_id"}
-
-
 class MCPHttpServerConfig(TypedDict):
     """Configuration for a user-defined MCP server over HTTP/SSE.
 
@@ -253,7 +241,9 @@ class SandboxAgentConfig(BaseModel):
     the fields needed by the sandboxed runtime.
     """
 
-    model_config = ConfigDict(extra="forbid")
+    # Workers of different versions share task queues during a rollout.
+    # Nested AgentSubagentsConfig/AttachedSubagentRef still forbid unknown keys.
+    model_config = ConfigDict(extra="ignore")
 
     # Model
     model_name: str
@@ -299,8 +289,8 @@ class SandboxAgentConfig(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def read_enable_thinking(cls, data: Any) -> Any:
-        """Accept activity inputs that older or newer workers scheduled."""
-        return drop_preset_id(read_enable_thinking_as_reasoning_effort(data))
+        """Accept activity inputs that older workers scheduled."""
+        return read_enable_thinking_as_reasoning_effort(data)
 
     @field_validator("reasoning_effort", mode="before")
     @classmethod
@@ -342,7 +332,7 @@ class SandboxSubagentConfig(BaseModel):
     scope-specific tokens before this reaches the sandbox runtime.
     """
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="ignore")
 
     alias: str
     description: str
