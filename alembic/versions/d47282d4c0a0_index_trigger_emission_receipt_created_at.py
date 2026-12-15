@@ -1,7 +1,7 @@
 """Index trigger_emission_receipt by created_at for batched retention deletes.
 
 Revision ID: d47282d4c0a0
-Revises: a7c3e91f4b2d
+Revises: 2264bbb355b2
 Create Date: 2026-12-14 00:00:00.000000
 
 Expand only. Adds ``ix_trigger_emission_receipt_created_at`` on
@@ -17,7 +17,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "d47282d4c0a0"
-down_revision: str | None = "a7c3e91f4b2d"
+down_revision: str | None = "2264bbb355b2"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
