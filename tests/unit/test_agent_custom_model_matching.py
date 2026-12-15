@@ -457,16 +457,22 @@ def test_separate_reasoning_rate_prices_reasoning_tokens(
 
 
 @pytest.mark.parametrize(
-    ("provider", "model_name"),
-    [("vllm", "BAAI/bge-m3"), ("ollama", "bge-m3")],
-)
+    ("provider", "model_name", "metadata", "modality"),
+    [
+        ("vllm", "BAAI/bge-m3", {"id": "BAAI/bge-m3", "root": "BAAI/bge-m3"}, "embedding"),
+        ("ollama", "bge-m3", {"id": "bge-m3"}, "embedding"),
+        # A reference to an entry of another type does not hide later references.
+        ("vllm", "BAAI/bge-m3", {"id": "alibaba/happyhorse-1.0"}, "embedding"),
+        # A recognized chat model beats "embed" in a deployment alias.
+        ("azure_openai", "prod-embed", {"azure_model_id": "gpt-4o", "deployment_name": "prod-embed"}, "chat"),
+        # Unrecognized names fall back to the name check.
+        ("vllm", "my-embedder", {}, "embedding"),
+    ],
+)  # fmt: skip
 def test_row_modality_comes_from_the_recognized_catalog_entry(
-    provider: str, model_name: str
+    provider: str, model_name: str, metadata: dict[str, str], modality: str
 ) -> None:
-    metadata = {"id": model_name, "root": model_name}
-    assert expected_row_modality(provider, model_name, metadata) == "embedding"
-    auto = resolve_auto_model_match(provider, model_name, metadata)
-    assert auto is not None and auto.base_model == "baai/bge-m3"
+    assert expected_row_modality(provider, model_name, metadata) == modality
 
 
 def test_embedding_and_chat_modalities_are_isolated() -> None:
@@ -476,6 +482,9 @@ def test_embedding_and_chat_modalities_are_isolated() -> None:
         {"id": "Qwen/Qwen3-Embedding-8B", "mode": "embedding"},
     )
     assert auto is not None and auto.base_model == "alibaba/qwen3-embedding-8b"
+    # No "embed" in the name; the models.dev entry makes it an embedding.
+    bge = resolve_auto_model_match("vllm", "BAAI/bge-m3", {"root": "BAAI/bge-m3"})
+    assert bge is not None and bge.base_model == "baai/bge-m3"
 
     for metadata, kind in (({"mode": "embedding"}, "embedding"), ({}, "chat")):
         hits = _search("vllm", "my-model", metadata, "qwen3")

@@ -100,52 +100,39 @@ def candidate_from_profile(
     )
 
 
-def is_embedding_row(
+def expected_row_modality(
     model_provider: str, model_name: str, metadata: Mapping[str, Any] | None
-) -> bool:
-    """Whether a catalog row represents an embedding model."""
+) -> str:
+    """Return ``'embedding'`` for embedding rows, else ``'chat'``."""
     meta = metadata or {}
     for key in ("mode", "type"):
         value = meta.get(key)
         if isinstance(value, str) and value.strip().lower() == "embedding":
-            return True
+            return "embedding"
     capabilities = meta.get("capabilities")
     if isinstance(capabilities, list) and any(
         isinstance(cap, str) and cap.strip().lower() == "embedding"
         for cap in capabilities
     ):
-        return True
-    # The models.dev entry a reference names decides; names only as a fallback.
-    if (
-        recognized := _recognized_model_type(model_provider, model_name, meta)
-    ) is not None:
-        return recognized == "embedding"
-    return any(
-        "embed" in name.lower()
-        for name in model_references(model_provider, meta, model_name)
-    )
+        return "embedding"
+    # Server-declared embedding wins, then the models.dev entry; "embed" only when unrecognized.
+    if recognized := _recognized_model_type(model_provider, model_name, meta):
+        return recognized
+    references = model_references(model_provider, meta, model_name)
+    return "embedding" if any("embed" in ref.lower() for ref in references) else "chat"
 
 
 def _recognized_model_type(
     model_provider: str, model_name: str, metadata: Mapping[str, Any]
 ) -> str | None:
-    """models.dev type of the first bundled entry a row reference exactly names."""
+    """models.dev type of the first chat or embedding entry a row reference exactly names."""
     type_by_id = _base_model_index().type_by_id
     for reference in model_references(model_provider, metadata, model_name):
-        if base_model := _exact_match_query(model_provider, reference):
-            return type_by_id.get(base_model)
+        if (base_model := _exact_match_query(model_provider, reference)) and (
+            model_type := type_by_id.get(base_model)
+        ):
+            return model_type
     return None
-
-
-def expected_row_modality(
-    model_provider: str, model_name: str, metadata: Mapping[str, Any] | None
-) -> str:
-    """Return ``'embedding'`` for embedding rows, else ``'chat'``."""
-    return (
-        "embedding"
-        if is_embedding_row(model_provider, model_name, metadata)
-        else "chat"
-    )
 
 
 def _strip_quant_and_tag_parts(raw: str) -> str:
