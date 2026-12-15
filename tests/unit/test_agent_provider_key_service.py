@@ -473,6 +473,28 @@ async def test_update_switches_auth_method_only_with_new_credentials(
     assert CHECKED_KEYS[-1] == {"OPENAI_API_KEY": "sk-back"}
 
 
+@pytest.mark.anyio
+async def test_update_rejects_a_key_without_the_expected_auth_method(
+    service: AgentProviderKeyService, session: AsyncSession
+) -> None:
+    created = await _key(service, "static")
+
+    with pytest.raises(
+        TracecatValidationError, match="is api_key, not workload_identity"
+    ):
+        await service.update_key(
+            created.id,
+            AgentProviderKeyUpdate.model_validate(
+                {"credentials": WORKLOAD_IDENTITY_SETTINGS["openai"]}
+            ),
+            expected_auth_method=ProviderKeyAuthMethod.WORKLOAD_IDENTITY,
+        )
+    stored = await session.get(AgentProviderKey, created.id, populate_existing=True)
+
+    assert stored is not None
+    assert stored.auth_method == "api_key"
+
+
 async def _corrupt(session: AsyncSession, key_id: uuid.UUID) -> None:
     """Re-encrypt the key's values under a key the service does not hold."""
     other_key = Fernet.generate_key().decode()

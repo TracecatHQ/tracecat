@@ -307,14 +307,23 @@ class AgentProviderKeyService(BaseOrgService):
         resource_type="agent_provider_key", action="update", resource_id_attr="key_id"
     )
     async def update_key(
-        self, key_id: UUID, params: AgentProviderKeyUpdate
+        self,
+        key_id: UUID,
+        params: AgentProviderKeyUpdate,
+        *,
+        expected_auth_method: ProviderKeyAuthMethod | None = None,
     ) -> AgentProviderKeyRead:
         """Rename a key or replace its values in place, keeping its bindings.
 
         Blank credential values keep the stored value. Switching the auth
-        method replaces the values with the new method's.
+        method replaces the values with the new method's. With
+        ``expected_auth_method``, a key using another method is rejected.
         """
         key = await self._get_key(key_id, for_update=True)
+        if expected_auth_method is not None and key.auth_method != expected_auth_method:
+            raise TracecatValidationError(
+                f"Provider key {key_id} is {key.auth_method}, not {expected_auth_method}."
+            )
         if params.name is not None:
             key.name = params.name
         auth_method = ProviderKeyAuthMethod(params.auth_method or key.auth_method)
