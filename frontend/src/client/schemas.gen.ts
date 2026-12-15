@@ -5735,6 +5735,12 @@ export const $AgentProviderKeyCreate = {
       minLength: 1,
       title: "Name",
     },
+    auth_method: {
+      $ref: "#/components/schemas/ProviderKeyAuthMethod",
+      description:
+        "workload_identity stores the provider's federation settings instead of a secret. Only providers that support workload identity accept it.",
+      default: "api_key",
+    },
     credentials: {
       additionalProperties: {
         type: "string",
@@ -5786,6 +5792,17 @@ export const $AgentProviderKeyRead = {
         "The stored values cannot be decrypted. Re-enter every value to repair.",
       default: false,
     },
+    workload_identity: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/AgentProviderKeyWorkloadIdentityRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Set for workload identity keys.",
+    },
     created_at: {
       type: "string",
       format: "date-time",
@@ -5826,6 +5843,18 @@ export const $AgentProviderKeyUpdate = {
       ],
       title: "Name",
     },
+    auth_method: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ProviderKeyAuthMethod",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Switch the key's auth method. Requires credentials for that method.",
+    },
     credentials: {
       anyOf: [
         {
@@ -5848,6 +5877,24 @@ export const $AgentProviderKeyUpdate = {
   type: "object",
   title: "AgentProviderKeyUpdate",
   description: "Rename a provider key or replace its values in place.",
+} as const
+
+export const $AgentProviderKeyWorkloadIdentityRead = {
+  properties: {
+    issuer_url: {
+      type: "string",
+      title: "Issuer Url",
+    },
+    subject: {
+      type: "string",
+      title: "Subject",
+    },
+  },
+  type: "object",
+  required: ["issuer_url", "subject"],
+  title: "AgentProviderKeyWorkloadIdentityRead",
+  description:
+    "What the provider's trust rule for a workload identity key must match.",
 } as const
 
 export const $AgentProviderKeyWorkspaceFallbackRead = {
@@ -39421,7 +39468,7 @@ export const $ProviderCredentialField = {
 
 export const $ProviderKeyAuthMethod = {
   type: "string",
-  enum: ["static"],
+  enum: ["api_key", "workload_identity"],
   title: "ProviderKeyAuthMethod",
   description: "How a provider key authenticates with its provider.",
 } as const

@@ -1562,6 +1562,10 @@ export type AgentProviderKeyCreate = {
   provider: string
   name: string
   /**
+   * workload_identity stores the provider's federation settings instead of a secret. Only providers that support workload identity accept it.
+   */
+  auth_method?: ProviderKeyAuthMethod
+  /**
    * Values keyed by the provider's credential field keys. Write-only.
    */
   credentials: {
@@ -1585,6 +1589,10 @@ export type AgentProviderKeyRead = {
    * The stored values cannot be decrypted. Re-enter every value to repair.
    */
   is_corrupted?: boolean
+  /**
+   * Set for workload identity keys.
+   */
+  workload_identity?: AgentProviderKeyWorkloadIdentityRead | null
   created_at: string
   updated_at: string
 }
@@ -1595,11 +1603,23 @@ export type AgentProviderKeyRead = {
 export type AgentProviderKeyUpdate = {
   name?: string | null
   /**
+   * Switch the key's auth method. Requires credentials for that method.
+   */
+  auth_method?: ProviderKeyAuthMethod | null
+  /**
    * The full set of credential fields to store. A blank value keeps the stored value; omitted fields are removed. Write-only.
    */
   credentials?: {
     [key: string]: string
   } | null
+}
+
+/**
+ * What the provider's trust rule for a workload identity key must match.
+ */
+export type AgentProviderKeyWorkloadIdentityRead = {
+  issuer_url: string
+  subject: string
 }
 
 /**
@@ -12590,7 +12610,7 @@ export type type3 = "text" | "password" | "boolean"
 /**
  * How a provider key authenticates with its provider.
  */
-export type ProviderKeyAuthMethod = "static"
+export type ProviderKeyAuthMethod = "api_key" | "workload_identity"
 
 /**
  * Metadata for a provider.

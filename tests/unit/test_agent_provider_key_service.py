@@ -17,6 +17,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from tracecat import config as tracecat_config
 from tracecat.agent.exceptions import (
     ProviderKeyAlreadyBoundError,
+    ProviderKeyCheckError,
+    ProviderKeyCheckErrorCode,
     ProviderKeyNameTakenError,
 )
 from tracecat.agent.preset.service import AgentPresetService
@@ -150,7 +152,8 @@ async def test_create_and_list_never_return_values(
 
     assert [key.id for key in page.items] == [created.id]
     assert page.items[0].credential_keys == ["OPENAI_API_KEY", "OPENAI_BASE_URL"]
-    assert page.items[0].auth_method == "static"
+    assert page.items[0].auth_method == "api_key"
+    assert page.items[0].workload_identity is None
     assert "sk-plaintext" not in page.model_dump_json()
     stored = await session.get(AgentProviderKey, created.id)
     assert stored is not None and b"sk-plaintext" not in stored.encrypted_keys
@@ -168,7 +171,7 @@ async def test_create_and_list_never_return_values(
     [
         ("nope", {"API_KEY": "x"}, "Unknown provider"),
         ("openai", {"OPENAI_API_KEY": "x", "EXTRA": "y"}, "Unknown credential"),
-        ("openai", {"OPENAI_BASE_URL": "https://x"}, "Missing required"),
+        ("openai", {"OPENAI_BASE_URL": "https://x"}, "requires an API key"),
     ],
 )
 async def test_create_rejects_credentials_outside_provider_config(
@@ -297,13 +300,175 @@ async def test_update_drops_omitted_fields_and_requires_the_rest(
         "OPENAI_API_KEY": "sk-old"
     }
 
-    with pytest.raises(TracecatValidationError, match="Missing required"):
+    with pytest.raises(TracecatValidationError, match="requires an API key"):
         await service.update_key(
             created.id,
             AgentProviderKeyUpdate(
                 credentials={"OPENAI_BASE_URL": SecretStr("https://x")}
             ),
         )
+
+
+WORKLOAD_IDENTITY_SETTINGS: dict[str, dict[str, str]] = {
+    "openai": {
+        "OPENAI_IDENTITY_PROVIDER_ID": "idp_1",
+        "OPENAI_SERVICE_ACCOUNT_ID": "sa_1",
+    },
+    "anthropic": {
+        "ANTHROPIC_ORGANIZATION_ID": "ant-org",
+        "ANTHROPIC_FEDERATION_RULE_ID": "fdrl_1",
+        "ANTHROPIC_SERVICE_ACCOUNT_ID": "svac_1",
+    },
+    "azure_openai": {
+        "AZURE_API_BASE": "https://synthetic.openai.azure.com",
+        "AZURE_API_VERSION": "2025-01-01",
+        "AZURE_TENANT_ID": "tenant",
+        "AZURE_CLIENT_ID": "client",
+    },
+    "azure_ai": {
+        "AZURE_API_BASE": "https://synthetic.services.ai.azure.com",
+        "AZURE_TENANT_ID": "tenant",
+        "AZURE_CLIENT_ID": "client",
+    },
+}
+
+
+def _workload_identity_key(
+    provider: str, name: str, settings: Mapping[str, str]
+) -> AgentProviderKeyCreate:
+    return AgentProviderKeyCreate.model_validate(
+        {
+            "provider": provider,
+            "name": name,
+            "auth_method": "workload_identity",
+            "credentials": dict(settings),
+        }
+    )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("provider", sorted(WORKLOAD_IDENTITY_SETTINGS))
+async def test_workload_identity_key_stores_settings_and_binds(
+    service: AgentProviderKeyService,
+    session: AsyncSession,
+    svc_workspace: Workspace,
+    provider: str,
+) -> None:
+    settings = WORKLOAD_IDENTITY_SETTINGS[provider]
+
+    created = await service.create_key(
+        _workload_identity_key(provider, "federated", settings)
+    )
+    binding = await service.create_binding(
+        AgentProviderKeyBindingCreate(key_id=created.id, workspace_id=svc_workspace.id)
+    )
+
+    assert created.auth_method == "workload_identity"
+    assert created.workload_identity is not None
+    assert created.workload_identity.issuer_url.endswith("/oauth/workload-identity")
+    assert created.workload_identity.subject == (
+        f"organization:{svc_workspace.organization_id}"
+    )
+    assert binding.key_id == created.id
+    # Settings are not secrets, so the provider is not called to check them.
+    assert CHECKED_KEYS == []
+    stored = await session.get(AgentProviderKey, created.id)
+    assert stored is not None
+    values = provider_key_service_module._decrypt_credentials(stored)
+    assert settings.items() <= values.items()
+    if provider.startswith("azure"):
+        assert values["AZURE_USE_WORKLOAD_IDENTITY"] == "true"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("provider", "credentials", "message"),
+    [
+        ("gemini", {"GEMINI_API_KEY": "x"}, "does not support workload identity"),
+        (
+            "openai",
+            {**WORKLOAD_IDENTITY_SETTINGS["openai"], "OPENAI_API_KEY": "sk-x"},
+            "pass auth_method='api_key'",
+        ),
+        (
+            "openai",
+            {"OPENAI_IDENTITY_PROVIDER_ID": "idp_1"},
+            "requires OPENAI_SERVICE_ACCOUNT_ID",
+        ),
+        (
+            "openai",
+            {
+                **WORKLOAD_IDENTITY_SETTINGS["openai"],
+                "OPENAI_BASE_URL": "https://proxy.example.com/v1",
+            },
+            "official base URL",
+        ),
+    ],
+    ids=["unsupported-provider", "with-api-key", "incomplete", "unofficial-host"],
+)
+async def test_workload_identity_key_rejects_invalid_settings(
+    service: AgentProviderKeyService,
+    provider: str,
+    credentials: dict[str, str],
+    message: str,
+) -> None:
+    with pytest.raises(ProviderKeyCheckError, match=message) as exc_info:
+        await service.create_key(_workload_identity_key(provider, "bad", credentials))
+    assert exc_info.value.detail["code"] == ProviderKeyCheckErrorCode.FEDERATION_INVALID
+
+
+@pytest.mark.anyio
+async def test_api_key_rejects_workload_identity_fields(
+    service: AgentProviderKeyService,
+) -> None:
+    params = AgentProviderKeyCreate.model_validate(
+        {
+            "provider": "openai",
+            "name": "mixed",
+            "credentials": {
+                "OPENAI_API_KEY": "sk-x",
+                "OPENAI_IDENTITY_PROVIDER_ID": "idp_1",
+            },
+        }
+    )
+    with pytest.raises(ProviderKeyCheckError, match="auth_method='workload_identity'"):
+        await service.create_key(params)
+
+
+@pytest.mark.anyio
+async def test_update_switches_auth_method_only_with_new_credentials(
+    service: AgentProviderKeyService, session: AsyncSession
+) -> None:
+    created = await _key(service, "switching")
+
+    with pytest.raises(TracecatValidationError, match="requires its new credentials"):
+        await service.update_key(
+            created.id, AgentProviderKeyUpdate(auth_method="workload_identity")
+        )
+
+    settings = WORKLOAD_IDENTITY_SETTINGS["openai"]
+    switched = await service.update_key(
+        created.id,
+        AgentProviderKeyUpdate.model_validate(
+            {"auth_method": "workload_identity", "credentials": settings}
+        ),
+    )
+    stored = await session.get(AgentProviderKey, created.id)
+
+    assert switched.auth_method == "workload_identity"
+    assert switched.credential_keys == sorted(settings)
+    assert stored is not None
+    assert provider_key_service_module._decrypt_credentials(stored) == settings
+
+    back = await service.update_key(
+        created.id,
+        AgentProviderKeyUpdate.model_validate(
+            {"auth_method": "api_key", "credentials": {"OPENAI_API_KEY": "sk-back"}}
+        ),
+    )
+    assert back.auth_method == "api_key"
+    assert back.workload_identity is None
+    assert CHECKED_KEYS[-1] == {"OPENAI_API_KEY": "sk-back"}
 
 
 async def _corrupt(session: AsyncSession, key_id: uuid.UUID) -> None:

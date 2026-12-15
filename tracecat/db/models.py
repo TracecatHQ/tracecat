@@ -6193,8 +6193,8 @@ class AgentProviderKey(TimestampMixin, Base):
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     auth_method: Mapped[ProviderKeyAuthMethod] = mapped_column(
         String(32),
-        default=ProviderKeyAuthMethod.STATIC,
-        server_default=ProviderKeyAuthMethod.STATIC.value,
+        default=ProviderKeyAuthMethod.API_KEY,
+        server_default=ProviderKeyAuthMethod.API_KEY.value,
         nullable=False,
     )
     encrypted_keys: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)

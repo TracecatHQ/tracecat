@@ -59,7 +59,7 @@ def upgrade() -> None:
         sa.Column(
             "auth_method",
             sa.String(length=32),
-            server_default="static",
+            server_default="api_key",
             nullable=False,
         ),
         sa.Column("encrypted_keys", sa.LargeBinary(), nullable=False),
