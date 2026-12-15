@@ -2,6 +2,14 @@
 
 from __future__ import annotations
 
+from typing import ClassVar
+
+from tracecat.runtime.errors import (
+    RetryDisposition,
+    RuntimeErrorClassification,
+    RuntimeErrorKind,
+)
+
 
 class AgentSandboxError(Exception):
     """Base exception for agent sandbox errors."""
@@ -9,6 +17,51 @@ class AgentSandboxError(Exception):
 
 class AgentSandboxValidationError(AgentSandboxError):
     """Raised when sandbox input validation fails."""
+
+
+class AgentModelUnpricedError(AgentSandboxValidationError):
+    """Raised when a run under a USD budget uses a model whose cost is unknown."""
+
+    status_code: ClassVar[int] = 400
+    wire_type: ClassVar[str] = "model_unpriced"
+    error_kind: ClassVar[RuntimeErrorKind] = RuntimeErrorKind.AGENT_LLM_MODEL_UNPRICED
+    default_message: ClassVar[str] = (
+        "Model has no configured pricing under an active USD budget; "
+        "add model pricing or switch to a priced model"
+    )
+
+    @classmethod
+    def classify(cls, error: Exception | None = None) -> RuntimeErrorClassification:
+        """Classify an unpriced model refused under an active USD budget."""
+        message = (
+            str(error) if error is not None and str(error) else cls.default_message
+        )
+        return RuntimeErrorClassification.user(
+            kind=cls.error_kind,
+            message=message,
+            retry_disposition=RetryDisposition.NON_RETRYABLE,
+        )
+
+
+class AgentBudgetExceededError(AgentSandboxError):
+    """Raised when an LLM call would exceed the hard budget cap plus grace."""
+
+    status_code: ClassVar[int] = 429
+    wire_type: ClassVar[str] = "budget_exceeded"
+    error_kind: ClassVar[RuntimeErrorKind] = RuntimeErrorKind.AGENT_LLM_BUDGET_EXCEEDED
+    default_message: ClassVar[str] = (
+        "LLM budget exhausted; check the configured budget or billing limits"
+    )
+
+    @classmethod
+    def classify(cls, error: Exception | None = None) -> RuntimeErrorClassification:
+        """Classify an explicit budget denial that needs a limit or billing change."""
+        del error
+        return RuntimeErrorClassification.user(
+            kind=cls.error_kind,
+            message=cls.default_message,
+            retry_disposition=RetryDisposition.NON_RETRYABLE,
+        )
 
 
 class AgentSandboxTimeoutError(AgentSandboxError):

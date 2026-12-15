@@ -3877,6 +3877,11 @@ def _stub_run_setup(
         "_load_artifact_working_set",
         AsyncMock(return_value=None),
     )
+    monkeypatch.setattr(
+        executor,
+        "_resolve_run_budget",
+        AsyncMock(return_value=None),
+    )
     if run_with_broker is not None:
         monkeypatch.setattr(executor, "_run_with_broker", run_with_broker)
     if stub_cleanup:
@@ -5319,7 +5324,7 @@ async def test_llm_socket_proxy_records_against_the_gateway_token(
     failures: list[str] = []
 
     async def _materialize(_plan: object, _role: Role | None) -> object:
-        return SimpleNamespace()
+        return SimpleNamespace(direct_routes=())
 
     def _capture_proxy(**kwargs: Any) -> object:
         captured.update(kwargs)

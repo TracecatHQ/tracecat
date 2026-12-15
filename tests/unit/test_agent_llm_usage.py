@@ -6,6 +6,7 @@ import asyncio
 import uuid
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, cast
@@ -36,6 +37,7 @@ from tracecat.agent.preset.types import AgentPresetVersionRef
 from tracecat.agent.sandbox.llm_proxy import LLMRoute
 from tracecat.agent.sandbox.llm_usage_meter import (
     LLMUsageMeter,
+    LLMUsageRecorder,
     prepare_metered_request,
 )
 from tracecat.agent.session.auto_title import AUTO_TITLE_SERVICE_ID
@@ -142,10 +144,14 @@ async def _gateway_call(
 ) -> None:
     """Run a managed call through the pre-call and success hooks."""
 
-    async def credentials(**_: object) -> dict[str, str]:
-        return {"API_KEY": "synthetic-key"}
+    from tracecat.agent.gateway import _CachedProviderCredentials
 
-    monkeypatch.setattr("tracecat.agent.gateway.get_provider_credentials", credentials)
+    async def credentials(**_: object) -> _CachedProviderCredentials:
+        return _CachedProviderCredentials(values={"API_KEY": "synthetic-key"})
+
+    monkeypatch.setattr(
+        "tracecat.agent.gateway._get_cached_provider_credentials", credentials
+    )
     monkeypatch.setattr(
         "tracecat.agent.gateway._inject_provider_credentials", lambda *_: None
     )
@@ -283,6 +289,8 @@ async def test_call_is_priced_at_its_catalog_rows_list_rates(
             catalog_id=catalog.id,
         ),
         usage=LLMUsage(input_tokens=1000),
+        call_id=uuid.uuid4(),
+        created_at=datetime.now(UTC),
     )
 
     [row] = await _ledger(session, mock_agent_session.id)
@@ -316,6 +324,8 @@ async def test_call_without_a_visible_catalog_row_is_unpriced(
             model_provider="openai", model_name="gone", catalog_id=catalog_id
         ),
         usage=LLMUsage(input_tokens=1000),
+        call_id=uuid.uuid4(),
+        created_at=datetime.now(UTC),
     )
 
     [row] = await _ledger(session, mock_agent_session.id)
@@ -690,6 +700,7 @@ async def test_record_llm_usage_swallows_failures(
         ),
     )
     monkeypatch.setattr(usage_service, "_RECORD_TIMEOUT_SECONDS", 0.05)
+    monkeypatch.setattr(usage_service, "_RECORD_RETRY_BASE_SECONDS", 0.001)
     inject_failure(monkeypatch)
     await record_llm_usage(
         LLMUsageAttribution(
@@ -700,6 +711,8 @@ async def test_record_llm_usage_swallows_failures(
         service_id="tracecat-agent-executor",
         target=LLMCallTarget(model_provider="openai", model_name="gpt-test"),
         usage=LLMUsage(input_tokens=1),
+        call_id=uuid.uuid4(),
+        created_at=datetime.now(UTC),
     )
 
     metrics_data = reader.get_metrics_data()
@@ -714,6 +727,39 @@ async def test_record_llm_usage_swallows_failures(
     ]
     assert isinstance(point, NumberDataPoint) and point.value == 1
     assert dict(point.attributes or {}) == {"service_id": "tracecat-agent-executor"}
+
+
+@pytest.mark.anyio
+async def test_usage_recorder_drain_flushes_retrying_writes_before_exit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """LLMUsageRecorder.drain() waits for retrying writes to finish rather than dropping them."""
+    finished = asyncio.Event()
+
+    async def slow_record(*_args: object, **_kwargs: object) -> None:
+        await asyncio.sleep(0.05)
+        finished.set()
+
+    monkeypatch.setattr(
+        "tracecat.agent.sandbox.llm_usage_meter.record_llm_usage", slow_record
+    )
+    recorder = LLMUsageRecorder(
+        LLMUsageAttribution(
+            session_id=uuid.uuid4(),
+            workspace_id=uuid.uuid4(),
+            organization_id=uuid.uuid4(),
+        ),
+        subagent_presets={},
+    )
+    recorder.record(
+        LLMUsage(input_tokens=10),
+        target=LLMCallTarget(model_provider="anthropic", model_name="claude-test"),
+        call_id=uuid.uuid4(),
+        created_at=datetime.now(UTC),
+        headers={},
+    )
+    await recorder.drain()
+    assert finished.is_set()
 
 
 def test_chat_completions_parser_reads_openrouter_cache_writes() -> None:
@@ -815,6 +861,8 @@ async def test_record_llm_usage_skips_calls_without_usage(
         service_id="tracecat-llm-gateway",
         target=LLMCallTarget(model_provider="openai", model_name="gpt-test"),
         usage=LLMUsage(),
+        call_id=uuid.uuid4(),
+        created_at=datetime.now(UTC),
     )
     assert opened == []
 
@@ -1226,6 +1274,7 @@ async def test_direct_completion_ledger_row_carries_role_user(
             model_provider="openai",
             catalog_id=catalog.id,
             passthrough=True,
+            credential_id=None,
             base_url="https://provider.example/v1",
         ),
         prompt="hi",
@@ -1272,6 +1321,7 @@ async def _managed_completion(
             model_provider="anthropic",
             catalog_id=None,
             passthrough=False,
+            credential_id=None,
         ),
         prompt="hi",
         system_prompt="title it",
@@ -1287,16 +1337,17 @@ async def test_managed_completion_token_names_role_user_and_catalog_model(
     svc_workspace: Workspace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     user_id = uuid.uuid4()
+    session_id = uuid.uuid4()
 
     request_model, token = await _managed_completion(
-        svc_workspace, monkeypatch, user_id=user_id, agent_session_id=uuid.uuid4()
+        svc_workspace, monkeypatch, user_id=user_id, agent_session_id=session_id
     )
 
     claims = verify_llm_token(token)
     # As in durable runs: the body names LiteLLM's route, the token the catalog model.
     assert request_model == "anthropic/claude-test"
     assert claims.model == "claude-test"
-    assert claims.usage == LLMUsageClaim(user_id=user_id)
+    assert claims.usage == LLMUsageClaim(user_id=user_id, root_session_id=session_id)
 
 
 @pytest.mark.anyio
@@ -1315,10 +1366,14 @@ async def test_gateway_routes_managed_completion_and_records_catalog_model(
         agent_session_id=mock_agent_session.id,
     )
 
-    async def credentials(**_: object) -> dict[str, str]:
-        return {"ANTHROPIC_API_KEY": "synthetic-key"}
+    from tracecat.agent.gateway import _CachedProviderCredentials
 
-    monkeypatch.setattr("tracecat.agent.gateway.get_provider_credentials", credentials)
+    async def credentials(**_: object) -> _CachedProviderCredentials:
+        return _CachedProviderCredentials(values={"ANTHROPIC_API_KEY": "synthetic-key"})
+
+    monkeypatch.setattr(
+        "tracecat.agent.gateway._get_cached_provider_credentials", credentials
+    )
     body = {"model": request_model, "messages": []}
     auth = await user_api_key_auth(
         _make_request("/chat/completions", json_body=body), api_key=token
@@ -1394,6 +1449,8 @@ async def test_custom_model_match_pricing_lifecycle_and_provider_rates(
                 attribution=attribution,
                 target=target,
                 usage=usage,
+                call_id=uuid.uuid4(),
+                created_at=datetime.now(UTC),
             )
 
     user = CatalogMatchSource.USER

@@ -16,6 +16,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from typing import Literal
+from uuid import UUID
 
 CUSTOM_MODEL_PROVIDER_SLUG = "custom-model-provider"
 
@@ -72,6 +73,7 @@ class GatewayProviderRuntimeConfig:
     passthrough: bool
     api_key: str | None
     model_name: str | None
+    credential_id: UUID | None = None
 
 
 GATEWAY_PROVIDER_SPECS: dict[str, GatewayProviderSpec] = {

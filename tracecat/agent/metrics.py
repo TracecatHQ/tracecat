@@ -128,6 +128,8 @@ class _Instruments:
     turn_tokens: Counter
     usage_record_failures: Counter
     usage_attribution_fallbacks: Counter
+    usage_outbox_rolled_up_rows: Counter
+    usage_outbox_lag_seconds: Histogram
 
     @classmethod
     def create(cls, meter: Meter) -> _Instruments:
@@ -171,6 +173,16 @@ class _Instruments:
                 description=(
                     "Direct LLM calls whose usage fell back to the root session, by reason."
                 ),
+            ),
+            usage_outbox_rolled_up_rows=meter.create_counter(
+                "agent.usage.outbox.rolled_up_rows",
+                unit="{row}",
+                description="Agent usage outbox rows folded into usage counters.",
+            ),
+            usage_outbox_lag_seconds=meter.create_histogram(
+                "agent.usage.outbox.lag_seconds",
+                unit="s",
+                description="Age of the oldest unrolled row in agent_usage_outbox after a rollup tick.",
             ),
         )
 
@@ -264,3 +276,10 @@ def record_usage_attribution_fallback(
 ) -> None:
     """Count one direct LLM call that fell back to root usage attribution."""
     _instruments.usage_attribution_fallbacks.add(1, {"reason": reason})
+
+
+def record_usage_outbox_rollup(*, rows: int, lag_seconds: float) -> None:
+    """Record rows folded and oldest remaining row age for one outbox rollup tick."""
+    if rows > 0:
+        _instruments.usage_outbox_rolled_up_rows.add(rows)
+    _instruments.usage_outbox_lag_seconds.record(max(lag_seconds, 0.0))

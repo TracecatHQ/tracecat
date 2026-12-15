@@ -56,6 +56,7 @@ def _target() -> ResolvedCompletionTarget:
         model_provider="openai",
         catalog_id=uuid.uuid4(),
         passthrough=False,
+        credential_id=None,
     )
 
 
@@ -491,6 +492,7 @@ async def test_detached_auto_title_releases_db_session_before_llm_call(
         model_provider="openai",
         catalog_id=uuid.uuid4(),
         passthrough=False,
+        credential_id=None,
     )
 
     @contextlib.asynccontextmanager
@@ -559,6 +561,7 @@ async def test_complete_auto_title_skips_second_session_when_llm_fails(
             model_provider="openai",
             catalog_id=uuid.uuid4(),
             passthrough=False,
+            credential_id=None,
         ),
     )
     with_session = MagicMock()
@@ -591,6 +594,7 @@ async def test_complete_auto_title_uses_fallback_and_persists(role: Role) -> Non
             model_provider="openai",
             catalog_id=uuid.uuid4(),
             passthrough=False,
+            credential_id=None,
         ),
     )
     db = MagicMock()
@@ -638,6 +642,7 @@ async def test_complete_auto_title_swallows_db_error_on_persist_session_entry(
             model_provider="openai",
             catalog_id=uuid.uuid4(),
             passthrough=False,
+            credential_id=None,
         ),
     )
 
