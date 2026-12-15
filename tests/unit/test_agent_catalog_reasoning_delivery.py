@@ -14,28 +14,43 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+import litellm
 import pytest
+from litellm.llms.bedrock.chat.converse_transformation import (
+    AmazonConverseConfig,
+    bedrock_model_is_unknown,
+)
+from litellm.llms.bedrock.common_utils import (
+    bedrock_runtime_chat_completions_is_default,
+)
+from litellm.llms.vertex_ai.gemini.vertex_and_google_ai_studio_gemini import (
+    VertexGeminiConfig,
+)
 from litellm.router import Router
 from tracecat_ee.agent.workflows.durable import _subagent_litellm_route_model
 
 from tests.unit._reasoning_delivery_harness import (
     gateway_upstream,
-    litellm_router,
     proxy_forwarded,
     reasoning_fields,
-    upstream_requests,
 )
 from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.catalog.loader import get_platform_catalog_models
-from tracecat.agent.catalog.reasoning import read_reasoning_levels, routes_to_claude
+from tracecat.agent.catalog.reasoning import (
+    ClaudeThinkingMode,
+    claude_thinking_mode,
+    read_reasoning_levels,
+    routes_to_claude,
+)
 from tracecat.agent.catalog.service import PlatformCatalogEntry
 from tracecat.agent.catalog.snapshot import load_provider_matching_models
 from tracecat.agent.common.types import SandboxAgentConfig, SandboxSubagentConfig
 from tracecat.agent.llm_routing import get_litellm_route_model
 from tracecat.agent.sandbox.llm_proxy import LLMRoute, build_llm_routing_plan
 
-# Re-export shared fixtures so pytest discovers them in this module.
-__all__ = ["litellm_router", "upstream_requests"]
+pytest_plugins = ["tests.unit._reasoning_delivery_harness"]
+
+_BEDROCK_CONVERSE_CONFIG = AmazonConverseConfig()
 
 _ALL_REASONING_KEYS = frozenset(
     {
@@ -266,14 +281,18 @@ def _assert_strictly_increasing_budgets(
 
 
 def _check_claude_level(model_id: str, level: str, body: dict[str, Any]) -> int | None:
+    provider, _, model_name = model_id.partition("/")
+    expected_mode = claude_thinking_mode(model_name, provider)
+    assert expected_mode in {
+        ClaudeThinkingMode.ADAPTIVE,
+        ClaudeThinkingMode.BUDGET,
+    }, f"{model_id} has unknown Claude thinking mode"
     thinking = body.get("thinking")
     output_config = body.get("output_config")
+    effort = output_config.get("effort") if isinstance(output_config, dict) else None
     if level == "off":
         assert thinking == {"type": "disabled"}, (
             f"{model_id} at 'off' must disable thinking, got {thinking!r}"
-        )
-        effort = (
-            output_config.get("effort") if isinstance(output_config, dict) else None
         )
         assert effort is None, (
             f"{model_id} at 'off' must not send output_config.effort, got {effort!r}"
@@ -282,27 +301,32 @@ def _check_claude_level(model_id: str, level: str, body: dict[str, Any]) -> int 
     assert isinstance(thinking, dict), (
         f"{model_id} at {level!r} dropped thinking: {body!r}"
     )
-    match thinking.get("type"):
-        case "adaptive":
-            assert (
-                isinstance(output_config, dict) and output_config.get("effort") == level
-            ), (
-                f"{model_id} at {level!r} sent adaptive thinking with output_config={output_config!r}"
-            )
-            return None
-        case "enabled":
-            budget = thinking.get("budget_tokens")
-            assert isinstance(budget, int) and budget >= 1024, (
-                f"{model_id} at {level!r} sent invalid budget_tokens={budget!r}"
-            )
-            return budget
-        case _:
-            pytest.fail(
-                f"{model_id} at {level!r} sent unexpected thinking={thinking!r}"
-            )
+    if expected_mode is ClaudeThinkingMode.ADAPTIVE:
+        assert thinking.get("type") == "adaptive", (
+            f"{model_id} at {level!r} expected adaptive thinking, got {thinking!r}"
+        )
+        assert "budget_tokens" not in thinking, (
+            f"{model_id} at {level!r} leaked budget_tokens on adaptive thinking: {thinking!r}"
+        )
+        assert effort == level, (
+            f"{model_id} at {level!r} sent adaptive thinking with output_config={output_config!r}"
+        )
+        return None
+    assert thinking.get("type") == "enabled", (
+        f"{model_id} at {level!r} expected budget thinking, got {thinking!r}"
+    )
+    assert effort is None, (
+        f"{model_id} at {level!r} leaked output_config.effort on budget thinking: {output_config!r}"
+    )
+    budget = thinking.get("budget_tokens")
+    assert isinstance(budget, int) and budget >= 1024, (
+        f"{model_id} at {level!r} sent invalid budget_tokens={budget!r}"
+    )
+    return budget
 
 
 def _check_gemini_level(model_id: str, level: str, body: dict[str, Any]) -> int | None:
+    _, _, model_name = model_id.partition("/")
     generation_config = body.get("generationConfig")
     thinking_config = (
         generation_config.get("thinkingConfig")
@@ -320,11 +344,17 @@ def _check_gemini_level(model_id: str, level: str, body: dict[str, Any]) -> int 
             f"{model_id} at 'off' expected includeThoughts=False, got {thinking_config!r}"
         )
         return None
-    if "thinkingLevel" in thinking_config:
-        assert thinking_config["thinkingLevel"] == level, (
-            f"{model_id} at {level!r} degraded to {thinking_config['thinkingLevel']!r}"
+    if VertexGeminiConfig.is_gemini_3_or_newer(model_name):
+        assert thinking_config.get("thinkingLevel") == level, (
+            f"{model_id} at {level!r} expected thinkingLevel={level!r}, got {thinking_config!r}"
+        )
+        assert "thinkingBudget" not in thinking_config, (
+            f"{model_id} at {level!r} leaked thinkingBudget alongside thinkingLevel: {thinking_config!r}"
         )
         return None
+    assert "thinkingLevel" not in thinking_config, (
+        f"{model_id} at {level!r} unexpectedly sent thinkingLevel: {thinking_config!r}"
+    )
     budget = thinking_config.get("thinkingBudget")
     assert isinstance(budget, int) and budget > 0, (
         f"{model_id} at {level!r} sent invalid thinkingBudget={thinking_config!r}"
@@ -370,51 +400,61 @@ def _check_bedrock_level(model_id: str, level: str, body: dict[str, Any]) -> int
             f"{model_id} at 'off' should omit Bedrock reasoning fields, got {body!r}"
         )
         return None
-    if "reasoning" in body:
+    _, _, model_name = model_id.partition("/")
+    model_info = (
+        litellm.model_cost.get(f"bedrock/{model_name}")
+        or litellm.model_cost.get(model_name)
+        or {}
+    )
+    if model_info.get("mode") == "responses":
         return _check_openai_responses_level(model_id, level, body)
-    if "reasoning_effort" in body:
-        assert body["reasoning_effort"] == level, (
-            f"{model_id} at {level!r} sent reasoning_effort={body['reasoning_effort']!r}"
+    if bedrock_runtime_chat_completions_is_default(model_name):
+        assert body.get("reasoning_effort") == level, (
+            f"{model_id} at {level!r} expected top-level reasoning_effort={level!r}, got {body!r}"
         )
         return None
     extra = body.get("additionalModelRequestFields")
     assert isinstance(extra, dict), (
-        f"{model_id} at {level!r} emitted no Bedrock reasoning fields: {body!r}"
+        f"{model_id} at {level!r} emitted no Bedrock Converse additionalModelRequestFields: {body!r}"
     )
-    if "reasoning_effort" in extra:
-        assert extra["reasoning_effort"] == level, (
-            f"{model_id} at {level!r} sent additionalModelRequestFields={extra!r}"
-        )
-        return None
-    if isinstance(reasoning := extra.get("reasoning"), dict):
-        assert reasoning.get("effort") == level, (
-            f"{model_id} at {level!r} sent additionalModelRequestFields.reasoning={reasoning!r}"
-        )
-        return None
-    if isinstance(rc := extra.get("reasoningConfig"), dict):
-        expected = "low" if level == "minimal" else level
-        assert rc.get("maxReasoningEffort") == expected, (
-            f"{model_id} at {level!r} sent reasoningConfig={rc!r}"
-        )
-        return None
     if (
-        isinstance(thinking := extra.get("thinking"), dict)
-        and thinking.get("type") == "enabled"
+        "gpt-oss" in model_name
+        or "deepseek" in model_name
+        or bedrock_model_is_unknown(model_name)
     ):
-        budget = thinking.get("budget_tokens")
-        assert isinstance(budget, int) and budget >= 1024, (
-            f"{model_id} at {level!r} sent invalid Converse budget={thinking!r}"
+        assert extra.get("reasoning_effort") == level, (
+            f"{model_id} at {level!r} expected Converse reasoning_effort={level!r}, got {extra!r}"
         )
-        return budget
-    pytest.fail(
-        f"{model_id} at {level!r} sent unexpected additionalModelRequestFields={extra!r}"
+        return None
+    if AmazonConverseConfig._is_openai_gpt_reasoning_model(model_name):
+        reasoning = extra.get("reasoning")
+        assert isinstance(reasoning, dict) and reasoning.get("effort") == level, (
+            f"{model_id} at {level!r} expected Converse reasoning.effort={level!r}, got {extra!r}"
+        )
+        return None
+    if _BEDROCK_CONVERSE_CONFIG._is_nova_2_model(model_name):
+        rc = extra.get("reasoningConfig")
+        expected = "low" if level == "minimal" else level
+        assert isinstance(rc, dict) and rc.get("maxReasoningEffort") == expected, (
+            f"{model_id} at {level!r} expected reasoningConfig.maxReasoningEffort={expected!r}, got {extra!r}"
+        )
+        return None
+    thinking = extra.get("thinking")
+    assert isinstance(thinking, dict) and thinking.get("type") == "enabled", (
+        f"{model_id} at {level!r} expected Converse enabled thinking, got {extra!r}"
     )
+    budget = thinking.get("budget_tokens")
+    assert isinstance(budget, int) and budget >= 1024, (
+        f"{model_id} at {level!r} sent invalid Converse budget={thinking!r}"
+    )
+    return budget
 
 
 def _check_vertex_level(model_id: str, level: str, body: dict[str, Any]) -> int | None:
     if routes_to_claude(model_id):
         return _check_claude_level(model_id, level, body)
-    if "generationConfig" in body:
+    _, _, model_name = model_id.partition("/")
+    if model_name.startswith(("gemini-", "gemma-")):
         return _check_gemini_level(model_id, level, body)
     return _check_reasoning_effort_level(model_id, level, body)
 
@@ -422,7 +462,9 @@ def _check_vertex_level(model_id: str, level: str, body: dict[str, Any]) -> int 
 def _check_azure_openai_level(
     model_id: str, level: str, body: dict[str, Any]
 ) -> int | None:
-    if "reasoning" in body:
+    _, _, model_name = model_id.partition("/")
+    model_info = litellm.model_cost.get(f"azure/{model_name}") or {}
+    if model_info.get("mode") == "responses":
         return _check_openai_responses_level(model_id, level, body)
     return _check_reasoning_effort_level(model_id, level, body)
 

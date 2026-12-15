@@ -803,9 +803,12 @@ class LLMRoute:
         if reasoning is not None:
             if self.is_direct:
                 raw_model = data.get("model")
-                target_model = self.upstream_model_name or (
-                    raw_model if isinstance(raw_model, str) else ""
+                fallback_model = (
+                    raw_model.removeprefix(f"{self.model_provider}/")
+                    if isinstance(raw_model, str) and self.model_provider
+                    else (raw_model if isinstance(raw_model, str) else "")
                 )
+                target_model = self.upstream_model_name or fallback_model
                 forward_data = with_reasoning_level(
                     data,
                     reasoning,

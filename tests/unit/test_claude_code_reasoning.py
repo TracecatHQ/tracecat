@@ -23,10 +23,8 @@ from tests.unit._reasoning_delivery_harness import (
     BEDROCK_CLAUDE,
     cli_request,
     gateway_upstream,
-    litellm_router,
     proxy_forwarded,
     reasoning_fields,
-    upstream_requests,
 )
 from tracecat.agent.catalog.bundled import read_platform_catalog_document
 from tracecat.agent.catalog.enums import ReasoningLevel
@@ -53,7 +51,7 @@ from tracecat.agent.sandbox.llm_reasoning import (
     with_reasoning_level,
 )
 
-__all__ = ["litellm_router", "upstream_requests"]
+pytest_plugins = ["tests.unit._reasoning_delivery_harness"]
 
 _MANAGED_CASES = [
     # (provider, model, extra credentials, level, upstream reasoning fields)

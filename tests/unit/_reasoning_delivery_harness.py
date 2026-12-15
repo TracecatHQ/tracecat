@@ -9,7 +9,8 @@ without calling any external provider.
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
+from functools import cache
 from pathlib import Path
 from typing import Any, cast
 
@@ -27,9 +28,14 @@ from litellm.proxy._types import UserAPIKeyAuth
 from litellm.router import Router
 from litellm.rust_bridge.host import http_transport as litellm_rust_http_transport
 
-from tracecat.agent.catalog.bundled import get_bundled_platform_model_facts
+from tracecat.agent.catalog.bundled import (
+    iter_platform_catalog_entries,
+    read_platform_catalog_document,
+)
 from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.catalog.reasoning import (
+    ClaudeThinkingMode,
+    claude_thinking_mode,
     reads_anthropic_thinking,
     routes_to_claude,
 )
@@ -83,8 +89,18 @@ CREDENTIALS: dict[str, dict[str, str]] = {
 }
 
 BEDROCK_CLAUDE = {"AWS_MODEL_ID": "us.anthropic.claude-sonnet-4-6"}
-# Claude models older than 4.6 take a thinking budget; the CLI sends no effort.
-_BUDGET_CLAUDE_MODELS = ("claude-haiku-4-5",)
+
+
+@cache
+def _bundled_platform_model_facts() -> Mapping[ModelKey, CatalogModelFacts]:
+    """Bundled active platform model facts keyed by identity for test DB stubbing."""
+    return {
+        ModelKey(
+            entry.model_provider, entry.model_name
+        ): CatalogModelFacts.from_metadata(entry.metadata)
+        for entry in iter_platform_catalog_entries(read_platform_catalog_document())
+    }
+
 
 _SYNTHETIC_VERTEX_PRIVATE_KEY = (
     rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -132,7 +148,9 @@ def cli_request(
         case {"type": "disabled"}:
             if claude:
                 body["thinking"] = {"type": "disabled"}
-        case {"type": "enabled"} if model_name.startswith(_BUDGET_CLAUDE_MODELS):
+        case {"type": "enabled"} if (
+            claude_thinking_mode(model_name, provider) is ClaudeThinkingMode.BUDGET
+        ):
             body["thinking"] = {**options.thinking, "display": "omitted"}
             del body["output_config"]
         case _:
@@ -260,7 +278,7 @@ async def gateway_upstream(
         *, organization_id: object, selections: list[Any]
     ) -> list[CatalogModelFacts]:
         del organization_id
-        facts_by_key = get_bundled_platform_model_facts()
+        facts_by_key = _bundled_platform_model_facts()
         return [
             facts_by_key.get(
                 ModelKey(selection.model_provider, selection.model_name),

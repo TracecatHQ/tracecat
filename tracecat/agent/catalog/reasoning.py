@@ -67,21 +67,20 @@ class ClaudeThinkingMode(StrEnum):
 
     ADAPTIVE = "adaptive"
     BUDGET = "budget"
-    PRESERVE = "preserve"
+    UNKNOWN = "unknown"
 
 
 @cache
-def claude_thinking_mode(model: str, provider: str) -> ClaudeThinkingMode:
-    """Return whether ``model`` on ``provider`` takes adaptive thinking, a budget, or unknown.
+def claude_thinking_mode(model_name: str, provider: str) -> ClaudeThinkingMode:
+    """Return whether ``model_name`` on ``provider`` takes adaptive thinking, a budget, or unknown.
 
     Wraps LiteLLM's Anthropic capability map because catalog snapshots do not
     distinguish adaptive Claude 4.6+ models from budget-only 4.5 models.
     """
-    model_name = model.removeprefix(f"{provider}/") if provider else model
     if not model_name or not reads_anthropic_thinking(
         model_provider=provider, model_name=model_name
     ):
-        return ClaudeThinkingMode.PRESERVE
+        return ClaudeThinkingMode.UNKNOWN
     # Import LiteLLM lazily so non-gateway services importing catalog types do not load it.
     from litellm.llms.anthropic.chat.transformation import AnthropicConfig
     from litellm.llms.anthropic.common_utils import AnthropicModelInfo
@@ -92,7 +91,7 @@ def claude_thinking_mode(model: str, provider: str) -> ClaudeThinkingMode:
         model_name, "supports_reasoning", provider
     ):
         return ClaudeThinkingMode.BUDGET
-    return ClaudeThinkingMode.PRESERVE
+    return ClaudeThinkingMode.UNKNOWN
 
 
 def apply_claude_reasoning_level(
@@ -110,7 +109,7 @@ def apply_claude_reasoning_level(
     max_tokens = data.get("max_tokens")
     budget_ceiling = max_tokens - 1 if isinstance(max_tokens, int) else None
     use_budget = mode is ClaudeThinkingMode.BUDGET or (
-        mode is ClaudeThinkingMode.PRESERVE and thinking.get("type") == "enabled"
+        mode is ClaudeThinkingMode.UNKNOWN and thinking.get("type") == "enabled"
     )
     if level == ReasoningLevel.OFF or (
         use_budget

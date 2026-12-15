@@ -1,7 +1,7 @@
 """Read the platform catalog file bundled with Tracecat."""
 
 import importlib.resources as resources
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from functools import cache
 from typing import Any, cast
 
@@ -9,7 +9,6 @@ import orjson
 from pydantic import ValidationError
 
 from tracecat.agent.catalog.types import (
-    CatalogModelFacts,
     ModelKey,
     ModelLifecycle,
     PlatformCatalogDocument,
@@ -36,29 +35,18 @@ def read_platform_catalog_document() -> PlatformCatalogDocument:
     return cast(PlatformCatalogDocument, document)
 
 
-def parse_platform_model_facts(
+def iter_platform_catalog_entries(
     document: PlatformCatalogDocument,
-) -> dict[ModelKey, CatalogModelFacts]:
-    """Parse active ``models`` facts; malformed entries are skipped."""
+) -> Iterator[RawPlatformCatalogEntry]:
+    """Yield validated active ``models`` entries; malformed entries are skipped."""
     raw_entries = document.get("models", [])
     if not isinstance(raw_entries, list):
-        return {}
-    facts: dict[ModelKey, CatalogModelFacts] = {}
+        return
     for raw in raw_entries:
         try:
-            entry = RawPlatformCatalogEntry.model_validate(raw)
+            yield RawPlatformCatalogEntry.model_validate(raw)
         except ValidationError:
             continue
-        facts[ModelKey(entry.model_provider, entry.model_name)] = (
-            CatalogModelFacts.from_metadata(entry.metadata)
-        )
-    return facts
-
-
-@cache
-def get_bundled_platform_model_facts() -> Mapping[ModelKey, CatalogModelFacts]:
-    """Bundled active platform model facts, keyed by identity."""
-    return parse_platform_model_facts(read_platform_catalog_document())
 
 
 def parse_retired_models(
