@@ -115,10 +115,26 @@ def is_embedding_row(
         for cap in capabilities
     ):
         return True
+    # The models.dev entry a reference names decides; names only as a fallback.
+    if (
+        recognized := _recognized_model_type(model_provider, model_name, meta)
+    ) is not None:
+        return recognized == "embedding"
     return any(
         "embed" in name.lower()
         for name in model_references(model_provider, meta, model_name)
     )
+
+
+def _recognized_model_type(
+    model_provider: str, model_name: str, metadata: Mapping[str, Any]
+) -> str | None:
+    """models.dev type of the first bundled entry a row reference exactly names."""
+    type_by_id = _base_model_index().type_by_id
+    for reference in model_references(model_provider, metadata, model_name):
+        if base_model := _exact_match_query(model_provider, reference):
+            return type_by_id.get(base_model)
+    return None
 
 
 def expected_row_modality(
