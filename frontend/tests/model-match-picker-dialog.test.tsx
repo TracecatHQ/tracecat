@@ -83,20 +83,25 @@ beforeEach(() => {
     catalog_id: "cat-1",
     model_provider: "custom-model-provider",
     model_name: "claude-sonnet-4-6",
-    matched_model_id: null,
-    match_source: "auto",
-    cleared_by_user: false,
-    override_unavailable: false,
+    matched_model_id: "anthropic|anthropic/claude-sonnet-4-6|claude-sonnet-4-6",
+    match_state: "auto",
     matched_entry: ANTHROPIC_CANDIDATE,
     suggestions: [ANTHROPIC_CANDIDATE, BEDROCK_CANDIDATE],
   } as never)
 })
 
 describe("ModelMatchPickerDialog", () => {
-  it("formats estimated per-million pricing summaries including input-only embeddings", () => {
+  it("formats estimated per-million pricing summaries including embeddings and reasoning rates", () => {
     expect(formatMatchPricingSummary(ANTHROPIC_CANDIDATE)).toBe(
       "est. $3.00 in / $15 out per 1M"
     )
+    expect(
+      formatMatchPricingSummary({
+        input_cost_per_token: 4e-7,
+        output_cost_per_token: 1.2e-6,
+        output_cost_per_reasoning_token: 4e-6,
+      })
+    ).toBe("est. $0.40 in / $1.20 out / $4.00 reasoning per 1M")
     expect(
       formatMatchPricingSummary({
         input_cost_per_token: null,
@@ -122,8 +127,7 @@ describe("ModelMatchPickerDialog", () => {
       matched_model_id:
         "anthropic|anthropic/claude-sonnet-4-6|claude-sonnet-4-6",
       matched_entry: ANTHROPIC_CANDIDATE,
-      match_source: "auto",
-      override_unavailable: false,
+      match_state: "auto",
     }
 
     render(
@@ -154,8 +158,7 @@ describe("ModelMatchPickerDialog", () => {
       model_name: "claude-sonnet-4-6",
       matched_model_id: null,
       matched_entry: null,
-      match_source: "user",
-      override_unavailable: false,
+      match_state: "cleared",
     }
 
     render(
@@ -180,8 +183,7 @@ describe("ModelMatchPickerDialog", () => {
       matched_model_id:
         "anthropic|anthropic/claude-sonnet-4-6|claude-sonnet-4-6",
       matched_entry: ANTHROPIC_CANDIDATE,
-      match_source: "auto",
-      override_unavailable: false,
+      match_state: "auto",
     })
 
     const anthropicOption = await screen.findByRole("option", {
@@ -218,9 +220,7 @@ describe("ModelMatchPickerDialog", () => {
       model_name: "claude-sonnet-4-6",
       matched_model_id:
         "anthropic|anthropic/claude-sonnet-4-6|claude-sonnet-4-6",
-      match_source: "user",
-      cleared_by_user: false,
-      override_unavailable: false,
+      match_state: "user",
       matched_entry: ANTHROPIC_CANDIDATE,
       suggestions: [ANTHROPIC_CANDIDATE, BEDROCK_CANDIDATE],
     } as never)
@@ -232,8 +232,7 @@ describe("ModelMatchPickerDialog", () => {
       matched_model_id:
         "anthropic|anthropic/claude-sonnet-4-6|claude-sonnet-4-6",
       matched_entry: ANTHROPIC_CANDIDATE,
-      match_source: "user",
-      override_unavailable: false,
+      match_state: "user",
     })
 
     await screen.findByRole("option", { name: /Anthropic/ })
@@ -253,9 +252,7 @@ describe("ModelMatchPickerDialog", () => {
       model_provider: "custom-model-provider",
       model_name: "claude-sonnet-4-6",
       matched_model_id: "retired-provider|anthropic/claude-sonnet-4-6|old",
-      match_source: "user",
-      cleared_by_user: false,
-      override_unavailable: true,
+      match_state: "unavailable",
       matched_entry: null,
       suggestions: [ANTHROPIC_CANDIDATE, BEDROCK_CANDIDATE],
     } as never)
@@ -266,8 +263,7 @@ describe("ModelMatchPickerDialog", () => {
       model_name: "claude-sonnet-4-6",
       matched_model_id: "retired-provider|anthropic/claude-sonnet-4-6|old",
       matched_entry: null,
-      match_source: "user",
-      override_unavailable: true,
+      match_state: "unavailable",
     }
 
     render(

@@ -1104,8 +1104,20 @@ async def test_pre_call_hook_sends_thinking_level_as_reasoning_effort(
         }
 
     async def mock_load_facts(**_: object) -> list[object]:
+        from tracecat.agent.catalog.enums import ReasoningLevel
         from tracecat.agent.catalog.types import CatalogModelFacts
 
+        if provider == "bedrock":
+            return [
+                CatalogModelFacts(
+                    reasoning_levels=(
+                        ReasoningLevel.OFF,
+                        ReasoningLevel.LOW,
+                        ReasoningLevel.MEDIUM,
+                        ReasoningLevel.HIGH,
+                    )
+                )
+            ]
         return [CatalogModelFacts()]
 
     monkeypatch.setattr(
@@ -1199,28 +1211,51 @@ def test_bedrock_govcloud_and_stored_base_model_facts_keep_thinking() -> None:
         resolve_catalog_row_facts,
     )
 
+    gov_model_id = "us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0"
+    gov_assignment = compute_stored_auto_match("bedrock", gov_model_id, {})
+    gov_facts = resolve_catalog_row_facts(
+        {},
+        organization_id="org-1",
+        model_provider="bedrock",
+        model_name=gov_model_id,
+        matched_model_id=gov_assignment.matched_model_id,
+        match_source=gov_assignment.match_source,
+    )
     gov_data: dict[str, Any] = {
-        "model": "bedrock/us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0",
+        "model": f"bedrock/{gov_model_id}",
         "thinking": {"type": "adaptive"},
         "reasoning_effort": "high",
         "max_tokens": 32000,
     }
-    send_reasoning_level_as_provider_parameter(gov_data, "bedrock")
+    send_reasoning_level_as_provider_parameter(
+        gov_data, "bedrock", model_facts=gov_facts
+    )
     assert gov_data["thinking"] == {"type": "adaptive"}
     assert gov_data["output_config"] == {"effort": "high"}
+
+    # Without DB catalog facts, Bedrock treats reasoning levels as unknown and strips thinking.
+    no_facts_data: dict[str, Any] = {
+        "model": f"bedrock/{gov_model_id}",
+        "thinking": {"type": "adaptive"},
+        "reasoning_effort": "high",
+        "max_tokens": 32000,
+    }
+    send_reasoning_level_as_provider_parameter(no_facts_data, "bedrock")
+    assert "thinking" not in no_facts_data
+    assert "output_config" not in no_facts_data
 
     app_arn = "arn:aws:bedrock:us-east-1:111111111111:application-inference-profile/abc"
     app_arn_meta = {
         "inference_profile_id": app_arn,
-        "base_model": "anthropic/claude-sonnet-4-6",
+        "foundation_model_id": "anthropic.claude-sonnet-4-6",
     }
-    matched_id, match_source = compute_stored_auto_match("bedrock", "", app_arn_meta)
+    assignment = compute_stored_auto_match("bedrock", "", app_arn_meta)
     facts = resolve_catalog_row_facts(
         app_arn_meta,
         organization_id="org-1",
         model_provider="bedrock",
-        matched_model_id=matched_id,
-        match_source=match_source,
+        matched_model_id=assignment.matched_model_id,
+        match_source=assignment.match_source,
     )
     arn_data: dict[str, Any] = {
         "model": f"bedrock/{app_arn}",
@@ -1231,6 +1266,45 @@ def test_bedrock_govcloud_and_stored_base_model_facts_keep_thinking() -> None:
     send_reasoning_level_as_provider_parameter(arn_data, "bedrock", model_facts=facts)
     assert arn_data["thinking"] == {"type": "adaptive"}
     assert arn_data["output_config"] == {"effort": "high"}
+
+
+def test_ollama_non_thinking_model_facts_omit_think_parameter() -> None:
+    from tracecat.agent.catalog.server_facts import decode_ollama_facts
+
+    plain_facts = decode_ollama_facts(
+        {
+            "capabilities": ["completion"],
+            "model_info": {"llama.context_length": 32_768},
+        }
+    )
+    request_data: dict[str, Any] = {
+        "model": "ollama/llama3:8b",
+        "reasoning_effort": "high",
+    }
+    send_reasoning_level_as_provider_parameter(
+        request_data,
+        "ollama",
+        model_facts=plain_facts,
+    )
+    assert "think" not in request_data
+    assert "reasoning_effort" not in request_data
+
+    thinking_facts = decode_ollama_facts(
+        {
+            "capabilities": ["completion", "thinking"],
+            "model_info": {"llama.context_length": 32_768},
+        }
+    )
+    thinking_data: dict[str, Any] = {
+        "model": "ollama/deepseek-r1:8b",
+        "reasoning_effort": "high",
+    }
+    send_reasoning_level_as_provider_parameter(
+        thinking_data,
+        "ollama",
+        model_facts=thinking_facts,
+    )
+    assert thinking_data["think"] is True
 
 
 @pytest.mark.anyio

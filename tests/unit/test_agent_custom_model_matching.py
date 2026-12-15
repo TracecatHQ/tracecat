@@ -11,7 +11,7 @@ from tracecat.agent.catalog.custom_matching import (
     resolve_auto_model_match,
     suggest_custom_base_model_candidates,
 )
-from tracecat.agent.catalog.enums import ReasoningLevel
+from tracecat.agent.catalog.enums import CatalogMatchState, ReasoningLevel
 from tracecat.agent.catalog.reasoning import reads_anthropic_thinking
 from tracecat.agent.catalog.server_facts import (
     compute_auto_model_match,
@@ -21,6 +21,7 @@ from tracecat.agent.catalog.server_facts import (
     resolve_catalog_row_facts,
 )
 from tracecat.agent.catalog.snapshot import (
+    effective_profile_price_rates,
     load_provider_matching_models,
     provider_profiles_by_base_model,
     resolve_match_target_profile,
@@ -31,32 +32,30 @@ from tracecat.agent.usage.types import LLMUsage
 
 
 def test_openrouter_slug_auto_matches_without_admin_input() -> None:
-    auto = resolve_auto_model_match(
+    profile = resolve_auto_model_match(
         "openrouter",
         "anthropic/claude-sonnet-4.6",
         {"id": "anthropic/claude-sonnet-4.6"},
     )
-    assert auto is not None
-    profile, tier = auto
+    assert profile is not None
     assert profile.base_model == "anthropic/claude-sonnet-4-6"
     assert profile.provider_slug == "openrouter"
-    assert tier == "reference_host"
 
-    matched_id, match_source = compute_stored_auto_match(
+    assignment = compute_stored_auto_match(
         "openrouter",
         "anthropic/claude-sonnet-4.6",
         {"id": "anthropic/claude-sonnet-4.6"},
     )
-    assert matched_id == profile.stored_override_key
-    assert match_source == "auto"
+    assert assignment.matched_model_id == profile.stored_override_key
+    assert assignment.match_source == "auto"
 
     facts = resolve_catalog_row_facts(
         {"id": "anthropic/claude-sonnet-4.6"},
         organization_id="org-1",
         model_provider="openrouter",
         model_name="anthropic/claude-sonnet-4.6",
-        matched_model_id=matched_id,
-        match_source=match_source,
+        matched_model_id=assignment.matched_model_id,
+        match_source=assignment.match_source,
     )
     assert facts.max_input_tokens is not None and facts.max_input_tokens >= 200_000
     assert facts.max_output_tokens is not None and facts.max_output_tokens > 0
@@ -70,19 +69,18 @@ def test_openrouter_slug_auto_matches_without_admin_input() -> None:
 def test_vllm_root_hf_repo_auto_matches_base_model() -> None:
     metadata = {"id": "prod-qwen", "root": "Qwen/Qwen3-32B", "max_model_len": 32_768}
 
-    auto = resolve_auto_model_match("vllm", "prod-qwen", metadata)
-    assert auto is not None
-    profile, _ = auto
+    profile = resolve_auto_model_match("vllm", "prod-qwen", metadata)
+    assert profile is not None
     assert profile.base_model == "alibaba/qwen3-32b"
 
-    matched_id, match_source = compute_stored_auto_match("vllm", "prod-qwen", metadata)
+    assignment = compute_stored_auto_match("vllm", "prod-qwen", metadata)
     facts = resolve_catalog_row_facts(
         metadata,
         organization_id="org-1",
         model_provider="vllm",
         model_name="prod-qwen",
-        matched_model_id=matched_id,
-        match_source=match_source,
+        matched_model_id=assignment.matched_model_id,
+        match_source=assignment.match_source,
     )
     assert facts.max_input_tokens == 32_768
     assert facts.max_output_tokens == 16_384
@@ -91,25 +89,25 @@ def test_vllm_root_hf_repo_auto_matches_base_model() -> None:
 def test_vllm_recognized_root_takes_precedence_over_compatibility_alias() -> None:
     metadata = {"id": "gpt-4o", "root": "Qwen/Qwen3-32B", "max_model_len": 32_768}
 
-    auto = resolve_auto_model_match("vllm", "gpt-4o", metadata)
-    assert auto is not None
-    assert auto[0].base_model == "alibaba/qwen3-32b"
+    profile = resolve_auto_model_match("vllm", "gpt-4o", metadata)
+    assert profile is not None
+    assert profile.base_model == "alibaba/qwen3-32b"
 
     candidates = suggest_custom_base_model_candidates(
         "vllm", "gpt-4o", metadata, limit=5
     )
     assert candidates[0].base_model == "alibaba/qwen3-32b"
-    assert candidates[0].match_id == auto[0].match_id
+    assert candidates[0].match_id == profile.match_id
     assert all(c.base_model != "openai/gpt-4o" for c in candidates)
 
-    matched_id, match_source = compute_stored_auto_match("vllm", "gpt-4o", metadata)
+    assignment = compute_stored_auto_match("vllm", "gpt-4o", metadata)
     facts = resolve_catalog_row_facts(
         metadata,
         organization_id="org-1",
         model_provider="vllm",
         model_name="gpt-4o",
-        matched_model_id=matched_id,
-        match_source=match_source,
+        matched_model_id=assignment.matched_model_id,
+        match_source=assignment.match_source,
     )
     assert facts.supports_reasoning is True
     assert facts.reasoning_levels != (ReasoningLevel.OFF,)
@@ -120,9 +118,9 @@ def test_vllm_recognized_root_takes_precedence_over_compatibility_alias() -> Non
 def test_vllm_unrecognized_local_root_falls_back_to_served_model_name() -> None:
     metadata = {"id": "qwen3-32b", "root": "/models/v2"}
 
-    auto = resolve_auto_model_match("vllm", "qwen3-32b", metadata)
-    assert auto is not None
-    assert auto[0].base_model == "alibaba/qwen3-32b"
+    profile = resolve_auto_model_match("vllm", "qwen3-32b", metadata)
+    assert profile is not None
+    assert profile.base_model == "alibaba/qwen3-32b"
 
 
 _SUGGESTION_MATCH_BATTERY: tuple[tuple[str, str, str | None], ...] = (
@@ -482,7 +480,7 @@ def test_candidates_are_ranked_and_bounded() -> None:
     assert candidates[0].provider_slug is not None
     auto = resolve_auto_model_match("vllm", "Qwen/Qwen3-32B", {"id": "Qwen/Qwen3-32B"})
     assert auto is not None
-    assert auto[0].match_id == candidates[0].match_id
+    assert auto.match_id == candidates[0].match_id
 
 
 def test_first_party_base_models_inferred_and_ranked_above_resellers() -> None:
@@ -511,8 +509,7 @@ def test_first_party_base_models_inferred_and_ranked_above_resellers() -> None:
 
     dated = resolve_auto_model_match("litellm", "claude-haiku-4-5-20251001", {})
     assert dated is not None
-    assert dated[0].provider_slug == "anthropic"
-    assert dated[1] == "origin_lab"
+    assert dated.provider_slug == "anthropic"
 
 
 def test_top_suggestion_and_provider_search_query() -> None:
@@ -522,9 +519,9 @@ def test_top_suggestion_and_provider_search_query() -> None:
         {"id": "anthropic/claude-sonnet-4.6"},
     )
     assert auto is not None
-    assert auto[0].base_model == "anthropic/claude-sonnet-4-6"
-    assert auto[0].provider_slug == "openrouter"
-    assert auto[0].price is not None
+    assert auto.base_model == "anthropic/claude-sonnet-4-6"
+    assert auto.provider_slug == "openrouter"
+    assert auto.price is not None
 
     bedrock_hits = suggest_custom_base_model_candidates(
         "custom-model-provider",
@@ -701,30 +698,28 @@ def test_resolution_chain_synthetic_name_shapes_and_tiers(
     expected_tier: str,
     expected_slug: str | None,
 ) -> None:
-    resolution = compute_auto_model_match(
+    del expected_tier
+    profile = compute_auto_model_match(
         metadata,
         model_provider=provider,
         model_name=model_name,
     )
-    assert resolution.tier == expected_tier
     if expected_slug is None:
-        assert resolution.profile is None
-        assert resolution.source == "none"
+        assert profile is None
     else:
-        assert resolution.profile is not None
-        assert resolution.source == "auto"
-        assert resolution.profile.provider_slug == expected_slug
+        assert profile is not None
+        assert profile.provider_slug == expected_slug
 
 
 def test_auto_match_never_picks_arbitrary_reseller() -> None:
     # A model served only by Tier 3 resellers (no origin lab or reference host) stays unmatched.
-    resolution = compute_auto_model_match(
+    profile = compute_auto_model_match(
         {},
         model_provider="litellm",
         model_name="deepseek-v4-flash",
     )
-    if resolution.profile is not None:
-        assert resolution.profile.provider_slug in {
+    if profile is not None:
+        assert profile.provider_slug in {
             "deepseek",
             "openrouter",
             "amazon-bedrock",
@@ -758,7 +753,7 @@ def test_stable_override_key_survives_provider_model_id_churn_and_leaves_broken_
     assert churned.base_model == "anthropic/claude-opus-4-6"
 
     # Option B: when a user override target disappears from the snapshot, keep the row
-    # unpriced (no read-time auto-match) and flag override_unavailable=True.
+    # unpriced (no read-time auto-match) with state=UNAVAILABLE.
     dropped_user = resolve_catalog_model_match(
         organization_id="org-1",
         model_provider="litellm",
@@ -766,9 +761,7 @@ def test_stable_override_key_survives_provider_model_id_churn_and_leaves_broken_
         matched_model_id="retired-provider|anthropic/claude-opus-4-6|gone-id",
         match_source="user",
     )
-    assert dropped_user.override_unavailable is True
-    assert dropped_user.source == "user"
-    assert dropped_user.tier == "unmatched"
+    assert dropped_user.state == CatalogMatchState.UNAVAILABLE
     assert dropped_user.profile is None
 
     # A stale stored auto-match waits for startup/refresh sync and does not auto-match on read.
@@ -779,8 +772,7 @@ def test_stable_override_key_survives_provider_model_id_churn_and_leaves_broken_
         matched_model_id="retired-provider|anthropic/claude-opus-4-6|gone-id",
         match_source="auto",
     )
-    assert dropped_auto.override_unavailable is False
-    assert dropped_auto.source == "none"
+    assert dropped_auto.state == CatalogMatchState.UNMATCHED
     assert dropped_auto.profile is None
 
     # Unmatched (None, None) never auto-matches on read.
@@ -792,15 +784,15 @@ def test_stable_override_key_survives_provider_model_id_churn_and_leaves_broken_
         match_source=None,
     )
     assert unmatched_read.profile is None
-    assert unmatched_read.source == "none"
+    assert unmatched_read.state == CatalogMatchState.UNMATCHED
 
 
 def test_resolve_catalog_row_facts_uses_stored_match_overrides_clears_and_embedding_pricing() -> (
     None
 ):
     # Stored auto-match applies origin-lab pricing immediately while server limit wins.
-    matched_id, match_source = compute_stored_auto_match("vllm", "gpt-5.4", {})
-    assert match_source == "auto"
+    assignment = compute_stored_auto_match("vllm", "gpt-5.4", {})
+    assert assignment.match_source == "auto"
     auto_facts = resolve_catalog_row_facts(
         {
             "id": "gpt-5.4",
@@ -811,8 +803,8 @@ def test_resolve_catalog_row_facts_uses_stored_match_overrides_clears_and_embedd
         organization_id="org-1",
         model_provider="vllm",
         model_name="gpt-5.4",
-        matched_model_id=matched_id,
-        match_source=match_source,
+        matched_model_id=assignment.matched_model_id,
+        match_source=assignment.match_source,
     )
     openai_profile = resolve_match_target_profile("openai:gpt-5.4")
     assert openai_profile is not None and openai_profile.price is not None
@@ -863,16 +855,17 @@ def test_resolve_catalog_row_facts_uses_stored_match_overrides_clears_and_embedd
     assert vanished.price_rates is None
     assert vanished.target_model_name is None
 
-    # Embedding entries with input-only rates are priceable and compute non-null USD cost.
-    emb_matched_id, emb_source = compute_stored_auto_match(
+    # Embedding entries with input-only rates are priceable via effective_profile_price_rates.
+    emb_assignment = compute_stored_auto_match(
         "litellm", "text-embedding-3-small", {"mode": "embedding"}
     )
-    assert emb_matched_id is not None and emb_source == "auto"
-    emb_profile = resolve_match_target_profile(emb_matched_id)
+    assert emb_assignment.matched_model_id is not None
+    assert emb_assignment.match_source == "auto"
+    emb_profile = resolve_match_target_profile(emb_assignment.matched_model_id)
     assert emb_profile is not None and emb_profile.facts.type == "embedding"
     assert emb_profile.price is not None
-    assert is_priceable_rates(emb_profile.price, model_type="embedding") is True
-    assert is_priceable_rates(emb_profile.price, model_type="chat") is False
+    assert effective_profile_price_rates(emb_profile) is not None
+    assert is_priceable_rates(emb_profile.price) is False
     emb_candidate = candidate_from_profile(emb_profile)
     assert emb_candidate.input_cost_per_token is not None
     assert emb_candidate.output_cost_per_token is None
@@ -881,8 +874,8 @@ def test_resolve_catalog_row_facts_uses_stored_match_overrides_clears_and_embedd
         organization_id="org-1",
         model_provider="litellm",
         model_name="text-embedding-3-small",
-        matched_model_id=emb_matched_id,
-        match_source=emb_source,
+        matched_model_id=emb_assignment.matched_model_id,
+        match_source=emb_assignment.match_source,
     )
     assert emb_facts.price_rates is not None
     emb_cost = cost_at_catalog_rates(
@@ -1002,7 +995,12 @@ def test_separate_reasoning_token_rate_prices_reasoning_tokens_at_own_rate() -> 
     assert profile is not None
     assert profile.price is not None
     assert "output_cost_per_reasoning_token" in profile.price
-    assert is_priceable_rates(profile.price, model_type=profile.facts.type) is True
+    assert is_priceable_rates(profile.price) is True
+    candidate = candidate_from_profile(profile)
+    assert (
+        candidate.output_cost_per_reasoning_token
+        == profile.price["output_cost_per_reasoning_token"]
+    )
 
     facts = resolve_catalog_row_facts(
         {"id": "qwen-plus"},
@@ -1108,8 +1106,8 @@ def test_embedding_and_chat_modalities_are_isolated() -> None:
         {"id": "Qwen/Qwen3-Embedding-8B", "mode": "embedding"},
     )
     assert auto_emb is not None
-    assert auto_emb[0].base_model == "alibaba/qwen3-embedding-8b"
-    assert auto_emb[0].facts.type == "embedding"
+    assert auto_emb.base_model == "alibaba/qwen3-embedding-8b"
+    assert auto_emb.facts.type == "embedding"
 
     embedding_search = suggest_custom_base_model_candidates(
         "vllm",
@@ -1208,7 +1206,6 @@ def test_embedding_and_chat_modalities_are_isolated() -> None:
                 "max_input_tokens": None,
                 "max_output_tokens": None,
                 "reasoning_levels": None,
-                "default_reasoning_level": None,
             },
             id="unmapped-empty-facts",
         ),
@@ -1441,19 +1438,6 @@ async def test_enrich_discovered_ollama_models_merges_api_show(
     assert plain_facts.reasoning_levels == (ReasoningLevel.OFF,)
 
     from tracecat.agent.catalog.server_facts import decode_ollama_facts
-    from tracecat.agent.gateway_reasoning import (
-        send_reasoning_level_as_provider_parameter,
-    )
-
-    # Gateway omits ``think`` when Ollama discovery reported no thinking capability.
-    request_data: dict[str, object] = {"reasoning_effort": "high"}
-    send_reasoning_level_as_provider_parameter(
-        request_data,
-        "ollama/llama3:8b",
-        model_facts=plain_facts,
-    )
-    assert "think" not in request_data
-    assert "reasoning_effort" not in request_data
 
     # Genuinely unknown capabilities (no ``capabilities`` list) keep reasoning_levels=None.
     unknown_facts = decode_ollama_facts({"model_info": {"llama.context_length": 8192}})

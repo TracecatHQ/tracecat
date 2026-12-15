@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from tracecat.agent.catalog.bundled import (
     read_platform_catalog_document,
 )
+from tracecat.agent.catalog.match_service import AgentCatalogMatchService
 from tracecat.agent.catalog.service import AgentCatalogService, PlatformCatalogEntry
 from tracecat.db.engine import get_async_session_bypass_rls_context_manager
 
@@ -68,7 +69,10 @@ async def load_platform_catalog_on_startup() -> None:
             upserted = await service.upsert_platform_catalog(
                 get_platform_catalog_models()
             )
-            synced = await service.sync_auto_matched_org_rows()
+            match_service = AgentCatalogMatchService(session=session)
+            synced = await match_service.sync_auto_matched_org_rows()
+            if synced:
+                await session.commit()
             logger.info(
                 f"Platform catalog loaded: {upserted} models upserted, "
                 f"{synced} org model matches synced"

@@ -9,11 +9,9 @@ from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.logger import logger
 
 REASONING_LEVELS_METADATA_KEY = "reasoning_levels"
-DEFAULT_REASONING_LEVEL_METADATA_KEY = "default_reasoning_level"
 DEFAULT_REASONING_EFFORT = ReasoningLevel.MEDIUM
 
 _REASONING_LEVELS_ADAPTER = TypeAdapter(tuple[ReasoningLevel, ...])
-_REASONING_LEVEL_ADAPTER = TypeAdapter(ReasoningLevel)
 _LEVEL_ORDER = {level: rank for rank, level in enumerate(ReasoningLevel)}
 # Bedrock ARNs whose resource names the model they run.
 _BEDROCK_ARN_MODEL_RESOURCES = (":foundation-model/", ":inference-profile/")
@@ -132,15 +130,6 @@ def read_reasoning_levels(
         metadata, REASONING_LEVELS_METADATA_KEY, _REASONING_LEVELS_ADAPTER
     )
     return levels or None
-
-
-def read_default_reasoning_level(
-    metadata: Mapping[str, Any] | None,
-) -> ReasoningLevel | None:
-    """Return the level a catalog row's model runs at by default, or ``None`` if unknown."""
-    return _read_metadata(
-        metadata, DEFAULT_REASONING_LEVEL_METADATA_KEY, _REASONING_LEVEL_ADAPTER
-    )
 
 
 def _read_metadata[T](

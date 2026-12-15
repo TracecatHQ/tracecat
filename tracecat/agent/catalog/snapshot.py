@@ -6,7 +6,7 @@ import functools
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import orjson
 from pydantic import BaseModel, ConfigDict
@@ -83,6 +83,127 @@ class ResolvedModelProfile:
 
 _CONDITIONAL_PRICE_KEYS = frozenset({"schedule", "input_image_rates", "thinking_rates"})
 MATCHABLE_MODEL_TYPES = frozenset({"chat", "embedding"})
+_LAB_TO_PROVIDER_SLUG: dict[str, str] = {
+    "amazon": "amazon-bedrock",
+    "microsoft": "azure",
+    "fireworks": "fireworks-ai",
+    "together": "togetherai",
+}
+_ROW_PROVIDER_TO_SLUGS: dict[str, frozenset[str]] = {
+    "openrouter": frozenset({"openrouter"}),
+    "bedrock": frozenset({"amazon-bedrock"}),
+    "vertex_ai": frozenset({"google-vertex", "google-vertex-anthropic"}),
+    "azure_ai": frozenset({"azure"}),
+    "azure_openai": frozenset({"azure"}),
+    "anthropic": frozenset({"anthropic"}),
+    "openai": frozenset({"openai"}),
+    "gemini": frozenset({"google"}),
+    "mistral": frozenset({"mistral"}),
+}
+REFERENCE_HOST_SLUGS: tuple[str, ...] = (
+    "openrouter",
+    "amazon-bedrock",
+    "google-vertex",
+    "google-vertex-anthropic",
+    "azure",
+)
+_REFERENCE_HOST_RANK: dict[str, int] = {
+    slug: idx for idx, slug in enumerate(REFERENCE_HOST_SLUGS)
+}
+EXACT_PROVIDER_TIER = 0
+ORIGIN_LAB_TIER = 1
+REFERENCE_HOST_TIER = 2
+RESELLER_TIER = 3
+
+
+class ProviderRank(NamedTuple):
+    """Unified provider-tier ranking shared across auto-match, search, and override fallback."""
+
+    is_reseller: int
+    pricing_tier: int
+    provider_tier: int
+    ref_host_rank: int
+    exact_model_id: int
+    provider_slug: str
+    provider_model_id: str
+
+
+def effective_profile_price_rates(
+    profile: ResolvedModelProfile,
+) -> dict[str, float] | None:
+    """Return priceable per-token rates for ``profile`` (embedding input-only sets output=0)."""
+    if not profile.price:
+        return None
+    rates = dict(profile.price)
+    if profile.facts.type == "embedding" and "output_cost_per_token" not in rates:
+        rates["output_cost_per_token"] = 0.0
+    return rates if is_priceable_rates(rates) else None
+
+
+def provider_tier(
+    profile_slug: str | None,
+    *,
+    base_model: str | None,
+    row_provider: str | None = None,
+) -> int:
+    """Structural provider tier shared by picker ranking, search, and auto-match.
+
+    0 = exact provider match (e.g. OpenRouter row -> openrouter)
+    1 = origin lab (e.g. anthropic/* -> anthropic, openai/* -> openai)
+    2 = reference hosts (openrouter, amazon-bedrock, google-vertex*, azure)
+    3 = other resellers (manual override only; never auto-applied)
+    """
+    if not profile_slug:
+        return RESELLER_TIER
+    if row_provider and profile_slug in _ROW_PROVIDER_TO_SLUGS.get(
+        row_provider, frozenset()
+    ):
+        return EXACT_PROVIDER_TIER
+    if base_model:
+        lab = base_model.partition("/")[0]
+        canonical = _LAB_TO_PROVIDER_SLUG.get(lab, lab)
+        if profile_slug == canonical:
+            return ORIGIN_LAB_TIER
+    if profile_slug in _REFERENCE_HOST_RANK:
+        return REFERENCE_HOST_TIER
+    return RESELLER_TIER
+
+
+def provider_rank(
+    profile: ResolvedModelProfile,
+    *,
+    row_provider: str | None = None,
+    raw_model_name: str | None = None,
+) -> ProviderRank:
+    """Rank ``profile`` by provider tier, priceability, reference-host order, and ID."""
+    slug = profile.provider_slug or ""
+    tier = provider_tier(
+        profile.provider_slug,
+        base_model=profile.base_model,
+        row_provider=row_provider,
+    )
+    if effective_profile_price_rates(profile) is not None:
+        pricing_tier = 0
+    elif profile.provider_slug is not None:
+        pricing_tier = 1
+    else:
+        pricing_tier = 2
+    exact_id = (
+        0
+        if raw_model_name
+        and profile.provider_model_id
+        and profile.provider_model_id.lower() == raw_model_name.lower()
+        else 1
+    )
+    return ProviderRank(
+        is_reseller=0 if tier <= REFERENCE_HOST_TIER else 1,
+        pricing_tier=pricing_tier,
+        provider_tier=tier,
+        ref_host_rank=_REFERENCE_HOST_RANK.get(slug, len(REFERENCE_HOST_SLUGS)),
+        exact_model_id=exact_id,
+        provider_slug=slug,
+        provider_model_id=profile.provider_model_id or profile.base_model or "",
+    )
 
 
 def max_input_tokens(facts: ModelFacts) -> int | None:
@@ -114,7 +235,6 @@ def catalog_facts_from_model_facts(
         supports_reasoning=facts.supports_reasoning,
         supports_vision=has_image_input_modality(facts.input_modalities),
         reasoning_levels=facts.reasoning_levels,
-        default_reasoning_level=facts.default_reasoning_level,
         target_model_name=target_model_name,
         price_rates=dict(price_rates) if price_rates else None,
     )
@@ -133,8 +253,6 @@ def catalog_facts_to_metadata(facts: CatalogModelFacts) -> dict[str, Any]:
         metadata["supports_vision"] = facts.supports_vision
     if facts.reasoning_levels is not None:
         metadata["reasoning_levels"] = [level.value for level in facts.reasoning_levels]
-    if facts.default_reasoning_level is not None:
-        metadata["default_reasoning_level"] = facts.default_reasoning_level.value
     return metadata
 
 
@@ -378,13 +496,7 @@ def _lookup_provider_by_base_model(
     ]
     if not candidates:
         return None
-    candidates.sort(
-        key=lambda p: (
-            0 if is_priceable_rates(p.price, model_type=p.facts.type) else 1,
-            len(p.provider_model_id or ""),
-            p.provider_model_id or "",
-        )
-    )
+    candidates.sort(key=lambda p: (provider_rank(p), len(p.provider_model_id or "")))
     return candidates[0]
 
 

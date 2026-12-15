@@ -9,18 +9,20 @@ from pydantic import (
     Field,
     PrivateAttr,
     computed_field,
-    field_validator,
     model_validator,
 )
 
 from tracecat.agent.catalog.custom_matching import candidate_from_profile
-from tracecat.agent.catalog.enums import ReasoningLevel
+from tracecat.agent.catalog.enums import (
+    CatalogMatchSource,
+    CatalogMatchState,
+    ReasoningLevel,
+)
 from tracecat.agent.catalog.lifecycle import read_platform_model_lifecycle
 from tracecat.agent.catalog.model_lookup import get_context_window_warning
 from tracecat.agent.catalog.reasoning import effective_default_reasoning_level
 from tracecat.agent.catalog.server_facts import (
     CatalogModelMatchResolution,
-    MatchSource,
     resolve_catalog_model_match,
     resolve_catalog_row_facts,
 )
@@ -52,14 +54,9 @@ class AgentCatalogRead(BaseModel):
     model_name: str
     model_metadata: dict[str, Any] | None
     matched_model_id: str | None = Field(default=None)
-    match_source: MatchSource = Field(default="none")
+    match_source: CatalogMatchSource | None = Field(default=None)
     _cached_resolution: CatalogModelMatchResolution | None = PrivateAttr(default=None)
     _cached_facts: CatalogModelFacts | None = PrivateAttr(default=None)
-
-    @field_validator("match_source", mode="before")
-    @classmethod
-    def _coerce_null_match_source(cls, value: object) -> object:
-        return "none" if value is None else value
 
     def _resolved_match(self) -> CatalogModelMatchResolution:
         if self._cached_resolution is None:
@@ -68,7 +65,7 @@ class AgentCatalogRead(BaseModel):
                 model_provider=self.model_provider,
                 model_name=self.model_name,
                 matched_model_id=self.matched_model_id,
-                match_source=None if self.match_source == "none" else self.match_source,
+                match_source=self.match_source,
             )
         return self._cached_resolution
 
@@ -80,8 +77,7 @@ class AgentCatalogRead(BaseModel):
                 model_provider=self.model_provider,
                 model_name=self.model_name,
                 matched_model_id=self.matched_model_id,
-                match_source=None if self.match_source == "none" else self.match_source,
-                resolution=self._resolved_match(),
+                match_source=self.match_source,
             )
         return self._cached_facts
 
@@ -132,9 +128,9 @@ class AgentCatalogRead(BaseModel):
 
     @computed_field
     @property
-    def override_unavailable(self) -> bool:
-        """True when a stored user override is no longer in the bundled catalog."""
-        return self._resolved_match().override_unavailable
+    def match_state(self) -> CatalogMatchState:
+        """Derived match state (``auto``, ``user``, ``cleared``, ``unavailable``, ``unmatched``)."""
+        return self._resolved_match().state
 
 
 class CatalogModelMatchRead(BaseModel):
@@ -144,9 +140,7 @@ class CatalogModelMatchRead(BaseModel):
     model_provider: str
     model_name: str
     matched_model_id: str | None = Field(default=None)
-    match_source: MatchSource = Field(default="none")
-    cleared_by_user: bool = Field(default=False)
-    override_unavailable: bool = Field(default=False)
+    match_state: CatalogMatchState = Field(default=CatalogMatchState.UNMATCHED)
     matched_entry: ModelMatchCandidateRead | None = Field(default=None)
     suggestions: list[ModelMatchCandidateRead] = Field(default_factory=list)
 

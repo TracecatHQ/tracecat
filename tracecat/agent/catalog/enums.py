@@ -18,3 +18,13 @@ class CatalogMatchSource(StrEnum):
 
     AUTO = "auto"
     USER = "user"
+
+
+class CatalogMatchState(StrEnum):
+    """Derived API/display state of an org-scoped catalog row's bundled match."""
+
+    AUTO = "auto"
+    USER = "user"
+    CLEARED = "cleared"
+    UNAVAILABLE = "unavailable"
+    UNMATCHED = "unmatched"

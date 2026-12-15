@@ -29,6 +29,7 @@ from tests.unit.test_agent_llm_proxy import (
 )
 from tracecat.agent import llm as llm_module
 from tracecat.agent import metrics as agent_metrics
+from tracecat.agent.catalog.enums import CatalogMatchSource
 from tracecat.agent.gateway import TracecatCallbackHandler, user_api_key_auth
 from tracecat.agent.preset.types import AgentPresetVersionRef
 from tracecat.agent.sandbox.llm_proxy import LLMRoute
@@ -1461,7 +1462,7 @@ async def test_custom_model_match_pricing_lifecycle_and_provider_rates(
 
     # 2. Stored match (openai:gpt-5.4) prices both base tier and long-context tier (>272k).
     custom_row.matched_model_id = openai_profile.stored_override_key
-    custom_row.match_source = "user"
+    custom_row.match_source = CatalogMatchSource.USER
     await session.commit()
 
     await record_llm_usage(
@@ -1516,7 +1517,7 @@ async def test_custom_model_match_pricing_lifecycle_and_provider_rates(
 
     # 4. Clearing the match stops pricing new calls while keeping past ledger rows intact.
     custom_row.matched_model_id = None
-    custom_row.match_source = "user"
+    custom_row.match_source = CatalogMatchSource.USER
     await session.commit()
 
     await record_llm_usage(

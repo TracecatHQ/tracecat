@@ -1526,8 +1526,14 @@ export const $AgentCatalogRead = {
       title: "Matched Model Id",
     },
     match_source: {
-      $ref: "#/components/schemas/MatchSource",
-      default: "none",
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CatalogMatchSource",
+        },
+        {
+          type: "null",
+        },
+      ],
     },
     lifecycle: {
       anyOf: [
@@ -1591,11 +1597,10 @@ export const $AgentCatalogRead = {
         "Effective active bundled match (user override or stored auto match) for an org row.",
       readOnly: true,
     },
-    override_unavailable: {
-      type: "boolean",
-      title: "Override Unavailable",
+    match_state: {
+      $ref: "#/components/schemas/CatalogMatchState",
       description:
-        "True when a stored user override is no longer in the bundled catalog.",
+        "Derived match state (``auto``, ``user``, ``cleared``, ``unavailable``, ``unmatched``).",
       readOnly: true,
     },
   },
@@ -1612,7 +1617,7 @@ export const $AgentCatalogRead = {
     "default_reasoning_level",
     "context_window_warning",
     "matched_entry",
-    "override_unavailable",
+    "match_state",
   ],
   title: "AgentCatalogRead",
   description: "Single catalog model entry.",
@@ -18963,6 +18968,22 @@ export const $CatalogMappingSelection = {
     "User-selected target catalog row for one source catalog reference.",
 } as const
 
+export const $CatalogMatchSource = {
+  type: "string",
+  enum: ["auto", "user"],
+  title: "CatalogMatchSource",
+  description:
+    "Stored provenance of an org-scoped catalog row's bundled model match.",
+} as const
+
+export const $CatalogMatchState = {
+  type: "string",
+  enum: ["auto", "user", "cleared", "unavailable", "unmatched"],
+  title: "CatalogMatchState",
+  description:
+    "Derived API/display state of an org-scoped catalog row's bundled match.",
+} as const
+
 export const $CatalogModelMatchRead = {
   properties: {
     catalog_id: {
@@ -18989,19 +19010,9 @@ export const $CatalogModelMatchRead = {
       ],
       title: "Matched Model Id",
     },
-    match_source: {
-      $ref: "#/components/schemas/MatchSource",
-      default: "none",
-    },
-    cleared_by_user: {
-      type: "boolean",
-      title: "Cleared By User",
-      default: false,
-    },
-    override_unavailable: {
-      type: "boolean",
-      title: "Override Unavailable",
-      default: false,
+    match_state: {
+      $ref: "#/components/schemas/CatalogMatchState",
+      default: "unmatched",
     },
     matched_entry: {
       anyOf: [
@@ -34099,11 +34110,6 @@ export const $ManagedWorkspaceRead = {
   description: "A workspace an FDE can assign as a target.",
 } as const
 
-export const $MatchSource = {
-  type: "string",
-  enum: ["user", "auto", "none"],
-} as const
-
 export const $McpIntegrationMappingAffectedPreset = {
   properties: {
     preset_slug: {
@@ -34934,6 +34940,17 @@ export const $ModelMatchCandidateRead = {
         },
       ],
       title: "Output Cost Per Token",
+    },
+    output_cost_per_reasoning_token: {
+      anyOf: [
+        {
+          type: "number",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Output Cost Per Reasoning Token",
     },
     has_long_context_pricing: {
       type: "boolean",
@@ -63008,8 +63025,14 @@ export const $WorkspaceAgentModelCandidate = {
       title: "Matched Model Id",
     },
     match_source: {
-      $ref: "#/components/schemas/MatchSource",
-      default: "none",
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CatalogMatchSource",
+        },
+        {
+          type: "null",
+        },
+      ],
     },
     custom_provider_name: {
       anyOf: [
@@ -63084,11 +63107,10 @@ export const $WorkspaceAgentModelCandidate = {
         "Effective active bundled match (user override or stored auto match) for an org row.",
       readOnly: true,
     },
-    override_unavailable: {
-      type: "boolean",
-      title: "Override Unavailable",
+    match_state: {
+      $ref: "#/components/schemas/CatalogMatchState",
       description:
-        "True when a stored user override is no longer in the bundled catalog.",
+        "Derived match state (``auto``, ``user``, ``cleared``, ``unavailable``, ``unmatched``).",
       readOnly: true,
     },
   },
@@ -63105,7 +63127,7 @@ export const $WorkspaceAgentModelCandidate = {
     "default_reasoning_level",
     "context_window_warning",
     "matched_entry",
-    "override_unavailable",
+    "match_state",
   ],
   title: "WorkspaceAgentModelCandidate",
   description:
@@ -63219,8 +63241,14 @@ export const $WorkspaceAgentModelRead = {
       title: "Matched Model Id",
     },
     match_source: {
-      $ref: "#/components/schemas/MatchSource",
-      default: "none",
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CatalogMatchSource",
+        },
+        {
+          type: "null",
+        },
+      ],
     },
     custom_provider_name: {
       anyOf: [
@@ -63306,11 +63334,10 @@ export const $WorkspaceAgentModelRead = {
         "Effective active bundled match (user override or stored auto match) for an org row.",
       readOnly: true,
     },
-    override_unavailable: {
-      type: "boolean",
-      title: "Override Unavailable",
+    match_state: {
+      $ref: "#/components/schemas/CatalogMatchState",
       description:
-        "True when a stored user override is no longer in the bundled catalog.",
+        "Derived match state (``auto``, ``user``, ``cleared``, ``unavailable``, ``unmatched``).",
       readOnly: true,
     },
   },
@@ -63327,7 +63354,7 @@ export const $WorkspaceAgentModelRead = {
     "default_reasoning_level",
     "context_window_warning",
     "matched_entry",
-    "override_unavailable",
+    "match_state",
   ],
   title: "WorkspaceAgentModelRead",
   description:

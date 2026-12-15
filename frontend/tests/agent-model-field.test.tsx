@@ -27,8 +27,8 @@ const models = [
     default_reasoning_level: "medium" as const,
     context_window_warning: null,
     matched_entry: null,
-    match_source: "none" as const,
-    override_unavailable: false,
+    match_source: null,
+    match_state: "unmatched" as const,
   },
   {
     id: "catalog-two",
@@ -42,8 +42,8 @@ const models = [
     default_reasoning_level: "medium" as const,
     context_window_warning: null,
     matched_entry: null,
-    match_source: "none" as const,
-    override_unavailable: false,
+    match_source: null,
+    match_state: "unmatched" as const,
   },
 ]
 
@@ -123,8 +123,8 @@ it("matches a saved model without a catalog id against a custom source", () => {
         default_reasoning_level: "medium" as const,
         context_window_warning: null,
         matched_entry: null,
-        match_source: "none" as const,
-        override_unavailable: false,
+        match_source: null,
+        match_state: "unmatched" as const,
         custom_provider_name: "Synthetic source",
         custom_provider_base_url: "https://example.com/v1",
       },

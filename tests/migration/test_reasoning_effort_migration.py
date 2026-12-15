@@ -225,7 +225,6 @@ def test_reasoning_effort_backfill_and_bidirectional_trigger() -> None:
                 .all()
             )
             assert {
-                "ck_agent_catalog_match_source_valid",
                 "ck_agent_catalog_platform_no_match",
                 "ck_agent_catalog_match_state_valid",
             } <= check_names
@@ -267,7 +266,6 @@ def test_reasoning_effort_backfill_and_bidirectional_trigger() -> None:
                     (org_id, None, "auto"),
                     (org_id, "openai|openai/gpt-5.4|gpt-5.4", None),
                     (org_id, "   ", "user"),
-                    (org_id, "openai|openai/gpt-5.4|gpt-5.4", "manual"),
                 )
             ):
                 with pytest.raises(IntegrityError):
@@ -306,7 +304,6 @@ def test_reasoning_effort_backfill_and_bidirectional_trigger() -> None:
                     "WHERE table_schema = 'public' "
                     "AND table_name = 'agent_catalog' "
                     "AND constraint_name IN ("
-                    "  'ck_agent_catalog_match_source_valid',"
                     "  'ck_agent_catalog_platform_no_match',"
                     "  'ck_agent_catalog_match_state_valid'"
                     ")"

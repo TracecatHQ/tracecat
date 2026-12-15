@@ -250,7 +250,26 @@ async def _gateway_upstream(
     async def platform_facts(
         *, organization_id: object, selections: list[Any]
     ) -> list[CatalogModelFacts]:
+        from tracecat.agent.catalog.cloud_matching import is_cloud_catalog_provider
+        from tracecat.agent.catalog.server_facts import (
+            compute_stored_auto_match,
+            resolve_catalog_row_facts,
+        )
+
         del organization_id
+        merged_creds = {**_CREDENTIALS[provider], **(credentials or {})}
+        cred_meta = {
+            k: v
+            for k, v in {
+                "foundation_model_id": merged_creds.get("AWS_FOUNDATION_MODEL_ID"),
+                "inference_profile_id": merged_creds.get("AWS_INFERENCE_PROFILE_ID"),
+                "model_id": merged_creds.get("AWS_MODEL_ID")
+                or merged_creds.get("AZURE_MODEL_ID"),
+                "vertex_ai_model": merged_creds.get("VERTEX_AI_MODEL"),
+                "azure_ai_model_name": merged_creds.get("AZURE_AI_MODEL_NAME"),
+            }.items()
+            if v
+        }
         results: list[CatalogModelFacts] = []
         for selection in selections:
             row = next(
@@ -261,11 +280,24 @@ async def _gateway_upstream(
                 ),
                 None,
             )
-            results.append(
-                CatalogModelFacts.from_metadata(row["metadata"])
-                if row is not None
-                else CatalogModelFacts()
-            )
+            if row is not None:
+                results.append(CatalogModelFacts.from_metadata(row["metadata"]))
+            elif is_cloud_catalog_provider(selection.model_provider):
+                assignment = compute_stored_auto_match(
+                    selection.model_provider, selection.model_name, cred_meta
+                )
+                results.append(
+                    resolve_catalog_row_facts(
+                        cred_meta,
+                        organization_id="00000000-0000-0000-0000-000000000002",
+                        model_provider=selection.model_provider,
+                        model_name=selection.model_name,
+                        matched_model_id=assignment.matched_model_id,
+                        match_source=assignment.match_source,
+                    )
+                )
+            else:
+                results.append(CatalogModelFacts())
         return results
 
     monkeypatch.setattr(

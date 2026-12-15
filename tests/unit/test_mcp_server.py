@@ -16411,10 +16411,8 @@ async def test_agent_catalog_model_match_mcp_tools(
         catalog_id=catalog_id,
         model_provider="vllm",
         model_name="prod-qwen",
-        matched_model_id=None,
-        match_source="auto",
-        cleared_by_user=False,
-        override_unavailable=False,
+        matched_model_id="openrouter|alibaba/qwen3-32b|qwen/qwen3-32b",
+        match_state="auto",
         matched_entry=None,
         suggestions=[
             ModelMatchCandidateRead(
@@ -16459,7 +16457,7 @@ async def test_agent_catalog_model_match_mcp_tools(
     )
 
     fake_service = SimpleNamespace(
-        suggest_catalog_model_match=AsyncMock(return_value=suggestion),
+        get_catalog_model_match=AsyncMock(return_value=suggestion),
         set_catalog_model_match=AsyncMock(return_value=updated_manual),
         clear_catalog_model_match=AsyncMock(return_value=updated_cleared),
     )
@@ -16469,15 +16467,14 @@ async def test_agent_catalog_model_match_mcp_tools(
         mcp_server, "AgentCatalogMatchService", lambda *, session: fake_service
     )
 
-    got = await _tool(mcp_server.suggest_agent_catalog_model_match)(
+    got = await _tool(mcp_server.get_agent_catalog_model_match)(
         catalog_id=catalog_id, org_id=org_id, query="qwen3", limit=5
     )
     assert got.catalog_id == catalog_id
-    assert got.matched_model_id is None
-    assert got.match_source == "auto"
-    assert got.cleared_by_user is False
+    assert got.matched_model_id == "openrouter|alibaba/qwen3-32b|qwen/qwen3-32b"
+    assert got.match_state == "auto"
     assert got.suggestions[0].match_id == "deepinfra:Qwen/Qwen3-32B"
-    fake_service.suggest_catalog_model_match.assert_awaited_once_with(
+    fake_service.get_catalog_model_match.assert_awaited_once_with(
         org_id=org_id, catalog_id=catalog_id, query="qwen3", limit=5
     )
 

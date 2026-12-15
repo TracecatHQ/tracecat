@@ -25,10 +25,8 @@ from tracecat.agent.bedrock import (
     create_bedrock_client,
     resolve_profile_foundation_model_id,
 )
-from tracecat.agent.catalog.cloud_matching import (
-    AZURE_MODEL_ID_METADATA_KEY,
-    needs_bedrock_profile_resolution,
-)
+from tracecat.agent.catalog.cloud_matching import needs_bedrock_profile_resolution
+from tracecat.agent.catalog.types import AZURE_MODEL_ID_METADATA_KEY
 from tracecat.agent.gateway_credentials import get_org_provider_credentials
 from tracecat.auth.types import Role
 from tracecat.db.models import Workspace

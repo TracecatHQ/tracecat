@@ -9,10 +9,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 from tracecat.agent.catalog.enums import ReasoningLevel
-from tracecat.agent.catalog.reasoning import (
-    read_default_reasoning_level,
-    read_reasoning_levels,
-)
+from tracecat.agent.catalog.reasoning import read_reasoning_levels
 
 
 class ModelKey(NamedTuple):
@@ -120,19 +117,37 @@ class PlatformCatalogDocument(TypedDict):
 BEDROCK_FOUNDATION_MODEL_METADATA_KEY = "foundation_model_id"
 AZURE_MODEL_ID_METADATA_KEY = "azure_model_id"
 
-# Ordered metadata keys naming the underlying provider model for each cloud provider.
-# Resolved foundation / model IDs come first because ARNs and Azure deployments can be aliases.
+# Ordered metadata keys naming the underlying provider model for matching each provider.
+# Excludes derived ``base_model`` so stale enrichment never feeds back into matching.
 MODEL_REFERENCE_METADATA_KEYS: dict[str, tuple[str, ...]] = {
     "bedrock": (
-        BEDROCK_FOUNDATION_MODEL_METADATA_KEY,
-        "base_model",
         "inference_profile_id",
+        BEDROCK_FOUNDATION_MODEL_METADATA_KEY,
         "model_id",
     ),
-    "azure_openai": (AZURE_MODEL_ID_METADATA_KEY, "base_model"),
-    "azure_ai": ("azure_ai_model_name", "base_model"),
-    "vertex_ai": ("vertex_model", "base_model"),
+    "azure_openai": (AZURE_MODEL_ID_METADATA_KEY, "deployment_name"),
+    "azure_ai": ("azure_ai_model_name",),
+    "vertex_ai": ("vertex_model",),
 }
+_DEFAULT_MODEL_REFERENCE_KEYS: tuple[str, ...] = ("root", "id", "model_name")
+
+
+def model_references(
+    model_provider: str,
+    metadata: Mapping[str, Any] | None,
+    model_name: str | None = None,
+) -> list[str]:
+    """Return ordered, deduplicated non-empty model references for a catalog row."""
+    meta = metadata or {}
+    keys = MODEL_REFERENCE_METADATA_KEYS.get(
+        model_provider, _DEFAULT_MODEL_REFERENCE_KEYS
+    )
+    refs: list[str] = []
+    for raw in (*(meta.get(key) for key in keys), model_name):
+        if isinstance(raw, str) and (cleaned := raw.strip()):
+            refs.append(cleaned)
+    return list(dict.fromkeys(refs))
+
 
 # Standard LiteLLM-keyed fact columns written at discovery and preserved when enrichment fails.
 STANDARD_SERVER_FACT_KEYS: tuple[str, ...] = (
@@ -141,7 +156,6 @@ STANDARD_SERVER_FACT_KEYS: tuple[str, ...] = (
     "supports_reasoning",
     "supports_vision",
     "reasoning_levels",
-    "default_reasoning_level",
 )
 
 # Per-token pricing key prefixes stored on catalog metadata (base and ``_above_<N>k_tokens`` tiers).
@@ -184,6 +198,7 @@ class ModelMatchCandidateRead(BaseModel):
     score: float | None = Field(default=None)
     input_cost_per_token: float | None = Field(default=None)
     output_cost_per_token: float | None = Field(default=None)
+    output_cost_per_reasoning_token: float | None = Field(default=None)
     has_long_context_pricing: bool = Field(default=False)
     max_input_tokens: int | None = Field(default=None)
     max_output_tokens: int | None = Field(default=None)
@@ -203,7 +218,6 @@ class CatalogModelFacts:
     supports_reasoning: bool | None = None
     supports_vision: bool | None = None
     reasoning_levels: tuple[ReasoningLevel, ...] | None = None
-    default_reasoning_level: ReasoningLevel | None = None
     target_model_name: str | None = None
     """Provider model a cloud row reaches, or canonical base model for a confirmed match."""
     price_rates: Mapping[str, float] | None = None
@@ -223,5 +237,4 @@ class CatalogModelFacts:
             supports_reasoning=flag("supports_reasoning"),
             supports_vision=flag("supports_vision"),
             reasoning_levels=read_reasoning_levels(metadata),
-            default_reasoning_level=read_default_reasoning_level(metadata),
         )

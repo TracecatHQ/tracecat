@@ -14,7 +14,6 @@ from tracecat_registry.sdk.agents import ReasoningEffort
 from tracecat.agent.catalog import model_lookup, reasoning
 from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.catalog.reasoning import (
-    read_default_reasoning_level,
     read_reasoning_levels,
     resolve_reasoning_effort,
 )
@@ -133,9 +132,7 @@ def test_unset_reasoning_effort_defaults_to_medium_rounded_to_supported(
         SandboxAgentConfig(
             model_name="gpt-5", model_provider="openai", reasoning_effort=requested
         ),
-        CatalogModelFacts(
-            reasoning_levels=supported, default_reasoning_level=model_default
-        ),
+        CatalogModelFacts(reasoning_levels=supported),
     )
 
     assert config.reasoning_effort == expected
@@ -145,56 +142,27 @@ def test_unset_reasoning_effort_defaults_to_medium_rounded_to_supported(
     (
         "metadata",
         "expected_levels",
-        "expected_raw_default",
         "expected_effective_default",
     ),
     [
-        (None, None, None, MEDIUM),
-        ({}, None, None, MEDIUM),
-        ({"reasoning_levels": [], "default_reasoning_level": None}, None, None, MEDIUM),
-        (
-            {"reasoning_levels": ["unknown"], "default_reasoning_level": "unknown"},
-            None,
-            None,
-            MEDIUM,
-        ),
-        (
-            {"reasoning_levels": "high", "default_reasoning_level": ["high"]},
-            None,
-            None,
-            MEDIUM,
-        ),
-        (
-            {"reasoning_levels": ["off"], "default_reasoning_level": None},
-            (OFF,),
-            None,
-            OFF,
-        ),
-        (
-            {"reasoning_levels": ["off", "high"], "default_reasoning_level": "medium"},
-            (OFF, HIGH),
-            MEDIUM,
-            HIGH,
-        ),
-        (
-            {"reasoning_levels": ["low", "high"], "default_reasoning_level": "high"},
-            (LOW, HIGH),
-            HIGH,
-            LOW,
-        ),
+        (None, None, MEDIUM),
+        ({}, None, MEDIUM),
+        ({"reasoning_levels": []}, None, MEDIUM),
+        ({"reasoning_levels": ["unknown"]}, None, MEDIUM),
+        ({"reasoning_levels": "high"}, None, MEDIUM),
+        ({"reasoning_levels": ["off"]}, (OFF,), OFF),
+        ({"reasoning_levels": ["off", "high"]}, (OFF, HIGH), HIGH),
+        ({"reasoning_levels": ["low", "high"]}, (LOW, HIGH), LOW),
     ],
 )
 def test_read_catalog_reasoning_facts(
     metadata: dict[str, object] | None,
     expected_levels: tuple[ReasoningLevel, ...] | None,
-    expected_raw_default: ReasoningLevel | None,
     expected_effective_default: ReasoningLevel,
 ) -> None:
     assert read_reasoning_levels(metadata) == expected_levels
-    assert read_default_reasoning_level(metadata) == expected_raw_default
     facts = CatalogModelFacts.from_metadata(metadata)
     assert facts.reasoning_levels == expected_levels
-    assert facts.default_reasoning_level == expected_raw_default
     read = AgentCatalogRead(
         id=uuid.uuid4(),
         custom_provider_id=None,

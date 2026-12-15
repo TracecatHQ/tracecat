@@ -14,7 +14,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from tracecat import config as tracecat_config
 from tracecat.agent.catalog import cloud_resolution
 from tracecat.agent.catalog.cloud_matching import (
-    AZURE_MODEL_ID_METADATA_KEY,
     enrich_cloud_catalog_metadata,
     resolve_cloud_model_profile,
     strip_derived_catalog_facts,
@@ -24,7 +23,10 @@ from tracecat.agent.catalog.server_facts import (
     compute_stored_auto_match,
     resolve_catalog_row_facts,
 )
-from tracecat.agent.catalog.types import CatalogModelFacts
+from tracecat.agent.catalog.types import (
+    AZURE_MODEL_ID_METADATA_KEY,
+    CatalogModelFacts,
+)
 from tracecat.agent.gateway_credentials import org_credential_secret_name
 from tracecat.agent.usage.pricing import cost_at_catalog_rates
 from tracecat.agent.usage.types import LLMUsage
@@ -40,16 +42,14 @@ def _auto_matched_cloud_facts(
     *,
     model_name: str = "",
 ) -> CatalogModelFacts:
-    matched_id, match_source = compute_stored_auto_match(
-        model_provider, model_name, metadata
-    )
+    assignment = compute_stored_auto_match(model_provider, model_name, metadata)
     return resolve_catalog_row_facts(
         metadata,
         organization_id="org-1",
         model_provider=model_provider,
         model_name=model_name,
-        matched_model_id=matched_id,
-        match_source=match_source,
+        matched_model_id=assignment.matched_model_id,
+        match_source=assignment.match_source,
     )
 
 
@@ -62,7 +62,6 @@ def test_bedrock_regional_profile_uses_region_price_and_base_limits() -> None:
     assert eu["max_input_tokens"] > 0
     assert eu["max_output_tokens"] > 0
     assert "high" in eu["reasoning_levels"]
-    assert eu["default_reasoning_level"] == "high"
     # Cloud prices resolve live from the snapshot instead of being frozen in metadata.
     assert "input_cost_per_token" not in eu
 
@@ -437,14 +436,14 @@ def test_bedrock_us_gov_and_inference_profile_arn_and_stored_base_model_resolve(
     assert arn is not None
     assert arn.facts.reasoning_levels is not None
 
-    # Application inference profile ARN with stored base_model inherits reasoning levels.
+    # Application inference profile ARN with resolved foundation_model_id inherits reasoning levels.
     app_arn_facts = _auto_matched_cloud_facts(
         "bedrock",
         {
             "inference_profile_id": (
                 "arn:aws:bedrock:us-east-1:111111111111:application-inference-profile/abc123"
             ),
-            "base_model": "anthropic/claude-sonnet-4-6",
+            "foundation_model_id": "anthropic.claude-sonnet-4-6",
         },
     )
     assert app_arn_facts.reasoning_levels is not None

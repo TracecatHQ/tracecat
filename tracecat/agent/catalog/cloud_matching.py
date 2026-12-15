@@ -6,18 +6,16 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
-from tracecat.agent.bedrock import resolve_foundation_model_id
 from tracecat.agent.catalog.snapshot import (
     ResolvedModelProfile,
     catalog_metadata_from_facts,
     lookup_provider_profile,
-    non_empty_str,
 )
 from tracecat.agent.catalog.types import (
-    AZURE_MODEL_ID_METADATA_KEY,
     BEDROCK_FOUNDATION_MODEL_METADATA_KEY,
     STANDARD_SERVER_FACT_KEYS,
     TOKEN_RATE_METADATA_KEYS,
+    model_references,
 )
 
 # Metadata keys populated from a resolved models.dev profile (stripped on retarget).
@@ -75,18 +73,8 @@ def _resolve_bedrock_profile(
     model_name: str | None = None,
 ) -> ResolvedModelProfile | None:
     """Resolve a Bedrock row: regional profile first (for regional pricing), else foundation ID."""
-    candidates: list[str] = []
-    for raw in (
-        metadata.get("inference_profile_id"),
-        resolve_foundation_model_id(metadata),
-        metadata.get("model_id"),
-    ):
-        if value := non_empty_str(raw):
-            candidates.append(value)
-    if not candidates and (value := non_empty_str(model_name)):
-        candidates.append(value)
     expanded: list[str] = []
-    for candidate in candidates:
+    for candidate in model_references("bedrock", metadata, model_name):
         if arn_match := _BEDROCK_ARN_PROFILE_SUFFIX_RE.match(candidate):
             candidate = arn_match.group(1)
         expanded.append(candidate)
@@ -120,16 +108,13 @@ def _resolve_vertex_profile(
     *,
     model_name: str | None = None,
 ) -> ResolvedModelProfile | None:
-    vertex_model = non_empty_str(metadata.get("vertex_model")) or non_empty_str(
-        model_name
-    )
-    if vertex_model is None:
-        return None
-    candidates = _vertex_candidates(vertex_model)
-    for slug in ("google-vertex", "google-vertex-anthropic"):
-        for candidate in candidates:
-            if match := lookup_provider_profile(slug, candidate):
-                return match
+    refs = model_references("vertex_ai", metadata, model_name)
+    for ref in refs:
+        candidates = _vertex_candidates(ref)
+        for slug in ("google-vertex", "google-vertex-anthropic"):
+            for candidate in candidates:
+                if match := lookup_provider_profile(slug, candidate):
+                    return match
     return None
 
 
@@ -139,21 +124,7 @@ def _resolve_azure_profile(
     *,
     model_name: str | None = None,
 ) -> ResolvedModelProfile | None:
-    candidates: list[str] = []
-    if model_provider == "azure_ai":
-        if ref := non_empty_str(metadata.get("azure_ai_model_name")) or non_empty_str(
-            model_name
-        ):
-            candidates.append(ref)
-    elif model_provider == "azure_openai":
-        for raw in (
-            metadata.get(AZURE_MODEL_ID_METADATA_KEY),
-            metadata.get("deployment_name"),
-            model_name,
-        ):
-            if ref := non_empty_str(raw):
-                candidates.append(ref)
-    for candidate in dict.fromkeys(candidates):
+    for candidate in model_references(model_provider, metadata, model_name):
         if match := lookup_provider_profile("azure", candidate):
             return match
     return None

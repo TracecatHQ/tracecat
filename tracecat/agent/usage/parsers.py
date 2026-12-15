@@ -40,16 +40,13 @@ def usage_from_messages(usage: Mapping[str, Any]) -> LLMUsage:
 def usage_from_responses(usage: Mapping[str, Any]) -> LLMUsage:
     """OpenAI Responses usage; ``input_tokens`` includes cached tokens."""
     cache_read = _count(_details(usage, "input_tokens_details").get("cached_tokens"))
-    output = _count(usage.get("output_tokens"))
-    reasoning = min(
-        _count(_details(usage, "output_tokens_details").get("reasoning_tokens")),
-        output,
-    )
     return LLMUsage(
         input_tokens=max(_count(usage.get("input_tokens")) - cache_read, 0),
-        output_tokens=output,
+        output_tokens=_count(usage.get("output_tokens")),
         cache_read_tokens=cache_read,
-        reasoning_tokens=reasoning,
+        reasoning_tokens=_count(
+            _details(usage, "output_tokens_details").get("reasoning_tokens")
+        ),
     )
 
 
@@ -70,15 +67,12 @@ def usage_from_chat_completions(usage: Mapping[str, Any]) -> LLMUsage:
         or _count(details.get("cache_write_tokens"))
     )
     prompt = _count(usage.get("prompt_tokens"))
-    output = _count(usage.get("completion_tokens"))
-    reasoning = min(
-        _count(_details(usage, "completion_tokens_details").get("reasoning_tokens")),
-        output,
-    )
     return LLMUsage(
         input_tokens=max(prompt - cache_read - cache_write, 0),
-        output_tokens=output,
+        output_tokens=_count(usage.get("completion_tokens")),
         cache_read_tokens=cache_read,
         cache_write_tokens=cache_write,
-        reasoning_tokens=reasoning,
+        reasoning_tokens=_count(
+            _details(usage, "completion_tokens_details").get("reasoning_tokens")
+        ),
     )

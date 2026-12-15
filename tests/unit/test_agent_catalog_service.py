@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import orjson
 import pytest
+import sqlalchemy as sa
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -1498,11 +1499,11 @@ async def test_custom_model_match_lifecycle_and_refresh_preservation(
     # Read schema reflects the stored auto-match immediately without a confirmation step.
     or_read = AgentCatalogRead.model_validate(or_row)
     vllm_read = AgentCatalogRead.model_validate(vllm_row)
-    assert or_read.match_source == "auto"
+    assert or_read.match_state == "auto"
     assert or_read.matched_entry is not None
     assert or_read.matched_entry.base_model == "anthropic/claude-sonnet-4-6"
     assert or_read.matched_entry.provider_slug == "openrouter"
-    assert vllm_read.match_source == "auto"
+    assert vllm_read.match_state == "auto"
     assert vllm_read.matched_entry is not None
     assert vllm_read.matched_entry.base_model == "alibaba/qwen3-32b"
     assert vllm_read.matched_entry.provider_slug == "openrouter"
@@ -1520,8 +1521,8 @@ async def test_custom_model_match_lifecycle_and_refresh_preservation(
 
     match_service = AgentCatalogMatchService(session=session)
     with _acting_as(svc_organization.id):
-        # Suggest returns active auto-match + ranked provider-specific override options.
-        suggested = await match_service.suggest_catalog_model_match(
+        # Inspect returns active auto-match + ranked provider-specific override options.
+        suggested = await match_service.get_catalog_model_match(
             org_id=svc_organization.id,
             catalog_id=vllm_row.id,
             limit=5,
@@ -1529,14 +1530,13 @@ async def test_custom_model_match_lifecycle_and_refresh_preservation(
         assert (
             suggested.matched_model_id == "openrouter|alibaba/qwen3-32b|qwen/qwen3-32b"
         )
-        assert suggested.match_source == "auto"
-        assert suggested.cleared_by_user is False
+        assert suggested.match_state == "auto"
         assert suggested.matched_entry is not None
         assert len(suggested.suggestions) >= 1
         assert suggested.suggestions[0].base_model == "alibaba/qwen3-32b"
 
         # Query search finds any chat provider entry across the bundled catalog.
-        queried = await match_service.suggest_catalog_model_match(
+        queried = await match_service.get_catalog_model_match(
             org_id=svc_organization.id,
             catalog_id=vllm_row.id,
             query="amazon-bedrock qwen3-32b",
@@ -1595,7 +1595,7 @@ async def test_custom_model_match_lifecycle_and_refresh_preservation(
         assert cleared.matched_model_id is None
         assert cleared.match_source == "user"
         cleared_read = AgentCatalogRead.model_validate(cleared)
-        assert cleared_read.match_source == "user"
+        assert cleared_read.match_state == "cleared"
         assert cleared_read.matched_entry is None
         await session.commit()
 
@@ -1767,8 +1767,11 @@ async def test_custom_model_match_lifecycle_and_refresh_preservation(
     session.add_all([backfill_row, stale_auto_row, broken_user_row])
     await session.commit()
 
-    synced_count = await service.sync_auto_matched_org_rows()
+    synced_count = await match_service.sync_auto_matched_org_rows()
+    await session.commit()
     assert synced_count == 2
+    # Running sync again is a no-op once every valid auto row resolves cleanly.
+    assert await match_service.sync_auto_matched_org_rows() == 0
     await session.refresh(backfill_row)
     await session.refresh(stale_auto_row)
     await session.refresh(broken_user_row)
@@ -1785,7 +1788,7 @@ async def test_custom_model_match_lifecycle_and_refresh_preservation(
     assert broken_user_row.matched_model_id == "retired|anthropic/claude-opus-4-6|gone"
     assert broken_user_row.match_source == "user"
     broken_user_read = AgentCatalogRead.model_validate(broken_user_row)
-    assert broken_user_read.override_unavailable is True
+    assert broken_user_read.match_state == "unavailable"
     assert broken_user_read.matched_entry is None
     assert (
         or_row.matched_model_id == "anthropic|anthropic/claude-opus-4-6|claude-opus-4-6"
@@ -1793,6 +1796,41 @@ async def test_custom_model_match_lifecycle_and_refresh_preservation(
     assert or_row.match_source == "user"
     assert vllm_row.matched_model_id is None
     assert vllm_row.match_source == "user"
+
+    # Race guard: a concurrent user override committed between sync/apply read and write survives.
+    raced_row = AgentCatalog(
+        organization_id=svc_organization.id,
+        model_provider="litellm",
+        model_name="claude-sonnet-4-6-raced",
+        model_metadata={"id": "claude-sonnet-4-6"},
+        matched_model_id=None,
+        match_source=None,
+    )
+    session.add(raced_row)
+    await session.commit()
+
+    # Simulate a user override written concurrently in DB after the row was read in memory.
+    await session.execute(
+        sa.update(AgentCatalog)
+        .where(AgentCatalog.id == raced_row.id)
+        .values(
+            matched_model_id="anthropic|anthropic/claude-opus-4-6|claude-opus-4-6",
+            match_source="user",
+        )
+        .execution_options(synchronize_session=False)
+    )
+    await session.commit()
+    # In-memory raced_row still looks unmatched (match_source=None), yet apply_auto_match
+    # must NOT overwrite the user override committed in the DB.
+    assert raced_row.match_source is None
+    assert await match_service.apply_auto_match(raced_row) is None
+    await session.commit()
+    await session.refresh(raced_row)
+    assert (
+        raced_row.matched_model_id
+        == "anthropic|anthropic/claude-opus-4-6|claude-opus-4-6"
+    )
+    assert raced_row.match_source == "user"
 
     # Cleared row falls back to server-reported max_model_len and has no pricing.
     (cleared_facts, manual_facts) = await query_selected_model_facts(
@@ -1811,6 +1849,59 @@ async def test_custom_model_match_lifecycle_and_refresh_preservation(
     assert manual_facts.reasoning_levels is not None
     assert ReasoningLevel.HIGH in manual_facts.reasoning_levels
     assert manual_facts.price_rates is not None
+
+
+@pytest.mark.anyio
+async def test_sync_auto_matched_org_rows_preserves_concurrent_user_override(
+    session: AsyncSession,
+    svc_organization: Organization,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A user override committed between sync's SELECT and UPDATE is never overwritten."""
+    from tracecat.agent.catalog import match_service as match_service_mod
+
+    raced_row = AgentCatalog(
+        organization_id=svc_organization.id,
+        model_provider="litellm",
+        model_name="claude-sonnet-4-6",
+        model_metadata={},
+        matched_model_id=None,
+        match_source=None,
+    )
+    session.add(raced_row)
+    await session.commit()
+
+    real_to_thread = match_service_mod.asyncio.to_thread
+
+    async def _interleave_user_override(fn: Any, *args: Any, **kwargs: Any) -> Any:
+        updates = await real_to_thread(fn, *args, **kwargs)
+        # Simulate a concurrent admin setting a user override after sync's SELECT.
+        await session.execute(
+            sa.update(AgentCatalog)
+            .where(AgentCatalog.id == raced_row.id)
+            .values(
+                matched_model_id="anthropic|anthropic/claude-opus-4-6|claude-opus-4-6",
+                match_source="user",
+            )
+            .execution_options(synchronize_session=False)
+        )
+        await session.flush()
+        return updates
+
+    monkeypatch.setattr(
+        match_service_mod.asyncio, "to_thread", _interleave_user_override
+    )
+
+    match_service = AgentCatalogMatchService(session=session)
+    updated = await match_service.sync_auto_matched_org_rows()
+    await session.commit()
+    assert updated == 0
+    await session.refresh(raced_row)
+    assert (
+        raced_row.matched_model_id
+        == "anthropic|anthropic/claude-opus-4-6|claude-opus-4-6"
+    )
+    assert raced_row.match_source == "user"
 
 
 @pytest.mark.anyio

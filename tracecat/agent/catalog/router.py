@@ -264,7 +264,7 @@ async def get_catalog_model_match(
     assert role.organization_id is not None  # OrgUserRole guarantees this
     service = AgentCatalogMatchService(session=session)
     try:
-        return await service.suggest_catalog_model_match(
+        return await service.get_catalog_model_match(
             org_id=role.organization_id,
             catalog_id=catalog_id,
             query=query,

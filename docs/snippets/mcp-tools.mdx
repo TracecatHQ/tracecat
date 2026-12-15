@@ -1098,10 +1098,10 @@
   Creates an ephemeral session, triggers the agent workflow, and waits for the response. The agent has access to all tools configured on the preset and its skills.
 </ResponseField>
 
-<ResponseField name="suggest_agent_catalog_model_match" type="tool">
+<ResponseField name="get_agent_catalog_model_match" type="tool">
   Inspect an org catalog row's active match (override or auto) and override options.
 
-  Custom-provider and cloud catalog rows are auto-matched on a best-effort basis (exact cloud entry -> origin lab -> reference host); this tool returns the active match, its source (``auto``, ``user``, or ``none``), and ranked bundled candidates with estimated per-token rates so an admin can override the choice via ``set_agent_catalog_model_match``. Requires ``agent:read``.
+  Custom-provider and cloud catalog rows are auto-matched on a best-effort basis (exact cloud entry -> origin lab -> reference host); this tool returns the active match, its ``match_state`` (``auto``, ``user``, ``cleared``, ``unavailable``, or ``unmatched``), and ranked bundled candidates with estimated per-token rates so an admin can override the choice via ``set_agent_catalog_model_match``. Requires ``agent:read``.
 </ResponseField>
 
 <ResponseField name="set_agent_catalog_model_match" type="tool">

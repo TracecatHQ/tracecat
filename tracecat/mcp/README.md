@@ -681,6 +681,6 @@ can override any row to a specific bundled entry or clear it to record no
 estimated price; overrides are stored as stable keys separately from
 `model_metadata` and persist across refreshes and snapshot updates.
 
-- `suggest_agent_catalog_model_match(catalog_id, org_id=None, query=None, limit=20)` returns the row's active match (`matched_entry`, `match_source`, `cleared_by_user`, `override_unavailable`) and ranked modality-matched bundled candidates with estimated per-token rates; needs `agent:read`
+- `get_agent_catalog_model_match(catalog_id, org_id=None, query=None, limit=20)` returns the row's active match (`matched_entry`, `match_state`) and ranked modality-matched bundled candidates with estimated per-token rates; needs `agent:read`
 - `set_agent_catalog_model_match(catalog_id, match_id, org_id=None)` saves a persistent override for the row, setting its estimated per-token and long-context rates, reasoning levels, capability flags, and fallback limits (server-reported limits still win on custom rows); needs `agent:update`
 - `clear_agent_catalog_model_match(catalog_id, org_id=None)` overrides the row to unmatched / no price (`matched_model_id=None`, `match_source="user"`), stopping estimated pricing for future runs while leaving past ledger rows unchanged; needs `agent:update`

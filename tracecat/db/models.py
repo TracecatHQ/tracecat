@@ -68,7 +68,7 @@ from sqlalchemy.orm import (
 from tracecat import config
 from tracecat.agent.approvals.enums import ApprovalStatus
 from tracecat.agent.approvals.types import PersistedApprovalDecision
-from tracecat.agent.catalog.enums import ReasoningLevel
+from tracecat.agent.catalog.enums import CatalogMatchSource, ReasoningLevel
 from tracecat.agent.channels.enums import ChannelAccessPolicy
 from tracecat.agent.control.enums import CommandState, CommandType
 from tracecat.agent.resources.enums import ResourceAccess
@@ -5780,10 +5780,6 @@ class AgentCatalog(Base, TimestampMixin):
             name="custom_provider_requires_org",
         ),
         CheckConstraint(
-            "match_source IS NULL OR match_source IN ('auto', 'user')",
-            name="match_source_valid",
-        ),
-        CheckConstraint(
             "organization_id IS NOT NULL OR (matched_model_id IS NULL AND match_source IS NULL)",
             name="platform_no_match",
         ),
@@ -5830,7 +5826,7 @@ class AgentCatalog(Base, TimestampMixin):
         nullable=True,
         doc="Stored bundled models.dev match key (stable provider|base|id or lab/model)",
     )
-    match_source: Mapped[str | None] = mapped_column(
+    match_source: Mapped[CatalogMatchSource | None] = mapped_column(
         String(16),
         nullable=True,
         doc="Provenance of matched_model_id: 'auto', 'user' (NULL matched_model_id = explicit no price), or NULL",

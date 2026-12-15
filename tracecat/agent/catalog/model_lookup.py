@@ -11,7 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.agent.catalog.server_facts import resolve_catalog_row_facts
 from tracecat.agent.catalog.types import (
-    MODEL_REFERENCE_METADATA_KEYS,
+    AZURE_MODEL_ID_METADATA_KEY,
+    BEDROCK_FOUNDATION_MODEL_METADATA_KEY,
     CatalogModelFacts,
     ModelContextWindowWarning,
     ModelKey,
@@ -94,11 +95,26 @@ def log_context_window_warnings(
     )
 
 
+# Keys naming the underlying target model for request routing (foundation IDs beat ARNs;
+# deployment names are excluded because they are customer aliases, not model IDs).
+_CLOUD_TARGET_MODEL_KEYS: dict[str, tuple[str, ...]] = {
+    "bedrock": (
+        BEDROCK_FOUNDATION_MODEL_METADATA_KEY,
+        "base_model",
+        "inference_profile_id",
+        "model_id",
+    ),
+    "azure_openai": (AZURE_MODEL_ID_METADATA_KEY, "base_model"),
+    "azure_ai": ("azure_ai_model_name", "base_model"),
+    "vertex_ai": ("vertex_model", "base_model"),
+}
+
+
 def catalog_target_model_name(
     model_provider: str, metadata: Mapping[str, Any] | None
 ) -> str | None:
     """Return the provider model a cloud row's requests reach, if its metadata names one."""
-    for key in MODEL_REFERENCE_METADATA_KEYS.get(model_provider, ()):
+    for key in _CLOUD_TARGET_MODEL_KEYS.get(model_provider, ()):
         match (metadata or {}).get(key):
             case str(value) if value:
                 return value

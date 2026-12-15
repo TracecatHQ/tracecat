@@ -1213,15 +1213,21 @@ class TestClaudeAgentRuntimeRun:
             alias="analyst",
             description="Use for enrichment analysis.",
             prompt="Analyze enrichment data.",
-            config=sample_init_payload.config.model_copy(
-                update={"reasoning_effort": child_level}
+            config=SandboxAgentConfig.model_validate(
+                {
+                    **sample_init_payload.config.model_dump(),
+                    "reasoning_effort": child_level,
+                }
             ),
             mcp_auth_token="child-mcp-token",
         )
         payload = replace(
             sample_init_payload,
-            config=sample_init_payload.config.model_copy(
-                update={"reasoning_effort": root_level}
+            config=SandboxAgentConfig.model_validate(
+                {
+                    **sample_init_payload.config.model_dump(),
+                    "reasoning_effort": root_level,
+                }
             ),
             subagents=[child],
         )

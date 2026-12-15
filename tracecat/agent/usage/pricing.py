@@ -72,11 +72,7 @@ def long_context_tiers(rates: Mapping[str, Any]) -> dict[int, dict[str, Decimal]
 class _ValidatedRates:
     """Validated base per-token rates plus at most one long-context tier."""
 
-    input_rate: Decimal
-    output_rate: Decimal
-    reasoning_rate: Decimal | None
-    cache_read_rate: Decimal | None
-    cache_write_rate: Decimal | None
+    base_rates: dict[str, Decimal]
     long_context_tier: tuple[int, dict[str, Decimal]] | None
 
 
@@ -84,13 +80,8 @@ def _validated_rates(
     rates: Mapping[str, Any] | None,
     *,
     log_multi_tier: bool = False,
-    allow_input_only: bool = False,
 ) -> _ValidatedRates | None:
-    """Validate base input/output rates and at most one long-context tier.
-
-    Embedding models are billed on input tokens alone, so ``allow_input_only=True``
-    accepts an input rate without an output rate (defaulting output rate to 0).
-    """
+    """Validate base input/output rates and at most one long-context tier."""
     if not rates:
         return None
     tiers = long_context_tiers(rates)
@@ -101,93 +92,63 @@ def _validated_rates(
                 thresholds=sorted(tiers),
             )
         return None
-    input_rate = _rate(rates, "input_cost_per_token")
-    output_rate = _rate(rates, "output_cost_per_token")
-    if input_rate is None:
+    base_rates: dict[str, Decimal] = {}
+    for key in TOKEN_RATE_METADATA_KEYS:
+        if (rate := _rate(rates, key)) is not None:
+            base_rates[key] = rate
+    if (
+        "input_cost_per_token" not in base_rates
+        or "output_cost_per_token" not in base_rates
+    ):
         return None
-    if output_rate is None:
-        if not allow_input_only:
-            return None
-        output_rate = Decimal(0)
     return _ValidatedRates(
-        input_rate=input_rate,
-        output_rate=output_rate,
-        reasoning_rate=_rate(rates, "output_cost_per_reasoning_token"),
-        cache_read_rate=_rate(rates, "cache_read_input_token_cost"),
-        cache_write_rate=_rate(rates, "cache_creation_input_token_cost"),
+        base_rates=base_rates,
         long_context_tier=next(iter(tiers.items())) if tiers else None,
     )
 
 
-def is_priceable_rates(
-    rates: Mapping[str, Any] | None, *, model_type: str | None = None
-) -> bool:
-    """Whether ``cost_at_catalog_rates`` can price calls from ``rates``.
-
-    Chat rows require both base input and output rates (and at most one
-    long-context tier); embedding rows are priceable with an input rate alone.
-    """
-    return (
-        _validated_rates(rates, allow_input_only=(model_type == "embedding"))
-        is not None
-    )
+def is_priceable_rates(rates: Mapping[str, Any] | None) -> bool:
+    """Whether ``cost_at_catalog_rates`` can price calls from ``rates``."""
+    return _validated_rates(rates) is not None
 
 
-def has_long_context_tier(
-    rates: Mapping[str, Any] | None, *, model_type: str | None = None
-) -> bool:
+def has_long_context_tier(rates: Mapping[str, Any] | None) -> bool:
     """Whether ``rates`` has a single usable long-context pricing tier."""
-    validated = _validated_rates(rates, allow_input_only=(model_type == "embedding"))
+    validated = _validated_rates(rates)
     return validated is not None and validated.long_context_tier is not None
 
 
 def cost_at_catalog_rates(
     usage: LLMUsage,
     rates: Mapping[str, Any],
-    *,
-    allow_input_only: bool = False,
 ) -> Decimal | None:
     """Price ``usage`` at a catalog row's per-token list rates.
 
     A call whose total input exceeds the row's long-context threshold is priced
-    entirely at tier rates, falling back per token type to the base rate. A
-    missing cache rate falls back to the input rate in effect. Chat rows without
-    both base input and output rates, or any row with more than one threshold,
-    return None; pass ``allow_input_only=True`` for embedding rows.
+    at ``{**base, **tier}``. Above the long-context threshold, reasoning tokens
+    use the tier's reasoning rate if present, else the base reasoning rate (or
+    the effective output rate when neither is set). A missing cache rate falls
+    back to the input rate in effect. Rows without both base input and output
+    rates, or with more than one threshold, return ``None``.
     """
-    validated = _validated_rates(
-        rates, log_multi_tier=True, allow_input_only=allow_input_only
-    )
+    validated = _validated_rates(rates, log_multi_tier=True)
     if validated is None:
         return None
-    input_rate = validated.input_rate
-    output_rate = validated.output_rate
-    reasoning_rate = validated.reasoning_rate
-    cache_read_rate = validated.cache_read_rate
-    cache_write_rate = validated.cache_write_rate
+    effective = validated.base_rates
     if validated.long_context_tier is not None:
         threshold_tokens, tier_rates = validated.long_context_tier
         if usage.total_input_tokens > threshold_tokens:
-            input_rate = tier_rates.get("input_cost_per_token", input_rate)
-            output_rate = tier_rates.get("output_cost_per_token", output_rate)
-            reasoning_rate = tier_rates.get(
-                "output_cost_per_reasoning_token", reasoning_rate
-            )
-            cache_read_rate = tier_rates.get(
-                "cache_read_input_token_cost", cache_read_rate
-            )
-            cache_write_rate = tier_rates.get(
-                "cache_creation_input_token_cost", cache_write_rate
-            )
-    effective_reasoning_rate = output_rate if reasoning_rate is None else reasoning_rate
-    reasoning_tokens = min(max(usage.reasoning_tokens, 0), max(usage.output_tokens, 0))
-    ordinary_output_tokens = usage.output_tokens - reasoning_tokens
+            effective = {**effective, **tier_rates}
+    input_rate = effective["input_cost_per_token"]
+    output_rate = effective["output_cost_per_token"]
+    reasoning_rate = effective.get("output_cost_per_reasoning_token", output_rate)
+    cache_read_rate = effective.get("cache_read_input_token_cost", input_rate)
+    cache_write_rate = effective.get("cache_creation_input_token_cost", input_rate)
+    ordinary_output_tokens = usage.output_tokens - usage.reasoning_tokens
     return (
         usage.input_tokens * input_rate
         + ordinary_output_tokens * output_rate
-        + reasoning_tokens * effective_reasoning_rate
-        + usage.cache_read_tokens
-        * (input_rate if cache_read_rate is None else cache_read_rate)
-        + usage.cache_write_tokens
-        * (input_rate if cache_write_rate is None else cache_write_rate)
+        + usage.reasoning_tokens * reasoning_rate
+        + usage.cache_read_tokens * cache_read_rate
+        + usage.cache_write_tokens * cache_write_rate
     )

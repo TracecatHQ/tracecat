@@ -31,11 +31,7 @@ import { cn } from "@/lib/utils"
 /** Match-related fields forwarded from {@link AgentCatalogRead} onto catalog row models. */
 export type CatalogMatchFields = Pick<
   AgentCatalogRead,
-  | "organization_id"
-  | "matched_model_id"
-  | "matched_entry"
-  | "match_source"
-  | "override_unavailable"
+  "organization_id" | "matched_model_id" | "matched_entry" | "match_state"
 >
 
 /** Pick the match-related fields from an {@link AgentCatalogRead} row. */
@@ -46,8 +42,7 @@ export function pickCatalogMatchFields(
     organization_id: entry.organization_id,
     matched_model_id: entry.matched_model_id,
     matched_entry: entry.matched_entry,
-    match_source: entry.match_source,
-    override_unavailable: entry.override_unavailable,
+    match_state: entry.match_state,
   }
 }
 
@@ -103,11 +98,19 @@ export function formatRatePerMillion(
 export function formatMatchPricingSummary(
   candidate: Pick<
     ModelMatchCandidateRead,
-    "input_cost_per_token" | "output_cost_per_token"
+    | "input_cost_per_token"
+    | "output_cost_per_token"
+    | "output_cost_per_reasoning_token"
   >
 ): string {
   const inputRate = formatRatePerMillion(candidate.input_cost_per_token)
   const outputRate = formatRatePerMillion(candidate.output_cost_per_token)
+  const reasoningRate = formatRatePerMillion(
+    candidate.output_cost_per_reasoning_token
+  )
+  if (inputRate && outputRate && reasoningRate) {
+    return `est. ${inputRate} in / ${outputRate} out / ${reasoningRate} reasoning per 1M`
+  }
   if (inputRate && outputRate) {
     return `est. ${inputRate} in / ${outputRate} out per 1M`
   }
@@ -251,50 +254,51 @@ export function ModelMatchStatusRow({
   onOpenMatchPicker?: (model: MatchableCatalogRow) => void
 }) {
   const [clearPending, setClearPending] = useState(false)
-  const source = model.match_source ?? "none"
+  const matchState = model.match_state ?? "unmatched"
   const activeEntry = model.matched_entry ?? null
-  const isOverrideUnavailable = model.override_unavailable === true
-  const isClearedByUser =
-    source === "user" && activeEntry === null && !isOverrideUnavailable
   const canClear =
     onClearMatch !== undefined &&
-    (activeEntry !== null || isOverrideUnavailable)
+    (matchState === "auto" ||
+      matchState === "user" ||
+      matchState === "unavailable")
 
   function renderStatusLabel() {
-    if (isOverrideUnavailable) {
-      return (
-        <span className="flex flex-wrap items-center gap-1.5">
-          <span className="text-amber-600 dark:text-amber-400">
-            Your match is no longer in the catalog
+    switch (matchState) {
+      case "unavailable":
+        return (
+          <span className="flex flex-wrap items-center gap-1.5">
+            <span className="text-amber-600 dark:text-amber-400">
+              Your match is no longer in the catalog
+            </span>
+            <span>· No price</span>
           </span>
-          <span>· No price</span>
-        </span>
-      )
+        )
+      case "cleared":
+        return (
+          <span>
+            <span className="font-medium text-foreground">Set by you</span> · No
+            price
+          </span>
+        )
+      case "user":
+      case "auto":
+        if (activeEntry) {
+          const sourceLabel =
+            matchState === "user" ? "Set by you" : "Auto-matched"
+          return (
+            <span>
+              {sourceLabel}:{" "}
+              <span className="font-medium text-foreground">
+                {getMatchCandidateLabel(activeEntry)}
+              </span>{" "}
+              · {formatMatchPricingSummary(activeEntry)}
+            </span>
+          )
+        }
+        return <span>Unmatched · No price</span>
+      default:
+        return <span>Unmatched · No price</span>
     }
-
-    if (isClearedByUser) {
-      return (
-        <span>
-          <span className="font-medium text-foreground">Set by you</span> · No
-          price
-        </span>
-      )
-    }
-
-    if (activeEntry) {
-      const sourceLabel = source === "user" ? "Set by you" : "Auto-matched"
-      return (
-        <span>
-          {sourceLabel}:{" "}
-          <span className="font-medium text-foreground">
-            {getMatchCandidateLabel(activeEntry)}
-          </span>{" "}
-          · {formatMatchPricingSummary(activeEntry)}
-        </span>
-      )
-    }
-
-    return <span>Unmatched · No price</span>
   }
 
   return (
@@ -309,9 +313,7 @@ export function ModelMatchStatusRow({
           type="button"
           variant="outline"
         >
-          {activeEntry || isClearedByUser || isOverrideUnavailable
-            ? "Change"
-            : "Match model"}
+          {matchState === "unmatched" ? "Match model" : "Change"}
         </Button>
       ) : null}
       {canClear ? (
@@ -413,7 +415,6 @@ function PickerBody({
   const [queryInput, setQueryInput] = useState("")
   const [debouncedQuery] = useDebounce(queryInput.trim(), 200)
   const [providerFilter, setProviderFilter] = useState(PROVIDER_ALL)
-  const isOverrideUnavailable = entry.override_unavailable === true
   const currentActiveMatchId = entry.matched_entry?.match_id ?? null
   const [selectedMatchId, setSelectedMatchId] = useState<string | null>(
     () => currentActiveMatchId
@@ -439,11 +440,13 @@ function PickerBody({
 
   const suggestions = data?.suggestions ?? []
   const activeEntry = data?.matched_entry ?? entry.matched_entry ?? null
-  const activeSource = data?.match_source ?? entry.match_source ?? "none"
+  const matchState = data?.match_state ?? entry.match_state ?? "unmatched"
   const activeMatchId = activeEntry?.match_id ?? null
-  const showUnavailableBanner =
-    data?.override_unavailable ?? isOverrideUnavailable
-  const canClear = activeEntry !== null || showUnavailableBanner
+  const showUnavailableBanner = matchState === "unavailable"
+  const canClear =
+    matchState === "auto" ||
+    matchState === "user" ||
+    matchState === "unavailable"
 
   const providerOptions = useMemo<ProviderRailOption[]>(() => {
     const grouped = new Map<string, ProviderRailOption>()
@@ -502,8 +505,7 @@ function PickerBody({
   }, [activeEntry, selectedMatchId, suggestions])
 
   const isUnchangedUserOverride =
-    activeSource === "user" &&
-    !showUnavailableBanner &&
+    matchState === "user" &&
     selectedMatchId !== null &&
     selectedMatchId === activeMatchId
   const canSave =
@@ -621,7 +623,7 @@ function PickerBody({
                   ) : null}
                   {isActive ? (
                     <Badge variant="secondary" className="text-[11px]">
-                      {activeSource === "user" ? "Set by you" : "Auto-matched"}
+                      {matchState === "user" ? "Set by you" : "Auto-matched"}
                     </Badge>
                   ) : null}
                 </div>

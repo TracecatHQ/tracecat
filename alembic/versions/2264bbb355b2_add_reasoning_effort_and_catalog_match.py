@@ -94,11 +94,6 @@ def upgrade() -> None:
         sa.Column("match_source", sa.String(length=16), nullable=True),
     )
     op.create_check_constraint(
-        "match_source_valid",
-        "agent_catalog",
-        "match_source IS NULL OR match_source IN ('auto', 'user')",
-    )
-    op.create_check_constraint(
         "platform_no_match",
         "agent_catalog",
         "organization_id IS NOT NULL OR (matched_model_id IS NULL AND match_source IS NULL)",
@@ -118,9 +113,6 @@ def downgrade() -> None:
     )
     op.drop_constraint(
         op.f("ck_agent_catalog_platform_no_match"), "agent_catalog", type_="check"
-    )
-    op.drop_constraint(
-        op.f("ck_agent_catalog_match_source_valid"), "agent_catalog", type_="check"
     )
     op.drop_column("agent_catalog", "match_source")
     op.drop_column("agent_catalog", "matched_model_id")

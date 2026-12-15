@@ -468,7 +468,7 @@ export type AgentCatalogRead = {
     [key: string]: unknown
   } | null
   matched_model_id?: string | null
-  match_source?: MatchSource
+  match_source?: CatalogMatchSource | null
   /**
    * Deprecation of a platform model; ``None`` while it is current.
    */
@@ -490,9 +490,9 @@ export type AgentCatalogRead = {
    */
   readonly matched_entry: ModelMatchCandidateRead | null
   /**
-   * True when a stored user override is no longer in the bundled catalog.
+   * Derived match state (``auto``, ``user``, ``cleared``, ``unavailable``, ``unmatched``).
    */
-  readonly override_unavailable: boolean
+  readonly match_state: CatalogMatchState
 }
 
 /**
@@ -5476,6 +5476,21 @@ export type CatalogMappingSelection = {
 }
 
 /**
+ * Stored provenance of an org-scoped catalog row's bundled model match.
+ */
+export type CatalogMatchSource = "auto" | "user"
+
+/**
+ * Derived API/display state of an org-scoped catalog row's bundled match.
+ */
+export type CatalogMatchState =
+  | "auto"
+  | "user"
+  | "cleared"
+  | "unavailable"
+  | "unmatched"
+
+/**
  * Active bundled match (override or automatic) and ranked override options for one org row.
  */
 export type CatalogModelMatchRead = {
@@ -5483,9 +5498,7 @@ export type CatalogModelMatchRead = {
   model_provider: string
   model_name: string
   matched_model_id?: string | null
-  match_source?: MatchSource
-  cleared_by_user?: boolean
-  override_unavailable?: boolean
+  match_state?: CatalogMatchState
   matched_entry?: ModelMatchCandidateRead | null
   suggestions?: Array<ModelMatchCandidateRead>
 }
@@ -10800,8 +10813,6 @@ export type ManagedWorkspaceRead = {
   target_id?: string | null
 }
 
-export type MatchSource = "user" | "auto" | "none"
-
 export type McpIntegrationMappingAffectedPreset = {
   preset_slug: string
   preset_name: string
@@ -11065,6 +11076,7 @@ export type ModelMatchCandidateRead = {
   score?: number | null
   input_cost_per_token?: number | null
   output_cost_per_token?: number | null
+  output_cost_per_reasoning_token?: number | null
   has_long_context_pricing?: boolean
   max_input_tokens?: number | null
   max_output_tokens?: number | null
@@ -19826,7 +19838,7 @@ export type WorkspaceAgentModelCandidate = {
     [key: string]: unknown
   } | null
   matched_model_id?: string | null
-  match_source?: MatchSource
+  match_source?: CatalogMatchSource | null
   custom_provider_name?: string | null
   /**
    * Deprecation of a platform model; ``None`` while it is current.
@@ -19849,9 +19861,9 @@ export type WorkspaceAgentModelCandidate = {
    */
   readonly matched_entry: ModelMatchCandidateRead | null
   /**
-   * True when a stored user override is no longer in the bundled catalog.
+   * Derived match state (``auto``, ``user``, ``cleared``, ``unavailable``, ``unmatched``).
    */
-  readonly override_unavailable: boolean
+  readonly match_state: CatalogMatchState
 }
 
 /**
@@ -19886,7 +19898,7 @@ export type WorkspaceAgentModelRead = {
     [key: string]: unknown
   } | null
   matched_model_id?: string | null
-  match_source?: MatchSource
+  match_source?: CatalogMatchSource | null
   custom_provider_name?: string | null
   custom_provider_base_url?: string | null
   /**
@@ -19910,9 +19922,9 @@ export type WorkspaceAgentModelRead = {
    */
   readonly matched_entry: ModelMatchCandidateRead | null
   /**
-   * True when a stored user override is no longer in the bundled catalog.
+   * Derived match state (``auto``, ``user``, ``cleared``, ``unavailable``, ``unmatched``).
    */
-  readonly override_unavailable: boolean
+  readonly match_state: CatalogMatchState
 }
 
 export type WorkspaceCreate = {

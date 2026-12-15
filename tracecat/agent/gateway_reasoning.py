@@ -12,10 +12,6 @@ branches below hold only LiteLLM 1.112.1 translation workarounds.
 
 from __future__ import annotations
 
-from tracecat.agent.catalog.cloud_matching import (
-    is_cloud_catalog_provider,
-    resolve_cloud_model_profile,
-)
 from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.catalog.reasoning import (
     apply_claude_reasoning_level,
@@ -30,21 +26,6 @@ _GPT_OSS_THINK_LEVELS = {
     ReasoningLevel.XHIGH: ReasoningLevel.HIGH,
     ReasoningLevel.MAX: ReasoningLevel.HIGH,
 }
-
-
-def _bundled_reasoning_levels(
-    provider: str,
-    model_name: str,
-    *,
-    target_model: str | None,
-) -> tuple[ReasoningLevel, ...] | None:
-    """Resolve reasoning levels from bundled cloud snapshots when no catalog row exists."""
-    if not is_cloud_catalog_provider(provider):
-        return None
-    profile = resolve_cloud_model_profile(
-        provider, {}, model_name=target_model or model_name
-    )
-    return profile.facts.reasoning_levels if profile is not None else None
 
 
 def _extract_reasoning_level(data: dict) -> tuple[ReasoningLevel | None, bool]:
@@ -84,11 +65,7 @@ def send_reasoning_level_as_provider_parameter(
         return
 
     model_name = target_model or (model.partition("/")[2] if "/" in model else model)
-    levels = (
-        model_facts.reasoning_levels
-        if model_facts is not None and model_facts.reasoning_levels is not None
-        else _bundled_reasoning_levels(provider, model_name, target_model=target_model)
-    )
+    levels = model_facts.reasoning_levels if model_facts is not None else None
     level, explicit = _extract_reasoning_level(data)
 
     # Off-only / non-reasoning models stay off with no thinking or effort parameter.

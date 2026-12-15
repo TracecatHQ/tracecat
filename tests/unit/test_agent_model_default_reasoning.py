@@ -11,6 +11,10 @@ import pytest
 
 from tests.unit.test_claude_code_reasoning import _platform_models, _reasoning_fields
 from tracecat.agent.catalog.enums import ReasoningLevel
+from tracecat.agent.catalog.server_facts import (
+    compute_stored_auto_match,
+    resolve_catalog_row_facts,
+)
 from tracecat.agent.catalog.types import CatalogModelFacts
 from tracecat.agent.common.types import SandboxAgentConfig, SandboxSubagentConfig
 from tracecat.agent.executor.activity import _config_with_catalog_facts
@@ -192,6 +196,18 @@ def test_routing_plan_reasoning_by_model(
     assert {model: plan.reasoning_for(model) for model in expected} == expected
 
 
+def _bedrock_facts(model_name: str) -> CatalogModelFacts:
+    assignment = compute_stored_auto_match("bedrock", model_name, {})
+    return resolve_catalog_row_facts(
+        {},
+        organization_id="org-1",
+        model_provider="bedrock",
+        model_name=model_name,
+        matched_model_id=assignment.matched_model_id,
+        match_source=assignment.match_source,
+    )
+
+
 # Bodies the bundled CLI sends under the runtime's flags in a mixed session.
 _MIXED_SESSION_CASES = [
     pytest.param(
@@ -203,6 +219,7 @@ _MIXED_SESSION_CASES = [
             "max_tokens": 32000,
             "thinking": {"type": "enabled", "budget_tokens": 1024},
         },
+        None,
         {"thinking": {"type": "enabled", "budget_tokens": 2048}},
         id="default-medium-budget-child",
     ),
@@ -214,6 +231,7 @@ _MIXED_SESSION_CASES = [
             "max_tokens": 1500,
             "thinking": {"type": "enabled", "budget_tokens": 1024},
         },
+        None,
         {"thinking": {"type": "enabled", "budget_tokens": 1499}},
         id="default-medium-budget-child-capped-by-max-tokens",
     ),
@@ -227,6 +245,7 @@ _MIXED_SESSION_CASES = [
             "thinking": {"type": "adaptive"},
             "output_config": {"effort": "low"},
         },
+        None,
         {"thinking": {"type": "adaptive"}, "output_config": {"effort": "medium"}},
         id="default-medium-adaptive-child",
     ),
@@ -238,11 +257,12 @@ _MIXED_SESSION_CASES = [
             "max_tokens": 32000,
             "thinking": {"type": "enabled", "budget_tokens": 1024},
         },
+        None,
         {"thinking": {"type": "enabled", "budget_tokens": 2048}},
         id="default-medium-budget-root",
     ),
     pytest.param(
-        # Unset Bedrock Claude child defaults to medium.
+        # Unset Bedrock Claude child defaults to medium when DB catalog facts exist.
         _resolved("claude-opus-4-6", ReasoningLevel.LOW),
         _BEDROCK_CLAUDE_UNSET,
         {
@@ -251,6 +271,7 @@ _MIXED_SESSION_CASES = [
             "thinking": {"type": "enabled", "budget_tokens": 1024},
             "output_config": {"effort": "low"},
         },
+        _bedrock_facts(_BEDROCK_CLAUDE_UNSET.model_name),
         {"thinking": {"type": "enabled", "budget_tokens": 2048}},
         id="unset-bedrock-claude-defaults-medium",
     ),
@@ -268,22 +289,26 @@ _MIXED_SESSION_CASES = [
             "thinking": {"type": "adaptive"},
             "output_config": {"effort": "low"},
         },
+        None,
         {"thinking": {"type": "adaptive"}, "output_config": {"effort": "low"}},
         id="shared-model-conflicting-levels-unrestated",
     ),
 ]  # fmt: skip
 
 
-@pytest.mark.parametrize(("root", "child", "sent", "expected"), _MIXED_SESSION_CASES)
+@pytest.mark.parametrize(
+    ("root", "child", "sent", "model_facts", "expected"), _MIXED_SESSION_CASES
+)
 def test_unset_claude_agent_defaults_to_medium_in_mixed_sessions(
     root: SandboxAgentConfig,
     child: SandboxAgentConfig,
     sent: dict[str, Any],
+    model_facts: CatalogModelFacts | None,
     expected: dict[str, Any],
 ) -> None:
     plan = build_llm_routing_plan(root, [_subagent(child)])
 
-    assert _claude_forwarded(plan, sent) == expected
+    assert _claude_forwarded(plan, sent, model_facts=model_facts) == expected
 
 
 def test_off_only_claude_model_sends_no_thinking_parameter() -> None:

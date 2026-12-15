@@ -27,6 +27,11 @@ class LLMUsage:
     cache_write_tokens: int = 0
     reasoning_tokens: int = 0
 
+    def __post_init__(self) -> None:
+        clamped = min(max(self.reasoning_tokens, 0), max(self.output_tokens, 0))
+        if clamped != self.reasoning_tokens:
+            object.__setattr__(self, "reasoning_tokens", clamped)
+
     @property
     def is_empty(self) -> bool:
         """Whether the call reported no tokens."""

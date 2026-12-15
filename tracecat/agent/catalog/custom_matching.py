@@ -6,26 +6,26 @@ import functools
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Literal, NamedTuple
+from typing import Any
 
 from tracecat.agent.catalog.snapshot import (
     MATCHABLE_MODEL_TYPES,
+    REFERENCE_HOST_TIER,
+    ProviderRank,
     ResolvedModelProfile,
+    effective_profile_price_rates,
     load_all_matchable_provider_profiles,
     load_base_models,
     lookup_provider_profile,
     max_input_tokens,
     non_empty_str,
     provider_profiles_by_base_model,
+    provider_rank,
+    provider_tier,
     resolve_base_model_profile,
-    resolve_match_target_profile,
 )
-from tracecat.agent.catalog.types import (
-    AZURE_MODEL_ID_METADATA_KEY,
-    BEDROCK_FOUNDATION_MODEL_METADATA_KEY,
-    ModelMatchCandidateRead,
-)
-from tracecat.agent.usage.pricing import has_long_context_tier, is_priceable_rates
+from tracecat.agent.catalog.types import ModelMatchCandidateRead, model_references
+from tracecat.agent.usage.pricing import has_long_context_tier
 
 _EXACT_MATCH_SCORE = 1.0
 _CANDIDATE_MIN_SCORE = 0.45
@@ -46,59 +46,6 @@ _DASHED_VERSION_RE = re.compile(r"(?<=[a-z]-)(\d+)-(\d+)(?=-|$)")
 _TOKEN_SPLIT_RE = re.compile(r"[^a-z0-9.]+")
 _INSTRUCT_TOKENS = frozenset({"instruct", "it"})
 _LEADING_VENDOR_PREFIXES = ("meta-",)
-_LAB_TO_PROVIDER_SLUG: dict[str, str] = {
-    "amazon": "amazon-bedrock",
-    "microsoft": "azure",
-    "fireworks": "fireworks-ai",
-    "together": "togetherai",
-}
-_ROW_PROVIDER_TO_SLUGS: dict[str, frozenset[str]] = {
-    "openrouter": frozenset({"openrouter"}),
-    "bedrock": frozenset({"amazon-bedrock"}),
-    "vertex_ai": frozenset({"google-vertex", "google-vertex-anthropic"}),
-    "azure_ai": frozenset({"azure"}),
-    "azure_openai": frozenset({"azure"}),
-    "anthropic": frozenset({"anthropic"}),
-    "openai": frozenset({"openai"}),
-    "gemini": frozenset({"google"}),
-    "mistral": frozenset({"mistral"}),
-}
-REFERENCE_HOST_SLUGS: tuple[str, ...] = (
-    "openrouter",
-    "amazon-bedrock",
-    "google-vertex",
-    "google-vertex-anthropic",
-    "azure",
-)
-_REFERENCE_HOST_RANK: dict[str, int] = {
-    slug: idx for idx, slug in enumerate(REFERENCE_HOST_SLUGS)
-}
-EXACT_PROVIDER_TIER = 0
-ORIGIN_LAB_TIER = 1
-REFERENCE_HOST_TIER = 2
-RESELLER_TIER = 3
-
-type AutoMatchTier = Literal["origin_lab", "reference_host"]
-
-
-class _ProviderRank(NamedTuple):
-    is_reseller: int
-    unpriced: int
-    provider_tier: int
-    ref_host_rank: int
-    exact_model_id: int
-    provider_slug: str
-    provider_model_id: str
-
-
-class _SearchRank(NamedTuple):
-    exact_hit: int
-    is_reseller: int
-    pricing_tier: int
-    provider_tier: int
-    ref_host_rank: int
-    provider_slug: str
-    entry_id: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,48 +62,16 @@ class _BaseModelIndex:
     type_by_id: Mapping[str, str]
 
 
-def provider_tier(
-    profile_slug: str | None,
-    *,
-    base_model: str | None,
-    row_provider: str | None = None,
-) -> int:
-    """Structural provider tier shared by picker ranking, search, and auto-match.
-
-    0 = exact provider match (e.g. OpenRouter row -> openrouter)
-    1 = origin lab (e.g. anthropic/* -> anthropic, openai/* -> openai)
-    2 = reference hosts (openrouter, amazon-bedrock, google-vertex*, azure)
-    3 = other resellers (manual override only; never auto-applied)
-    """
-    if not profile_slug:
-        return RESELLER_TIER
-    if row_provider and profile_slug in _ROW_PROVIDER_TO_SLUGS.get(
-        row_provider, frozenset()
-    ):
-        return EXACT_PROVIDER_TIER
-    if base_model:
-        lab = base_model.partition("/")[0]
-        canonical = _LAB_TO_PROVIDER_SLUG.get(lab, lab)
-        if profile_slug == canonical:
-            return ORIGIN_LAB_TIER
-    if profile_slug in _REFERENCE_HOST_RANK:
-        return REFERENCE_HOST_TIER
-    return RESELLER_TIER
-
-
 def candidate_from_profile(
     profile: ResolvedModelProfile, *, score: float | None = None
 ) -> ModelMatchCandidateRead:
     """Build a ``ModelMatchCandidateRead`` from a resolved bundled profile.
 
-    Pricing fields are populated only when ``is_priceable_rates`` passes so the
-    shown rates always match what ``cost_at_catalog_rates`` will charge.
+    Pricing fields are populated only when ``effective_profile_price_rates``
+    passes so shown rates always match what ``cost_at_catalog_rates`` charges.
     """
-    price = (
-        profile.price
-        if is_priceable_rates(profile.price, model_type=profile.facts.type)
-        else None
-    )
+    effective = effective_profile_price_rates(profile)
+    raw_price = profile.price if effective is not None else None
     return ModelMatchCandidateRead(
         match_id=profile.match_id,
         base_model=profile.base_model,
@@ -165,11 +80,16 @@ def candidate_from_profile(
         provider_slug=profile.provider_slug,
         provider_name=profile.provider_name,
         provider_model_id=profile.provider_model_id,
-        input_cost_per_token=price.get("input_cost_per_token") if price else None,
-        output_cost_per_token=price.get("output_cost_per_token") if price else None,
-        has_long_context_pricing=has_long_context_tier(
-            price, model_type=profile.facts.type
+        input_cost_per_token=(
+            raw_price.get("input_cost_per_token") if raw_price else None
         ),
+        output_cost_per_token=(
+            raw_price.get("output_cost_per_token") if raw_price else None
+        ),
+        output_cost_per_reasoning_token=(
+            raw_price.get("output_cost_per_reasoning_token") if raw_price else None
+        ),
+        has_long_context_pricing=has_long_context_tier(effective),
         max_input_tokens=max_input_tokens(profile.facts),
         max_output_tokens=profile.facts.output_limit,
         reasoning_levels=(
@@ -180,15 +100,9 @@ def candidate_from_profile(
     )
 
 
-def resolve_match_candidate(match_id: str | None) -> ModelMatchCandidateRead | None:
-    """Resolve a stored ``match_id`` into its display entry with provider and rates."""
-    if not match_id:
-        return None
-    profile = resolve_match_target_profile(match_id)
-    return candidate_from_profile(profile) if profile is not None else None
-
-
-def is_embedding_row(model_name: str, metadata: Mapping[str, Any] | None) -> bool:
+def is_embedding_row(
+    model_provider: str, model_name: str, metadata: Mapping[str, Any] | None
+) -> bool:
     """Whether a catalog row represents an embedding model."""
     meta = metadata or {}
     for key in ("mode", "type"):
@@ -201,22 +115,21 @@ def is_embedding_row(model_name: str, metadata: Mapping[str, Any] | None) -> boo
         for cap in capabilities
     ):
         return True
-    names = (
-        model_name,
-        meta.get("root"),
-        meta.get("id"),
-        meta.get(AZURE_MODEL_ID_METADATA_KEY),
-        meta.get("deployment_name"),
-        meta.get("azure_ai_model_name"),
-        meta.get("vertex_model"),
-        meta.get(BEDROCK_FOUNDATION_MODEL_METADATA_KEY),
+    return any(
+        "embed" in name.lower()
+        for name in model_references(model_provider, meta, model_name)
     )
-    return any(isinstance(name, str) and "embed" in name.lower() for name in names)
 
 
-def expected_row_modality(model_name: str, metadata: Mapping[str, Any] | None) -> str:
+def expected_row_modality(
+    model_provider: str, model_name: str, metadata: Mapping[str, Any] | None
+) -> str:
     """Return ``'embedding'`` for embedding rows, else ``'chat'``."""
-    return "embedding" if is_embedding_row(model_name, metadata) else "chat"
+    return (
+        "embedding"
+        if is_embedding_row(model_provider, model_name, metadata)
+        else "chat"
+    )
 
 
 def _strip_quant_and_tag_parts(raw: str) -> str:
@@ -411,76 +324,37 @@ def _rank_suggestion_score(
 def _candidate_queries(
     model_provider: str, model_name: str, metadata: Mapping[str, Any]
 ) -> tuple[str | None, list[str]]:
-    if model_provider == "azure_openai":
-        cloud_refs = [
-            text
-            for raw in (
-                metadata.get(AZURE_MODEL_ID_METADATA_KEY),
-                metadata.get("deployment_name"),
-                model_name,
-            )
-            if (text := non_empty_str(raw))
-        ]
-        if cloud_refs:
-            return None, list(dict.fromkeys(cloud_refs))
-    elif model_provider == "azure_ai":
-        if ref := non_empty_str(metadata.get("azure_ai_model_name")):
-            return None, [ref]
-    elif model_provider == "vertex_ai":
-        if ref := non_empty_str(metadata.get("vertex_model")):
-            return None, [ref]
-    elif model_provider == "bedrock":
-        cloud_refs = [
-            text
-            for raw in (
-                metadata.get(BEDROCK_FOUNDATION_MODEL_METADATA_KEY),
-                metadata.get("base_model"),
-                metadata.get("inference_profile_id"),
-                metadata.get("model_id"),
-            )
-            if (text := non_empty_str(raw))
-        ]
-        if cloud_refs:
-            return None, list(dict.fromkeys(cloud_refs))
-
+    refs = model_references(model_provider, metadata, model_name)
     root_query = non_empty_str(metadata.get("root"))
-    alias_queries: list[str] = []
-    for value in (model_name, metadata.get("id"), metadata.get("model_name")):
-        if (text := non_empty_str(value)) and text != root_query:
-            alias_queries.append(text)
-    return root_query, list(dict.fromkeys(alias_queries))
+    if root_query is not None:
+        return root_query, [ref for ref in refs if ref != root_query]
+    return None, refs
 
 
-def _provider_sort_key(
-    profile: ResolvedModelProfile,
+def _query_plan(
+    model_provider: str,
+    model_name: str,
+    metadata: Mapping[str, Any] | None,
     *,
-    row_provider: str | None,
-    raw_model_name: str | None,
-) -> _ProviderRank:
-    slug = profile.provider_slug or ""
-    tier = provider_tier(
-        profile.provider_slug,
-        base_model=profile.base_model,
-        row_provider=row_provider,
+    target_type: str,
+) -> tuple[list[str], list[str]]:
+    """Return ``(queries, exact_hits)`` preferring a recognized vLLM ``root``."""
+    root_query, alias_queries = _candidate_queries(
+        model_provider, model_name, metadata or {}
     )
-    exact_id = (
-        0
-        if raw_model_name
-        and profile.provider_model_id
-        and profile.provider_model_id.lower() == raw_model_name.lower()
-        else 1
-    )
-    return _ProviderRank(
-        is_reseller=0 if tier <= REFERENCE_HOST_TIER else 1,
-        unpriced=0
-        if is_priceable_rates(profile.price, model_type=profile.facts.type)
-        else 1,
-        provider_tier=tier,
-        ref_host_rank=_REFERENCE_HOST_RANK.get(slug, len(REFERENCE_HOST_SLUGS)),
-        exact_model_id=exact_id,
-        provider_slug=slug,
-        provider_model_id=profile.provider_model_id or "",
-    )
+    if root_query is not None:
+        root_exact = _exact_match_query(
+            model_provider, root_query, target_type=target_type
+        )
+        if root_exact is not None:
+            return [root_query], [root_exact]
+    queries = ([root_query] if root_query else []) + alias_queries
+    exact_hits: list[str] = []
+    for q in queries:
+        if exact_id := _exact_match_query(model_provider, q, target_type=target_type):
+            if exact_id not in exact_hits:
+                exact_hits.append(exact_id)
+    return queries, exact_hits
 
 
 def _search_bundled_match_candidates(
@@ -495,7 +369,7 @@ def _search_bundled_match_candidates(
     if not needle:
         return []
     terms = [term for term in re.split(r"\s+", needle) if term]
-    matches: list[tuple[_SearchRank, ResolvedModelProfile]] = []
+    matches: list[tuple[tuple[int, ProviderRank], ResolvedModelProfile]] = []
 
     by_base = provider_profiles_by_base_model()
     for profile in load_all_matchable_provider_profiles():
@@ -526,27 +400,9 @@ def _search_bundled_match_candidates(
             )
             else 1
         )
-        slug = profile.provider_slug or ""
-        tier = provider_tier(
-            profile.provider_slug,
-            base_model=profile.base_model,
-            row_provider=model_provider,
-        )
         matches.append(
             (
-                _SearchRank(
-                    exact_hit=exact_hit,
-                    is_reseller=0 if tier <= REFERENCE_HOST_TIER else 1,
-                    pricing_tier=0
-                    if is_priceable_rates(profile.price, model_type=profile.facts.type)
-                    else 1,
-                    provider_tier=tier,
-                    ref_host_rank=_REFERENCE_HOST_RANK.get(
-                        slug, len(REFERENCE_HOST_SLUGS)
-                    ),
-                    provider_slug=slug,
-                    entry_id=profile.provider_model_id or "",
-                ),
+                (exact_hit, provider_rank(profile, row_provider=model_provider)),
                 profile,
             )
         )
@@ -561,17 +417,10 @@ def _search_bundled_match_candidates(
         profile = resolve_base_model_profile(base_id)
         if profile is None:
             continue
+        exact_hit = 0 if needle == base_id.lower() else 1
         matches.append(
             (
-                _SearchRank(
-                    exact_hit=0 if needle == base_id.lower() else 1,
-                    is_reseller=1,
-                    pricing_tier=2,
-                    provider_tier=RESELLER_TIER,
-                    ref_host_rank=len(REFERENCE_HOST_SLUGS),
-                    provider_slug="",
-                    entry_id=base_id,
-                ),
+                (exact_hit, provider_rank(profile, row_provider=model_provider)),
                 profile,
             )
         )
@@ -580,7 +429,7 @@ def _search_bundled_match_candidates(
     return [
         candidate_from_profile(
             profile,
-            score=_EXACT_MATCH_SCORE if rank.exact_hit == 0 else _SEARCH_PARTIAL_SCORE,
+            score=_EXACT_MATCH_SCORE if rank[0] == 0 else _SEARCH_PARTIAL_SCORE,
         )
         for rank, profile in matches[:limit]
     ]
@@ -601,24 +450,10 @@ def _derive_auto_base_model(
     ``-high``, ``-cf``, or Azure deployment names without guessing unsized
     parameter variants or unrelated families).
     """
-    meta = metadata or {}
     index = _base_model_index()
-    root_query, alias_queries = _candidate_queries(model_provider, model_name, meta)
-
-    root_exact = (
-        _exact_match_query(model_provider, root_query, target_type=target_type)
-        if root_query
-        else None
+    queries, exact_hits = _query_plan(
+        model_provider, model_name, metadata, target_type=target_type
     )
-    if root_exact is not None:
-        return root_exact
-
-    queries = ([root_query] if root_query else []) + alias_queries
-    exact_hits: list[str] = []
-    for q in queries:
-        if exact_id := _exact_match_query(model_provider, q, target_type=target_type):
-            if exact_id not in exact_hits:
-                exact_hits.append(exact_id)
     if len(exact_hits) == 1:
         return exact_hits[0]
 
@@ -663,13 +498,13 @@ def resolve_auto_model_match(
     model_provider: str,
     model_name: str,
     metadata: Mapping[str, Any] | None = None,
-) -> tuple[ResolvedModelProfile, AutoMatchTier] | None:
-    """Resolve Tiers 3–4 (origin lab, then reference hosts) for a catalog row.
+) -> ResolvedModelProfile | None:
+    """Resolve origin-lab or reference-host bundled match for a catalog row.
 
     Never auto-picks a Tier 3 reseller entry. Enforces modality isolation
     (chat rows match chat entries; embedding rows match embedding entries).
     """
-    target_type = expected_row_modality(model_name, metadata)
+    target_type = expected_row_modality(model_provider, model_name, metadata)
     base_model = _derive_auto_base_model(
         model_provider, model_name, metadata, target_type=target_type
     )
@@ -689,19 +524,11 @@ def resolve_auto_model_match(
     if not eligible:
         return None
     eligible.sort(
-        key=lambda p: _provider_sort_key(
+        key=lambda p: provider_rank(
             p, row_provider=model_provider, raw_model_name=model_name
         )
     )
-    chosen = eligible[0]
-    # Classify whether the chosen profile is the origin lab or a reference host.
-    lab_tier = provider_tier(
-        chosen.provider_slug, base_model=base_model, row_provider=None
-    )
-    resolved_tier: AutoMatchTier = (
-        "origin_lab" if lab_tier == ORIGIN_LAB_TIER else "reference_host"
-    )
-    return chosen, resolved_tier
+    return eligible[0]
 
 
 def suggest_custom_base_model_candidates(
@@ -713,7 +540,7 @@ def suggest_custom_base_model_candidates(
     limit: int = 20,
 ) -> list[ModelMatchCandidateRead]:
     """Return ranked provider-specific bundled model override options for a catalog row."""
-    target_type = expected_row_modality(model_name, metadata)
+    target_type = expected_row_modality(model_provider, model_name, metadata)
     if query and query.strip():
         return _search_bundled_match_candidates(
             query,
@@ -722,28 +549,13 @@ def suggest_custom_base_model_candidates(
             limit=limit,
         )
 
-    meta = metadata or {}
     index = _base_model_index()
-    root_query, alias_queries = _candidate_queries(model_provider, model_name, meta)
-
-    # Prefer a recognized server-reported vLLM ``root`` over compatibility aliases.
-    root_exact = (
-        _exact_match_query(model_provider, root_query, target_type=target_type)
-        if root_query
-        else None
-    )
-    queries = (
-        [root_query]
-        if root_query and root_exact is not None
-        else ([root_query] if root_query else []) + alias_queries
+    queries, exact_hits = _query_plan(
+        model_provider, model_name, metadata, target_type=target_type
     )
 
-    exact_hits: list[str] = []
     best_scores: dict[str, float] = {}
     for q in queries:
-        if exact_id := _exact_match_query(model_provider, q, target_type=target_type):
-            if exact_id not in exact_hits:
-                exact_hits.append(exact_id)
         q_tokens, q_sizes = _tokenize_model_name(q)
         if not q_tokens:
             continue
@@ -787,7 +599,7 @@ def suggest_custom_base_model_candidates(
                     results.append(candidate_from_profile(base_profile, score=score))
             continue
         provider_entries.sort(
-            key=lambda p: _provider_sort_key(
+            key=lambda p: provider_rank(
                 p, row_provider=model_provider, raw_model_name=model_name
             )
         )

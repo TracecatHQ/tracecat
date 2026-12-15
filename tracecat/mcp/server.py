@@ -16117,7 +16117,7 @@ def _catalog_match_tool_error(exc: Exception, action: str) -> ToolError:
 
 
 @mcp.tool()
-async def suggest_agent_catalog_model_match(
+async def get_agent_catalog_model_match(
     catalog_id: uuid.UUID,
     org_id: uuid.UUID | None = None,
     query: str | None = None,
@@ -16127,9 +16127,10 @@ async def suggest_agent_catalog_model_match(
 
     Custom-provider and cloud catalog rows are auto-matched on a best-effort
     basis (exact cloud entry -> origin lab -> reference host); this tool returns
-    the active match, its source (``auto``, ``user``, or ``none``), and ranked
-    bundled candidates with estimated per-token rates so an admin can override
-    the choice via ``set_agent_catalog_model_match``. Requires ``agent:read``.
+    the active match, its ``match_state`` (``auto``, ``user``, ``cleared``,
+    ``unavailable``, or ``unmatched``), and ranked bundled candidates with
+    estimated per-token rates so an admin can override the choice via
+    ``set_agent_catalog_model_match``. Requires ``agent:read``.
 
     Args:
         catalog_id: Catalog entry ID.
@@ -16150,7 +16151,7 @@ async def suggest_agent_catalog_model_match(
         try:
             async with get_async_session_context_manager() as session:
                 service = AgentCatalogMatchService(session=session)
-                return await service.suggest_catalog_model_match(
+                return await service.get_catalog_model_match(
                     org_id=resolved_org_id,
                     catalog_id=resolved_catalog_id,
                     query=query,
@@ -16159,7 +16160,7 @@ async def suggest_agent_catalog_model_match(
         finally:
             ctx_role.reset(token)
     except Exception as e:
-        raise _catalog_match_tool_error(e, "suggest agent catalog model match") from e
+        raise _catalog_match_tool_error(e, "get agent catalog model match") from e
 
 
 @mcp.tool()
@@ -16178,7 +16179,7 @@ async def set_agent_catalog_model_match(
 
     Args:
         catalog_id: Catalog entry ID.
-        match_id: Bundled match ID returned by ``suggest_agent_catalog_model_match``,
+        match_id: Bundled match ID returned by ``get_agent_catalog_model_match``,
             either a provider-specific entry (e.g. ``anthropic:claude-sonnet-4-6``
             or ``openrouter:meta-llama/llama-3.3-70b-instruct``) or a canonical
             ``lab/model`` base model ID when no priced provider entry exists.
