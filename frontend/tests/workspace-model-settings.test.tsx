@@ -2,16 +2,14 @@
  * @jest-environment jsdom
  */
 
-import { render, screen, waitFor } from "@testing-library/react"
-import userEvent from "@testing-library/user-event"
+import { render, screen } from "@testing-library/react"
 import type { ReactNode } from "react"
 import {
-  CancelablePromise,
   getWorkspaceModelAccess,
+  getWorkspaceModels,
   listCatalog,
   listEnabledModels,
-  updateWorkspaceModelAccess,
-  type WorkspaceAgentModelAccessRead,
+  type WorkspaceAgentModelListResponse,
   type WorkspaceRead,
 } from "@/client"
 import { WorkspaceModelSettings } from "@/components/settings/workspace-model-settings"
@@ -19,14 +17,10 @@ import { QueryClient, QueryClientProvider } from "@/lib/query"
 
 jest.mock("@/client", () => ({
   ...jest.requireActual("@/client"),
+  getWorkspaceModels: jest.fn(),
   getWorkspaceModelAccess: jest.fn(),
-  updateWorkspaceModelAccess: jest.fn(),
   listCatalog: jest.fn(),
   listEnabledModels: jest.fn(),
-}))
-
-jest.mock("@/components/ui/use-toast", () => ({
-  toast: jest.fn(),
 }))
 
 jest.mock("@/components/ui/scroll-area", () => ({
@@ -35,10 +29,9 @@ jest.mock("@/components/ui/scroll-area", () => ({
 
 const WORKSPACE = { id: "workspace-1", name: "SecOps" } as WorkspaceRead
 
-const ACCESS: WorkspaceAgentModelAccessRead = {
-  inherit_all: true,
-  catalog_ids: [],
-  candidates: [
+const MODELS: WorkspaceAgentModelListResponse = {
+  default_catalog_id: "catalog-one",
+  items: [
     {
       id: "catalog-one",
       custom_provider_id: null,
@@ -46,13 +39,6 @@ const ACCESS: WorkspaceAgentModelAccessRead = {
       model_provider: "openai",
       model_name: "model-one",
       model_metadata: {},
-      lifecycle: null,
-      reasoning_levels: null,
-      default_reasoning_level: "medium",
-      context_window_warning: null,
-      matched_entry: null,
-      match_source: null,
-      match_state: "unmatched",
     },
     {
       id: "catalog-two",
@@ -61,17 +47,10 @@ const ACCESS: WorkspaceAgentModelAccessRead = {
       model_provider: "custom-model-provider",
       model_name: "model-two",
       model_metadata: {},
-      lifecycle: null,
-      reasoning_levels: null,
-      default_reasoning_level: "medium",
-      context_window_warning: null,
-      matched_entry: null,
-      match_source: null,
-      match_state: "unmatched",
       custom_provider_name: "Synthetic gateway",
     },
   ],
-}
+} as WorkspaceAgentModelListResponse
 
 function renderSettings() {
   const queryClient = new QueryClient({
@@ -86,40 +65,24 @@ function renderSettings() {
 
 beforeEach(() => {
   jest.clearAllMocks()
-  jest.mocked(getWorkspaceModelAccess).mockResolvedValue(ACCESS)
-  jest.mocked(updateWorkspaceModelAccess).mockImplementation(
-    ({ requestBody }) =>
-      new CancelablePromise<WorkspaceAgentModelAccessRead>((resolve) =>
-        resolve({
-          ...ACCESS,
-          inherit_all: requestBody.inherit_all,
-          catalog_ids: requestBody.catalog_ids ?? [],
-        })
-      )
-  )
+  jest.mocked(getWorkspaceModels).mockResolvedValue(MODELS)
 })
 
-it("saves a workspace subset through the workspace route, never the org routes", async () => {
-  // A workspace-only admin holds no org agent scope, so org routes would 403.
-  const user = userEvent.setup()
+it("lists only this workspace's models, read-only, without org-wide candidates", async () => {
+  // Org-wide candidate lists would name models other workspaces can use.
   renderSettings()
 
-  expect(
-    await screen.findByText("Synthetic gateway", { exact: false })
-  ).toBeInTheDocument()
-  await user.click(screen.getByRole("switch"))
-  await user.click(screen.getAllByRole("checkbox")[0])
-  await user.click(screen.getByRole("button", { name: "Save" }))
+  expect(await screen.findByText("model-two")).toBeInTheDocument()
+  expect(screen.getByText("Synthetic gateway")).toBeInTheDocument()
+  expect(screen.getByText("OpenAI · Default")).toBeInTheDocument()
+  expect(screen.queryByRole("switch")).not.toBeInTheDocument()
+  expect(screen.queryByRole("checkbox")).not.toBeInTheDocument()
+  expect(screen.queryByRole("button")).not.toBeInTheDocument()
 
-  await waitFor(() => {
-    expect(updateWorkspaceModelAccess).toHaveBeenCalledWith({
-      workspaceId: "workspace-1",
-      requestBody: { inherit_all: false, catalog_ids: ["catalog-one"] },
-    })
-  })
-  expect(getWorkspaceModelAccess).toHaveBeenCalledWith({
+  expect(getWorkspaceModels).toHaveBeenCalledWith({
     workspaceId: "workspace-1",
   })
+  expect(getWorkspaceModelAccess).not.toHaveBeenCalled()
   expect(listCatalog).not.toHaveBeenCalled()
   expect(listEnabledModels).not.toHaveBeenCalled()
 })
