@@ -47,7 +47,11 @@ from tracecat.agent.catalog.server_facts import (
     resolve_catalog_row_facts,
 )
 from tracecat.agent.catalog.types import CatalogModelFacts, ModelKey
-from tracecat.agent.gateway import TracecatCallbackHandler, _model_facts_cache
+from tracecat.agent.gateway import (
+    TracecatCallbackHandler,
+    _CachedProviderCredentials,
+    _model_facts_cache,
+)
 from tracecat.agent.gateway_credentials import _CLOUD_METADATA_TO_CREDENTIAL_KEY
 from tracecat.agent.llm_routing import get_litellm_route_model
 from tracecat.agent.runtime.claude_code.reasoning import claude_code_reasoning_options
@@ -277,8 +281,10 @@ async def gateway_upstream(
 
     async def provider_credentials(
         *, provider: str = provider, **_: object
-    ) -> dict[str, str]:
-        return {**CREDENTIALS[provider], **(credentials or {})}
+    ) -> _CachedProviderCredentials:
+        return _CachedProviderCredentials(
+            values={**CREDENTIALS[provider], **(credentials or {})}
+        )
 
     async def platform_facts(
         *, organization_id: object, selections: list[Any]
@@ -314,7 +320,7 @@ async def gateway_upstream(
         return results
 
     monkeypatch.setattr(
-        "tracecat.agent.gateway.get_provider_credentials", provider_credentials
+        "tracecat.agent.gateway._get_cached_provider_credentials", provider_credentials
     )
     monkeypatch.setattr(
         "tracecat.agent.gateway.load_selected_model_facts", platform_facts
