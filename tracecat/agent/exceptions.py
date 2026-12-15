@@ -3,7 +3,11 @@ import json
 from enum import StrEnum
 from typing import TypedDict
 
-from tracecat.exceptions import TracecatConflictError, TracecatValidationError
+from tracecat.exceptions import (
+    TracecatConflictError,
+    TracecatException,
+    TracecatValidationError,
+)
 
 
 class ConversationNotFoundError(RuntimeError):
@@ -135,3 +139,7 @@ class ProviderKeyNameTakenError(TracecatConflictError):
 
 class ProviderKeyAlreadyBoundError(TracecatConflictError):
     """The preset or workspace already has a key bound for the provider."""
+
+
+class ProviderKeyAuthMethodMismatchError(TracecatException):
+    """A key's stored values use a different auth method than its column."""
