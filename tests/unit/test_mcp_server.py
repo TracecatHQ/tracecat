@@ -14683,7 +14683,7 @@ async def test_search_table_rows_clamps_limit_to_cursor_max_and_passes_cursor(
         await _tool(mcp_server.search_table_rows)(
             workspace_id=str(workspace_id),
             table_id=str(table_id),
-            search_term="login",
+            search="login",
             limit=1000,
             cursor="cursor-1",
         )
@@ -14792,12 +14792,318 @@ async def test_lookup_table_rows_requires_table_read_scope(
 
     monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
 
-    with pytest.raises(ToolError, match="permission"):
+    with pytest.raises(ToolError, match="^Missing required scope: table:read$"):
         await _tool(mcp_server.lookup_table_rows)(
             workspace_id=str(workspace_id),
             table_id=str(table_id),
             column="status",
             value="open",
+        )
+
+
+_TABLES_TOOL_ANNOTATIONS = {
+    "list_tables": "_READ_ONLY",
+    "create_table": "_ADDITIVE",
+    "get_table": "_READ_ONLY",
+    "update_table": "_IDEMPOTENT",
+    "list_table_row_history": "_READ_ONLY",
+    "get_table_row_state_at": "_READ_ONLY",
+    "list_overrides": "_READ_ONLY",
+    "export_overrides": "_READ_ONLY",
+    "list_table_schema_events": "_READ_ONLY",
+    "list_table_tree": "_READ_ONLY",
+    "create_table_folder": "_IDEMPOTENT",
+    "rename_table_folder": "_IDEMPOTENT",
+    "move_table_folder": "_IDEMPOTENT",
+    "delete_table_folder": "_DESTRUCTIVE",
+    "move_tables": "_IDEMPOTENT",
+    "create_column": "_ADDITIVE",
+    "insert_table_rows": "_ADDITIVE",
+    "update_table_rows": "_IDEMPOTENT",
+    "search_table_rows": "_READ_ONLY",
+    "lookup_table_rows": "_READ_ONLY",
+    "export_csv": "_READ_ONLY",
+    "create_column_index": "_IDEMPOTENT",
+    "drop_column_index": "_IDEMPOTENT",
+}
+
+
+@pytest.mark.anyio
+async def test_tables_tools_are_annotated_and_lean() -> None:
+    tools = {tool.name: tool for tool in await mcp_server.mcp.list_tools()}
+    for name, preset in _TABLES_TOOL_ANNOTATIONS.items():
+        tool = tools[name]
+        assert tool.annotations == vars(mcp_server)[preset], name
+        surface = (
+            len(tool.description or "")
+            + len(json.dumps(tool.parameters))
+            + len(json.dumps(tool.output_schema))
+        )
+        assert surface <= 4500, f"{name} is {surface} characters"
+        # Parameters are described in the schema, not in the docstring.
+        assert "Args:" not in (tool.description or ""), name
+
+
+def test_tables_results_omit_null_fields() -> None:
+    change = mcp_server.TableRowChange(
+        id=uuid.uuid4(),
+        operation=RowChangeOperation.INSERT,
+        new={"name": "a"},
+        created_at=datetime.now(UTC),
+    )
+    page = mcp_server.TableRowHistoryResponse(items=[change])
+    dumped = page.model_dump(mode="json")
+    assert set(dumped["items"][0]) == {
+        "id",
+        "operation",
+        "new",
+        "created_at",
+        "is_override",
+    }
+    # Shared pagination fields keep their nulls.
+    assert dumped["next_cursor"] is None
+    assert dumped["users"] == []
+
+
+@pytest.mark.anyio
+async def test_create_table_passes_column_definitions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = uuid.uuid4()
+    table_id = uuid.uuid4()
+    captured: list[mcp_server.TableCreate] = []
+
+    class _TablesService:
+        async def create_table(self, params: mcp_server.TableCreate) -> SimpleNamespace:
+            captured.append(params)
+            return SimpleNamespace(id=table_id, name=params.name, audit_enabled=True)
+
+    async def _resolve(ws_id: uuid.UUID) -> tuple[uuid.UUID, Any]:
+        return ws_id, SimpleNamespace(workspace_id=ws_id)
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.TablesService,
+        "with_session",
+        lambda role: _AsyncContext(_TablesService()),
+    )
+
+    result = await _tool(mcp_server.create_table)(
+        workspace_id=workspace_id,
+        name="indicators",
+        columns=[
+            mcp_server.TableColumnInput(
+                name="value", type=mcp_server.SqlType.TEXT, is_index=True
+            ),
+            mcp_server.TableColumnInput(
+                name="verdict",
+                type=mcp_server.SqlType.SELECT,
+                nullable=False,
+                default="unknown",
+                options=["unknown", "malicious"],
+            ),
+        ],
+    )
+
+    assert _payload(result) == {
+        "id": str(table_id),
+        "name": "indicators",
+        "audit_enabled": True,
+    }
+    [params] = captured
+    assert [column.model_dump() for column in params.columns] == [
+        {
+            "name": "value",
+            "type": mcp_server.SqlType.TEXT,
+            "nullable": True,
+            "default": None,
+            "is_index": True,
+            "options": None,
+        },
+        {
+            "name": "verdict",
+            "type": mcp_server.SqlType.SELECT,
+            "nullable": False,
+            "default": "unknown",
+            "is_index": False,
+            "options": ["unknown", "malicious"],
+        },
+    ]
+
+
+@pytest.mark.anyio
+async def test_create_table_rejects_bad_columns_before_resolving_workspace(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    resolve = AsyncMock()
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", resolve)
+
+    with pytest.raises(ToolError, match="options"):
+        await _tool(mcp_server.create_table)(
+            workspace_id=uuid.uuid4(),
+            name="indicators",
+            columns=[
+                mcp_server.TableColumnInput(
+                    name="value", type=mcp_server.SqlType.TEXT, options=["a"]
+                )
+            ],
+        )
+    resolve.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_update_table_needs_a_change(monkeypatch: pytest.MonkeyPatch) -> None:
+    resolve = AsyncMock()
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", resolve)
+
+    with pytest.raises(ToolError, match="^Nothing to update: pass name"):
+        await _tool(mcp_server.update_table)(
+            workspace_id=uuid.uuid4(), table_id=uuid.uuid4()
+        )
+    resolve.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_insert_and_update_table_rows(monkeypatch: pytest.MonkeyPatch) -> None:
+    workspace_id = uuid.uuid4()
+    table_id = uuid.uuid4()
+    row_id = uuid.uuid4()
+    table = SimpleNamespace(id=table_id, name="indicators")
+    calls: list[tuple[Any, ...]] = []
+
+    class _TablesService:
+        async def get_table(self, tid: uuid.UUID) -> SimpleNamespace:
+            assert tid == table_id
+            return table
+
+        async def batch_insert_rows(
+            self, tbl: Any, rows: list[dict[str, Any]], *, upsert: bool = False
+        ) -> int:
+            calls.append(("insert", rows, upsert))
+            return len(rows)
+
+        async def batch_update_rows(
+            self, tbl: Any, row_ids: list[uuid.UUID], data: dict[str, Any]
+        ) -> int:
+            calls.append(("update", row_ids, data))
+            return len(row_ids)
+
+    resolve = AsyncMock(
+        return_value=(workspace_id, SimpleNamespace(workspace_id=workspace_id))
+    )
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", resolve)
+    monkeypatch.setattr(
+        mcp_server.TablesService,
+        "with_session",
+        lambda role: _AsyncContext(_TablesService()),
+    )
+
+    inserted = await _tool(mcp_server.insert_table_rows)(
+        workspace_id=workspace_id,
+        table_id=table_id,
+        rows=[{"value": "198.51.100.7", "verdict": "malicious"}],
+        upsert=True,
+    )
+    updated = await _tool(mcp_server.update_table_rows)(
+        workspace_id=workspace_id,
+        table_id=table_id,
+        row_ids=[row_id],
+        row={"verdict": "unknown"},
+    )
+
+    assert _payload(inserted) == {"rows_inserted": 1}
+    assert _payload(updated) == {"rows_updated": 1}
+    assert calls == [
+        ("insert", [{"value": "198.51.100.7", "verdict": "malicious"}], True),
+        ("update", [row_id], {"verdict": "unknown"}),
+    ]
+
+    resolve.reset_mock()
+    with pytest.raises(ToolError, match="more than 1000 rows; split"):
+        await _tool(mcp_server.insert_table_rows)(
+            workspace_id=workspace_id, table_id=table_id, rows=[{"value": "x"}] * 1001
+        )
+    with pytest.raises(ToolError, match="at least one row"):
+        await _tool(mcp_server.insert_table_rows)(
+            workspace_id=workspace_id, table_id=table_id, rows=[]
+        )
+    resolve.assert_not_called()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("tool_name", "is_index"),
+    [("create_column_index", True), ("drop_column_index", False)],
+)
+async def test_column_index_tools_return_column_state(
+    monkeypatch: pytest.MonkeyPatch, tool_name: str, is_index: bool
+) -> None:
+    workspace_id = uuid.uuid4()
+    table_id = uuid.uuid4()
+    column_id = uuid.uuid4()
+    updates: list[mcp_server.TableColumnUpdate] = []
+
+    class _TablesService:
+        async def get_column(self, tid: uuid.UUID, cid: uuid.UUID) -> SimpleNamespace:
+            assert (tid, cid) == (table_id, column_id)
+            return SimpleNamespace(id=column_id, name="value")
+
+        async def update_column(
+            self, column: Any, params: mcp_server.TableColumnUpdate
+        ) -> Any:
+            updates.append(params)
+            return column
+
+    async def _resolve(ws_id: uuid.UUID) -> tuple[uuid.UUID, Any]:
+        return ws_id, SimpleNamespace(workspace_id=ws_id)
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.TablesService,
+        "with_session",
+        lambda role: _AsyncContext(_TablesService()),
+    )
+
+    result = await _tool(vars(mcp_server)[tool_name])(
+        workspace_id=workspace_id, table_id=table_id, column_id=column_id
+    )
+
+    assert _payload(result) == {
+        "column_id": str(column_id),
+        "column": "value",
+        "is_index": is_index,
+    }
+    assert [update.model_dump(exclude_unset=True) for update in updates] == [
+        {"is_index": is_index}
+    ]
+
+
+@pytest.mark.anyio
+async def test_get_table_not_found_says_where_to_find_ids(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _TablesService:
+        async def get_table(self, tid: uuid.UUID) -> Any:
+            raise TracecatNotFoundError("Table not found")
+
+    async def _resolve(ws_id: uuid.UUID) -> tuple[uuid.UUID, Any]:
+        return ws_id, SimpleNamespace(
+            workspace_id=ws_id, scopes=frozenset({"table:read"})
+        )
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.TablesService,
+        "with_session",
+        lambda role: _AsyncContext(_TablesService()),
+    )
+
+    with pytest.raises(
+        ToolError,
+        match=r"^Table not found\. Find table IDs with list_tables or list_table_tree\.$",
+    ):
+        await _tool(mcp_server.get_table)(
+            workspace_id=uuid.uuid4(), table_id=uuid.uuid4()
         )
 
 

@@ -19,11 +19,13 @@ from collections.abc import (
     Awaitable,
     Callable,
     Collection,
+    Iterator,
     Mapping,
     Sequence,
 )
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from datetime import UTC, datetime, timedelta
+from enum import StrEnum
 from pathlib import PurePosixPath
 from typing import (
     Annotated,
@@ -45,8 +47,10 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    SerializerFunctionWrapHandler,
     ValidationError,
     WithJsonSchema,
+    model_serializer,
 )
 from redis.asyncio import Redis as AsyncRedis
 from slugify import slugify
@@ -240,11 +244,12 @@ from tracecat.cases.service import (
 )
 from tracecat.cases.tags.schemas import CaseTagRead
 from tracecat.cases.tags.service import CaseTagsService
+from tracecat.change_sets.enums import ChangeActorType, ChangeVia, OverrideKind
 from tracecat.change_sets.overrides import (
     OverridesService,
     export_override_records,
 )
-from tracecat.change_sets.schemas import OverrideListRead, OverrideRecord
+from tracecat.change_sets.schemas import OverrideRecord
 from tracecat.change_sets.types import OverrideExportCutOff, OverrideFilters
 from tracecat.chat.schemas import BasicChatRequest
 from tracecat.content_pack.schemas import (
@@ -260,7 +265,7 @@ from tracecat.db.engine import get_async_session_context_manager
 from tracecat.db.models import (
     Action,
     CaseTask,
-    Table,
+    TableColumn,
     Workflow,
     WorkflowDefinition,
     WorkspaceVariable,
@@ -407,7 +412,7 @@ from tracecat.storage.object import (
     retrieve_stored_object,
 )
 from tracecat.tables.common import coerce_optional_to_utc_datetime
-from tracecat.tables.enums import SqlType
+from tracecat.tables.enums import RowChangeOperation, SqlType, TableSchemaEventType
 from tracecat.tables.folders.service import TableFolderService
 from tracecat.tables.row_history import TableRowHistoryService
 from tracecat.tables.schema_events import TableSchemaEventsService
@@ -415,9 +420,6 @@ from tracecat.tables.schemas import (
     TableColumnCreate,
     TableColumnUpdate,
     TableCreate,
-    TableRowHistoryRead,
-    TableRowStateRead,
-    TableSchemaEventsRead,
     TableUpdate,
 )
 from tracecat.tables.service import TablesService
@@ -1420,160 +1422,6 @@ class CaseTaskResponse(BaseModel):
     default_trigger_values: dict[str, Any] | None = None
     position: int | None = None
     group: CaseTaskGroupRead | None = None
-
-
-class TableSummaryResponse(BaseModel):
-    """Compact table response."""
-
-    id: uuid.UUID
-    name: str
-    audit_enabled: bool = Field(
-        description=(
-            "The table's row history setting. History is also off while the "
-            "operator's TRACECAT__TABLE_ROW_AUDIT_ENABLED switch is off."
-        )
-    )
-
-
-class TableColumnResponse(BaseModel):
-    """Table column metadata response."""
-
-    id: uuid.UUID
-    name: str
-    type: str
-    nullable: bool
-    default: Any | None = None
-    is_index: bool = False
-    options: list[str] | None = None
-
-
-class TableResponse(TableSummaryResponse):
-    """Table metadata response."""
-
-    columns: list[TableColumnResponse] = Field(default_factory=list)
-
-
-class TableFolderCreatedResponse(BaseModel):
-    """Created table folder response."""
-
-    path: str
-    folder_id: uuid.UUID
-    created_paths: list[str]
-    already_existed: bool
-
-
-class TableTreeFolderItem(BaseModel):
-    """Folder item in the table tree response."""
-
-    type: Literal["folder"]
-    path: str
-    name: str
-    depth: int
-
-
-class TableTreeTableItem(BaseModel):
-    """Table item in the table tree response."""
-
-    type: Literal["table"]
-    table_id: uuid.UUID
-    name: str
-    folder_path: str
-    depth: int
-
-
-TableTreeItem = TableTreeFolderItem | TableTreeTableItem
-
-
-class TableTreeResponse(MCPPaginatedResponse[TableTreeItem]):
-    """Paginated table tree response."""
-
-    root_path: str
-    depth: int | Literal["unlimited"]
-
-
-class TableMoveItem(BaseModel):
-    """Table move candidate/result item."""
-
-    table_id: uuid.UUID
-    name: str
-
-
-class TableMoveError(BaseModel):
-    """Per-table move error."""
-
-    table_id: str
-    error: str
-
-
-class TableMoveResponse(BaseModel):
-    """Bulk table move response."""
-
-    destination_path: str
-    requested_count: int
-    moved_count: int | None = None
-    movable_count: int | None = None
-    moved_tables: list[TableMoveItem] = Field(default_factory=list)
-    movable_tables: list[TableMoveItem] = Field(default_factory=list)
-    errors: list[TableMoveError] = Field(default_factory=list)
-
-
-class TableRowResponse(BaseModel):
-    """Dynamic table row response with optional system columns."""
-
-    model_config = ConfigDict(extra="allow")
-
-    id: uuid.UUID | None = Field(default=None, exclude_if=lambda value: value is None)
-    created_at: datetime | None = Field(
-        default=None,
-        exclude_if=lambda value: value is None,
-    )
-    updated_at: datetime | None = Field(
-        default=None,
-        exclude_if=lambda value: value is None,
-    )
-
-    def model_dump(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
-        kwargs.setdefault("exclude_none", True)
-        return super().model_dump(*args, **kwargs)
-
-
-class TableRowPayload(BaseModel):
-    """Dynamic table row write payload."""
-
-    model_config = ConfigDict(extra="allow")
-
-
-class TableRowsInsertResponse(BaseModel):
-    """Batch table row insert response."""
-
-    rows_inserted: int
-
-
-class TableRowsUpdateResponse(BaseModel):
-    """Batch table row update response."""
-
-    rows_updated: int
-
-
-def _table_row_payload_to_dict(
-    row: TableRowPayload | Mapping[str, Any],
-) -> dict[str, Any]:
-    """Normalize a dynamic table row write payload."""
-
-    if isinstance(row, TableRowPayload):
-        return row.model_dump()
-    return dict(row)
-
-
-class CSVExportResponse(BaseModel):
-    """CSV staged download response."""
-
-    table_id: uuid.UUID
-    name: str
-    suggested_relative_path: str
-    download_url: str | None = None
-    expires_at: str | None = None
-    transport: str | None = None
 
 
 class VariableSummaryResponse(BaseModel):
@@ -2641,21 +2489,6 @@ def _build_table_csv_file_name(table_name: str, table_id: uuid.UUID) -> str:
     """Build a stable CSV export file name for a table."""
     slug = slugify(table_name, separator="-") or "table"
     return f"{slug}--{table_id.hex[:8]}.csv"
-
-
-def _build_csv_export_payload(
-    *,
-    table: Table,
-    relative_path: str,
-    extra: dict[str, Any] | None = None,
-) -> CSVExportResponse:
-    """Build the common response payload for CSV export tools."""
-    return CSVExportResponse(
-        table_id=table.id,
-        name=table.name,
-        suggested_relative_path=relative_path,
-        **(extra or {}),
-    )
 
 
 auth = create_mcp_auth()
@@ -11779,20 +11612,413 @@ async def set_case_dropdown_value(
         raise ToolError(f"Failed to set case dropdown value: {e}") from None
 
 
-@mcp.tool()
+# ---------------------------------------------------------------------------
+# Tables: result models, parameter types and helpers
+# ---------------------------------------------------------------------------
+
+
+# JSON Schema is an open-ended document, so the hook edits it as a plain dict.
+def _lean_tables_schema(schema: dict[str, Any]) -> None:
+    """Drop the model docstring and the null branch of optional fields."""
+    schema.pop("description", None)
+    for prop in schema.get("properties", {}).values():
+        if "default" in prop and prop["default"] is None:
+            del prop["default"]
+        match prop.get("anyOf"):
+            case [branch, {"type": "null"}]:
+                del prop["anyOf"]
+                prop.update(branch)
+
+
+class _TablesResult(BaseModel):
+    """Result of a tables tool. Fields that are null are left out."""
+
+    model_config = ConfigDict(json_schema_extra=_lean_tables_schema)
+
+    @model_serializer(mode="wrap")
+    def _omit_null_fields(self, handler: SerializerFunctionWrapHandler):  # noqa: ANN202
+        # A return annotation would replace the fields in the output schema.
+        return {key: value for key, value in handler(self).items() if value is not None}
+
+
+def _tables_enum_schema(enum: type[StrEnum]) -> WithJsonSchema:
+    """Declare an enum inline as its values, without its docstring."""
+    return WithJsonSchema({"enum": [member.value for member in enum], "type": "string"})
+
+
+# Declared once per result; repeats of the same object stay free-form.
+_SAME_AS_ACTOR = WithJsonSchema({"type": "object"})
+
+
+class TableSummaryResponse(_TablesResult):
+    """Compact table response."""
+
+    id: uuid.UUID
+    name: str
+    audit_enabled: bool
+
+
+class TableColumnResponse(_TablesResult):
+    """Table column metadata response."""
+
+    id: uuid.UUID
+    name: str
+    type: str
+    nullable: bool
+    default: Any | None = Field(default=None)
+    is_index: bool = Field(default=False)
+    options: list[str] | None = Field(default=None)
+
+
+class TableResponse(TableSummaryResponse):
+    """Table metadata response."""
+
+    columns: list[TableColumnResponse] = Field(default_factory=list)
+
+
+class TableColumnInput(BaseModel):
+    """Column definition accepted by `create_table` and `create_column`."""
+
+    model_config = ConfigDict(json_schema_extra=_lean_tables_schema)
+
+    name: str = Field(description="Letters, digits and underscores.")
+    type: Annotated[SqlType, _tables_enum_schema(SqlType)]
+    nullable: bool = Field(default=True)
+    default: Any | None = Field(default=None)
+    is_index: bool = Field(default=False, description="Create a unique index.")
+    options: list[str] | None = Field(
+        default=None, description="Required for SELECT and MULTI_SELECT only."
+    )
+
+
+class TableChangeActor(_TablesResult):
+    """Who made a change, and how."""
+
+    actor_type: Annotated[ChangeActorType, _tables_enum_schema(ChangeActorType)]
+    actor_id: uuid.UUID | None = Field(default=None)
+    actor_name: str | None = Field(default=None)
+    on_behalf_of_user_id: uuid.UUID | None = Field(default=None)
+    via: Annotated[ChangeVia | None, _tables_enum_schema(ChangeVia)] = Field(
+        default=None
+    )
+    wf_id: uuid.UUID | None = Field(default=None)
+    wf_title: str | None = Field(default=None)
+    wf_exec_id: str | None = Field(default=None)
+    agent_preset_id: uuid.UUID | None = Field(default=None)
+    agent_preset_version_id: uuid.UUID | None = Field(default=None)
+    tool_call_id: str | None = Field(default=None)
+
+
+class TableChangeUser(_TablesResult):
+    """A person named by a page's actors."""
+
+    id: uuid.UUID
+    email: str
+    first_name: str | None = Field(default=None)
+    last_name: str | None = Field(default=None)
+    role: str
+
+
+class TableRowChange(_TablesResult):
+    """One recorded insert, update or delete of a table row."""
+
+    id: uuid.UUID
+    operation: Annotated[RowChangeOperation, _tables_enum_schema(RowChangeOperation)]
+    old: dict[str, Any] | None = Field(default=None)
+    new: dict[str, Any] | None = Field(default=None)
+    created_at: datetime
+    actor: TableChangeActor | None = Field(default=None)
+    overridden_by: Annotated[TableChangeActor | None, _SAME_AS_ACTOR] = Field(
+        default=None
+    )
+    is_override: bool = Field(default=False)
+
+
+class TableRowHistoryResponse(MCPPaginatedResponse[TableRowChange]):
+    users: list[TableChangeUser] = Field(default_factory=list)
+
+
+class TableRowStateResponse(_TablesResult):
+    """A table row as it was at a moment."""
+
+    as_of: datetime
+    deleted: bool
+    row: dict[str, Any]
+    inserted_at: datetime
+    deleted_at: datetime | None = Field(default=None)
+    applied_change_ids: list[uuid.UUID]
+
+
+class OverriddenChange(_TablesResult):
+    """The agent or workflow change that a person's change replaced."""
+
+    id: uuid.UUID
+    old: Any = Field(default=None)
+    value: Any = Field(default=None)
+    created_at: datetime
+    actor: Annotated[TableChangeActor, _SAME_AS_ACTOR]
+
+
+class OverrideItem(_TablesResult):
+    """A person's direct change to a value an agent or a workflow set."""
+
+    id: uuid.UUID
+    kind: Annotated[OverrideKind, _tables_enum_schema(OverrideKind)]
+    case_id: uuid.UUID | None = Field(default=None)
+    field_key: str | None = Field(default=None)
+    table_id: uuid.UUID | None = Field(default=None)
+    row_id: uuid.UUID | None = Field(default=None)
+    columns: list[str] | None = Field(default=None)
+    old: Any = Field(default=None)
+    new: Any = Field(default=None)
+    created_at: datetime
+    actor: TableChangeActor
+    overridden: OverriddenChange
+
+
+class OverrideListResponse(MCPPaginatedResponse[OverrideItem]):
+    users: list[TableChangeUser] = Field(default_factory=list)
+
+
+class OverrideExportRecord(_TablesResult):
+    """One override as a flat dataset record."""
+
+    kind: Annotated[OverrideKind, _tables_enum_schema(OverrideKind)]
+    override_id: uuid.UUID
+    overridden_id: uuid.UUID
+    case_id: uuid.UUID | None = Field(default=None)
+    field_key: str | None = Field(default=None)
+    table_id: uuid.UUID | None = Field(default=None)
+    row_id: uuid.UUID | None = Field(default=None)
+    columns: list[str] | None = Field(default=None)
+    before_value: Any = Field(default=None)
+    agent_value: Any = Field(default=None)
+    human_value: Any = Field(default=None)
+    agent_changed_at: datetime
+    human_changed_at: datetime
+    agent_actor_type: Annotated[ChangeActorType, _tables_enum_schema(ChangeActorType)]
+    agent_via: Annotated[ChangeVia | None, _tables_enum_schema(ChangeVia)] = Field(
+        default=None
+    )
+    agent_preset_id: uuid.UUID | None = Field(default=None)
+    agent_preset_version_id: uuid.UUID | None = Field(default=None)
+    agent_session_id: uuid.UUID | None = Field(default=None)
+    tool_call_id: str | None = Field(default=None)
+    wf_exec_id: str | None = Field(default=None)
+    transcript_url: str | None = Field(default=None)
+    human_user_id: uuid.UUID | None = Field(default=None)
+
+
+class TableSchemaEvent(_TablesResult):
+    """One change to a table's schema; the shape of `data` depends on `type`."""
+
+    id: uuid.UUID
+    type: Annotated[TableSchemaEventType, _tables_enum_schema(TableSchemaEventType)]
+    data: dict[str, Any]
+    created_at: datetime
+    actor: TableChangeActor | None = Field(default=None)
+
+
+class TableSchemaEventsResponse(MCPPaginatedResponse[TableSchemaEvent]):
+    users: list[TableChangeUser] = Field(default_factory=list)
+
+
+class TableTreeFolderItem(_TablesResult):
+    """Folder item in the table tree response."""
+
+    type: Literal["folder"]
+    path: str
+    name: str
+    depth: int
+
+
+class TableTreeTableItem(_TablesResult):
+    """Table item in the table tree response."""
+
+    type: Literal["table"]
+    table_id: uuid.UUID
+    name: str
+    folder_path: str
+    depth: int
+
+
+TableTreeItem = TableTreeFolderItem | TableTreeTableItem
+
+
+class TableFolderCreatedResponse(_TablesResult):
+    """Created table folder response."""
+
+    path: str
+    folder_id: uuid.UUID
+    created_paths: list[str]
+    already_existed: bool
+
+
+class TableMoveItem(_TablesResult):
+    """Table move candidate/result item."""
+
+    table_id: uuid.UUID
+    name: str
+
+
+class TableMoveError(_TablesResult):
+    """Per-table move error."""
+
+    table_id: str
+    error: str
+
+
+class TableMoveResponse(_TablesResult):
+    """Bulk table move response."""
+
+    destination_path: str
+    requested_count: int
+    moved_count: int | None = Field(default=None)
+    movable_count: int | None = Field(default=None)
+    moved_tables: list[TableMoveItem] = Field(default_factory=list)
+    movable_tables: list[TableMoveItem] = Field(default_factory=list)
+    errors: list[TableMoveError] = Field(default_factory=list)
+
+
+class TableRowResponse(BaseModel):
+    """Dynamic table row response with optional system columns."""
+
+    model_config = ConfigDict(extra="allow", json_schema_extra=_lean_tables_schema)
+
+    id: uuid.UUID | None = Field(default=None, exclude_if=lambda value: value is None)
+    created_at: datetime | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+    )
+    updated_at: datetime | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+    )
+
+    def model_dump(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        kwargs.setdefault("exclude_none", True)
+        return super().model_dump(*args, **kwargs)
+
+
+class TableRowsInsertResponse(_TablesResult):
+    """Batch table row insert response."""
+
+    rows_inserted: int
+
+
+class TableRowsUpdateResponse(_TablesResult):
+    """Batch table row update response."""
+
+    rows_updated: int
+
+
+class CSVExportResponse(_TablesResult):
+    """CSV staged download response."""
+
+    table_id: uuid.UUID
+    name: str
+    suggested_relative_path: str
+    download_url: str
+    expires_at: str
+    transport: str
+
+
+class TableColumnIndexResponse(_TablesResult):
+    """Unique index state of a column after a change."""
+
+    column_id: uuid.UUID
+    column: str
+    is_index: bool
+
+
+_TablesLimit = Annotated[int, Field(description="Page size, 1-200.")]
+_TablesCursor = Annotated[
+    str | None, Field(description="`next_cursor` of the previous page.")
+]
+_TableFolderPath = Annotated[
+    str, Field(description='Absolute folder path, e.g. "/security/iocs/".')
+]
+# Row values are keyed by the table's own column names, so no model can type them.
+_TableRowValues = dict[str, Any]
+
+_TABLE_ID_HINT = "Find table IDs with list_tables or list_table_tree."
+_TABLE_ROW_HINT = (
+    "Find table IDs with list_tables and row IDs with search_table_rows; a row"
+    " has history only if it was written while history was on."
+)
+_TABLE_COLUMN_HINT = "Find table IDs with list_tables and column IDs with get_table."
+_TABLE_ROWS_BATCH_MAX = 1000
+
+
+@contextmanager
+def _tables_tool_errors(
+    action: str, *, not_found_hint: str | None = None
+) -> Iterator[None]:
+    """Turn service errors raised by a tables tool into ``ToolError``."""
+    try:
+        yield
+    except ToolError:
+        raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
+    except TracecatNotFoundError as e:
+        message = str(e)
+        if not_found_hint:
+            message = f"{message.rstrip('.')}. {not_found_hint}"
+        raise ToolError(message) from e
+    except (
+        ValueError,
+        TracecatValidationError,
+        TracecatConflictError,
+        TracecatAuthorizationError,
+    ) as e:
+        raise ToolError(str(e)) from e
+    except Exception as e:
+        logger.error(f"Failed to {action}", error=str(e))
+        raise ToolError(f"Failed to {action}: {e}") from None
+
+
+def _table_column_response(
+    column: TableColumn, *, is_index: bool
+) -> TableColumnResponse:
+    return TableColumnResponse(
+        id=column.id,
+        name=column.name,
+        type=SqlType(column.type).value,
+        nullable=column.nullable,
+        default=column.default,
+        is_index=is_index,
+        options=column.options,
+    )
+
+
+def _tables_page_limit(limit: int) -> int:
+    return _normalize_limit(
+        limit,
+        default=config.TRACECAT__LIMIT_DEFAULT,
+        max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
+    )
+
+
+@mcp.tool(annotations=_READ_ONLY)
 async def list_tables(
     workspace_id: uuid.UUID,
-    limit: int = config.TRACECAT__LIMIT_DEFAULT,
-    cursor: str | None = None,
+    limit: _TablesLimit = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: _TablesCursor = None,
 ) -> MCPPaginatedResponse[TableSummaryResponse]:
-    """List workspace tables."""
+    """List every table in the workspace: ID, name and row-history setting.
 
-    try:
+    Use `list_table_tree` to browse by folder and `get_table` for a table's
+    columns. Requires `table:read`.
+    """
+
+    with _tables_tool_errors("list tables"):
         _, role = await _resolve_workspace_role(workspace_id)
         check_scopes(role, "table:read")
         async with TablesService.with_session(role=role) as svc:
             tables = await svc.list_tables()
-            page = _paginate_items(
+            return _paginate_items(
                 [
                     TableSummaryResponse(
                         id=table.id, name=table.name, audit_enabled=table.audit_enabled
@@ -11800,70 +12026,48 @@ async def list_tables(
                     for table in tables
                 ],
                 tool_name="list_tables",
-                limit=_normalize_limit(
-                    limit,
-                    default=config.TRACECAT__LIMIT_DEFAULT,
-                    max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
-                ),
+                limit=_tables_page_limit(limit),
                 cursor=cursor,
             )
-            return page
-    except ValueError as e:
-        raise ToolError(str(e)) from e
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except Exception as e:
-        logger.error("Failed to list tables", error=str(e))
-        raise ToolError(f"Failed to list tables: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ADDITIVE)
 async def create_table(
     workspace_id: uuid.UUID,
-    name: str,
-    columns: list[TableColumnCreate] | None = None,
+    name: Annotated[str, Field(description="Letters, digits and underscores.")],
+    columns: list[TableColumnInput] | None = None,
 ) -> TableSummaryResponse:
-    """Create a table with optional columns.
+    """Create a table, optionally with its columns. Requires `table:create`.
 
-    Args:
-        workspace_id: The workspace ID.
-        name: Table name.
-        columns: Optional array of column definitions. Each column object schema is:
-            `{"name": str, "type": SqlType, "nullable": bool?, "default": any?,`
-            ` "options": list[str]?}`.
-            Column type must be UPPERCASE — one of: TEXT, INTEGER, NUMERIC,
-            DATE, BOOLEAN, TIMESTAMPTZ, JSONB, SELECT, MULTI_SELECT.
-            `options` are only valid for SELECT or MULTI_SELECT.
-
-    This tool does not create unique indexes. To index a column, call
-    `get_table`, then `create_column_index` with the table UUID and column UUID.
-
-    Returns JSON with the new table's id and name.
+    Add columns later with `create_column` and rows with `insert_table_rows`.
+    Column `type` is uppercase. At most one column can set `is_index`: a
+    unique index is what `insert_table_rows` upserts on.
     """
 
-    try:
+    with _tables_tool_errors("create table"):
+        params = TableCreate(
+            name=name,
+            columns=[
+                TableColumnCreate.model_validate(column.model_dump())
+                for column in columns or []
+            ],
+        )
         _, role = await _resolve_workspace_role(workspace_id)
-        params = TableCreate(name=name, columns=columns or [])
         async with TablesService.with_session(role=role) as svc:
             table = await svc.create_table(params)
             return TableSummaryResponse(
                 id=table.id, name=table.name, audit_enabled=table.audit_enabled
             )
-    except ToolError:
-        raise
-    except ValueError as e:
-        raise ToolError(str(e)) from e
-    except Exception as e:
-        logger.error("Failed to create table", error=str(e))
-        raise ToolError(f"Failed to create table: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def get_table(workspace_id: uuid.UUID, table_id: uuid.UUID) -> TableResponse:
-    """Get table definition and index metadata."""
+    """Get a table's columns: IDs, names, types, defaults, options and unique index.
 
-    try:
+    Call it before writing rows or indexing a column. Requires `table:read`.
+    """
+
+    with _tables_tool_errors("get table", not_found_hint=_TABLE_ID_HINT):
         table_id = _coerce_uuid_arg(table_id, "table_id")
         _, role = await _resolve_workspace_role(workspace_id)
         check_scopes(role, "table:read")
@@ -11875,50 +12079,38 @@ async def get_table(workspace_id: uuid.UUID, table_id: uuid.UUID) -> TableRespon
                 name=table.name,
                 audit_enabled=table.audit_enabled,
                 columns=[
-                    TableColumnResponse(
-                        id=column.id,
-                        name=column.name,
-                        type=SqlType(column.type).value,
-                        nullable=column.nullable,
-                        default=column.default,
-                        is_index=column.name in index_columns,
-                        options=column.options,
+                    _table_column_response(
+                        column, is_index=column.name in index_columns
                     )
                     for column in table.columns
                 ],
             )
-    except ValueError as e:
-        raise ToolError(str(e)) from e
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except Exception as e:
-        logger.error("Failed to get table", error=str(e))
-        raise ToolError(f"Failed to get table: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def update_table(
     workspace_id: uuid.UUID,
     table_id: uuid.UUID,
-    name: str | None = None,
-    audit_enabled: bool | None = None,
+    name: Annotated[
+        str | None, Field(description="New name; workflows look tables up by name.")
+    ] = None,
+    audit_enabled: Annotated[
+        bool | None,
+        Field(description="Record every row insert, update and delete."),
+    ] = None,
 ) -> TableSummaryResponse:
-    """Update table metadata.
+    """Rename a table or turn its row history on or off. Requires `table:update`.
 
-    Args:
-        workspace_id: The workspace ID.
-        table_id: The table ID.
-        name: New table name. Omit to keep it.
-        audit_enabled: The table's row history setting: record every row
-            insert, update and delete (see `list_table_row_history`). Turning
-            it off stops new history lines; existing ones are kept. History is
-            also off for every table while the operator's
-            TRACECAT__TABLE_ROW_AUDIT_ENABLED switch is off. Omit to keep it.
+    Omitted arguments keep their value. Turning `audit_enabled` off stops new
+    history but keeps what `list_table_row_history` already returns. No
+    history is recorded while the operator's
+    TRACECAT__TABLE_ROW_AUDIT_ENABLED switch is off.
     """
 
-    try:
+    with _tables_tool_errors("update table", not_found_hint=_TABLE_ID_HINT):
         table_id = _coerce_uuid_arg(table_id, "table_id")
+        if name is None and audit_enabled is None:
+            raise ToolError("Nothing to update: pass name, audit_enabled or both.")
         _, role = await _resolve_workspace_role(workspace_id)
         async with TablesService.with_session(role=role) as svc:
             table = await svc.get_table(table_id)
@@ -11928,126 +12120,101 @@ async def update_table(
             return TableSummaryResponse(
                 id=updated.id, name=updated.name, audit_enabled=updated.audit_enabled
             )
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except ValueError as e:
-        raise ToolError(str(e)) from e
-    except Exception as e:
-        logger.error("Failed to update table", error=str(e))
-        raise ToolError(f"Failed to update table: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_table_row_history(
     workspace_id: uuid.UUID,
     table_id: uuid.UUID,
-    row_id: uuid.UUID,
-    limit: int = config.TRACECAT__LIMIT_DEFAULT,
-    cursor: str | None = None,
-) -> TableRowHistoryRead:
-    """List a table row's recorded changes, newest first. Needs `table:read`.
+    row_id: Annotated[uuid.UUID, Field(description="Row `id`; may be a deleted row.")],
+    limit: _TablesLimit = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: _TablesCursor = None,
+) -> TableRowHistoryResponse:
+    """List a table row's recorded changes, newest first. Requires `table:read`.
 
-    Each change has `operation` (insert, update or delete), `old`, `new`,
-    `created_at` and `actor`:
+    Use `get_table_row_state_at` for the whole row at one moment. Null fields
+    are omitted. An insert has only `new` (the whole row), a delete only `old`
+    (the whole row), and an update the changed columns in both; `old` is
+    missing when a concurrent write hid the previous values. A value over
+    64 KB reads as `{"truncated": true, "sha256": ..., "bytes": ...}`.
 
-    - an insert has `old` null and `new` the whole row;
-    - a delete has `old` the whole row and `new` null;
-    - an update has the changed columns in both, except that `old` is null
-      when another write changed the row at the same moment and its previous
-      values couldn't be read;
-    - a value over 64 KB, or nested too deeply to serialize, reads as
-      `{"truncated": true, "sha256": ..., "bytes": ...}`.
+    `actor` is who made the change (`actor_type`, `unknown` when no longer
+    recorded) and how (`via`: workflow or mcp; absent means directly); it is
+    missing when the change has no recorded actor. `users` holds the people
+    that actor IDs name. `overridden_by` is the first person
+    whose direct change replaced a value this agent or workflow change set,
+    and `is_override` marks such a change by a person.
 
-    `actor` says who made the change (user, agent, service account or system)
-    and how (`via`: workflow, MCP, or null for directly). It is null when the
-    change has no recorded change set, and `actor_type` is `unknown` when the
-    change set no longer says who. `users` holds the people the actors name. Works for deleted rows, and for rows of deleted tables, while
-    retention keeps their history; a dropped column's values stay in earlier
-    changes until retention removes them. Changes are recorded only while both
-    the table's `audit_enabled` setting and the operator's
-    TRACECAT__TABLE_ROW_AUDIT_ENABLED switch are on.
-
-    Args:
-        workspace_id: The workspace ID.
-        table_id: The table ID.
-        row_id: The row ID.
-        limit: Maximum changes per page.
-        cursor: Pass ``next_cursor`` from the previous page while ``has_more``
-            is true.
+    Changes are recorded only while the table's `audit_enabled` and the
+    operator's TRACECAT__TABLE_ROW_AUDIT_ENABLED switch are both on. History
+    of deleted rows, deleted tables and dropped columns stays readable until
+    retention removes it.
     """
 
-    try:
+    with _tables_tool_errors("list table row history"):
         table_id = _coerce_uuid_arg(table_id, "table_id")
         row_id = _coerce_uuid_arg(row_id, "row_id")
         _, role = await _resolve_workspace_role(workspace_id)
-        page = PageParams(
-            limit=_normalize_limit(
-                limit,
-                default=config.TRACECAT__LIMIT_DEFAULT,
-                max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
-            ),
-            cursor=cursor,
-        )
+        page = PageParams(limit=_tables_page_limit(limit), cursor=cursor)
         async with TableRowHistoryService.with_session(role=role) as svc:
-            return await svc.list_row_history(table_id, row_id, page)
-    except ToolError:
-        raise
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except (TracecatValidationError, ValueError) as e:
-        raise ToolError(str(e)) from e
-    except Exception as e:
-        logger.error("Failed to list table row history", error=str(e))
-        raise ToolError(f"Failed to list table row history: {e}") from None
+            history = await svc.list_row_history(table_id, row_id, page)
+        return TableRowHistoryResponse.model_validate(history, from_attributes=True)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def get_table_row_state_at(
     workspace_id: uuid.UUID,
     table_id: uuid.UUID,
-    row_id: uuid.UUID,
-    at: datetime | None = None,
-) -> TableRowStateRead:
-    """Rebuild a table row as it was at a moment from its history. Needs `table:read`.
+    row_id: Annotated[uuid.UUID, Field(description="Row `id`; may be a deleted row.")],
+    at: Annotated[
+        datetime | None,
+        Field(description="ISO 8601 moment; UTC if it has no zone. Default: now."),
+    ] = None,
+) -> TableRowStateResponse:
+    """Rebuild a table row as it was at a moment from its history. Requires `table:read`.
 
     Starts from the row's latest insert up to `at` and applies each later
-    update's new values in order. A row deleted by `at` has `deleted` true and
-    its last values. `row` holds the visible columns; `updated_at` is the time
-    of the last history line applied. `applied_change_ids` lists the history
-    lines used. Works for deleted rows and rows of deleted tables while
-    retention keeps their history.
+    update in order. `row` holds the visible columns, with `updated_at` the
+    time of the last change applied; `applied_change_ids` are the
+    `list_table_row_history` changes used, oldest first. A row deleted by `at`
+    has `deleted` true, `deleted_at` and its last values.
 
-    Fails when the row was inserted after `at`, when its insert isn't in its
-    history (the row predates history, history was off for the table, or
-    retention removed it), or when a column was added, dropped, renamed or
-    retyped, the table's history setting changed, or the table was deleted
-    between its insert and `at`.
-
-    Args:
-        workspace_id: The workspace ID.
-        table_id: The table ID.
-        row_id: The row ID.
-        at: The moment (ISO 8601). Defaults to now; a time without a zone is UTC.
+    Fails when the row was inserted after `at`, when its insert is not in its
+    history (the row predates history, history was off, or retention removed
+    it), or when the table's columns or history setting changed, or the table
+    was deleted, between the insert and `at`.
     """
 
-    try:
+    with _tables_tool_errors("rebuild table row state", not_found_hint=_TABLE_ROW_HINT):
         table_id = _coerce_uuid_arg(table_id, "table_id")
         row_id = _coerce_uuid_arg(row_id, "row_id")
         _, role = await _resolve_workspace_role(workspace_id)
         async with TableRowHistoryService.with_session(role=role) as svc:
-            return await svc.row_state_at(table_id, row_id, at)
-    except ToolError:
-        raise
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except (TracecatNotFoundError, TracecatConflictError, ValueError) as e:
-        raise ToolError(str(e)) from e
-    except Exception as e:
-        logger.error("Failed to rebuild table row state", error=str(e))
-        raise ToolError(f"Failed to rebuild table row state: {e}") from None
+            state = await svc.row_state_at(table_id, row_id, at)
+        return TableRowStateResponse.model_validate(state, from_attributes=True)
+
+
+_OverrideCaseFilter = Annotated[
+    uuid.UUID | None, Field(description="Only this case's overrides.")
+]
+_OverrideTableFilter = Annotated[
+    uuid.UUID | None,
+    Field(description="Only this table's row overrides. Not with `case_id`."),
+]
+_OverrideRowFilter = Annotated[
+    uuid.UUID | None, Field(description="Only this row's; needs `table_id`.")
+]
+_OverridePresetVersionFilter = Annotated[
+    uuid.UUID | None,
+    Field(description="Only overrides of changes an agent made with this version."),
+]
+_OverrideSince = Annotated[
+    datetime | None,
+    Field(description="Made at or after this ISO 8601 time; UTC if no zone."),
+]
+_OverrideUntil = Annotated[
+    datetime | None, Field(description="Made before this ISO 8601 time.")
+]
 
 
 async def _overrides_request(
@@ -12074,56 +12241,41 @@ async def _overrides_request(
         until=coerce_optional_to_utc_datetime(until),
     )
     _, role = await _resolve_workspace_role(workspace_id)
-    page_size = _normalize_limit(
-        limit,
-        default=config.TRACECAT__LIMIT_DEFAULT,
-        max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
-    )
-    return role, filters, page_size
+    return role, filters, _tables_page_limit(limit)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_overrides(
     workspace_id: uuid.UUID,
-    case_id: uuid.UUID | None = None,
-    table_id: uuid.UUID | None = None,
-    row_id: uuid.UUID | None = None,
-    agent_preset_version_id: uuid.UUID | None = None,
-    since: datetime | None = None,
-    until: datetime | None = None,
-    limit: int = config.TRACECAT__LIMIT_DEFAULT,
-    cursor: str | None = None,
-) -> OverrideListRead:
-    """List overrides, newest first.
+    case_id: _OverrideCaseFilter = None,
+    table_id: _OverrideTableFilter = None,
+    row_id: _OverrideRowFilter = None,
+    agent_preset_version_id: _OverridePresetVersionFilter = None,
+    since: _OverrideSince = None,
+    until: _OverrideUntil = None,
+    limit: _TablesLimit = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: _TablesCursor = None,
+) -> OverrideListResponse:
+    """List overrides, newest first, to review where people corrected agents or workflows.
 
     An override is a person's direct change (not through a workflow or an MCP
-    client) to a case field or a table row value that an agent (including an
-    MCP client) or a workflow set. Each item has `kind` (`case` or
-    `table_row`), `case_id` and `field_key`, or `table_id`, `row_id` and
-    `columns`; the person's change (`old`, `new`, `created_at`, `actor`); and
-    `overridden`: the replaced change (`old`, `value`, `created_at`,
-    `actor`). `users` holds the people the actors name. Case overrides need
-    `case:read` and table row overrides `table:read`. Without one, that kind
-    is left out of an unfiltered list, and filtering by `case_id` or
-    `table_id` without its scope fails.
+    client) to a case field or table row value that an agent (including an
+    MCP client) or a workflow set. Use `export_overrides` for flat dataset
+    records of the same overrides.
 
-    Args:
-        workspace_id: The workspace ID.
-        case_id: Only this case's overrides.
-        table_id: Only this table's row overrides. Not with case_id.
-        row_id: Only this row's overrides; needs table_id.
-        agent_preset_version_id: Only overrides of changes an agent made with
-            this preset version.
-        since: Only overrides made at or after this time (ISO 8601; UTC
-            if it has no zone).
-        until: Only overrides made before this time (ISO 8601; UTC if it
-            has no zone).
-        limit: Maximum overrides per page.
-        cursor: Pass ``next_cursor`` from the previous page while ``has_more``
-            is true.
+    Each item is the person's change (`old`, `new`, `created_at`, `actor`)
+    with `overridden`, the change it replaced (`old`, `value`, `created_at`,
+    `actor`). `kind` is `case` (with `case_id` and `field_key`, such as
+    `status` or `field:<ref>`) or `table_row` (with `table_id`, `row_id` and
+    `columns`). Null fields are omitted. `users` holds the people that actor
+    IDs name.
+
+    Case overrides require `case:read` and table row overrides `table:read`.
+    Without one, that kind is left out, and filtering by `case_id` or
+    `table_id` without its scope fails.
     """
 
-    try:
+    with _tables_tool_errors("list overrides"):
         role, filters, page_size = await _overrides_request(
             workspace_id,
             case_id,
@@ -12135,66 +12287,40 @@ async def list_overrides(
             limit,
         )
         async with OverridesService.with_session(role=role) as svc:
-            return await svc.list_overrides(
+            overrides = await svc.list_overrides(
                 filters, PageParams(limit=page_size, cursor=cursor)
             )
-    except ToolError:
-        raise
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except (TracecatValidationError, ValueError) as e:
-        raise ToolError(str(e)) from e
-    except Exception as e:
-        logger.error("Failed to list overrides", error=str(e))
-        raise ToolError(f"Failed to list overrides: {e}") from None
+        return OverrideListResponse.model_validate(overrides, from_attributes=True)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def export_overrides(
     workspace_id: uuid.UUID,
-    case_id: uuid.UUID | None = None,
-    table_id: uuid.UUID | None = None,
-    row_id: uuid.UUID | None = None,
-    agent_preset_version_id: uuid.UUID | None = None,
-    since: datetime | None = None,
-    until: datetime | None = None,
-    limit: int = config.TRACECAT__LIMIT_DEFAULT,
-    cursor: str | None = None,
-) -> CursorPaginatedResponse[OverrideRecord]:
-    """Export overrides as flat dataset records, newest first, one page at a time.
+    case_id: _OverrideCaseFilter = None,
+    table_id: _OverrideTableFilter = None,
+    row_id: _OverrideRowFilter = None,
+    agent_preset_version_id: _OverridePresetVersionFilter = None,
+    since: _OverrideSince = None,
+    until: _OverrideUntil = None,
+    limit: _TablesLimit = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: _TablesCursor = None,
+) -> MCPPaginatedResponse[OverrideExportRecord]:
+    """Export overrides as flat records for feedback and evaluation datasets, newest first.
 
-    The same overrides, filters and scopes as `list_overrides`, as records for
-    feedback and evaluation datasets (`GET /overrides/export` streams the
-    same records as NDJSON). Each record has `kind`, `override_id`,
-    `overridden_id`, `case_id` and `field_key` or `table_id`, `row_id` and
-    `columns`; `before_value` (before the agent's change), `agent_value` and
-    `human_value` (for a table row, only the overridden columns);
-    `agent_changed_at` and `human_changed_at`; the overridden change's
-    `agent_actor_type`, `agent_via`, `agent_preset_id`,
-    `agent_preset_version_id`, `agent_session_id`, `tool_call_id` and
-    `wf_exec_id`; `transcript_url`, an app-relative link to the agent
-    session (null without one, as for MCP clients and workflows); and
-    `human_user_id`. For a change made via a workflow, `agent_actor_type` is
-    whoever the workflow ran as and `agent_via` is `workflow`.
+    Same overrides, filters and scopes as `list_overrides`, one record each:
+    `before_value` (before the agent's change), `agent_value` and
+    `human_value`; for a table row these hold only the overridden `columns`.
+    Null fields are omitted.
 
-    Args:
-        workspace_id: The workspace ID.
-        case_id: Only this case's overrides.
-        table_id: Only this table's row overrides. Not with case_id.
-        row_id: Only this row's overrides; needs table_id.
-        agent_preset_version_id: Only overrides of changes an agent made with
-            this preset version.
-        since: Only overrides made at or after this time (ISO 8601; UTC
-            if it has no zone).
-        until: Only overrides made before this time (ISO 8601; UTC if it
-            has no zone).
-        limit: Maximum records per page.
-        cursor: Pass ``next_cursor`` from the previous page while ``has_more``
-            is true.
+    The `agent_*` fields, `tool_call_id` and `wf_exec_id` describe the
+    overridden change. For a change made via a workflow, `agent_actor_type`
+    is whoever the workflow ran as and `agent_via` is `workflow`; for an MCP
+    client it is `agent` with `agent_via` `mcp`. `transcript_url` is an
+    app-relative link to the agent session, present only for Tracecat agent
+    sessions. Only `next_cursor` pages forward.
     """
 
-    try:
+    with _tables_tool_errors("export overrides"):
         role, filters, page_size = await _overrides_request(
             workspace_id,
             case_id,
@@ -12205,110 +12331,106 @@ async def export_overrides(
             until,
             limit,
         )
-        records: list[OverrideRecord] = []
+        records: list[OverrideExportRecord] = []
         next_cursor: str | None = None
         async for item in export_override_records(
             role, filters, cursor, max_records=page_size
         ):
             match item:
                 case OverrideRecord():
-                    records.append(item)
+                    records.append(
+                        OverrideExportRecord.model_validate(item, from_attributes=True)
+                    )
                 case OverrideExportCutOff():
                     next_cursor = item.next_cursor
-        return CursorPaginatedResponse[OverrideRecord](
+        return MCPPaginatedResponse[OverrideExportRecord](
             items=records, next_cursor=next_cursor, has_more=next_cursor is not None
         )
-    except ToolError:
-        raise
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except (TracecatValidationError, ValueError) as e:
-        raise ToolError(str(e)) from e
-    except Exception as e:
-        logger.error("Failed to export overrides", error=str(e))
-        raise ToolError(f"Failed to export overrides: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_table_schema_events(
     workspace_id: uuid.UUID,
-    table_id: uuid.UUID,
-    limit: int = config.TRACECAT__LIMIT_DEFAULT,
-    cursor: str | None = None,
-) -> TableSchemaEventsRead:
-    """List a table's schema changes, newest first. Needs ``table:read``.
+    table_id: Annotated[
+        uuid.UUID, Field(description="Table ID; may be a deleted table.")
+    ],
+    limit: _TablesLimit = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: _TablesCursor = None,
+) -> TableSchemaEventsResponse:
+    """List a table's schema changes, newest first. Requires `table:read`.
 
-    Each event has a ``type``: ``table_created``, ``table_updated``,
-    ``table_deleted``, ``column_created``, ``column_updated`` or
-    ``column_deleted``. ``data`` holds the table or column definition, or the
-    ``old`` and ``new`` values of the settings that changed: a table's
-    ``name`` and ``audit_enabled``, and a column's ``name``, ``type``,
-    ``nullable``, ``default``, ``options`` and ``is_index`` (a unique index
-    created or dropped). A ``column_updated`` event's ``data`` also has
-    ``column_id`` and ``column_name`` (the name after the change). Row values
-    are never recorded here:
-    dropping a column deletes its current values, and values already in row
-    history (see ``list_table_row_history``) stay there until retention
-    removes them. A deleted table's history stays readable by its ID.
-    ``actor`` has the same shape as on case events (see ``list_case_events``),
-    and ``users`` holds the people the actors name.
+    Use `list_table_row_history` for row values, which are never recorded
+    here. `data` depends on `type`:
 
-    Args:
-        workspace_id: The workspace ID.
-        table_id: The table ID, including that of a deleted table.
-        limit: Maximum events per page.
-        cursor: Pass ``next_cursor`` from the previous page while ``has_more``
-            is true.
+    - `table_created`, `table_deleted`: `name` and `columns`.
+    - `column_created`, `column_deleted`: `column`, the column definition.
+    - `table_updated`: `old` and `new` values of the changed settings
+      (`name`, `audit_enabled`).
+    - `column_updated`: `column_id`, `column_name` (after the change), and
+      `old` and `new` values of the changed settings (`name`, `type`,
+      `nullable`, `default`, `options`, `is_index`).
+
+    `actor` has the shape described in `list_table_row_history`; `users`
+    holds the people that actor IDs name.
     """
 
-    try:
+    with _tables_tool_errors("list table schema events"):
         table_id = _coerce_uuid_arg(table_id, "table_id")
         _, role = await _resolve_workspace_role(workspace_id)
-        page = PageParams(
-            limit=_normalize_limit(
-                limit,
-                default=config.TRACECAT__LIMIT_DEFAULT,
-                max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
-            ),
-            cursor=cursor,
-        )
+        page = PageParams(limit=_tables_page_limit(limit), cursor=cursor)
         async with TableSchemaEventsService.with_session(role=role) as svc:
-            return await svc.list_events(table_id, page)
-    except ToolError:
-        raise
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except (TracecatValidationError, ValueError) as e:
-        raise ToolError(str(e)) from e
-    except Exception as e:
-        logger.error("Failed to list table schema events", error=str(e))
-        raise ToolError(f"Failed to list table schema events: {e}") from None
+            events = await svc.list_events(table_id, page)
+        return TableSchemaEventsResponse(
+            items=[
+                TableSchemaEvent(
+                    id=event.id,
+                    type=event.type,
+                    data=event.data.model_dump(mode="json"),
+                    created_at=event.created_at,
+                    actor=(
+                        TableChangeActor.model_validate(
+                            event.actor, from_attributes=True
+                        )
+                        if event.actor
+                        else None
+                    ),
+                )
+                for event in events.items
+            ],
+            next_cursor=events.next_cursor,
+            prev_cursor=events.prev_cursor,
+            has_more=events.has_more,
+            has_previous=events.has_previous,
+            users=[
+                TableChangeUser.model_validate(user, from_attributes=True)
+                for user in events.users
+            ],
+        )
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_table_tree(
     workspace_id: uuid.UUID,
-    path: str = "/",
-    depth: int = 1,
-    include_tables: bool = True,
-    limit: int = config.TRACECAT__LIMIT_DEFAULT,
-    cursor: str | None = None,
-) -> TableTreeResponse:
-    """List table folders and tables under a path.
+    path: Annotated[
+        str, Field(description='Folder to list from; "/" is the workspace root.')
+    ] = "/",
+    depth: Annotated[
+        int, Field(description="Folder levels to traverse; 0 is unlimited.")
+    ] = 1,
+    include_tables: Annotated[
+        bool, Field(description="False lists folders only.")
+    ] = True,
+    limit: _TablesLimit = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: _TablesCursor = None,
+) -> MCPPaginatedResponse[TableTreeItem]:
+    """List table folders and the tables in them under a path, as a flat list.
 
-    Args:
-        workspace_id: The workspace ID.
-        path: Folder path to list from. Use "/" for the workspace root.
-        depth: Number of folder levels to traverse. Use 1 for direct children
-            only. Use 0 for unlimited depth.
-        include_tables: Whether to include tables alongside folders.
-
-    Returns JSON with the normalized root path and a flat list of items.
+    Use it to find a table by folder or a folder path for the folder tools;
+    `list_tables` lists every table without folders. A table item's
+    `folder_path` is the folder that holds it. Requires `table:read`.
     """
 
-    try:
+    with _tables_tool_errors("list table tree"):
         if depth < 0:
             raise ToolError("depth must be >= 0")
 
@@ -12336,7 +12458,7 @@ async def list_table_tree(
             )
 
         async with TableFolderService.with_session(role=role) as svc:
-            page = await _list_folder_tree_page(
+            return await _list_folder_tree_page(
                 tool_name="list_table_tree",
                 list_directory=lambda p: svc.get_directory_items(p, order_by="desc"),
                 build_item=build_item,
@@ -12350,49 +12472,23 @@ async def list_table_tree(
                     "include_tables": include_tables,
                 },
             )
-        return TableTreeResponse(
-            items=page.items,
-            next_cursor=page.next_cursor,
-            prev_cursor=page.prev_cursor,
-            has_more=page.has_more,
-            has_previous=page.has_previous,
-            root_path=root_path,
-            depth="unlimited" if depth == 0 else depth,
-        )
-    except ToolError:
-        raise
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except (
-        ValueError,
-        TracecatValidationError,
-        TracecatNotFoundError,
-        TracecatAuthorizationError,
-    ) as e:
-        raise ToolError(str(e)) from e
-    except Exception as e:
-        logger.error("Failed to list table tree", error=str(e))
-        raise ToolError(f"Failed to list table tree: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def create_table_folder(
     workspace_id: uuid.UUID,
-    path: str,
-    parents: bool = False,
+    path: _TableFolderPath,
+    parents: Annotated[
+        bool, Field(description="Also create missing parent folders.")
+    ] = False,
 ) -> TableFolderCreatedResponse:
-    """Create a table folder by absolute path.
+    """Create a table folder at a path; an existing folder is returned unchanged.
 
-    Args:
-        workspace_id: The workspace ID.
-        path: Absolute folder path to create, e.g. "/security/iocs/".
-        parents: When true, create missing parent folders as needed.
-
-    Returns JSON describing the resulting folder and any created paths.
+    `created_paths` lists the folders this call created. Put tables in it with
+    `move_tables`. Requires `table:create`.
     """
 
-    try:
+    with _tables_tool_errors("create table folder"):
         _, role = await _resolve_workspace_role(workspace_id)
         normalized_path = _normalize_folder_path_arg(path, allow_root=False)
         parts = [part for part in normalized_path.strip("/").split("/") if part]
@@ -12436,42 +12532,21 @@ async def create_table_folder(
                 created_paths=created_paths,
                 already_existed=not created_paths,
             )
-    except ToolError:
-        raise
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except (
-        ValueError,
-        TracecatValidationError,
-        TracecatNotFoundError,
-        TracecatAuthorizationError,
-    ) as e:
-        raise ToolError(str(e)) from e
-    except Exception as e:
-        logger.error("Failed to create table folder", error=str(e))
-        raise ToolError(f"Failed to create table folder: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def rename_table_folder(
     workspace_id: uuid.UUID,
-    path: str,
-    new_name: str,
+    path: _TableFolderPath,
+    new_name: Annotated[str, Field(description='Must not contain "/".')],
 ) -> FolderOperationResponse:
-    """Rename a table folder by absolute path.
+    """Rename a table folder in place. Requires `table:update`.
 
-    The folder keeps its position; its path and every descendant path change.
-
-    Args:
-        workspace_id: The workspace ID.
-        path: Absolute folder path, e.g. "/security/triage/".
-        new_name: New folder name. Must not contain "/".
-
-    Returns JSON with the folder ID and its new path.
+    Its path and every descendant path change; the new path is returned. Use
+    `move_table_folder` to change its parent.
     """
 
-    try:
+    with _tables_tool_errors("rename table folder"):
         _, role = await _resolve_workspace_role(workspace_id)
         normalized_path = _normalize_folder_path_arg(path, allow_root=False)
 
@@ -12485,43 +12560,23 @@ async def rename_table_folder(
                 path=renamed.path,
                 message=f"Table folder {normalized_path} renamed to {renamed.path}",
             )
-    except ToolError:
-        raise
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except (
-        ValueError,
-        TracecatValidationError,
-        TracecatNotFoundError,
-        TracecatAuthorizationError,
-    ) as e:
-        raise ToolError(str(e)) from e
-    except Exception as e:
-        logger.error("Failed to rename table folder", error=str(e))
-        raise ToolError(f"Failed to rename table folder: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def move_table_folder(
     workspace_id: uuid.UUID,
-    path: str,
-    destination_parent_path: str = "/",
+    path: _TableFolderPath,
+    destination_parent_path: Annotated[
+        str, Field(description='New parent folder path; "/" is the workspace root.')
+    ] = "/",
 ) -> FolderOperationResponse:
-    """Move a table folder under a new parent path.
+    """Move a table folder, with its subfolders and tables, under another folder.
 
-    The folder's subfolders and tables move with it.
-
-    Args:
-        workspace_id: The workspace ID.
-        path: Absolute path of the folder to move, e.g. "/security/triage/".
-        destination_parent_path: Absolute path of the new parent folder, or "/"
-            for the workspace root.
-
-    Returns JSON with the folder ID and its new path.
+    Returns the folder's new path. Use `move_tables` to move tables only.
+    Requires `table:update`.
     """
 
-    try:
+    with _tables_tool_errors("move table folder"):
         _, role = await _resolve_workspace_role(workspace_id)
         normalized_path = _normalize_folder_path_arg(path, allow_root=False)
         normalized_parent_path = _normalize_folder_path_arg(destination_parent_path)
@@ -12547,42 +12602,25 @@ async def move_table_folder(
                     f"{normalized_parent_path}"
                 ),
             )
-    except ToolError:
-        raise
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except (
-        ValueError,
-        TracecatValidationError,
-        TracecatNotFoundError,
-        TracecatAuthorizationError,
-    ) as e:
-        raise ToolError(str(e)) from e
-    except Exception as e:
-        logger.error("Failed to move table folder", error=str(e))
-        raise ToolError(f"Failed to move table folder: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_DESTRUCTIVE)
 async def delete_table_folder(
     workspace_id: uuid.UUID,
-    path: str,
-    recursive: bool = False,
+    path: _TableFolderPath,
+    recursive: Annotated[
+        bool,
+        Field(
+            description=(
+                "False: the folder must be empty. True: also delete its"
+                " subfolders and move their tables to the workspace root."
+            )
+        ),
+    ] = False,
 ) -> FolderDeleteResponse:
-    """Delete a table folder by absolute path.
+    """Delete a table folder. Tables are never deleted. Requires `table:delete`."""
 
-    Args:
-        workspace_id: The workspace ID.
-        path: Absolute folder path, e.g. "/security/triage/".
-        recursive: When false, the folder must be empty. When true, subfolders
-            are deleted and their tables move to the workspace root.
-            Tables are never deleted.
-
-    Returns JSON with the deleted folder's ID and path.
-    """
-
-    try:
+    with _tables_tool_errors("delete table folder"):
         _, role = await _resolve_workspace_role(workspace_id)
         normalized_path = _normalize_folder_path_arg(path, allow_root=False)
 
@@ -12598,45 +12636,28 @@ async def delete_table_folder(
                 recursive=recursive,
                 message=f"Table folder {normalized_path} deleted",
             )
-    except ToolError:
-        raise
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except (
-        ValueError,
-        TracecatValidationError,
-        TracecatNotFoundError,
-        TracecatAuthorizationError,
-    ) as e:
-        raise ToolError(str(e)) from e
-    except Exception as e:
-        logger.error("Failed to delete table folder", error=str(e))
-        raise ToolError(f"Failed to delete table folder: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def move_tables(
     workspace_id: uuid.UUID,
-    table_ids: list[str],
-    destination_path: str = "/",
-    dry_run: bool = False,
+    table_ids: Annotated[list[str], Field(description="Table UUIDs.")],
+    destination_path: Annotated[
+        str, Field(description='Destination folder path; "/" is the workspace root.')
+    ] = "/",
+    dry_run: Annotated[
+        bool, Field(description="Report what would move without moving anything.")
+    ] = False,
 ) -> TableMoveResponse:
-    """Move tables into or out of a folder.
+    """Move tables into a folder or back to the workspace root. Requires `table:update`.
 
-    This tool is best-effort and non-atomic. If one table fails to move,
-    the remaining table moves still proceed.
-
-    Args:
-        workspace_id: The workspace ID.
-        table_ids: Table UUIDs.
-        destination_path: Destination folder path, or "/" for root.
-        dry_run: When true, validate and report the move without mutating state.
-
-    Returns JSON with moved tables and per-table errors.
+    Not atomic: a table that cannot move is reported in `errors` and the rest
+    still move. A real run fills `moved_tables` and `moved_count`; a dry run
+    fills `movable_tables` and `movable_count`. Create the destination first
+    with `create_table_folder`.
     """
 
-    try:
+    with _tables_tool_errors("move tables"):
         if not table_ids:
             raise ToolError("table_ids must not be empty")
 
@@ -12718,138 +12739,99 @@ async def move_tables(
                 moved_tables=moved,
                 errors=errors,
             )
-    except ToolError:
-        raise
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except (
-        ValueError,
-        TracecatValidationError,
-        TracecatNotFoundError,
-        TracecatAuthorizationError,
-    ) as e:
-        raise ToolError(str(e)) from e
-    except Exception as e:
-        logger.error("Failed to move tables", error=str(e))
-        raise ToolError(f"Failed to move tables: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ADDITIVE)
 async def create_column(
     workspace_id: uuid.UUID,
     table_id: uuid.UUID,
-    column: TableColumnCreate,
+    column: TableColumnInput,
 ) -> TableColumnResponse:
-    """Add a column to an existing table. Migrating a table is never needed to
-    add a field. This alters the schema every workflow and view reads, so tell
-    the user which table and column you are about to change and get their
-    confirmation before calling this tool.
+    """Add a column to an existing table; no table migration is needed. Requires `table:create`.
 
-    Args:
-        workspace_id: The workspace ID.
-        table_id: The table ID.
-        column: Column definition with schema
-            `{"name": str, "type": SqlType, "nullable": bool?, "default": any?,`
-            ` "options": list[str]?}`.
-            Column type must be UPPERCASE — one of: TEXT, INTEGER, NUMERIC,
-            DATE, BOOLEAN, TIMESTAMPTZ, JSONB, SELECT, MULTI_SELECT.
-            `options` are only valid for SELECT or MULTI_SELECT.
-            On a table that already has rows, keep `nullable` true or set a
-            `default`; a non-nullable column without a default fails.
-
-    Returns JSON with the new column's id, name, type, nullability, default,
-    and options.
+    This alters the schema every workflow and view reads, so tell the user
+    which table and column you are about to change and get their
+    confirmation first. Column `type` is uppercase. On a table that already
+    has rows, keep `nullable` true or set a `default`: a non-nullable column
+    without a default fails. A table has one unique index (`is_index`).
     """
 
-    try:
+    with _tables_tool_errors("create table column", not_found_hint=_TABLE_ID_HINT):
         table_id = _coerce_uuid_arg(table_id, "table_id")
+        params = TableColumnCreate.model_validate(column.model_dump())
         _, role = await _resolve_workspace_role(workspace_id)
         async with TablesService.with_session(role=role) as svc:
             table = await svc.get_table(table_id)
-            created = await svc.create_column(table, column)
-            return TableColumnResponse(
-                id=created.id,
-                name=created.name,
-                type=SqlType(created.type).value,
-                nullable=created.nullable,
-                default=created.default,
-                is_index=False,
-                options=created.options,
-            )
-    except ToolError:
-        raise
-    except TracecatNotFoundError as e:
-        raise ToolError(str(e)) from e
-    except ValueError as e:
-        raise ToolError(str(e)) from e
-    except Exception as e:
-        logger.error("Failed to create table column", error=str(e))
-        raise ToolError(f"Failed to create table column: {e}") from None
+            created = await svc.create_column(table, params)
+            return _table_column_response(created, is_index=params.is_index)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ADDITIVE)
 async def insert_table_rows(
     workspace_id: uuid.UUID,
     table_id: uuid.UUID,
-    rows: list[TableRowPayload],
-    upsert: bool = False,
+    rows: Annotated[
+        list[_TableRowValues],
+        Field(description="Up to 1000 objects of column name to value."),
+    ],
+    upsert: Annotated[
+        bool,
+        Field(
+            description=(
+                "Update the row that has the same unique-index value instead"
+                " of failing; columns a row omits keep their value."
+            )
+        ),
+    ] = False,
 ) -> TableRowsInsertResponse:
-    """Insert one or more table rows.
+    """Insert up to 1000 rows into a table, all or nothing. Requires `table:create`.
 
-    Args:
-        workspace_id: The workspace ID.
-        table_id: The table ID.
-        rows: Array of row objects to insert.
-        upsert: If true, update existing rows on conflict using the table's
-            unique index.
-
-    Returns the number of rows inserted or upserted.
+    Column names and types come from `get_table`. `upsert` needs a unique
+    index (`create_column_index`) and its column in every row. Returns the
+    number of rows inserted or updated.
     """
 
-    try:
+    with _tables_tool_errors("insert table rows", not_found_hint=_TABLE_ID_HINT):
         table_id = _coerce_uuid_arg(table_id, "table_id")
-        rows_data = [_table_row_payload_to_dict(row) for row in rows]
+        rows_data = [dict(row) for row in rows]
+        if not rows_data:
+            raise ToolError("rows must contain at least one row")
+        if len(rows_data) > _TABLE_ROWS_BATCH_MAX:
+            raise ToolError(
+                f"rows cannot contain more than {_TABLE_ROWS_BATCH_MAX} rows;"
+                " split them across calls"
+            )
         _, role = await _resolve_workspace_role(workspace_id)
         async with TablesService.with_session(role=role) as svc:
             table = await svc.get_table(table_id)
             count = await svc.batch_insert_rows(table, rows_data, upsert=upsert)
             return TableRowsInsertResponse(rows_inserted=count)
-    except ToolError:
-        raise
-    except ValueError as e:
-        raise ToolError(str(e)) from e
-    except Exception as e:
-        logger.error("Failed to insert table rows", error=str(e))
-        raise ToolError(f"Failed to insert table rows: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def update_table_rows(
     workspace_id: uuid.UUID,
     table_id: uuid.UUID,
-    row_ids: list[uuid.UUID],
-    row: TableRowPayload,
+    row_ids: Annotated[
+        list[uuid.UUID],
+        Field(description="1-1000 row `id` values from the row search tools."),
+    ],
+    row: Annotated[_TableRowValues, Field(description="Column name to new value.")],
 ) -> TableRowsUpdateResponse:
-    """Update one or more table rows with the same values.
+    """Set the same column values on one or more table rows. Requires `table:update`.
 
-    Args:
-        workspace_id: The workspace ID.
-        table_id: The table ID.
-        row_ids: Array of row IDs to update. Maximum 1000 IDs.
-        row: Row fields and values to set on each matching row.
-
-    Returns the number of rows updated.
+    Columns not named in `row` keep their value. Returns the number of rows
+    updated; IDs that match no row are skipped.
     """
 
-    try:
+    with _tables_tool_errors("update table rows", not_found_hint=_TABLE_ID_HINT):
         table_id = _coerce_uuid_arg(table_id, "table_id")
         parsed_row_ids = [_coerce_uuid_arg(row_id, "row_id") for row_id in row_ids]
         if not parsed_row_ids:
             raise ToolError("row_ids must contain at least one row ID")
-        if len(parsed_row_ids) > 1000:
+        if len(parsed_row_ids) > _TABLE_ROWS_BATCH_MAX:
             raise ToolError("row_ids cannot contain more than 1000 row IDs")
-        row_data = _table_row_payload_to_dict(row)
+        row_data = dict(row)
         if not row_data:
             raise ToolError("row must contain at least one field to update")
         _, role = await _resolve_workspace_role(workspace_id)
@@ -12857,34 +12839,41 @@ async def update_table_rows(
             table = await svc.get_table(table_id)
             count = await svc.batch_update_rows(table, parsed_row_ids, row_data)
             return TableRowsUpdateResponse(rows_updated=count)
-    except ToolError:
-        raise
-    except ValueError as e:
-        raise ToolError(str(e)) from e
-    except Exception as e:
-        logger.error("Failed to update table rows", error=str(e))
-        raise ToolError(f"Failed to update table rows: {e}") from None
 
 
-@mcp.tool()
+_TableRowsLimit = Annotated[int, Field(description="Page size, 1-200.")]
+
+
+def _table_rows_page(
+    page: CursorPaginatedResponse[dict[str, Any]],
+) -> MCPPaginatedResponse[TableRowResponse]:
+    return MCPPaginatedResponse[TableRowResponse](
+        items=[TableRowResponse.model_validate(row) for row in page.items],
+        next_cursor=page.next_cursor,
+        prev_cursor=page.prev_cursor,
+        has_more=page.has_more,
+        has_previous=page.has_previous,
+    )
+
+
+@mcp.tool(annotations=_READ_ONLY)
 async def search_table_rows(
     workspace_id: uuid.UUID,
     table_id: uuid.UUID,
-    search_term: str | None = None,
-    limit: int = 100,
-    cursor: str | None = None,
-) -> CursorPaginatedResponse[TableRowResponse]:
-    """Search rows in a table with cursor-based pagination.
+    search: Annotated[
+        str | None,
+        Field(description="Text to find in text and JSON columns; omit for all rows."),
+    ] = None,
+    limit: _TableRowsLimit = config.TRACECAT__LIMIT_TABLE_SEARCH_DEFAULT,
+    cursor: _TablesCursor = None,
+) -> MCPPaginatedResponse[TableRowResponse]:
+    """List a table's rows, optionally filtered by a text search. Requires `table:read`.
 
-    Args:
-        workspace_id: The workspace ID.
-        table_id: The table ID.
-        search_term: Optional text to match across text and JSON columns.
-        limit: Maximum rows per page (1-200, default 100).
-        cursor: Pass ``next_cursor`` from the previous page while ``has_more`` is true.
+    Use `lookup_table_rows` for an exact match on one column. Each row has
+    `id`, `created_at`, `updated_at` and the table's columns.
     """
 
-    try:
+    with _tables_tool_errors("search table rows", not_found_hint=_TABLE_ID_HINT):
         table_id = _coerce_uuid_arg(table_id, "table_id")
         _, role = await _resolve_workspace_role(workspace_id)
         check_scopes(role, "table:read")
@@ -12897,45 +12886,29 @@ async def search_table_rows(
             table = await svc.get_table(table_id)
             page = await svc.search_rows(
                 table,
-                search_term=search_term,
+                search_term=search,
                 limit=limit,
                 cursor=cursor,
             )
-            return CursorPaginatedResponse[TableRowResponse](
-                items=[TableRowResponse.model_validate(row) for row in page.items],
-                next_cursor=page.next_cursor,
-                prev_cursor=page.prev_cursor,
-                has_more=page.has_more,
-                has_previous=page.has_previous,
-            )
-    except ValueError as e:
-        raise ToolError(str(e)) from e
-    except Exception as e:
-        logger.error("Failed to search table rows", error=str(e))
-        raise ToolError(f"Failed to search table rows: {e}") from None
+            return _table_rows_page(page)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def lookup_table_rows(
     workspace_id: uuid.UUID,
     table_id: uuid.UUID,
-    column: str,
-    value: Any,
-    limit: int = 100,
-    cursor: str | None = None,
-) -> CursorPaginatedResponse[TableRowResponse]:
-    """Lookup rows in a table matching an exact column value with cursor-based pagination.
+    column: Annotated[str, Field(description="Column name, from `get_table`.")],
+    value: Annotated[Any, Field(description="Value the column must equal.")],
+    limit: _TableRowsLimit = config.TRACECAT__LIMIT_TABLE_SEARCH_DEFAULT,
+    cursor: _TablesCursor = None,
+) -> MCPPaginatedResponse[TableRowResponse]:
+    """Find the rows of a table whose column equals a value exactly. Requires `table:read`.
 
-    Args:
-        workspace_id: The workspace ID.
-        table_id: The table ID.
-        column: Column name to match exactly.
-        value: Exact value to match against ``column``.
-        limit: Maximum rows per page (1-200, default 100).
-        cursor: Pass ``next_cursor`` from the previous page while ``has_more`` is true.
+    Use `search_table_rows` for a text search or to list all rows. Each row
+    has `id`, `created_at`, `updated_at` and the table's columns.
     """
 
-    try:
+    with _tables_tool_errors("lookup table rows", not_found_hint=_TABLE_ID_HINT):
         table_id = _coerce_uuid_arg(table_id, "table_id")
         _, role = await _resolve_workspace_role(workspace_id)
         check_scopes(role, "table:read")
@@ -12953,45 +12926,33 @@ async def lookup_table_rows(
                 limit=limit,
                 cursor=cursor,
             )
-            return CursorPaginatedResponse[TableRowResponse](
-                items=[TableRowResponse.model_validate(row) for row in page.items],
-                next_cursor=page.next_cursor,
-                prev_cursor=page.prev_cursor,
-                has_more=page.has_more,
-                has_previous=page.has_previous,
-            )
-    except ValueError as e:
-        raise ToolError(str(e)) from e
-    except Exception as e:
-        logger.error("Failed to lookup table rows", error=str(e))
-        raise ToolError(f"Failed to lookup table rows: {e}") from None
+            return _table_rows_page(page)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def export_csv(
     workspace_id: uuid.UUID,
     table_id: uuid.UUID,
     include_header: bool = True,
     ctx: Context | None = None,
 ) -> CSVExportResponse:
-    """Export table data as a staged download URL.
+    """Export a whole table as a CSV file behind a short-lived `download_url`.
 
-    Args:
-        workspace_id: The workspace ID.
-        table_id: The table ID.
-        include_header: Whether to include a header row (default True).
-
-    Returns file metadata and a staged download URL.
+    Use the row search tools to read rows in the conversation instead. Only
+    for remote `/mcp` clients, not stdio. System columns (`id`, `created_at`,
+    `updated_at`) are omitted, and JSON and multi-select cells are
+    JSON-encoded. Requires `table:read`.
     """
 
-    try:
+    with _tables_tool_errors("export CSV", not_found_hint=_TABLE_ID_HINT):
         table_id = _coerce_uuid_arg(table_id, "table_id")
         _require_remote_mcp_context(ctx, tool_name="export_csv")
         _, role = await _resolve_workspace_role(workspace_id)
         check_scopes(role, "table:read")
         async with TablesService.with_session(role=role) as svc:
             table = await svc.get_table(table_id)
-            relative_path = _build_table_csv_file_name(table.name, table.id)
+            table_name = table.name
+            relative_path = _build_table_csv_file_name(table_name, table.id)
             csv_text = "".join(
                 [
                     chunk
@@ -12999,10 +12960,6 @@ async def export_csv(
                         table, include_header=include_header
                     )
                 ]
-            )
-            result_payload = _build_csv_export_payload(
-                table=table,
-                relative_path=relative_path,
             )
 
         artifact_id = uuid.uuid4()
@@ -13023,74 +12980,73 @@ async def export_csv(
             expiry=_mcp_file_transfer_ttl_seconds(),
             override_content_type="text/csv",
         )
-        result_payload = result_payload.model_copy(
-            update={
-                "download_url": download_url,
-                "expires_at": expires_at.isoformat(),
-                "transport": _get_context_transport(ctx),
-            }
+        return CSVExportResponse(
+            table_id=table_id,
+            name=table_name,
+            suggested_relative_path=relative_path,
+            download_url=download_url,
+            expires_at=expires_at.isoformat(),
+            transport=_get_context_transport(ctx),
         )
-        return result_payload
-    except ToolError:
-        raise
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except ValueError as e:
-        raise ToolError(str(e)) from e
-    except Exception as e:
-        logger.error("Failed to export CSV", error=str(e))
-        raise ToolError(f"Failed to export CSV: {e}") from None
 
 
-@mcp.tool()
+async def _set_table_column_index(
+    workspace_id: uuid.UUID,
+    table_id: uuid.UUID,
+    column_id: uuid.UUID,
+    *,
+    is_index: bool,
+) -> TableColumnIndexResponse:
+    table_id = _coerce_uuid_arg(table_id, "table_id")
+    column_id = _coerce_uuid_arg(column_id, "column_id")
+    _, role = await _resolve_workspace_role(workspace_id)
+    async with TablesService.with_session(role=role) as svc:
+        column = await svc.get_column(table_id, column_id)
+        await svc.update_column(column, TableColumnUpdate(is_index=is_index))
+        return TableColumnIndexResponse(
+            column_id=column_id, column=column.name, is_index=is_index
+        )
+
+
+_TableColumnId = Annotated[
+    uuid.UUID, Field(description="Column `id` from `get_table`.")
+]
+
+
+@mcp.tool(annotations=_IDEMPOTENT)
 async def create_column_index(
     workspace_id: uuid.UUID,
     table_id: uuid.UUID,
-    column_id: uuid.UUID,
-) -> dict[str, str]:
-    """Create a unique index on a table column. Only one unique index per table is allowed."""
+    column_id: _TableColumnId,
+) -> TableColumnIndexResponse:
+    """Create a unique index on a table column, which `insert_table_rows` upserts on.
 
-    try:
-        table_id = _coerce_uuid_arg(table_id, "table_id")
-        column_id = _coerce_uuid_arg(column_id, "column_id")
-        _, role = await _resolve_workspace_role(workspace_id)
-        async with TablesService.with_session(role=role) as svc:
-            column = await svc.get_column(table_id, column_id)
-            await svc.update_column(column, TableColumnUpdate(is_index=True))
-            return {"status": "ok", "column": column.name}
-    except ToolError:
-        raise
-    except ValueError as e:
-        raise ToolError(str(e)) from e
-    except Exception as e:
-        logger.error("Failed to create column index", error=str(e))
-        raise ToolError(f"Failed to create column index: {e}") from None
+    A table can have one unique index, and the column's existing values must
+    be unique. Requires `table:update`.
+    """
+
+    with _tables_tool_errors("create column index", not_found_hint=_TABLE_COLUMN_HINT):
+        return await _set_table_column_index(
+            workspace_id, table_id, column_id, is_index=True
+        )
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def drop_column_index(
     workspace_id: uuid.UUID,
     table_id: uuid.UUID,
-    column_id: uuid.UUID,
-) -> dict[str, str]:
-    """Drop the unique index on a table column."""
+    column_id: _TableColumnId,
+) -> TableColumnIndexResponse:
+    """Drop the unique index on a table column; the column and its values stay.
 
-    try:
-        table_id = _coerce_uuid_arg(table_id, "table_id")
-        column_id = _coerce_uuid_arg(column_id, "column_id")
-        _, role = await _resolve_workspace_role(workspace_id)
-        async with TablesService.with_session(role=role) as svc:
-            column = await svc.get_column(table_id, column_id)
-            await svc.update_column(column, TableColumnUpdate(is_index=False))
-            return {"status": "ok", "column": column.name}
-    except ToolError:
-        raise
-    except ValueError as e:
-        raise ToolError(str(e)) from e
-    except Exception as e:
-        logger.error("Failed to drop column index", error=str(e))
-        raise ToolError(f"Failed to drop column index: {e}") from None
+    Upserts with `insert_table_rows` then fail until `create_column_index`
+    is called again. Requires `table:update`.
+    """
+
+    with _tables_tool_errors("drop column index", not_found_hint=_TABLE_COLUMN_HINT):
+        return await _set_table_column_index(
+            workspace_id, table_id, column_id, is_index=False
+        )
 
 
 @mcp.tool()

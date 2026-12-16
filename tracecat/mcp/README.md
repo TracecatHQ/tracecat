@@ -374,7 +374,7 @@ once the chain reaches the maximum length (10).
 - An override is a person's direct change (not through a workflow or an MCP client) to a case field or table row value that an agent (MCP clients included) or a workflow set. The person's change must replace the agent's or workflow's value directly, meaning it is the next change to that field or column; changing your own or another person's value is not one. Time does not matter: it counts however long after. A value an agent or a workflow created a case with counts too: the fixed fields it set (not the status, which moving a case along is progress, not the payload, not one left empty, and not a priority or severity left at `unknown`) and the custom fields it passed with a non-null value. Deleting a case is not an override.
 - Items are newest first. Each has `kind` (`case` or `table_row`), `case_id` and `field_key`, or `table_id`, `row_id` and `columns`; the person's change (`old`, `new`, `created_at`, `actor`); and `overridden`, the replaced change (`old`, `value`, `created_at`, `actor`). `users` holds the people the actors name. A table row change that replaces several earlier changes at once (one per column) overrides the most recent automated one, and `columns` lists the columns whose previous change that was; if two different automated changes are replaced, only the most recent is listed.
 - `agent_preset_version_id` filters by the preset version of the agent that made the replaced change; `since` and `until` filter by the time of the person's change; a time without a zone is UTC.
-- `export_overrides(workspace_id, case_id=None, table_id=None, row_id=None, agent_preset_version_id=None, since=None, until=None, limit=20, cursor=None)` returns the same overrides as flat records for feedback and evaluation datasets, one page at a time: `before_value` (before the agent's change), `agent_value`, `human_value` (for table rows, only the overridden `columns`), both times, the agent's preset, preset version, session, tool call and run, an app-relative `transcript_url` to the agent session (null for MCP clients and workflows, which have none), and `human_user_id`. For a change made via a workflow, `agent_actor_type` is whoever the workflow ran as and `agent_via` is `workflow`. `GET /overrides/export` streams the same records as NDJSON, up to 50,000 per request; an export cut short (at that cap, or when a later page fails) ends with `{"_export": {"complete": false, "next_cursor": "..."}}`, and passing `cursor=<next_cursor>` with the same filters reads the rest. A complete export has no such line.
+- `export_overrides(workspace_id, case_id=None, table_id=None, row_id=None, agent_preset_version_id=None, since=None, until=None, limit=20, cursor=None)` returns the same overrides as flat records for feedback and evaluation datasets, one page at a time: `before_value` (before the agent's change), `agent_value`, `human_value` (for table rows, only the overridden `columns`), both times, the agent's preset, preset version, session, tool call and run, an app-relative `transcript_url` to the agent session (absent for MCP clients and workflows, which have none), and `human_user_id`. For a change made via a workflow, `agent_actor_type` is whoever the workflow ran as and `agent_via` is `workflow`. `GET /overrides/export` streams the same records as NDJSON, up to 50,000 per request; an export cut short (at that cap, or when a later page fails) ends with `{"_export": {"complete": false, "next_cursor": "..."}}`, and passing `cursor=<next_cursor>` with the same filters reads the rest. A complete export has no such line.
 - Case overrides need `case:read` and table row overrides `table:read`. Without one, that kind is left out, but filtering by `case_id` or `table_id` without its scope fails. `case_id` and `table_id` can't be combined, and `row_id` needs `table_id`.
 
 ## Sub-case tools
@@ -526,7 +526,7 @@ Notes:
 ## Table tools
 
 - `list_tables(workspace_id, limit=20, cursor=None)`: needs `table:read`.
-- `create_table(workspace_id, name, columns_json=None)`
+- `create_table(workspace_id, name, columns=None)`: each column is `{name, type, nullable=true, default=None, is_index=false, options=None}`; `create_column` takes the same object.
 - `get_table(workspace_id, table_id)`: needs `table:read`.
 - `update_table(workspace_id, table_id, name=None, audit_enabled=None)`: needs
   `table:update`, including to turn row history on or off.
@@ -540,7 +540,7 @@ Notes:
   `is_index` (a unique index created or dropped). Column updates also have
   `column_id` and `column_name`. Needs `table:read`. Works for deleted tables. Row values are never recorded
   here.
-- `list_table_tree(workspace_id, path="/", depth=1, include_tables=True, limit=20, cursor=None)`
+- `list_table_tree(workspace_id, path="/", depth=1, include_tables=True, limit=20, cursor=None)`: returns the page of items only; the normalized root path and depth are no longer echoed.
 - `create_table_folder(workspace_id, path, parents=False)`
 - `rename_table_folder(workspace_id, path, new_name)`
 - `move_table_folder(workspace_id, path, destination_parent_path="/")`
@@ -549,11 +549,13 @@ Notes:
 - `create_column(workspace_id, table_id, column)`
 - `insert_table_rows(workspace_id, table_id, rows, upsert=False)`
 - `update_table_rows(workspace_id, table_id, row_ids, row)`
-- `search_table_rows(workspace_id, table_id, search_term=None, limit=100, cursor=None)`
+- `search_table_rows(workspace_id, table_id, search=None, limit=100, cursor=None)`
 - `lookup_table_rows(workspace_id, table_id, column, value, limit=100, cursor=None)`
 - `list_table_row_history(workspace_id, table_id, row_id, limit=20, cursor=None)`
 - `get_table_row_state_at(workspace_id, table_id, row_id, at=None)`
 - `export_csv(workspace_id, table_id, include_header=True)`
+- `create_column_index(workspace_id, table_id, column_id)` and `drop_column_index(workspace_id, table_id, column_id)` return `{column_id, column, is_index}`.
+- Table tool results leave out fields that are null (pagination cursors excepted), and the row search tools no longer return `total_estimate`.
 
 ### Template and CSV file transfer notes
 
@@ -564,14 +566,14 @@ Notes:
 
 ### Table row history notes
 
-- Every row insert, update and delete is recorded with who made it, in the same transaction as the write. `list_table_row_history` returns a row's changes newest first, each with its `actor` (the same shape as case event actors, where `via` is `workflow`, `mcp`, or null for a direct change), plus the `users` those actors name. It needs `table:read`.
-- An insert has `old` null and `new` the whole row; a delete has `old` the whole row and `new` null. An update records only the columns that changed, in both; its `old` is null when another write changed the row at the same moment and the previous values couldn't be read. A write that changed nothing records nothing.
+- Every row insert, update and delete is recorded with who made it, in the same transaction as the write. `list_table_row_history` returns a row's changes newest first, each with its `actor` (the same shape as case event actors, where `via` is `workflow`, `mcp`, or absent for a direct change), plus the `users` those actors name. It needs `table:read`.
+- An insert has no `old` and `new` the whole row; a delete has `old` the whole row and no `new`. An update records only the columns that changed, in both; its `old` is missing when another write changed the row at the same moment and the previous values couldn't be read. A write that changed nothing records nothing.
 - Values over 64 KB, or nested too deeply to serialize, read as `{"truncated": true, "sha256": ..., "bytes": ...}`.
-- `actor` is null for a change with no recorded change set, and its `actor_type` is `unknown` when the change set no longer says who.
+- `actor` is missing for a change with no recorded change set, and its `actor_type` is `unknown` when the change set no longer says who.
 - A change an agent made, or one made via a workflow, has `overridden_by`: the first person whose direct change was the next change to one of its columns (a delete changes every column). That person's change has `is_override` true. See `list_overrides`.
 - Changes are recorded only while both the operator's `TRACECAT__TABLE_ROW_AUDIT_ENABLED` switch and the table's `audit_enabled` setting are on. `update_table(..., audit_enabled=false)` stops recording for one table; existing history is kept.
 - Dropping a column deletes its current values; values already in row history stay there until retention removes them.
-- `get_table_row_state_at(workspace_id, table_id, row_id, at=None)` rebuilds a row as it was at `at` (default now): its latest insert up to then plus each later update. A row deleted by `at` has `deleted` true and its last values; `updated_at` is the time of the last history line applied. It fails for a row inserted after `at`, when the row's insert isn't in its history (the row predates history, history was off for the table, or retention removed it), and when a column was added, dropped, renamed or retyped, the table's history setting was changed, or the table was deleted between the insert and `at`. Needs `table:read`.
+- `get_table_row_state_at(workspace_id, table_id, row_id, at=None)` rebuilds a row as it was at `at` (default now), without echoing `table_id` and `row_id`: its latest insert up to then plus each later update. A row deleted by `at` has `deleted` true and its last values; `updated_at` is the time of the last history line applied. It fails for a row inserted after `at`, when the row's insert isn't in its history (the row predates history, history was off for the table, or retention removed it), and when a column was added, dropped, renamed or retyped, the table's history setting was changed, or the table was deleted between the insert and `at`. Needs `table:read`.
 - History is kept for `TRACECAT__TABLE_ROW_CHANGE_RETENTION_DAYS` (365 by default). It is stored in monthly partitions and a month is dropped only once all of it is past retention, so up to one extra month can be kept.
 
 ### Skill file transfer notes
