@@ -498,19 +498,20 @@ A case duration is the time from a start anchor to an end anchor on each case, c
 - `get_case_duration_capabilities(workspace_id)` needs `case:read`. It returns `change_anchors`, which is false until the upgrade finishes moving existing durations; until then, use event anchors.
 - `create_case_duration_definition(workspace_id, name, start_anchor, end_anchor, description=None)` needs `case:create`.
 - `update_case_duration_definition(workspace_id, definition_id, name=None, description=None, start_anchor=None, end_anchor=None)` needs `case:update`. Pass `description=""` to clear the description. The next read uses the new definition over each case's whole history.
+- List and get return each anchor as written: `kind` plus that kind's keys. `create_case_duration_definition`'s description lists every anchor key, event type and filter; the tools declare an anchor as `kind` plus free-form keys, and the service validates the rest before anything is written.
 - An anchor is an event anchor (`{"kind": "event", "event_type": "case_created"}`, for occurrences such as case created, case viewed and comments) or a change anchor on one field (`{"kind": "change", "field": "status", "from_values": ["new"], "to_values": ["in_progress"], "actor": {"types": ["user"], "via": ["direct"]}}`). A change anchor's `from_values` match the value a change replaced, as recorded with the change. Change anchors match only cases with recorded change lines; older cases match once the background worker's backfill has recorded theirs, which runs automatically after the upgrade. Changes recorded before change sets existed have no actor and never match an actor filter. `ignore_creation` skips the values a case or task was created with. Change anchors are accepted only once the upgrade finishes moving existing durations, about a day after upgrading; until then, create and update reject them with a validation error. After that move, an event anchor on a value change (such as `status_changed`, but not `tag_added` or `tag_removed`) is computed from change lines, but list and get still return it as the event anchor it was written as, and sending it back keeps it as it is stored.
 - There is no delete tool; delete definitions in the UI or REST API.
 
 ## Case dropdown tools
 
-- `list_case_dropdowns(workspace_id, limit=20, cursor=None)` returns dropdown definitions with embedded `options`
-- `create_case_dropdown(workspace_id, name, ref=None, icon_name=None, is_ordered=False, required_on_closure=False, position=0, options=None)`
-- `update_case_dropdown(workspace_id, dropdown_id, name=None, ref=None, icon_name=None, is_ordered=None, required_on_closure=None, position=None)`
-- `delete_case_dropdown(workspace_id, dropdown_id)` deletes the definition with all its options and per-case values
-- `add_case_dropdown_option(workspace_id, dropdown_id, label, ref=None, icon_name=None, color=None, position=None)`
-- `update_case_dropdown_option(workspace_id, dropdown_id, option_id, label=None, ref=None, icon_name=None, color=None, position=None)`
-- `delete_case_dropdown_option(workspace_id, dropdown_id, option_id)`
-- `set_case_dropdown_value(workspace_id, case_id, definition_id=None, definition_ref=None, option_id=None, option_ref=None)`
+- `list_case_dropdowns(workspace_id, limit=20, cursor=None)` returns dropdown definitions with embedded `options`; needs `case:read`
+- `create_case_dropdown(workspace_id, name, ref=None, icon_name=None, is_ordered=False, required_on_closure=False, position=0, options=None)`; needs `case:create`
+- `update_case_dropdown(workspace_id, dropdown_id, name=None, ref=None, icon_name=None, is_ordered=None, required_on_closure=None, position=None)`; needs `case:update`
+- `delete_case_dropdown(workspace_id, dropdown_id)` deletes the definition with all its options and per-case values; needs `case:delete`
+- `add_case_dropdown_option(workspace_id, dropdown_id, label, ref=None, icon_name=None, color=None, position=None)`; needs `case:create`
+- `update_case_dropdown_option(workspace_id, dropdown_id, option_id, label=None, ref=None, icon_name=None, color=None, position=None)`; needs `case:update`
+- `delete_case_dropdown_option(workspace_id, dropdown_id, option_id)` clears the value on cases that had the option selected; needs `case:delete`
+- `set_case_dropdown_value(workspace_id, case_id, definition_id=None, definition_ref=None, option_id=None, option_ref=None)`; needs `case:update`. Returns the dropdown's `definition_id`, `definition_ref` and `definition_name` with the selected `option_id`, `option_ref` and `option_label`
 
 Notes:
 
@@ -520,6 +521,8 @@ Notes:
 - `set_case_dropdown_value` takes exactly one of `definition_id` or
   `definition_ref`, and at most one of `option_id` or `option_ref`; omitting
   both option arguments clears the value.
+- In `update_case_dropdown` and `update_case_dropdown_option`, an empty
+  string clears `icon_name` or `color`.
 - `create_case` and `update_case` accept a `dropdown_values` list with the
   same per-item identifier rules to set dropdown values in the same call.
 

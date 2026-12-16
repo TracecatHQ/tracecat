@@ -190,8 +190,6 @@ from tracecat.cases.dropdowns.service import (
     CaseDropdownValuesService,
 )
 from tracecat.cases.durations.schemas import (
-    CaseDurationAnchor,
-    CaseDurationCapabilities,
     CaseDurationDefinitionCreate,
     CaseDurationDefinitionRead,
     CaseDurationDefinitionUpdate,
@@ -11109,10 +11107,16 @@ async def update_case_field(
 # ---------------------------------------------------------------------------
 
 
-def _case_duration_tool_error(e: Exception, action: str) -> ToolError:
+def _case_addon_tool_error(e: Exception, action: str) -> ToolError:
     match e:
         case ScopeDeniedError():
             return ToolError(f"Missing required scope: {', '.join(e.required_scopes)}")
+        case ValidationError():
+            problems = "; ".join(
+                f"{'.'.join(str(part) for part in error['loc'])}: {error['msg']}"
+                for error in e.errors()
+            )
+            return ToolError(f"Invalid arguments. {problems}")
         case (
             EntitlementRequired()
             | TracecatNotFoundError()
@@ -11125,18 +11129,52 @@ def _case_duration_tool_error(e: Exception, action: str) -> ToolError:
             return ToolError(f"Failed to {action}: {e}")
 
 
-@mcp.tool()
+class MCPCaseDurationAnchor(BaseModel):
+    """Duration boundary; the other keys depend on `kind`."""
+
+    model_config = ConfigDict(extra="allow")
+
+    kind: Literal["event", "change"] = Field(default="event")
+
+
+class MCPCaseDurationDefinition(BaseModel):
+    id: uuid.UUID
+    name: str
+    description: str | None = Field(default=None)
+    start_anchor: MCPCaseDurationAnchor
+    end_anchor: MCPCaseDurationAnchor
+
+
+class MCPCaseDurationCapabilities(BaseModel):
+    change_anchors: bool
+
+
+# An untyped dict: the anchor's keys depend on its kind, and the backend's
+# anchor union validates them before anything is written.
+def _case_duration_anchor_payload(anchor: MCPCaseDurationAnchor) -> dict[str, Any]:
+    return anchor.model_dump(mode="json")
+
+
+def _case_duration_definition_payload(
+    definition: CaseDurationDefinitionRead,
+) -> MCPCaseDurationDefinition:
+    return MCPCaseDurationDefinition.model_validate(definition.model_dump(mode="json"))
+
+
+@mcp.tool(annotations=_READ_ONLY)
 async def list_case_duration_definitions(
     workspace_id: uuid.UUID,
-    limit: int = config.TRACECAT__LIMIT_DEFAULT,
+    limit: Annotated[
+        int, Field(description=f"Page size, max {config.TRACECAT__LIMIT_CURSOR_MAX}.")
+    ] = config.TRACECAT__LIMIT_DEFAULT,
     cursor: str | None = None,
-) -> MCPPaginatedResponse[CaseDurationDefinitionRead]:
-    """List case duration definitions in a workspace, oldest first. Needs
-    `case:read` and the case add-ons entitlement.
+) -> MCPPaginatedResponse[MCPCaseDurationDefinition]:
+    """List the workspace's case duration definitions (a named time from a
+    start anchor to an end anchor on each case), oldest first, with their
+    anchors. Needs `case:read` and the case add-ons entitlement.
 
-    Returns a paginated JSON array of definitions with `id`, `name`,
-    `description`, `start_anchor` and `end_anchor`. Durations themselves are
-    computed per case: use `search_cases` with `include_durations`.
+    Durations themselves are computed per case: use `search_cases` with
+    `include_durations`.
     """
 
     try:
@@ -11144,7 +11182,7 @@ async def list_case_duration_definitions(
         async with CaseDurationDefinitionService.with_session(role=role) as svc:
             definitions = await svc.list_definitions()
             return _paginate_items(
-                definitions,
+                [_case_duration_definition_payload(d) for d in definitions],
                 tool_name="list_case_duration_definitions",
                 limit=_normalize_limit(
                     limit,
@@ -11156,170 +11194,182 @@ async def list_case_duration_definitions(
     except ToolError:
         raise
     except Exception as e:
-        raise _case_duration_tool_error(e, "list case duration definitions") from e
+        raise _case_addon_tool_error(e, "list case duration definitions") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def get_case_duration_definition(
     workspace_id: uuid.UUID,
-    definition_id: uuid.UUID,
-) -> CaseDurationDefinitionRead:
-    """Get one case duration definition. Needs `case:read` and the case
-    add-ons entitlement.
-
-    Returns JSON with `id`, `name`, `description`, `start_anchor` and
-    `end_anchor`.
+    definition_id: Annotated[
+        uuid.UUID, Field(description="From `list_case_duration_definitions`.")
+    ],
+) -> MCPCaseDurationDefinition:
+    """Get one case duration definition with its anchors. Needs `case:read`
+    and the case add-ons entitlement.
     """
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         async with CaseDurationDefinitionService.with_session(role=role) as svc:
-            return await svc.get_definition(definition_id)
+            return _case_duration_definition_payload(
+                await svc.get_definition(definition_id)
+            )
     except ToolError:
         raise
     except Exception as e:
-        raise _case_duration_tool_error(e, "get case duration definition") from e
+        raise _case_addon_tool_error(e, "get case duration definition") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def get_case_duration_capabilities(
     workspace_id: uuid.UUID,
-) -> CaseDurationCapabilities:
-    """What case duration definitions this deployment can store. Requires the
-    case add-ons entitlement.
+) -> MCPCaseDurationCapabilities:
+    """Check whether duration definitions can use change anchors
+    (`kind: change`) before creating or updating one. Needs `case:read` and
+    the case add-ons entitlement.
 
-    Returns JSON with `change_anchors`: whether definitions can use change
-    anchors (`kind: change`). It is false until the upgrade finishes moving
-    existing durations, about a day after upgrading; until then, use event
-    anchors.
+    `change_anchors` is false until the upgrade finishes moving existing
+    durations, about a day after upgrading; until then, use event anchors.
     """
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         async with CaseDurationDefinitionService.with_session(role=role) as svc:
-            return await svc.get_capabilities()
+            capabilities = await svc.get_capabilities()
+            return MCPCaseDurationCapabilities(
+                change_anchors=capabilities.change_anchors
+            )
     except ToolError:
         raise
     except Exception as e:
-        raise _case_duration_tool_error(e, "get case duration capabilities") from e
+        raise _case_addon_tool_error(e, "get case duration capabilities") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ADDITIVE)
 async def create_case_duration_definition(
     workspace_id: uuid.UUID,
-    name: str,
-    start_anchor: CaseDurationAnchor,
-    end_anchor: CaseDurationAnchor,
+    name: Annotated[
+        str,
+        Field(
+            description='Unique in the workspace, e.g. "Time to first human action".'
+        ),
+    ],
+    start_anchor: MCPCaseDurationAnchor,
+    end_anchor: MCPCaseDurationAnchor,
     description: str | None = None,
-) -> CaseDurationDefinitionRead:
+) -> MCPCaseDurationDefinition:
     """Create a case duration definition: the time from a start anchor to an
-    end anchor on each case. Needs `case:create` and the case add-ons
-    entitlement.
+    end anchor on each case, computed when cases are read. Needs
+    `case:create` and the case add-ons entitlement.
 
-    Args:
-        workspace_id: The workspace ID.
-        name: Unique display name, for example "Time to first human action".
-        start_anchor: The event or field change that starts the duration.
-        end_anchor: The event or field change that ends the duration.
-        description: Optional description.
+    Both anchor kinds take `selection`: "first" (default) or "last" match; the
+    end only counts matches at or after the start.
 
-    Each anchor is an event anchor or a change anchor. An event anchor
-    matches case events by type, for occurrences that change no field
-    (case_created, case_viewed, comment and reply events):
-    {"kind": "event", "event_type": "case_created", "selection": "first"}.
-    Optional `filters` narrow older event types (new_values, tag_refs,
-    field_ids, dropdown_definition_id, dropdown_option_ids).
-
-    A change anchor matches a change to one case field:
+    Change anchor, preferred for a field changing value:
     {"kind": "change", "field": "status", "from_values": ["new"],
-    "to_values": ["in_progress"], "actor": {"types": ["user"]},
-    "selection": "first"}. `field` is status, priority, severity, verdict,
-    assignee, summary, description, payload or parent; field:<ref>;
-    tag:<tag_id> (true when added, false when removed);
-    dropdown:<definition_id> (the option ID); task:*:<attribute>; or
-    attachment:*, row:* or sub_case:*. from_values match the value a change
-    replaced, as recorded with the change. Omit from_values or to_values to
-    match any value; null in the list means no value. `actor` filters by
-    `types` (user, agent, service_account, system), `via` (direct, workflow,
-    mcp) and `overrides_only`. `ignore_creation` skips the values a case or
-    task was created with. `selection` picks the first or last match; the end only
-    counts matches at or after the start. Change anchors are accepted once
-    the upgrade finishes moving existing durations, about a day after
-    upgrading; until then a change anchor is rejected, so use an event
-    anchor. After that move, an event anchor on a value change (such as
-    status_changed) is computed from change lines, but still reads back as
-    the event anchor it was written as.
+    "to_values": ["in_progress"], "actor": {"types": ["user"]}}
+    - `field`: status, priority, severity, verdict, assignee, summary,
+      description, payload or parent; field:<ref> (custom field);
+      tag:<tag_id> (true when added, false when removed);
+      dropdown:<definition_id> (the option ID); task:*:<attribute> (status,
+      priority, assignee, workflow, title, description, response_action_id,
+      default_trigger_values); attachment:*, row:* or sub_case:*.
+    - `from_values`, `to_values`: non-empty lists; null in a list means no
+      value. Omit to match any.
+    - `actor`: `types` (user, agent, service_account, system), `via` (direct,
+      workflow, mcp), `overrides_only` (a person replacing an agent's or
+      workflow's value). Changes recorded before actors were tracked never
+      match.
+    - `ignore_creation`: skip values set when the case or task was created.
+    Rejected until `get_case_duration_capabilities` reports `change_anchors`,
+    and matches only cases with recorded change lines.
 
-    Returns JSON with the created definition.
+    Event anchor: {"kind": "event", "event_type": "case_closed"}
+    - `event_type`: case_created, case_updated, case_closed, case_reopened,
+      case_viewed, case_deleted, priority_changed, severity_changed,
+      status_changed, verdict_changed, fields_changed, assignee_changed,
+      description_changed, payload_changed, parent_changed, duration_changed,
+      tag_added, tag_removed, dropdown_value_changed, attachment_created,
+      attachment_deleted, table_row_linked, table_row_unlinked,
+      sub_cases_added, sub_cases_removed, task_created, task_updated,
+      task_deleted, task_status_changed, task_priority_changed,
+      task_workflow_changed, task_assignee_changed, comment_created,
+      comment_updated, comment_deleted, comment_reply_created,
+      comment_reply_updated, comment_reply_deleted, response_action_run,
+      response_action_pre_check, response_action_post_check,
+      response_action_revert.
+    - `filters`, required for and limited to: priority_changed,
+      severity_changed, status_changed {"new_values": [...]}; tag_added,
+      tag_removed {"tag_refs": [...]}; fields_changed {"field_ids": [...]};
+      dropdown_value_changed {"dropdown_definition_id": "...",
+      "dropdown_option_ids": [...]}.
     """
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
-        params = CaseDurationDefinitionCreate(
-            name=name,
-            description=description,
-            start_anchor=start_anchor,
-            end_anchor=end_anchor,
+        params = CaseDurationDefinitionCreate.model_validate(
+            {
+                "name": name,
+                "description": description,
+                "start_anchor": _case_duration_anchor_payload(start_anchor),
+                "end_anchor": _case_duration_anchor_payload(end_anchor),
+            }
         )
         async with CaseDurationDefinitionService.with_session(role=role) as svc:
-            return await svc.create_definition(params)
+            return _case_duration_definition_payload(
+                await svc.create_definition(params)
+            )
     except ToolError:
         raise
     except Exception as e:
-        raise _case_duration_tool_error(e, "create case duration definition") from e
+        raise _case_addon_tool_error(e, "create case duration definition") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def update_case_duration_definition(
     workspace_id: uuid.UUID,
-    definition_id: uuid.UUID,
+    definition_id: Annotated[
+        uuid.UUID, Field(description="From `list_case_duration_definitions`.")
+    ],
     name: str | None = None,
-    description: str | None = None,
-    start_anchor: CaseDurationAnchor | None = None,
-    end_anchor: CaseDurationAnchor | None = None,
-) -> CaseDurationDefinitionRead:
-    """Update a case duration definition. Omitted arguments are unchanged.
-    Needs `case:update` and the case add-ons entitlement. The next read of
-    any case's durations uses the new definition, over the case's whole
-    history.
+    description: Annotated[
+        str | None, Field(description="An empty string clears it.")
+    ] = None,
+    start_anchor: MCPCaseDurationAnchor | None = None,
+    end_anchor: MCPCaseDurationAnchor | None = None,
+) -> MCPCaseDurationDefinition:
+    """Update a case duration definition; omitted arguments are unchanged.
+    Needs `case:update` and the case add-ons entitlement.
 
-    Args:
-        workspace_id: The workspace ID.
-        definition_id: The definition to update.
-        name: New unique display name.
-        description: New description. Pass an empty string to clear it.
-        start_anchor: New start anchor.
-        end_anchor: New end anchor.
-
-    Anchors take the same shape as in `create_case_duration_definition`.
-    Change anchors are accepted once the upgrade finishes moving existing
-    durations, about a day after upgrading; until then a change anchor is
-    rejected. An anchor sent back as it reads keeps how it is stored.
-
-    Returns JSON with the updated definition.
+    Anchors are written as in `create_case_duration_definition` and replace
+    the stored anchor whole; sending one back exactly as it reads keeps how
+    it is stored. The next read of a case's durations applies the new
+    definition to the case's whole history.
     """
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
-        updates: dict[str, Any] = {
-            key: value
-            for key, value in {
-                "name": name,
-                "start_anchor": start_anchor,
-                "end_anchor": end_anchor,
-            }.items()
-            if value is not None
-        }
+        # An untyped dict: only the given keys may reach the update model,
+        # whose `model_fields_set` tells the service what to change.
+        updates: dict[str, Any] = {}
+        if name is not None:
+            updates["name"] = name
         if description is not None:
             # An empty string clears the description.
             updates["description"] = description or None
+        if start_anchor is not None:
+            updates["start_anchor"] = _case_duration_anchor_payload(start_anchor)
+        if end_anchor is not None:
+            updates["end_anchor"] = _case_duration_anchor_payload(end_anchor)
         params = CaseDurationDefinitionUpdate.model_validate(updates)
         async with CaseDurationDefinitionService.with_session(role=role) as svc:
-            return await svc.update_definition(definition_id, params)
+            return _case_duration_definition_payload(
+                await svc.update_definition(definition_id, params)
+            )
     except ToolError:
         raise
     except Exception as e:
-        raise _case_duration_tool_error(e, "update case duration definition") from e
+        raise _case_addon_tool_error(e, "update case duration definition") from e
 
 
 # ---------------------------------------------------------------------------
@@ -11327,25 +11377,35 @@ async def update_case_duration_definition(
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool()
+class MCPCaseDropdownValue(BaseModel):
+    definition_id: uuid.UUID
+    definition_ref: str
+    definition_name: str
+    option_id: uuid.UUID | None = Field(default=None)
+    option_ref: str | None = Field(default=None)
+    option_label: str | None = Field(default=None)
+
+
+@mcp.tool(annotations=_READ_ONLY)
 async def list_case_dropdowns(
     workspace_id: uuid.UUID,
-    limit: int = config.TRACECAT__LIMIT_DEFAULT,
+    limit: Annotated[
+        int, Field(description=f"Page size, max {config.TRACECAT__LIMIT_CURSOR_MAX}.")
+    ] = config.TRACECAT__LIMIT_DEFAULT,
     cursor: str | None = None,
 ) -> MCPPaginatedResponse[CaseDropdownDefinitionRead]:
-    """List case dropdown definitions in a workspace. Requires the case
-    add-ons entitlement.
-
-    Returns a paginated JSON array of dropdown objects with `id`, `name`,
-    `ref`, `icon_name`, `is_ordered`, `required_on_closure`, `position`, and
-    embedded `options`.
+    """List the workspace's case dropdowns (custom single-select case
+    properties) with their options, ordered by position. Use it to find the
+    dropdown and option IDs or refs the other dropdown tools, `create_case`
+    and `update_case` take. Needs `case:read` and the case add-ons
+    entitlement.
     """
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         async with CaseDropdownDefinitionsService.with_session(role=role) as svc:
             definitions = await svc.list_definitions()
-            page = _paginate_items(
+            return _paginate_items(
                 [_case_dropdown_definition_payload(d) for d in definitions],
                 tool_name="list_case_dropdowns",
                 limit=_normalize_limit(
@@ -11355,48 +11415,40 @@ async def list_case_dropdowns(
                 ),
                 cursor=cursor,
             )
-            return page
     except ToolError:
         raise
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except EntitlementRequired as e:
-        raise ToolError(str(e)) from e
-    except ValueError as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to list case dropdowns", error=str(e))
-        raise ToolError(f"Failed to list case dropdowns: {e}") from None
+        raise _case_addon_tool_error(e, "list case dropdowns") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ADDITIVE)
 async def create_case_dropdown(
     workspace_id: uuid.UUID,
     name: str,
-    ref: str | None = None,
+    ref: Annotated[
+        str | None,
+        Field(
+            description="Unique slug. Defaults to the slugified name "
+            '("Threat Level" -> "threat_level").'
+        ),
+    ] = None,
     icon_name: str | None = None,
-    is_ordered: bool = False,
-    required_on_closure: bool = False,
-    position: int = 0,
+    is_ordered: Annotated[
+        bool, Field(description="Whether the option order is meaningful.")
+    ] = False,
+    required_on_closure: Annotated[
+        bool, Field(description="Whether a case needs a value to be closed.")
+    ] = False,
+    position: Annotated[
+        int, Field(description="Sort position among the workspace's dropdowns.")
+    ] = 0,
     options: list[CaseDropdownOptionInput] | None = None,
 ) -> CaseDropdownDefinitionRead:
-    """Create a case dropdown definition with optional initial options.
-    Requires the case add-ons entitlement.
+    """Create a case dropdown, optionally with its initial options. Needs
+    `case:create` and the case add-ons entitlement.
 
-    Args:
-        workspace_id: The workspace ID.
-        name: Display name for the dropdown.
-        ref: Optional slug identifier. Defaults to the slugified name
-            (e.g. "Threat Level" -> "threat_level").
-        icon_name: Optional icon name.
-        is_ordered: Whether option order is semantically meaningful.
-        required_on_closure: Whether a value is required to close a case.
-        position: Sort position among the workspace dropdowns.
-        options: Optional initial options. Each option's `ref` defaults to
-            its slugified label and `position` defaults to its list order.
-
-    Returns JSON with the created dropdown definition and its options.
+    Add options later with `add_case_dropdown_option`; select one on a case
+    with `set_case_dropdown_value`.
     """
 
     try:
@@ -11426,101 +11478,68 @@ async def create_case_dropdown(
             return _case_dropdown_definition_payload(definition)
     except ToolError:
         raise
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except EntitlementRequired as e:
-        raise ToolError(str(e)) from e
-    except TracecatValidationError as e:
-        raise ToolError(str(e)) from e
-    except ValueError as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to create case dropdown", error=str(e))
-        raise ToolError(f"Failed to create case dropdown: {e}") from None
+        raise _case_addon_tool_error(e, "create case dropdown") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def update_case_dropdown(
     workspace_id: uuid.UUID,
-    dropdown_id: uuid.UUID,
-    name: str | None = None,
+    dropdown_id: Annotated[uuid.UUID, Field(description="From `list_case_dropdowns`.")],
+    name: Annotated[
+        str | None,
+        Field(description="Renaming without `ref` regenerates the ref from it."),
+    ] = None,
     ref: str | None = None,
-    icon_name: str | None = None,
+    icon_name: Annotated[
+        str | None, Field(description="An empty string clears it.")
+    ] = None,
     is_ordered: bool | None = None,
     required_on_closure: bool | None = None,
     position: int | None = None,
 ) -> CaseDropdownDefinitionRead:
-    """Update a case dropdown definition. Only provided fields are changed.
-    Requires the case add-ons entitlement.
-
-    Args:
-        workspace_id: The workspace ID.
-        dropdown_id: Dropdown definition UUID from `list_case_dropdowns`.
-        name: New display name. Renaming without an explicit `ref`
-            regenerates the ref from the new name.
-        ref: New slug identifier.
-        icon_name: New icon name.
-        is_ordered: Whether option order is semantically meaningful.
-        required_on_closure: Whether a value is required to close a case.
-        position: New sort position.
-
-    Returns JSON with the updated dropdown definition and its options.
+    """Update a case dropdown's own settings; omitted arguments are
+    unchanged. Edit its options with the `*_case_dropdown_option` tools.
+    Needs `case:update` and the case add-ons entitlement.
     """
 
     try:
         dropdown_id = _coerce_uuid_arg(dropdown_id, "dropdown_id")
         _, role = await _resolve_workspace_role(workspace_id)
+        # An untyped dict: only the given keys may reach the update model,
+        # which the service applies with `exclude_unset`.
         update_kwargs: dict[str, Any] = {}
         if name is not None:
             update_kwargs["name"] = name
         if ref is not None:
             update_kwargs["ref"] = ref
         if icon_name is not None:
-            update_kwargs["icon_name"] = icon_name
+            update_kwargs["icon_name"] = icon_name or None
         if is_ordered is not None:
             update_kwargs["is_ordered"] = is_ordered
         if required_on_closure is not None:
             update_kwargs["required_on_closure"] = required_on_closure
         if position is not None:
             update_kwargs["position"] = position
+        params = CaseDropdownDefinitionUpdate(**update_kwargs)
         async with CaseDropdownDefinitionsService.with_session(role=role) as svc:
             definition = await svc.get_definition(dropdown_id)
-            updated = await svc.update_definition(
-                definition, CaseDropdownDefinitionUpdate(**update_kwargs)
-            )
+            updated = await svc.update_definition(definition, params)
             return _case_dropdown_definition_payload(updated)
     except ToolError:
         raise
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except EntitlementRequired as e:
-        raise ToolError(str(e)) from e
-    except TracecatNotFoundError as e:
-        raise ToolError(str(e)) from e
-    except TracecatValidationError as e:
-        raise ToolError(str(e)) from e
-    except ValueError as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to update case dropdown", error=str(e))
-        raise ToolError(f"Failed to update case dropdown: {e}") from None
+        raise _case_addon_tool_error(e, "update case dropdown") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_DESTRUCTIVE)
 async def delete_case_dropdown(
     workspace_id: uuid.UUID,
-    dropdown_id: uuid.UUID,
+    dropdown_id: Annotated[uuid.UUID, Field(description="From `list_case_dropdowns`.")],
 ) -> MCPMessageResponse:
-    """Delete a case dropdown definition along with all its options and
-    per-case values. Requires the case add-ons entitlement.
-
-    Args:
-        workspace_id: The workspace ID.
-        dropdown_id: Dropdown definition UUID from `list_case_dropdowns`.
-
-    Returns a confirmation message.
+    """Permanently delete a case dropdown with all its options, clearing its
+    value on every case that had one. Needs `case:delete` and the case
+    add-ons entitlement.
     """
 
     try:
@@ -11534,43 +11553,29 @@ async def delete_case_dropdown(
             )
     except ToolError:
         raise
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except EntitlementRequired as e:
-        raise ToolError(str(e)) from e
-    except TracecatNotFoundError as e:
-        raise ToolError(str(e)) from e
-    except ValueError as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to delete case dropdown", error=str(e))
-        raise ToolError(f"Failed to delete case dropdown: {e}") from None
+        raise _case_addon_tool_error(e, "delete case dropdown") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ADDITIVE)
 async def add_case_dropdown_option(
     workspace_id: uuid.UUID,
-    dropdown_id: uuid.UUID,
+    dropdown_id: Annotated[uuid.UUID, Field(description="From `list_case_dropdowns`.")],
     label: str,
-    ref: str | None = None,
+    ref: Annotated[
+        str | None,
+        Field(
+            description="Slug, unique in the dropdown. Defaults to the slugified label."
+        ),
+    ] = None,
     icon_name: str | None = None,
     color: str | None = None,
-    position: int | None = None,
+    position: Annotated[
+        int | None, Field(description="Sort position. Defaults to the end.")
+    ] = None,
 ) -> CaseDropdownOptionRead:
-    """Add an option to a case dropdown definition. Requires the case
-    add-ons entitlement.
-
-    Args:
-        workspace_id: The workspace ID.
-        dropdown_id: Dropdown definition UUID from `list_case_dropdowns`.
-        label: Display label for the option.
-        ref: Optional slug identifier. Defaults to the slugified label.
-        icon_name: Optional icon name.
-        color: Optional display color.
-        position: Sort position. Defaults to the end of the option list.
-
-    Returns JSON with the created option.
+    """Add one option to an existing case dropdown. Needs `case:create` and
+    the case add-ons entitlement.
     """
 
     try:
@@ -11595,103 +11600,73 @@ async def add_case_dropdown_option(
             return _case_dropdown_option_payload(option)
     except ToolError:
         raise
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except EntitlementRequired as e:
-        raise ToolError(str(e)) from e
-    except TracecatNotFoundError as e:
-        raise ToolError(str(e)) from e
-    except TracecatValidationError as e:
-        raise ToolError(str(e)) from e
-    except ValueError as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to add case dropdown option", error=str(e))
-        raise ToolError(f"Failed to add case dropdown option: {e}") from None
+        raise _case_addon_tool_error(e, "add case dropdown option") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def update_case_dropdown_option(
     workspace_id: uuid.UUID,
-    dropdown_id: uuid.UUID,
-    option_id: uuid.UUID,
+    dropdown_id: Annotated[uuid.UUID, Field(description="From `list_case_dropdowns`.")],
+    option_id: Annotated[
+        uuid.UUID,
+        Field(description="An option `id` of that dropdown in `list_case_dropdowns`."),
+    ],
     label: str | None = None,
     ref: str | None = None,
-    icon_name: str | None = None,
-    color: str | None = None,
+    icon_name: Annotated[
+        str | None, Field(description="An empty string clears it.")
+    ] = None,
+    color: Annotated[
+        str | None, Field(description="An empty string clears it.")
+    ] = None,
     position: int | None = None,
 ) -> CaseDropdownOptionRead:
-    """Update an option within a case dropdown definition. Only provided
-    fields are changed. Requires the case add-ons entitlement.
-
-    Args:
-        workspace_id: The workspace ID.
-        dropdown_id: Dropdown definition UUID from `list_case_dropdowns`.
-        option_id: Option UUID within the dropdown definition.
-        label: New display label.
-        ref: New slug identifier.
-        icon_name: New icon name.
-        color: New display color.
-        position: New sort position.
-
-    Returns JSON with the updated option.
+    """Update one option of a case dropdown; omitted arguments are
+    unchanged. Changing `label` leaves `ref` as it is. Needs `case:update`
+    and the case add-ons entitlement.
     """
 
     try:
         dropdown_id = _coerce_uuid_arg(dropdown_id, "dropdown_id")
         option_id = _coerce_uuid_arg(option_id, "option_id")
         _, role = await _resolve_workspace_role(workspace_id)
+        # An untyped dict: only the given keys may reach the update model,
+        # which the service applies with `exclude_unset`.
         update_kwargs: dict[str, Any] = {}
         if label is not None:
             update_kwargs["label"] = label
         if ref is not None:
             update_kwargs["ref"] = ref
         if icon_name is not None:
-            update_kwargs["icon_name"] = icon_name
+            update_kwargs["icon_name"] = icon_name or None
         if color is not None:
-            update_kwargs["color"] = color
+            update_kwargs["color"] = color or None
         if position is not None:
             update_kwargs["position"] = position
+        params = CaseDropdownOptionUpdate(**update_kwargs)
         async with CaseDropdownDefinitionsService.with_session(role=role) as svc:
             await svc.get_definition(dropdown_id)
-            option = await svc.update_option(
-                dropdown_id, option_id, CaseDropdownOptionUpdate(**update_kwargs)
-            )
+            option = await svc.update_option(dropdown_id, option_id, params)
             return _case_dropdown_option_payload(option)
     except ToolError:
         raise
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except EntitlementRequired as e:
-        raise ToolError(str(e)) from e
-    except TracecatNotFoundError as e:
-        raise ToolError(str(e)) from e
-    except TracecatValidationError as e:
-        raise ToolError(str(e)) from e
-    except ValueError as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to update case dropdown option", error=str(e))
-        raise ToolError(f"Failed to update case dropdown option: {e}") from None
+        raise _case_addon_tool_error(e, "update case dropdown option") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_DESTRUCTIVE)
 async def delete_case_dropdown_option(
     workspace_id: uuid.UUID,
-    dropdown_id: uuid.UUID,
-    option_id: uuid.UUID,
+    dropdown_id: Annotated[uuid.UUID, Field(description="From `list_case_dropdowns`.")],
+    option_id: Annotated[
+        uuid.UUID,
+        Field(description="An option `id` of that dropdown in `list_case_dropdowns`."),
+    ],
 ) -> MCPMessageResponse:
-    """Delete an option from a case dropdown definition. Requires the case
+    """Permanently delete one option of a case dropdown, clearing the value
+    on every case that had it selected. Needs `case:delete` and the case
     add-ons entitlement.
-
-    Args:
-        workspace_id: The workspace ID.
-        dropdown_id: Dropdown definition UUID from `list_case_dropdowns`.
-        option_id: Option UUID within the dropdown definition.
-
-    Returns a confirmation message.
     """
 
     try:
@@ -11706,44 +11681,32 @@ async def delete_case_dropdown_option(
             )
     except ToolError:
         raise
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except EntitlementRequired as e:
-        raise ToolError(str(e)) from e
-    except TracecatNotFoundError as e:
-        raise ToolError(str(e)) from e
-    except ValueError as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to delete case dropdown option", error=str(e))
-        raise ToolError(f"Failed to delete case dropdown option: {e}") from None
+        raise _case_addon_tool_error(e, "delete case dropdown option") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def set_case_dropdown_value(
     workspace_id: uuid.UUID,
     case_id: uuid.UUID,
-    definition_id: uuid.UUID | None = None,
-    definition_ref: str | None = None,
+    definition_id: Annotated[
+        uuid.UUID | None,
+        Field(description="Dropdown `id` from `list_case_dropdowns`."),
+    ] = None,
+    definition_ref: Annotated[
+        str | None, Field(description="Dropdown `ref`, instead of `definition_id`.")
+    ] = None,
     option_id: uuid.UUID | None = None,
     option_ref: str | None = None,
-) -> CaseDropdownValueRead:
-    """Set or clear a dropdown value on a case. Provide exactly one of
-    `definition_id` or `definition_ref`, and at most one of `option_id` or
-    `option_ref`; omit both option arguments to clear the value. Requires
-    the case add-ons entitlement.
+) -> MCPCaseDropdownValue:
+    """Select an option of one dropdown on a case, or clear the selection.
+    To set several dropdowns while editing a case, use `update_case` with
+    `dropdown_values` instead. Needs `case:update` and the case add-ons
+    entitlement.
 
-    Args:
-        workspace_id: The workspace ID.
-        case_id: Case UUID.
-        definition_id: Dropdown definition UUID.
-        definition_ref: Dropdown definition slug ref.
-        option_id: Option UUID to select.
-        option_ref: Option slug ref to select.
-
-    Returns JSON with the resulting value including definition and option
-    info.
+    Give exactly one of `definition_id` or `definition_ref`, and at most one
+    of `option_id` or `option_ref`; omit both option arguments to clear the
+    value.
     """
 
     try:
@@ -11760,23 +11723,12 @@ async def set_case_dropdown_value(
             option_ref=option_ref,
         )
         async with CaseDropdownValuesService.with_session(role=role) as svc:
-            return await svc.set_value_from_input(case_id, value_input)
+            value = await svc.set_value_from_input(case_id, value_input)
+            return MCPCaseDropdownValue.model_validate(value, from_attributes=True)
     except ToolError:
         raise
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except EntitlementRequired as e:
-        raise ToolError(str(e)) from e
-    except TracecatNotFoundError as e:
-        raise ToolError(str(e)) from e
-    except TracecatValidationError as e:
-        raise ToolError(str(e)) from e
-    except ValueError as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to set case dropdown value", error=str(e))
-        raise ToolError(f"Failed to set case dropdown value: {e}") from None
+        raise _case_addon_tool_error(e, "set case dropdown value") from e
 
 
 @mcp.tool()

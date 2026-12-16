@@ -658,63 +658,78 @@
 </ResponseField>
 
 <ResponseField name="list_case_duration_definitions" type="tool">
-  List case duration definitions in a workspace, oldest first. Needs `case:read` and the case add-ons entitlement.
+  List the workspace's case duration definitions (a named time from a start anchor to an end anchor on each case), oldest first, with their anchors. Needs `case:read` and the case add-ons entitlement.
 
-  Returns a paginated JSON array of definitions with `id`, `name`, `description`, `start_anchor` and `end_anchor`. Durations themselves are computed per case: use `search_cases` with `include_durations`.
+  Durations themselves are computed per case: use `search_cases` with `include_durations`.
 </ResponseField>
 
 <ResponseField name="get_case_duration_definition" type="tool">
-  Get one case duration definition. Needs `case:read` and the case add-ons entitlement.
-
-  Returns JSON with `id`, `name`, `description`, `start_anchor` and `end_anchor`.
+  Get one case duration definition with its anchors. Needs `case:read` and the case add-ons entitlement.
 </ResponseField>
 
 <ResponseField name="get_case_duration_capabilities" type="tool">
-  What case duration definitions this deployment can store. Requires the case add-ons entitlement.
+  Check whether duration definitions can use change anchors (`kind: change`) before creating or updating one. Needs `case:read` and the case add-ons entitlement.
 
-  Returns JSON with `change_anchors`: whether definitions can use change anchors (`kind: change`). It is false until the upgrade finishes moving existing durations, about a day after upgrading; until then, use event anchors.
+  `change_anchors` is false until the upgrade finishes moving existing durations, about a day after upgrading; until then, use event anchors.
 </ResponseField>
 
 <ResponseField name="create_case_duration_definition" type="tool">
-  Create a case duration definition: the time from a start anchor to an end anchor on each case. Needs `case:create` and the case add-ons entitlement.
+  Create a case duration definition: the time from a start anchor to an end anchor on each case, computed when cases are read. Needs `case:create` and the case add-ons entitlement.
+
+  Both anchor kinds take `selection`: "first" (default) or "last" match; the end only counts matches at or after the start.
+
+  Change anchor, preferred for a field changing value: {"kind": "change", "field": "status", "from_values": ["new"], "to_values": ["in_progress"], "actor": {"types": ["user"]}}
+  -> `field`: status, priority, severity, verdict, assignee, summary, description, payload or parent; field:<ref> (custom field); tag:<tag_id> (true when added, false when removed); dropdown:<definition_id> (the option ID); task:*:<attribute> (status, priority, assignee, workflow, title, description, response_action_id, default_trigger_values); attachment:*, row:* or sub_case:*.
+  -> `from_values`, `to_values`: non-empty lists; null in a list means no value. Omit to match any.
+  -> `actor`: `types` (user, agent, service_account, system), `via` (direct, workflow, mcp), `overrides_only` (a person replacing an agent's or workflow's value). Changes recorded before actors were tracked never match.
+  -> `ignore_creation`: skip values set when the case or task was created.
+  Rejected until `get_case_duration_capabilities` reports `change_anchors`, and matches only cases with recorded change lines.
+
+  Event anchor: {"kind": "event", "event_type": "case_closed"}
+  -> `event_type`: case_created, case_updated, case_closed, case_reopened, case_viewed, case_deleted, priority_changed, severity_changed, status_changed, verdict_changed, fields_changed, assignee_changed, description_changed, payload_changed, parent_changed, duration_changed, tag_added, tag_removed, dropdown_value_changed, attachment_created, attachment_deleted, table_row_linked, table_row_unlinked, sub_cases_added, sub_cases_removed, task_created, task_updated, task_deleted, task_status_changed, task_priority_changed, task_workflow_changed, task_assignee_changed, comment_created, comment_updated, comment_deleted, comment_reply_created, comment_reply_updated, comment_reply_deleted, response_action_run, response_action_pre_check, response_action_post_check, response_action_revert.
+  -> `filters`, required for and limited to: priority_changed, severity_changed, status_changed {"new_values": [...]}; tag_added, tag_removed {"tag_refs": [...]}; fields_changed {"field_ids": [...]}; dropdown_value_changed {"dropdown_definition_id": "...", "dropdown_option_ids": [...]}.
 </ResponseField>
 
 <ResponseField name="update_case_duration_definition" type="tool">
-  Update a case duration definition. Omitted arguments are unchanged. Needs `case:update` and the case add-ons entitlement. The next read of any case's durations uses the new definition, over the case's whole history.
+  Update a case duration definition; omitted arguments are unchanged. Needs `case:update` and the case add-ons entitlement.
+
+  Anchors are written as in `create_case_duration_definition` and replace the stored anchor whole; sending one back exactly as it reads keeps how it is stored. The next read of a case's durations applies the new definition to the case's whole history.
 </ResponseField>
 
 <ResponseField name="list_case_dropdowns" type="tool">
-  List case dropdown definitions in a workspace. Requires the case add-ons entitlement.
-
-  Returns a paginated JSON array of dropdown objects with `id`, `name`, `ref`, `icon_name`, `is_ordered`, `required_on_closure`, `position`, and embedded `options`.
+  List the workspace's case dropdowns (custom single-select case properties) with their options, ordered by position. Use it to find the dropdown and option IDs or refs the other dropdown tools, `create_case` and `update_case` take. Needs `case:read` and the case add-ons entitlement.
 </ResponseField>
 
 <ResponseField name="create_case_dropdown" type="tool">
-  Create a case dropdown definition with optional initial options. Requires the case add-ons entitlement.
+  Create a case dropdown, optionally with its initial options. Needs `case:create` and the case add-ons entitlement.
+
+  Add options later with `add_case_dropdown_option`; select one on a case with `set_case_dropdown_value`.
 </ResponseField>
 
 <ResponseField name="update_case_dropdown" type="tool">
-  Update a case dropdown definition. Only provided fields are changed. Requires the case add-ons entitlement.
+  Update a case dropdown's own settings; omitted arguments are unchanged. Edit its options with the `*_case_dropdown_option` tools. Needs `case:update` and the case add-ons entitlement.
 </ResponseField>
 
 <ResponseField name="delete_case_dropdown" type="tool">
-  Delete a case dropdown definition along with all its options and per-case values. Requires the case add-ons entitlement.
+  Permanently delete a case dropdown with all its options, clearing its value on every case that had one. Needs `case:delete` and the case add-ons entitlement.
 </ResponseField>
 
 <ResponseField name="add_case_dropdown_option" type="tool">
-  Add an option to a case dropdown definition. Requires the case add-ons entitlement.
+  Add one option to an existing case dropdown. Needs `case:create` and the case add-ons entitlement.
 </ResponseField>
 
 <ResponseField name="update_case_dropdown_option" type="tool">
-  Update an option within a case dropdown definition. Only provided fields are changed. Requires the case add-ons entitlement.
+  Update one option of a case dropdown; omitted arguments are unchanged. Changing `label` leaves `ref` as it is. Needs `case:update` and the case add-ons entitlement.
 </ResponseField>
 
 <ResponseField name="delete_case_dropdown_option" type="tool">
-  Delete an option from a case dropdown definition. Requires the case add-ons entitlement.
+  Permanently delete one option of a case dropdown, clearing the value on every case that had it selected. Needs `case:delete` and the case add-ons entitlement.
 </ResponseField>
 
 <ResponseField name="set_case_dropdown_value" type="tool">
-  Set or clear a dropdown value on a case. Provide exactly one of `definition_id` or `definition_ref`, and at most one of `option_id` or `option_ref`; omit both option arguments to clear the value. Requires the case add-ons entitlement.
+  Select an option of one dropdown on a case, or clear the selection. To set several dropdowns while editing a case, use `update_case` with `dropdown_values` instead. Needs `case:update` and the case add-ons entitlement.
+
+  Give exactly one of `definition_id` or `definition_ref`, and at most one of `option_id` or `option_ref`; omit both option arguments to clear the value.
 </ResponseField>
 
 <ResponseField name="list_tables" type="tool">

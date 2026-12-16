@@ -4496,6 +4496,11 @@ def _resolve_duration_role(
     return role
 
 
+def _anchor(payload: dict[str, Any]) -> mcp_server.MCPCaseDurationAnchor:
+    """An anchor as FastMCP hands it to a duration tool."""
+    return mcp_server.MCPCaseDurationAnchor.model_validate(payload)
+
+
 def _fake_duration_definition(**updates: Any) -> CaseDurationDefinitionRead:
     return CaseDurationDefinitionRead.model_validate(
         {
@@ -4528,12 +4533,14 @@ async def test_create_case_duration_definition_accepts_change_anchors(monkeypatc
     result = await _tool(mcp_server.create_case_duration_definition)(
         workspace_id=str(uuid.uuid4()),
         name="Time to first human action",
-        start_anchor={"kind": "event", "event_type": "case_created"},
-        end_anchor={
-            "kind": "change",
-            "field": "status",
-            "actor": {"types": ["user"], "via": ["direct"]},
-        },
+        start_anchor=_anchor({"kind": "event", "event_type": "case_created"}),
+        end_anchor=_anchor(
+            {
+                "kind": "change",
+                "field": "status",
+                "actor": {"types": ["user"], "via": ["direct"]},
+            }
+        ),
     )
     payload = _payload(result)
     params = captured["params"]
@@ -4553,8 +4560,8 @@ async def test_create_case_duration_definition_rejects_bad_field(monkeypatch):
         await _tool(mcp_server.create_case_duration_definition)(
             workspace_id=str(uuid.uuid4()),
             name="Bad",
-            start_anchor={"kind": "change", "field": "colour"},
-            end_anchor={"event_type": "case_closed"},
+            start_anchor=_anchor({"kind": "change", "field": "colour"}),
+            end_anchor=_anchor({"event_type": "case_closed"}),
         )
 
 
@@ -4575,8 +4582,10 @@ async def test_create_case_duration_definition_reports_unavailable_change_anchor
         await _tool(mcp_server.create_case_duration_definition)(
             workspace_id=str(uuid.uuid4()),
             name="Time to close",
-            start_anchor={"event_type": "case_created"},
-            end_anchor={"kind": "change", "field": "status", "to_values": ["closed"]},
+            start_anchor=_anchor({"event_type": "case_created"}),
+            end_anchor=_anchor(
+                {"kind": "change", "field": "status", "to_values": ["closed"]}
+            ),
         )
 
 
@@ -4597,7 +4606,9 @@ async def test_update_case_duration_definition_sends_only_given_fields(monkeypat
     await _tool(mcp_server.update_case_duration_definition)(
         workspace_id=str(uuid.uuid4()),
         definition_id=definition_id,
-        end_anchor={"kind": "change", "field": "status", "to_values": ["closed"]},
+        end_anchor=_anchor(
+            {"kind": "change", "field": "status", "to_values": ["closed"]}
+        ),
     )
 
     duration_id, params = captured["args"]
@@ -4745,8 +4756,10 @@ async def test_update_case_duration_definition_clears_description(monkeypatch):
             "create_case_duration_definition",
             {
                 "name": "Time in triage",
-                "start_anchor": {"kind": "event", "event_type": "case_created"},
-                "end_anchor": {"kind": "event", "event_type": "case_closed"},
+                "start_anchor": _anchor(
+                    {"kind": "event", "event_type": "case_created"}
+                ),
+                "end_anchor": _anchor({"kind": "event", "event_type": "case_closed"}),
             },
             "case:create",
         ),
@@ -4869,6 +4882,260 @@ async def test_set_case_dropdown_value_not_entitled(monkeypatch):
             definition_ref="threat_level",
             option_ref="high",
         )
+
+
+_CASE_ADDON_TOOL_ANNOTATIONS = {
+    "list_case_duration_definitions": "_READ_ONLY",
+    "get_case_duration_definition": "_READ_ONLY",
+    "get_case_duration_capabilities": "_READ_ONLY",
+    "create_case_duration_definition": "_ADDITIVE",
+    "update_case_duration_definition": "_IDEMPOTENT",
+    "list_case_dropdowns": "_READ_ONLY",
+    "create_case_dropdown": "_ADDITIVE",
+    "update_case_dropdown": "_IDEMPOTENT",
+    "delete_case_dropdown": "_DESTRUCTIVE",
+    "add_case_dropdown_option": "_ADDITIVE",
+    "update_case_dropdown_option": "_IDEMPOTENT",
+    "delete_case_dropdown_option": "_DESTRUCTIVE",
+    "set_case_dropdown_value": "_IDEMPOTENT",
+}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("tool_name", "preset"), sorted(_CASE_ADDON_TOOL_ANNOTATIONS.items())
+)
+async def test_case_addon_tool_annotations(tool_name: str, preset: str) -> None:
+    tool = await mcp_server.mcp.get_tool(tool_name)
+
+    assert tool is not None
+    assert tool.annotations == getattr(mcp_server, preset)
+
+
+@pytest.mark.anyio
+async def test_case_duration_tools_keep_anchor_schemas_small() -> None:
+    """Anchors are a `kind` plus free-form keys, documented once on create."""
+    create = await mcp_server.mcp.get_tool("create_case_duration_definition")
+    assert create is not None
+    input_schema = json.dumps(create.to_mcp_tool().input_schema)
+
+    assert '"additionalProperties": true' in input_schema
+    assert "event_type" not in input_schema
+    assert len(input_schema) < 1500
+    description = create.description or ""
+    for event_type in mcp_server.CaseEventType:
+        assert event_type.value in description
+    for name in ("from_values", "to_values", "actor", "ignore_creation", "filters"):
+        assert f"`{name}`" in description
+
+
+@pytest.mark.anyio
+async def test_case_duration_definition_returns_every_anchor_field(monkeypatch):
+    _resolve_duration_role(monkeypatch, frozenset({"case:read"}))
+    definition = _fake_duration_definition(
+        description="Triage",
+        start_anchor={
+            "kind": "change",
+            "field": "status",
+            "from_values": [None],
+            "to_values": ["new"],
+            "actor": {"types": ["user"], "via": ["mcp"], "overrides_only": True},
+            "selection": "last",
+        },
+        end_anchor={
+            "event_type": "status_changed",
+            "filters": {"new_values": ["closed"]},
+        },
+    )
+
+    async def _get_definition(duration_id):
+        return definition
+
+    _patch_duration_definitions_service(
+        monkeypatch, SimpleNamespace(get_definition=_get_definition)
+    )
+
+    got = _payload(
+        await _tool(mcp_server.get_case_duration_definition)(
+            workspace_id=str(uuid.uuid4()), definition_id=definition.id
+        )
+    )
+
+    assert got == definition.model_dump(mode="json")
+    assert got["start_anchor"]["actor"]["overrides_only"] is True
+    assert got["end_anchor"]["kind"] == "event"
+    assert got["end_anchor"]["filters"]["new_values"] == ["closed"]
+
+
+@pytest.mark.anyio
+async def test_update_case_duration_definition_round_trips_a_read_anchor(
+    monkeypatch,
+):
+    """An anchor sent back exactly as it reads reaches the service unchanged."""
+    _resolve_duration_role(monkeypatch, frozenset({"case:update"}))
+    definition = _fake_duration_definition()
+    captured: dict[str, Any] = {}
+
+    async def _update_definition(duration_id, params):
+        captured["params"] = params
+        return definition
+
+    _patch_duration_definitions_service(
+        monkeypatch, SimpleNamespace(update_definition=_update_definition)
+    )
+    read = definition.model_dump(mode="json")
+
+    await _tool(mcp_server.update_case_duration_definition)(
+        workspace_id=str(uuid.uuid4()),
+        definition_id=definition.id,
+        start_anchor=_anchor(read["start_anchor"]),
+        end_anchor=_anchor(read["end_anchor"]),
+    )
+
+    params = captured["params"]
+    assert params.start_anchor == definition.start_anchor
+    assert params.end_anchor == definition.end_anchor
+
+
+@pytest.mark.anyio
+async def test_create_case_duration_definition_explains_bad_anchor_keys(monkeypatch):
+    _resolve_duration_role(monkeypatch, frozenset({"case:create"}))
+    _patch_duration_definitions_service(monkeypatch, SimpleNamespace())
+
+    with pytest.raises(ToolError, match="Invalid arguments.*event_type") as exc_info:
+        await _tool(mcp_server.create_case_duration_definition)(
+            workspace_id=str(uuid.uuid4()),
+            name="Bad",
+            start_anchor=_anchor({"event_type": "case_opened"}),
+            end_anchor=_anchor({"event_type": "case_closed", "field": "status"}),
+        )
+
+    assert "case_created" in str(exc_info.value)
+    assert "field" in str(exc_info.value)
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("resolved_workspace")
+async def test_list_case_dropdowns_returns_options(monkeypatch):
+    option = _fake_dropdown_option(label="High", ref="high", color="#ff0000")
+    definition = _fake_dropdown_definition(options=[option])
+
+    async def _list_definitions():
+        return [definition]
+
+    _patch_dropdown_definitions_service(
+        monkeypatch, SimpleNamespace(list_definitions=_list_definitions)
+    )
+
+    listed = _payload(
+        await _tool(mcp_server.list_case_dropdowns)(workspace_id=str(uuid.uuid4()))
+    )
+
+    assert listed["has_more"] is False
+    [item] = listed["items"]
+    assert item["id"] == str(definition.id)
+    assert item["options"] == [
+        {
+            "id": str(option.id),
+            "label": "High",
+            "ref": "high",
+            "icon_name": None,
+            "color": "#ff0000",
+            "position": 0,
+        }
+    ]
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("resolved_workspace")
+async def test_set_case_dropdown_value_returns_selection(monkeypatch):
+    captured: dict[str, Any] = {}
+    definition_id = uuid.uuid4()
+    option_id = uuid.uuid4()
+
+    async def _set_value_from_input(cid, value):
+        captured["value"] = value
+        return mcp_server.CaseDropdownValueRead(
+            id=uuid.uuid4(),
+            definition_id=definition_id,
+            definition_ref="threat_level",
+            definition_name="Threat Level",
+            option_id=option_id,
+            option_label="High",
+            option_ref="high",
+            option_icon_name="flame",
+            option_color="#ff0000",
+        )
+
+    _patch_dropdown_values_service(
+        monkeypatch, SimpleNamespace(set_value_from_input=_set_value_from_input)
+    )
+
+    result = await _tool(mcp_server.set_case_dropdown_value)(
+        workspace_id=str(uuid.uuid4()),
+        case_id=str(uuid.uuid4()),
+        definition_ref="threat_level",
+        option_ref="high",
+    )
+
+    assert captured["value"].definition_ref == "threat_level"
+    assert captured["value"].option_ref == "high"
+    assert _payload(result) == {
+        "definition_id": str(definition_id),
+        "definition_ref": "threat_level",
+        "definition_name": "Threat Level",
+        "option_id": str(option_id),
+        "option_ref": "high",
+        "option_label": "High",
+    }
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("resolved_workspace")
+async def test_set_case_dropdown_value_rejects_two_definition_selectors(monkeypatch):
+    _patch_dropdown_values_service(monkeypatch, SimpleNamespace())
+
+    with pytest.raises(ToolError, match="Invalid arguments"):
+        await _tool(mcp_server.set_case_dropdown_value)(
+            workspace_id=str(uuid.uuid4()),
+            case_id=str(uuid.uuid4()),
+            definition_id=str(uuid.uuid4()),
+            definition_ref="threat_level",
+        )
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("resolved_workspace")
+async def test_update_case_dropdown_option_clears_color_with_empty_string(
+    monkeypatch,
+):
+    captured: dict[str, Any] = {}
+    dropdown_id = uuid.uuid4()
+    option_id = uuid.uuid4()
+
+    async def _get_definition(definition_id):
+        return _fake_dropdown_definition(id=definition_id)
+
+    async def _update_option(definition_id, oid, params):
+        captured["args"] = (definition_id, oid, params)
+        return _fake_dropdown_option(id=oid, label="High", ref="high")
+
+    _patch_dropdown_definitions_service(
+        monkeypatch,
+        SimpleNamespace(get_definition=_get_definition, update_option=_update_option),
+    )
+
+    result = await _tool(mcp_server.update_case_dropdown_option)(
+        workspace_id=str(uuid.uuid4()),
+        dropdown_id=dropdown_id,
+        option_id=option_id,
+        color="",
+    )
+
+    definition_id, oid, params = captured["args"]
+    assert (definition_id, oid) == (dropdown_id, option_id)
+    assert params.model_dump(exclude_unset=True) == {"color": None}
+    assert _payload(result)["id"] == str(option_id)
 
 
 # ---------------------------------------------------------------------------
