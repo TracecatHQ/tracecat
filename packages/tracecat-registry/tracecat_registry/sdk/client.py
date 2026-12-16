@@ -26,6 +26,7 @@ if TYPE_CHECKING:
     from tracecat_registry.sdk.cases import CasesClient
     from tracecat_registry.sdk.deduplicate import DeduplicateClient
     from tracecat_registry.sdk.forms import FormsClient
+    from tracecat_registry.sdk.notifications import NotificationsClient
     from tracecat_registry.sdk.tables import TablesClient
     from tracecat_registry.sdk.variables import VariablesClient
     from tracecat_registry.sdk.workflows import WorkflowsClient
@@ -150,6 +151,7 @@ class TracecatClient:
         self._cases: CasesClient | None = None
         self._deduplicate: DeduplicateClient | None = None
         self._forms: FormsClient | None = None
+        self._notifications: NotificationsClient | None = None
         self._tables: TablesClient | None = None
         self._variables: VariablesClient | None = None
         self._workflows: WorkflowsClient | None = None
@@ -177,6 +179,15 @@ class TracecatClient:
 
             self._deduplicate = DeduplicateClient(self)
         return self._deduplicate
+
+    @property
+    def notifications(self) -> NotificationsClient:
+        """Notifications API client."""
+        if self._notifications is None:
+            from tracecat_registry.sdk.notifications import NotificationsClient
+
+            self._notifications = NotificationsClient(self)
+        return self._notifications
 
     @property
     def cases(self) -> CasesClient:
