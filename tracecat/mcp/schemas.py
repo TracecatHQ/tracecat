@@ -421,7 +421,7 @@ class WorkflowActionLockResponse(BaseModel):
 class WorkflowActionRunEntry(BaseModel):
     execution_id: str
     execution_type: str | None = None
-    start_time: Any = None
+    start_time: str | None = Field(default=None)
     run_status: str
     action_status: str | None = None
     lockable: bool = False

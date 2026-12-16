@@ -122,7 +122,7 @@ Needs the `org:read` scope. There is no write tool: the platform sets limits.
 
 ## Action discovery and templates
 
-- `list_actions(workspace_id, query=None, namespace=None, limit=50, cursor=None)`
+- `list_actions(workspace_id, search=None, namespace=None, limit=50, cursor=None)`
 - `get_action(workspace_id, action_name)`
 - `prepare_template_file_upload(workspace_id, relative_path)`
 - `validate_template_action(workspace_id, artifact_id, check_db=False)`

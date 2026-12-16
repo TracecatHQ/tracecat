@@ -210,14 +210,28 @@ from tracecat.validation.schemas import (
 )
 from tracecat.variables.schemas import VariableCreate
 from tracecat.views.schemas import ViewVisibility
-from tracecat.workflow.events.schemas import WorkflowUpdatedEvent
+from tracecat.workflow.events.schemas import (
+    RunStartedActivity,
+    WorkflowActivityPage,
+    WorkflowPublishedActivity,
+    WorkflowUpdatedEvent,
+)
 from tracecat.workflow.executions.constants import WF_COMPLETED_REF, WF_TRIGGER_REF
 from tracecat.workflow.executions.enums import (
     TriggerType,
     WorkflowEventType,
     WorkflowExecutionEventStatus,
 )
-from tracecat.workflow.executions.schemas import WorkflowExecutionEventCompact
+from tracecat.workflow.executions.rerun import (
+    WorkflowRerunActionMatch,
+    WorkflowRerunActionStatus,
+    WorkflowRerunPlan,
+    WorkflowRerunResponse,
+)
+from tracecat.workflow.executions.schemas import (
+    WorkflowExecutionEventCompact,
+    WorkflowExecutionSummaryResponse,
+)
 from tracecat.workflow.executions.service import WorkflowExecutionNotFoundError
 from tracecat.workflow.executions.shaping import (
     MAX_EVENT_RESULT_CHARS,
@@ -1494,8 +1508,37 @@ def _patch_workflow_read(monkeypatch, workflow: SimpleNamespace) -> None:
 @pytest.mark.anyio
 async def test_list_workflow_activity_returns_service_activity(monkeypatch):
     wf_id = mcp_server.WorkflowUUID.new(uuid.uuid4())
-    activity = mcp_server.WorkflowActivityPage(
-        items=[], users=[], since=datetime.now(UTC), next_cursor="next", has_more=True
+    actor_id = uuid.uuid4()
+    now = datetime.now(UTC)
+    activity = WorkflowActivityPage(
+        items=[
+            WorkflowPublishedActivity(
+                version=3,
+                created_at=now,
+                actor=ChangeSetRead(
+                    actor_type=ChangeActorType.USER, actor_id=actor_id, via=None
+                ),
+            ),
+            RunStartedActivity(
+                wf_exec_id=f"{wf_id.short()}:exec-example",
+                status="COMPLETED",
+                trigger_type=TriggerType.MANUAL,
+                created_at=now,
+            ),
+        ],
+        users=[
+            UserRead(
+                id=actor_id,
+                email="analyst@example.com",
+                role=UserRole.BASIC,
+                first_name="Example",
+                last_name="Analyst",
+                settings={"theme": "dark"},
+            )
+        ],
+        since=now,
+        next_cursor="next",
+        has_more=True,
     )
 
     async def _resolve(_workspace_id):
@@ -1522,7 +1565,27 @@ async def test_list_workflow_activity_returns_service_activity(monkeypatch):
             cursor="previous",
         )
     )
-    assert result["items"] == []
+    published, run_started = result["items"]
+    assert published["type"] == "workflow_published"
+    assert published["version"] == 3
+    assert published["actor"]["actor_type"] == "user"
+    assert published["actor"]["actor_id"] == str(actor_id)
+    assert run_started["type"] == "run_started"
+    assert run_started["wf_exec_id"] == f"{wf_id.short()}:exec-example"
+    assert run_started["status"] == "COMPLETED"
+    assert run_started["trigger_type"] == "manual"
+    assert result["users"] == [
+        {
+            "id": str(actor_id),
+            "email": "analyst@example.com",
+            "role": "basic",
+            "first_name": "Example",
+            "last_name": "Analyst",
+            "is_active": True,
+            "is_superuser": False,
+            "is_verified": False,
+        }
+    ]
     assert result["next_cursor"] == "next"
     assert result["has_more"] is True
 
@@ -7174,7 +7237,7 @@ async def test_list_actions_paginates_and_rejects_mismatched_cursor(monkeypatch)
     with pytest.raises(ToolError, match="Cursor no longer matches current filters"):
         await _tool(mcp_server.list_actions)(
             workspace_id=str(uuid.uuid4()),
-            query="two",
+            search="two",
             cursor=first_page["next_cursor"],
         )
 
@@ -7223,7 +7286,7 @@ async def test_list_actions_enriches_only_requested_page(monkeypatch):
 
     first_page = _payload(
         await _tool(mcp_server.list_actions)(
-            workspace_id=str(uuid.uuid4()), query="example", limit=1
+            workspace_id=str(uuid.uuid4()), search="example", limit=1
         )
     )
     assert len(fetched) == 1
@@ -7233,7 +7296,7 @@ async def test_list_actions_enriches_only_requested_page(monkeypatch):
     second_page = _payload(
         await _tool(mcp_server.list_actions)(
             workspace_id=str(uuid.uuid4()),
-            query="example",
+            search="example",
             limit=1,
             cursor=first_page["next_cursor"],
         )
@@ -7413,7 +7476,7 @@ async def test_sync_custom_registry_rejects_no_custom_registry(monkeypatch):
         monkeypatch, role=_registry_role(), repositories=[platform_repo]
     )
 
-    with pytest.raises(ToolError, match="No custom registry repository found"):
+    with pytest.raises(ToolError, match="No custom registry repository is configured"):
         await _tool(mcp_server.sync_custom_registry)()
 
 
@@ -7444,8 +7507,16 @@ async def test_sync_custom_registry_reports_per_repo_failure(monkeypatch):
     assert payload["success"] is False
     assert len(payload["results"]) == 1
     assert payload["results"][0]["origin"] == bad_repo.origin
-    assert payload["results"][0]["success"] is False
     assert payload["results"][0]["error"] == "sync failed"
+    assert set(payload["results"][0]) == {
+        "repository_id",
+        "origin",
+        "version",
+        "commit_sha",
+        "actions_count",
+        "forced",
+        "error",
+    }
 
 
 @pytest.mark.anyio
@@ -11562,6 +11633,391 @@ async def test_get_workflow_execution_filters_refs_and_strips_results(
     assert all(event["result"] is None for event in lean["events"])
     assert all(event["result_truncated"] is None for event in lean["events"])
     assert lean["events"][2]["status"] == "COMPLETED"
+
+
+_ACTIONS_RUNS_TOOL_ANNOTATIONS = {
+    "list_actions": mcp_server._READ_ONLY,
+    "sync_custom_registry": mcp_server._IDEMPOTENT,
+    "get_action": mcp_server._READ_ONLY,
+    "validate_workflow": mcp_server._READ_ONLY,
+    "prepare_template_file_upload": mcp_server._ADDITIVE,
+    "validate_template_action": mcp_server._IDEMPOTENT,
+    "publish_workflow": mcp_server._ADDITIVE,
+    "run_workflow": mcp_server._EXECUTES,
+    "list_workflow_action_runs": mcp_server._READ_ONLY,
+    "lock_workflow_action": mcp_server._IDEMPOTENT,
+    "list_workflow_executions": mcp_server._READ_ONLY,
+    "list_workflow_activity": mcp_server._READ_ONLY,
+    "rerun_workflow_execution": mcp_server._EXECUTES,
+    "get_workflow_execution": mcp_server._READ_ONLY,
+    "cancel_workflow_execution": mcp_server._DESTRUCTIVE,
+    "get_execution_action_result": mcp_server._READ_ONLY,
+}
+
+
+async def _actions_runs_mcp_tools() -> dict[str, Any]:
+    return {
+        tool.name: tool.to_mcp_tool()
+        for tool in await mcp_server.mcp.list_tools()
+        if tool.name in _ACTIONS_RUNS_TOOL_ANNOTATIONS
+    }
+
+
+@pytest.mark.anyio
+async def test_actions_and_runs_tools_are_annotated_and_compact() -> None:
+    tools = await _actions_runs_mcp_tools()
+
+    assert set(tools) == set(_ACTIONS_RUNS_TOOL_ANNOTATIONS)
+    for name, expected in _ACTIONS_RUNS_TOOL_ANNOTATIONS.items():
+        tool = tools[name]
+        assert tool.annotations == expected, name
+        size = (
+            len(tool.description or "")
+            + len(json.dumps(tool.inputSchema))
+            + len(json.dumps(tool.outputSchema))
+        )
+        assert size <= 3500, f"{name} is {size} characters"
+        assert "Args:" not in (tool.description or ""), name
+
+
+@pytest.mark.anyio
+async def test_actions_and_runs_tool_schemas() -> None:
+    tools = await _actions_runs_mcp_tools()
+
+    list_actions_props = tools["list_actions"].inputSchema["properties"]
+    assert set(list_actions_props) == {
+        "workspace_id",
+        "search",
+        "namespace",
+        "limit",
+        "cursor",
+    }
+    for name in (
+        "rerun_workflow_execution",
+        "get_workflow_execution",
+        "cancel_workflow_execution",
+        "get_execution_action_result",
+    ):
+        execution_id = tools[name].inputSchema["properties"]["execution_id"]
+        assert execution_id["type"] == "string"
+        assert "pattern" not in execution_id
+        assert "list_workflow_executions" in execution_id["description"]
+
+    activity_item = tools["list_workflow_activity"].outputSchema["properties"]["items"][
+        "items"
+    ]
+    assert activity_item["additionalProperties"] is True
+    assert activity_item["properties"]["type"]["enum"] == [
+        "workflow_created",
+        "workflow_updated",
+        "workflow_published",
+        "workflow_deleted",
+        "run_viewed",
+        "run_started",
+    ]
+    assert set(tools["run_workflow"].outputSchema["properties"]) == {
+        "workflow_id",
+        "execution_id",
+        "message",
+    }
+    assert set(tools["get_execution_action_result"].outputSchema["properties"]) == {
+        "stream_id",
+        "status",
+        "result",
+        "total_bytes",
+        "offset",
+        "truncated",
+        "next_offset",
+    }
+
+
+@pytest.mark.anyio
+async def test_run_workflow_returns_execution_id(monkeypatch):
+    raw_workflow_id = uuid.uuid4()
+    wf_id = mcp_server.WorkflowUUID.new(raw_workflow_id)
+    execution_id = f"{wf_id.short()}:exec-example"
+    calls: list[dict[str, Any]] = []
+
+    async def _resolve(_workspace_id):
+        return uuid.uuid4(), SimpleNamespace()
+
+    class _WorkflowService:
+        async def run_workflow(self, workflow_id, **kwargs):
+            calls.append({"workflow_id": workflow_id, **kwargs})
+            return {
+                "wf_id": wf_id,
+                "wf_exec_id": execution_id,
+                "message": "Workflow execution started",
+            }
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.WorkflowsManagementService,
+        "with_session",
+        lambda role: _AsyncContext(_WorkflowService()),
+    )
+
+    payload = _payload(
+        await _tool(mcp_server.run_workflow)(
+            workspace_id=str(uuid.uuid4()),
+            workflow_id=wf_id.short(),
+            inputs={"alert_id": "example"},
+            use_draft=False,
+            version=2,
+        )
+    )
+
+    assert payload == {
+        "workflow_id": str(raw_workflow_id),
+        "execution_id": execution_id,
+        "message": "Workflow execution started",
+    }
+    assert calls == [
+        {
+            "workflow_id": wf_id,
+            "inputs": {"alert_id": "example"},
+            "use_draft": False,
+            "version": 2,
+        }
+    ]
+
+
+@pytest.mark.anyio
+async def test_run_workflow_names_missing_scope(monkeypatch):
+    async def _resolve(_workspace_id):
+        return uuid.uuid4(), SimpleNamespace()
+
+    class _WorkflowService:
+        async def run_workflow(self, workflow_id, **kwargs):
+            raise ScopeDeniedError(
+                required_scopes=["workflow:execute"],
+                missing_scopes=["workflow:execute"],
+            )
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.WorkflowsManagementService,
+        "with_session",
+        lambda role: _AsyncContext(_WorkflowService()),
+    )
+
+    with pytest.raises(ToolError, match="Missing required scope: workflow:execute"):
+        await _tool(mcp_server.run_workflow)(
+            workspace_id=str(uuid.uuid4()),
+            workflow_id=mcp_server.WorkflowUUID.new(uuid.uuid4()).short(),
+        )
+
+
+def _patch_execution_rerun(monkeypatch, result: Any) -> list[dict[str, Any]]:
+    calls: list[dict[str, Any]] = []
+
+    async def _resolve(_workspace_id):
+        return uuid.uuid4(), SimpleNamespace()
+
+    class _WorkflowService:
+        async def rerun_workflow_execution(self, execution_id, **kwargs):
+            calls.append({"execution_id": execution_id, **kwargs})
+            return result
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.WorkflowsManagementService,
+        "with_session",
+        lambda role: _AsyncContext(_WorkflowService()),
+    )
+    return calls
+
+
+def _rerun_plan(wf_id: Any, execution_id: str) -> WorkflowRerunPlan:
+    return WorkflowRerunPlan(
+        source_execution_id=execution_id,
+        workflow_id=wf_id.short(),
+        use_draft=False,
+        version=4,
+        actions=[
+            WorkflowRerunActionMatch(
+                ref="fetch_events",
+                status=WorkflowRerunActionStatus.FIXED,
+                source_action="core.http_request",
+                target_action="core.http_request",
+            ),
+            WorkflowRerunActionMatch(
+                ref="classify",
+                status=WorkflowRerunActionStatus.RUNS,
+                reason="No reusable result",
+            ),
+        ],
+        fixed_action_refs=["fetch_events"],
+        unmatched_refs=["removed_step"],
+        inputs_error=None,
+    )
+
+
+@pytest.mark.anyio
+async def test_rerun_workflow_execution_dry_run_returns_plan(monkeypatch):
+    wf_id = mcp_server.WorkflowUUID.new(uuid.uuid4())
+    execution_id = f"{wf_id.short()}:exec-example"
+    calls = _patch_execution_rerun(monkeypatch, _rerun_plan(wf_id, execution_id))
+
+    payload = _payload(
+        await _tool(mcp_server.rerun_workflow_execution)(
+            workspace_id=str(uuid.uuid4()),
+            execution_id=execution_id,
+            use_draft=False,
+            version=4,
+            fixed_action_refs=["fetch_events"],
+            rerun_from_ref="classify",
+            dry_run=True,
+        )
+    )
+
+    assert calls == [
+        {
+            "execution_id": execution_id,
+            "use_draft": False,
+            "version": 4,
+            "fixed_action_refs": ["fetch_events"],
+            "rerun_from_ref": "classify",
+            "dry_run": True,
+        }
+    ]
+    assert payload["started"] is False
+    assert payload["execution_id"] is None
+    assert payload["plan"] == {
+        "workflow_id": wf_id.short(),
+        "version": 4,
+        "actions": [
+            {
+                "ref": "fetch_events",
+                "status": "fixed",
+                "source_action": "core.http_request",
+                "target_action": "core.http_request",
+                "reason": None,
+            },
+            {
+                "ref": "classify",
+                "status": "runs",
+                "source_action": None,
+                "target_action": None,
+                "reason": "No reusable result",
+            },
+        ],
+        "fixed_action_refs": ["fetch_events"],
+        "unmatched_refs": ["removed_step"],
+        "inputs_error": None,
+    }
+
+
+@pytest.mark.anyio
+async def test_rerun_workflow_execution_returns_new_execution_id(monkeypatch):
+    wf_id = mcp_server.WorkflowUUID.new(uuid.uuid4())
+    execution_id = f"{wf_id.short()}:exec-example"
+    new_execution_id = f"{wf_id.short()}:exec-rerun"
+    _patch_execution_rerun(
+        monkeypatch,
+        WorkflowRerunResponse(
+            message="Workflow rerun started",
+            wf_id=wf_id.short(),
+            wf_exec_id=new_execution_id,
+            plan=_rerun_plan(wf_id, execution_id),
+        ),
+    )
+
+    payload = _payload(
+        await _tool(mcp_server.rerun_workflow_execution)(
+            workspace_id=str(uuid.uuid4()),
+            execution_id=execution_id,
+        )
+    )
+
+    assert payload["started"] is True
+    assert payload["execution_id"] == new_execution_id
+    assert payload["plan"]["fixed_action_refs"] == ["fetch_events"]
+
+
+@pytest.mark.anyio
+async def test_rerun_workflow_execution_rejects_malformed_execution_id(monkeypatch):
+    calls = _patch_execution_rerun(monkeypatch, None)
+
+    with pytest.raises(ToolError, match="list_workflow_executions"):
+        await _tool(mcp_server.rerun_workflow_execution)(
+            workspace_id=str(uuid.uuid4()),
+            execution_id="not-an-execution-id",
+        )
+
+    assert calls == []
+
+
+@pytest.mark.anyio
+async def test_list_workflow_executions_returns_summaries(monkeypatch):
+    wf_id = mcp_server.WorkflowUUID.new(uuid.uuid4())
+    run_id = uuid.uuid4()
+    execution_id = f"{wf_id.short()}:exec-example"
+    seen: dict[str, Any] = {}
+
+    async def _resolve(_workspace_id):
+        return uuid.uuid4(), SimpleNamespace()
+
+    class _ExecService:
+        async def list_executions_paginated(self, *, pagination, workflow_id):
+            seen["pagination"] = pagination
+            seen["workflow_id"] = workflow_id
+            return SimpleNamespace(
+                items=[object()],
+                next_cursor="next",
+                prev_cursor=None,
+                has_more=True,
+                has_previous=False,
+            )
+
+    async def _connect(*, role):
+        return _ExecService()
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(mcp_server.WorkflowExecutionsService, "connect", _connect)
+    monkeypatch.setattr(
+        mcp_server,
+        "build_execution_summary",
+        lambda _execution: WorkflowExecutionSummaryResponse(
+            id=execution_id,
+            run_id=run_id,
+            status="COMPLETED",
+            start_time="2026-01-01T00:00:00+00:00",
+            close_time="2026-01-01T00:00:05+00:00",
+            trigger_type="manual",
+            execution_type="draft",
+        ),
+    )
+
+    payload = _payload(
+        await _tool(mcp_server.list_workflow_executions)(
+            workspace_id=str(uuid.uuid4()),
+            workflow_id=wf_id.short(),
+            limit=500,
+            cursor="previous",
+        )
+    )
+
+    assert seen["workflow_id"] == wf_id
+    assert seen["pagination"].limit == 100
+    assert seen["pagination"].cursor == "previous"
+    assert payload == {
+        "items": [
+            {
+                "id": execution_id,
+                "run_id": str(run_id),
+                "status": "COMPLETED",
+                "start_time": "2026-01-01T00:00:00+00:00",
+                "close_time": "2026-01-01T00:00:05+00:00",
+                "trigger_type": "manual",
+                "execution_type": "draft",
+            }
+        ],
+        "next_cursor": "next",
+        "prev_cursor": None,
+        "has_more": True,
+        "has_previous": False,
+    }
 
 
 def _patch_execution_cancel(

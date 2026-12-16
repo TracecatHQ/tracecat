@@ -80,7 +80,6 @@ from tracecat_ee.workflow_run_views.service import WorkflowRunViewsService
 from tracecat import config
 from tracecat.agent.access.service import AgentModelAccessService
 from tracecat.agent.authoring_context import (
-    ActionContextResponse,
     ActionDiscoveryResponse,
     build_example_from_schema,
     evaluate_configuration,
@@ -480,15 +479,11 @@ from tracecat.workflow.case_triggers.schemas import (
 )
 from tracecat.workflow.case_triggers.service import CaseTriggersService
 from tracecat.workflow.events.activity import WorkflowActivityService
-from tracecat.workflow.events.schemas import WorkflowActivityPage
 from tracecat.workflow.executions.correlation import build_case_task_correlation_id
 from tracecat.workflow.executions.enums import WorkflowExecutionStatusLiteral
 from tracecat.workflow.executions.rerun import WorkflowRerunPlan
 from tracecat.workflow.executions.schemas import (
-    WorkflowExecutionActionResultResponse,
-    WorkflowExecutionDetailResponse,
     WorkflowExecutionEventCompact,
-    WorkflowExecutionSummaryResponse,
 )
 from tracecat.workflow.executions.service import WorkflowExecutionsService
 from tracecat.workflow.executions.shaping import (
@@ -1279,8 +1274,6 @@ class SkillMoveResponse(BaseModel):
 
 
 class WorkflowPublishResponse(BaseModel):
-    """Workflow publish result."""
-
     workflow_id: WorkflowUUID
     status: Literal["success", "failure"]
     message: str
@@ -1289,18 +1282,12 @@ class WorkflowPublishResponse(BaseModel):
 
 
 class TemplateValidationResponse(BaseModel):
-    """Template action validation response."""
-
     valid: bool
     action_name: str | None = None
     errors: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class CustomRegistrySyncResult(BaseModel):
-    """Per-repository custom registry sync result."""
-
-    success: bool
-    synced_at: datetime
     repository_id: uuid.UUID
     origin: str
     version: str | None = None
@@ -1311,8 +1298,6 @@ class CustomRegistrySyncResult(BaseModel):
 
 
 class CustomRegistrySyncResponse(BaseModel):
-    """Aggregate custom registry sync response."""
-
     success: bool
     synced_at: datetime
     results: list[CustomRegistrySyncResult] = Field(default_factory=list)
@@ -1357,19 +1342,8 @@ class WorkflowRunStartedResponse(BaseModel):
     )
 
 
-class WorkflowRerunToolResponse(BaseModel):
-    """Result of rerunning a past workflow execution."""
-
-    started: bool
-    execution_id: WorkflowExecutionID | None = None
-    message: str
-    plan: WorkflowRerunPlan
-
-
 class WorkflowExecutionCancelResponse(BaseModel):
-    """Workflow execution cancellation request response."""
-
-    execution_id: WorkflowExecutionID
+    execution_id: str
     message: str
 
 
@@ -1683,8 +1657,6 @@ class AgentPresetWithChannelToolsRead(AgentPresetRead):
 
 
 class TemplateUploadPreparedResponse(BaseModel):
-    """Prepared staged template upload metadata."""
-
     artifact_id: uuid.UUID
     upload_url: str
     expires_at: str
@@ -5437,45 +5409,40 @@ async def move_workflows(
         raise ToolError(f"Failed to move workflows: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_actions(
     workspace_id: uuid.UUID,
-    query: str | None = None,
-    namespace: str | None = None,
-    limit: int = 50,
-    cursor: str | None = None,
+    search: Annotated[
+        str | None,
+        Field(
+            description=(
+                "Literal substring of an action name or description; "
+                "not a multi-word keyword search."
+            )
+        ),
+    ] = None,
+    namespace: Annotated[
+        str | None,
+        Field(description="Namespace prefix such as `core`, `tools` or `ai`."),
+    ] = None,
+    limit: Annotated[int, Field(description="1-200.")] = 50,
+    cursor: Annotated[
+        str | None,
+        Field(
+            description=(
+                "`next_cursor` of the previous page; keep the other arguments "
+                "unchanged."
+            )
+        ),
+    ] = None,
 ) -> MCPPaginatedResponse[ActionDiscoveryResponse]:
-    """Search or browse available actions and return compact context metadata.
+    """Find workflow actions by `search` and/or `namespace`, or list them all.
 
-    Supports three usage modes:
-    - **Search**: provide a literal substring `query` to search by name/description
-      across all `namespaces`; this is not a multi-word keyword search.
-      Example: list_actions(workspace_id, query="message")
-    - **Browse by `namespace`**: provide `namespace` without `query` to list all actions
-      in a `namespace`. Example: list_actions(workspace_id, namespace="core")
-    - **Browse all**: omit both to list all available actions.
-
-    Common `namespaces`: `core`, `tools`, `ai`.
-    Exact namespace/name matches appear before prefix and description matches.
-    A missing first-page match does not mean the action is absent: continue with
-    `next_cursor` while `has_more` is true.
-
-    Args:
-        workspace_id: The workspace ID (from list_workspaces).
-        query: Optional search string to match against action names and descriptions.
-        namespace: Optional namespace prefix filter (e.g. "core").
-        limit: Maximum number of results (1-200, default 50).
-        cursor: Pass `next_cursor` to continue when `has_more` is true. Keep
-            the same query, namespace, and limit across pages.
-
-    Returns a paginated `items` array of objects with fields:
-    - action_name: Fully qualified name (e.g. "core.http_request")
-    - description: One-line description of the action
-    - configured: Whether required secrets are present in the workspace
-    - missing_requirements: List of missing secret names/keys (if any)
-    - optional_secrets: Credentials you *may* supply (e.g. mtls/ca_cert for
-      mTLS targets) but are not required to run the action. Their absence never
-      makes an action unconfigured.
+    Call `get_action` with an `action_name` for its argument schema. Exact name
+    matches come first, then prefix and description matches; a miss on the
+    first page does not mean the action is absent, so page while `has_more`.
+    `configured` is false when a required secret or OAuth integration is
+    missing (see `missing_requirements`); `optional_secrets` never affect it.
     """
 
     try:
@@ -5485,7 +5452,7 @@ async def list_actions(
         oauth_inventory = await load_oauth_inventory(role)
         async with RegistryActionsService.with_session(role=role) as svc:
             page = await list_action_entry_page(
-                svc, query=query, namespace=namespace, limit=limit, cursor=cursor
+                svc, query=search, namespace=namespace, limit=limit, cursor=cursor
             )
             items: list[ActionDiscoveryResponse] = []
             for entry, _ in page.entries:
@@ -5516,6 +5483,9 @@ async def list_actions(
                 has_more=page.has_more,
                 has_previous=page.has_previous,
             )
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except ValueError as e:
         raise ToolError(str(e)) from e
     except Exception as e:
@@ -5523,30 +5493,29 @@ async def list_actions(
         raise ToolError(f"Failed to list actions: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def sync_custom_registry(
-    org_id: uuid.UUID | None = None,
-    target_commit_sha: str | None = None,
+    org_id: Annotated[
+        uuid.UUID | None,
+        Field(
+            description=(
+                "Required when the connection covers several organizations; "
+                "use an `org_id` from `list_workspaces`."
+            )
+        ),
+    ] = None,
+    target_commit_sha: Annotated[
+        str | None,
+        Field(description="40-character commit SHA. Defaults to the remote HEAD."),
+    ] = None,
 ) -> CustomRegistrySyncResponse:
-    """Sync the organization's custom action registry from its remote git repository.
+    """Sync the organization's custom action registry from its git repository.
 
-    Pulls the latest code from the custom registry repo registered in the
-    caller's organization, builds a versioned tarball, and makes the synced
-    actions available to agents and workflows. Use this after pushing changes
-    to the custom integrations repo, or to roll forward/back to a specific
-    commit. Existing published workflows must be republished to
-    pick up newly synced action versions.
-
-    Args:
-        org_id: Organization ID to sync. Required when the connection covers
-            more than one organization; use the org_id values returned by
-            list_workspaces. May be omitted for single-org connections.
-        target_commit_sha: 40-character commit SHA to sync to. Defaults to
-            the remote's HEAD when omitted.
-
-    Returns JSON with `success`, `synced_at`, and a `results` array containing
-    the per-repository `repository_id`, `origin`, `version`, `commit_sha`,
-    `actions_count`, `forced`, and `error` (if the sync failed).
+    Use after pushing to the custom integrations repo, or to roll forward or
+    back to `target_commit_sha`. Builds a new registry version and makes its
+    actions available to workflows and agents; republish published workflows
+    to pick the new version up. Requires `org:registry:update`. A failed sync
+    returns `success: false` with the reason in `results[].error`.
     """
     try:
         role = await _resolve_org_role(org_id)
@@ -5569,7 +5538,11 @@ async def sync_custom_registry(
                 not in (DEFAULT_REGISTRY_ORIGIN, DEFAULT_LOCAL_REGISTRY_ORIGIN)
             ]
             if not repositories:
-                raise ToolError("No custom registry repository found")
+                raise ToolError(
+                    "No custom registry repository is configured for this "
+                    "organization; add its git URL in the organization "
+                    "registry settings first."
+                )
             if len(repositories) > 1:
                 raise ToolError("Expected exactly one custom registry repository")
 
@@ -5595,8 +5568,6 @@ async def sync_custom_registry(
                     synced_at=synced_at,
                     results=[
                         CustomRegistrySyncResult(
-                            success=False,
-                            synced_at=synced_at,
                             repository_id=repo.id,
                             origin=repo.origin,
                             forced=False,
@@ -5610,8 +5581,6 @@ async def sync_custom_registry(
                 synced_at=synced_at,
                 results=[
                     CustomRegistrySyncResult(
-                        success=response.success,
-                        synced_at=synced_at,
                         repository_id=response.repository_id,
                         origin=response.origin,
                         version=response.version,
@@ -5633,40 +5602,43 @@ async def sync_custom_registry(
         raise ToolError(f"Failed to sync custom registry: {e}") from None
 
 
-@mcp.tool()
+class MCPActionRequirement(BaseModel):
+    type: Literal["secret", "oauth"]
+    name: str
+    optional: bool
+    required_keys: list[str] | None = Field(default=None)
+    optional_keys: list[str] | None = Field(default=None)
+    provider_id: str | None = Field(default=None)
+    grant_type: str | None = Field(default=None)
+
+
+class MCPActionDetail(BaseModel):
+    action_name: str
+    description: str | None = Field(default=None)
+    configured: bool
+    missing_requirements: list[str] = Field(default_factory=list)
+    optional_secrets: list[str] = Field(default_factory=list)
+    parameters_json_schema: dict[str, Any]
+    required_secrets: list[MCPActionRequirement] = Field(default_factory=list)
+    examples: list[dict[str, Any]] = Field(default_factory=list)
+
+
+@mcp.tool(annotations=_READ_ONLY)
 async def get_action(
-    workspace_id: uuid.UUID, action_name: str
-) -> ActionContextResponse:
-    """Get full schema and configuration status for a single action.
+    workspace_id: uuid.UUID,
+    action_name: Annotated[
+        str,
+        Field(description="Fully qualified name, e.g. `core.http_request`."),
+    ],
+) -> MCPActionDetail:
+    """Get one action's argument schema, example args and credential status.
 
-    Use this after discovering an action via `list_actions` to get the complete
-    parameter schema needed to write the `args:` block in a workflow definition.
-
-    Example action names: "core.http_request", "core.script.run_python",
-    "core.transform.reshape".
-
-    For grouped counts and metrics in workflows, use
-    `core.cases.aggregate_cases` for cases or `core.table.aggregate_rows` for
-    table rows. Pass either action name to this tool to get its input schema.
-
-    Args:
-        workspace_id: The workspace ID (from list_workspaces).
-        action_name: Fully qualified action name (e.g. "core.http_request").
-
-    Returns JSON with fields:
-    - action_name: The action name
-    - description: What the action does
-    - parameters_json_schema: JSON Schema for the action's args (map these to the
-      YAML `args:` block in a workflow action definition)
-    - required_secrets: List of requirements the action needs. Workspace secrets
-      are {type: "secret", name, required_keys, optional_keys}; OAuth-backed
-      integrations are {type: "oauth", name, provider_id, grant_type}.
-    - configured: Whether all required secrets and OAuth integrations are present
-    - missing_requirements: List of missing secrets/keys or OAuth integrations
-    - optional_secrets: Credentials you *may* supply (e.g. mtls/ca_cert for mTLS
-      targets) but are not required to run the action; their absence never makes
-      an action unconfigured.
-    - examples: Example args payload based on the schema
+    Call before writing the action's `args:` in a workflow definition; find
+    names with `list_actions`. `required_secrets` entries have `type` `secret`
+    (workspace secret `name` with `required_keys`/`optional_keys`) or `oauth`
+    (integration `provider_id` and `grant_type`); `configured` is false when a
+    non-optional one is missing. For grouped counts use
+    `core.cases.aggregate_cases` or `core.table.aggregate_rows`.
     """
 
     try:
@@ -5676,7 +5648,10 @@ async def get_action(
         async with RegistryActionsService.with_session(role=role) as svc:
             indexed = await svc.get_action_from_index(action_name)
             if indexed is None:
-                raise ToolError(f"Action {action_name} not found")
+                raise ToolError(
+                    f"Action {action_name!r} not found. Search for the exact "
+                    "name with list_actions."
+                )
             tool = await create_tool_from_registry(action_name, indexed)
             secrets = svc.aggregate_secrets_from_manifest(indexed.manifest, action_name)
             requirements = secrets_to_requirements(secrets)
@@ -5684,11 +5659,14 @@ async def get_action(
                 requirements, workspace_inventory, oauth_inventory
             )
             schema = tool.parameters_json_schema
-            return ActionContextResponse(
+            return MCPActionDetail(
                 action_name=action_name,
                 description=tool.description,
                 parameters_json_schema=schema,
-                required_secrets=requirements,
+                required_secrets=[
+                    MCPActionRequirement.model_validate(requirement)
+                    for requirement in requirements
+                ],
                 configured=configured,
                 missing_requirements=missing,
                 optional_secrets=optional_secret_names(requirements),
@@ -5696,6 +5674,9 @@ async def get_action(
             )
     except ToolError:
         raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except ValueError as e:
         raise ToolError(str(e)) from e
     except Exception as e:
@@ -5703,20 +5684,17 @@ async def get_action(
         raise ToolError(f"Failed to get action: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def validate_workflow(
     workspace_id: uuid.UUID,
     workflow_id: MCPWorkflowUUID,
 ) -> ValidationResponse:
-    """Validate a workflow's draft state.
+    """Validate a workflow's draft without publishing or running it.
 
-    Checks that the workflow DSL is structurally sound and that arguments are valid.
-
-    Args:
-        workspace_id: The workspace ID.
-        workflow_id: The workflow ID.
-
-    Returns JSON with valid (bool) and any errors.
+    Checks the definition's structure, then action arguments, expressions and
+    secret references. Returns `valid` and `errors` (each has `type` and
+    `message`; argument errors add `details`). Run after editing a draft and
+    before `publish_workflow`, which repeats these checks.
     """
 
     try:
@@ -5750,6 +5728,9 @@ async def validate_workflow(
             return ValidationResponse(valid=True, errors=[])
     except ToolError:
         raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except ValueError as e:
         raise ToolError(str(e)) from e
     except BaseException as e:
@@ -5769,13 +5750,25 @@ async def validate_workflow(
         )
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ADDITIVE)
 async def prepare_template_file_upload(
     workspace_id: uuid.UUID,
-    relative_path: str,
+    relative_path: Annotated[
+        str,
+        Field(
+            description=(
+                "Relative path of the template file; must end in `.yaml` or `.yml`."
+            )
+        ),
+    ],
     ctx: Context | None = None,
 ) -> TemplateUploadPreparedResponse:
-    """Prepare a staged template YAML upload for remote `/mcp` clients."""
+    """Stage a template action YAML file for `validate_template_action`.
+
+    Remote (streamable HTTP) clients only. PUT the file to `upload_url` with
+    `Content-Type: application/yaml` before `expires_at`, then pass
+    `artifact_id` to `validate_template_action`.
+    """
 
     try:
         _require_remote_mcp_context(ctx, tool_name="prepare_template_file_upload")
@@ -5813,6 +5806,9 @@ async def prepare_template_file_upload(
         )
     except ToolError:
         raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except ValueError as exc:
         raise ToolError(str(exc)) from exc
     except Exception as exc:
@@ -5820,25 +5816,30 @@ async def prepare_template_file_upload(
         raise ToolError(f"Failed to prepare template file upload: {exc}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def validate_template_action(
     workspace_id: uuid.UUID,
-    artifact_id: uuid.UUID,
-    check_db: bool = False,
+    artifact_id: Annotated[
+        uuid.UUID,
+        Field(description="From `prepare_template_file_upload`, after the upload."),
+    ],
+    check_db: Annotated[
+        bool,
+        Field(
+            description=(
+                "Also resolve step actions that are not built in against the "
+                "synced registry in the database."
+            )
+        ),
+    ] = False,
     ctx: Context | None = None,
 ) -> TemplateValidationResponse:
-    """Validate a template action YAML file.
+    """Validate an uploaded template action YAML file without registering it.
 
-    Validates YAML parsing, template schema correctness, step action references,
-    argument schemas, and expression references.
-
-    Args:
-        workspace_id: The workspace ID.
-        artifact_id: Uploaded template artifact id for remote `/mcp` clients.
-        check_db: When True, also resolve missing actions from registry DB.
-            Defaults to False for local-only validation.
-
-    Returns JSON with valid (bool), action_name (if available), and any errors.
+    Checks YAML syntax, the template schema, step action references, argument
+    schemas and expressions. Returns `valid`, `action_name` and `errors`. The
+    upload is single-use: after a result, stage the fixed file again with
+    `prepare_template_file_upload`. Remote (streamable HTTP) clients only.
     """
 
     try:
@@ -5850,7 +5851,10 @@ async def validate_template_action(
             ctx=ctx,
         )
         if not await blob.file_exists(artifact.blob_key, _template_file_bucket()):
-            raise ToolError("Uploaded template file was not found in staged storage")
+            raise ToolError(
+                "Uploaded template file was not found in staged storage. PUT the "
+                "file to the upload_url from prepare_template_file_upload first."
+            )
         content = await blob.download_file(artifact.blob_key, _template_file_bucket())
         template_text, sha256 = _parse_uploaded_text_file(
             content,
@@ -5865,6 +5869,9 @@ async def validate_template_action(
         return result
     except ToolError:
         raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except ValueError as exc:
         raise ToolError(str(exc)) from exc
     except BaseException as exc:
@@ -5885,21 +5892,17 @@ async def validate_template_action(
         )
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ADDITIVE)
 async def publish_workflow(
     workspace_id: uuid.UUID,
     workflow_id: MCPWorkflowUUID,
 ) -> WorkflowPublishResponse:
-    """Publish (commit) a workflow, creating a new versioned definition.
+    """Publish a workflow's draft as a new numbered version.
 
-    This validates the workflow, freezes registry dependencies, and creates a
-    new workflow definition version.
-
-    Args:
-        workspace_id: The workspace ID.
-        workflow_id: The workflow ID.
-
-    Returns JSON with workflow_id, status, message, version, and any errors.
+    Validates the draft and pins the registry action versions it uses. On
+    `status: failure` nothing is published and `errors` lists what to fix.
+    Published runs (`run_workflow` with `use_draft=false`) use the new
+    `version`.
     """
 
     try:
@@ -5926,6 +5929,9 @@ async def publish_workflow(
         )
     except ToolError:
         raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except ValueError as e:
         raise ToolError(str(e)) from e
     except BaseException as e:
@@ -5937,33 +5943,44 @@ async def publish_workflow(
         raise ToolError(f"Failed to publish workflow: {msg}") from None
 
 
-@mcp.tool()
+class MCPWorkflowRunStarted(BaseModel):
+    workflow_id: WorkflowUUID
+    execution_id: str
+    message: str
+
+
+@mcp.tool(annotations=_EXECUTES)
 async def run_workflow(
     workspace_id: uuid.UUID,
     workflow_id: MCPWorkflowUUID,
-    inputs: dict[str, Any] | None = None,
-    use_draft: bool = True,
-    version: int | None = None,
-) -> WorkflowRunStartedResponse:
-    """Run a workflow from its draft state or a published definition.
+    inputs: Annotated[
+        dict[str, Any] | None,
+        Field(description="Trigger inputs, read as `TRIGGER` in expressions."),
+    ] = None,
+    use_draft: Annotated[
+        bool,
+        Field(
+            description=(
+                "True runs the current draft without publishing; false runs a "
+                "published version."
+            )
+        ),
+    ] = True,
+    version: Annotated[
+        int | None,
+        Field(
+            description=(
+                "Published version to run when `use_draft` is false; null runs "
+                "the latest. Ignored for draft runs."
+            )
+        ),
+    ] = None,
+) -> MCPWorkflowRunStarted:
+    """Start a workflow run and return its `execution_id` without waiting.
 
-    By default runs the current draft (unpublished edits) so changes can be
-    tested before publishing. Draft runs reuse the result of every locked
-    action (see `lock_workflow_action`) instead of running it. Set
-    ``use_draft=False`` to run a published version instead; published runs
-    ignore locks.
-
-    Args:
-        workspace_id: The workspace ID.
-        workflow_id: The workflow ID.
-        inputs: Optional trigger inputs object.
-        use_draft: When true (default), run the current draft graph without
-            publishing. When false, run a published definition (see ``version``).
-        version: Published definition version to run. Only applies when
-            ``use_draft`` is false; null runs the current published version.
-            Ignored when ``use_draft`` is true.
-
-    Returns JSON with workflow_id, execution_id, and a message.
+    Follow the run with `get_workflow_execution`. Draft runs reuse the stored
+    result of every locked action (see `lock_workflow_action`) instead of
+    running it; published runs ignore locks. Requires `workflow:execute`.
     """
 
     try:
@@ -5977,13 +5994,16 @@ async def run_workflow(
                 version=version,
             )
         response_workflow_id = WorkflowUUID.new(response["wf_id"])
-        return WorkflowRunStartedResponse(
+        return MCPWorkflowRunStarted(
             workflow_id=response_workflow_id,
             execution_id=response["wf_exec_id"],
             message=response["message"],
         )
     except ToolError:
         raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except TracecatNotFoundError as e:
         raise ToolError(str(e)) from e
     except TracecatValidationError as e:
@@ -6024,27 +6044,22 @@ def _event_status(event: Any) -> str:
     return str(getattr(status, "value", status))
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_workflow_action_runs(
     workspace_id: uuid.UUID,
     workflow_id: MCPWorkflowUUID,
-    ref: str,
-    limit: int = 10,
+    ref: Annotated[str, Field(description="The action's `ref` in the draft.")],
+    limit: Annotated[
+        int, Field(description="Recent workflow runs to inspect, 1-25.")
+    ] = 10,
 ) -> WorkflowActionRunsResponse:
-    """List an action's recent runs, to pick one for `lock_workflow_action`.
+    """List how one action fared in a workflow's recent runs, newest first.
 
-    Args:
-        workspace_id: The workspace ID.
-        workflow_id: The workflow ID.
-        ref: The action `ref`.
-        limit: Number of recent workflow runs to inspect (1-25, default 10).
-
-    Returns JSON with the action's current `locked_execution_id`,
-    `locked_run_available` (false once the locked run has been deleted by
-    history retention, in which case draft runs run the action fresh), and `runs`,
-    newest first, each with `execution_id`, `execution_type`, `start_time`,
-    `run_status`, `action_status` (null when the action didn't run),
-    `lockable` (the action completed in that run), and `locked`.
+    Use to pick an `execution_id` for `lock_workflow_action`: a run is
+    `lockable` when the action completed in it. `action_status` is null when
+    the action did not run. `locked_run_available` is false once the locked
+    run was removed by history retention; draft runs then run the action
+    fresh.
     """
 
     try:
@@ -6099,6 +6114,9 @@ async def list_workflow_action_runs(
         )
     except ToolError:
         raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except ValueError as e:
         raise ToolError(str(e)) from e
     except Exception as e:
@@ -6106,28 +6124,27 @@ async def list_workflow_action_runs(
         raise ToolError(f"Failed to list workflow action runs: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def lock_workflow_action(
     workspace_id: uuid.UUID,
     workflow_id: MCPWorkflowUUID,
-    ref: str,
-    execution_id: str | None,
+    ref: Annotated[str, Field(description="The action's `ref` in the draft.")],
+    execution_id: Annotated[
+        str | None,
+        Field(
+            description=(
+                "A `lockable` run from `list_workflow_action_runs`. Null unlocks "
+                "the action."
+            )
+        ),
+    ],
 ) -> WorkflowActionLockResponse:
-    """Lock a draft action to a past run's result, or unlock it.
+    """Lock a draft action to its result from a past run, or unlock it.
 
-    While locked, every draft run (`run_workflow` with `use_draft=True`)
-    reuses the action's result from that run instead of executing it, which
-    lets you debug downstream actions against a fixed input. Published runs
-    ignore locks. Find a lockable run with `list_workflow_action_runs`.
-
-    Args:
-        workspace_id: The workspace ID.
-        workflow_id: The workflow ID.
-        ref: The action `ref`.
-        execution_id: A run of this workflow in which the action completed.
-            Pass null to unlock.
-
-    Returns JSON with `workflow_id`, `ref`, and the new `locked_execution_id`.
+    While locked, draft runs (`run_workflow` with `use_draft=true`) reuse that
+    result instead of executing the action, so downstream actions can be
+    debugged against a fixed input. Published runs ignore locks. Requires
+    `workflow:update`.
     """
 
     from tracecat.workflow.actions.schemas import ActionUpdate
@@ -6151,7 +6168,8 @@ async def lock_workflow_action(
                 if event is None or _event_status(event) != "COMPLETED":
                     raise ToolError(
                         f"Action {ref!r} did not complete in {execution_id}, "
-                        "so its result can't be locked."
+                        "so its result can't be locked. Pick a lockable run "
+                        "with list_workflow_action_runs."
                     )
             action = await svc.update_action(
                 actions[ref], ActionUpdate(locked_execution_id=execution_id)
@@ -6163,6 +6181,9 @@ async def lock_workflow_action(
             )
     except ToolError:
         raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except TracecatValidationError as e:
         raise ToolError(str(e)) from e
     except ValueError as e:
@@ -6172,25 +6193,29 @@ async def lock_workflow_action(
         raise ToolError(f"Failed to lock workflow action: {e}") from None
 
 
-@mcp.tool()
+class MCPExecutionSummary(BaseModel):
+    id: str
+    run_id: str
+    status: str | None = Field(default=None)
+    start_time: str
+    close_time: str | None = Field(default=None)
+    trigger_type: str | None = Field(default=None)
+    execution_type: str | None = Field(default=None)
+
+
+@mcp.tool(annotations=_READ_ONLY)
 async def list_workflow_executions(
     workspace_id: uuid.UUID,
     workflow_id: MCPWorkflowUUID,
-    limit: int = 20,
-    cursor: str | None = None,
-) -> MCPPaginatedResponse[WorkflowExecutionSummaryResponse]:
-    """List recent executions for a workflow.
+    limit: Annotated[int, Field(description="1-100.")] = 20,
+    cursor: Annotated[
+        str | None, Field(description="`next_cursor` of the previous page.")
+    ] = None,
+) -> MCPPaginatedResponse[MCPExecutionSummary]:
+    """List a workflow's runs, newest first, with status and timing.
 
-    Use this to see run history, check which runs succeeded or failed, and
-    find execution IDs for deeper inspection with `get_workflow_execution`.
-
-    Args:
-        workspace_id: The workspace ID.
-        workflow_id: The workflow ID.
-        limit: Maximum number of executions to return (1-100, default 20).
-
-    Returns JSON array of execution objects with id, run_id, status,
-    start_time, close_time, trigger_type, and execution_type.
+    Pass an item's `id` as `execution_id` to `get_workflow_execution` for the
+    action timeline, or to the rerun and cancel tools.
     """
 
     try:
@@ -6203,14 +6228,22 @@ async def list_workflow_executions(
             pagination=CursorPaginationParams(limit=limit, cursor=cursor),
             workflow_id=workflow_id,
         )
-        items = [build_execution_summary(execution) for execution in executions.items]
-        return MCPPaginatedResponse[WorkflowExecutionSummaryResponse](
+        items = [
+            MCPExecutionSummary.model_validate(
+                build_execution_summary(execution).model_dump(mode="json")
+            )
+            for execution in executions.items
+        ]
+        return MCPPaginatedResponse[MCPExecutionSummary](
             items=items,
             next_cursor=executions.next_cursor,
             prev_cursor=executions.prev_cursor,
             has_more=executions.has_more,
             has_previous=executions.has_previous,
         )
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except ValueError as e:
         raise ToolError(str(e)) from e
     except Exception as e:
@@ -6218,31 +6251,63 @@ async def list_workflow_executions(
         raise ToolError(f"Failed to list workflow executions: {e}") from None
 
 
-@mcp.tool()
+class MCPWorkflowActivityItem(BaseModel):
+    # Type-specific fields pass through untyped: declaring the six-way union
+    # costs MCP clients ~20k characters of output schema.
+    model_config = ConfigDict(extra="allow")
+
+    type: Literal[
+        "workflow_created",
+        "workflow_updated",
+        "workflow_published",
+        "workflow_deleted",
+        "run_viewed",
+        "run_started",
+    ]
+    created_at: datetime
+    # Kept free-form for the same reason; the tool description lists its keys.
+    actor: dict[str, Any] | None = Field(default=None)
+
+
+class MCPWorkflowActivityUser(BaseModel):
+    id: uuid.UUID
+    email: str
+    role: str
+    first_name: str | None = Field(default=None)
+    last_name: str | None = Field(default=None)
+    is_active: bool = Field(default=True)
+    is_superuser: bool = Field(default=False)
+    is_verified: bool = Field(default=False)
+
+
+class MCPWorkflowActivityPage(MCPPaginatedResponse[MCPWorkflowActivityItem]):
+    users: list[MCPWorkflowActivityUser]
+    since: datetime
+
+
+@mcp.tool(annotations=_READ_ONLY)
 async def list_workflow_activity(
     workspace_id: uuid.UUID,
     workflow_id: MCPWorkflowUUID,
-    limit: int = config.TRACECAT__LIMIT_DEFAULT,
-    cursor: str | None = None,
-) -> WorkflowActivityPage:
+    limit: Annotated[
+        int, Field(description=f"1-{config.TRACECAT__LIMIT_CURSOR_MAX}.")
+    ] = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: Annotated[
+        str | None, Field(description="`next_cursor` of the previous page.")
+    ] = None,
+) -> MCPWorkflowActivityPage:
     """List who did what to a workflow in the last 7 days, newest first.
 
-    Covers who created, updated, published or deleted the workflow (updates
-    keep old and new settings, schedules and case trigger, and the refs of
-    changed actions), who started each run (with its trigger type and status),
-    and who viewed a run in the UI. Works for a deleted workflow too.
-
-    Args:
-        workspace_id: The workspace ID.
-        workflow_id: The workflow ID (short or full format).
-        limit: Maximum number of activity items to return.
-        cursor: `next_cursor` from a previous page.
-
-    Returns JSON with `items` (each has `type`, `actor` (who did it and how:
-    `actor_type` user, agent, service_account or system, `actor_id`,
-    `actor_name`, `on_behalf_of_user_id`, `via` workflow or mcp), `created_at`,
-    and type-specific fields), `users` (the people the actors name), `since`,
-    and the cursor fields.
+    An audit trail, also for deleted workflows; use `list_workflow_executions`
+    for run history alone. Requires `workflow:read`. Each item has `type`,
+    `created_at`, `actor` (`actor_type` user, agent, service_account or system,
+    `actor_id`, `actor_name`, `on_behalf_of_user_id`, `via` workflow or mcp)
+    and type-specific fields: `workflow_updated` has `metadata` and
+    `case_trigger` (`old`/`new` settings), `definition` (refs of actions
+    added, removed and edited) and `schedules`; `workflow_published` has
+    `version`; `workflow_deleted` has `title`; `run_started` has `wf_exec_id`,
+    `status`, `trigger_type` and `close_time`; `run_viewed` has `wf_exec_id`.
+    `users` describes the people the actors name.
     """
 
     try:
@@ -6257,9 +6322,29 @@ async def list_workflow_activity(
             cursor=cursor,
         )
         async with WorkflowActivityService.with_session(role=role) as svc:
-            return await svc.list_activity(workflow_id, page)
+            activity = await svc.list_activity(workflow_id, page)
+        return MCPWorkflowActivityPage(
+            items=[
+                MCPWorkflowActivityItem.model_validate(
+                    item.model_dump(mode="json", exclude_none=True)
+                )
+                for item in activity.items
+            ],
+            next_cursor=activity.next_cursor,
+            prev_cursor=activity.prev_cursor,
+            has_more=activity.has_more,
+            has_previous=activity.has_previous,
+            users=[
+                MCPWorkflowActivityUser.model_validate(user, from_attributes=True)
+                for user in activity.users
+            ],
+            since=activity.since,
+        )
     except ToolError:
         raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except (ValueError, TracecatNotFoundError) as e:
         raise ToolError(str(e)) from e
     except Exception as e:
@@ -6267,51 +6352,111 @@ async def list_workflow_activity(
         raise ToolError(f"Failed to list workflow activity: {e}") from None
 
 
-@mcp.tool()
+type MCPRunExecutionID = Annotated[
+    str,
+    Field(
+        description=(
+            "`execution_id` from `run_workflow`, or an `id` from "
+            "`list_workflow_executions`."
+        )
+    ),
+]
+
+
+def _require_run_execution_id(execution_id: str) -> None:
+    """Reject a malformed execution ID before any service call."""
+    try:
+        exec_id_to_parts(execution_id)
+    except ValueError:
+        raise ToolError(
+            f"Invalid execution ID {execution_id!r}. Use the execution_id "
+            "returned by run_workflow or an id from list_workflow_executions."
+        ) from None
+
+
+class MCPRerunActionMatch(BaseModel):
+    ref: str
+    status: Literal["fixed", "excluded", "runs", "not_in_target", "action_changed"]
+    source_action: str | None = Field(default=None)
+    target_action: str | None = Field(default=None)
+    reason: str | None = Field(default=None)
+
+
+class MCPRerunPlan(BaseModel):
+    workflow_id: str
+    version: int | None = Field(default=None)
+    actions: list[MCPRerunActionMatch]
+    fixed_action_refs: list[str]
+    unmatched_refs: list[str]
+    inputs_error: str | None = Field(default=None)
+
+
+class MCPWorkflowRerunResult(BaseModel):
+    started: bool
+    execution_id: str | None = Field(default=None)
+    message: str
+    plan: MCPRerunPlan
+
+
+@mcp.tool(annotations=_EXECUTES)
 async def rerun_workflow_execution(
     workspace_id: uuid.UUID,
-    execution_id: WorkflowExecutionID,
-    use_draft: bool = True,
-    version: int | None = None,
-    fixed_action_refs: list[str] | None = None,
-    rerun_from_ref: str | None = None,
-    dry_run: bool = False,
-) -> WorkflowRerunToolResponse:
-    """Rerun a past execution against the draft or a published version.
+    execution_id: MCPRunExecutionID,
+    use_draft: Annotated[
+        bool,
+        Field(
+            description=(
+                "True reruns against the current draft; false against a "
+                "published version."
+            )
+        ),
+    ] = True,
+    version: Annotated[
+        int | None,
+        Field(
+            description=(
+                "Published version when `use_draft` is false; null uses the latest."
+            )
+        ),
+    ] = None,
+    fixed_action_refs: Annotated[
+        list[str] | None,
+        Field(
+            description=(
+                "Refs whose results to reuse. Null reuses every match; an empty "
+                "list reruns everything. A ref that cannot be reused is "
+                "rejected."
+            )
+        ),
+    ] = None,
+    rerun_from_ref: Annotated[
+        str | None,
+        Field(
+            description=(
+                "Run this action and everything downstream of it fresh; other "
+                "matches are still reused."
+            )
+        ),
+    ] = None,
+    dry_run: Annotated[
+        bool, Field(description="Return the plan without starting a run.")
+    ] = False,
+) -> MCPWorkflowRerunResult:
+    """Rerun a past execution with its trigger inputs, reusing action results.
 
-    The new run reuses the past run's trigger inputs. Each action that
-    succeeded in the past run and exists in the target with the same ref and
-    action type reuses its stored result instead of running. Everything else
-    runs. Actions inside scatter or loop scopes, and control flow actions,
-    always run.
-
-    Call with ``dry_run=true`` first to see the match plan. Each entry in
-    ``plan.actions`` has a status: ``fixed`` (result reused), ``excluded``
-    (reusable but not in ``fixed_action_refs``), ``runs`` (no reusable
-    result), ``not_in_target`` (the target has no action with this ref), or
-    ``action_changed`` (the target action uses a different action type).
-    ``plan.unmatched_refs`` lists source results the target cannot use, and
-    ``plan.inputs_error`` is set when the past inputs fail the target's input
-    schema.
-
-    Args:
-        workspace_id: The workspace ID.
-        execution_id: The past workflow execution ID to rerun.
-        use_draft: When true (default), rerun against the current draft.
-            When false, rerun against a published version.
-        version: Published version when ``use_draft`` is false; null uses the
-            current published version.
-        fixed_action_refs: Refs whose results to reuse. Null reuses every
-            match; an empty list reruns everything. Refs that cannot be
-            reused are rejected.
-        rerun_from_ref: Rerun from this action. It and every action
-            downstream of it run fresh; other matches are still reused.
-        dry_run: Return the match plan without starting a run.
-
-    Returns JSON with ``started``, the new ``execution_id`` (when started),
-    a message, and the match ``plan``.
+    Use instead of `run_workflow` to retry a run or to test a changed draft
+    against real inputs. An action that succeeded in the past run and has the
+    same ref and action type in the target reuses its stored result; all else
+    runs, as do control flow actions and actions in scatter or loop scopes.
+    Call with `dry_run=true` first. `plan.actions[].status` is `fixed` (result
+    reused), `excluded` (reusable but not in `fixed_action_refs`), `runs` (no
+    reusable result), `not_in_target` (no action with this ref) or
+    `action_changed` (different action type). `plan.unmatched_refs` are past
+    results the target cannot use; `plan.inputs_error` is set when the past
+    inputs fail the target's input schema.
     """
     try:
+        _require_run_execution_id(execution_id)
         _, role = await _resolve_workspace_role(workspace_id)
         async with WorkflowsManagementService.with_session(role=role) as svc:
             result = await svc.rerun_workflow_execution(
@@ -6323,19 +6468,22 @@ async def rerun_workflow_execution(
                 dry_run=dry_run,
             )
         if isinstance(result, WorkflowRerunPlan):
-            return WorkflowRerunToolResponse(
+            return MCPWorkflowRerunResult(
                 started=False,
                 message="Dry run. No execution started.",
-                plan=result,
+                plan=MCPRerunPlan.model_validate(result, from_attributes=True),
             )
-        return WorkflowRerunToolResponse(
+        return MCPWorkflowRerunResult(
             started=True,
             execution_id=result.wf_exec_id,
             message=result.message,
-            plan=result.plan,
+            plan=MCPRerunPlan.model_validate(result.plan, from_attributes=True),
         )
     except ToolError:
         raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except TracecatNotFoundError as e:
         raise ToolError(str(e)) from e
     except TracecatValidationError as e:
@@ -6376,10 +6524,8 @@ async def _load_execution_with_events(
     _, role = await _resolve_workspace_role(workspace_id)
 
     # Verify the execution's workflow belongs to this workspace
-    try:
-        wf_id, _ = exec_id_to_parts(execution_id)
-    except ValueError as e:
-        raise ToolError(f"Invalid execution ID: {e}") from e
+    _require_run_execution_id(execution_id)
+    wf_id, _ = exec_id_to_parts(execution_id)
     async with WorkflowsManagementService.with_session(role=role) as mgmt_svc:
         workflow = await mgmt_svc.get_workflow(wf_id)
     if workflow is None:
@@ -6390,7 +6536,10 @@ async def _load_execution_with_events(
     exec_service = await WorkflowExecutionsService.connect(role=role)
     execution = await exec_service.get_execution(execution_id, run_id=selected_run_id)
     if execution is None:
-        raise ToolError(f"Execution {execution_id} not found")
+        raise ToolError(
+            f"Execution {execution_id} not found. It may have been removed by "
+            "history retention; list current runs with list_workflow_executions."
+        )
 
     compact_events = await exec_service.list_workflow_execution_events_compact(
         execution_id, run_id=selected_run_id
@@ -6398,41 +6547,67 @@ async def _load_execution_with_events(
     return execution, compact_events
 
 
-@mcp.tool()
+class MCPExecutionEventError(BaseModel):
+    message: str
+    cause: Any | None = Field(default=None)
+
+
+class MCPExecutionEvent(BaseModel):
+    action_ref: str | None = Field(default=None)
+    action_name: str | None = Field(default=None)
+    status: str
+    schedule_time: str
+    start_time: str | None = Field(default=None)
+    close_time: str | None = Field(default=None)
+    error: MCPExecutionEventError | None = Field(default=None)
+    result: Any | None = Field(default=None)
+    result_truncated: str | None = Field(default=None)
+
+
+class MCPExecutionDetail(MCPExecutionSummary):
+    history_length: int
+    events: list[MCPExecutionEvent] = Field(default_factory=list)
+
+
+@mcp.tool(annotations=_READ_ONLY)
 async def get_workflow_execution(
     workspace_id: uuid.UUID,
-    execution_id: WorkflowExecutionID,
-    action_refs: list[str] | None = None,
-    include_results: bool = True,
-    run_id: uuid.UUID | None = None,
-) -> WorkflowExecutionDetailResponse:
-    """Get status and details of a specific workflow execution.
+    execution_id: MCPRunExecutionID,
+    action_refs: Annotated[
+        list[str] | None,
+        Field(
+            description=(
+                "Only return events for these action refs. The synthetic "
+                "`__workflow_trigger__`, `__workflow_completed__` and "
+                "`__workflow_failure__` events are always kept."
+            )
+        ),
+    ] = None,
+    include_results: Annotated[
+        bool,
+        Field(
+            description=(
+                "False omits every event's `result` and `result_truncated`, "
+                "for status and timing only."
+            )
+        ),
+    ] = True,
+    run_id: Annotated[
+        uuid.UUID | None,
+        Field(
+            description=(
+                "Temporal run ID of an earlier attempt: a reset keeps the "
+                "execution ID and starts a new run. Omit for the latest run."
+            )
+        ),
+    ] = None,
+) -> MCPExecutionDetail:
+    """Get a run's status and its per-action event timeline.
 
-    Returns execution metadata (status, timing) and a compact event timeline
-    showing each action's status, timing, and any errors. Use this to debug
-    failed runs or check the progress of running workflows.
-
-    Each event's `result` is inlined only when its JSON is short; longer
-    results appear as a cut-off `result_truncated` preview. To read one
-    action's complete result at any size, call `get_execution_action_result`.
-
-    Args:
-        workspace_id: The workspace ID.
-        execution_id: The workflow execution ID (returned by run_* tools or
-            list_workflow_executions).
-        action_refs: When set, only events for these action refs are returned.
-            The synthetic `__workflow_trigger__`, `__workflow_completed__`, and
-            `__workflow_failure__` events are always kept.
-        include_results: Set to false to omit `result` and `result_truncated`
-            from every event, which keeps the response small when you only
-            need status and timing.
-        run_id: The Temporal run ID of one attempt. A reset keeps the
-            execution ID and starts a new run, so pass the `run_id` of an
-            earlier attempt to read it. Omit to read the latest run.
-
-    Returns JSON with execution metadata (id, run_id, status, start_time,
-    close_time) and an events array with per-action status, timing, results,
-    and errors.
+    Use to follow a running workflow or debug a failed one: each event has the
+    action's status, timing and error. A `result` is inlined only when its
+    JSON is short; longer ones appear as a cut-off `result_truncated` preview,
+    so read the whole value with `get_execution_action_result`.
     """
 
     try:
@@ -6446,13 +6621,19 @@ async def get_workflow_execution(
             events = strip_event_results(events)
 
         summary = build_execution_summary(execution)
-        return WorkflowExecutionDetailResponse(
-            **summary.model_dump(),
+        return MCPExecutionDetail(
+            **summary.model_dump(mode="json"),
             history_length=execution.history_length,
-            events=events,
+            events=[
+                MCPExecutionEvent.model_validate(event, from_attributes=True)
+                for event in events
+            ],
         )
     except ToolError:
         raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except ValueError as e:
         raise ToolError(str(e)) from e
     except Exception as e:
@@ -6460,34 +6641,24 @@ async def get_workflow_execution(
         raise ToolError(f"Failed to get workflow execution: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_DESTRUCTIVE)
 async def cancel_workflow_execution(
     workspace_id: uuid.UUID,
-    execution_id: WorkflowExecutionID,
+    execution_id: MCPRunExecutionID,
 ) -> WorkflowExecutionCancelResponse:
-    """Request graceful cancellation of a workflow execution.
+    """Request graceful cancellation of a running workflow execution.
 
-    Sends a cancellation request so the run can clean up before it closes
-    with status CANCELED. It may take a moment to stop. Cancelling a run that
-    has already finished does nothing. Call `get_workflow_execution` afterwards
-    to confirm the final status.
-
-    Args:
-        workspace_id: The workspace ID.
-        execution_id: The workflow execution ID (returned by run_* tools or
-            list_workflow_executions).
-
-    Returns JSON with execution_id and a message.
+    The run cleans up and then closes as `CANCELED`, which can take a moment;
+    confirm with `get_workflow_execution`. Does nothing to a run that already
+    finished. Requires `workflow:terminate`.
     """
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         check_scopes(role, "workflow:terminate")
 
-        try:
-            wf_id, _ = exec_id_to_parts(execution_id)
-        except ValueError as e:
-            raise ToolError(f"Invalid execution ID: {e}") from e
+        _require_run_execution_id(execution_id)
+        wf_id, _ = exec_id_to_parts(execution_id)
         async with WorkflowsManagementService.with_session(role=role) as mgmt_svc:
             workflow = await mgmt_svc.get_workflow(wf_id)
         if workflow is None:
@@ -6532,40 +6703,58 @@ async def _materialize_action_result(value: Any) -> Any:
             return value
 
 
-@mcp.tool()
+class MCPActionResultWindow(BaseModel):
+    stream_id: str
+    status: str
+    result: str
+    total_bytes: int
+    offset: int
+    truncated: bool
+    next_offset: int | None = Field(default=None)
+
+
+@mcp.tool(annotations=_READ_ONLY)
 async def get_execution_action_result(
     workspace_id: uuid.UUID,
-    execution_id: WorkflowExecutionID,
-    action_ref: str,
-    stream_id: str | None = None,
-    max_bytes: int = DEFAULT_ACTION_RESULT_WINDOW_BYTES,
-    offset: int = 0,
-    run_id: uuid.UUID | None = None,
-) -> WorkflowExecutionActionResultResponse:
-    """Get the full stored result of one action in a workflow execution.
+    execution_id: MCPRunExecutionID,
+    action_ref: Annotated[
+        str,
+        Field(description="The action's `ref`; its most recent attempt is read."),
+    ],
+    stream_id: Annotated[
+        str | None,
+        Field(
+            description=(
+                "Needed only when the ref ran in several streams (e.g. scatter "
+                "items); the error lists the available IDs."
+            )
+        ),
+    ] = None,
+    max_bytes: Annotated[
+        int,
+        Field(
+            description=f"Window size in bytes, up to {MAX_ACTION_RESULT_WINDOW_BYTES}."
+        ),
+    ] = DEFAULT_ACTION_RESULT_WINDOW_BYTES,
+    offset: Annotated[
+        int, Field(description="Byte offset; pass the previous `next_offset`.")
+    ] = 0,
+    run_id: Annotated[
+        uuid.UUID | None,
+        Field(
+            description=(
+                "Temporal run ID of an earlier attempt of a reset execution. "
+                "Omit for the latest run."
+            )
+        ),
+    ] = None,
+) -> MCPActionResultWindow:
+    """Read one action's complete stored result from a workflow execution.
 
-    Use this when `get_workflow_execution` shows `result_truncated` for an
-    action, or when the result was offloaded to blob storage, and you need the
-    whole value (a findings list, a classification summary, an API payload).
-    The result is returned as JSON text in byte windows: read `total_bytes`,
-    and if `truncated` is true call again with `offset=next_offset` until
-    `next_offset` is null. Concatenate the `result` strings in order to rebuild
-    the JSON.
-
-    Args:
-        workspace_id: The workspace ID.
-        execution_id: The workflow execution ID.
-        action_ref: The action `ref` whose result to read. The most recent
-            attempt for that ref is used.
-        stream_id: Required only when the ref ran in several execution streams
-            (for example scatter items); the error lists the available ids.
-        max_bytes: Window size in bytes (default 65536, max 1048576).
-        offset: Byte offset to start from; pass the previous `next_offset`.
-        run_id: The Temporal run ID of one attempt of an execution that was
-            reset. Omit to read the latest run.
-
-    Returns JSON with `result` (JSON text slice), `total_bytes`, `offset`,
-    `truncated`, and `next_offset`, plus the event's `status` and `stream_id`.
+    Use when `get_workflow_execution` shows `result_truncated`. `result` is a
+    byte window of the value's JSON text: while `truncated` is true, call
+    again with `offset=next_offset` and concatenate the `result` strings in
+    order to rebuild the JSON.
     """
 
     try:
@@ -6612,9 +6801,7 @@ async def get_execution_action_result(
                 max_limit=MAX_ACTION_RESULT_WINDOW_BYTES,
             ),
         )
-        return WorkflowExecutionActionResultResponse(
-            execution_id=execution_id,
-            action_ref=action_ref,
+        return MCPActionResultWindow(
             stream_id=str(event.stream_id),
             status=str(event.status),
             result=window.result,
@@ -6625,6 +6812,9 @@ async def get_execution_action_result(
         )
     except ToolError:
         raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except ValueError as e:
         raise ToolError(str(e)) from e
     except Exception as e:
