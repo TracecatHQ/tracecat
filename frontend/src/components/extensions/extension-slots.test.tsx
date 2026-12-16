@@ -745,4 +745,64 @@ describe("Triggers UI extension slot integration", () => {
       }
     }
   )
+
+  it("includes extra view counts in the All tab and links to non-empty extra views", async () => {
+    const user = userEvent.setup()
+    mockTriggersListTriggers.mockResolvedValue({
+      items: [],
+      counts: [],
+      locked: [],
+      has_more: false,
+    })
+    mockExtensions.extraViews = [
+      {
+        id: "extra-queues",
+        placement: "workspace-triggers",
+        label: "Extra queues",
+        useCount: () => 2,
+        Component: () => <div>Extra queues body</div>,
+      },
+    ]
+
+    renderWithClient(<WorkspaceTriggers />)
+
+    const linkRow = await screen.findByRole("button", { name: /Extra queues/ })
+    expect(
+      screen.getByRole("tab", { name: "Extra queues 2" })
+    ).toBeInTheDocument()
+    expect(screen.getByRole("tab", { name: "All 2" })).toBeInTheDocument()
+    expect(screen.queryByText("No triggers yet")).not.toBeInTheDocument()
+
+    await user.click(linkRow)
+    expect(mockReplace).toHaveBeenCalledWith(
+      "/workspaces/ws-1/triggers?kind=extra-queues",
+      { scroll: false }
+    )
+  })
+
+  it("does not invoke useCount for entitlement-gated extra views while hidden", async () => {
+    mockEntitlements = { loading: false, granted: false }
+    const useCount = jest.fn(() => 5)
+    mockTriggersListTriggers.mockResolvedValue({
+      items: [],
+      counts: [{ kind: "webhook", count: 1 }],
+      locked: [],
+      has_more: false,
+    })
+    mockExtensions.extraViews = [
+      {
+        id: "gated-view",
+        placement: "workspace-triggers",
+        label: "Gated view",
+        entitlement: "trigger_targets",
+        useCount,
+        Component: () => <div>Gated view body</div>,
+      },
+    ]
+
+    renderWithClient(<WorkspaceTriggers />)
+
+    expect(await screen.findByText("No triggers yet")).toBeInTheDocument()
+    expect(useCount).not.toHaveBeenCalled()
+  })
 })

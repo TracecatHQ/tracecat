@@ -7,6 +7,7 @@ module.exports = {
     "src/app/**/*.{ts,tsx}",
     "src/components/**/*.{ts,tsx}",
     "src/config/**/*.{ts,tsx}",
+    "src/extensions/**/*.{ts,tsx}",
     "src/hooks/**/*.{ts,tsx}",
     "src/lib/**/*.{ts,tsx}",
     "src/providers/**/*.{ts,tsx}",

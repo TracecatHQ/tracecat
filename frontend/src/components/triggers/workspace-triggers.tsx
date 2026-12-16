@@ -13,7 +13,7 @@ import {
 } from "lucide-react"
 import Link from "next/link"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
-import { useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import type {
   FormReadMinimal,
   LockedTriggerCount,
@@ -66,6 +66,7 @@ import {
   type TriggerSortDirection,
   useTriggers,
 } from "@/hooks/use-triggers"
+import type { WorkspaceTriggersViewExtension } from "@/lib/extensions"
 import { useWorkflowManager } from "@/lib/hooks"
 import { cn } from "@/lib/utils"
 import { workflowUuidToShortId } from "@/lib/workflow-ids"
@@ -268,6 +269,17 @@ export function WorkspaceTriggers() {
   const [search] = useDebounce(searchInput.trim(), SEARCH_DEBOUNCE_MS)
   const [statuses, setStatuses] = useState<TriggerStatus[]>([])
   const [targets, setTargets] = useState<TargetValue[]>([])
+  const [extraViewCounts, setExtraViewCounts] = useState<
+    Record<string, number | undefined>
+  >({})
+  const handleExtraViewCount = useCallback(
+    (id: string, count: number | undefined) => {
+      setExtraViewCounts((prev) =>
+        prev[id] === count ? prev : { ...prev, [id]: count }
+      )
+    },
+    []
+  )
   // Both statuses selected is the same as none.
   const status = statuses.length === 1 ? statuses[0] : undefined
   const target = targets.at(0)
@@ -370,6 +382,15 @@ export function WorkspaceTriggers() {
     setTargets([])
   }
 
+  const extraViewsTotal = extraViews.reduce(
+    (sum, view) => sum + (extraViewCounts[view.id] ?? 0),
+    0
+  )
+  const extraViewsWithItems = extraViews.filter(
+    (view) => (extraViewCounts[view.id] ?? 0) > 0
+  )
+  const shownExtraViews = tab === "all" && !filtered ? extraViewsWithItems : []
+
   const shownForms =
     tab === "all" || tab === "form"
       ? sortForms(
@@ -384,7 +405,10 @@ export function WorkspaceTriggers() {
   const kindTabLoading =
     tab !== "form" && isPlaceholderData && triggers.length === 0
   const showFormsError = (tab === "all" || tab === "form") && forms.error
-  const noRows = shownTriggers.length === 0 && shownForms.length === 0
+  const noRows =
+    shownTriggers.length === 0 &&
+    shownForms.length === 0 &&
+    shownExtraViews.length === 0
   // Nothing listed with no filter on: the workspace has no triggers yet.
   const workspaceEmpty =
     tab === "all" &&
@@ -392,7 +416,8 @@ export function WorkspaceTriggers() {
     triggers.length === 0 &&
     !hasNextPage &&
     forms.forms.length === 0 &&
-    !forms.isLoading
+    !forms.isLoading &&
+    extraViewsTotal === 0
 
   let body: React.ReactNode
   if (
@@ -506,6 +531,31 @@ export function WorkspaceTriggers() {
           error={showFormsError ? forms.error : null}
           kindColumn={kindColumn}
         />
+        {shownExtraViews.map((view) => {
+          const ViewIcon = view.icon ?? ZapIcon
+          const count = extraViewCounts[view.id] ?? 0
+          return (
+            <button
+              key={view.id}
+              type="button"
+              onClick={() => selectTab(view.id)}
+              className="flex w-full items-center gap-2 px-4 py-2 text-left text-xs transition-colors hover:bg-muted/50"
+            >
+              <ViewIcon className="size-4 shrink-0 text-muted-foreground" />
+              <span className="w-[220px] shrink-0 truncate font-medium">
+                {view.label}
+              </span>
+              {kindColumn ? (
+                <span className="w-[120px] shrink-0 truncate text-muted-foreground">
+                  {count}
+                </span>
+              ) : null}
+              <span className="min-w-0 flex-1 truncate text-muted-foreground">
+                View in {view.label} tab
+              </span>
+            </button>
+          )
+        })}
         {noRows &&
         !(tab !== "form" && (hasNextPage || error)) &&
         !showFormsError ? (
@@ -533,10 +583,21 @@ export function WorkspaceTriggers() {
 
   const allCount =
     (counts ?? []).reduce((sum, { count }) => sum + count, 0) +
-    forms.forms.length
+    forms.forms.length +
+    extraViewsTotal
 
   return (
     <div className="flex size-full flex-col overflow-hidden">
+      {extraViews.map((view) =>
+        view.useCount ? (
+          <ExtraViewCountProbe
+            key={view.id}
+            view={view}
+            workspaceId={workspaceId}
+            onCount={handleExtraViewCount}
+          />
+        ) : null
+      )}
       <ExtensionBannersSlot
         placement="workspace-triggers"
         context={{ workspaceId }}
@@ -571,6 +632,7 @@ export function WorkspaceTriggers() {
                   key={view.id}
                   value={view.id}
                   label={view.label}
+                  count={extraViewCounts[view.id]}
                   icon={
                     ViewIcon ? (
                       <ViewIcon className="size-3.5 text-muted-foreground" />
@@ -628,6 +690,23 @@ export function WorkspaceTriggers() {
       )}
     </div>
   )
+}
+
+function ExtraViewCountProbe({
+  view,
+  workspaceId,
+  onCount,
+}: {
+  view: WorkspaceTriggersViewExtension
+  workspaceId: string
+  onCount: (id: string, count: number | undefined) => void
+}) {
+  const count = view.useCount?.({ workspaceId })
+  useEffect(() => {
+    onCount(view.id, count)
+  }, [onCount, view.id, count])
+  useEffect(() => () => onCount(view.id, undefined), [onCount, view.id])
+  return null
 }
 
 function sourceColumnOf(tab: ListTab): string {

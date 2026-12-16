@@ -198,6 +198,13 @@ export interface WorkspaceTriggersViewExtension {
   entitlement?: EntitlementKey | null
   /** Return false to hide this view for a workspace. Defaults to true. */
   isVisible?: (context: WorkspaceExtensionContext) => boolean
+  /**
+   * Optional hook returning the number of items in this view for the
+   * workspace. Shown as a badge on the view's tab and included in the
+   * Triggers "All" tab count. Return `undefined` while loading or when
+   * unavailable.
+   */
+  useCount?: (context: WorkspaceExtensionContext) => number | undefined
   Component: ComponentType<WorkspaceExtensionContext>
 }
 
