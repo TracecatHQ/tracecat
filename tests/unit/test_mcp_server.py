@@ -8815,6 +8815,109 @@ async def test_run_agent_preset_does_not_expose_preset_version() -> None:
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("tool_name", "expected"),
+    [
+        ("list_agent_models", mcp_server._READ_ONLY),
+        ("create_agent_preset", mcp_server._ADDITIVE),
+        ("update_agent_preset", mcp_server._IDEMPOTENT),
+        ("list_agent_tree", mcp_server._READ_ONLY),
+        ("create_agent_folder", mcp_server._IDEMPOTENT),
+        ("rename_agent_folder", mcp_server._IDEMPOTENT),
+        ("move_agent_folder", mcp_server._IDEMPOTENT),
+        ("delete_agent_folder", mcp_server._DESTRUCTIVE),
+        ("move_agent_presets", mcp_server._IDEMPOTENT),
+        ("list_agent_presets", mcp_server._READ_ONLY),
+        ("get_agent_preset", mcp_server._READ_ONLY),
+        ("list_agent_preset_approver_options", mcp_server._READ_ONLY),
+        ("list_agent_preset_approvers", mcp_server._READ_ONLY),
+        ("add_agent_preset_approvers", mcp_server._IDEMPOTENT),
+        ("remove_agent_preset_approvers", mcp_server._DESTRUCTIVE),
+        ("run_agent_preset", mcp_server._EXECUTES),
+    ],
+)
+async def test_agent_tools_carry_annotations_and_field_descriptions(
+    tool_name: str, expected: Any
+) -> None:
+    tool = next(
+        tool for tool in await mcp_server.mcp.list_tools() if tool.name == tool_name
+    )
+
+    assert tool.annotations == expected
+    # Parameter help lives in the input schema, not in the description.
+    assert "Args:" not in (tool.description or "")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("tool_name", ["create_agent_preset", "update_agent_preset"])
+async def test_agent_preset_write_tools_describe_nested_inputs(tool_name: str) -> None:
+    tool = next(
+        tool for tool in await mcp_server.mcp.list_tools() if tool.name == tool_name
+    )
+
+    props = tool.parameters["properties"]
+    assert "skill_id" in props["skills"]["description"]
+    assert "preset_version" in props["subagents"]["description"]
+    assert "resource_id" in props["resource_bindings"]["description"]
+    assert props["reasoning_effort"]["anyOf"][0]["enum"] == [
+        level.value for level in ReasoningLevel
+    ]
+    assert "$defs" not in tool.parameters
+
+
+@pytest.mark.anyio
+async def test_create_agent_preset_rejects_bad_nested_inputs_before_writing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = uuid.uuid4()
+    role = SimpleNamespace(
+        workspace_id=workspace_id, scopes=frozenset({"agent:create"})
+    )
+
+    async def _resolve(_workspace_id: str) -> tuple[uuid.UUID, SimpleNamespace]:
+        return workspace_id, role
+
+    def _no_service(role: Any) -> Any:
+        raise AssertionError("the preset service must not be reached")
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(mcp_server.AgentPresetService, "with_session", _no_service)
+
+    create = _tool(mcp_server.create_agent_preset)
+    # Resolved IDs are not accepted on a subagent ref.
+    with pytest.raises(ToolError, match="preset_id"):
+        await create(
+            workspace_id=str(workspace_id),
+            name="Parent",
+            inherit_default_model=True,
+            subagents=[{"preset": "child", "preset_id": str(uuid.uuid4())}],
+        )
+    with pytest.raises(ToolError, match="access"):
+        await create(
+            workspace_id=str(workspace_id),
+            name="Parent",
+            inherit_default_model=True,
+            resource_bindings=[
+                {"kind": "table", "resource_id": str(uuid.uuid4()), "access": "own"}
+            ],
+        )
+    with pytest.raises(ToolError, match="skill_id"):
+        await create(
+            workspace_id=str(workspace_id),
+            name="Parent",
+            inherit_default_model=True,
+            skills=[{"id": str(uuid.uuid4())}],
+        )
+    with pytest.raises(ToolError, match="output_type"):
+        await create(
+            workspace_id=str(workspace_id),
+            name="Parent",
+            inherit_default_model=True,
+            output_type="tuple",
+        )
+
+
+@pytest.mark.anyio
 async def test_list_mcp_integrations_and_oauth_providers(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -9087,9 +9190,19 @@ async def test_list_agent_models_returns_workspace_models_and_default(
         await _tool(mcp_server.list_agent_models)(workspace_id=str(workspace_id))
     )
     assert "default_catalog_id" not in payload
-    assert payload["default_model"]["model_provider"] == "anthropic"
-    assert payload["default_model"]["model_name"] == "claude-sonnet-4-6"
-    assert payload["default_model"]["is_default"] is True
+    assert payload["default_model"] == {
+        "model_provider": "anthropic",
+        "model_name": "claude-sonnet-4-6",
+    }
+    assert set(payload["items"][0]) == {
+        "model_provider",
+        "model_name",
+        "is_default",
+        "reasoning_levels",
+        "default_reasoning_level",
+        "context_window_warning",
+        "lifecycle",
+    }
     assert payload["has_org_default"] is True
     assert payload["workspace_subset_disabled"] is False
     assert [item["model_name"] for item in payload["items"]] == [
@@ -9319,8 +9432,22 @@ async def test_create_agent_preset_uses_default_model_and_passes_optional_fields
     assert params.mcp_integrations is not None
     assert params.reasoning_effort == ReasoningLevel.OFF
     assert params.enable_internet_access is True
+    assert params.output_type == {
+        "type": "object",
+        "properties": {"summary": {"type": "string"}},
+    }
+    assert set(payload) == {
+        "id",
+        "slug",
+        "name",
+        "current_version_id",
+        "inherit_default_model",
+        "model_provider",
+        "model_name",
+        "reasoning_effort",
+        "context_window_warning",
+    }
     assert payload["model_name"] == "gpt-4o-mini"
-    assert payload["output_type"]["type"] == "object"
     assert payload["reasoning_effort"] == "off"
 
 
@@ -9591,12 +9718,136 @@ async def test_get_agent_preset_lists_channel_tools(
         )
     )
 
+    assert set(payload) == {
+        "id",
+        "slug",
+        "name",
+        "description",
+        "use_in_chat",
+        "folder_id",
+        "current_version_id",
+        "created_at",
+        "updated_at",
+        "instructions",
+        "inherit_default_model",
+        "model_provider",
+        "model_name",
+        "base_url",
+        "output_type",
+        "actions",
+        "namespaces",
+        "tool_approvals",
+        "tool_tunnels",
+        "mcp_integration_ids",
+        "retries",
+        "reasoning_effort",
+        "enable_internet_access",
+        "skills",
+        "subagents",
+        "resource_bindings",
+        "skill_resource_bindings",
+        "tool_policy",
+        "context_window_warning",
+        "channel_tools",
+        "channel_tools_failed_plugins",
+    }
+    assert payload["id"] == str(preset.id)
     assert payload["slug"] == "triage"
     assert payload["tool_approvals"] == {"internal.slack.post_message": True}
     assert payload["channel_tools"] == [group.model_dump(mode="json")]
     assert payload["channel_tools_failed_plugins"] == ["p1"]
     assert payload["skill_resource_bindings"] == []
     assert payload["context_window_warning"] is None
+
+
+@pytest.mark.anyio
+async def test_get_agent_preset_returns_values_update_accepts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = uuid.uuid4()
+    role = SimpleNamespace(workspace_id=workspace_id, scopes=frozenset({"agent:read"}))
+    skill_id = uuid.uuid4()
+    integration_id = str(uuid.uuid4())
+    now = datetime.now(UTC)
+    preset = SimpleNamespace(
+        id=uuid.uuid4(),
+        workspace_id=workspace_id,
+        name="Parent",
+        slug="parent",
+        model_name="gpt-5-mini",
+        model_provider="openai",
+        catalog_id=uuid.uuid4(),
+        mcp_integrations=[integration_id],
+        reasoning_effort="high",
+        agents={
+            "subagents": [
+                {
+                    "preset": "child",
+                    "preset_id": str(uuid.uuid4()),
+                    "preset_version_id": str(uuid.uuid4()),
+                    "preset_version": 2,
+                    "name": "helper",
+                    "max_turns": 4,
+                }
+            ]
+        },
+        skills=[
+            {
+                "skill_id": str(skill_id),
+                "skill_version_id": str(uuid.uuid4()),
+                "skill_name": "triage",
+                "skill_version": 3,
+            }
+        ],
+        created_at=now,
+        updated_at=now,
+    )
+
+    async def _resolve(_workspace_id: str) -> tuple[uuid.UUID, SimpleNamespace]:
+        return workspace_id, role
+
+    class _PresetService(_PresetReadBuilder):
+        async def get_preset_by_slug(self, _slug: str) -> SimpleNamespace:
+            return preset
+
+        async def list_channel_tools(
+            self, _preset_id: uuid.UUID
+        ) -> AgentPresetChannelToolsRead:
+            return AgentPresetChannelToolsRead()
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.AgentPresetService,
+        "with_session",
+        lambda role: _AsyncContext(_PresetService()),
+    )
+
+    payload = _payload(
+        await _tool(mcp_server.get_agent_preset)(
+            workspace_id=str(workspace_id), preset_slug="parent"
+        )
+    )
+
+    assert payload["mcp_integration_ids"] == [integration_id]
+    assert payload["reasoning_effort"] == "high"
+    assert payload["subagents"] == [
+        {
+            "preset": "child",
+            "preset_version": 2,
+            "name": "helper",
+            "description": None,
+            "max_turns": 4,
+        }
+    ]
+    assert payload["skills"] == [
+        {"skill_id": str(skill_id), "skill_name": "triage", "skill_version": 3}
+    ]
+    assert payload["tool_policy"]["has_approvals"] is False
+    # Echoes and internal IDs stay out of the MCP result.
+    for dropped in ("workspace_id", "catalog_id", "agents", "enable_thinking"):
+        assert dropped not in payload
+    # The read values are accepted as-is by the write tools' validation.
+    mcp_server._ATTACHED_SUBAGENTS_ADAPTER.validate_python(payload["subagents"])
 
 
 @pytest.mark.anyio
@@ -9698,8 +9949,8 @@ async def test_mcp_preset_tools_return_context_window_warning(
             preset_slug="small-window-agent",
         )
     )
-    assert created["context_window_warning"] == expected
-    assert updated["context_window_warning"] == expected
+    assert created["context_window_warning"] == warning.message
+    assert updated["context_window_warning"] == warning.message
     assert fetched["context_window_warning"] == expected
 
 

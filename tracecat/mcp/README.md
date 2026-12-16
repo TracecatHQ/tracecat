@@ -614,7 +614,7 @@ secrets, OAuth integrations and variables in the `default` environment.
 
 - `list_mcp_integrations(workspace_id, search=None)` — lists attachable workspace MCP integrations (filterable by `search`, no truncation cap); needs `integration:read`
 - `list_oauth_providers(workspace_id, search=None, configured_only=False)` — lists workspace OAuth providers and connection status (filterable by `search` and `configured_only`, no truncation cap); needs `integration:read`
-- `list_agent_models(workspace_id, provider=None, search=None)` — returns the workspace's enabled LLM models (`model_provider`, `model_name`, `is_default`, `reasoning_levels`, `default_reasoning_level`, `context_window_warning`, `lifecycle`), `default_model`, `has_org_default`, and `workspace_subset_disabled`; needs `agent:read`
+- `list_agent_models(workspace_id, provider=None, search=None)` — returns the workspace's enabled LLM models (`model_provider`, `model_name`, `is_default`, `reasoning_levels`, `default_reasoning_level`, `context_window_warning`, `lifecycle`), `default_model` (its `model_provider` and `model_name`), `has_org_default`, and `workspace_subset_disabled`; needs `agent:read`
 - `list_skills(workspace_id, limit=20, cursor=None)`
 - `list_skill_tree(workspace_id, path="/", depth=1, include_skills=True, limit=20, cursor=None)`
 - `create_skill_folder(workspace_id, path, parents=False)`
@@ -627,10 +627,10 @@ secrets, OAuth integrations and variables in the `default` environment.
 - `prepare_skill_upload(workspace_id, files, skill_id=None, name=None, description=None)`
 - `complete_skill_upload(workspace_id, skill_id, base_revision, files)`
 - `publish_skill(workspace_id, skill_id)`
-- `create_agent_preset(workspace_id, name, slug=None, description=None, instructions=None, inherit_default_model=None, model_name=None, model_provider=None, base_url=None, output_type=None, actions=None, namespaces=None, tool_approvals=None, tool_tunnels=None, mcp_integration_ids=None, retries=None, reasoning_effort=None, enable_internet_access=None, skills=None, subagents=None, resource_bindings=None)`
-- `update_agent_preset(workspace_id, preset_slug, name=None, slug=None, description=None, instructions=None, inherit_default_model=None, model_name=None, model_provider=None, base_url=None, output_type=None, clear_output_type=False, actions=None, namespaces=None, tool_approvals=None, tool_tunnels=None, mcp_integration_ids=None, retries=None, reasoning_effort=None, clear_reasoning_effort=False, enable_internet_access=None, skills=None, subagents=None, resource_bindings=None)`
+- `create_agent_preset(workspace_id, name, slug=None, description=None, use_in_chat=None, instructions=None, inherit_default_model=None, model_name=None, model_provider=None, base_url=None, output_type=None, actions=None, namespaces=None, tool_approvals=None, tool_tunnels=None, mcp_integration_ids=None, retries=None, reasoning_effort=None, enable_internet_access=None, skills=None, subagents=None, resource_bindings=None)`
+- `update_agent_preset(workspace_id, preset_slug, name=None, slug=None, description=None, use_in_chat=None, instructions=None, inherit_default_model=None, model_name=None, model_provider=None, base_url=None, output_type=None, clear_output_type=False, actions=None, namespaces=None, tool_approvals=None, tool_tunnels=None, mcp_integration_ids=None, retries=None, reasoning_effort=None, clear_reasoning_effort=False, enable_internet_access=None, skills=None, subagents=None, resource_bindings=None)`
 - `list_agent_presets(workspace_id, limit=20, cursor=None)`
-- `get_agent_preset(workspace_id, preset_slug)`
+- `get_agent_preset(workspace_id, preset_slug)` returns the full configuration under the names `update_agent_preset` takes (`mcp_integration_ids`, `subagents`, `skills`, ...), plus `tool_policy`, `context_window_warning`, and resolved `resource_bindings`. `create_agent_preset` and `update_agent_preset` return only `id`, `slug`, `name`, `current_version_id`, the resolved model, `reasoning_effort`, and the `context_window_warning` message.
 - `list_agent_preset_approver_options(workspace_id, search=None, limit=20, cursor=None)`
 - `list_agent_preset_approvers(workspace_id, preset_slug, limit=20, cursor=None)`
 - `add_agent_preset_approvers(workspace_id, preset_slug, approvers)`
@@ -641,7 +641,7 @@ secrets, OAuth integrations and variables in the `default` environment.
 - `move_agent_folder(workspace_id, path, destination_parent_path="/")`
 - `delete_agent_folder(workspace_id, path, recursive=False)`
 - `move_agent_presets(workspace_id, preset_slugs, destination_path="/", dry_run=False)`
-- `run_agent_preset(workspace_id, preset_slug, prompt, preset_version=None, timeout_seconds=120)`
+- `run_agent_preset(workspace_id, preset_slug, prompt, timeout_seconds=120)`
 
 `get_agent_preset` also returns `channel_tools`: tools the agent's channel
 connections grant (for example Slack), grouped by provider. They are not

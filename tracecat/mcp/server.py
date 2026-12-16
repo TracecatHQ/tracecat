@@ -45,6 +45,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    TypeAdapter,
     ValidationError,
     WithJsonSchema,
 )
@@ -90,8 +91,6 @@ from tracecat.agent.authoring_context import (
     secrets_to_requirements,
 )
 from tracecat.agent.catalog.enums import ReasoningLevel
-from tracecat.agent.catalog.schemas import ModelLifecycleRead
-from tracecat.agent.catalog.types import ModelContextWindowWarning
 from tracecat.agent.common.stream_types import StreamEventType, UnifiedStreamEvent
 from tracecat.agent.folders.service import AgentFolderService
 from tracecat.agent.peers.constants import (
@@ -109,14 +108,11 @@ from tracecat.agent.preset.schemas import (
     AgentPresetApproverRead,
     AgentPresetApproverRef,
     AgentPresetApproversUpdate,
-    AgentPresetChannelToolGroup,
     AgentPresetCreate,
     AgentPresetRead,
-    AgentPresetSkillBindingBase,
     AgentPresetUpdate,
 )
 from tracecat.agent.preset.service import AgentPresetService
-from tracecat.agent.resources.types import ResourceBinding
 from tracecat.agent.service import AgentManagementService
 from tracecat.agent.session.builtin_views import BuiltinAgentSessionViewsService
 from tracecat.agent.session.schemas import AgentSessionCreate
@@ -152,7 +148,6 @@ from tracecat.agent.stream.connector import AgentStream
 from tracecat.agent.stream.events import StreamDelta, StreamEnd, StreamError
 from tracecat.agent.subagents import AgentSubagentsConfig, AttachedSubagentRef
 from tracecat.agent.tools import create_tool_from_registry
-from tracecat.agent.types import OutputType
 from tracecat.audit.logger import AuditEventDetails, audit_log
 from tracecat.auth.schemas import UserRead
 from tracecat.auth.types import Role
@@ -557,36 +552,6 @@ type MCPWorkflowUUID = Annotated[
         }
     ),
 ]
-
-
-_PRESET_REASONING_EFFORT_DESCRIPTION = (
-    "Reasoning effort agent runs request, from off to max. A level the model "
-    "does not support runs as the nearest lower supported level. Omit it on "
-    "create to default to medium (rounded to the nearest supported level; off "
-    "for non-reasoning models)."
-)
-_PRESET_USE_IN_CHAT_DESCRIPTION = (
-    "Make this preset selectable in workspace chat. Only set this when the user "
-    "explicitly asks to enable or disable the preset in chat; otherwise omit it."
-)
-_PRESET_TOOL_TUNNELS_DESCRIPTION = (
-    "Workspace tunnel name keyed by registry action name, for actions that "
-    "reach private hosts (e.g. an on-prem API). MCP servers set their tunnel "
-    "on the MCP integration instead."
-)
-_PRESET_RESOURCE_BINDINGS_DESCRIPTION = (
-    "Tables and cases the agent may use, each as `kind` (`table` or `case`), "
-    "`resource_id`, and `access` (`read` or `write`; write includes read). "
-    "The agent gets tools pinned to each resource and cannot reach others "
-    "through them. Binding needs `table:read` or `case:read`, plus "
-    "`table:update` or `case:update` for `write`. Get table IDs from "
-    "`list_tables` and case IDs from `search_cases`."
-)
-_PRESET_OUTPUT_TYPE_DESCRIPTION = (
-    "Optional output schema: a primitive literal ('str', 'int', 'float', 'bool') "
-    "or a JSON Schema object. Leave unset unless the user explicitly asks for "
-    "structured output (prefer tool side effects over structured return values)."
-)
 
 
 def _coerce_uuid_arg(value: uuid.UUID | str, field_name: str) -> uuid.UUID:
@@ -1618,25 +1583,41 @@ class AgentPresetListItem(BaseModel):
     name: str
 
 
-class MCPAgentModelItem(BaseModel):
-    """Compact workspace-enabled LLM model entry for MCP callers."""
+class MCPAgentModelRef(BaseModel):
+    """Model identity, as `create_agent_preset` and `update_agent_preset` take it."""
 
     model_provider: str
     model_name: str
-    is_default: bool = Field(default=False)
-    reasoning_levels: list[ReasoningLevel] | None = Field(default=None)
-    default_reasoning_level: ReasoningLevel = Field(default=ReasoningLevel.OFF)
-    context_window_warning: ModelContextWindowWarning | None = Field(default=None)
-    lifecycle: ModelLifecycleRead | None = Field(default=None)
+
+
+class MCPAgentModelItem(MCPAgentModelRef):
+    """Compact workspace-enabled LLM model entry for MCP callers."""
+
+    is_default: bool
+    reasoning_levels: list[str] | None = Field(
+        default=None, description="Supported reasoning efforts; null if unknown."
+    )
+    default_reasoning_level: str
+    # Loose objects keep the tool schema small; the catalog models they are
+    # dumped from stay the contract (`ModelContextWindowWarning`,
+    # `ModelLifecycleRead`).
+    context_window_warning: dict[str, Any] | None = Field(
+        default=None,
+        description="Set when the context window is below the recommended minimum.",
+    )
+    lifecycle: dict[str, Any] | None = Field(
+        default=None,
+        description="Provider deprecation: status, retires_on, replacement.",
+    )
 
 
 class MCPAgentModelListResponse(BaseModel):
     """Enabled LLM models for a workspace."""
 
-    items: list[MCPAgentModelItem] = Field(default_factory=list)
-    default_model: MCPAgentModelItem | None = Field(default=None)
-    has_org_default: bool = Field(default=False)
-    workspace_subset_disabled: bool = Field(default=False)
+    items: list[MCPAgentModelItem]
+    default_model: MCPAgentModelRef | None = Field(default=None)
+    has_org_default: bool
+    workspace_subset_disabled: bool
 
 
 class IntegrationMCPItem(BaseModel):
@@ -1663,23 +1644,6 @@ class OAuthProviderInventoryItem(BaseModel):
     enabled: bool
     requires_config: bool
     integration_status: str
-
-
-class AgentPresetWithChannelToolsRead(AgentPresetRead):
-    """A preset with the tools its channel connections grant."""
-
-    channel_tools: list[AgentPresetChannelToolGroup] = Field(
-        default_factory=list,
-        description=(
-            "Granted by the agent's channel connections, not selected in `actions`. "
-            "Set approval per tool name in `tool_approvals`; `requires_approval` is "
-            "the default. Registry actions under `supersedes` go unused while connected."
-        ),
-    )
-    channel_tools_failed_plugins: list[str] = Field(
-        default_factory=list,
-        description="Plugins that failed to describe their tools; `channel_tools` may miss them.",
-    )
 
 
 class TemplateUploadPreparedResponse(BaseModel):
@@ -13662,40 +13626,28 @@ async def list_oauth_providers(
         raise ToolError(f"Failed to list OAuth providers: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_agent_models(
     workspace_id: uuid.UUID,
     provider: Annotated[
         str | None,
-        Field(
-            description=(
-                "Optional case-insensitive provider filter (e.g. 'anthropic', "
-                "'openai', 'bedrock', 'google')."
-            )
-        ),
+        Field(description="Exact provider, case-insensitive, e.g. 'anthropic'."),
     ] = None,
     search: Annotated[
         str | None,
         Field(
             description=(
-                "Optional case-insensitive substring filter matched against "
-                "`model_name` and `model_provider`."
+                "Case-insensitive substring of `model_name` or `model_provider`."
             )
         ),
     ] = None,
 ) -> MCPAgentModelListResponse:
-    """List LLM models enabled for a workspace, along with its default model.
+    """List the LLM models a workspace may use in agent presets and AI actions.
 
-    Returns every model the workspace is allowed to use in agent presets and
-    AI workflow actions, with `model_provider`, `model_name`, `is_default`,
-    `reasoning_levels`, `default_reasoning_level`, `context_window_warning`,
-    and `lifecycle`, plus `default_model`, `has_org_default`, and
-    `workspace_subset_disabled`.
-
-    Pass `model_name` and `model_provider` from an item in `items` to
-    `create_agent_preset` or `update_agent_preset`. Requires `agent:read`.
+    Pass an item's `model_name` and `model_provider` to `create_agent_preset`
+    or `update_agent_preset`. `default_model` is the workspace default and
+    ignores the filters. Requires `agent:read`.
     """
-
     try:
         resolved_workspace_id, role = await _resolve_workspace_role(workspace_id)
         async with AgentModelAccessService.with_session(role=role) as access_svc:
@@ -13707,14 +13659,34 @@ async def list_agent_models(
                 model_provider=item.model_provider,
                 model_name=item.model_name,
                 is_default=(default_id is not None and item.id == default_id),
-                reasoning_levels=item.reasoning_levels,
-                default_reasoning_level=item.default_reasoning_level,
-                context_window_warning=item.context_window_warning,
-                lifecycle=item.lifecycle,
+                reasoning_levels=(
+                    [level.value for level in item.reasoning_levels]
+                    if item.reasoning_levels is not None
+                    else None
+                ),
+                default_reasoning_level=item.default_reasoning_level.value,
+                context_window_warning=(
+                    item.context_window_warning.model_dump(mode="json")
+                    if item.context_window_warning is not None
+                    else None
+                ),
+                lifecycle=(
+                    item.lifecycle.model_dump(mode="json")
+                    if item.lifecycle is not None
+                    else None
+                ),
             )
             for item in result.items
         ]
-        default_model = next((item for item in all_items if item.is_default), None)
+        default_item = next((item for item in all_items if item.is_default), None)
+        default_model = (
+            MCPAgentModelRef(
+                model_provider=default_item.model_provider,
+                model_name=default_item.model_name,
+            )
+            if default_item is not None
+            else None
+        )
 
         items = all_items
         if provider is not None:
@@ -13752,77 +13724,169 @@ async def list_agent_models(
         raise ToolError(f"Failed to list agent models: {e}") from None
 
 
-@mcp.tool()
+_PRESET_USE_IN_CHAT_DESCRIPTION = (
+    "Make the preset selectable in workspace chat. Set only when the user "
+    "explicitly asks."
+)
+_PRESET_OUTPUT_TYPE_DESCRIPTION = (
+    "Structured output: 'str', 'int', 'float', 'bool', a 'list[...]' of one, "
+    "or a JSON Schema object. Omit unless the user asks for structured output."
+)
+_PRESET_ACTIONS_DESCRIPTION = (
+    "Registry actions the agent may call (see `list_actions`)."
+)
+_PRESET_NAMESPACES_DESCRIPTION = "Action-name prefixes, e.g. 'tools.slack'."
+_PRESET_TOOL_APPROVALS_DESCRIPTION = (
+    "Tool name -> whether each call needs human approval."
+)
+_PRESET_TOOL_TUNNELS_DESCRIPTION = (
+    "Action name -> workspace tunnel name (see `list_tunnels`), for actions "
+    "that reach private hosts."
+)
+_PRESET_MCP_INTEGRATION_IDS_DESCRIPTION = "IDs from `list_mcp_integrations`."
+_PRESET_REASONING_EFFORT_DESCRIPTION = (
+    "Runs as the nearest lower level the model supports. Create default: medium."
+)
+_PRESET_SKILLS_DESCRIPTION = (
+    "Published skills as `{skill_id}` (see `list_skills`). The latest "
+    "published version always runs."
+)
+_PRESET_SUBAGENTS_DESCRIPTION = (
+    "Presets to delegate to, as `{preset, name?, description?, max_turns?, "
+    "preset_version?}`: `preset` is the child slug, `name` its alias. Omit "
+    "`preset_version` (latest runs) unless the user asks to pin one. A child "
+    "cannot have subagents of its own."
+)
+_PRESET_RESOURCE_BINDINGS_DESCRIPTION = (
+    "Tables and cases the agent gets pinned tools for, as `{kind: table|case, "
+    "resource_id, access: read|write}` (see `list_tables`, `search_cases`). "
+    "Needs `table:read`/`case:read`, plus `:update` for write."
+)
+_PRESET_NOT_FOUND_HINT = "Call list_agent_presets for valid slugs."
+
+# Nested preset values are declared as plain objects because their typed
+# schemas inline thousands of characters into each tool schema. Inputs are
+# still validated by the service schemas before anything is written, and
+# outputs are dumped from the backend read schemas.
+type _PresetObject = dict[str, Any]
+_ATTACHED_SUBAGENTS_ADAPTER: TypeAdapter[list[AttachedSubagentRef]] = TypeAdapter(
+    list[AttachedSubagentRef]
+)
+
+
+class AgentPresetWriteResponse(BaseModel):
+    """Identifiers and resolved model of a created or updated agent preset."""
+
+    id: uuid.UUID
+    slug: str
+    name: str
+    current_version_id: uuid.UUID | None
+    inherit_default_model: bool
+    model_provider: str | None
+    model_name: str | None
+    reasoning_effort: str | None
+    context_window_warning: str | None
+
+
+def _agent_preset_write_response(preset: AgentPresetRead) -> AgentPresetWriteResponse:
+    warning = preset.context_window_warning
+    return AgentPresetWriteResponse(
+        id=preset.id,
+        slug=preset.slug,
+        name=preset.name,
+        current_version_id=preset.current_version_id,
+        inherit_default_model=preset.inherit_default_model,
+        model_provider=preset.model_provider,
+        model_name=preset.model_name,
+        reasoning_effort=(
+            preset.reasoning_effort.value
+            if preset.reasoning_effort is not None
+            else None
+        ),
+        context_window_warning=warning.message if warning is not None else None,
+    )
+
+
+@mcp.tool(annotations=_ADDITIVE)
 async def create_agent_preset(
     workspace_id: uuid.UUID,
     name: str,
-    slug: str | None = None,
+    slug: Annotated[
+        str | None, Field(description="Defaults to a slug derived from `name`.")
+    ] = None,
     description: str | None = None,
     use_in_chat: Annotated[
         bool | None, Field(description=_PRESET_USE_IN_CHAT_DESCRIPTION)
     ] = None,
-    instructions: str | None = None,
+    instructions: Annotated[str | None, Field(description="System prompt.")] = None,
     inherit_default_model: Annotated[
         bool | None,
         Field(
             description=(
-                "When true, the preset has no model of its own and resolves the "
-                "workspace/organization default model at run time. Cannot be "
-                "combined with model_name, model_provider, or base_url. Needs "
-                "the builtin-content-pack feature flag."
+                "Resolve the workspace/organization default model at run time "
+                "instead of storing one. Excludes model_name, model_provider, "
+                "and base_url. Needs the builtin-content-pack feature flag."
             )
         ),
     ] = None,
-    model_name: str | None = None,
+    model_name: Annotated[
+        str | None,
+        Field(
+            description=(
+                "From `list_agent_models`, with `model_provider`. Omit both to "
+                "store the current default model."
+            )
+        ),
+    ] = None,
     model_provider: str | None = None,
     base_url: str | None = None,
     output_type: Annotated[
-        OutputType | None, Field(description=_PRESET_OUTPUT_TYPE_DESCRIPTION)
+        str | _PresetObject | None,
+        Field(description=_PRESET_OUTPUT_TYPE_DESCRIPTION),
     ] = None,
-    actions: list[str] | None = None,
-    namespaces: list[str] | None = None,
-    tool_approvals: dict[str, bool] | None = None,
+    actions: Annotated[
+        list[str] | None, Field(description=_PRESET_ACTIONS_DESCRIPTION)
+    ] = None,
+    namespaces: Annotated[
+        list[str] | None, Field(description=_PRESET_NAMESPACES_DESCRIPTION)
+    ] = None,
+    tool_approvals: Annotated[
+        dict[str, bool] | None, Field(description=_PRESET_TOOL_APPROVALS_DESCRIPTION)
+    ] = None,
     tool_tunnels: Annotated[
         dict[str, str] | None, Field(description=_PRESET_TOOL_TUNNELS_DESCRIPTION)
     ] = None,
-    mcp_integration_ids: list[str] | None = None,
-    retries: int | None = None,
+    mcp_integration_ids: Annotated[
+        list[str] | None, Field(description=_PRESET_MCP_INTEGRATION_IDS_DESCRIPTION)
+    ] = None,
+    retries: Annotated[
+        int | None, Field(description="Model request retries; create default 3.")
+    ] = None,
     reasoning_effort: Annotated[
         ReasoningLevel | None,
         Field(description=_PRESET_REASONING_EFFORT_DESCRIPTION),
     ] = None,
     enable_internet_access: bool | None = None,
-    skills: list[AgentPresetSkillBindingBase] | None = None,
-    subagents: list[AttachedSubagentRef] | None = None,
+    skills: Annotated[
+        list[_PresetObject] | None,
+        Field(description=_PRESET_SKILLS_DESCRIPTION),
+    ] = None,
+    subagents: Annotated[
+        list[_PresetObject] | None,
+        Field(description=_PRESET_SUBAGENTS_DESCRIPTION),
+    ] = None,
     resource_bindings: Annotated[
-        list[ResourceBinding] | None,
+        list[_PresetObject] | None,
         Field(description=_PRESET_RESOURCE_BINDINGS_DESCRIPTION),
     ] = None,
-) -> AgentPresetRead:
-    """Create an agent preset in the selected workspace.
+) -> AgentPresetWriteResponse:
+    """Create an agent preset: a saved agent with a model, instructions, and tools.
 
-    Use `skills` to attach published skills. Each binding contains `skill_id`
-    only; the preset always runs each skill's latest published version, so
-    there is no version to pin.
-
-    Attach tools via `actions`, `mcp_integration_ids`, or a skill's
-    `metadata.tools`.
-
-    Use `subagents` to attach other presets as subagents. Each ref contains
-    `preset` (the child preset slug) and optional `name` (runtime alias),
-    `description`, and `max_turns`. Always omit `preset_version` so the
-    subagent follows the child preset's latest version; set it only when the
-    user explicitly asks to pin a specific version. A child preset cannot have
-    its own subagents, and its tools can require manual approval only when an
-    enabled agent backend supports subagent approvals.
-
-    Use `resource_bindings` to let the agent use specific tables and cases
-    through tools pinned to each one.
-
-    Presets are not available in chat by default. Set `use_in_chat=true` only
-    when the user explicitly asks to enable the preset in chat.
+    Tools come from `actions`, `mcp_integration_ids`, `resource_bindings`, and
+    attached skills. Returns the new preset's identifiers and resolved model;
+    call `get_agent_preset` for the full configuration and `run_agent_preset`
+    to try it. Requires `agent:create`.
     """
-
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         create_data: dict[str, Any]
@@ -13875,7 +13939,11 @@ async def create_agent_preset(
             "skills": skills,
             "resource_bindings": resource_bindings,
             "agents": (
-                AgentSubagentsConfig(subagents=list(subagents))
+                AgentSubagentsConfig(
+                    subagents=list(
+                        _ATTACHED_SUBAGENTS_ADAPTER.validate_python(subagents)
+                    )
+                )
                 if subagents is not None
                 else None
             ),
@@ -13891,7 +13959,7 @@ async def create_agent_preset(
         async with AgentPresetService.with_session(role=role) as svc:
             preset = await svc.create_preset(params)
             preset_read = await svc.build_preset_read(preset)
-        return preset_read
+        return _agent_preset_write_response(preset_read)
     except ToolError:
         raise
     except ValidationError as e:
@@ -13906,97 +13974,92 @@ async def create_agent_preset(
         raise ToolError(f"Failed to create agent preset: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def update_agent_preset(
     workspace_id: uuid.UUID,
     preset_slug: str,
     name: str | None = None,
-    slug: str | None = None,
+    slug: Annotated[str | None, Field(description="New slug.")] = None,
     description: str | None = None,
     use_in_chat: Annotated[
         bool | None, Field(description=_PRESET_USE_IN_CHAT_DESCRIPTION)
     ] = None,
-    instructions: str | None = None,
+    instructions: Annotated[str | None, Field(description="System prompt.")] = None,
     inherit_default_model: Annotated[
         bool | None,
         Field(
             description=(
-                "Set true to clear the preset's explicit model and resolve the "
-                "workspace/organization default at run time, or false with "
-                "model_name and model_provider to pin a specific model. Omit to "
-                "leave unchanged. Switching to true needs the "
-                "builtin-content-pack feature flag."
+                "True drops the stored model and resolves the "
+                "workspace/organization default at run time (needs the "
+                "builtin-content-pack feature flag; excludes model_name, "
+                "model_provider, and base_url). False keeps or sets a stored "
+                "model."
             )
         ),
     ] = None,
-    model_name: str | None = None,
+    model_name: Annotated[
+        str | None,
+        Field(description="From `list_agent_models`; pass with `model_provider`."),
+    ] = None,
     model_provider: str | None = None,
     base_url: str | None = None,
     output_type: Annotated[
-        OutputType | None, Field(description=_PRESET_OUTPUT_TYPE_DESCRIPTION)
+        str | _PresetObject | None,
+        Field(description=_PRESET_OUTPUT_TYPE_DESCRIPTION),
     ] = None,
-    clear_output_type: bool = False,
-    actions: list[str] | None = None,
-    namespaces: list[str] | None = None,
-    tool_approvals: dict[str, bool] | None = None,
+    clear_output_type: Annotated[
+        bool, Field(description="Remove `output_type` so the agent returns text.")
+    ] = False,
+    actions: Annotated[
+        list[str] | None, Field(description=_PRESET_ACTIONS_DESCRIPTION)
+    ] = None,
+    namespaces: Annotated[
+        list[str] | None, Field(description=_PRESET_NAMESPACES_DESCRIPTION)
+    ] = None,
+    tool_approvals: Annotated[
+        dict[str, bool] | None, Field(description=_PRESET_TOOL_APPROVALS_DESCRIPTION)
+    ] = None,
     tool_tunnels: Annotated[
         dict[str, str] | None, Field(description=_PRESET_TOOL_TUNNELS_DESCRIPTION)
     ] = None,
-    mcp_integration_ids: list[str] | None = None,
-    retries: int | None = None,
+    mcp_integration_ids: Annotated[
+        list[str] | None, Field(description=_PRESET_MCP_INTEGRATION_IDS_DESCRIPTION)
+    ] = None,
+    retries: Annotated[
+        int | None, Field(description="Model request retries; create default 3.")
+    ] = None,
     reasoning_effort: Annotated[
         ReasoningLevel | None,
         Field(description=_PRESET_REASONING_EFFORT_DESCRIPTION),
     ] = None,
-    clear_reasoning_effort: bool = False,
+    clear_reasoning_effort: Annotated[
+        bool, Field(description="Reset `reasoning_effort` to the create default.")
+    ] = False,
     enable_internet_access: bool | None = None,
-    skills: list[AgentPresetSkillBindingBase] | None = None,
-    subagents: list[AttachedSubagentRef] | None = None,
+    skills: Annotated[
+        list[_PresetObject] | None,
+        Field(description=_PRESET_SKILLS_DESCRIPTION),
+    ] = None,
+    subagents: Annotated[
+        list[_PresetObject] | None,
+        Field(description=_PRESET_SUBAGENTS_DESCRIPTION),
+    ] = None,
     resource_bindings: Annotated[
-        list[ResourceBinding] | None,
+        list[_PresetObject] | None,
         Field(description=_PRESET_RESOURCE_BINDINGS_DESCRIPTION),
     ] = None,
-) -> AgentPresetRead:
-    """Update an existing agent preset in the selected workspace.
+) -> AgentPresetWriteResponse:
+    """Update an agent preset's configuration, identified by its current slug.
 
-    Use `skills` to replace attached published skills. Each binding contains
-    `skill_id`. Omit `skills` to leave bindings unchanged, or pass an empty list
-    to detach all skills. Attached skills always run at their latest published
-    version, so do not call this after `publish_skill` just to refresh a
-    skill version; only pass `skills` when adding or removing a skill.
-
-    Attach tools via `actions`, `mcp_integration_ids`, or a skill's
-    `metadata.tools`.
-
-    Use `subagents` to replace attached preset-backed subagents. Each ref
-    contains `preset` (the child preset slug) and optional `name` (runtime
-    alias), `description`, and `max_turns`. Always omit `preset_version` so
-    the subagent follows the child preset's latest version; set it only when
-    the user explicitly asks to pin a specific version. When re-sending
-    existing subagents, drop any `preset_version` the user did not ask for.
-    Omit `subagents` to leave them unchanged, or pass an empty list to detach
-    all subagents.
-    A child preset cannot have its own subagents, and its tools can require
-    manual approval only when an enabled agent backend supports subagent
-    approvals.
-
-    Use `resource_bindings` to replace the tables and cases the agent can use.
-    Omit it to leave them unchanged, or pass an empty list to unbind all.
-    Approvals for generated resource tools go in `tool_approvals`, keyed by the
-    exact `name` from `get_agent_preset`'s `resource_bindings[].tools[]` or, for
-    tools from skill-declared resources, `skill_resource_bindings[].tools[]`.
-
-    Set `clear_output_type=true` to remove an existing `output_type` (agent
-    returns plain text). Omitting `output_type` leaves it unchanged.
-
-    Set `clear_reasoning_effort=true` to reset to the default (medium, rounded
-    to the nearest supported level; off for non-reasoning models). Omitting
-    `reasoning_effort` leaves it unchanged.
-
-    Set `use_in_chat` only when the user explicitly asks to enable or disable
-    the preset in chat. Omit it to leave chat availability unchanged.
+    Omitted fields stay unchanged. List and map fields (`actions`,
+    `tool_approvals`, `skills`, `subagents`, `resource_bindings`, ...) replace
+    the stored value; pass an empty one to clear it. When re-sending
+    `subagents`, drop any `preset_version` the user did not ask to pin. No
+    update is needed after `publish_skill`. Approvals for resource and channel
+    tools go in `tool_approvals`, keyed by the tool `name` that
+    `get_agent_preset` reports. Returns the preset's identifiers and resolved
+    model. Requires `agent:update`.
     """
-
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         update_data: dict[str, Any] = {}
@@ -14019,7 +14082,11 @@ async def update_agent_preset(
             "skills": skills,
             "resource_bindings": resource_bindings,
             "agents": (
-                AgentSubagentsConfig(subagents=list(subagents))
+                AgentSubagentsConfig(
+                    subagents=list(
+                        _ATTACHED_SUBAGENTS_ADAPTER.validate_python(subagents)
+                    )
+                )
                 if subagents is not None
                 else None
             ),
@@ -14072,10 +14139,12 @@ async def update_agent_preset(
         async with AgentPresetService.with_session(role=role) as svc:
             preset = await svc.get_preset_by_slug(preset_slug)
             if not preset:
-                raise ToolError(f"Agent preset '{preset_slug}' not found")
+                raise ToolError(
+                    f"Agent preset '{preset_slug}' not found. {_PRESET_NOT_FOUND_HINT}"
+                )
             updated_preset = await svc.update_preset(preset, params)
             updated_preset_read = await svc.build_preset_read(updated_preset)
-        return updated_preset_read
+        return _agent_preset_write_response(updated_preset_read)
     except ToolError:
         raise
     except ValidationError as e:
@@ -14092,27 +14161,26 @@ async def update_agent_preset(
         raise ToolError(f"Failed to update agent preset: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_agent_tree(
     workspace_id: uuid.UUID,
-    path: str = "/",
-    depth: int = 1,
+    path: Annotated[
+        str, Field(description='Folder to list from; "/" is the workspace root.')
+    ] = "/",
+    depth: Annotated[
+        int,
+        Field(description="Folder levels to traverse: 1 is direct children, 0 all."),
+    ] = 1,
     include_presets: bool = True,
     limit: int = config.TRACECAT__LIMIT_DEFAULT,
     cursor: str | None = None,
 ) -> AgentTreeResponse:
-    """List agent folders and presets under a path.
+    """List agent folders and the presets in them, as a flat list under a path.
 
-    Args:
-        workspace_id: The workspace ID.
-        path: Folder path to list from. Use "/" for the workspace root.
-        depth: Number of folder levels to traverse. Use 1 for direct children
-            only. Use 0 for unlimited depth.
-        include_presets: Whether to include presets alongside folders.
-
-    Returns JSON with the normalized root path and a flat list of items.
+    Use this to browse by folder or to see each preset's model and tags; use
+    `list_agent_presets` for a plain slug list. Requires `agent:read` and the
+    agent add-ons entitlement.
     """
-
     try:
         if depth < 0:
             raise ToolError("depth must be >= 0")
@@ -14184,22 +14252,21 @@ async def list_agent_tree(
         raise ToolError(f"Failed to list agent tree: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def create_agent_folder(
     workspace_id: uuid.UUID,
-    path: str,
-    parents: bool = False,
+    path: Annotated[
+        str, Field(description='Absolute folder path, e.g. "/security/triage/".')
+    ],
+    parents: Annotated[
+        bool, Field(description="Also create missing parent folders.")
+    ] = False,
 ) -> AgentFolderCreatedResponse:
-    """Create an agent folder by absolute path.
+    """Create an agent folder for organizing presets; a no-op if it exists.
 
-    Args:
-        workspace_id: The workspace ID.
-        path: Absolute folder path to create, e.g. "/security/triage/".
-        parents: When true, create missing parent folders as needed.
-
-    Returns JSON describing the resulting folder and any created paths.
+    Move presets into it with `move_agent_presets`. Requires `agent:create`
+    and the agent add-ons entitlement.
     """
-
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         normalized_path = _normalize_folder_path_arg(path, allow_root=False)
@@ -14261,24 +14328,19 @@ async def create_agent_folder(
         raise ToolError(f"Failed to create agent folder: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def rename_agent_folder(
     workspace_id: uuid.UUID,
-    path: str,
-    new_name: str,
+    path: Annotated[
+        str, Field(description='Absolute folder path, e.g. "/security/triage/".')
+    ],
+    new_name: Annotated[str, Field(description='A single name without "/".')],
 ) -> FolderOperationResponse:
-    """Rename an agent folder by absolute path.
+    """Rename an agent folder in place; use `move_agent_folder` to re-parent it.
 
-    The folder keeps its position; its path and every descendant path change.
-
-    Args:
-        workspace_id: The workspace ID.
-        path: Absolute folder path, e.g. "/security/triage/".
-        new_name: New folder name. Must not contain "/".
-
-    Returns JSON with the folder ID and its new path.
+    The folder's path and every descendant path change. Requires
+    `agent:update` and the agent add-ons entitlement.
     """
-
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         normalized_path = _normalize_folder_path_arg(path, allow_root=False)
@@ -14310,25 +14372,20 @@ async def rename_agent_folder(
         raise ToolError(f"Failed to rename agent folder: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def move_agent_folder(
     workspace_id: uuid.UUID,
-    path: str,
-    destination_parent_path: str = "/",
+    path: Annotated[
+        str, Field(description='Absolute folder path, e.g. "/security/triage/".')
+    ],
+    destination_parent_path: Annotated[
+        str, Field(description='Existing folder to move under; "/" is the root.')
+    ] = "/",
 ) -> FolderOperationResponse:
-    """Move an agent folder under a new parent path.
+    """Move an agent folder, with its subfolders and presets, under a new parent.
 
-    The folder's subfolders and presets move with it.
-
-    Args:
-        workspace_id: The workspace ID.
-        path: Absolute path of the folder to move, e.g. "/security/triage/".
-        destination_parent_path: Absolute path of the new parent folder, or "/"
-            for the workspace root.
-
-    Returns JSON with the folder ID and its new path.
+    Requires `agent:update` and the agent add-ons entitlement.
     """
-
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         normalized_path = _normalize_folder_path_arg(path, allow_root=False)
@@ -14372,24 +14429,26 @@ async def move_agent_folder(
         raise ToolError(f"Failed to move agent folder: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_DESTRUCTIVE)
 async def delete_agent_folder(
     workspace_id: uuid.UUID,
-    path: str,
-    recursive: bool = False,
+    path: Annotated[
+        str, Field(description='Absolute folder path, e.g. "/security/triage/".')
+    ],
+    recursive: Annotated[
+        bool,
+        Field(
+            description=(
+                "False requires an empty folder. True also deletes subfolders "
+                "and moves their presets to the workspace root."
+            )
+        ),
+    ] = False,
 ) -> FolderDeleteResponse:
-    """Delete an agent folder by absolute path.
+    """Delete an agent folder; presets are never deleted.
 
-    Args:
-        workspace_id: The workspace ID.
-        path: Absolute folder path, e.g. "/security/triage/".
-        recursive: When false, the folder must be empty. When true, subfolders
-            are deleted and their presets move to the workspace root.
-            Presets are never deleted.
-
-    Returns JSON with the deleted folder's ID and path.
+    Requires `agent:delete` and the agent add-ons entitlement.
     """
-
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         normalized_path = _normalize_folder_path_arg(path, allow_root=False)
@@ -14423,27 +14482,23 @@ async def delete_agent_folder(
         raise ToolError(f"Failed to delete agent folder: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def move_agent_presets(
     workspace_id: uuid.UUID,
     preset_slugs: list[str],
-    destination_path: str = "/",
-    dry_run: bool = False,
+    destination_path: Annotated[
+        str, Field(description='Existing folder path; "/" is the workspace root.')
+    ] = "/",
+    dry_run: Annotated[
+        bool, Field(description="Validate and report without moving anything.")
+    ] = False,
 ) -> AgentPresetMoveResponse:
-    """Move agent presets into or out of a folder by preset slug.
+    """Move agent presets into a folder, or out of one to the workspace root.
 
-    This tool is best-effort and non-atomic. If one preset fails to move,
-    the remaining preset moves still proceed.
-
-    Args:
-        workspace_id: The workspace ID.
-        preset_slugs: Agent preset slugs.
-        destination_path: Destination folder path, or "/" for root.
-        dry_run: When true, validate and report the move without mutating state.
-
-    Returns JSON with moved presets and per-preset errors.
+    Best-effort, not atomic: presets that fail are reported in `errors` and
+    the rest still move. Requires `agent:update` and the agent add-ons
+    entitlement.
     """
-
     try:
         if not preset_slugs:
             raise ToolError("preset_slugs must not be empty")
@@ -15452,15 +15507,17 @@ async def _collect_agent_response(
     return "".join(text_parts) or "(no output)"
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_agent_presets(
     workspace_id: uuid.UUID,
     limit: int = config.TRACECAT__LIMIT_DEFAULT,
     cursor: str | None = None,
 ) -> MCPPaginatedResponse[AgentPresetListItem]:
-    """List saved agent preset slugs and names.
+    """List the slugs and names of a workspace's agent presets.
 
-    Use `get_agent_preset` for the full preset definition.
+    Pass a `slug` to `get_agent_preset` for its configuration or to
+    `run_agent_preset` to run it; use `list_agent_tree` for folders, models,
+    and tags.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -15485,22 +15542,86 @@ async def list_agent_presets(
         return page
     except ToolError:
         raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except Exception as e:
         logger.error("Failed to list agent presets", error=str(e))
         raise ToolError(f"Failed to list agent presets: {e}") from None
 
 
-@mcp.tool()
+class AgentPresetDetailResponse(BaseModel):
+    """Full agent preset configuration for MCP callers."""
+
+    id: uuid.UUID
+    slug: str
+    name: str
+    description: str | None
+    use_in_chat: bool
+    folder_id: uuid.UUID | None
+    current_version_id: uuid.UUID | None
+    created_at: datetime
+    updated_at: datetime
+    instructions: str | None
+    inherit_default_model: bool
+    model_provider: str | None
+    model_name: str | None
+    base_url: str | None
+    output_type: str | _PresetObject | None
+    actions: list[str] | None
+    namespaces: list[str] | None
+    tool_approvals: dict[str, bool] | None
+    tool_tunnels: dict[str, str] | None
+    mcp_integration_ids: list[str] | None
+    retries: int
+    reasoning_effort: str | None
+    enable_internet_access: bool
+    skills: list[_PresetObject] = Field(
+        description="Each: skill_id, skill_name, skill_version."
+    )
+    subagents: list[_PresetObject] = Field(
+        description="Each: preset, preset_version, name, description, max_turns."
+    )
+    resource_bindings: list[_PresetObject] = Field(
+        description=(
+            "Each: kind, resource_id, access, name, tools[]. Each tool: name, "
+            "operation, access, action, requires_approval, rule_names."
+        )
+    )
+    skill_resource_bindings: list[_PresetObject] = Field(
+        description="Resources that attached skills declare; same shape."
+    )
+    tool_policy: _PresetObject = Field(
+        description=(
+            "Effective policy: actions, skill_actions, max_tools, "
+            "requires_internet_access, has_approvals, blocked_tools, "
+            "internet_sources."
+        )
+    )
+    context_window_warning: _PresetObject | None
+    channel_tools: list[_PresetObject] = Field(
+        description=(
+            "Tools granted by channel connections, per provider: provider, "
+            "title, label, supersedes, tools[] (name, title, description, "
+            "requires_approval as the default)."
+        )
+    )
+    channel_tools_failed_plugins: list[str] = Field(
+        description="Plugins whose tools could not be listed; `channel_tools` may miss them."
+    )
+
+
+@mcp.tool(annotations=_READ_ONLY)
 async def get_agent_preset(
     workspace_id: uuid.UUID, preset_slug: str
-) -> AgentPresetWithChannelToolsRead:
-    """Get the full configuration for a saved agent preset by slug.
+) -> AgentPresetDetailResponse:
+    """Get an agent preset's full configuration by slug.
 
-    `channel_tools` lists tools the agent's channel connections grant.
-    `resource_bindings[].tools` lists each bound table's or case's tools, and
-    `skill_resource_bindings[].tools` lists the tools for resources that attached
-    skills declare. Set approvals for any of them in `update_agent_preset`'s
-    `tool_approvals`, keyed by the exact `tools[].name`.
+    Field names match the `update_agent_preset` parameters, so values can be
+    edited and sent back. `channel_tools` are not selected in `actions`; while
+    connected, actions under a group's `supersedes` namespaces are left out at
+    run time. To change approvals for channel or resource tools, set
+    `tool_approvals` keyed by the tool's `name`. Requires `agent:read`.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -15508,12 +15629,61 @@ async def get_agent_preset(
         async with AgentPresetService.with_session(role=role) as svc:
             preset = await svc.get_preset_by_slug(preset_slug)
             if not preset:
-                raise ToolError(f"Agent preset '{preset_slug}' not found")
+                raise ToolError(
+                    f"Agent preset '{preset_slug}' not found. {_PRESET_NOT_FOUND_HINT}"
+                )
             preset_read = await svc.build_preset_read(preset)
             channel_tools = await svc.list_channel_tools(preset.id)
-        return AgentPresetWithChannelToolsRead(
-            **preset_read.model_dump(),
-            channel_tools=channel_tools.groups,
+        data = preset_read.model_dump(mode="json")
+        return AgentPresetDetailResponse(
+            id=preset_read.id,
+            slug=preset_read.slug,
+            name=preset_read.name,
+            description=preset_read.description,
+            use_in_chat=preset_read.use_in_chat,
+            folder_id=preset_read.folder_id,
+            current_version_id=preset_read.current_version_id,
+            created_at=preset_read.created_at,
+            updated_at=preset_read.updated_at,
+            instructions=preset_read.instructions,
+            inherit_default_model=preset_read.inherit_default_model,
+            model_provider=preset_read.model_provider,
+            model_name=preset_read.model_name,
+            base_url=preset_read.base_url,
+            output_type=preset_read.output_type,
+            actions=preset_read.actions,
+            namespaces=preset_read.namespaces,
+            tool_approvals=preset_read.tool_approvals,
+            tool_tunnels=preset_read.tool_tunnels,
+            mcp_integration_ids=preset_read.mcp_integrations,
+            retries=preset_read.retries,
+            reasoning_effort=data["reasoning_effort"],
+            enable_internet_access=preset_read.enable_internet_access,
+            skills=[
+                {
+                    "skill_id": skill["skill_id"],
+                    "skill_name": skill["skill_name"],
+                    "skill_version": skill["skill_version"],
+                }
+                for skill in data["skills"]
+            ],
+            # Resolved IDs are dropped so entries can be sent back as
+            # `update_agent_preset(subagents=...)`, which rejects them.
+            subagents=[
+                {
+                    key: value
+                    for key, value in subagent.items()
+                    if key not in ("preset_id", "preset_version_id")
+                }
+                for subagent in data["agents"]["subagents"]
+            ],
+            resource_bindings=data["resource_bindings"],
+            skill_resource_bindings=data["skill_resource_bindings"],
+            tool_policy=data["tool_policy"],
+            context_window_warning=data["context_window_warning"],
+            channel_tools=[
+                group.model_dump(mode="json") for group in channel_tools.groups
+            ],
             channel_tools_failed_plugins=channel_tools.failed_plugins,
         )
     except ToolError:
@@ -15528,22 +15698,20 @@ async def get_agent_preset(
         raise ToolError(f"Failed to get agent preset: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_agent_preset_approver_options(
     workspace_id: uuid.UUID,
-    search: str | None = None,
+    search: Annotated[
+        str | None, Field(description="Matches names, and emails for users.")
+    ] = None,
     limit: int = config.TRACECAT__LIMIT_DEFAULT,
     cursor: str | None = None,
 ) -> MCPPaginatedResponse[AgentPresetApproverRead]:
-    """List the members, groups, and roles of this workspace that can approve.
+    """List the workspace users, groups, and roles that can be made approvers.
 
-    Pass picked entries' `kind` and `id` to `add_agent_preset_approvers`.
-
-    Args:
-        workspace_id: The workspace ID.
-        search: Match names, and emails for people.
-        limit: Maximum number of entries to return.
-        cursor: `next_cursor` from a previous page.
+    Pass chosen entries' `kind` and `id` to `add_agent_preset_approvers`.
+    Requires `agent:update`, `workspace:member:read`, and the RBAC add-ons
+    entitlement.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -15582,7 +15750,7 @@ async def list_agent_preset_approver_options(
         raise ToolError(f"Failed to list agent preset approver options: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_agent_preset_approvers(
     workspace_id: uuid.UUID,
     preset_slug: str,
@@ -15591,13 +15759,8 @@ async def list_agent_preset_approvers(
 ) -> MCPPaginatedResponse[AgentPresetApproverRead]:
     """List who may approve an agent preset's tool calls.
 
-    No approvers means the default rule: anyone who may run the agent decides.
-
-    Args:
-        workspace_id: The workspace ID.
-        preset_slug: The agent preset slug.
-        limit: Maximum number of approvers to return.
-        cursor: `next_cursor` from a previous page.
+    An empty list means the default rule: anyone who may run the agent
+    decides. Requires `agent:read` and the RBAC add-ons entitlement.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -15613,7 +15776,9 @@ async def list_agent_preset_approvers(
         async with AgentPresetService.with_session(role=role) as svc:
             preset = await svc.get_preset_by_slug(preset_slug)
             if not preset:
-                raise ToolError(f"Agent preset '{preset_slug}' not found")
+                raise ToolError(
+                    f"Agent preset '{preset_slug}' not found. {_PRESET_NOT_FOUND_HINT}"
+                )
             approvers_service = AgentPresetApproverService(svc.session, role=role)
             approvers = await approvers_service.list_approvers(preset.id, page)
         return MCPPaginatedResponse(
@@ -15644,18 +15809,21 @@ async def list_agent_preset_approvers(
         raise ToolError(f"Failed to list agent preset approvers: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def add_agent_preset_approvers(
     workspace_id: uuid.UUID,
     preset_slug: str,
-    approvers: list[AgentPresetApproverRef],
+    approvers: Annotated[
+        list[AgentPresetApproverRef],
+        Field(description="`kind` and `id` from `list_agent_preset_approver_options`."),
+    ],
 ) -> list[AgentPresetApproverRead]:
-    """Add who may approve an agent preset's tool calls; applies at once.
+    """Add approvers for an agent preset's tool calls; takes effect at once.
 
-    Each approver is `{kind, id}` from `list_agent_preset_approver_options`,
-    with `kind` one of `user`, `group`, or `role`. Already-listed approvers
-    and repeats are ignored. Once any approver is listed, only listed
-    approvers and workspace admins can decide the agent's tool calls.
+    Once any approver is listed, only listed approvers and workspace admins
+    can decide the agent's tool calls. Already-listed approvers are ignored.
+    Returns the approvers now listed. Requires `agent:update` and the RBAC
+    add-ons entitlement.
     """
     try:
         params = AgentPresetApproversUpdate(approvers=approvers)
@@ -15664,7 +15832,9 @@ async def add_agent_preset_approvers(
         async with AgentPresetService.with_session(role=role) as svc:
             preset = await svc.get_preset_by_slug(preset_slug)
             if not preset:
-                raise ToolError(f"Agent preset '{preset_slug}' not found")
+                raise ToolError(
+                    f"Agent preset '{preset_slug}' not found. {_PRESET_NOT_FOUND_HINT}"
+                )
             approvers_service = AgentPresetApproverService(svc.session, role=role)
             return await approvers_service.add_approvers(preset.id, params.approvers)
     except ToolError:
@@ -15688,17 +15858,20 @@ async def add_agent_preset_approvers(
         raise ToolError(f"Failed to add agent preset approvers: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_DESTRUCTIVE)
 async def remove_agent_preset_approvers(
     workspace_id: uuid.UUID,
     preset_slug: str,
-    approvers: list[AgentPresetApproverRef],
+    approvers: Annotated[
+        list[AgentPresetApproverRef],
+        Field(description="`kind` and `id` from `list_agent_preset_approvers`."),
+    ],
 ) -> str:
-    """Remove approvers from an agent preset; applies at once.
+    """Remove approvers from an agent preset; takes effect at once.
 
-    Each approver is `{kind, id}`. Approvers not listed are ignored. Removing
-    the last approver restores the default rule: anyone who may run the agent
-    decides.
+    Approvers that are not listed are ignored. Removing the last one restores
+    the default rule: anyone who may run the agent decides. Requires
+    `agent:update` and the RBAC add-ons entitlement.
     """
     try:
         params = AgentPresetApproversUpdate(approvers=approvers)
@@ -15707,7 +15880,9 @@ async def remove_agent_preset_approvers(
         async with AgentPresetService.with_session(role=role) as svc:
             preset = await svc.get_preset_by_slug(preset_slug)
             if not preset:
-                raise ToolError(f"Agent preset '{preset_slug}' not found")
+                raise ToolError(
+                    f"Agent preset '{preset_slug}' not found. {_PRESET_NOT_FOUND_HINT}"
+                )
             approvers_service = AgentPresetApproverService(svc.session, role=role)
             await approvers_service.remove_approvers(preset.id, params.approvers)
         return f"Approvers no longer listed on '{preset_slug}'"
@@ -15732,28 +15907,21 @@ async def remove_agent_preset_approvers(
         raise ToolError(f"Failed to remove agent preset approvers: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_EXECUTES)
 async def run_agent_preset(
     workspace_id: uuid.UUID,
     preset_slug: str,
     prompt: str,
-    timeout_seconds: int = 120,
+    timeout_seconds: Annotated[
+        int, Field(description="Seconds to wait for the reply; clamped to 10-300.")
+    ] = 120,
 ) -> str | AgentAwaitingApprovalResponse:
-    """Run an agent preset with a prompt and return text or approval status.
+    """Run an agent preset once with a prompt and wait for its reply.
 
-    Creates an ephemeral session, triggers the agent workflow, and waits
-    for the response. The agent has access to all tools configured on the preset
-    and its skills.
-
-    Args:
-        workspace_id: The workspace ID (from list_workspaces).
-        preset_slug: Slug of the agent preset to run (from list_agent_presets).
-        prompt: The user prompt to send to the agent.
-        timeout_seconds: Max seconds to wait for response (default 120, max 300).
-
-    Returns:
-        Plain text agent response, or a JSON object with
-        ``status="awaiting_approval"`` when a tool call is pending review.
+    Starts a new session on the preset's current version; the agent may call
+    any tool configured on the preset or its skills, with real side effects.
+    Returns the reply text, or `status="awaiting_approval"` with the pending
+    tool calls when one needs a human decision in Tracecat.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -15763,7 +15931,9 @@ async def run_agent_preset(
         async with AgentPresetService.with_session(role=role) as svc:
             preset = await svc.get_preset_by_slug(preset_slug)
             if not preset:
-                raise ToolError(f"Agent preset '{preset_slug}' not found")
+                raise ToolError(
+                    f"Agent preset '{preset_slug}' not found. {_PRESET_NOT_FOUND_HINT}"
+                )
             version = await svc.resolve_agent_preset_version(slug=preset_slug)
 
         # Create ephemeral session and run turn
