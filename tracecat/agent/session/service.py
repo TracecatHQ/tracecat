@@ -198,6 +198,8 @@ from tracecat.chat.schemas import (
     ChatResponse,
     ContinueRunRequest,
     MessageAuthor,
+    PeerMessagePayload,
+    PeerNoticePayload,
     VercelChatRequest,
 )
 from tracecat.chat.service import ChatService
@@ -551,6 +553,17 @@ def _channel_message_of(message: ClaudeSDKMessage) -> ChannelMessage | None:
     return None
 
 
+def _valid_uuid_str(value: object) -> str | None:
+    """Return ``value`` if it parses as a UUID string, else ``None``."""
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        uuid.UUID(value)
+    except ValueError:
+        return None
+    return value
+
+
 def _session_line_time(content: Mapping[str, Any]) -> datetime | None:
     """When the runtime wrote a session line; rows are inserted in batches later."""
     match content.get("timestamp"):
@@ -561,6 +574,24 @@ def _session_line_time(content: Mapping[str, Any]) -> datetime | None:
                 return None
         case _:
             return None
+
+
+def _history_entry_time(
+    content: Mapping[str, Any],
+    entry: Any,
+    created_at_by_surrogate: Mapping[int, datetime] | None = None,
+) -> datetime | None:
+    """Return the runtime line timestamp, falling back to the DB row timestamp."""
+    if (line_time := _session_line_time(content)) is not None:
+        return line_time
+    created = getattr(entry, "created_at", None)
+    if isinstance(created, datetime):
+        return created
+    if created_at_by_surrogate:
+        surrogate_id = getattr(entry, "surrogate_id", None)
+        if isinstance(surrogate_id, int) and not isinstance(surrogate_id, bool):
+            return created_at_by_surrogate.get(surrogate_id)
+    return None
 
 
 # How long a backend's post-delete cleanup may run; it should only start work.
@@ -4611,8 +4642,27 @@ class AgentSessionService(BaseWorkspaceService):
                 )
             session_ids.insert(0, agent_session.forked_from_session_id)
 
+        approval_session_ids = list(session_ids)
+        ancestor_id = agent_session.spawned_by_session_id
+        seen_ancestors: set[uuid.UUID] = set(approval_session_ids)
+        # Child and peer approvals are persisted under the root session;
+        # walk spawning ancestors (bounded) and let `_render_history_entries`
+        # attach only approvals matching this session's own assistant calls.
+        for _ in range(4):
+            if ancestor_id is None or ancestor_id in seen_ancestors:
+                break
+            seen_ancestors.add(ancestor_id)
+            ancestor = await self.get_session(ancestor_id)
+            if ancestor is None:
+                break
+            approval_session_ids.append(ancestor.id)
+            ancestor_id = ancestor.spawned_by_session_id
+
         approval_result = await self.session.execute(
-            select(Approval).where(Approval.session_id.in_(session_ids))
+            select(Approval).where(
+                Approval.session_id.in_(approval_session_ids),
+                Approval.workspace_id == self.workspace_id,
+            )
         )
         approval_by_tool_id = {
             approval.tool_call_id: approval
@@ -4647,11 +4697,17 @@ class AgentSessionService(BaseWorkspaceService):
                 forked_from_history_id=agent_session.forked_from_history_id,
             )
 
+        created_at_by_surrogate = (
+            await self._entry_created_at_by_surrogate(entries)
+            if history is not None
+            else {}
+        )
         messages = self._render_history_entries(
             entries,
             history=history,
             approvals_by_tool_id=approval_by_tool_id,
             authors_by_id=await self._message_authors(entries) if with_authors else {},
+            created_at_by_surrogate=created_at_by_surrogate,
             kinds=kinds,
         )
         if with_authors and name_linked_senders:
@@ -4680,6 +4736,42 @@ class AgentSessionService(BaseWorkspaceService):
             return None
         received = await self._received_channel_message(agent_session, message)
         return received.author.id if received and received.author else None
+
+    async def _entry_created_at_by_surrogate(
+        self, entries: Sequence[AgentSessionHistory]
+    ) -> dict[int, datetime]:
+        """Look up persisted row timestamps for projected entries that omit created_at."""
+        surrogate_ids = {
+            surrogate_id
+            for entry in entries
+            if not isinstance(getattr(entry, "created_at", None), datetime)
+            and isinstance(surrogate_id := getattr(entry, "surrogate_id", None), int)
+            and not isinstance(surrogate_id, bool)
+        }
+        if not surrogate_ids:
+            return {}
+        entry_session_ids = {
+            entry_sid
+            for entry in entries
+            if isinstance(entry_sid := getattr(entry, "session_id", None), uuid.UUID)
+        }
+        stmt = select(
+            AgentSessionHistory.surrogate_id,
+            AgentSessionHistory.created_at,
+        ).where(
+            AgentSessionHistory.workspace_id == self.workspace_id,
+            AgentSessionHistory.surrogate_id.in_(surrogate_ids),
+        )
+        if entry_session_ids:
+            stmt = stmt.where(AgentSessionHistory.session_id.in_(entry_session_ids))
+        result = await self.session.execute(stmt)
+        return {
+            surrogate_id: created_at
+            for surrogate_id, created_at in result.all()
+            if isinstance(surrogate_id, int)
+            and not isinstance(surrogate_id, bool)
+            and isinstance(created_at, datetime)
+        }
 
     async def _message_authors(
         self, entries: Sequence[AgentSessionHistory]
@@ -4723,6 +4815,7 @@ class AgentSessionService(BaseWorkspaceService):
         kinds: Sequence[MessageKind] | None,
         history: SessionHistoryAdapter | None = None,
         authors_by_id: Mapping[uuid.UUID, MessageAuthor],
+        created_at_by_surrogate: Mapping[int, datetime] | None = None,
     ) -> list[ChatMessage]:
         """Render visible history rows into the interleaved chat timeline."""
         messages: list[ChatMessage] = []
@@ -4758,6 +4851,9 @@ class AgentSessionService(BaseWorkspaceService):
                         id=str(entry.id),
                         kind=kind,
                         compaction=compaction_data,
+                        created_at=_history_entry_time(
+                            content, entry, created_at_by_surrogate
+                        ),
                     )
                 )
                 continue
@@ -4786,6 +4882,80 @@ class AgentSessionService(BaseWorkspaceService):
                         id=str(entry.id),
                         kind=kind,
                         cancelled=cancelled_payload,
+                        created_at=_history_entry_time(
+                            content, entry, created_at_by_surrogate
+                        ),
+                    )
+                )
+                continue
+
+            if entry.kind == MessageKind.PEER_MESSAGE.value:
+                kind = MessageKind.PEER_MESSAGE
+                if kinds and kind not in kinds:
+                    continue
+                if isinstance(text := content.get("text"), str):
+                    from_peer = content.get("from_peer")
+                    raw_sid = content.get("session_id")
+                    raw_hop = content.get("hop")
+                    messages.append(
+                        ChatMessage(
+                            id=str(entry.id),
+                            kind=kind,
+                            peer_message=PeerMessagePayload(
+                                from_peer=from_peer
+                                if isinstance(from_peer, str) and from_peer
+                                else "peer",
+                                session_id=_valid_uuid_str(raw_sid),
+                                hop=raw_hop
+                                if isinstance(raw_hop, int)
+                                and not isinstance(raw_hop, bool)
+                                else None,
+                                text=text,
+                            ),
+                            created_at=_history_entry_time(
+                                content, entry, created_at_by_surrogate
+                            ),
+                        )
+                    )
+                continue
+
+            if entry.kind == MessageKind.PEER_NOTICE.value:
+                kind = MessageKind.PEER_NOTICE
+                if kinds and kind not in kinds:
+                    continue
+                peer = content.get("peer")
+                raw_sid = content.get("session_id")
+                raw_status = content.get("status")
+                raw_sub = content.get("submission_id")
+                raw_chars = content.get("chars")
+                raw_excerpt = content.get("excerpt")
+                raw_reason = content.get("reason")
+                messages.append(
+                    ChatMessage(
+                        id=str(entry.id),
+                        kind=kind,
+                        peer_notice=PeerNoticePayload(
+                            peer=peer if isinstance(peer, str) and peer else "peer",
+                            session_id=_valid_uuid_str(raw_sid),
+                            status=raw_status
+                            if isinstance(raw_status, str) and raw_status
+                            else "unknown",
+                            submission_id=raw_sub
+                            if isinstance(raw_sub, int)
+                            and not isinstance(raw_sub, bool)
+                            else None,
+                            chars=raw_chars
+                            if isinstance(raw_chars, int)
+                            and not isinstance(raw_chars, bool)
+                            else None,
+                            excerpt=raw_excerpt
+                            if isinstance(raw_excerpt, str)
+                            else None,
+                            reason=raw_reason if isinstance(raw_reason, str) else None,
+                        ),
+                        created_at=_history_entry_time(
+                            content, entry, created_at_by_surrogate
+                        ),
                     )
                 )
                 continue
@@ -4803,12 +4973,14 @@ class AgentSessionService(BaseWorkspaceService):
                 ChatMessage(
                     id=str(entry.id),
                     message=message,
-                    created_at=_session_line_time(content),
+                    created_at=_history_entry_time(
+                        content, entry, created_at_by_surrogate
+                    ),
                     channel_message=_channel_message_of(message)
                     if entry.origin == UserMessageOrigin.CHANNEL
                     else None,
                     author=authors_by_id.get(entry.author_id)
-                    if entry.author_id
+                    if entry.author_id and msg_type == "user"
                     else None,
                 )
             )
