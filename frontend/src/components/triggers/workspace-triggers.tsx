@@ -270,10 +270,10 @@ export function WorkspaceTriggers() {
   const [statuses, setStatuses] = useState<TriggerStatus[]>([])
   const [targets, setTargets] = useState<TargetValue[]>([])
   const [extraViewCounts, setExtraViewCounts] = useState<
-    Record<string, number | undefined>
+    Record<string, number | null | undefined>
   >({})
   const handleExtraViewCount = useCallback(
-    (id: string, count: number | undefined) => {
+    (id: string, count: number | null | undefined) => {
       setExtraViewCounts((prev) =>
         prev[id] === count ? prev : { ...prev, [id]: count }
       )
@@ -382,6 +382,10 @@ export function WorkspaceTriggers() {
     setTargets([])
   }
 
+  const extraViewsLoading = extraViews.some(
+    (view) =>
+      view.useCount !== undefined && extraViewCounts[view.id] === undefined
+  )
   const extraViewsTotal = extraViews.reduce(
     (sum, view) => sum + (extraViewCounts[view.id] ?? 0),
     0
@@ -417,6 +421,7 @@ export function WorkspaceTriggers() {
     !hasNextPage &&
     forms.forms.length === 0 &&
     !forms.isLoading &&
+    !extraViewsLoading &&
     extraViewsTotal === 0
 
   let body: React.ReactNode
@@ -424,7 +429,8 @@ export function WorkspaceTriggers() {
     redirecting ||
     isLoading ||
     kindTabLoading ||
-    (shownTriggers.length === 0 && forms.isLoading)
+    (shownTriggers.length === 0 &&
+      (forms.isLoading || (tab === "all" && extraViewsLoading)))
   ) {
     body = <CenteredSpinner />
   } else if (error && noRows && tab !== "form") {
@@ -608,7 +614,11 @@ export function WorkspaceTriggers() {
             aria-label="Trigger kinds"
             className="flex h-10 w-full shrink-0 items-stretch justify-start gap-0.5 overflow-x-auto overflow-y-hidden rounded-none border-b bg-transparent p-0 px-2"
           >
-            <KindTab value="all" label="All" count={allCount} />
+            <KindTab
+              value="all"
+              label="All"
+              count={extraViewsLoading ? undefined : allCount}
+            />
             {showKindTabs
               ? kindTabs.map(({ tab: kindTab, count }) => (
                   <KindTab
@@ -632,7 +642,7 @@ export function WorkspaceTriggers() {
                   key={view.id}
                   value={view.id}
                   label={view.label}
-                  count={extraViewCounts[view.id]}
+                  count={extraViewCounts[view.id] ?? undefined}
                   icon={
                     ViewIcon ? (
                       <ViewIcon className="size-3.5 text-muted-foreground" />
@@ -699,7 +709,7 @@ function ExtraViewCountProbe({
 }: {
   view: WorkspaceTriggersViewExtension
   workspaceId: string
-  onCount: (id: string, count: number | undefined) => void
+  onCount: (id: string, count: number | null | undefined) => void
 }) {
   const count = view.useCount?.({ workspaceId })
   useEffect(() => {

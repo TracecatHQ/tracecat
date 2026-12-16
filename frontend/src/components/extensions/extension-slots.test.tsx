@@ -805,4 +805,34 @@ describe("Triggers UI extension slot integration", () => {
     expect(await screen.findByText("No triggers yet")).toBeInTheDocument()
     expect(useCount).not.toHaveBeenCalled()
   })
+
+  it("holds the empty state and All count while an extra view count is loading, and settles on null", async () => {
+    let count: number | null | undefined
+    mockTriggersListTriggers.mockResolvedValue({
+      items: [],
+      counts: [],
+      locked: [],
+      has_more: false,
+    })
+    mockExtensions.extraViews = [
+      {
+        id: "extra-queues",
+        placement: "workspace-triggers",
+        label: "Extra queues",
+        useCount: () => count,
+        Component: () => <div>Extra queues body</div>,
+      },
+    ]
+
+    const { rerender } = renderWithClient(<WorkspaceTriggers />)
+
+    expect(await screen.findByRole("tab", { name: "All" })).toBeInTheDocument()
+    expect(screen.queryByText("No triggers yet")).not.toBeInTheDocument()
+
+    // Once useCount settles to null (unavailable/disabled), empty state renders.
+    count = null
+    rerender(<WorkspaceTriggers />)
+    expect(await screen.findByText("No triggers yet")).toBeInTheDocument()
+    expect(screen.getByRole("tab", { name: "All 0" })).toBeInTheDocument()
+  })
 })

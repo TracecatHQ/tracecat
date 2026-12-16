@@ -201,10 +201,10 @@ export interface WorkspaceTriggersViewExtension {
   /**
    * Optional hook returning the number of items in this view for the
    * workspace. Shown as a badge on the view's tab and included in the
-   * Triggers "All" tab count. Return `undefined` while loading or when
-   * unavailable.
+   * Triggers "All" tab count. Return `undefined` while loading, or `null`
+   * when unavailable (for example when disabled or lacking permission).
    */
-  useCount?: (context: WorkspaceExtensionContext) => number | undefined
+  useCount?: (context: WorkspaceExtensionContext) => number | null | undefined
   Component: ComponentType<WorkspaceExtensionContext>
 }
 
