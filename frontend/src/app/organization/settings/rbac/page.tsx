@@ -8,29 +8,25 @@ import { OrgRbacGroups } from "@/components/organization/org-rbac-groups"
 import { OrgRbacRoles } from "@/components/organization/org-rbac-roles"
 import { OrgRbacScopes } from "@/components/organization/org-rbac-scopes"
 import { OrgRbacUserAssignments } from "@/components/organization/org-rbac-user-assignments"
-import { SettingsPage } from "@/components/settings/settings-layout"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { TableViewSelect } from "@/components/organization/table-view-select"
+import { TablePage } from "@/components/page-toolbar"
 import { useEntitlements } from "@/hooks/use-entitlements"
 
-const RBAC_TABS = [
-  "roles",
-  "groups",
-  "assignments",
-  "scopes",
-  "user-assignments",
+const RBAC_VIEWS = [
+  { value: "roles", label: "Roles" },
+  { value: "groups", label: "Groups" },
+  { value: "assignments", label: "Group assignments" },
+  { value: "user-assignments", label: "User assignments" },
+  { value: "scopes", label: "Scopes" },
 ] as const
 
-type RbacTab = (typeof RBAC_TABS)[number]
-
-function isRbacTab(value: string): value is RbacTab {
-  return RBAC_TABS.some((tab) => tab === value)
-}
+type RbacView = (typeof RBAC_VIEWS)[number]["value"]
 
 export default function RbacSettingsPage() {
   const router = useRouter()
   const { hasEntitlement, isLoading } = useEntitlements()
   const rbacEnabled = hasEntitlement("rbac_addons")
-  const [activeTab, setActiveTab] = useState<RbacTab>("roles")
+  const [view, setView] = useState<RbacView>("roles")
 
   useEffect(() => {
     if (!isLoading && !rbacEnabled) {
@@ -42,74 +38,20 @@ export default function RbacSettingsPage() {
     return <CenteredSpinner />
   }
 
+  const viewSwitcher = (
+    <TableViewSelect value={view} options={RBAC_VIEWS} onChange={setView} />
+  )
   return (
-    <SettingsPage
-      title="Access control"
-      description="Manage roles, groups, and permissions for your organization. Configure fine-grained access control with scopes and assign permissions to users and groups."
-      width="wide"
-    >
-      <Tabs
-        value={activeTab}
-        onValueChange={(v) => {
-          if (isRbacTab(v)) {
-            setActiveTab(v)
-          }
-        }}
-        className="w-full"
-      >
-        <TabsList className="inline-flex h-auto w-auto justify-start gap-0 rounded-none border-b border-border/30 bg-transparent p-0">
-          <TabsTrigger
-            value="roles"
-            className="rounded-none border-b-2 border-transparent px-4 py-2.5 data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none"
-          >
-            Roles
-          </TabsTrigger>
-          <TabsTrigger
-            value="groups"
-            className="rounded-none border-b-2 border-transparent px-4 py-2.5 data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none"
-          >
-            Groups
-          </TabsTrigger>
-          <TabsTrigger
-            value="assignments"
-            className="rounded-none border-b-2 border-transparent px-4 py-2.5 data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none"
-          >
-            Group assignments
-          </TabsTrigger>
-          <TabsTrigger
-            value="user-assignments"
-            className="rounded-none border-b-2 border-transparent px-4 py-2.5 data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none"
-          >
-            User assignments
-          </TabsTrigger>
-          <TabsTrigger
-            value="scopes"
-            className="rounded-none border-b-2 border-transparent px-4 py-2.5 data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none"
-          >
-            Scopes
-          </TabsTrigger>
-        </TabsList>
-
-        <TabsContent value="roles" className="mt-6">
-          <OrgRbacRoles />
-        </TabsContent>
-
-        <TabsContent value="groups" className="mt-6">
-          <OrgRbacGroups />
-        </TabsContent>
-
-        <TabsContent value="assignments" className="mt-6">
-          <OrgRbacAssignments />
-        </TabsContent>
-
-        <TabsContent value="user-assignments" className="mt-6">
-          <OrgRbacUserAssignments />
-        </TabsContent>
-
-        <TabsContent value="scopes" className="mt-6">
-          <OrgRbacScopes />
-        </TabsContent>
-      </Tabs>
-    </SettingsPage>
+    <TablePage>
+      {view === "roles" && <OrgRbacRoles viewSwitcher={viewSwitcher} />}
+      {view === "groups" && <OrgRbacGroups viewSwitcher={viewSwitcher} />}
+      {view === "assignments" && (
+        <OrgRbacAssignments viewSwitcher={viewSwitcher} />
+      )}
+      {view === "user-assignments" && (
+        <OrgRbacUserAssignments viewSwitcher={viewSwitcher} />
+      )}
+      {view === "scopes" && <OrgRbacScopes viewSwitcher={viewSwitcher} />}
+    </TablePage>
   )
 }

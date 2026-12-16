@@ -1964,7 +1964,14 @@ function AgentsCatalogHeader({
 
   return (
     <div className="shrink-0">
-      <PageToolbar actions={<ListCount count={totalCount} label="agents" />}>
+      <PageToolbar
+        actions={
+          <ListCount
+            count={totalCount}
+            label={totalCount === 1 ? "agent" : "agents"}
+          />
+        }
+      >
         <ListHeaderSearch
           placeholder="Search agents..."
           value={searchQuery}
@@ -2330,6 +2337,12 @@ export function AgentsDashboard() {
   }, [presets, matchesQuery, sortBy])
 
   const visibleItems = flatCatalog ? sortedListItems : sortedDirectoryItems
+  const agentCount = flatCatalog
+    ? sortedListItems.length
+    : sortedDirectoryItems.reduce(
+        (total, item) => total + (item.type === "folder" ? item.num_agents : 1),
+        0
+      )
   const isLoading =
     entitlementsLoading ||
     workflowFilterIsLoading ||
@@ -2347,7 +2360,7 @@ export function AgentsDashboard() {
           onSortByChange={setSortBy}
           view={view}
           onViewChange={handleViewChange}
-          totalCount={visibleItems.length}
+          totalCount={agentCount}
           viewSwitchEnabled={organizationEnabled}
           defaultAgentId={defaultAgentId}
           filters={filters}

@@ -150,7 +150,9 @@ test.each(["whole_string", "json"] as const)(
       id: ["example-secret"],
       environment: "staging",
     })
-    expect(screen.getByLabelText("Environment")).toHaveValue("staging")
+    expect(screen.getByRole("textbox", { name: "Environment" })).toHaveValue(
+      "staging"
+    )
     expect(
       screen.getByRole("combobox", { name: "Secret store" })
     ).toHaveTextContent("Original store")

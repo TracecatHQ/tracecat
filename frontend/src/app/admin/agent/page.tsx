@@ -2,15 +2,15 @@
 
 import { useMemo, useState } from "react"
 import { ProviderIcon } from "@/components/icons"
+import { ListHeaderSearch } from "@/components/list-header-search"
 import { CenteredSpinner } from "@/components/loading/spinner"
-import { SettingsPage } from "@/components/settings/settings-layout"
+import { PageToolbar, TablePage } from "@/components/page-toolbar"
 import {
   Accordion,
   AccordionContent,
   AccordionItem,
   AccordionTrigger,
 } from "@/components/ui/accordion"
-import { Input } from "@/components/ui/input"
 import { useAdminPlatformCatalog } from "@/hooks/use-admin"
 
 function getProviderIconId(provider?: string | null): string {
@@ -140,100 +140,90 @@ export default function AdminAgentPage() {
 
   if (error) {
     return (
-      <div className="text-center text-muted-foreground">
+      <div className="p-6 text-center text-sm text-muted-foreground">
         Failed to load platform catalog entries.
       </div>
     )
   }
 
   return (
-    <SettingsPage
-      title="Agent models"
-      description="Review the shared platform model library loaded from the committed catalog snapshot during startup."
-      width="wide"
-    >
-      <section className="space-y-4">
-        <div className="space-y-2">
-          <h3 className="text-lg font-semibold tracking-tight">
-            Platform catalog
-          </h3>
-          <Input
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search models or providers"
-          />
-          <p className="text-xs text-muted-foreground">
-            Showing {loadedModelCount} platform models, grouped by provider and
-            sorted by model name.
-          </p>
-        </div>
-
-        <div className="overflow-hidden rounded-xl border">
-          {providerSections.length ? (
-            <Accordion type="multiple" className="w-full py-2">
-              {providerSections.map((section) => (
-                <AccordionItem
-                  key={section.provider}
-                  value={section.provider}
-                  className="border-none px-5"
-                >
-                  <AccordionTrigger className="py-4 hover:no-underline">
-                    <div className="flex min-w-0 items-center gap-3 text-left">
-                      <ProviderIcon
-                        className="size-6 rounded-sm p-0.5"
-                        providerId={getProviderIconId(section.provider)}
-                      />
-                      <div className="min-w-0 flex-1">
-                        <p className="text-sm font-medium">
-                          {getProviderLabel(section.provider)}
+    <TablePage>
+      <PageToolbar
+        actions={
+          <span className="text-xs text-muted-foreground">
+            {loadedModelCount} models
+          </span>
+        }
+      >
+        <ListHeaderSearch
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="Search models..."
+        />
+      </PageToolbar>
+      {providerSections.length ? (
+        <Accordion type="multiple" className="w-full">
+          {providerSections.map((section) => (
+            <AccordionItem
+              key={section.provider}
+              value={section.provider}
+              className="px-3"
+            >
+              <AccordionTrigger className="py-2.5 hover:no-underline">
+                <div className="flex min-w-0 items-center gap-3 text-left">
+                  <ProviderIcon
+                    className="size-6 rounded-sm p-0.5"
+                    providerId={getProviderIconId(section.provider)}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-medium">
+                      {getProviderLabel(section.provider)}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      {section.models.length} models
+                    </p>
+                  </div>
+                </div>
+              </AccordionTrigger>
+              <AccordionContent className="pt-0">
+                <div className="pb-4">
+                  <div className="hidden grid-cols-[minmax(0,1fr)_88px_88px] gap-4 px-3 py-2 text-xs font-medium text-muted-foreground sm:grid">
+                    <span>Model</span>
+                    <span className="text-right">Context</span>
+                    <span className="text-right">Output</span>
+                  </div>
+                  {section.models.map((model) => (
+                    <div
+                      key={model.id}
+                      className="grid min-w-0 grid-cols-1 gap-2 rounded-md px-3 py-2 transition-colors hover:bg-muted/30 sm:grid-cols-[minmax(0,1fr)_88px_88px] sm:items-center sm:gap-4"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-medium">
+                          {getModelLabel(model)}
                         </p>
-                        <p className="text-xs text-muted-foreground">
-                          {section.models.length} models
+                        <p className="text-xs text-muted-foreground sm:hidden">
+                          {getModelContextLabel(model)} ctx {"·"}{" "}
+                          {getModelOutputLabel(model)} out
                         </p>
                       </div>
+                      <p className="hidden text-right text-xs text-muted-foreground sm:block">
+                        {getModelContextLabel(model)}
+                      </p>
+                      <p className="hidden text-right text-xs text-muted-foreground sm:block">
+                        {getModelOutputLabel(model)}
+                      </p>
                     </div>
-                  </AccordionTrigger>
-                  <AccordionContent className="pt-0">
-                    <div className="pb-4">
-                      <div className="hidden grid-cols-[minmax(0,1fr)_88px_88px] gap-4 px-3 py-2 text-[11px] font-medium uppercase tracking-wide text-muted-foreground sm:grid">
-                        <span>Model</span>
-                        <span className="text-right">Context</span>
-                        <span className="text-right">Output</span>
-                      </div>
-                      {section.models.map((model) => (
-                        <div
-                          key={model.id}
-                          className="grid min-w-0 grid-cols-1 gap-2 rounded-md px-3 py-2 transition-colors hover:bg-muted/30 sm:grid-cols-[minmax(0,1fr)_88px_88px] sm:items-center sm:gap-4"
-                        >
-                          <div className="min-w-0">
-                            <p className="truncate text-sm font-medium">
-                              {getModelLabel(model)}
-                            </p>
-                            <p className="text-xs text-muted-foreground sm:hidden">
-                              {getModelContextLabel(model)} ctx {"·"}{" "}
-                              {getModelOutputLabel(model)} out
-                            </p>
-                          </div>
-                          <p className="hidden text-right text-xs text-muted-foreground sm:block">
-                            {getModelContextLabel(model)}
-                          </p>
-                          <p className="hidden text-right text-xs text-muted-foreground sm:block">
-                            {getModelOutputLabel(model)}
-                          </p>
-                        </div>
-                      ))}
-                    </div>
-                  </AccordionContent>
-                </AccordionItem>
-              ))}
-            </Accordion>
-          ) : (
-            <div className="px-4 py-6 text-sm text-muted-foreground">
-              No platform models matched this search.
-            </div>
-          )}
+                  ))}
+                </div>
+              </AccordionContent>
+            </AccordionItem>
+          ))}
+        </Accordion>
+      ) : (
+        <div className="px-3 py-6 text-sm text-muted-foreground">
+          No platform models matched this search.
         </div>
-      </section>
-    </SettingsPage>
+      )}
+    </TablePage>
   )
 }

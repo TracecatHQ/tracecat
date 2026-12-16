@@ -2,7 +2,7 @@
 
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { AlertNotification } from "@/components/notifications"
-import { SettingsPage } from "@/components/settings/settings-layout"
+import { TablePage } from "@/components/page-toolbar"
 import { WorkspaceMembersTable } from "@/components/workspaces/workspace-members-table"
 import { useWorkspaceDetails } from "@/hooks/use-workspace"
 
@@ -11,26 +11,23 @@ export default function WorkspaceMembersPage() {
   if (workspaceLoading) {
     return <CenteredSpinner />
   }
-  let content = (
-    <AlertNotification level="error" message="Workspace not found." />
-  )
-  if (workspaceError) {
-    content = (
-      <AlertNotification
-        level="error"
-        message="Error loading workspace info."
-      />
+  if (workspaceError || !workspace) {
+    return (
+      <TablePage className="p-4">
+        <AlertNotification
+          level="error"
+          message={
+            workspaceError
+              ? "Error loading workspace info."
+              : "Workspace not found."
+          }
+        />
+      </TablePage>
     )
-  } else if (workspace) {
-    content = <WorkspaceMembersTable workspace={workspace} />
   }
   return (
-    <SettingsPage
-      title="Members"
-      description="People who can access this workspace and their roles."
-      width="wide"
-    >
-      {content}
-    </SettingsPage>
+    <TablePage>
+      <WorkspaceMembersTable workspace={workspace} />
+    </TablePage>
   )
 }

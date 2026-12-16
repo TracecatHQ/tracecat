@@ -2,7 +2,7 @@
 
 import { AdminUsersTable } from "@/components/admin/admin-users-table"
 import { CenteredSpinner } from "@/components/loading/spinner"
-import { SettingsPage } from "@/components/settings/settings-layout"
+import { TablePage } from "@/components/page-toolbar"
 import { useAdminUsers } from "@/hooks/use-admin"
 
 export default function AdminUsersPage() {
@@ -14,19 +14,15 @@ export default function AdminUsersPage() {
 
   if (error) {
     return (
-      <div className="text-center text-muted-foreground">
+      <div className="p-6 text-center text-sm text-muted-foreground">
         Failed to load users
       </div>
     )
   }
 
   return (
-    <SettingsPage
-      title="Users"
-      description="Manage users and superuser access across the platform."
-      width="wide"
-    >
+    <TablePage>
       <AdminUsersTable />
-    </SettingsPage>
+    </TablePage>
   )
 }

@@ -66,7 +66,7 @@ export function DataTablePagination<TData>({
       : serverSide.hasNextPage
         ? "..."
         : currentPageIndex + 1
-    : table.getPageCount()
+    : Math.max(table.getPageCount(), 1)
   const isLoading = isServerSide ? serverSide.isLoading : false
   return (
     <div className="flex items-center justify-between px-2">

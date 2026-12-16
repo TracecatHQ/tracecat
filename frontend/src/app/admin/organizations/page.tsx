@@ -3,7 +3,7 @@
 import { AdminOrganizationsTable } from "@/components/admin/admin-organizations-table"
 import { CreateOrganizationDialog } from "@/components/admin/create-organization-dialog"
 import { CenteredSpinner } from "@/components/loading/spinner"
-import { SettingsPage } from "@/components/settings/settings-layout"
+import { TablePage } from "@/components/page-toolbar"
 import { useAdminOrganizations } from "@/hooks/use-admin"
 import { useAppInfo } from "@/lib/hooks"
 
@@ -18,20 +18,17 @@ export default function AdminOrganizationsPage() {
 
   if (error) {
     return (
-      <div className="text-center text-muted-foreground">
+      <div className="p-6 text-center text-sm text-muted-foreground">
         Failed to load organizations
       </div>
     )
   }
 
   return (
-    <SettingsPage
-      title="Organizations"
-      description="Manage organizations on the platform."
-      width="wide"
-      actions={multiTenantEnabled ? <CreateOrganizationDialog /> : null}
-    >
-      <AdminOrganizationsTable />
-    </SettingsPage>
+    <TablePage>
+      <AdminOrganizationsTable
+        actions={multiTenantEnabled ? <CreateOrganizationDialog /> : null}
+      />
+    </TablePage>
   )
 }

@@ -7,7 +7,7 @@ import { AdminTierOrganizationsPanel } from "@/components/admin/admin-tier-organ
 import { AdminTiersTable } from "@/components/admin/admin-tiers-table"
 import { CreateTierDialog } from "@/components/admin/create-tier-dialog"
 import { CenteredSpinner } from "@/components/loading/spinner"
-import { SettingsPage } from "@/components/settings/settings-layout"
+import { TablePage } from "@/components/page-toolbar"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import {
   useAdminOrganizations,
@@ -68,27 +68,14 @@ export default function AdminTiersPage() {
 
   if (error) {
     return (
-      <div className="text-center text-muted-foreground">
+      <div className="p-6 text-center text-sm text-muted-foreground">
         Failed to load tiers
       </div>
     )
   }
 
   return (
-    <SettingsPage
-      title="Tiers"
-      description="Limits and features each organization gets from its tier."
-      width="wide"
-      actions={<CreateTierDialog />}
-    >
-      <Alert variant="warning">
-        <AlertTriangleIcon className="size-4" />
-        <AlertTitle>Enterprise license required</AlertTitle>
-        <AlertDescription>
-          All tier settings on this page are Enterprise-only and will be gated
-          behind a license key in a future release.
-        </AlertDescription>
-      </Alert>
+    <TablePage>
       <AdminTiersTable
         orgCountByTierId={orgsDataReady ? orgCountByTierId : undefined}
         overrideOrgCountByTierId={
@@ -97,8 +84,19 @@ export default function AdminTiersPage() {
         orgsUnavailable={Boolean(orgsLoadError)}
         selectedTierId={selectedTierId}
         onSelectTierOrgs={handleSelectTierFromTable}
+        actions={<CreateTierDialog />}
+        notice={
+          <Alert variant="warning">
+            <AlertTriangleIcon className="size-4" />
+            <AlertTitle>Enterprise license required</AlertTitle>
+            <AlertDescription>
+              All tier settings on this page are Enterprise-only and will be
+              gated behind a license key in a future release.
+            </AlertDescription>
+          </Alert>
+        }
       />
-      <div ref={orgsPanelRef}>
+      <div ref={orgsPanelRef} className="px-4 py-6">
         <AdminTierOrganizationsPanel
           tiers={tiers ?? []}
           orgSummaries={orgSummaries}
@@ -109,6 +107,6 @@ export default function AdminTiersPage() {
           error={orgsLoadError}
         />
       </div>
-    </SettingsPage>
+    </TablePage>
   )
 }

@@ -1027,6 +1027,12 @@ export function SkillsDashboard({ workspaceId }: { workspaceId: string }) {
   const totalCount = flatCatalog
     ? sortedListItems.length
     : sortedDirectoryItems.length
+  const skillCount = flatCatalog
+    ? sortedListItems.length
+    : sortedDirectoryItems.reduce(
+        (total, item) => total + (item.type === "folder" ? item.num_skills : 1),
+        0
+      )
   const maxPage = flatCatalog
     ? Math.max(Math.ceil(totalCount / limit) - 1, 0)
     : 0
@@ -1106,8 +1112,8 @@ export function SkillsDashboard({ workspaceId }: { workspaceId: string }) {
         view={view}
         onViewChange={handleViewChange}
         viewSwitchEnabled={organizationEnabled}
-        totalCount={totalCount}
-        countLabel="skills"
+        totalCount={skillCount}
+        countLabel={skillCount === 1 ? "skill" : "skills"}
         limit={limit}
         onLimitChange={setLimit}
         hasPreviousPage={safePage > 0}

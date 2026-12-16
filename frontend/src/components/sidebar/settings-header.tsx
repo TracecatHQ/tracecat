@@ -36,7 +36,13 @@ export function SettingsHeader() {
   const { organization } = useOrganization({ enabled: !isPlatform })
   const organizationItems = useOrganizationSettingsNav()
   const platformItems = usePlatformSettingsNav()
-  const crumbs = activeCrumbs(isPlatform ? platformItems : organizationItems)
+  const navCrumbs = activeCrumbs(isPlatform ? platformItems : organizationItems)
+  // Access control is reached from Members and has no sidebar item.
+  const crumbs =
+    navCrumbs.length === 0 &&
+    pathname?.startsWith("/organization/settings/rbac") === true
+      ? [{ label: "Access control" }]
+      : navCrumbs
 
   return (
     <header className="flex h-10 shrink-0 items-center gap-3 border-b px-3">

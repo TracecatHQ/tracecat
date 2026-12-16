@@ -22,6 +22,10 @@ jest.mock("@/hooks/use-forms-access", () => ({
 jest.mock("@/providers/workspace-id", () => ({
   useWorkspaceId: () => "workspace-1",
 }))
+jest.mock("@/components/nav/scope-breadcrumb", () => ({
+  ...jest.requireActual("@/components/nav/scope-breadcrumb"),
+  useWorkspaceBreadcrumbScope: () => ["Org", "Workspace"],
+}))
 jest.mock("@/components/ui/sidebar", () => ({
   SidebarTrigger: () => null,
 }))
@@ -47,7 +51,7 @@ describe("ControlsHeader on the forms list", () => {
 
     render(<ControlsHeader />)
 
-    expect(screen.getByRole("heading", { name: "Forms" })).toBeInTheDocument()
+    expect(screen.getByText("Forms")).toBeInTheDocument()
     expect(Boolean(screen.queryByRole("button", { name: "Create form" }))).toBe(
       shown
     )

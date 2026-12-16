@@ -16,10 +16,8 @@ export default function WorkspaceResponseActionsPage() {
   }
 
   return (
-    <div className="size-full overflow-auto">
-      <div className="flex h-full flex-col">
-        <ResponseActionsDashboard />
-      </div>
+    <div className="flex size-full flex-col overflow-hidden">
+      <ResponseActionsDashboard />
     </div>
   )
 }

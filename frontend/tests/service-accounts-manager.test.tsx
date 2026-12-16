@@ -248,6 +248,27 @@ function renderManager(serviceAccounts: ServiceAccountRead[]) {
   )
 }
 
+/** Picks an option from a toolbar filter select by keyboard. */
+function chooseFilter(filter: string, option: string) {
+  fireEvent.keyDown(screen.getByRole("combobox", { name: filter }), {
+    key: "Enter",
+  })
+  fireEvent.keyDown(screen.getByRole("option", { name: option }), {
+    key: "Enter",
+  })
+}
+
+beforeAll(() => {
+  Object.defineProperty(HTMLElement.prototype, "hasPointerCapture", {
+    configurable: true,
+    value: () => false,
+  })
+  Object.defineProperty(HTMLElement.prototype, "releasePointerCapture", {
+    configurable: true,
+    value: () => undefined,
+  })
+})
+
 describe("ServiceAccountsManager", () => {
   const creator: UserReadMinimal = {
     id: "user-1",
@@ -330,21 +351,21 @@ describe("ServiceAccountsManager", () => {
     expect(screen.queryByText("Charlie bot")).not.toBeInTheDocument()
     expect(mockListApiKeys).not.toHaveBeenCalled()
 
-    fireEvent.click(screen.getByRole("button", { name: "All" }))
+    chooseFilter("Status", "All")
 
     expect(screen.getByText("Bravo bot")).toBeInTheDocument()
     expect(screen.getByText("Charlie bot")).toBeInTheDocument()
-    expect(screen.getAllByText("Active").length).toBeGreaterThan(1)
-    expect(screen.getAllByText("Disabled").length).toBeGreaterThan(1)
-    expect(screen.getAllByText("No active key").length).toBeGreaterThan(1)
+    expect(screen.getByText("Active")).toBeInTheDocument()
+    expect(screen.getByText("Disabled")).toBeInTheDocument()
+    expect(screen.getByText("No active key")).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole("button", { name: "Disabled" }))
+    chooseFilter("Status", "Disabled")
 
     expect(screen.queryByText("Alpha bot")).not.toBeInTheDocument()
     expect(screen.getByText("Bravo bot")).toBeInTheDocument()
     expect(screen.queryByText("Charlie bot")).not.toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole("button", { name: "All" }))
+    chooseFilter("Status", "All")
     fireEvent.click(screen.getByRole("button", { name: /Alpha bot/i }))
 
     await waitFor(() => {

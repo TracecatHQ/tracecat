@@ -211,6 +211,8 @@ interface PageConfig {
   title: string | ReactNode
   /** The page a string `title` is a subpage of, shown before it. */
   parent?: ScopeCrumb
+  /** Further ancestors of a string `title`, shown between `parent` and it. */
+  ancestors?: ScopeCrumb[]
   actions?: ReactNode
   /**
    * Browser tab title. Defaults to `title` when it is a string; pages whose
@@ -2367,6 +2369,15 @@ function getPageConfig(
   const pagePath = pathname.replace(basePath, "") || "/"
 
   // Match routes and return appropriate config
+  if (pagePath === "/workflows/tags") {
+    return {
+      title: "Tags",
+      parent: { label: "Workflows", href: `${basePath}/workflows` },
+      documentTitle: formatDocumentTitle("Workflows", "Tags"),
+      actions: <WorkflowsActions />,
+    }
+  }
+
   if (pagePath === "/" || pagePath.startsWith("/workflows")) {
     const workflowView =
       searchParams?.get("view") === "list" ? "list" : "folders"
@@ -2407,7 +2418,8 @@ function getPageConfig(
     // Tags page
     if (pagePath === "/agents/tags") {
       return {
-        title: "Agents",
+        title: "Tags",
+        parent: { label: "Agents", href: `${basePath}/agents` },
         documentTitle: formatDocumentTitle("Agents", "Tags"),
         actions: <AgentsActions />,
       }
@@ -2465,12 +2477,8 @@ function getPageConfig(
     const caseSettingsPage = CASE_SETTINGS_PAGE_TITLES[pagePath]
     if (caseSettingsPage) {
       return {
-        // Tags is a tab of the cases list; the rest are sidebar pages.
-        title: pagePath === "/cases/tags" ? "Cases" : caseSettingsPage,
-        parent:
-          pagePath === "/cases/tags"
-            ? undefined
-            : { label: "Cases", href: `${basePath}/cases` },
+        title: caseSettingsPage,
+        parent: { label: "Cases", href: `${basePath}/cases` },
         documentTitle: formatDocumentTitle("Cases", caseSettingsPage),
         actions: <CasesActions />,
       }
@@ -2521,6 +2529,29 @@ function getPageConfig(
       }
     }
 
+    const tableFolderSegments = (searchParams?.get("path") ?? "/")
+      .split("/")
+      .filter(Boolean)
+    const tableFolderCrumbs = tableFolderSegments.map((segment, index) => ({
+      label: segment,
+      href: `${basePath}/tables?path=${encodeURIComponent(
+        `/${tableFolderSegments.slice(0, index + 1).join("/")}/`
+      )}`,
+    }))
+    const currentTableFolder = tableFolderCrumbs.at(-1)
+    if (currentTableFolder) {
+      return {
+        title: currentTableFolder.label,
+        parent: { label: "Tables", href: `${basePath}/tables` },
+        ancestors: tableFolderCrumbs.slice(0, -1),
+        documentTitle: folderDocumentTitle(
+          "Tables",
+          searchParams?.get("path") ?? null
+        ),
+        actions: <TablesActions />,
+      }
+    }
+
     return {
       title: "Tables",
       documentTitle: folderDocumentTitle(
@@ -2554,7 +2585,8 @@ function getPageConfig(
   if (pagePath.startsWith("/skills")) {
     if (pagePath === "/skills/tags") {
       return {
-        title: "Skills",
+        title: "Tags",
+        parent: { label: "Skills", href: `${basePath}/skills` },
         documentTitle: formatDocumentTitle("Skills", "Tags"),
         actions: <SkillsActions />,
       }
@@ -2795,6 +2827,7 @@ export function ControlsHeader({ onToggleChat }: ControlsHeaderProps = {}) {
         scope={scope}
         crumbs={[
           ...(pageConfig.parent ? [pageConfig.parent] : []),
+          ...(pageConfig.ancestors ?? []),
           { label: pageConfig.title },
         ]}
       />

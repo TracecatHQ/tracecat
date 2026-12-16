@@ -1,16 +1,12 @@
 "use client"
 
 import { OrgSettingsDomains } from "@/components/organization/org-settings-domains"
-import { SettingsPage } from "@/components/settings/settings-layout"
+import { TablePage } from "@/components/page-toolbar"
 
 export default function DomainsSettingsPage() {
   return (
-    <SettingsPage
-      title="Domains"
-      description="View domains currently assigned to your organization."
-      width="wide"
-    >
+    <TablePage>
       <OrgSettingsDomains />
-    </SettingsPage>
+    </TablePage>
   )
 }

@@ -186,50 +186,6 @@ function folderPathHref(workspaceId: string, path: string) {
   return path === "/" ? base : `${base}?path=${encodeURIComponent(path)}`
 }
 
-function TableFolderBreadcrumb({
-  path,
-  onNavigate,
-}: {
-  path: string
-  onNavigate: (path: string) => void
-}) {
-  const segments = path.split("/").filter(Boolean)
-  return (
-    <nav
-      aria-label="Folder path"
-      className="flex items-center gap-1 border-b border-border/50 px-4 py-2 text-xs text-muted-foreground"
-    >
-      <button
-        type="button"
-        className="hover:text-foreground"
-        onClick={() => onNavigate("/")}
-      >
-        Tables
-      </button>
-      {segments.map((segment, index) => {
-        const segmentPath = `/${segments.slice(0, index + 1).join("/")}/`
-        const isLast = index === segments.length - 1
-        return (
-          <span key={segmentPath} className="flex items-center gap-1">
-            <ChevronRight className="size-3" />
-            {isLast ? (
-              <span className="text-foreground">{segment}</span>
-            ) : (
-              <button
-                type="button"
-                className="hover:text-foreground"
-                onClick={() => onNavigate(segmentPath)}
-              >
-                {segment}
-              </button>
-            )}
-          </span>
-        )
-      })}
-    </nav>
-  )
-}
-
 function TableFolderRow({
   folder,
   onOpen,
@@ -500,6 +456,10 @@ export function TablesDashboard() {
   }
 
   const isEmpty = folderItems.length === 0 && tableItems.length === 0
+  const tableCount = folderItems.reduce(
+    (total, folder) => total + folder.num_tables,
+    tableItems.length
+  )
   const isDefaultSort =
     sortBy.field === DEFAULT_TABLES_SORT.field &&
     sortBy.direction === DEFAULT_TABLES_SORT.direction
@@ -557,7 +517,7 @@ export function TablesDashboard() {
         <PageToolbar
           actions={
             <span className="text-xs text-muted-foreground">
-              {tableItems.length} tables
+              {tableCount} {tableCount === 1 ? "table" : "tables"}
             </span>
           }
         >
@@ -582,12 +542,6 @@ export function TablesDashboard() {
             />
           ) : null}
         </PageFilterBar>
-        {!hasActiveSearch && currentPath !== "/" ? (
-          <TableFolderBreadcrumb
-            path={currentPath}
-            onNavigate={navigateToFolder}
-          />
-        ) : null}
 
         <div className="min-h-0 flex-1 overflow-auto">
           {isEmpty ? (

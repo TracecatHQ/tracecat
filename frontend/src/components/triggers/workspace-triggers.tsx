@@ -381,6 +381,9 @@ export function WorkspaceTriggers() {
     tab !== "form" && isPlaceholderData && triggers.length === 0
   const showFormsError = (tab === "all" || tab === "form") && forms.error
   const noRows = shownTriggers.length === 0 && shownForms.length === 0
+  const shownCount = shownTriggers.length + shownForms.length
+  // More pages are loaded on demand, so the count is a lower bound until then.
+  const hasMoreTriggers = hasNextPage && tab !== "form"
   // Nothing listed with no filter on: the workspace has no triggers yet.
   const workspaceEmpty =
     tab === "all" &&
@@ -584,7 +587,15 @@ export function WorkspaceTriggers() {
         </div>
       ) : (
         <>
-          <PageToolbar>
+          <PageToolbar
+            actions={
+              <span className="whitespace-nowrap text-xs text-muted-foreground">
+                {shownCount}
+                {hasMoreTriggers ? "+" : ""}{" "}
+                {shownCount === 1 ? "trigger" : "triggers"}
+              </span>
+            }
+          >
             <ListHeaderSearch
               placeholder="Search triggers..."
               // The API's limit; a longer search would only be refused.

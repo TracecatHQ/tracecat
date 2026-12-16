@@ -190,6 +190,27 @@ function mockAccess(users: MCPAccessUserRead[]) {
   })
 }
 
+/** Picks an option from a toolbar filter select by keyboard. */
+function chooseFilter(filter: string, option: string) {
+  fireEvent.keyDown(screen.getByRole("combobox", { name: filter }), {
+    key: "Enter",
+  })
+  fireEvent.keyDown(screen.getByRole("option", { name: option }), {
+    key: "Enter",
+  })
+}
+
+beforeAll(() => {
+  Object.defineProperty(HTMLElement.prototype, "hasPointerCapture", {
+    configurable: true,
+    value: () => false,
+  })
+  Object.defineProperty(HTMLElement.prototype, "releasePointerCapture", {
+    configurable: true,
+    value: () => undefined,
+  })
+})
+
 describe("WorkspaceMcpAccess", () => {
   beforeEach(() => {
     jest.clearAllMocks()
@@ -206,8 +227,8 @@ describe("WorkspaceMcpAccess", () => {
       credentialType: undefined,
     })
 
-    fireEvent.click(screen.getByRole("button", { name: "OAuth" }))
-    fireEvent.click(screen.getByRole("button", { name: "All" }))
+    chooseFilter("Auth", "OAuth")
+    chooseFilter("Status", "All")
 
     expect(mockUseWorkspaceMcpAccess).toHaveBeenLastCalledWith("ws-1", {
       status: undefined,

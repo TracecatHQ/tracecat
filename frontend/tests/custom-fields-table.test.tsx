@@ -57,8 +57,6 @@ describe("CustomFieldsTable", () => {
         .slice(0, 3)
         .map((header) => header.textContent)
     ).toEqual(["Field name", "Data type", "Reference"])
-    expect(
-      screen.getByPlaceholderText("Filter fields by name...")
-    ).toBeInTheDocument()
+    expect(screen.getByPlaceholderText("Search fields...")).toBeInTheDocument()
   })
 })
