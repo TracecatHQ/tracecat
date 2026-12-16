@@ -659,6 +659,56 @@
   Remove a case tag association from a case.
 </ResponseField>
 
+<ResponseField name="get_subscription" type="tool">
+  Get your subscription to a case, workflow or agent preset.
+
+  `state` is `subscribed`, `muted`, or null when you have neither followed nor muted the resource. Needs the resource type's read scope.
+</ResponseField>
+
+<ResponseField name="set_subscription" type="tool">
+  Subscribe to, or mute, a case, workflow or agent preset as yourself.
+
+  `subscribed` follows the resource. `muted` stops notifications sent to its subscribers and keeps automatic subscriptions from turning back on. Either can be changed again later. Needs the resource type's read scope.
+</ResponseField>
+
+<ResponseField name="list_subscribers" type="tool">
+  List the users subscribed to a case, workflow or agent preset.
+
+  Returns `user_id`, `reason` and `created_at` per subscriber, oldest first. Muted users are not listed. Needs the resource type's read scope.
+</ResponseField>
+
+<ResponseField name="list_notifications" type="tool">
+  List your notifications across the organization's workspaces, newest first.
+</ResponseField>
+
+<ResponseField name="get_unread_notification_count" type="tool">
+  Count your unread notifications.
+</ResponseField>
+
+<ResponseField name="update_notifications" type="tool">
+  Mark notifications read or unread, or archive or restore them.
+
+  Every listed notification gets the given `read` and `archived` values, all or none. Archiving can be undone with `archived=false`.
+</ResponseField>
+
+<ResponseField name="mark_all_notifications_read" type="tool">
+  Mark every unread notification in your inbox read.
+</ResponseField>
+
+<ResponseField name="get_notification_preferences" type="tool">
+  List every notification type and whether you receive it.
+</ResponseField>
+
+<ResponseField name="set_notification_preference" type="tool">
+  Turn one notification type on or off for yourself.
+</ResponseField>
+
+<ResponseField name="send_notification" type="tool">
+  Send an in-app notification to workspace members.
+
+  Set either `user_ids` or `to_workspace`. Sending to every member needs the `notification:broadcast` scope; any message needs `workspace:read`. Each sender may send 30 messages per minute in a workspace.
+</ResponseField>
+
 <ResponseField name="list_case_fields" type="tool">
   List case field definitions in a workspace.
 

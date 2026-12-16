@@ -48,6 +48,9 @@ jest.mock("@/components/auth/scope-guard", () => ({
 }))
 
 let mockFormsAccess = "loading"
+jest.mock("@/components/notifications/inbox-nav-item", () => ({
+  InboxNavItem: () => null,
+}))
 jest.mock("@/hooks/use-forms-access", () => ({
   useFormsAccess: () => mockFormsAccess,
 }))

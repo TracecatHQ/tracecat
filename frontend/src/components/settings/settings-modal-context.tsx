@@ -7,6 +7,7 @@ export type SettingsSection =
   | "appearance"
   | "security"
   | "linked-accounts"
+  | "notifications"
   | "workspace-general"
   | "workspace-runtime"
   | "workspace-cases"

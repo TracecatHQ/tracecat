@@ -88,6 +88,13 @@ const registryActions: RegistryActionReadMinimal[] = [
     namespace: "core.ssh",
   }),
   createRegistryAction({
+    action: "core.notifications.send",
+    default_title: "Send notification",
+    description: "",
+    display_group: "Notifications",
+    namespace: "core.notifications",
+  }),
+  createRegistryAction({
     action: "tools.ansible.run_playbook",
     default_title: "Run Ansible playbook",
     description: "",
@@ -116,7 +123,7 @@ describe("CanvasToolbar", () => {
     jest.clearAllMocks()
   })
 
-  it("shows SSH actions in Core and loop actions in Workflow", () => {
+  it("shows SSH and notification actions in Core and loop actions in Workflow", () => {
     render(<CanvasToolbar onAddAction={jest.fn()} />)
 
     const toolbarButtons = screen.getAllByRole("button")
@@ -125,6 +132,7 @@ describe("CanvasToolbar", () => {
     expect(screen.queryByText("Loop start")).not.toBeInTheDocument()
     expect(screen.queryByText("Loop end")).not.toBeInTheDocument()
     expect(screen.getByText("Execute SSH command")).toBeInTheDocument()
+    expect(screen.getByText("Send notification")).toBeInTheDocument()
 
     fireEvent.click(toolbarButtons[3])
     expect(screen.getByText("Loop start")).toBeInTheDocument()

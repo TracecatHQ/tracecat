@@ -131,6 +131,7 @@ const CORE_TOP = [
   "core.http_poll",
   "core.ssh.execute_command",
   "core.send_email_smtp",
+  "core.notifications.send",
   "core.grpc.request",
 ]
 const WORKFLOW_TOP = [
@@ -221,6 +222,7 @@ function isCoreAction(action: RegistryActionReadMinimal): boolean {
   if (action.action === "core.transform.reshape") return true
   if (action.action === "core.require") return true
   if (action.action === "core.send_email_smtp") return true
+  if (action.action === "core.notifications.send") return true
   if (action.action.startsWith("core.http_")) return true
   if (matchesNamespace(action.namespace, "core.script")) return true
   if (matchesNamespace(action.namespace, "core.grpc")) return true
