@@ -57,7 +57,16 @@ own embedded collection truncation behavior below.
   patch and lists the known refs. Numeric paths still work, but the server
   re-sorts actions by ref on save.
 - Both `validate_only` and applied `edit_workflow` responses include
-  `actions: [{index, ref}]` in post-save order.
+  `actions: [{index, ref}]` in post-save order, the resulting
+  `draft_revision`, and `applied` (false for `validate_only`).
+- `get_workflow`, `get_workflow_action`, and `list_workflow_actions` declare
+  the workflow DSL parts of their results (`draft_document`, `action`,
+  `layout`, `entrypoint`) as free-form objects in the output schema; the
+  returned data is unchanged.
+- Workflow tools do not echo `workspace_id`, `workflow_id`, or a prose
+  `message`. `update_workflow` returns `{id, mode}`; the folder rename, move,
+  and delete tools return `{folder_id, path}`; `move_workflows` returns
+  `moved_workflows` (or `movable_workflows` for `dry_run`) and `errors`.
 - Call `get_workflow_graph` before adding or editing `run_if`, `depends_on`,
   or joins. It returns a Mermaid `flowchart TD` with refs, action types, loops,
   joins, and conditions (no `args`), plus a per-action `gated_by` list of

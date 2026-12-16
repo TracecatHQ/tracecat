@@ -345,7 +345,6 @@ from tracecat.mcp.schemas import (
     WorkflowActionRunsResponse,
     WorkflowActionSummary,
     WorkflowEditDocument,
-    WorkflowEditResponse,
     WorkflowGraphResponse,
     WorkflowLayout,
     WorkflowYamlPayload,
@@ -424,7 +423,6 @@ from tracecat.tables.service import TablesService
 from tracecat.tags.schemas import TagCreate, TagRead, TagUpdate
 from tracecat.tags.service import TagsService
 from tracecat.tiers.enums import Entitlement
-from tracecat.tiers.schemas import OrganizationLimitsRead
 from tracecat.tiers.service import OrgLimitsService
 from tracecat.triggers.dependencies import TRIGGERS_ENTITLEMENT
 from tracecat.triggers.enums import (
@@ -932,8 +930,7 @@ class CaseDropdownOptionInput(BaseModel):
 
 
 class WorkspaceSummaryResponse(BaseModel):
-    """Workspace visible to the MCP caller."""
-
+    # Workspace visible to the MCP caller.
     id: uuid.UUID
     name: str
     org_id: uuid.UUID
@@ -941,15 +938,10 @@ class WorkspaceSummaryResponse(BaseModel):
 
 
 class WorkspaceAttachmentTypesResponse(BaseModel):
-    """Attachment file types allowed in a workspace."""
-
-    workspace_id: uuid.UUID
-    allowed_extensions: list[str] | None = Field(
-        description="Workspace override, or null when using system defaults."
-    )
-    allowed_mime_types: list[str] | None = Field(
-        description="Workspace override, or null when using system defaults."
-    )
+    # Attachment file types allowed in a workspace.
+    # ``allowed_*`` is the workspace override, null when system defaults apply.
+    allowed_extensions: list[str] | None
+    allowed_mime_types: list[str] | None
     effective_allowed_extensions: list[str]
     effective_allowed_mime_types: list[str]
 
@@ -1011,15 +1003,13 @@ class MCPValidationErrorPayload(TypedDict, total=False):
 
 
 class WorkflowSummaryResponse(BaseModel):
-    """Compact workflow metadata returned by create/get/list tools."""
-
+    # Workflow summary returned by ``create_workflow`` and ``list_workflows``.
     id: WorkflowUUID
-    title: str | None = None
-    description: str | None = None
-    status: str | None = None
+    title: str
+    description: str
+    status: str
     version: int | None = None
     alias: str | None = None
-    entrypoint: str | None = None
     latest_definition_version: int | None = None
 
 
@@ -1036,11 +1026,19 @@ class InlineWorkflowDefinitionResponse(BaseModel):
         return super().model_dump(*args, **kwargs)
 
 
-class WorkflowMetadataResponse(WorkflowSummaryResponse):
-    """Workflow metadata, optionally with inline definition data."""
-
-    draft_revision: str | None = None
-    draft_document: WorkflowEditDocument | None = None
+class WorkflowMetadataResponse(BaseModel):
+    # Workflow metadata and draft, optionally with inline definition YAML.
+    id: WorkflowUUID
+    title: str
+    description: str
+    status: str
+    version: int | None
+    alias: str | None
+    entrypoint: str | None
+    draft_revision: str
+    # Typed in Python; declared as a free-form object so the tool's output
+    # schema does not inline the whole workflow DSL.
+    draft_document: Annotated[WorkflowEditDocument, WithJsonSchema({"type": "object"})]
     definition_transport: Literal["inline", "too_large"] | None = None
     definition_size_bytes: int | None = None
     inline_limit_bytes: int | None = None
@@ -1052,24 +1050,21 @@ class WorkflowMetadataResponse(WorkflowSummaryResponse):
 
 
 class WorkflowUpdateResponse(BaseModel):
-    """Workflow update confirmation."""
-
-    message: str
-    mode: str
+    # Workflow update confirmation.
+    id: WorkflowUUID
+    mode: Literal["metadata", "patch", "replace"]
 
 
 class WorkflowFolderCreatedResponse(BaseModel):
-    """Created workflow folder response."""
-
-    path: str
+    # Created workflow folder response.
     folder_id: uuid.UUID
+    path: str
     created_paths: list[str]
     already_existed: bool
 
 
 class WorkflowTreeFolderItem(BaseModel):
-    """Folder item in the workflow tree response."""
-
+    # Folder item in the workflow tree response.
     type: Literal["folder"]
     path: str
     name: str
@@ -1077,8 +1072,7 @@ class WorkflowTreeFolderItem(BaseModel):
 
 
 class WorkflowTreeWorkflowItem(BaseModel):
-    """Workflow item in the workflow tree response."""
-
+    # Workflow item in the workflow tree response.
     type: Literal["workflow"]
     workflow_id: WorkflowIDShort
     title: str
@@ -1093,33 +1087,24 @@ WorkflowTreeItem = WorkflowTreeFolderItem | WorkflowTreeWorkflowItem
 
 
 class WorkflowTreeResponse(MCPPaginatedResponse[WorkflowTreeItem]):
-    """Paginated workflow tree response."""
-
-    root_path: str
-    depth: int | Literal["unlimited"]
+    # Paginated workflow tree response.
+    pass
 
 
 class WorkflowMoveItem(BaseModel):
-    """Workflow move candidate/result item."""
-
+    # Workflow move candidate/result item.
     workflow_id: WorkflowUUID
     title: str
 
 
 class WorkflowMoveError(BaseModel):
-    """Per-workflow move error."""
-
-    workflow_id: WorkflowUUID | str
+    # Per-workflow move error.
+    workflow_id: str
     error: str
 
 
 class WorkflowMoveResponse(BaseModel):
-    """Bulk workflow move response."""
-
-    destination_path: str
-    requested_count: int
-    moved_count: int | None = None
-    movable_count: int | None = None
+    # Bulk workflow move response.
     moved_workflows: list[WorkflowMoveItem] = Field(default_factory=list)
     movable_workflows: list[WorkflowMoveItem] = Field(default_factory=list)
     errors: list[WorkflowMoveError] = Field(default_factory=list)
@@ -4192,16 +4177,19 @@ def _serialize_temporal_exception(error: BaseException) -> dict[str, Any]:
     return payload
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_workspaces(
-    limit: int = config.TRACECAT__LIMIT_DEFAULT,
-    cursor: str | None = None,
+    limit: Annotated[int, Field(description="Page size, at most 200.")] = (
+        config.TRACECAT__LIMIT_DEFAULT
+    ),
+    cursor: Annotated[
+        str | None, Field(description="`next_cursor` from a previous call.")
+    ] = None,
 ) -> MCPPaginatedResponse[WorkspaceSummaryResponse]:
-    """List all workspaces accessible to the authenticated user.
+    """List the workspaces the caller can access, each with its organization.
 
-    Returns paginated workspace summaries including workspace id/name and the
-    owning org_id/org_slug. Multi-org users may receive workspaces from more
-    than one organization in a single response.
+    Call this first: most tools take a `workspace_id` from this list. Results
+    can span several organizations.
     """
     try:
         workspaces = [
@@ -4226,47 +4214,66 @@ async def list_workspaces(
         raise ToolError(f"Failed to list workspaces: {e}") from None
 
 
-@mcp.tool()
-async def get_platform_version(workspace_id: uuid.UUID) -> AppVersionRead:
-    """Read the running Tracecat platform version and build details.
+@mcp.tool(annotations=_READ_ONLY)
+async def get_platform_version(
+    workspace_id: Annotated[
+        uuid.UUID, Field(description="Any workspace the caller can access.")
+    ],
+) -> AppVersionRead:
+    """Get the running Tracecat version, Git commit, and build time.
 
-    Read-only. Returns the same JSON as `GET /version`: `version` (the release
-    tag or build-stamped version, falling back to the package version),
-    `commit` (Git SHA, or null when unavailable) and `built_at` (ISO 8601 UTC
-    build time, or null when unavailable). Needs access to the workspace and no
-    extra scope.
-
-    Args:
-        workspace_id: Any workspace the caller can access (see list_workspaces).
+    `commit` and `built_at` are null when the build did not record them.
     """
     await _resolve_workspace_role(workspace_id)
     return get_app_version_info()
 
 
-@mcp.tool()
+class ConcurrencyLimitItem(BaseModel):
+    # One concurrency limit, e.g. ``max_concurrent_actions``.
+    name: str
+    limit: int | None
+    in_use: int | None
+    observed_at: datetime | None
+
+
+class ConcurrencyLimitsResponse(BaseModel):
+    concurrency: list[ConcurrencyLimitItem]
+
+
+@mcp.tool(annotations=_READ_ONLY)
 async def get_concurrency_limits(
-    org_id: uuid.UUID | None = None,
-) -> OrganizationLimitsRead:
-    """Read the organization's concurrency limits and observed usage.
+    org_id: Annotated[
+        uuid.UUID | None,
+        Field(
+            description=(
+                "Required when the connection spans several organizations; "
+                "use an `org_id` from list_workspaces."
+            )
+        ),
+    ] = None,
+) -> ConcurrencyLimitsResponse:
+    """Get the organization's concurrency limits and their current usage.
 
-    Read-only. Limits are set by the Tracecat platform, not by the
-    organization. Requires the `org:read` scope.
-
-    Returns JSON with a `concurrency` array. Each entry has `name` (the limit,
-    such as `max_concurrent_actions`), `limit` (null means unlimited), `in_use`
-    (null means usage is unknown, not zero) and `observed_at` (when usage was
-    read).
-
-    Args:
-        org_id: Organization ID. Required when the connection covers more than
-            one organization; use the org_id values returned by
-            list_workspaces. May be omitted for single-org connections.
+    Limits are set by the Tracecat platform and cannot be changed through MCP.
+    `limit` null means unlimited; `in_use` null means usage is unknown, not
+    zero. Requires the `org:read` scope.
     """
     try:
         role = await _resolve_org_role(org_id)
         _role_organization_id(role)
         async with get_async_session_context_manager() as session:
-            return await OrgLimitsService(session, role=role).get_limits()
+            limits = await OrgLimitsService(session, role=role).get_limits()
+        return ConcurrencyLimitsResponse(
+            concurrency=[
+                ConcurrencyLimitItem(
+                    name=item.name,
+                    limit=item.limit,
+                    in_use=item.in_use,
+                    observed_at=item.observed_at,
+                )
+                for item in limits.concurrency
+            ]
+        )
     except ToolError:
         raise
     except ScopeDeniedError as e:
@@ -4277,33 +4284,39 @@ async def get_concurrency_limits(
         raise ToolError(f"Failed to get concurrency limits: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def update_workspace_attachment_types(
     workspace_id: uuid.UUID,
-    allowed_extensions: list[str] | None = None,
-    allowed_mime_types: list[str] | None = None,
+    allowed_extensions: Annotated[
+        list[str] | None,
+        Field(
+            description=(
+                'E.g. `[".pdf", ".zip"]`. Values are lowercased and a missing '
+                "leading dot is added."
+            )
+        ),
+    ] = None,
+    allowed_mime_types: Annotated[
+        list[str] | None,
+        Field(
+            description=(
+                'E.g. `["application/pdf"]`. Wildcards such as `image/*` are '
+                "not supported."
+            )
+        ),
+    ] = None,
 ) -> WorkspaceAttachmentTypesResponse:
-    """Configure which file extensions and MIME types case attachments may use.
+    """Read or replace the file types allowed for case attachments in a workspace.
 
-    A list replaces the workspace's current allowlist; it does not append. To
-    add or remove one entry, call this tool without arguments first, edit the
-    returned effective list, and pass the full list back. An empty list clears
-    the workspace override so the system defaults apply again. Omitted
-    arguments are left unchanged, and calling with no arguments only reads the
-    current settings. An upload must match both an allowed extension and an
-    allowed MIME type, so update both lists together when adding a file type.
-    Changing settings requires the `workspace:update` scope.
+    With no lists it only reads the settings (`workspace:read`). A list
+    replaces that allowlist rather than appending (`workspace:update`): to add
+    or remove one entry, read first, then pass the full edited list. An empty
+    list clears the workspace override so system defaults apply; an omitted
+    list is left unchanged. An upload must match both an allowed extension and
+    an allowed MIME type, so update both lists together.
 
-    Args:
-        workspace_id: The workspace ID.
-        allowed_extensions: File extensions such as `[".pdf", ".zip"]`. A
-            missing leading dot is added and values are lowercased.
-        allowed_mime_types: MIME types such as
-            `["application/pdf", "application/zip"]`. Wildcards like
-            `image/*` are not supported.
-
-    Returns the workspace override (null when using system defaults) and the
-    effective allowlists for extensions and MIME types.
+    `allowed_*` is the workspace override (null when using system defaults);
+    `effective_*` is what uploads are checked against.
     """
     try:
         workspace_id, role = await _resolve_workspace_role(workspace_id)
@@ -4322,7 +4335,10 @@ async def update_workspace_attachment_types(
             service = WorkspaceService(session, role=role)
             workspace = await service.get_workspace(workspace_id)
             if workspace is None:
-                raise ToolError(f"Workspace {workspace_id} not found")
+                raise ToolError(
+                    f"Workspace {workspace_id} not found. Use list_workspaces "
+                    "to find accessible workspace IDs."
+                )
             if settings_update:
                 workspace = await service.update_workspace(
                     workspace,
@@ -4332,7 +4348,6 @@ async def update_workspace_attachment_types(
                 )
             settings = WorkspaceSettingsRead.model_validate(workspace.settings or {})
         return WorkspaceAttachmentTypesResponse(
-            workspace_id=workspace_id,
             allowed_extensions=settings.allowed_attachment_extensions,
             allowed_mime_types=settings.allowed_attachment_mime_types,
             effective_allowed_extensions=settings.effective_allowed_attachment_extensions,
@@ -4350,24 +4365,29 @@ async def update_workspace_attachment_types(
         raise ToolError(f"Failed to update workspace attachment types: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ADDITIVE)
 async def create_workflow(
     workspace_id: uuid.UUID,
-    title: str,
-    description: str = "",
-    definition_yaml: str | None = None,
+    title: Annotated[str, Field(description="3-100 characters.")],
+    description: Annotated[str, Field(description="Up to 1000 characters.")] = "",
+    definition_yaml: Annotated[
+        str | None,
+        Field(
+            description=(
+                "Workflow YAML with top-level `definition` and optional "
+                "`layout`, `schedules`, and `case_trigger`. Must fit the MCP "
+                "input size limit."
+            )
+        ),
+    ] = None,
 ) -> WorkflowSummaryResponse:
-    """Create a new workflow in a workspace.
+    """Create a workflow, empty or from inline YAML.
 
-    Args:
-        workspace_id: The workspace ID (from list_workspaces).
-        title: Workflow title (3-100 characters).
-        description: Optional workflow description (up to 1000 characters).
-        definition_yaml: Optional inline workflow YAML up to the MCP input limit.
-            The canvas is auto-formatted from `definition.actions`; any
-            `layout` action or trigger positions are ignored.
-
-    Returns JSON with the new workflow's id, title, description, and status.
+    Pass `definition_yaml` to create the actions in the same call; without it
+    the workflow is empty and you add actions with `edit_workflow`, using the
+    `draft_revision` from `get_workflow`. The canvas is laid out
+    automatically, so `layout` positions in the YAML are ignored. The workflow
+    starts offline and unpublished. Requires the `workflow:create` scope.
     """
 
     try:
@@ -4393,6 +4413,8 @@ async def create_workflow(
             title=workflow.title,
             description=workflow.description,
             status=workflow.status,
+            version=workflow.version,
+            alias=workflow.alias,
         )
     except WorkflowEditError as e:
         raise _workflow_edit_error_to_tool_error(e) from e
@@ -4405,21 +4427,34 @@ async def create_workflow(
         raise ToolError(f"Failed to create workflow: {e}") from None
 
 
-@mcp.tool()
+def _workflow_not_found_message(workflow_id: WorkflowUUID) -> str:
+    return f"Workflow {workflow_id} not found. Use list_workflows to find workflow IDs."
+
+
+@mcp.tool(annotations=_READ_ONLY)
 async def get_workflow(
     workspace_id: uuid.UUID,
     workflow_id: MCPWorkflowUUID,
-    include_definition_yaml: bool = False,
+    include_definition_yaml: Annotated[
+        bool,
+        Field(
+            description=(
+                "Also return the draft as YAML in `definition_yaml` when it "
+                "fits the inline limit; otherwise `definition_transport` is "
+                "`too_large`."
+            )
+        ),
+    ] = False,
 ) -> WorkflowMetadataResponse:
-    """Get metadata for a specific workflow.
+    """Get a workflow's metadata and its full draft for editing.
 
-    Args:
-        workspace_id: The workspace ID.
-        workflow_id: The workflow ID (short or full format).
-        include_definition_yaml: When true, include inline YAML if small enough.
-
-    Returns JSON with workflow metadata. Use include_definition_yaml for small
-    inline YAML payloads or draft_document with edit_workflow for targeted edits.
+    `draft_document` holds `metadata`, `definition` (entrypoint, actions,
+    config, returns), `layout`, `schedules`, and `case_trigger`; these are the
+    roots of `edit_workflow` patch paths, and `draft_revision` is its
+    `base_revision`. On large workflows prefer `list_workflow_actions` and
+    `get_workflow_action`, which return the same revision without every
+    action's `args`. `version` is the latest published version, null if never
+    published.
     """
 
     try:
@@ -4428,7 +4463,7 @@ async def get_workflow(
         async with WorkflowsManagementService.with_session(role=role) as svc:
             workflow = await svc.get_workflow(workflow_id)
             if not workflow:
-                raise ToolError(f"Workflow {workflow_id} not found")
+                raise ToolError(_workflow_not_found_message(workflow_id))
             draft_document = build_workflow_edit_document(workflow)
             payload = WorkflowMetadataResponse(
                 id=WorkflowUUID.new(workflow.id),
@@ -4484,32 +4519,23 @@ async def _load_workflow_edit_document(
     async with WorkflowsManagementService.with_session(role=role) as svc:
         workflow = await svc.get_workflow(wf_id)
         if not workflow:
-            raise ToolError(f"Workflow {wf_id} not found")
+            raise ToolError(_workflow_not_found_message(wf_id))
         return wf_id, build_workflow_edit_document(workflow)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_workflow_actions(
     workspace_id: uuid.UUID,
     workflow_id: MCPWorkflowUUID,
 ) -> WorkflowActionListResponse:
-    """List the actions in a draft workflow as a compact index-and-ref table.
+    """List a draft workflow's actions as compact rows without `args`.
 
-    Use this instead of `get_workflow` when you only need to know which actions
-    exist, their order, their `depends_on` wiring, or the current array index
-    of a ref for `edit_workflow`. It returns one small row per action and no
-    `args`, so it stays cheap on large workflows. Follow up with
-    `get_workflow_action` to read one action in full, or `get_workflow` when
-    you need the whole `draft_document`.
-
-    Args:
-        workspace_id: The workspace ID.
-        workflow_id: The workflow ID (short or full format).
-
-    Returns JSON with `draft_revision` (usable as `base_revision` for
-    `edit_workflow`), the definition `entrypoint`, and `actions`, each with
-    `index`, `ref`, `action`, `depends_on`, `has_run_if`, `has_for_each`,
-    `environment`, and `locked_execution_id`, in the order they appear in `draft_document.definition.actions`.
+    Use this instead of `get_workflow` to see which actions exist, their
+    `depends_on` wiring, and each ref's array `index`; it stays small on large
+    workflows. Also returns the `draft_revision` for `edit_workflow` and the
+    definition `entrypoint` (`ref`, `expects`). Read one action in full with
+    `get_workflow_action`. `locked_execution_id` is set when the action is
+    pinned to a past run's result (see `lock_workflow_action`).
     """
 
     try:
@@ -4522,7 +4548,6 @@ async def list_workflow_actions(
             if action.locked_execution_id
         }
         return WorkflowActionListResponse(
-            workflow_id=str(wf_id),
             draft_revision=compute_workflow_edit_revision(document),
             entrypoint=document.definition.entrypoint,
             actions=[
@@ -4550,38 +4575,29 @@ async def list_workflow_actions(
         raise ToolError(f"Failed to list workflow actions: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def get_workflow_graph(
     workspace_id: uuid.UUID,
     workflow_id: MCPWorkflowUUID,
 ) -> WorkflowGraphResponse:
-    """Get a draft workflow's control flow as a compact Mermaid flowchart.
+    """Get a draft workflow's control flow as a Mermaid flowchart with gating.
 
     Call this before adding or editing any `run_if`, `depends_on`, or
     `join_strategy`. Each node shows the action ref, action type, `for_each`,
-    `join: any`, and its `run_if`; error-path edges are dotted. No `args` are
+    `join: any`, and `run_if`; error-path edges are dotted. No `args` are
     returned.
 
-    Use `gated_by` to see which upstream conditions already guard an action:
-    a skipped ancestor skips everything below it on the success path, so do
-    not restate those conditions in a downstream `run_if`. `join: any` means
-    any: it runs once one parent succeeds, even if another parent was skipped,
-    so its `gated_by` keeps only conditions on every path into it.
-
-    Args:
-        workspace_id: The workspace ID.
-        workflow_id: The workflow ID (short or full format).
-
-    Returns JSON with `draft_revision`, `mermaid` (a `flowchart TD` diagram),
-    and `actions`, each with `ref`, `depends_on`, `run_if`, `join_strategy`,
-    and `gated_by`.
+    `gated_by` lists the upstream refs whose `run_if` already guards an
+    action: a skipped ancestor skips everything below it on the success path,
+    so do not restate those conditions in a downstream `run_if`. A `join: any`
+    action runs once one parent succeeds, even if another was skipped, so its
+    `gated_by` keeps only conditions on every path into it.
     """
 
     try:
         wf_id, document = await _load_workflow_edit_document(workspace_id, workflow_id)
         mermaid, graph_actions = build_workflow_graph(document.definition.actions)
         return WorkflowGraphResponse(
-            workflow_id=str(wf_id),
             draft_revision=compute_workflow_edit_revision(document),
             mermaid=mermaid,
             actions=graph_actions,
@@ -4597,28 +4613,21 @@ async def get_workflow_graph(
         raise ToolError(f"Failed to get workflow graph: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def get_workflow_action(
     workspace_id: uuid.UUID,
     workflow_id: MCPWorkflowUUID,
-    ref: str,
+    ref: Annotated[
+        str, Field(description="Action ref, as listed by list_workflow_actions.")
+    ],
 ) -> WorkflowActionDetailResponse:
-    """Get one action from a draft workflow by its `ref`.
+    """Get one action of a draft workflow in full, by its `ref`.
 
-    Use this instead of `get_workflow` when you need the full definition of a
-    single action (its `args`, `run_if`, `for_each`, retry policy, and so on)
-    without loading the whole `draft_document`. Pair it with
-    `list_workflow_actions` to discover refs. Edit the action afterwards with
-    `edit_workflow` using `/definition/actions/@<ref>/...` paths.
-
-    Args:
-        workspace_id: The workspace ID.
-        workflow_id: The workflow ID (short or full format).
-        ref: The action `ref` (for example `build_alert`).
-
-    Returns JSON with `draft_revision`, the action's current `index` in
-    `draft_document.definition.actions`, the full `action` object, and its
-    `layout` entry (or null when the action has no layout position).
+    Use this instead of `get_workflow` to read a single action's `args`,
+    `run_if`, `for_each`, retry policy, and other settings. Edit it afterwards
+    with `edit_workflow` paths under `/definition/actions/@<ref>`, passing the
+    returned `draft_revision`. `index` is the action's position in
+    `definition.actions`; `layout` is its canvas position, or null.
     """
 
     try:
@@ -4636,7 +4645,6 @@ async def get_workflow_action(
             None,
         )
         return WorkflowActionDetailResponse(
-            workflow_id=str(wf_id),
             draft_revision=compute_workflow_edit_revision(document),
             index=index,
             action=action,
@@ -4653,89 +4661,95 @@ async def get_workflow_action(
         raise ToolError(f"Failed to get workflow action: {e}") from None
 
 
-@mcp.tool()
+# Hand-written schema: the generated one inlines recursive JSON value `$defs`.
+_WorkflowPatchOp = Annotated[
+    JsonPatchOperation,
+    WithJsonSchema(
+        {
+            "type": "object",
+            "properties": {
+                "op": {"enum": ["add", "remove", "replace", "move", "copy", "test"]},
+                "path": {"type": "string"},
+                "from": {"type": "string", "description": "For move and copy."},
+                "value": {"description": "For add, replace and test."},
+            },
+            "required": ["op", "path"],
+            "additionalProperties": False,
+        }
+    ),
+]
+
+
+class WorkflowEditToolResponse(BaseModel):
+    # Result of ``edit_workflow``.
+    draft_revision: str
+    applied: bool
+    actions: list[WorkflowActionIndexEntry]
+
+
+@mcp.tool(annotations=_DESTRUCTIVE)
 async def edit_workflow(
     workspace_id: uuid.UUID,
     workflow_id: MCPWorkflowUUID,
-    base_revision: str,
-    patch_ops: list[JsonPatchOperation],
-    validate_only: bool = False,
-) -> WorkflowEditResponse:
-    """Edit a draft workflow using RFC 6902 JSON Patch.
+    base_revision: Annotated[
+        str,
+        Field(
+            description=(
+                "`draft_revision` from get_workflow, list_workflow_actions, "
+                "get_workflow_action, or the previous applied edit_workflow."
+            )
+        ),
+    ],
+    patch_ops: Annotated[
+        list[_WorkflowPatchOp],
+        Field(description="Applied in order; the patch succeeds or fails as a whole."),
+    ],
+    validate_only: Annotated[
+        bool,
+        Field(
+            description=(
+                "Validate without saving. For nontrivial patches call with "
+                "true first, then repeat the same patch and `base_revision` "
+                "with false."
+            )
+        ),
+    ] = False,
+) -> WorkflowEditToolResponse:
+    """Edit a draft workflow with RFC 6902 JSON Patch operations.
 
-    Prefer this tool over `update_workflow` for focused edits to an existing
-    workflow. If the latest `draft_document` and `draft_revision` are already in
-    the context window, reuse them and build the smallest patch that changes the
-    intended fields. Call `get_workflow` only when the latest draft is missing,
-    stale, or a revision conflict says the draft changed.
+    The tool for targeted changes to an existing workflow: actions, wiring,
+    metadata, schedules, case trigger. Use `update_workflow` only to replace
+    whole sections from YAML. Reuse a `draft_document` and `draft_revision`
+    already in context and send the smallest patch.
 
-    Patch paths are rooted at `draft_document`, so action edits use
-    `/definition/actions/...`, not `/actions/...`.
+    Paths are rooted at the `draft_document` from `get_workflow`, so actions
+    live under `/definition/actions`, not `/actions`. Address actions by ref,
+    not index: `/definition/actions/@<ref>` (with any suffix) and
+    `/layout/actions/@<ref>` resolve to the current index as each op runs.
+    `add` to `/definition/actions/@<ref>` appends a new action (the value's
+    `ref` must match) and `remove` deletes it. An unknown ref fails the patch
+    and names the known refs. Numeric indexes and `/-` follow RFC 6902, but
+    actions are re-sorted by ref on save.
 
-    Address actions by ref, not index: `/definition/actions/@<ref>` (with any
-    suffix, e.g. `/definition/actions/@build_alert/args/url`) and
-    `/layout/actions/@<ref>` resolve to the action's current index when each
-    op runs, so you never need to `test` an index first or track how earlier
-    ops shifted the array. `add` to `/definition/actions/@<ref>` appends a new
-    action when the ref does not exist yet (the value's `ref` must match);
-    `remove` on `/definition/actions/@<ref>` deletes that action. An unknown
-    ref fails the whole patch and names the known refs. Numeric paths
-    (`/definition/actions/N/...`) still work with RFC 6902 array rules (`/-`
-    appends, indexes shift after array edits), but the server re-sorts
-    actions by ref on save, so prefer `@<ref>`.
-
-    Args:
-        workspace_id: The workspace ID.
-        workflow_id: The workflow ID.
-        base_revision: `draft_revision` the patch is built against. Every
-            successful write returns a new `draft_revision`; use it as the next
-            `base_revision`, or refetch with `get_workflow`.
-        patch_ops: RFC 6902 operations applied sequentially.
-        validate_only: For nontrivial patches, call once with `true`, then
-            repeat the same patch with `false` and the same `base_revision`.
-
-    Use `update_workflow` without `definition_yaml` for metadata-only updates.
-    Use inline YAML on `create_workflow`/`update_workflow` only for creation or
-    intentional bulk replacement.
-
-    Example request:
+    Example:
 
     ```json
-    {
-      "base_revision": "<draft_revision from get_workflow>",
-      "validate_only": true,
-      "patch_ops": [
-        {
-          "op": "replace",
-          "path": "/definition/actions/@run_script/args/script",
-          "value": "def main(): return {'ok': True}"
-        },
-        {
-          "op": "add",
-          "path": "/definition/actions/@notify_owner",
-          "value": {
-            "ref": "notify_owner",
-            "action": "core.http_request",
-            "description": "Notify the event owner",
-            "depends_on": ["parse_event"],
-            "args": {
-              "method": "POST",
-              "url": "https://api.example.com/notify",
-              "payload": {"owner": "${{ ACTIONS.parse_event.result.owner }}"}
-            }
-          }
-        }
-      ]
-    }
+    {"patch_ops": [
+      {"op": "replace", "path": "/definition/actions/@run_script/args/script",
+       "value": "def main(): return {'ok': True}"},
+      {"op": "add", "path": "/definition/actions/@notify_owner",
+       "value": {"ref": "notify_owner", "action": "core.http_request",
+                 "depends_on": ["parse_event"],
+                 "args": {"method": "POST", "url": "https://api.example.com/notify"}}}
+    ]}
     ```
 
-    The server re-runs auto-layout whenever a patch adds actions or changes
-    any `depends_on`, so do not patch `/layout` alongside graph edits. A
-    patch that only touches `/layout` is applied as given.
-
-    Returns JSON with the workflow id, the new `draft_revision`, and `actions`
-    (`[{index, ref}]`) as stored after the patch and the server's re-sort, so
-    numeric paths in a follow-up patch can be built without refetching.
+    The canvas is laid out again whenever a patch adds actions or changes any
+    `depends_on`, so do not patch `/layout` alongside graph edits. A stale
+    `base_revision` fails with a conflict carrying `current_revision`; refetch
+    and rebuild the patch. Returns the resulting `draft_revision`, `applied`
+    (false for `validate_only`, when nothing was saved), and `actions` in
+    stored order. Requires the `workflow:update` scope.
     """
 
     try:
@@ -4755,7 +4769,7 @@ async def edit_workflow(
             await _ensure_workflow_unmanaged(svc.session, workspace_id, wf_id)
             workflow = await svc.get_workflow(wf_id, for_update=True)
             if workflow is None:
-                raise ToolError(f"Workflow {workflow_id} not found")
+                raise ToolError(_workflow_not_found_message(wf_id))
 
             draft_document = build_workflow_edit_document(workflow)
             current_revision = compute_workflow_edit_revision(draft_document)
@@ -4764,7 +4778,11 @@ async def edit_workflow(
                     {
                         "type": "conflict",
                         "status": "conflict",
-                        "message": "Draft revision mismatch",
+                        "message": (
+                            "Draft revision mismatch: the draft changed since "
+                            "base_revision. Refetch it with get_workflow and "
+                            "rebuild the patch."
+                        ),
                         "current_revision": current_revision,
                     }
                 )
@@ -4794,11 +4812,8 @@ async def edit_workflow(
             )
 
             if request.validate_only:
-                return WorkflowEditResponse(
-                    message=f"Workflow {workflow_id} patch is valid",
-                    workflow_id=str(workflow.id),
-                    valid=True,
-                    validate_only=True,
+                return WorkflowEditToolResponse(
+                    applied=False,
                     draft_revision=compute_workflow_edit_revision(
                         normalize_workflow_edit_document_for_persisted_revision(
                             updated_document
@@ -4823,9 +4838,8 @@ async def edit_workflow(
                 ["actions", "schedules", "case_trigger"],
             )
             refreshed_document = build_workflow_edit_document(workflow)
-            return WorkflowEditResponse(
-                message=f"Workflow {workflow_id} updated successfully",
-                workflow_id=str(workflow.id),
+            return WorkflowEditToolResponse(
+                applied=True,
                 draft_revision=compute_workflow_edit_revision(refreshed_document),
                 actions=_action_index_entries(refreshed_document),
             )
@@ -4843,40 +4857,57 @@ async def edit_workflow(
         raise ToolError(f"Failed to edit workflow: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_DESTRUCTIVE)
 async def update_workflow(
     workspace_id: uuid.UUID,
     workflow_id: MCPWorkflowUUID,
-    title: str | None = None,
-    description: str | None = None,
-    status: str | None = None,
-    alias: str | None = None,
-    error_handler: str | None = None,
-    definition_yaml: str | None = None,
-    update_mode: Literal["replace", "patch"] = "patch",
+    title: Annotated[str | None, Field(description="3-100 characters.")] = None,
+    description: Annotated[
+        str | None, Field(description="Up to 1000 characters.")
+    ] = None,
+    status: Literal["online", "offline"] | None = None,
+    alias: Annotated[
+        str | None,
+        Field(description='Unique name other workflows call it by; "" clears it.'),
+    ] = None,
+    error_handler: Annotated[
+        str | None,
+        Field(
+            description=(
+                'Alias or ID of the workflow to run when this one fails; "" clears it.'
+            )
+        ),
+    ] = None,
+    definition_yaml: Annotated[
+        str | None,
+        Field(
+            description=(
+                "Workflow YAML with any of the top-level sections "
+                "`definition`, `layout`, `schedules`, `case_trigger`. Must fit "
+                "the MCP input size limit."
+            )
+        ),
+    ] = None,
+    update_mode: Annotated[
+        Literal["replace", "patch"],
+        Field(
+            description=(
+                "How a `case_trigger` section is applied: `patch` merges the "
+                "given fields, `replace` overwrites the whole trigger config."
+            )
+        ),
+    ] = "patch",
 ) -> WorkflowUpdateResponse:
-    """Update workflow metadata and optional inline YAML.
+    """Update workflow metadata, or overwrite draft sections from inline YAML.
 
-    This tool does not accept `patch_ops`. Use `edit_workflow` for RFC 6902
-    draft patches with a `base_revision`.
+    Omitted arguments are unchanged. Each `definition`, `layout`, or
+    `schedules` section present in `definition_yaml` replaces that whole
+    section of the draft, so prefer `edit_workflow` for targeted changes; it
+    is revision-checked and this tool is not. When `definition` adds actions
+    or changes any `depends_on`, the canvas is laid out again and a supplied
+    `layout` is ignored; otherwise a supplied `layout` is applied.
 
-    Args:
-        workspace_id: The workspace ID.
-        workflow_id: The workflow ID.
-        title: New title (3-100 characters, optional).
-        description: New description (optional).
-        status: New status - "online" or "offline" (optional).
-        alias: New alias for the workflow (optional).
-        error_handler: Error handler workflow alias (optional).
-        definition_yaml: Optional inline workflow YAML up to the MCP input limit.
-        update_mode: "patch" to update provided YAML sections, or "replace" to
-            replace provided YAML state sections.
-
-    When `definition` adds actions or changes any `depends_on`, the canvas is
-    auto-formatted and any supplied `layout` positions are ignored. Otherwise a
-    supplied `layout` is applied, and without one current positions are kept.
-
-    Returns a confirmation message.
+    Returns `mode`: `metadata` when no YAML was given, else the `update_mode`.
     """
 
     try:
@@ -4893,8 +4924,6 @@ async def update_workflow(
             update_kwargs["alias"] = alias
         if error_handler is not None:
             update_kwargs["error_handler"] = error_handler
-        if update_mode not in {"replace", "patch"}:
-            raise ToolError("update_mode must be 'replace' or 'patch'")
         if definition_yaml is not None:
             _ensure_inline_workflow_yaml_size(definition_yaml)
         update_params = WorkflowUpdate(**update_kwargs)
@@ -4907,7 +4936,7 @@ async def update_workflow(
             await _ensure_workflow_unmanaged(svc.session, workspace_id, workflow_id)
             workflow = await svc.get_workflow(workflow_id, for_update=True)
             if workflow is None:
-                raise ToolError(f"Workflow {workflow_id} not found")
+                raise ToolError(_workflow_not_found_message(workflow_id))
             await _apply_workflow_yaml_update(
                 role=role,
                 service=svc,
@@ -4918,11 +4947,9 @@ async def update_workflow(
                 definition_yaml=definition_yaml,
                 update_mode=update_mode,
             )
-            mode = update_mode if definition_yaml is not None else "metadata"
-
             return WorkflowUpdateResponse(
-                message=f"Workflow {workflow_id} updated successfully",
-                mode=mode,
+                id=workflow_id,
+                mode=update_mode if definition_yaml is not None else "metadata",
             )
     except WorkflowEditError as e:
         raise _workflow_edit_error_to_tool_error(e) from e
@@ -4935,15 +4962,24 @@ async def update_workflow(
         raise ToolError(f"Failed to update workflow: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_workflows(
     workspace_id: uuid.UUID,
-    status: str | None = None,
-    limit: int = 50,
-    search: str | None = None,
-    cursor: str | None = None,
+    status: Literal["online", "offline"] | None = None,
+    limit: Annotated[int, Field(description="Page size, at most 200.")] = 50,
+    search: Annotated[
+        str | None, Field(description="Substring of the title or description.")
+    ] = None,
+    cursor: Annotated[
+        str | None, Field(description="`next_cursor` from a previous call.")
+    ] = None,
 ) -> MCPPaginatedResponse[WorkflowSummaryResponse]:
-    """List workflows in a workspace."""
+    """List or search the workflows in a workspace, as summaries.
+
+    Use `list_workflow_tree` to browse by folder and `get_workflow` for one
+    workflow's draft. `version` is the latest published version and null when
+    the workflow was never published.
+    """
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -4981,30 +5017,38 @@ async def list_workflows(
         raise ToolError(f"Failed to list workflows: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_workflow_tree(
     workspace_id: uuid.UUID,
-    path: str = "/",
-    depth: int = 1,
-    include_workflows: bool = True,
-    limit: int = config.TRACECAT__LIMIT_DEFAULT,
-    cursor: str | None = None,
+    path: Annotated[
+        str, Field(description='Absolute folder path to list from, e.g. "/security/".')
+    ] = "/",
+    depth: Annotated[
+        int,
+        Field(description="Folder levels to descend: 1 is direct children, 0 is all."),
+    ] = 1,
+    include_workflows: Annotated[
+        bool, Field(description="False returns folders only.")
+    ] = True,
+    limit: Annotated[int, Field(description="Page size, at most 200.")] = (
+        config.TRACECAT__LIMIT_DEFAULT
+    ),
+    cursor: Annotated[
+        str | None, Field(description="`next_cursor` from a previous call.")
+    ] = None,
 ) -> WorkflowTreeResponse:
-    """List workflow folders and workflows under a path.
+    """List workflow folders and the workflows in them, as a flat list.
 
-    Args:
-        workspace_id: The workspace ID.
-        path: Folder path to list from. Use "/" for the workspace root.
-        depth: Number of folder levels to traverse. Use 1 for direct children
-            only. Use 0 for unlimited depth.
-        include_workflows: Whether to include workflows alongside folders.
-
-    Returns JSON with the normalized root path and a flat list of items.
+    Use this to browse by folder or find folder paths for the folder tools;
+    use `list_workflows` to search across the workspace. Items are in
+    breadth-first order; each has a `type` of `folder` (with its `path`) or
+    `workflow` (with the `folder_path` that contains it) and a `depth`
+    counted from `path`.
     """
 
     try:
         if depth < 0:
-            raise ToolError("depth must be >= 0")
+            raise ToolError("depth must be >= 0 (0 lists every level)")
 
         _, role = await _resolve_workspace_role(workspace_id)
         root_path = _normalize_folder_path_arg(path)
@@ -5053,8 +5097,6 @@ async def list_workflow_tree(
             prev_cursor=page.prev_cursor,
             has_more=page.has_more,
             has_previous=page.has_previous,
-            root_path=root_path,
-            depth="unlimited" if depth == 0 else depth,
         )
     except ToolError:
         raise
@@ -5073,20 +5115,21 @@ async def list_workflow_tree(
         raise ToolError(f"Failed to list workflow tree: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def create_workflow_folder(
     workspace_id: uuid.UUID,
-    path: str,
-    parents: bool = False,
+    path: Annotated[
+        str, Field(description='Absolute folder path, e.g. "/security/triage/".')
+    ],
+    parents: Annotated[
+        bool, Field(description="Also create missing parent folders.")
+    ] = False,
 ) -> WorkflowFolderCreatedResponse:
-    """Create a workflow folder by absolute path.
+    """Create a workflow folder at an absolute path.
 
-    Args:
-        workspace_id: The workspace ID.
-        path: Absolute folder path to create, e.g. "/security/detections/".
-        parents: When true, create missing parent folders as needed.
-
-    Returns JSON describing the resulting folder and any created paths.
+    Safe to repeat: an existing folder is returned with `already_existed` true.
+    Without `parents` the parent folder must already exist. Put workflows in
+    the folder with `move_workflows`. Requires the `workflow:create` scope.
     """
 
     try:
@@ -5128,8 +5171,8 @@ async def create_workflow_folder(
                     raise ToolError(f"Failed to create folder {normalized_path}")
 
             return WorkflowFolderCreatedResponse(
-                path=normalized_path,
                 folder_id=folder.id,
+                path=normalized_path,
                 created_paths=created_paths,
                 already_existed=not created_paths,
             )
@@ -5150,22 +5193,29 @@ async def create_workflow_folder(
         raise ToolError(f"Failed to create workflow folder: {e}") from None
 
 
-@mcp.tool()
+def _workflow_folder_not_found_message(path: str) -> str:
+    return f"Folder {path} not found. Use list_workflow_tree to find folder paths."
+
+
+class WorkflowFolderResponse(BaseModel):
+    # A workflow folder after a rename, move or delete.
+    folder_id: uuid.UUID
+    path: str
+
+
+@mcp.tool(annotations=_IDEMPOTENT)
 async def rename_workflow_folder(
     workspace_id: uuid.UUID,
-    path: str,
-    new_name: str,
-) -> FolderOperationResponse:
-    """Rename a workflow folder by absolute path.
+    path: Annotated[
+        str, Field(description='Absolute folder path, e.g. "/security/triage/".')
+    ],
+    new_name: Annotated[str, Field(description='Must not contain "/".')],
+) -> WorkflowFolderResponse:
+    """Rename a workflow folder in place.
 
-    The folder keeps its position; its path and every descendant path change.
-
-    Args:
-        workspace_id: The workspace ID.
-        path: Absolute folder path, e.g. "/security/triage/".
-        new_name: New folder name. Must not contain "/".
-
-    Returns JSON with the folder ID and its new path.
+    The paths of the folder and of everything inside it change; the new `path`
+    is returned. Use `move_workflow_folder` to change its parent. Requires the
+    `workflow:update` scope.
     """
 
     try:
@@ -5175,13 +5225,9 @@ async def rename_workflow_folder(
         async with WorkflowFolderService.with_session(role=role) as svc:
             folder = await svc.get_folder_by_path(normalized_path)
             if folder is None:
-                raise ToolError(f"Folder {normalized_path} not found")
+                raise ToolError(_workflow_folder_not_found_message(normalized_path))
             renamed = await svc.rename_folder(folder.id, new_name)
-            return FolderOperationResponse(
-                folder_id=renamed.id,
-                path=renamed.path,
-                message=f"Workflow folder {normalized_path} renamed to {renamed.path}",
-            )
+            return WorkflowFolderResponse(folder_id=renamed.id, path=renamed.path)
     except ToolError:
         raise
     except ScopeDeniedError as e:
@@ -5199,23 +5245,20 @@ async def rename_workflow_folder(
         raise ToolError(f"Failed to rename workflow folder: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def move_workflow_folder(
     workspace_id: uuid.UUID,
-    path: str,
-    destination_parent_path: str = "/",
-) -> FolderOperationResponse:
-    """Move a workflow folder under a new parent path.
+    path: Annotated[
+        str, Field(description='Absolute folder path, e.g. "/security/triage/".')
+    ],
+    destination_parent_path: Annotated[
+        str, Field(description='Existing folder to move it under; "/" is the root.')
+    ] = "/",
+) -> WorkflowFolderResponse:
+    """Move a workflow folder, with its subfolders and workflows, under a new parent.
 
-    The folder's subfolders and workflows move with it.
-
-    Args:
-        workspace_id: The workspace ID.
-        path: Absolute path of the folder to move, e.g. "/security/triage/".
-        destination_parent_path: Absolute path of the new parent folder, or "/"
-            for the workspace root.
-
-    Returns JSON with the folder ID and its new path.
+    Returns the folder's new `path`. Use `rename_workflow_folder` to change
+    its name. Requires the `workflow:update` scope.
     """
 
     try:
@@ -5226,24 +5269,19 @@ async def move_workflow_folder(
         async with WorkflowFolderService.with_session(role=role) as svc:
             folder = await svc.get_folder_by_path(normalized_path)
             if folder is None:
-                raise ToolError(f"Folder {normalized_path} not found")
+                raise ToolError(_workflow_folder_not_found_message(normalized_path))
 
             new_parent_id = None
             if normalized_parent_path != "/":
                 parent_folder = await svc.get_folder_by_path(normalized_parent_path)
                 if parent_folder is None:
-                    raise ToolError(f"Folder {normalized_parent_path} not found")
+                    raise ToolError(
+                        _workflow_folder_not_found_message(normalized_parent_path)
+                    )
                 new_parent_id = parent_folder.id
 
             moved = await svc.move_folder(folder.id, new_parent_id)
-            return FolderOperationResponse(
-                folder_id=moved.id,
-                path=moved.path,
-                message=(
-                    f"Workflow folder {normalized_path} moved under "
-                    f"{normalized_parent_path}"
-                ),
-            )
+            return WorkflowFolderResponse(folder_id=moved.id, path=moved.path)
     except ToolError:
         raise
     except ScopeDeniedError as e:
@@ -5261,22 +5299,26 @@ async def move_workflow_folder(
         raise ToolError(f"Failed to move workflow folder: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_DESTRUCTIVE)
 async def delete_workflow_folder(
     workspace_id: uuid.UUID,
-    path: str,
-    recursive: bool = False,
-) -> FolderDeleteResponse:
-    """Delete a workflow folder by absolute path.
+    path: Annotated[
+        str, Field(description='Absolute folder path, e.g. "/security/triage/".')
+    ],
+    recursive: Annotated[
+        bool,
+        Field(
+            description=(
+                "Also delete subfolders, moving their workflows to the "
+                "workspace root. When false the folder must be empty."
+            )
+        ),
+    ] = False,
+) -> WorkflowFolderResponse:
+    """Delete a workflow folder. Workflows are never deleted.
 
-    Args:
-        workspace_id: The workspace ID.
-        path: Absolute folder path, e.g. "/security/triage/".
-        recursive: When false, the folder must be empty. When true, subfolders
-            are deleted and their workflows move to the workspace root.
-            Workflows are never deleted.
-
-    Returns JSON with the deleted folder's ID and path.
+    Returns the deleted folder's ID and path. Requires the `workflow:delete`
+    scope.
     """
 
     try:
@@ -5286,15 +5328,10 @@ async def delete_workflow_folder(
         async with WorkflowFolderService.with_session(role=role) as svc:
             folder = await svc.get_folder_by_path(normalized_path)
             if folder is None:
-                raise ToolError(f"Folder {normalized_path} not found")
+                raise ToolError(_workflow_folder_not_found_message(normalized_path))
             folder_id = folder.id
             await svc.delete_folder(folder_id, recursive=recursive)
-            return FolderDeleteResponse(
-                folder_id=folder_id,
-                path=normalized_path,
-                recursive=recursive,
-                message=f"Workflow folder {normalized_path} deleted",
-            )
+            return WorkflowFolderResponse(folder_id=folder_id, path=normalized_path)
     except ToolError:
         raise
     except ScopeDeniedError as e:
@@ -5312,25 +5349,26 @@ async def delete_workflow_folder(
         raise ToolError(f"Failed to delete workflow folder: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def move_workflows(
     workspace_id: uuid.UUID,
-    workflow_ids: list[str],
-    destination_path: str = "/",
-    dry_run: bool = False,
+    workflow_ids: Annotated[
+        list[str], Field(description="Workflow UUIDs or short workflow IDs.")
+    ],
+    destination_path: Annotated[
+        str, Field(description='Existing folder path; "/" is the workspace root.')
+    ] = "/",
+    dry_run: Annotated[
+        bool, Field(description="Report what would move without moving anything.")
+    ] = False,
 ) -> WorkflowMoveResponse:
-    """Move workflows into or out of a folder.
+    """Move workflows into a folder, or to the workspace root.
 
-    This tool is best-effort and non-atomic. If one workflow fails to move,
-    the remaining workflow moves still proceed.
-
-    Args:
-        workspace_id: The workspace ID.
-        workflow_ids: Workflow IDs in short or full format.
-        destination_path: Destination folder path, or "/" for root.
-        dry_run: When true, validate and report the move without mutating state.
-
-    Returns JSON with moved workflows and per-workflow errors.
+    Best-effort, not atomic: a workflow that cannot move is reported in
+    `errors` and the rest still move. `moved_workflows` lists what moved; with
+    `dry_run` nothing moves and `movable_workflows` lists what would. Create
+    the folder first with `create_workflow_folder`. Requires the
+    `workflow:update` scope.
     """
 
     try:
@@ -5345,7 +5383,9 @@ async def move_workflows(
             if normalized_destination != "/":
                 folder = await folder_svc.get_folder_by_path(normalized_destination)
                 if folder is None:
-                    raise ToolError(f"Folder {normalized_destination} not found")
+                    raise ToolError(
+                        _workflow_folder_not_found_message(normalized_destination)
+                    )
 
             errors: list[WorkflowMoveError] = []
             requested_uuids: list[tuple[str, WorkflowUUID]] = []
@@ -5381,13 +5421,7 @@ async def move_workflows(
                 )
 
             if dry_run:
-                return WorkflowMoveResponse(
-                    destination_path=normalized_destination,
-                    requested_count=len(workflow_ids),
-                    movable_count=len(validated),
-                    movable_workflows=validated,
-                    errors=errors,
-                )
+                return WorkflowMoveResponse(movable_workflows=validated, errors=errors)
 
             moved: list[WorkflowMoveItem] = []
             for workflow_info in validated:
@@ -5408,18 +5442,12 @@ async def move_workflows(
                             ) from None
                     errors.append(
                         WorkflowMoveError(
-                            workflow_id=workflow_info.workflow_id,
+                            workflow_id=str(workflow_info.workflow_id),
                             error=str(e),
                         )
                     )
 
-            return WorkflowMoveResponse(
-                destination_path=normalized_destination,
-                requested_count=len(workflow_ids),
-                moved_count=len(moved),
-                moved_workflows=moved,
-                errors=errors,
-            )
+            return WorkflowMoveResponse(moved_workflows=moved, errors=errors)
     except ToolError:
         raise
     except ScopeDeniedError as e:

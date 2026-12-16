@@ -1424,6 +1424,353 @@ async def test_get_workflow_returns_metadata_only(monkeypatch):
     assert "definition_yaml" not in payload
 
 
+_WORKFLOWS_DOMAIN_ANNOTATIONS = {
+    "list_workspaces": "_READ_ONLY",
+    "get_platform_version": "_READ_ONLY",
+    "get_concurrency_limits": "_READ_ONLY",
+    "update_workspace_attachment_types": "_IDEMPOTENT",
+    "create_workflow": "_ADDITIVE",
+    "get_workflow": "_READ_ONLY",
+    "list_workflow_actions": "_READ_ONLY",
+    "get_workflow_graph": "_READ_ONLY",
+    "get_workflow_action": "_READ_ONLY",
+    "edit_workflow": "_DESTRUCTIVE",
+    "update_workflow": "_DESTRUCTIVE",
+    "list_workflows": "_READ_ONLY",
+    "list_workflow_tree": "_READ_ONLY",
+    "create_workflow_folder": "_IDEMPOTENT",
+    "rename_workflow_folder": "_IDEMPOTENT",
+    "move_workflow_folder": "_IDEMPOTENT",
+    "delete_workflow_folder": "_DESTRUCTIVE",
+    "move_workflows": "_IDEMPOTENT",
+}
+
+
+@pytest.mark.anyio
+async def test_workflows_domain_tools_are_annotated_and_lean():
+    tools = {tool.name: tool for tool in await mcp_server.mcp.list_tools()}
+    for name, preset in _WORKFLOWS_DOMAIN_ANNOTATIONS.items():
+        mcp_tool = tools[name].to_mcp_tool()
+        assert mcp_tool.annotations == getattr(mcp_server, preset), name
+        assert "Args:" not in (mcp_tool.description or ""), name
+        assert "$defs" not in mcp_tool.input_schema, name
+        output_schema = mcp_tool.output_schema or {}
+        assert "$defs" not in output_schema, name
+        # Echoes of the request and prose confirmations are not returned.
+        assert not {"workspace_id", "message"} & set(output_schema["properties"]), name
+        size = (
+            len(mcp_tool.description or "")
+            + len(json.dumps(mcp_tool.input_schema))
+            + len(json.dumps(output_schema))
+        )
+        assert size < 3600, (name, size)
+
+
+@pytest.mark.anyio
+async def test_workflow_draft_tools_declare_free_form_dsl_payloads():
+    tools = {tool.name: tool for tool in await mcp_server.mcp.list_tools()}
+
+    def _output_properties(name: str) -> dict[str, Any]:
+        return (tools[name].to_mcp_tool().output_schema or {})["properties"]
+
+    assert _output_properties("get_workflow")["draft_document"] == {"type": "object"}
+    assert _output_properties("get_workflow_action")["action"] == {"type": "object"}
+    assert _output_properties("list_workflow_actions")["entrypoint"] == {
+        "type": "object"
+    }
+    patch_op = (
+        tools["edit_workflow"]
+        .to_mcp_tool()
+        .input_schema["properties"]["patch_ops"]["items"]
+    )
+    assert patch_op["properties"]["op"]["enum"] == [
+        "add",
+        "remove",
+        "replace",
+        "move",
+        "copy",
+        "test",
+    ]
+    assert set(patch_op["properties"]) == {"op", "path", "from", "value"}
+    assert patch_op["required"] == ["op", "path"]
+
+
+@pytest.mark.anyio
+async def test_create_workflow_returns_summary(monkeypatch):
+    workflow = _workflow_stub()
+    created: list[Any] = []
+
+    class _WorkflowService:
+        async def create_workflow(self, params):
+            created.append(params)
+            return workflow
+
+    async def _resolve(_workspace_id):
+        return uuid.uuid4(), SimpleNamespace()
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.WorkflowsManagementService,
+        "with_session",
+        lambda role: _AsyncContext(_WorkflowService()),
+    )
+
+    payload = _payload(
+        await _tool(mcp_server.create_workflow)(
+            workspace_id=str(uuid.uuid4()), title="Example workflow"
+        )
+    )
+
+    assert created[0].title == "Example workflow"
+    assert payload == {
+        "id": str(workflow.id),
+        "title": "Example workflow",
+        "description": "Example description",
+        "status": "offline",
+        "version": None,
+        "alias": None,
+        "latest_definition_version": None,
+    }
+
+
+@pytest.mark.anyio
+async def test_list_workflows_returns_summaries_and_passes_filters(monkeypatch):
+    workflow = _workflow_stub(version=3, alias="triage")
+    calls: list[dict[str, Any]] = []
+
+    class _WorkflowService:
+        async def list_workflows(self, params, *, status=None, search=None):
+            calls.append(
+                {
+                    "limit": params.limit,
+                    "cursor": params.cursor,
+                    "status": status,
+                    "search": search,
+                }
+            )
+            return SimpleNamespace(
+                items=[(workflow, SimpleNamespace(version=4), None)],
+                next_cursor="next",
+                prev_cursor=None,
+                has_more=True,
+                has_previous=False,
+            )
+
+    async def _resolve(_workspace_id):
+        return uuid.uuid4(), SimpleNamespace()
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.WorkflowsManagementService,
+        "with_session",
+        lambda role: _AsyncContext(_WorkflowService()),
+    )
+
+    payload = _payload(
+        await _tool(mcp_server.list_workflows)(
+            workspace_id=str(uuid.uuid4()),
+            status="online",
+            search="triage",
+            limit=500,
+        )
+    )
+
+    assert calls == [
+        {"limit": 200, "cursor": None, "status": "online", "search": "triage"}
+    ]
+    assert payload["items"] == [
+        {
+            "id": str(workflow.id),
+            "title": "Example workflow",
+            "description": "Example description",
+            "status": "offline",
+            "version": 3,
+            "alias": "triage",
+            "latest_definition_version": 4,
+        }
+    ]
+    assert payload["next_cursor"] == "next"
+    assert payload["has_more"] is True
+
+
+@pytest.mark.anyio
+async def test_update_workflow_returns_id_and_mode(monkeypatch):
+    workflow_id = uuid.uuid4()
+    workflow = _workflow_stub(id=workflow_id)
+    applied: list[dict[str, Any]] = []
+
+    async def _resolve(_workspace_id):
+        return uuid.uuid4(), SimpleNamespace()
+
+    async def _unmanaged(*_args):
+        return None
+
+    async def _apply(**kwargs):
+        applied.append(kwargs)
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(mcp_server, "_ensure_workflow_unmanaged", _unmanaged)
+    monkeypatch.setattr(mcp_server, "_apply_workflow_yaml_update", _apply)
+    _patch_workflow_service(monkeypatch, workflow)
+
+    payload = _payload(
+        await _tool(mcp_server.update_workflow)(
+            workspace_id=str(uuid.uuid4()),
+            workflow_id=str(workflow_id),
+            status="online",
+            alias="",
+        )
+    )
+
+    assert payload == {"id": str(workflow_id), "mode": "metadata"}
+    update_params = applied[0]["update_params"]
+    assert update_params.model_dump(exclude_unset=True) == {
+        "status": "online",
+        "alias": None,
+    }
+    assert applied[0]["yaml_payload"] is None
+
+
+@pytest.mark.anyio
+async def test_update_workflow_missing_workflow_points_to_list_workflows(monkeypatch):
+    async def _resolve(_workspace_id):
+        return uuid.uuid4(), SimpleNamespace()
+
+    async def _unmanaged(*_args):
+        return None
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(mcp_server, "_ensure_workflow_unmanaged", _unmanaged)
+    _patch_workflow_service(monkeypatch, None)
+
+    with pytest.raises(ToolError, match="not found. Use list_workflows"):
+        await _tool(mcp_server.update_workflow)(
+            workspace_id=str(uuid.uuid4()),
+            workflow_id=str(uuid.uuid4()),
+            title="Renamed workflow",
+        )
+
+
+@pytest.mark.anyio
+async def test_workflow_folder_tools_return_folder_id_and_path(monkeypatch):
+    folder = SimpleNamespace(id=uuid.uuid4(), path="/soc/triage/")
+    parent = SimpleNamespace(id=uuid.uuid4(), path="/archive/")
+    calls: list[tuple[Any, ...]] = []
+
+    class _FolderService:
+        async def get_folder_by_path(self, path: str):
+            return {"/soc/triage/": folder, "/archive/": parent}.get(path)
+
+        async def rename_folder(self, folder_id, new_name):
+            calls.append(("rename", folder_id, new_name))
+            return SimpleNamespace(id=folder_id, path=f"/soc/{new_name}/")
+
+        async def move_folder(self, folder_id, new_parent_id):
+            calls.append(("move", folder_id, new_parent_id))
+            return SimpleNamespace(id=folder_id, path="/archive/triage/")
+
+        async def delete_folder(self, folder_id, *, recursive):
+            calls.append(("delete", folder_id, recursive))
+
+    async def _resolve(_workspace_id):
+        return uuid.uuid4(), SimpleNamespace()
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.WorkflowFolderService,
+        "with_session",
+        lambda role: _AsyncContext(_FolderService()),
+    )
+    workspace_id = str(uuid.uuid4())
+
+    renamed = _payload(
+        await _tool(mcp_server.rename_workflow_folder)(
+            workspace_id=workspace_id, path="/soc/triage", new_name="intake"
+        )
+    )
+    moved = _payload(
+        await _tool(mcp_server.move_workflow_folder)(
+            workspace_id=workspace_id,
+            path="/soc/triage/",
+            destination_parent_path="/archive/",
+        )
+    )
+    deleted = _payload(
+        await _tool(mcp_server.delete_workflow_folder)(
+            workspace_id=workspace_id, path="/soc/triage/", recursive=True
+        )
+    )
+
+    assert renamed == {"folder_id": str(folder.id), "path": "/soc/intake/"}
+    assert moved == {"folder_id": str(folder.id), "path": "/archive/triage/"}
+    assert deleted == {"folder_id": str(folder.id), "path": "/soc/triage/"}
+    assert calls == [
+        ("rename", folder.id, "intake"),
+        ("move", folder.id, parent.id),
+        ("delete", folder.id, True),
+    ]
+    with pytest.raises(ToolError, match="not found. Use list_workflow_tree"):
+        await _tool(mcp_server.rename_workflow_folder)(
+            workspace_id=workspace_id, path="/missing/", new_name="intake"
+        )
+
+
+@pytest.mark.anyio
+async def test_update_workspace_attachment_types_reads_without_echoing_workspace(
+    monkeypatch,
+):
+    workspace_id = uuid.uuid4()
+    role = Role(
+        type="service",
+        service_id="tracecat-mcp",
+        workspace_id=workspace_id,
+        organization_id=uuid.uuid4(),
+        scopes=frozenset({"workspace:read"}),
+    )
+    workspace = SimpleNamespace(
+        settings={"allowed_attachment_extensions": [".pdf"]},
+    )
+
+    class _WorkspaceService:
+        def __init__(self, _session, role):
+            _ = role
+
+        async def get_workspace(self, _workspace_id):
+            return workspace
+
+    async def _resolve(_workspace_id):
+        return workspace_id, role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server,
+        "get_async_session_context_manager",
+        lambda: _AsyncContext(object()),
+    )
+    monkeypatch.setattr(mcp_server, "WorkspaceService", _WorkspaceService)
+
+    payload = _payload(
+        await _tool(mcp_server.update_workspace_attachment_types)(
+            workspace_id=str(workspace_id)
+        )
+    )
+
+    assert set(payload) == {
+        "allowed_extensions",
+        "allowed_mime_types",
+        "effective_allowed_extensions",
+        "effective_allowed_mime_types",
+    }
+    assert payload["allowed_extensions"] == [".pdf"]
+    assert payload["effective_allowed_extensions"] == [".pdf"]
+    assert payload["allowed_mime_types"] is None
+    assert payload["effective_allowed_mime_types"]
+    with pytest.raises(ToolError, match="Missing required scope: workspace:update"):
+        await _tool(mcp_server.update_workspace_attachment_types)(
+            workspace_id=str(workspace_id), allowed_extensions=[".zip"]
+        )
+
+
 def _chained_workflow_stub(workflow_id: uuid.UUID) -> SimpleNamespace:
     """Three trigger-reachable actions; the edit document sorts them by ref."""
     trigger_id = f"trigger-{workflow_id}"
@@ -2043,7 +2390,7 @@ async def test_edit_workflow_refreshes_related_state_before_response_revision(
         )
     )
 
-    assert payload["message"] == f"Workflow {workflow_id} updated successfully"
+    assert payload["applied"] is True
     assert [
         "actions",
         "schedules",
@@ -2141,8 +2488,7 @@ async def test_edit_workflow_validate_only_does_not_persist(monkeypatch):
         )
     )
 
-    assert payload["valid"] is True
-    assert payload["validate_only"] is True
+    assert payload["applied"] is False
     assert workflow.title == "Example workflow"
 
 
@@ -2304,7 +2650,7 @@ async def test_edit_workflow_updates_metadata_with_disconnected_layout_actions(
         )
     )
 
-    assert payload["message"] == f"Workflow {workflow_id} updated successfully"
+    assert payload["applied"] is True
     assert workflow.title == "Updated disconnected flow"
 
 
@@ -2528,8 +2874,7 @@ async def test_edit_workflow_validate_only_canonicalizes_draft_revision(monkeypa
         )
     )
 
-    assert payload["valid"] is True
-    assert payload["validate_only"] is True
+    assert payload["applied"] is False
     assert payload["draft_revision"] == base_revision
 
 
@@ -2568,8 +2913,7 @@ async def test_edit_workflow_validate_only_revision_drops_inert_case_trigger(
         )
     )
 
-    assert payload["valid"] is True
-    assert payload["validate_only"] is True
+    assert payload["applied"] is False
     assert payload["draft_revision"] == base_revision
 
 
@@ -2624,7 +2968,7 @@ async def test_edit_workflow_validate_only_resolves_ref_paths_and_returns_action
         )
     )
 
-    assert payload["valid"] is True
+    assert payload["applied"] is False
     # Reported in post-save (ref-sorted) order, not patch order.
     assert payload["actions"] == [
         {"index": 0, "ref": "classify"},
@@ -2707,7 +3051,7 @@ async def test_edit_workflow_apply_returns_post_save_action_map(monkeypatch):
         )
     )
 
-    assert payload["message"] == f"Workflow {workflow_id} updated successfully"
+    assert payload["applied"] is True
     assert payload["actions"] == [
         {"index": 0, "ref": "build_alert"},
         {"index": 1, "ref": "classify"},
@@ -7502,7 +7846,6 @@ async def test_list_workflow_tree_paginates_items(
     assert len(first_page["items"]) == 1
     assert first_page["has_more"] is True
     assert first_page["next_cursor"] is not None
-    assert first_page["root_path"] == "/"
 
 
 @pytest.mark.anyio
@@ -7806,7 +8149,6 @@ async def test_list_workflow_tree_stops_reading_when_page_is_full(
     )
     assert [item["path"] for item in first_page["items"]] == ["/a/", "/b/"]
     assert first_page["has_more"] is True
-    assert first_page["depth"] == "unlimited"
     assert calls == ["/", "/a/"]
 
     calls.clear()
@@ -8301,7 +8643,7 @@ async def test_move_workflows_dry_run_batches_lookup_and_reports_locked(
     )
 
     assert lookups == [{movable, missing, locked}]
-    assert result["movable_count"] == 1
+    assert len(result["movable_workflows"]) == 1
     assert result["movable_workflows"] == [
         {"workflow_id": str(uuid.UUID(int=movable.int)), "title": "Triage"}
     ]
