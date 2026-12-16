@@ -2688,179 +2688,97 @@ def _render_prompt_text(template: str) -> str:
 # ---------------------------------------------------------------------------
 
 _MCP_INSTRUCTIONS = """\
-Tracecat workflow management server.
+Tracecat security automation server: workflows, cases, tables, and agents.
 
-## MCP tools
-Use `list_workspaces` to discover available workspaces, then pass \
-`workspace_id` to workspace-scoped tools.
+Call `list_workspaces` first; almost every tool takes its `workspace_id`. Tool
+schemas and descriptions are the source of truth for tool arguments. List tools
+page with `limit` and `cursor`. Resources (read on demand):
+- `tracecat://platform/dsl-reference`: workflow YAML, expressions, `FN.*`
+  functions, trigger payloads, form config.
+- `tracecat://platform/authoring-guide`: graph shape, `run_if`, joins, loops,
+  batching, agent presets.
+- `tracecat://platform/domain-reference`: enum values.
+- `tracecat://workspaces/{workspace_id}/action-catalog`: every action (large;
+  prefer `list_actions`).
 
-## MCP tools vs workflow actions
-MCP tools manage Tracecat objects directly. Workflow action names are used only \
-inside workflow YAML under `definition.actions[*].action`.
+## Build and run automations
+A workflow is a YAML graph of actions. Action names (`core.*`, `ai.*`,
+`tools.<integration>.<action>`) go in `definition.actions[].action`; they are
+not MCP tools.
+1. Discover: `list_actions` (`query` is one literal substring such as a product
+   name; follow `next_cursor` while `has_more`), then `get_action` for exact
+   args and required secrets. Prefer a `tools.*` integration action, then
+   `core.http_request` / `core.http_paginate` and `core.transform.*`;
+   `core.script.run_python` only for logic no action covers, never for API
+   calls an action can make. Never invent action names. `list_variables`,
+   `list_secrets_metadata`, `list_oauth_providers`, and `list_agent_models`
+   show what a workflow can reference.
+2. Author: `create_workflow` with `definition_yaml`. For an existing workflow,
+   read with `list_workflow_actions`, `get_workflow_action`, or `get_workflow`,
+   then `edit_workflow`: RFC 6902 ops against `base_revision` (the latest
+   `draft_revision`), paths rooted at `/definition`, actions addressed as
+   `/definition/actions/@<ref>`. Call `get_workflow_graph` before changing
+   `run_if`, `depends_on`, or `join_strategy`, and do not repeat a condition
+   its `gated_by` already lists. `update_workflow` sets metadata or whole YAML
+   sections.
+3. Test: `validate_workflow`, then `run_workflow` (runs the draft by default),
+   then `get_workflow_execution`. Use `get_execution_action_result` when a
+   result is truncated. To iterate on later steps, use
+   `rerun_workflow_execution` (`dry_run=true` first) or `lock_workflow_action`.
+4. Ship: `publish_workflow`, then turn on a trigger. Triggers start the
+   published version. Per workflow: `update_webhook`, `update_case_trigger`,
+   `update_form`, or a `schedules` section in the YAML. Shared or event-driven
+   (schedule, table row, object storage, case event; workflow or agent
+   targets): `create_trigger`, then `create_trigger_binding`.
 
-- MCP examples: `create_workflow`, `edit_workflow`, `create_case`, \
-`search_table_rows`
-- Action namespaces: `core.*` built-ins, `ai.*` LLM actions, and \
-`tools.<integration_slug>.<action_name>` third-party integration actions
-- Discover actions with `list_actions`; inspect exact schemas with `get_action`
-- `tracecat://platform/dsl-reference` is a workflow YAML/DSL reference, not an \
-MCP tool argument reference. MCP tool schemas and tool docstrings are the source \
-of truth for tool calls.
-- Action priority: integration action > core action > Python. Before writing \
-any API call, search `list_actions` with a short product or action-name \
-substring, and follow `next_cursor` until a suitable action is found or \
-`has_more` is false. Use its \
-`tools.<integration_slug>.*` action when one exists; otherwise use \
-`core.http_request`, `core.http_paginate`, or `core.transform.*`. Use \
-`core.script.run_python` only for a self-contained step no action covers, and \
-never call an API from Python when an action can make the call.
-- Do not invent `tools.*` action names; use names from `list_actions`. If a \
-generic request fits several integrations, show the candidates first.
-- For `ai.agent`, prefer the `model` object. Use legacy top-level \
-`model_name`/`model_provider` only when requested.
-- For `ai.preset_agent`, tools come from the preset and its skills; the \
-`actions` input swaps the preset's registry actions for one run.
-- Leave `output_type` unset on `ai.*` actions unless structured output is \
-explicitly requested.
+Expression rules that fail validation when broken:
+- Values are `${{ ... }}` over `TRIGGER`, `ACTIONS.<ref>.result`,
+  `SECRETS.<name>.<KEY>`, `VARS.<name>.<key>`, `ENV`, `FN.<fn>(...)`, and
+  `var.<name>` inside `for_each`.
+- Literals are `None`, `True`, `False`; `null`, `true`, `false` do not parse.
+- Ternary is `a if cond else b`. A trailing `-> int|float|str|bool` is a cast.
+- No inline comprehensions; use `core.transform.map` / `core.transform.filter`.
+- OAuth tokens are `SECRETS.<provider_id>_oauth.<PROVIDER_ID_UPPER>_USER_TOKEN` or
+  `..._SERVICE_TOKEN`, with `provider_id` from `list_oauth_providers`.
 
-## Expression syntax (used in action `args:` values)
-- `${{ TRIGGER.<field> }}` — workflow trigger input
-- `${{ ACTIONS.<ref>.result }}` — output from a completed action
-- `${{ SECRETS.<name>.<KEY> }}` — secret value
-- `${{ VARS.<name>.<key> }}` — workspace variable
-- `${{ var.<key> }}` — current `for_each` iteration item (there is no `LOCAL` \
-context)
-- `${{ FN.<func>(<args>) }}` — built-in function call (e.g. FN.length, FN.join, FN.now)
-- Operators include `||`, `&&`, comparisons, and arithmetic
-- Ternary is Python-style: `${{ true_value if condition else false_value }}`. \
-`->` is NOT a ternary; it is a trailing typecast: `${{ TRIGGER.count -> int }}`, \
-casting to `int`, `float`, `str`, or `bool`
-- Literals: `None`, `True`, `False` — capitalized. `null`, `true`, and `false` \
-do not parse — `${{ TRIGGER.x || false }}` is a parse error. \
-Use `${{ TRIGGER.x || False }}`, `${{ TRIGGER.x || 0 }}`, or `${{ TRIGGER.x || "" }}`.
-- There is NO inline `for` comprehension syntax in expressions. \
-Use `core.transform.map` or `core.transform.filter` for list transformations; \
-see loop guidance below for workflow fan-out.
+## Work cases
+- Find and read: `search_cases` (filters, or a saved `view_id` from
+  `list_case_views`), then `get_case`.
+- Write: `create_case` and `update_case` set status, priority, severity,
+  verdict, assignee, tags, dropdowns, and custom `fields` (names from
+  `list_case_fields`). `update_case` `tags` replaces every tag; use
+  `add_case_tag` / `remove_case_tag` for one. `case_type` (from
+  `list_case_types`) is set on create only.
+- Comments, tasks, attachments, linked table rows, sub-cases, and events have
+  their own tools.
+- Response actions (`list_response_actions`, `create_response_action`) are the
+  workflows, registry actions, and agents runnable from a case: attach one to a
+  task (`create_case_task`, then `run_case_task`) or run one from a comment
+  (`create_case_comment` with `response_action_id`).
+- To automate cases, build a workflow of `core.cases.*` actions and start it
+  from a case trigger.
 
-### OAuth tokens in expressions
-Integration OAuth tokens resolve through a secret named `<provider_id>_oauth` \
-with key `<PROVIDER_ID_UPPER>_USER_TOKEN` for the `authorization_code` grant or \
-`<PROVIDER_ID_UPPER>_SERVICE_TOKEN` for `client_credentials`. The expression \
-validator rejects any other key name.
-- Built-in provider IDs are stable lowercase-with-underscores (`slack`, \
-`google_drive`, `microsoft_sentinel`). Custom providers get a `custom_` prefix.
-- Discover exact provider IDs with `list_oauth_providers`; never derive one from a \
-display name.
-- Use the grant `list_oauth_providers` reports as configured. Validation walks \
-both sides of a `||`, so a two-key fallback passes only when the provider has \
-both grants configured:
-
-```yaml
-headers:
-  Authorization: "Bearer ${{ SECRETS.azure_log_analytics_oauth.AZURE_LOG_ANALYTICS_USER_TOKEN || SECRETS.azure_log_analytics_oauth.AZURE_LOG_ANALYTICS_SERVICE_TOKEN }}"
-```
-
-## Conditions and transforms before Python
-Take the cheapest rung that does the job: an inline expression in `args`, then \
-`run_if` on the action, then a `core.transform.*` action for shaping, then \
-`core.script.run_python` only when the work is genuinely data-heavy.
-
-When several sibling branches genuinely need the same guard, repeating the \
-one-line `run_if` is fine — do not add a `core.script.run_python` router action \
-just to evaluate it once; that trades a duplicated expression for an extra \
-scheduled action and a serialization hop.
-
-## Loop and batching guidance
-- Default to `core.transform.scatter` for workflow-level fan-out. Add \
-`core.transform.gather` only when a downstream step needs combined results.
-- More than 10 concurrent DB-backed table/case branches can exhaust Postgres \
-connection slots ("remaining connection slots are reserved for roles with the \
-SUPERUSER attribute"). Scatter's `interval` staggers stream creation but is not \
-a DB throttle. Replace high-fanout `scatter -> gather` DB writes with \
-`core.table.insert_rows` or run-python batching.
-- One `core.table.insert_rows` action (up to 1000 rows per batch) beats \
-scattering one insert per row.
-- Avoid action-level `for_each` by default; large or unbounded loops hurt the \
-scheduler.
-- Use `core.loop.start` / `core.loop.end` for while-style workflow loops where \
-the next iteration depends on prior action output.
-
-## Graph shape
-`depends_on` is execution order, not data wiring: an action can read any upstream
-ancestor's `ACTIONS.<ref>.result`, so add an edge only when it must wait.
-- Prefer operational readability over parallelism: one linear chain ordered the
-  way the process reads. Branch only for independent work; rejoin only when a
-  later step needs both. Multiple parents mean a deliberate join.
-- A skipped or failed parent already stops its success-edge dependents. Before
-  adding or editing any `run_if`, call `get_workflow_graph` and inspect every
-  upstream action. State only the new condition; never `&&`/`||` a `gated_by`
-  condition back in. Keep it short.
-- Joins: `join_strategy: all` (default) needs all parents run; a skipped
-  branch makes it unreachable unless the join repeats its `run_if`. `any`
-  runs if any parent succeeds, even if others skip.
-- Canvas layout is automatic; omit `layout`.
-
-## Key DSL fields (inside each action under `actions:`)
-- `ref` — unique slug identifier for the action
-- `action` — action type (e.g. `core.http_request`)
-- `args` — action arguments as key-value pairs
-- `depends_on` — refs this action waits for
-- `run_if` — conditional expression to skip execution
-- `for_each` — iterate over a list
-- `retry_policy` — {max_attempts, timeout}
-- `join_strategy` — `all` (default) or `any`
-
-## Recommended authoring sequence
-1. `list_actions` / `get_action`, `list_variables`, `list_secrets_metadata`, and `list_agent_models` — inspect action schemas, credentials, and enabled models
-2. `create_workflow` for new workflows, or `get_workflow` for current draft state
-3. Prefer `edit_workflow` for focused existing-workflow edits
-4. `validate_workflow`, then publish and run only when appropriate
-5. Debug runs with `list_workflow_executions` and `get_workflow_execution`
-
-## Workflow definition editing
-- Default to `edit_workflow` for focused edits to an existing workflow; its \
-docstring carries the full RFC 6902 patch rules.
-- Patch paths are rooted at `draft_document`, so action edits use \
-`/definition/actions/N/...`, not `/actions/N/...`.
-
-## Template and CSV file tools
-- {_TEMPLATE_FILE_WARNING}
-- `prepare_template_file_upload` is required for remote `/mcp` template validation uploads.
-- {_CSV_FILE_WARNING}
-- `export_csv` returns a short-lived download URL for remote `/mcp` clients.
-
-## Skill file tools
-- {_SKILL_FILE_WARNING}
-- Call `prepare_skill_upload` with file metadata, upload the raw bytes to each
-  returned URL, then call `complete_skill_upload` with the upload IDs.
-
-## Agent preset versions
-- Always use the latest subagent and skill. Do NOT pin agent preset versions
-  (`subagents[].preset_version`) unless the user explicitly asks to.
-- Skills always run their latest published version. After `publish_skill`,
-  do NOT call `update_agent_preset`; touch `skills` only to attach/detach.
-
-## Structured argument quick reference
-Tool docstrings are the source of truth for every other argument shape.
-- Webhook status: `"online"` or `"offline"`; methods are uppercase HTTP verbs; \
-allowlisted CIDRs are CIDR strings.
-- Case trigger status: `"online"` or `"offline"`; valid event types are \
-listed on `update_case_trigger`.
-- Keep table names, column names, and case field names under 63 characters.
-
-Read the `tracecat://platform/dsl-reference` resource for the full DSL specification.
-Read the `tracecat://platform/authoring-guide` resource for worked graph-shape, \
-loop, batching, condition-ladder, and agent-preset guidance.
-
-## Canonical upstream references
-Fetch these when you need detail; this prompt does not restate them.
-- https://docs.tracecat.com/automations/core-concepts/expressions
-- https://docs.tracecat.com/automations/core-concepts/functions
-- https://docs.tracecat.com/automations/core-concepts/secrets
-- https://docs.tracecat.com/automations/integrations/oauth-integrations
-- https://docs.tracecat.com/automations/triggers/case-triggers
-- https://docs.tracecat.com/automations/tables
-- https://docs.tracecat.com/cheatsheets/common-mistakes
+## Configure a workspace
+- Variables: `create_variable`, `update_variable` (`values` replaces the whole
+  key set). Not encrypted; never store credentials in them.
+- Secrets: `list_secrets_metadata` and `get_secret_metadata` return names and
+  keys only. No tool creates secrets or sets values; ask the user to add them
+  in Tracecat.
+- Integrations: `list_oauth_providers` and `list_mcp_integrations` are
+  read-only. Tunnels to private hosts: `list_tunnels`, `create_native_tunnel`.
+- Agents: `list_agent_models`, then `create_agent_preset` or
+  `update_agent_preset` (tools from `actions`, `mcp_integration_ids`, and
+  skills), then `run_agent_preset`. Never set `subagents[].preset_version`
+  unless the user asks to pin. Skills always run their latest published
+  version, so do not call `update_agent_preset` after `publish_skill`.
+- Skills: {_SKILL_FILE_WARNING}
+- Tables: `create_table`, `create_column`, `insert_table_rows` (`upsert` needs
+  the unique index from `create_column_index`), `update_table_rows`,
+  `lookup_table_rows` (exact match), `search_table_rows` (text), `export_csv`
+  (returns a download URL). Column types are uppercase. Keep table, column,
+  and case field names under 63 characters.
+- Template actions: `prepare_template_file_upload`, then
+  `validate_template_action`; local file paths are not accepted.
 """
 
 _MCP_INSTRUCTIONS_RENDERED = _render_prompt_text(_MCP_INSTRUCTIONS)
@@ -2938,12 +2856,13 @@ logging.getLogger("fastmcp.server.server").addFilter(ToolRefusalLogFilter())
 _DSL_REFERENCE_TEXT = """\
 # Tracecat Workflow DSL Reference
 
-This resource covers workflow YAML/DSL syntax and examples. For MCP arguments,
-use each tool schema and docstring.
+Workflow YAML syntax, as passed in `definition_yaml` to `create_workflow` and
+`update_workflow`. For MCP tool arguments, use each tool's schema.
 
 ## Workflow YAML Structure
 
-A workflow definition YAML has four optional top-level sections:
+Top-level sections, all optional: `definition`, `schedules`, `case_trigger`.
+Canvas layout is automatic; omit `layout`.
 
 ```yaml
 definition:
@@ -2956,8 +2875,8 @@ definition:
         description: "The alert ID to investigate"
       severity:
         type: str
-        default: "medium"
-    ref: first_action   # Which action to start with (optional, defaults to first action)
+        default: "medium"   # no default means required
+    ref: first_action   # optional, defaults to the first action
   actions:
     - ref: first_action
       action: core.http_request
@@ -2977,214 +2896,153 @@ definition:
           result: "${{ ACTIONS.first_action.result }}"
   returns: "${{ ACTIONS.post_alert.result }}"
 
-layout:                # Optional UI positioning
-  trigger:
-    x: 0
-    y: 0
-  actions:
-    - ref: first_action
-      x: 0
-      y: 150
-    - ref: post_alert
-      x: 0
-      y: 300
-
-schedules:             # Optional recurring schedules
+schedules:             # run the published workflow on a timer
   - cron: "0 9 * * 1-5"
     status: online
-  - every: PT1H
+  - every: PT1H        # ISO 8601 duration
     status: offline
 
-case_trigger:          # Optional case-event trigger
+case_trigger:          # run the published workflow on case events
   status: offline
   event_types: ["case_created", "case_updated"]
   tag_filters: ["malware", "phishing"]
 ```
 
-## Action Statement Fields
+`expects` types: `str`, `int`, `float`, `bool`, `datetime`, `duration`, `any`,
+`list[T]`, `dict[K, V]`, `T | None`, `enum["a", "b"]`.
 
-Each action in the `actions` list supports:
+## Action Statement Fields
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `ref` | str (required) | Unique slug identifier (lowercase, hyphens, underscores) |
-| `action` | str (required) | Fully qualified action type (e.g. `core.http_request`) |
-| `description` | str | Human-readable summary of what this action does (default `""`) |
-| `args` | mapping | Action arguments — use expressions for dynamic values |
-| `depends_on` | list[str] | Refs of actions that must complete before this one runs |
-| `run_if` | expression | Conditional — skip this action if the expression is falsy |
-| `for_each` | expression or list | Iterate: run this action once per item in the list |
-| `retry_policy` | object | `{max_attempts: int, timeout: float}` |
-| `join_strategy` | str | `"all"` (default) or `"any"` — how to join parallel branches |
+| `ref` | str (required) | Unique slug: lowercase letters, digits, underscores |
+| `action` | str (required) | Action name from `list_actions`, e.g. `core.http_request` |
+| `description` | str | What this action does |
+| `args` | mapping | Action arguments; see `get_action` for the schema |
+| `depends_on` | list[str] | Refs to wait for. `<ref>` follows success, `<ref>.error` runs on failure |
+| `run_if` | expression | Skip this action when falsy |
+| `for_each` | expression or list | Run once per item; avoid by default (see authoring guide) |
+| `retry_policy` | object | `{max_attempts: int (1 = no retry, 0 = unlimited), timeout: seconds, retry_until: expression}` |
+| `join_strategy` | str | `all` (default) or `any`, for an action with several parents |
 | `start_delay` | float | Seconds to wait before starting |
-| `environment` | str | Override secrets environment for this action |
+| `wait_until` | str | Date and time to wait for; overrides `start_delay` |
+| `environment` | str | Secrets environment override for this action |
+| `tunnel` | str | Workspace tunnel that carries this action's HTTP(S) traffic |
+| `mask_output` | bool | Redact this action's result in execution responses |
 
 ## Expression Syntax
 
-Expressions are wrapped in `${{ }}` and can reference:
+Expressions are wrapped in `${{ }}`.
 
-### Context Variables
-- `TRIGGER.<field>` — workflow trigger inputs (defined in `entrypoint.expects`)
-- `ACTIONS.<ref>.result` — output from a completed action
-- `SECRETS.<secret_name>.<KEY>` — secret value from the workspace/org
-- `VARS.<variable_name>.<key>` — workspace variable value
-- `ENV.<field>` — workflow run metadata, e.g. `ENV.workflow.execution_id`,
-  `ENV.environment`, `ENV.workspace_id`
-- `var.<key>` — current `for_each` iteration item, bound by
-  `for var.<key> in <list>`. There is no `LOCAL` context.
+### Contexts
+- `TRIGGER.<field>`: trigger input. Manual, webhook, schedule, and form runs
+  get the inputs declared in `entrypoint.expects`; case and table triggers
+  deliver the payloads below.
+- `ACTIONS.<ref>.result`: result of any upstream action, not only a direct
+  parent.
+- `SECRETS.<secret_name>.<KEY>`: secret value. Names and keys come from
+  `list_secrets_metadata`.
+- `VARS.<variable_name>.<key>`: workspace variable.
+- `ENV.<field>`: run metadata: `ENV.workflow.execution_id`,
+  `ENV.workflow.trigger_type`, `ENV.workflow.start_time`, `ENV.environment`,
+  `ENV.workspace_id`.
+- `var.<name>`: current `for_each` item, bound by
+  `${{ for var.<name> in <list> }}`. There is no `LOCAL` context.
 
 ### Operators
-- Logical: `||` (or), `&&` (and)
-- Comparison: `==`, `!=`, `<`, `>`, `<=`, `>=`
-- Arithmetic: `+`, `-`, `*`, `/`
-- Ternary: `${{ true_value if condition else false_value }}` — Python-style
-- Typecast: `${{ <expr> -> int }}` — a trailing `->` casts to `int`, `float`,
-  `str`, or `bool`. It is not a ternary operator.
-- Literals: `None`, `True`, `False` (capitalized); `null`/`true`/`false` do not
-  parse
-- Member access: `obj.field` or `obj["field"]`
-- Indexing: `list[0]`, `list[-1]`
+- Logical: `||`, `&&`. Comparison: `==`, `!=`, `<`, `>`, `<=`, `>=`, `in`,
+  `not in`. Arithmetic: `+`, `-`, `*`, `/`.
+- Ternary is Python-style: `${{ a if condition else b }}`.
+- Typecast: a trailing `->` casts to `int`, `float`, `str`, or `bool`:
+  `${{ TRIGGER.count -> int }}`. It is not a ternary.
+- Literals: `None`, `True`, `False`. `null`, `true`, and `false` do not parse,
+  so write `${{ TRIGGER.x || False }}`, not `|| false`.
+- Access: `obj.field`, `obj["field"]`, `list[0]`, `list[-1]`.
+- No inline comprehensions. Use `core.transform.map` or
+  `core.transform.filter`.
+
+### OAuth tokens
+An integration's token is a secret named `<provider_id>_oauth` with key
+`<PROVIDER_ID_UPPER>_USER_TOKEN` (`authorization_code` grant) or
+`<PROVIDER_ID_UPPER>_SERVICE_TOKEN` (`client_credentials`). Any other key is
+rejected. Take `provider_id` and the configured grant from
+`list_oauth_providers`; never derive the ID from a display name. Custom
+providers have a `custom_` prefix. Validation checks both sides of `||`, so a
+two-key fallback passes only when both grants are configured:
+
+```yaml
+headers:
+  Authorization: "Bearer ${{ SECRETS.azure_log_analytics_oauth.AZURE_LOG_ANALYTICS_USER_TOKEN || SECRETS.azure_log_analytics_oauth.AZURE_LOG_ANALYTICS_SERVICE_TOKEN }}"
+```
 
 ### Built-in Functions (FN.)
 
-**String**: capitalize, concat, endswith, format, join, lowercase, prefix, replace, \
-slice, slugify, split, startswith, strip, suffix, titleize, uppercase, url_encode, \
+**String**: capitalize, concat, endswith, format, join, lowercase, prefix, replace,
+slice, slugify, split, startswith, strip, suffix, titleize, uppercase, url_encode,
 url_decode
 
-**Comparison**: greater_than, greater_than_or_equal, is_equal, is_null, \
+**Comparison**: greater_than, greater_than_or_equal, is_equal, is_null,
 less_than, less_than_or_equal, is_not_equal, is_not_null, not_equal, not_null
 
 **Regex**: regex_extract, regex_match, regex_not_match
 
-**Array/Collection**: compact, contains, does_not_contain, contains_any_of, \
-contains_none_of, difference, flatten, intersection, is_empty, is_in, length, \
-not_empty, is_not_empty, not_in, is_not_in, symmetric_difference, union, unique, \
-zip_map, at
+**Array/Collection**: at, compact, contains, does_not_contain, contains_any_of,
+contains_none_of, difference, drop_nulls, flatten, intersection, is_empty, is_in,
+length, not_empty, is_not_empty, not_in, is_not_in, symmetric_difference, union,
+unique, zip_map
 
 **Math**: add, sub, mul, div, mod, pow, sum, min, max
 
 **Iteration**: zip, iter_product, range
 
-**JSON/Dict**: lookup, map_keys, merge, to_keys, to_values, tabulate, \
-is_json, deserialize_json, deserialize_ndjson, deserialize_yaml, prettify_json, \
-serialize_json, serialize_yaml
+**JSON/Dict**: lookup, map_keys, merge, to_keys, to_values, tabulate, flatten_dict,
+is_json, deserialize_json, deserialize_ndjson, deserialize_yaml, prettify_json,
+serialize, serialize_json, serialize_yaml
 
 **Formatting**: to_markdown_list, to_markdown_table, to_markdown_tasks
 
 **Logical**: and, or, not
 
-**Time/Date**: datetime, days_between, days, format_datetime, from_timestamp, \
-get_day_of_week, get_day, get_hour, get_minute, get_month, get_second, get_year, \
-hours_between, hours, is_working_hours, minutes_between, minutes, now, \
-parse_datetime, parse_time, seconds_between, seconds, set_timezone, to_datetime, \
-to_isoformat, to_time, to_timestamp, today, unset_timezone, utcnow, wall_clock, \
+**Time/Date**: datetime, days_between, days, format_datetime, from_timestamp,
+get_day_of_week, get_day, get_hour, get_minute, get_month, get_second, get_year,
+hours_between, hours, is_working_hours, minutes_between, minutes, now,
+parse_datetime, parse_time, seconds_between, seconds, set_timezone, to_datetime,
+to_isoformat, to_time, to_timestamp, today, unset_timezone, utcnow, wall_clock,
 weeks_between, weeks, windows_filetime
 
 **Encoding**: to_base64, from_base64, to_base64url, from_base64url
 
 **Hash**: hash_md5, hash_sha1, hash_sha256, hash_sha512
 
-**IP Address**: ipv4_in_subnet, ipv6_in_subnet, ipv4_is_public, ipv6_is_public, \
+**IP Address**: ipv4_in_subnet, ipv6_in_subnet, ipv4_is_public, ipv6_is_public,
 check_ip_version
 
-**IOC Extraction**: extract_asns, extract_cves, extract_domains, extract_emails, \
-extract_md5, extract_sha1, extract_sha256, extract_sha512, extract_ip, \
+**IOC Extraction**: extract_asns, extract_cves, extract_domains, extract_emails,
+extract_md5, extract_sha1, extract_sha256, extract_sha512, extract_ip,
 extract_ipv4, extract_ipv6, extract_mac, extract_urls, normalize_email
 
-**Generators**: uuid4
+**Other**: uuid4, parse_csv, get_interaction
 
-**IO**: parse_csv
+## Actions
 
-## Registered Core and AI Actions
+Action names are not listed here because they change with the registry. Get
+exact names from `list_actions` (`namespace` is a prefix filter) and argument
+schemas from `get_action`. Never invent a name.
 
-Use these exact registered action names. For argument schemas, call
-`list_actions` and `get_action`.
-
-HTTP: `core.http_request`, `core.http_paginate`, `core.http_poll`
-
-Email: `core.send_email_smtp`
-
-DuckDB: `core.duckdb.execute_sql`
-
-SQL: `core.sql.execute_query`
-
-SSH: `core.ssh.execute_command`
-
-gRPC: `core.grpc.request`
-
-Transforms: `core.transform.apply`, `core.transform.deduplicate`,
-`core.transform.drop_nulls`, `core.transform.eval_jsonpaths`,
-`core.transform.filter`, `core.transform.flatten_json`,
-`core.transform.gather`, `core.transform.is_duplicate`,
-`core.transform.is_in`, `core.transform.map`, `core.transform.not_in`,
-`core.transform.reshape`, `core.transform.scatter`
-
-Loops: `core.loop.start`, `core.loop.end`
-
-Workflow: `core.workflow.create_workflow`, `core.workflow.edit_workflow`,
-`core.workflow.execute`, `core.workflow.get_authoring_context`,
-`core.workflow.get_case_trigger`, `core.workflow.get_status`,
-`core.workflow.delete_workflow_tag`, `core.workflow.get_webhook`,
-`core.workflow.get_workflow`, `core.workflow.list_executions`, `core.workflow.publish`,
-`core.workflow.run`, `core.workflow.update_case_trigger`,
-`core.workflow.update_webhook`
-
-Tables: `core.table.aggregate_rows`, `core.table.create_column`, `core.table.create_table`,
-`core.table.delete_column`, `core.table.delete_row`, `core.table.download`,
-`core.table.get_table_metadata`, `core.table.insert_row`,
-`core.table.insert_rows`, `core.table.is_in`, `core.table.list_tables`,
-`core.table.lookup`, `core.table.lookup_many`, `core.table.search`, `core.table.search_rows`,
-`core.table.update_column`, `core.table.update_row`, `core.table.update_table`
-
-Cases: `core.cases.add_case_tag`, `core.cases.add_sub_cases`,
-`core.cases.aggregate_cases`, `core.cases.assign_user`,
-`core.cases.assign_user_by_email`, `core.cases.create_case`,
-`core.cases.create_comment`, `core.cases.create_task`,
-`core.cases.delete_attachment`, `core.cases.delete_case`,
-`core.cases.delete_case_tag`, `core.cases.delete_comment`, `core.cases.delete_task`, `core.cases.download_attachment`,
-`core.cases.get_attachment`, `core.cases.get_attachment_download_url`,
-`core.cases.get_case`, `core.cases.get_case_metrics`,
-`core.cases.get_comment_thread`, `core.cases.get_linked_case_rows`,
-`core.cases.get_task`, `core.cases.insert_row`, `core.cases.link_row`,
-`core.cases.list_attachments`, `core.cases.list_case_events`,
-`core.cases.list_case_views`, `core.cases.list_cases`, `core.cases.list_cases_by_row`,
-`core.cases.list_comment_threads`, `core.cases.list_comments`,
-`core.cases.list_tasks`,
-`core.cases.remove_case_tag`, `core.cases.remove_sub_cases`,
-`core.cases.reply_to_comment`,
-`core.cases.run_task`, `core.cases.search_cases`, `core.cases.unlink_row`,
-`core.cases.update_case`, `core.cases.update_comment`,
-`core.cases.update_task`, `core.cases.upload_attachment`,
-`core.cases.upload_attachment_from_url`
-
-Require/Python: `core.require`, `core.script.run_python`
-
-AI: `ai.action`, `ai.agent`, `ai.preset_agent`, `ai.agent.create_preset`,
-`ai.agent.delete_preset`, `ai.agent.get_preset`, `ai.agent.list_presets`,
-`ai.agent.update_preset`, `ai.skill.create_skill`, `ai.skill.delete_skill`,
-`ai.skill.get_skill`, `ai.skill.list_skill_versions`, `ai.skill.list_skills`,
-`ai.skill.publish_skill`, `ai.skill.restore_skill_version`,
-`ai.skill.update_skill`
-
-## Third-Party Integration Action Syntax
-
-Use this structure for integration actions in workflow YAML:
-
-```yaml
-action: tools.<integration_slug>.<action_name>
-```
-
-### Action Priority
-1. Prefer matching `tools.*`. Search `list_actions` with a short literal
-   product/action substring (`query="crowdstrike"`) or namespace; follow
-   `next_cursor` until a fit appears or `has_more` is false; inspect its
-   schema and credentials.
-2. Otherwise use `core.http_request` / `core.http_paginate`; use
-   `core.transform.*`, `core.table.*`, and `core.cases.*` as needed.
-3. Use `core.script.run_python` only when no action covers the step. Never
-   call APIs from Python when an action can.
-
-Never invent `tools.*`; show candidates when ambiguous.
+| Namespace | Covers |
+|-----------|--------|
+| `tools.<integration>` | Third-party integrations; prefer these over raw HTTP |
+| `core` | `core.http_request`, `core.http_paginate`, `core.http_poll`, `core.send_email_smtp`, `core.require` |
+| `core.transform` | reshape, filter, map, deduplicate, drop_nulls, eval_jsonpaths, scatter, gather |
+| `core.loop` | `core.loop.start` / `core.loop.end` while-style loops |
+| `core.script` | `core.script.run_python` |
+| `core.cases` | Cases, comments, tasks, tags, attachments, linked rows, sub-cases |
+| `core.table` | Table and row reads and writes |
+| `core.workflow` | `core.workflow.execute` runs a child workflow |
+| `core.forms` | Form submissions and uploaded files |
+| `core.sql`, `core.duckdb`, `core.ssh`, `core.grpc` | Direct protocol clients |
+| `ai` | `ai.action` (one LLM call), `ai.agent` (tool calling), `ai.preset_agent` (saved preset) |
+| `ai.agent`, `ai.skill` | Manage presets and skills from a workflow |
 
 ## Common Workflow Patterns
 
@@ -3199,100 +3057,12 @@ actions:
       headers:
         Authorization: "Bearer ${{ SECRETS.api_creds.API_TOKEN }}"
 ```
-
-### Scatter/Gather (Parallel Fan-out/Fan-in)
-Default to scatter for workflow-level loops: scatter alerts into
-`core.cases.create_case`, run `ai.agent` or `ai.preset_agent` per item, branch
-enrichment, or call `core.workflow.execute`. Add gather only when a downstream
-step needs combined results; omit gather otherwise. Avoid high-fanout scatter for
-DB-backed table/case writes; >10 concurrent branches can exhaust Postgres
-connection slots. Scatter can stagger work with `interval`, but it does not batch
-DB writes. Use one `core.table.insert_rows` action for row-shaped table batches,
-or `core.script.run_python` for joins, dedupe, chunked table writes, or batch
-table uploads.
-```yaml
-actions:
-  - ref: scatter_alerts
-    action: core.transform.scatter
-    args:
-      collection: ${{ TRIGGER.alerts }}
-  - ref: create_case
-    action: core.cases.create_case
-    depends_on: [scatter_alerts]
-    args:
-      summary: ${{ ACTIONS.scatter_alerts.result.summary || "Alert" }}
-      description: ${{ ACTIONS.scatter_alerts.result.description || "Created from alert" }}
-      payload: ${{ ACTIONS.scatter_alerts.result }}
-  - ref: gather_results
-    action: core.transform.gather
-    depends_on: [create_case]
-    args:
-      items: ${{ ACTIONS.create_case.result }}
-```
-**Key**: Inside a scatter stream, `ACTIONS.<scatter_ref>.result` gives each item. \
-Omit gather when no downstream aggregate is needed.
-
-### AI Action (Simple LLM Call)
-```yaml
-actions:
-  - ref: analyze
-    action: ai.action
-    args:
-      user_prompt: "Analyze this data: ${{ ACTIONS.fetch.result }}"
-      model_name: claude-sonnet-4-20250514
-      model_provider: anthropic
-      instructions: "You are a security analyst. Be concise."
-      output_type: 'list[{"finding": "str", "severity": "str"}]'
-```
-
-### AI Agent (With Tool Calling)
-```yaml
-actions:
-  - ref: investigate
-    action: ai.agent
-    args:
-      user_prompt: "Investigate this alert and recommend case next-steps."
-      model:
-        model_name: claude-sonnet-4-6
-        model_provider: anthropic
-      actions:
-        - core.cases.get_case
-        - core.table.search_rows
-      instructions: "You are a SOC analyst. Be thorough."
-      max_tool_calls: 10
-```
-Use top-level `model_name` and `model_provider` only when explicitly requested.
-
-### AI Preset Agent
-Tools come from the preset and its skills.
-```yaml
-actions:
-  - ref: triage
-    action: ai.preset_agent
-    args:
-      preset: security-analyst
-      user_prompt: "Triage ${{ TRIGGER.alert }}"
-```
-
-### For-each Syntax (Avoid by Default)
-Avoid `for_each` unless the list is known and bounded and the user explicitly
-needs separate workflow action runs per item. `for_each` creates per-item
-scheduled work and can hurt the scheduler; use `core.script.run_python` for
-ordinary in-process loops and `core.transform.scatter` / `core.transform.gather`
-for durable workflow fan-out/fan-in.
-```yaml
-actions:
-  - ref: process_items
-    action: core.http_request
-    for_each: "${{ for var.x in TRIGGER.items }}"
-    args:
-      url: "https://api.example.com/process/${{ var.x }}"
-      method: POST
-```
+The result is `{status_code, headers, data}`; read the body from
+`ACTIONS.<ref>.result.data`.
 
 ### HTTP Pagination
-`core.http_paginate` returns a list of items from `items_jsonpath`; reference
-`ACTIONS.<ref>.result` directly as the list, not `.items` or `.data`.
+`core.http_paginate` returns the list of items matched by `items_jsonpath`:
+use `ACTIONS.<ref>.result` as the list, not `.items` or `.data`.
 `stop_condition` and `next_request` are Python lambda strings.
 ```yaml
 actions:
@@ -3319,10 +3089,44 @@ actions:
       method: POST
       payload:
         severity: "${{ TRIGGER.severity }}"
-        title: "${{ TRIGGER.alert_title }}"
 ```
 
-### Python Script for Complex Logic
+### Scatter/Gather
+Inside a scatter, `ACTIONS.<scatter_ref>.result` is the current item. Add
+gather only when a later step needs the combined results.
+```yaml
+actions:
+  - ref: scatter_alerts
+    action: core.transform.scatter
+    args:
+      collection: ${{ TRIGGER.alerts }}
+  - ref: create_case
+    action: core.cases.create_case
+    depends_on: [scatter_alerts]
+    args:
+      summary: ${{ ACTIONS.scatter_alerts.result.summary || "Alert" }}
+      description: ${{ ACTIONS.scatter_alerts.result.description || "Created from alert" }}
+      payload: ${{ ACTIONS.scatter_alerts.result }}
+  - ref: gather_results
+    action: core.transform.gather
+    depends_on: [create_case]
+    args:
+      items: ${{ ACTIONS.create_case.result }}
+```
+
+### For-each
+Avoid by default; see the authoring guide.
+```yaml
+actions:
+  - ref: process_items
+    action: core.http_request
+    for_each: "${{ for var.x in TRIGGER.items }}"
+    args:
+      url: "https://api.example.com/process/${{ var.x }}"
+      method: POST
+```
+
+### Python Script
 ```yaml
 actions:
   - ref: transform
@@ -3332,17 +3136,53 @@ actions:
         raw_data: "${{ ACTIONS.fetch.result }}"
       script: |
         def main(raw_data):
-            # Process and return transformed data
             return [item for item in raw_data if item["status"] == "active"]
 ```
 
-### Case-Triggered Workflow (Event Ingestion)
+### AI Actions
+Pick `model` from `list_agent_models`. Leave `output_type` unset unless the
+user asks for structured output. Use top-level `model_name` / `model_provider`
+only when asked.
+```yaml
+actions:
+  - ref: analyze
+    action: ai.action          # one LLM call, no tools
+    args:
+      user_prompt: "Analyze this data: ${{ ACTIONS.fetch.result }}"
+      instructions: "You are a security analyst. Be concise."
+      model:
+        model_name: claude-sonnet-4-6
+        model_provider: anthropic
+  - ref: investigate
+    action: ai.agent           # calls the listed actions as tools
+    args:
+      user_prompt: "Investigate this alert and recommend case next-steps."
+      model:
+        model_name: claude-sonnet-4-6
+        model_provider: anthropic
+      actions:
+        - core.cases.get_case
+        - core.table.search_rows
+      max_tool_calls: 10
+  - ref: triage
+    action: ai.preset_agent    # tools come from the preset and its skills
+    args:
+      preset: security-analyst
+      user_prompt: "Triage ${{ TRIGGER.alert }}"
+```
+The agent's answer is `ACTIONS.<ref>.result.output`.
+
+## Triggers
+
+### Case trigger payload
 There is no `TRIGGER.payload`. A case trigger delivers `case_id`, `event`
 (`id`, `type`, `data`, `created_at`, `user_id`, `wf_exec_id`), `tags` (objects
-with `id`, `ref`, `name`, `color`), and `workspace_id`. `status: online` requires
-a non-empty `event_types`. `tag_filters` are tag refs matched with OR semantics;
-an empty list means no tag filtering. `tag_added`/`tag_removed` events match the
-added or removed tag; other events match the case's current tags.
+with `id`, `ref`, `name`, `color`), and `workspace_id`; read the case with
+`core.cases.get_case`. `status: online` requires a non-empty `event_types`.
+`tag_filters` are tag refs matched with OR
+semantics; an empty list means no tag filtering. `tag_added`/`tag_removed`
+events match the added or removed tag; other events match the case's current
+tags.
 ```yaml
 case_trigger:
   status: online
@@ -3350,29 +3190,25 @@ case_trigger:
   tag_filters: ["high-priority", "triage"]
 
 actions:
-  - ref: summarize_case
-    action: core.script.run_python
+  - ref: get_case
+    action: core.cases.get_case
+    run_if: ${{ TRIGGER.event.type == "case_created" }}
     args:
-      inputs:
-        case_id: "${{ TRIGGER.case_id }}"
-        event_type: "${{ TRIGGER.event.type }}"
-        tags: "${{ TRIGGER.tags }}"
-      script: |
-        def main(case_id, event_type, tags):
-            return {
-                "case_id": case_id,
-                "event_type": event_type,
-                "tag_refs": [tag["ref"] for tag in tags],
-            }
+      case_id: ${{ TRIGGER.case_id }}
 ```
 
-### Form Trigger
-A form turns `entrypoint.expects` into a page people fill in. Submitting it runs
-the published workflow with trigger type `form`; answers arrive as
-`TRIGGER.<input>`. It is not part of the workflow definition: use `list_forms`,
-`get_form`, `update_form`. An empty config renders every input in schema order
-with its default widget, and an input with no default is required. A required
-`dict` or `list[dict]` input has no default widget: give it one or an autofill.
+### Table trigger payload
+A `table` trigger (`create_trigger`) delivers `operation` (`insert` or
+`update`), `row`, and `previous` (the row before an update, else null).
+
+### Form
+A form turns `entrypoint.expects` into a page people fill in. Submitting it
+runs the published workflow with trigger type `form`; answers arrive as
+`TRIGGER.<input>`. It is not part of the workflow YAML: use `list_forms`,
+`get_form`, `update_form`. `update_form` `config` replaces the stored config.
+An empty config renders every input in schema order with its default widget,
+and an input with no default is required. A required `dict` or `list[dict]`
+input has no default widget: give it one or an autofill.
 ```yaml
 title: Laptop request     # defaults to the workflow title
 description: Request a new laptop from IT.   # markdown
@@ -3419,7 +3255,7 @@ layout:
 @mcp.resource(
     "tracecat://platform/dsl-reference",
     name="DSL Reference",
-    description="Complete Tracecat workflow DSL specification including YAML structure, expression syntax, built-in functions, and common patterns.",
+    description="Workflow YAML syntax: structure, action fields, expressions, FN functions, action namespaces, common patterns, trigger payloads, and form config.",
     mime_type="text/plain",
 )
 def get_dsl_reference() -> str:
@@ -3431,47 +3267,53 @@ _AUTHORING_GUIDE_TEXT = """\
 # Tracecat Workflow Authoring Guide
 
 `tracecat://platform/dsl-reference` covers syntax. This resource covers the
-judgment calls the syntax leaves open: how to shape the graph, when to loop,
-when to reach for Python, and how to author an agent preset.
+judgment calls: which action to use, how to shape the graph, when to loop, how
+to debug a run, and how to author triggers and agent presets.
+
+## Choosing actions
+
+1. Prefer a `tools.<integration>.*` action. Search `list_actions` with one
+   short literal substring (`query="crowdstrike"`), follow `next_cursor` until
+   a fit appears or `has_more` is false, then read `get_action` for the schema
+   and required secrets. If several integrations fit, show the user the
+   candidates.
+2. Otherwise call the API with `core.http_request` or `core.http_paginate`.
+3. Shape data with the cheapest thing that works: an inline expression in
+   `args` (`${{ FN.lowercase(TRIGGER.email) }}`, a `||` default), then
+   `run_if` on the action, then a `core.transform.*` action
+   (`core.transform.reshape` to build a payload; `filter`, `map`,
+   `deduplicate`, `drop_nulls` for lists; `eval_jsonpaths` for nested fields).
+4. Use `core.script.run_python` only for data-heavy work: joins, grouping,
+   sorting, chunked writes. Never call an API from Python when an action can.
 
 ## Graph shape
 
 `depends_on` is execution order, not data wiring. An action can read
-`ACTIONS.<ref>.result` from any upstream ancestor, not just its direct parents,
-so add an edge only when the action must wait for that specific parent. Fewer
-edges is better: a wide dependency list makes the canvas unreadable without
-changing what runs.
+`ACTIONS.<ref>.result` from any upstream ancestor, so add an edge only when
+the action must wait for that parent.
 
-- Default to one linear chain. Branch only for work that is genuinely
-  independent, and rejoin only when a later step needs results from both sides.
-- A skipped parent already skips its dependents, and a failed parent prunes its
-  success edges, so a dependent on the default success edge never runs after
-  either. Do not re-assert an upstream condition in a downstream `run_if`.
-- A join is the exception, and the trap. A task with several parents is not
-  force-skipped while one parent survives, but reachability is checked next and
-  the default `join_strategy: all` requires *every* parent to have been visited.
-  One skipped branch therefore makes the join unreachable, which fails the
-  workflow rather than skipping it. Either set `join_strategy: any`, or repeat
-  the branch's condition in the join's own `run_if` so it self-skips before the
-  reachability check.
-- `join_strategy: any` means any. The join runs as soon as one parent succeeds,
-  even when another parent was skipped by its own `run_if`, so an upstream
-  condition only guards an `any` join when it sits on every path into it.
-  `gated_by` already accounts for this; state any other condition the join
-  needs in its own `run_if`.
-- One parent is the norm. Multiple parents should mean a deliberate join.
-- Prefer a readable operational sequence over maximum parallelism. Two lookups
-  that could run concurrently are still clearer as a chain when the reader
-  thinks of them as steps of one process.
+- Default to one linear chain, ordered the way the process reads, even when
+  two steps could run in parallel. Branch only for independent work; rejoin
+  only when a later step needs both sides. Several parents mean a deliberate
+  join.
+- A skipped parent skips its dependents, and a failed parent prunes its
+  success edges. Do not repeat an upstream condition in a downstream `run_if`.
+- Joins are the exception. The default `join_strategy: all` needs every
+  parent visited, so one skipped branch makes the join unreachable and fails
+  the workflow. Either set `join_strategy: any`, or repeat the branch's
+  condition in the join's own `run_if` so it skips itself.
+- `join_strategy: any` runs as soon as one parent succeeds, even when another
+  was skipped, so an upstream condition guards it only when it sits on every
+  path in. State any other condition in the join's own `run_if`.
 
 ### Before writing a `run_if`
 
-Walk every upstream ancestor first. `get_workflow_graph` returns a Mermaid
-diagram of refs and conditions plus a `gated_by` list for each action. A
-condition that appears in `gated_by` is already enforced: state only the new
-condition at this step, and keep it to one readable comparison.
+Call `get_workflow_graph`. It returns a Mermaid diagram of refs and
+conditions plus a `gated_by` list per action. A condition in `gated_by` is
+already enforced: state only the new condition, as one readable comparison.
+Compute a compound check once in the step that fetched the data, not inline.
 
-Too long, and it repeats an upstream gate:
+Too long, and it repeats the upstream gate `ACTIONS.hit.result`:
 
 ```yaml
   - ref: run_recurred
@@ -3482,8 +3324,7 @@ Too long, and it repeats an upstream gate:
       && ACTIONS.existing_case.result.last_seen != TRIGGER.seen_at }}
 ```
 
-Readable. `existing_case` already runs only on a hit, and the recurrence check is
-computed once by the step that fetched the data:
+Readable:
 
 ```yaml
   - ref: run_recurred
@@ -3494,40 +3335,9 @@ computed once by the step that fetched the data:
 
 ### Worked example
 
-Over-connected. Every action depends on everything before it, and the severity
-guard is repeated on each one:
-
-```yaml
-actions:
-  - ref: fetch_alert
-    action: core.http_request
-    args:
-      method: GET
-      url: https://api.example.com/alerts/latest
-  - ref: enrich_host
-    action: core.http_request
-    depends_on:
-      - fetch_alert
-    run_if: ${{ ACTIONS.fetch_alert.result.data.severity == "high" }}
-    args:
-      method: GET
-      url: https://api.example.com/hosts/${{ ACTIONS.fetch_alert.result.data.host }}
-  - ref: notify_owner
-    action: core.http_request
-    depends_on:
-      - fetch_alert
-      - enrich_host
-    run_if: ${{ ACTIONS.fetch_alert.result.data.severity == "high" }}
-    args:
-      method: POST
-      url: https://api.example.com/notify
-      payload:
-        alert_id: ${{ ACTIONS.fetch_alert.result.data.id }}
-        host: ${{ ACTIONS.enrich_host.result.data }}
-```
-
-Linear rewrite. One edge per action, one guard, and `notify_owner` still reads
-`fetch_alert` because it is an upstream ancestor:
+One edge per action and one guard. `notify_owner` reads `fetch_alert` without
+depending on it, and is skipped when `enrich_host` is skipped. Do not add
+`fetch_alert` to its `depends_on` or repeat the `run_if` on it.
 
 ```yaml
 actions:
@@ -3556,61 +3366,31 @@ actions:
         host: ${{ ACTIONS.enrich_host.result.data }}
 ```
 
-If `enrich_host` is skipped, `notify_owner` is skipped with it. If it fails,
-the success edge is pruned and `notify_owner` never runs.
+Repeating a one-line `run_if` on sibling branches that need the same guard is
+fine. Do not add a `core.script.run_python` router action just to evaluate it
+once.
 
-## Conditions and transforms before Python
+## Loops and batching
 
-Take the cheapest rung that does the job:
+- Default to `core.transform.scatter` for per-item work: create a case per
+  alert, run `ai.agent` or `ai.preset_agent` per item, or call
+  `core.workflow.execute`. Add `core.transform.gather` only when a later step
+  needs the combined results.
+- More than 10 concurrent table or case branches can exhaust Postgres
+  connection slots ("remaining connection slots are reserved for roles with
+  the SUPERUSER attribute"). Scatter's `interval` staggers streams but does
+  not throttle the database, and retries do not fix it.
+- For bulk table writes, use one `core.table.insert_rows` action (up to 1000
+  rows), never a scatter of single inserts. When rows need shaping or
+  chunking, batch inside `core.script.run_python`.
+- Avoid action-level `for_each`. Use it only for a known, bounded list when
+  the user needs a separate action run per item; large loops hurt the
+  scheduler.
+- Use `core.loop.start` / `core.loop.end` for while-style loops where the next
+  iteration depends on a prior result.
 
-1. An inline expression in `args` — `${{ FN.lowercase(TRIGGER.email) }}`,
-   `${{ ACTIONS.fetch.result.count > 10 }}`, or a `||` default.
-2. `run_if` on the action itself to skip it —
-   `run_if: ${{ TRIGGER.severity in ["high", "critical"] }}`.
-3. A `core.transform.*` action for shaping: `core.transform.reshape` to build a
-   payload, `core.transform.filter`, `core.transform.map`,
-   `core.transform.deduplicate`, or `core.transform.drop_nulls` for list work,
-   and `core.transform.eval_jsonpaths` to pull fields out of a nested response.
-4. `core.script.run_python` when the work is genuinely data-heavy — joins,
-   grouping, batching, or chunked writes. API calls belong in integration or
-   `core.http_*` actions, not Python (see Action Priority in the DSL reference).
-
-Repeating a one-line `run_if` across sibling branches that genuinely need the
-same guard is fine. Do not introduce a `core.script.run_python` router action
-purely to evaluate that condition in one place; that trades a duplicated
-expression for an extra scheduled action and a serialization hop.
-
-## Loop and batching guidance
-
-- Default to `core.transform.scatter` for workflow-level loop management:
-  scatter alerts into `core.cases.create_case`, run `ai.agent` or
-  `ai.preset_agent` per item, branch enrichment, or call
-  `core.workflow.execute`. Add `core.transform.gather` only when downstream
-  steps need combined results.
-- Use `core.script.run_python` for data-heavy in-process work such as
-  batching, joins, dedupe, sorting, grouping, chunked table writes, and batch
-  table uploads. Run-python scripts can import Tracecat modules for
-  platform-native helpers.
-- For bulk table writes, prefer one native `core.table.insert_rows` action when
-  rows are already shaped (up to 1000 rows per batch). Do not scatter one insert
-  per row. If shaping, chunking, or mixed table/case side effects are needed,
-  batch inside `core.script.run_python` and import helpers such as
-  `from tracecat_registry.core.table import insert_rows`.
-- Scatter is useful, but more than 10 concurrent DB-backed table/case branches
-  can exhaust Postgres connection slots (for example: "remaining connection
-  slots are reserved for roles with the SUPERUSER attribute"). Scatter's
-  optional `interval` can stagger stream creation, but it is not a DB
-  batch/throttle primitive; do not rely on retries to fix connection-starvation
-  fanout. Replace high-fanout `scatter -> gather` DB writes with
-  `core.table.insert_rows` or run-python batching.
-- Avoid action-level `for_each` by default. Use it only for known, bounded lists
-  when the user explicitly needs separate workflow action runs per item and
-  accepts the scheduler/concurrency tradeoff. Unbounded or large `for_each`
-  loops can hurt the scheduler.
-- Use `core.loop.start` / `core.loop.end` for while-style workflow loops where
-  the next iteration depends on prior action output.
-
-Run-python batching example for table helpers:
+Batching table writes from `core.script.run_python`; set the action's
+`allow_network: true` because the helper calls Tracecat:
 
 ```python
 from tracecat_registry.core.table import insert_rows
@@ -3629,45 +3409,77 @@ async def main(items: list[dict]) -> dict:
     return {"input_count": len(items), "inserted": inserted}
 ```
 
-Set the `core.script.run_python` action's `allow_network: true` when imported
-helpers call Tracecat APIs.
+## Editing, running, and debugging
 
-## Agent preset authoring
+- Edit with `edit_workflow`. `base_revision` is the `draft_revision` from
+  `get_workflow` or the previous edit. For a larger patch, call once with
+  `validate_only=true`, then repeat it with `false`.
+- `run_workflow` runs the draft unless `use_draft=false`. Pass trigger
+  `inputs` matching `entrypoint.expects`.
+- `get_workflow_execution` returns each action's status and error. Narrow it
+  with `action_refs`, or drop results with `include_results=false`. A long
+  result is cut to a preview; read it in full with
+  `get_execution_action_result`.
+- After fixing a failed step, `rerun_workflow_execution` reuses the earlier
+  inputs and every result that still matches. Call it with `dry_run=true`
+  first; `rerun_from_ref` reruns one action and everything after it.
+- `lock_workflow_action` pins an action to a past run's result (pick the run
+  with `list_workflow_action_runs`) so draft runs skip it. Published runs
+  ignore locks; pass `execution_id` null to unlock.
 
-1. `list_agent_models` — inspect enabled models, providers, reasoning levels, and default model
-2. `list_mcp_integrations` / `list_oauth_providers` — inspect attachable MCP servers and OAuth provider status
-3. `list_actions` / `get_action` — choose exact tools and schemas
-4. `list_variables` / `list_secrets_metadata` — inspect workspace variables and secrets if needed
-5. `create_agent_preset` or `update_agent_preset`
-6. `list_agent_presets`, `get_agent_preset`, or `run_agent_preset` as needed
+## Triggers
 
-### Where tools live
-- Preset tools: registry `actions`, plus MCP integrations attached via
-`mcp_integration_ids`.
-- A skill's `metadata.tools` (registry actions or `mcp.<slug>` references) fits a
-group of tools several agents share.
-- The `actions` input on an `ai.preset_agent` action swaps the preset's registry
-actions for one run — MCP tools stay, an empty list is ignored — which is handy
-for a test or an eval.
-- Set an `output_type` only when the user explicitly asks for structured output.
+Publish first: triggers start the published version, and a case trigger
+cannot go online without one.
 
-### Subagent and skill versions
-- Always use the latest subagent and skill. This is the default and the best
-practice: fixes and improvements to a child preset or skill reach every parent
-preset without re-editing it.
-- Do NOT pin agent preset versions unless the user explicitly asks to pin a
-specific version. Leave `preset_version` out of `subagents` refs, including
-when you copy refs from `get_agent_preset` into an update.
-- Skills cannot be pinned: bindings carry only `skill_id`.
-- If the user does ask to pin, confirm which version, set `preset_version` on
-that one ref only, and tell them the subagent will no longer pick up updates.
+| To start a workflow from | Use |
+|--------------------------|-----|
+| An HTTP request | `update_webhook` with `status="online"`; `get_webhook` returns the URL |
+| A timer | `schedules` in the workflow YAML, or `create_trigger` kind `schedule` |
+| Case events | `update_case_trigger` with `event_types`, or `case_trigger` in the YAML |
+| A submitted form | `update_form`; read `get_form` first because `config` replaces the stored one |
+| A table row insert or update | `create_trigger` kind `table` |
+| An object written to storage | `create_event_source`, then `create_trigger` kind `object_storage` |
+
+- `create_trigger` only defines the rule. Attach each workflow or agent
+  preset with `create_trigger_binding`. There is no delete: take a binding
+  offline with `update_trigger_binding`.
+- `list_triggers` shows each binding's `health`; `cannot_start` usually means
+  the workflow is unpublished. `list_trigger_runs` and
+  `get_trigger_run_origin` trace runs back to a trigger.
+- For a managed SNS event source, check `get_managed_sns_settings` first and
+  poll `get_event_source` after creating it.
+
+## Agent presets
+
+1. `list_agent_models`: pass an item's `model_name` and `model_provider`.
+2. `list_actions` / `get_action` for registry tools, `list_mcp_integrations`
+   for MCP servers, `list_skills` for published skills.
+3. `create_agent_preset` or `update_agent_preset`.
+4. `run_agent_preset` to test; `get_agent_preset` to inspect.
+
+- Tools come from the preset's `actions` and `mcp_integration_ids`, and from
+  each attached skill's `metadata.tools` (registry actions or `mcp.<slug>`),
+  which suits a tool group several agents share.
+- The `actions` input of an `ai.preset_agent` workflow action swaps the
+  preset's registry actions for that run; MCP tools stay and an empty list is
+  ignored.
+- Set `output_type` only when the user asks for structured output.
+- Never set `preset_version` on a `subagents` ref, including when copying refs
+  from `get_agent_preset` into an update, unless the user asks to pin. If they
+  do, confirm the version, pin only that ref, and tell them it will stop
+  receiving updates.
+- Skills cannot be pinned: bindings carry only `skill_id` and always run the
+  latest published version, so no preset update is needed after
+  `publish_skill`.
+- `use_in_chat` stays unset unless the user asks for the preset in chat.
 """
 
 
 @mcp.resource(
     "tracecat://platform/authoring-guide",
     name="Workflow Authoring Guide",
-    description="Judgment guidance for authoring Tracecat workflows: graph shape, condition and transform selection, loop and batching strategy, and agent preset authoring.",
+    description="How to author well: choosing actions, graph shape and run_if, loops and batching, running and debugging, triggers, and agent presets.",
     mime_type="text/plain",
 )
 def get_authoring_guide() -> str:

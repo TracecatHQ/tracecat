@@ -161,6 +161,7 @@ from tracecat.exceptions import (
     TracecatValidationError,
 )
 from tracecat.expressions.common import ExprType
+from tracecat.expressions.functions import _FUNCTION_MAPPING
 from tracecat.integrations.enums import (
     IntegrationStatus,
     MCPAuthType,
@@ -11116,13 +11117,12 @@ def test_prompt_expressions_respect_prompt_action_result_shapes() -> None:
 
 
 def test_mcp_instruction_text_stays_within_context_budget() -> None:
-    # The rendered skill-transfer warning is longer than its placeholder and is
-    # required guidance for clients that cannot read local skill directories.
-    assert len(mcp_server._MCP_INSTRUCTIONS_RENDERED) <= 10000, (
+    assert len(mcp_server._MCP_INSTRUCTIONS_RENDERED) <= 6500, (
         "MCP instructions exceeded the prompt budget. Always-on instructions "
-        "carry only rules that fail hard when violated; move long-form guidance "
-        "into the `tracecat://platform/authoring-guide` resource or a tool "
-        "docstring, or intentionally raise this ceiling with a clear reason."
+        "carry only the map of tools and rules that fail hard when violated; "
+        "move long-form guidance into a `tracecat://platform/*` resource or a "
+        "tool description, or intentionally raise this ceiling with a clear "
+        "reason."
     )
 
 
@@ -11140,10 +11140,95 @@ def test_dsl_reference_documents_action_description() -> None:
 
 
 def test_dsl_reference_text_stays_within_context_budget() -> None:
-    # Raised from 15500 for the "Form Trigger" section, then from 17900 for the
-    # sub-case actions, then from 17960 for the tag deletion actions, then from
-    # 18000 for core.cases.list_case_views in the action catalog.
-    assert len(mcp_server._DSL_REFERENCE_TEXT) <= 18100
+    assert len(mcp_server._DSL_REFERENCE_TEXT) <= 16000
+
+
+def test_authoring_guide_text_stays_within_context_budget() -> None:
+    assert len(mcp_server._AUTHORING_GUIDE_TEXT) <= 10000
+
+
+def test_dsl_reference_lists_every_expression_function() -> None:
+    section = mcp_server._DSL_REFERENCE_TEXT.split("### Built-in Functions (FN.)")[
+        1
+    ].split("\n## ")[0]
+    listed = {
+        name
+        for line in section.splitlines()
+        if line and not line.startswith("#")
+        for name in re.findall(r"[a-z_0-9]+", line.split("**: ")[-1])
+    }
+
+    assert listed == set(_FUNCTION_MAPPING)
+
+
+_GUIDE_TOOL_VERBS = (
+    "add|cancel|complete|create|delete|edit|export|get|insert|list|lock|lookup"
+    "|prepare|publish|remove|rerun|run|search|update|validate"
+)
+# Backticked names that look like tools but are a DSL field and a tool parameter.
+_GUIDE_NON_TOOL_NAMES = {"run_if", "rerun_from_ref"}
+
+
+@pytest.mark.anyio
+async def test_guide_text_names_only_existing_tools_and_parameters() -> None:
+    tools = {tool.name: tool for tool in await mcp_server.mcp.list_tools()}
+    text = "\n".join(
+        [
+            mcp_server._MCP_INSTRUCTIONS_RENDERED,
+            mcp_server._DSL_REFERENCE_TEXT,
+            mcp_server._AUTHORING_GUIDE_TEXT,
+        ]
+    )
+
+    mentioned = set(re.findall(rf"`((?:{_GUIDE_TOOL_VERBS})_[a-z_]+)`", text))
+    mentioned -= _GUIDE_NON_TOOL_NAMES
+    assert len(mentioned) > 50
+    assert mentioned <= set(tools)
+
+    # Parameters the guidance names, checked against the tool input schemas.
+    named_parameters = {
+        "create_workflow": {"definition_yaml"},
+        "update_workflow": {"definition_yaml"},
+        "list_actions": {"query", "namespace", "cursor"},
+        "edit_workflow": {"base_revision", "validate_only"},
+        "run_workflow": {"inputs", "use_draft"},
+        "get_workflow_execution": {"action_refs", "include_results"},
+        "rerun_workflow_execution": {"dry_run", "rerun_from_ref"},
+        "lock_workflow_action": {"execution_id"},
+        "update_webhook": {"status"},
+        "update_case_trigger": {"event_types"},
+        "update_form": {"config"},
+        "search_cases": {"view_id"},
+        "create_case": {"fields", "tags", "case_type"},
+        "update_case": {"fields", "tags"},
+        "create_case_comment": {"response_action_id"},
+        "update_variable": {"values"},
+        "insert_table_rows": {"upsert"},
+        "create_agent_preset": {
+            "actions",
+            "mcp_integration_ids",
+            "subagents",
+            "output_type",
+            "use_in_chat",
+        },
+    }
+    for tool_name, parameters in named_parameters.items():
+        assert parameters <= set(tools[tool_name].parameters["properties"]), tool_name
+
+
+@pytest.mark.anyio
+async def test_guide_resources_named_in_instructions_exist() -> None:
+    resources = {
+        str(resource.uri) for resource in await mcp_server.mcp.list_resources()
+    }
+    templates = {
+        template.uri_template
+        for template in await mcp_server.mcp.list_resource_templates()
+    }
+
+    named = set(re.findall(r"`(tracecat://[^`]+)`", mcp_server._MCP_INSTRUCTIONS))
+    assert named
+    assert named <= resources | templates
 
 
 @pytest.mark.anyio
