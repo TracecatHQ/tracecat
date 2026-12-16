@@ -3,16 +3,17 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 
 from pydantic import ValidationError
 from sqlalchemy import select
 
 from tracecat.content_pack.types import BUILTIN_NAME_PREFIX
 from tracecat.db.locks import lock_trigger_config
-from tracecat.db.models import Workflow, WorkflowTag, WorkflowTagLink
-from tracecat.dsl.common import DSLInput
+from tracecat.db.models import Action, Workflow, WorkflowTag, WorkflowTagLink
+from tracecat.dsl.common import DSLInput, UpstreamEdgeDataValidator
 from tracecat.dsl.enums import PlatformAction
+from tracecat.dsl.schemas import ActionStatement
 from tracecat.exceptions import (
     EntitlementRequired,
     RegistryError,
@@ -44,6 +45,11 @@ from tracecat.workflow.case_triggers.service import CaseTriggersService
 from tracecat.workflow.events.schemas import WorkflowPublishedEvent
 from tracecat.workflow.management.definitions import WorkflowDefinitionsService
 from tracecat.workflow.management.folders.service import WorkflowFolderService
+from tracecat.workflow.management.layout import (
+    WorkflowActionLayoutInput,
+    auto_generate_layout,
+    graph_requires_relayout,
+)
 from tracecat.workflow.management.management import (
     WorkflowsManagementService,
     assert_workflow_alias_allowed,
@@ -603,16 +609,26 @@ class WorkflowImportService(BaseWorkspaceService):
             for field, value in self.wf_mgmt._workflow_fields_from_dsl(dsl).items():
                 setattr(existing_workflow, field, value)
 
-            # 3. Delete existing actions and recreate from DSL
+            # 3. Resolve layout before replacing actions: preserve saved
+            # positions when the graph shape is unchanged, or auto-layout when
+            # the graph changed or existing actions are all piled at (0, 0).
+            trigger_position, action_positions = _resolve_update_layout_positions(
+                existing_workflow.actions or [], dsl.actions
+            )
+            if trigger_position is not None:
+                existing_workflow.trigger_position_x = trigger_position[0]
+                existing_workflow.trigger_position_y = trigger_position[1]
+
+            # 4. Delete existing actions and recreate from DSL
             # (Actions are tightly coupled to the DSL definition)
             if existing_workflow.actions:
                 for action in existing_workflow.actions:
                     await self.session.delete(action)
                 await self.session.flush()
 
-            # 4. Recreate actions from DSL
+            # 5. Recreate actions from DSL
             actions = await self.wf_mgmt.create_actions_from_dsl(
-                dsl, existing_workflow.id
+                dsl, existing_workflow.id, action_positions=action_positions
             )
             existing_workflow.actions = actions
 
@@ -658,8 +674,14 @@ class WorkflowImportService(BaseWorkspaceService):
 
         # Create workflow manually to avoid transaction conflicts
         # Similar to _create_db_workflow_from_dsl but without committing
+        trigger_position, action_positions = _generated_layout_positions(dsl.actions)
         workflow = await self.wf_mgmt.create_db_workflow_from_dsl(
-            dsl, workflow_id=wf_id, commit=False, workflow_alias=remote_defn.alias
+            dsl,
+            workflow_id=wf_id,
+            commit=False,
+            workflow_alias=remote_defn.alias,
+            trigger_position=trigger_position,
+            action_positions=action_positions,
         )
 
         # Set folder if specified
@@ -978,3 +1000,74 @@ def _schedule_create(
         timeout=schedule_data.timeout or 0,
         status=schedule_data.status,
     )
+
+
+def _layout_inputs_from_statements(
+    actions: Sequence[ActionStatement],
+) -> list[WorkflowActionLayoutInput]:
+    return [
+        WorkflowActionLayoutInput(ref=action.ref, depends_on=list(action.depends_on))
+        for action in actions
+    ]
+
+
+def _layout_inputs_from_db_actions(
+    actions: Sequence[Action],
+) -> list[WorkflowActionLayoutInput]:
+    id_to_ref = {str(action.id): action.ref for action in actions}
+    inputs: list[WorkflowActionLayoutInput] = []
+    for action in actions:
+        depends_on: list[str] = []
+        for edge_data in action.upstream_edges or []:
+            edge = UpstreamEdgeDataValidator.validate_python(edge_data)
+            if (edge.get("source_type") or "udf") != "udf":
+                continue
+            source_ref = id_to_ref.get(edge["source_id"])
+            if source_ref is None:
+                continue
+            if edge.get("source_handle") == "error":
+                depends_on.append(f"{source_ref}.error")
+            else:
+                depends_on.append(source_ref)
+        inputs.append(WorkflowActionLayoutInput(ref=action.ref, depends_on=depends_on))
+    return inputs
+
+
+def _generated_layout_positions(
+    actions: Sequence[ActionStatement],
+) -> tuple[tuple[float, float], dict[str, tuple[float, float]]]:
+    layout = auto_generate_layout(_layout_inputs_from_statements(actions))
+    trigger_position = (layout["trigger"]["x"], layout["trigger"]["y"])
+    action_positions = {
+        item["ref"]: (item["x"], item["y"]) for item in layout["actions"]
+    }
+    return trigger_position, action_positions
+
+
+def _resolve_update_layout_positions(
+    existing_actions: Sequence[Action],
+    updated_actions: Sequence[ActionStatement],
+) -> tuple[tuple[float, float] | None, dict[str, tuple[float, float]]]:
+    """Keep saved positions when the graph shape is unchanged, else auto-layout.
+
+    Returns ``(trigger_position, action_positions)``. ``trigger_position`` is
+    ``None`` when existing positions are preserved so the workflow's saved
+    trigger coordinates stay untouched.
+    """
+    if not updated_actions:
+        return None, {}
+
+    all_unpositioned = bool(existing_actions) and all(
+        action.position_x == 0.0 and action.position_y == 0.0
+        for action in existing_actions
+    )
+    if all_unpositioned or graph_requires_relayout(
+        _layout_inputs_from_db_actions(existing_actions),
+        _layout_inputs_from_statements(updated_actions),
+    ):
+        return _generated_layout_positions(updated_actions)
+
+    return None, {
+        action.ref: (action.position_x, action.position_y)
+        for action in existing_actions
+    }
