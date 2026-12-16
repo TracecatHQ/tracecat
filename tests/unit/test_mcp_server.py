@@ -16218,7 +16218,7 @@ async def test_catalog_model_match_tools_are_not_registered() -> None:
         )
 
 
-_SUBSCRIPTION_TOOLS = ("get_subscription", "set_subscription", "list_subscribers")
+_SUBSCRIPTION_TOOLS = ("get_subscription", "set_subscription")
 
 
 def _patch_subscription_service(monkeypatch: pytest.MonkeyPatch, service: Any) -> None:
@@ -16234,27 +16234,91 @@ async def test_subscription_tools_are_registered_without_delete_tools() -> None:
     tools = {tool.name for tool in await mcp_server.mcp.list_tools()}
 
     assert set(_SUBSCRIPTION_TOOLS) <= tools
+    assert "list_subscribers" not in tools
     assert not [n for n in tools if "subscription" in n and "delete" in n]
 
 
 @pytest.mark.anyio
 @pytest.mark.usefixtures("resolved_workspace")
-async def test_list_subscribers_maps_a_scope_denial(
+async def test_get_subscription_returns_state_and_subscribers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tracecat.notifications.enums import (
+        NotificationResourceType,
+        SubscriptionReason,
+        SubscriptionState,
+    )
+    from tracecat.notifications.subscriptions.schemas import (
+        MySubscriptionRead,
+        SubscriberRead,
+    )
+
+    resource_id = uuid.uuid4()
+    user_id = uuid.uuid4()
+    pages: list[Any] = []
+
+    async def _get_mine(resource: Any) -> MySubscriptionRead:
+        return MySubscriptionRead(
+            resource_type=resource.resource_type,
+            resource_id=resource.resource_id,
+            state=SubscriptionState.SUBSCRIBED,
+            reason=SubscriptionReason.MANUAL,
+        )
+
+    async def _list_subscribers(_resource: Any, page: Any) -> Any:
+        pages.append(page)
+        return SimpleNamespace(
+            items=[
+                SubscriberRead(
+                    user_id=user_id,
+                    reason=SubscriptionReason.MANUAL,
+                    created_at=datetime.now(UTC),
+                )
+            ],
+            next_cursor="next",
+            prev_cursor=None,
+            has_more=True,
+            has_previous=False,
+        )
+
+    _patch_subscription_service(
+        monkeypatch,
+        SimpleNamespace(get_mine=_get_mine, list_subscribers=_list_subscribers),
+    )
+
+    result = await _tool(mcp_server.get_subscription)(
+        workspace_id=str(uuid.uuid4()),
+        resource_type=NotificationResourceType.CASE,
+        resource_id=str(resource_id),
+        limit=5,
+        cursor="cur",
+    )
+
+    payload = _payload(result)
+    assert payload["state"] == "subscribed"
+    assert payload["resource_id"] == str(resource_id)
+    assert payload["subscribers"]["items"][0]["user_id"] == str(user_id)
+    assert payload["subscribers"]["next_cursor"] == "next"
+    assert pages[0].limit == 5
+    assert pages[0].cursor == "cur"
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("resolved_workspace")
+async def test_get_subscription_maps_a_scope_denial(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from tracecat.notifications.enums import NotificationResourceType
 
-    async def _list_subscribers(_resource: Any, _page: Any) -> Any:
+    async def _get_mine(_resource: Any) -> Any:
         raise ScopeDeniedError(
             required_scopes=["workflow:read"], missing_scopes=["workflow:read"]
         )
 
-    _patch_subscription_service(
-        monkeypatch, SimpleNamespace(list_subscribers=_list_subscribers)
-    )
+    _patch_subscription_service(monkeypatch, SimpleNamespace(get_mine=_get_mine))
 
     with pytest.raises(ToolError, match="Missing required scope: workflow:read"):
-        await _tool(mcp_server.list_subscribers)(
+        await _tool(mcp_server.get_subscription)(
             workspace_id=str(uuid.uuid4()),
             resource_type=NotificationResourceType.WORKFLOW,
             resource_id=str(uuid.uuid4()),
@@ -16283,9 +16347,7 @@ async def test_get_subscription_maps_not_found(
 
 _NOTIFICATION_TOOLS = (
     "list_notifications",
-    "get_unread_notification_count",
     "update_notifications",
-    "mark_all_notifications_read",
     "get_notification_preferences",
     "set_notification_preference",
     "send_notification",
@@ -16297,6 +16359,8 @@ async def test_notification_tools_are_registered_without_delete_tools() -> None:
     tools = {tool.name for tool in await mcp_server.mcp.list_tools()}
 
     assert set(_NOTIFICATION_TOOLS) <= tools
+    assert "get_unread_notification_count" not in tools
+    assert "mark_all_notifications_read" not in tools
     assert not [n for n in tools if "notification" in n and "delete" in n]
 
 
@@ -16345,7 +16409,7 @@ async def test_send_notification_rejects_an_external_link() -> None:
 
 
 @pytest.mark.anyio
-async def test_mark_all_notifications_read_and_empty_updates(
+async def test_update_notifications_all_unread_and_empty_updates(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     role = Role(
@@ -16375,10 +16439,77 @@ async def test_mark_all_notifications_read_and_empty_updates(
         ),
     )
 
-    result = await _tool(mcp_server.mark_all_notifications_read)()
+    workspace_id = uuid.uuid4()
+    result = await _tool(mcp_server.update_notifications)(all_unread=True)
     assert _payload(result)["message"] == "Marked 4 notifications read"
-    assert calls == [None]
+    result = await _tool(mcp_server.update_notifications)(
+        all_unread=True, read=True, workspace_id=workspace_id
+    )
+    assert _payload(result)["message"] == "Marked 4 notifications read"
+    assert calls == [None, workspace_id]
+    with pytest.raises(ToolError, match="all_unread only marks notifications read"):
+        await _tool(mcp_server.update_notifications)(all_unread=True, archived=True)
+    with pytest.raises(ToolError, match="all_unread only marks notifications read"):
+        await _tool(mcp_server.update_notifications)(all_unread=True, read=False)
+    with pytest.raises(ToolError, match="workspace_id applies only with all_unread"):
+        await _tool(mcp_server.update_notifications)(
+            notification_ids=[uuid.uuid4()], read=True, workspace_id=workspace_id
+        )
     with pytest.raises(ToolError, match="notification_ids is empty"):
         await _tool(mcp_server.update_notifications)(notification_ids=[], read=True)
     with pytest.raises(ToolError, match="Set read, archived, or both"):
         await _tool(mcp_server.update_notifications)(notification_ids=[uuid.uuid4()])
+
+
+@pytest.mark.anyio
+async def test_list_notifications_includes_unread_count(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    role = Role(
+        type="user",
+        service_id="tracecat-mcp",
+        user_id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+    )
+    workspace_id = uuid.uuid4()
+    seen: list[Any] = []
+
+    async def _list_notifications(_page: Any, **kwargs: Any) -> Any:
+        seen.append(kwargs)
+        return SimpleNamespace(
+            items=[],
+            next_cursor=None,
+            prev_cursor=None,
+            has_more=False,
+            has_previous=False,
+        )
+
+    async def _unread_count(*, workspace_id: Any) -> int:
+        seen.append(workspace_id)
+        return 3
+
+    monkeypatch.setattr(mcp_server, "_resolve_org_role", AsyncMock(return_value=role))
+    monkeypatch.setattr(
+        mcp_server,
+        "NotificationInboxService",
+        SimpleNamespace(
+            with_session=lambda role: _AsyncContext(
+                SimpleNamespace(
+                    list_notifications=_list_notifications,
+                    unread_count=_unread_count,
+                )
+            )
+        ),
+    )
+
+    result = await _tool(mcp_server.list_notifications)(
+        workspace_id=workspace_id, archived=True
+    )
+
+    payload = _payload(result)
+    assert payload["unread_count"] == 3
+    assert payload["items"] == []
+    assert seen == [
+        {"workspace_id": workspace_id, "unread_only": False, "archived": True},
+        workspace_id,
+    ]

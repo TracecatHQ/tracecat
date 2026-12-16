@@ -469,9 +469,7 @@ The inbox and preferences belong to you across the organization's
 workspaces; pass `org_id` only if you belong to several organizations.
 
 - `list_notifications(org_id=None, workspace_id=None, unread_only=False, archived=False, limit=20, cursor=None)`
-- `get_unread_notification_count(org_id=None, workspace_id=None)`
-- `update_notifications(notification_ids, read=None, archived=None, org_id=None)`
-- `mark_all_notifications_read(workspace_id=None, org_id=None)`
+- `update_notifications(notification_ids=None, read=None, archived=None, all_unread=False, workspace_id=None, org_id=None)`
 - `get_notification_preferences(org_id=None)`
 - `set_notification_preference(type_key, enabled, org_id=None)`
 - `send_notification(workspace_id, title, body=None, link=None, user_ids=None, to_workspace=False)`
@@ -481,15 +479,21 @@ the `notification:broadcast` scope. Links must be Tracecat page paths under
 `/workspaces/` or `/organization/`. There is no tool to delete a
 notification; archive it instead.
 
+`list_notifications` also returns `unread_count`. To mark the whole inbox
+read, call `update_notifications(all_unread=True)`, optionally with
+`workspace_id`.
+
 ## Subscription tools
 
 Subscriptions record who follows a case, workflow or agent preset. Each tool
 needs the resource type's read scope (`case:read`, `workflow:read` or
 `agent:read`).
 
-- `get_subscription(workspace_id, resource_type, resource_id)`
+- `get_subscription(workspace_id, resource_type, resource_id, limit=20, cursor=None)`
 - `set_subscription(workspace_id, resource_type, resource_id, state)`
-- `list_subscribers(workspace_id, resource_type, resource_id, limit=20, cursor=None)`
+
+`get_subscription` returns your own `state` together with a `subscribers`
+page; `limit` and `cursor` page through the subscribers.
 
 There is no tool to delete a subscription; set `state` to `muted` instead.
 
