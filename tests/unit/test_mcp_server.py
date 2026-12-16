@@ -16371,6 +16371,7 @@ async def test_agent_catalog_model_match_mcp_tools(
     with pytest.raises(ToolError, match="Missing required scope: agent:update"):
         await _tool(mcp_server.clear_agent_catalog_model_match)(
             catalog_id=catalog_id, org_id=org_id
+        )
 
 
 _SUBSCRIPTION_TOOLS = ("get_subscription", "set_subscription", "list_subscribers")
