@@ -99,6 +99,7 @@ from tracecat.agent.skill.types import (
     SkillTableResource,
 )
 from tracecat.agent.stream.events import StreamDelta, StreamEnd
+from tracecat.agent.subagents import AttachedSubagentRef
 from tracecat.audit.service import AuditService
 from tracecat.auth.schemas import UserRead, UserRole
 from tracecat.auth.types import Role
@@ -8884,13 +8885,13 @@ async def test_create_agent_preset_rejects_bad_nested_inputs_before_writing(
     monkeypatch.setattr(mcp_server.AgentPresetService, "with_session", _no_service)
 
     create = _tool(mcp_server.create_agent_preset)
-    # Resolved IDs are not accepted on a subagent ref.
-    with pytest.raises(ToolError, match="preset_id"):
+    # Unknown keys on a subagent ref are rejected.
+    with pytest.raises(ToolError, match="tools"):
         await create(
             workspace_id=str(workspace_id),
             name="Parent",
             inherit_default_model=True,
-            subagents=[{"preset": "child", "preset_id": str(uuid.uuid4())}],
+            subagents=[{"preset": "child", "tools": ["core.http_request"]}],
         )
     with pytest.raises(ToolError, match="access"):
         await create(
@@ -9732,6 +9733,7 @@ async def test_get_agent_preset_lists_channel_tools(
         "inherit_default_model",
         "model_provider",
         "model_name",
+        "catalog_id",
         "base_url",
         "output_type",
         "actions",
@@ -9765,8 +9767,17 @@ async def test_get_agent_preset_returns_values_update_accepts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     workspace_id = uuid.uuid4()
-    role = SimpleNamespace(workspace_id=workspace_id, scopes=frozenset({"agent:read"}))
+    role = SimpleNamespace(
+        workspace_id=workspace_id,
+        scopes=frozenset({"agent:read", "agent:update"}),
+    )
     skill_id = uuid.uuid4()
+    skill_version_id = uuid.uuid4()
+    child_id = uuid.uuid4()
+    child_version_id = uuid.uuid4()
+    catalog_id = uuid.uuid4()
+    table_id = uuid.uuid4()
+    captured: dict[str, Any] = {}
     integration_id = str(uuid.uuid4())
     now = datetime.now(UTC)
     preset = SimpleNamespace(
@@ -9776,15 +9787,15 @@ async def test_get_agent_preset_returns_values_update_accepts(
         slug="parent",
         model_name="gpt-5-mini",
         model_provider="openai",
-        catalog_id=uuid.uuid4(),
+        catalog_id=catalog_id,
         mcp_integrations=[integration_id],
         reasoning_effort="high",
         agents={
             "subagents": [
                 {
                     "preset": "child",
-                    "preset_id": str(uuid.uuid4()),
-                    "preset_version_id": str(uuid.uuid4()),
+                    "preset_id": str(child_id),
+                    "preset_version_id": str(child_version_id),
                     "preset_version": 2,
                     "name": "helper",
                     "max_turns": 4,
@@ -9794,9 +9805,27 @@ async def test_get_agent_preset_returns_values_update_accepts(
         skills=[
             {
                 "skill_id": str(skill_id),
-                "skill_version_id": str(uuid.uuid4()),
+                "skill_version_id": str(skill_version_id),
                 "skill_name": "triage",
                 "skill_version": 3,
+            }
+        ],
+        resource_bindings=[
+            {
+                "kind": "table",
+                "resource_id": str(table_id),
+                "access": "read",
+                "name": "assets",
+                "tools": [
+                    {
+                        "name": "table_assets_search",
+                        "operation": "search",
+                        "access": "read",
+                        "action": "core.table.search_rows",
+                        "requires_approval": False,
+                        "rule_names": ["table_assets_search"],
+                    }
+                ],
             }
         ],
         created_at=now,
@@ -9808,6 +9837,10 @@ async def test_get_agent_preset_returns_values_update_accepts(
 
     class _PresetService(_PresetReadBuilder):
         async def get_preset_by_slug(self, _slug: str) -> SimpleNamespace:
+            return preset
+
+        async def update_preset(self, _preset: Any, params: Any) -> SimpleNamespace:
+            captured["params"] = params
             return preset
 
         async def list_channel_tools(
@@ -9837,17 +9870,47 @@ async def test_get_agent_preset_returns_values_update_accepts(
             "name": "helper",
             "description": None,
             "max_turns": 4,
+            "preset_id": str(child_id),
+            "preset_version_id": str(child_version_id),
         }
     ]
     assert payload["skills"] == [
-        {"skill_id": str(skill_id), "skill_name": "triage", "skill_version": 3}
+        {
+            "skill_id": str(skill_id),
+            "skill_version_id": str(skill_version_id),
+            "skill_name": "triage",
+            "skill_version": 3,
+        }
     ]
+    assert payload["catalog_id"] == str(catalog_id)
+    assert payload["resource_bindings"][0]["name"] == "assets"
+    assert payload["resource_bindings"][0]["tools"][0]["name"] == "table_assets_search"
     assert payload["tool_policy"]["has_approvals"] is False
     # Echoes and internal IDs stay out of the MCP result.
-    for dropped in ("workspace_id", "catalog_id", "agents", "enable_thinking"):
+    for dropped in ("workspace_id", "agents", "enable_thinking"):
         assert dropped not in payload
-    # The read values are accepted as-is by the write tools' validation.
-    mcp_server._ATTACHED_SUBAGENTS_ADAPTER.validate_python(payload["subagents"])
+    # The read values are accepted as-is by the write tool.
+    await _tool(mcp_server.update_agent_preset)(
+        workspace_id=str(workspace_id),
+        preset_slug="parent",
+        skills=payload["skills"],
+        subagents=payload["subagents"],
+        resource_bindings=payload["resource_bindings"],
+    )
+    params = captured["params"]
+    assert [skill.skill_id for skill in params.skills] == [skill_id]
+    assert params.agents.subagents == [
+        AttachedSubagentRef(
+            preset="child", preset_version=2, name="helper", max_turns=4
+        )
+    ]
+    assert params.resource_bindings == [
+        ResourceBinding(
+            kind=ResourceKind.TABLE,
+            resource_id=table_id,
+            access=ResourceAccess.READ,
+        )
+    ]
 
 
 @pytest.mark.anyio
@@ -14692,11 +14755,7 @@ async def test_update_agent_preset_passes_resource_bindings(
     await _tool(mcp_server.update_agent_preset)(
         workspace_id=str(workspace_id),
         preset_slug="security-triage",
-        resource_bindings=(
-            None
-            if resource_bindings is None
-            else [ResourceBinding.model_validate(b) for b in resource_bindings]
-        ),
+        resource_bindings=resource_bindings,
     )
 
     params = captured["params"]

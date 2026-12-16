@@ -13772,6 +13772,21 @@ type _PresetObject = dict[str, Any]
 _ATTACHED_SUBAGENTS_ADAPTER: TypeAdapter[list[AttachedSubagentRef]] = TypeAdapter(
     list[AttachedSubagentRef]
 )
+# Resolved keys `get_agent_preset` returns that the write schemas reject.
+_PRESET_SUBAGENT_READ_ONLY_KEYS = frozenset({"preset_id", "preset_version_id"})
+_PRESET_RESOURCE_BINDING_READ_ONLY_KEYS = frozenset({"name", "tools"})
+
+
+def _preset_writable_entries(
+    entries: list[_PresetObject] | None, read_only_keys: frozenset[str]
+) -> list[_PresetObject] | None:
+    """Drop read-only keys so `get_agent_preset` entries can be sent back."""
+    if entries is None:
+        return None
+    return [
+        {key: value for key, value in entry.items() if key not in read_only_keys}
+        for entry in entries
+    ]
 
 
 class AgentPresetWriteResponse(BaseModel):
@@ -13937,11 +13952,17 @@ async def create_agent_preset(
             "reasoning_effort": reasoning_effort,
             "enable_internet_access": enable_internet_access,
             "skills": skills,
-            "resource_bindings": resource_bindings,
+            "resource_bindings": _preset_writable_entries(
+                resource_bindings, _PRESET_RESOURCE_BINDING_READ_ONLY_KEYS
+            ),
             "agents": (
                 AgentSubagentsConfig(
                     subagents=list(
-                        _ATTACHED_SUBAGENTS_ADAPTER.validate_python(subagents)
+                        _ATTACHED_SUBAGENTS_ADAPTER.validate_python(
+                            _preset_writable_entries(
+                                subagents, _PRESET_SUBAGENT_READ_ONLY_KEYS
+                            )
+                        )
                     )
                 )
                 if subagents is not None
@@ -14080,11 +14101,17 @@ async def update_agent_preset(
             "reasoning_effort": reasoning_effort,
             "enable_internet_access": enable_internet_access,
             "skills": skills,
-            "resource_bindings": resource_bindings,
+            "resource_bindings": _preset_writable_entries(
+                resource_bindings, _PRESET_RESOURCE_BINDING_READ_ONLY_KEYS
+            ),
             "agents": (
                 AgentSubagentsConfig(
                     subagents=list(
-                        _ATTACHED_SUBAGENTS_ADAPTER.validate_python(subagents)
+                        _ATTACHED_SUBAGENTS_ADAPTER.validate_python(
+                            _preset_writable_entries(
+                                subagents, _PRESET_SUBAGENT_READ_ONLY_KEYS
+                            )
+                        )
                     )
                 )
                 if subagents is not None
@@ -15566,6 +15593,7 @@ class AgentPresetDetailResponse(BaseModel):
     inherit_default_model: bool
     model_provider: str | None
     model_name: str | None
+    catalog_id: uuid.UUID | None
     base_url: str | None
     output_type: str | _PresetObject | None
     actions: list[str] | None
@@ -15577,10 +15605,13 @@ class AgentPresetDetailResponse(BaseModel):
     reasoning_effort: str | None
     enable_internet_access: bool
     skills: list[_PresetObject] = Field(
-        description="Each: skill_id, skill_name, skill_version."
+        description="Each: skill_id, skill_version_id, skill_name, skill_version."
     )
     subagents: list[_PresetObject] = Field(
-        description="Each: preset, preset_version, name, description, max_turns."
+        description=(
+            "Each: preset, preset_id, preset_version, preset_version_id (the "
+            "version that runs), name, description, max_turns."
+        )
     )
     resource_bindings: list[_PresetObject] = Field(
         description=(
@@ -15618,7 +15649,8 @@ async def get_agent_preset(
     """Get an agent preset's full configuration by slug.
 
     Field names match the `update_agent_preset` parameters, so values can be
-    edited and sent back. `channel_tools` are not selected in `actions`; while
+    edited and sent back; it ignores the resolved keys (`preset_id`,
+    `preset_version_id`, a binding's `name` and `tools`). `channel_tools` are not selected in `actions`; while
     connected, actions under a group's `supersedes` namespaces are left out at
     run time. To change approvals for channel or resource tools, set
     `tool_approvals` keyed by the tool's `name`. Requires `agent:read`.
@@ -15649,6 +15681,7 @@ async def get_agent_preset(
             inherit_default_model=preset_read.inherit_default_model,
             model_provider=preset_read.model_provider,
             model_name=preset_read.model_name,
+            catalog_id=preset_read.catalog_id,
             base_url=preset_read.base_url,
             output_type=preset_read.output_type,
             actions=preset_read.actions,
@@ -15659,24 +15692,8 @@ async def get_agent_preset(
             retries=preset_read.retries,
             reasoning_effort=data["reasoning_effort"],
             enable_internet_access=preset_read.enable_internet_access,
-            skills=[
-                {
-                    "skill_id": skill["skill_id"],
-                    "skill_name": skill["skill_name"],
-                    "skill_version": skill["skill_version"],
-                }
-                for skill in data["skills"]
-            ],
-            # Resolved IDs are dropped so entries can be sent back as
-            # `update_agent_preset(subagents=...)`, which rejects them.
-            subagents=[
-                {
-                    key: value
-                    for key, value in subagent.items()
-                    if key not in ("preset_id", "preset_version_id")
-                }
-                for subagent in data["agents"]["subagents"]
-            ],
+            skills=data["skills"],
+            subagents=data["agents"]["subagents"],
             resource_bindings=data["resource_bindings"],
             skill_resource_bindings=data["skill_resource_bindings"],
             tool_policy=data["tool_policy"],
