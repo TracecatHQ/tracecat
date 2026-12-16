@@ -101,7 +101,7 @@ Tracecat automatically matches discovered custom-provider (and cloud) models on 
 - **Limits and reasoning:** A match supplies supported reasoning effort levels and fallback context/output limits when the upstream `/models` response omits them. Server-reported limits always take precedence over matched defaults.
 - **Persistence:** Overrides are stored using stable keys separately from discovered metadata and persist across catalog refreshes and bundled snapshot updates. If an overridden entry is later removed from the catalog, Tracecat falls back to automatic matching and flags the row.
 
-You can also inspect active matches, set overrides, or clear matches programmatically via the catalog match REST endpoints or MCP tools (`get_agent_catalog_model_match`, `set_agent_catalog_model_match`, `clear_agent_catalog_model_match`).
+You can also inspect active matches, set overrides, or clear matches programmatically via the catalog match REST endpoints.
 
 ## Use the provider
 
