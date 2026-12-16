@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Mapping
+from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
@@ -30,7 +31,6 @@ from tracecat.agent.provider_key.schemas import (
     AgentProviderKeyCreate,
     AgentProviderKeyRead,
     AgentProviderKeyUpdate,
-    AgentProviderKeyWorkspaceFallbackUpdate,
 )
 from tracecat.agent.provider_key.service import AgentProviderKeyService
 from tracecat.audit.enums import AuditEventStatus
@@ -42,7 +42,6 @@ from tracecat.db.models import (
     AgentPreset,
     AgentProviderKey,
     AgentProviderKeyBinding,
-    AgentProviderKeyWorkspaceFallback,
     Organization,
     Workspace,
 )
@@ -583,17 +582,17 @@ async def test_target_holds_one_key_per_provider(
     )
     first, second = await _key(service, "first"), await _key(service, "second")
     other_provider = await _key(service, "claude", provider="anthropic")
-    for preset in ({"preset_id": preset_id}, {}):
+    for preset in (preset_id, None):
         for key in (first, other_provider):
             await service.create_binding(
                 AgentProviderKeyBindingCreate(
-                    key_id=key.id, workspace_id=workspace_id, **preset
+                    key_id=key.id, workspace_id=workspace_id, preset_id=preset
                 )
             )
         with pytest.raises(ProviderKeyAlreadyBoundError):
             await service.create_binding(
                 AgentProviderKeyBindingCreate(
-                    key_id=second.id, workspace_id=workspace_id, **preset
+                    key_id=second.id, workspace_id=workspace_id, preset_id=preset
                 )
             )
 
@@ -940,72 +939,75 @@ async def test_bindings_cascade_with_preset_workspace_and_key(
 
 
 @pytest.mark.anyio
-async def test_workspace_fallback_defaults_to_allowed_and_round_trips(
+async def test_binding_without_a_key_blocks_its_provider_on_its_target(
     service: AgentProviderKeyService, session: AsyncSession, svc_workspace: Workspace
 ) -> None:
-    default = await service.get_workspace_fallback(svc_workspace.id)
-    assert default.allow_default_provider_credentials is True
-    assert await session.scalar(sa.select(AgentProviderKeyWorkspaceFallback.id)) is None
-
-    for allowed in (False, True, False):
-        written = await service.set_workspace_fallback(
-            svc_workspace.id,
-            AgentProviderKeyWorkspaceFallbackUpdate(
-                allow_default_provider_credentials=allowed
-            ),
+    # A failed bind rolls back and expires loaded rows, so keep plain IDs.
+    preset_id, workspace_id = (
+        (await _preset(session, svc_workspace)).id,
+        svc_workspace.id,
+    )
+    key = await _key(service, "openai")
+    for preset in (preset_id, None):
+        blocked = await service.create_binding(
+            AgentProviderKeyBindingCreate(
+                provider="openai", workspace_id=workspace_id, preset_id=preset
+            )
         )
-        read = await service.get_workspace_fallback(svc_workspace.id)
-        assert written == read
-        assert read.allow_default_provider_credentials is allowed
-
-    rows = (await session.scalars(sa.select(AgentProviderKeyWorkspaceFallback))).all()
-    assert [row.workspace_id for row in rows] == [svc_workspace.id]
-    with pytest.raises(TracecatNotFoundError):
-        await service.get_workspace_fallback(uuid.uuid4())
-    with pytest.raises(TracecatNotFoundError):
-        await service.set_workspace_fallback(
-            uuid.uuid4(),
-            AgentProviderKeyWorkspaceFallbackUpdate(
-                allow_default_provider_credentials=False
-            ),
+        assert (blocked.key_id, blocked.provider) == (None, "openai")
+        await service.create_binding(
+            AgentProviderKeyBindingCreate(
+                provider="anthropic", workspace_id=workspace_id, preset_id=preset
+            )
         )
+        # One binding per provider per target, with or without a key.
+        with pytest.raises(ProviderKeyAlreadyBoundError):
+            await service.create_binding(
+                AgentProviderKeyBindingCreate(
+                    key_id=key.id, workspace_id=workspace_id, preset_id=preset
+                )
+            )
+        await service.delete_binding(blocked.id)
+        bound = await service.create_binding(
+            AgentProviderKeyBindingCreate(
+                key_id=key.id,
+                provider="openai",
+                workspace_id=workspace_id,
+                preset_id=preset,
+            )
+        )
+        assert bound.key_id == key.id
+
+    rows = (await session.execute(sa.select(AgentProviderKeyBinding))).scalars().all()
+    assert sorted((r.provider, r.key_id is None, r.preset_id) for r in rows) == sorted(
+        [
+            ("anthropic", True, preset_id),
+            ("anthropic", True, None),
+            ("openai", False, preset_id),
+            ("openai", False, None),
+        ]
+    )
 
 
 @pytest.mark.anyio
-async def test_workspace_fallback_requires_org_level_agent_scopes(
-    service: AgentProviderKeyService, session: AsyncSession, svc_workspace: Workspace
+@pytest.mark.parametrize(
+    "params",
+    [
+        {},
+        {"provider": "not-a-provider"},
+        {"provider": "custom-model-provider"},
+        {"key": True, "provider": "anthropic"},
+    ],
+    ids=["neither", "unknown-provider", "custom-provider", "key-of-another-provider"],
+)
+async def test_binding_needs_a_key_or_a_known_provider_that_matches_it(
+    service: AgentProviderKeyService, svc_workspace: Workspace, params: dict[str, Any]
 ) -> None:
-    member = AgentProviderKeyService(
-        session, role=service.role.model_copy(update={"scopes": ORG_MEMBER_SCOPES})
-    )
-    reader = AgentProviderKeyService(
-        session,
-        role=service.role.model_copy(update={"scopes": frozenset({"agent:read"})}),
-    )
-    blocked = AgentProviderKeyWorkspaceFallbackUpdate(
-        allow_default_provider_credentials=False
-    )
-
-    with pytest.raises(ScopeDeniedError):
-        await member.get_workspace_fallback(svc_workspace.id)
-    with pytest.raises(ScopeDeniedError):
-        await reader.set_workspace_fallback(svc_workspace.id, blocked)
-    assert (
-        await reader.get_workspace_fallback(svc_workspace.id)
-    ).allow_default_provider_credentials
-
-
-@pytest.mark.anyio
-async def test_workspace_fallback_maps_a_vanished_workspace_to_not_found(
-    service: AgentProviderKeyService,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # Simulates the workspace being deleted after the existence check.
-    monkeypatch.setattr(service, "_require_workspace", AsyncMock())
-    with pytest.raises(TracecatNotFoundError):
-        await service.set_workspace_fallback(
-            uuid.uuid4(),
-            AgentProviderKeyWorkspaceFallbackUpdate(
-                allow_default_provider_credentials=False
-            ),
+    key_id = (await _key(service, "openai")).id if params.pop("key", False) else None
+    with pytest.raises(TracecatValidationError):
+        await service.create_binding(
+            AgentProviderKeyBindingCreate(
+                key_id=key_id, workspace_id=svc_workspace.id, **params
+            )
         )
+    assert (await service.list_bindings(PageParams())).items == []

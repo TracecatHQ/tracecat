@@ -5636,9 +5636,33 @@ export const $AgentPresetWorkflowReference = {
 export const $AgentProviderKeyBindingCreate = {
   properties: {
     key_id: {
-      type: "string",
-      format: "uuid",
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Key Id",
+      description:
+        "The key to bind. Omit it, with provider set, to block the organization's default credentials for that provider.",
+    },
+    provider: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 100,
+          minLength: 1,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Provider",
+      description:
+        "Required without key_id. With key_id, must be the key's provider.",
     },
     workspace_id: {
       type: "string",
@@ -5661,10 +5685,12 @@ export const $AgentProviderKeyBindingCreate = {
     },
   },
   type: "object",
-  required: ["key_id", "workspace_id"],
+  required: ["workspace_id"],
   title: "AgentProviderKeyBindingCreate",
-  description:
-    "Bind a provider key to a workspace, or to one agent preset in it.",
+  description: `Bind a provider key to a workspace, or to one agent preset in it.
+
+Without a key, the binding blocks the organization's default credentials
+for \`\`provider\`\` there.`,
 } as const
 
 export const $AgentProviderKeyBindingRead = {
@@ -5675,9 +5701,18 @@ export const $AgentProviderKeyBindingRead = {
       title: "Id",
     },
     key_id: {
-      type: "string",
-      format: "uuid",
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Key Id",
+      description:
+        "None when the binding blocks the organization's default credentials.",
     },
     provider: {
       type: "string",
@@ -5895,41 +5930,6 @@ export const $AgentProviderKeyWorkloadIdentityRead = {
   title: "AgentProviderKeyWorkloadIdentityRead",
   description:
     "What the provider's trust rule for a workload identity key must match.",
-} as const
-
-export const $AgentProviderKeyWorkspaceFallbackRead = {
-  properties: {
-    workspace_id: {
-      type: "string",
-      format: "uuid",
-      title: "Workspace Id",
-    },
-    allow_default_provider_credentials: {
-      type: "boolean",
-      title: "Allow Default Provider Credentials",
-      description:
-        "Whether agents in the workspace may use the organization's default provider credentials when no preset or workspace key is bound.",
-    },
-  },
-  type: "object",
-  required: ["workspace_id", "allow_default_provider_credentials"],
-  title: "AgentProviderKeyWorkspaceFallbackRead",
-  description:
-    "Whether a workspace may use the organization's default provider credentials.",
-} as const
-
-export const $AgentProviderKeyWorkspaceFallbackUpdate = {
-  properties: {
-    allow_default_provider_credentials: {
-      type: "boolean",
-      title: "Allow Default Provider Credentials",
-    },
-  },
-  type: "object",
-  required: ["allow_default_provider_credentials"],
-  title: "AgentProviderKeyWorkspaceFallbackUpdate",
-  description:
-    "Set whether a workspace may use the organization's default provider credentials.",
 } as const
 
 export const $AgentSessionArtifactsRead = {

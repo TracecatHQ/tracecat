@@ -20,7 +20,6 @@ from tracecat.agent.provider_key.enums import ProviderKeyAuthMethod
 from tracecat.agent.provider_key.schemas import (
     AgentProviderKeyBindingRead,
     AgentProviderKeyRead,
-    AgentProviderKeyWorkspaceFallbackRead,
 )
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import ORG_MEMBER_SCOPES
@@ -33,7 +32,7 @@ WORKSPACE_ID = uuid.uuid4()
 PRESET_ID = uuid.uuid4()
 WORKSPACE_BIND = {"key_id": str(KEY_ID), "workspace_id": str(WORKSPACE_ID)}
 PRESET_BIND = WORKSPACE_BIND | {"preset_id": str(PRESET_ID)}
-FALLBACK_PATH = f"/organization/agent-provider-key-workspace-fallbacks/{WORKSPACE_ID}"
+WORKSPACE_BLOCK = {"provider": "openai", "workspace_id": str(WORKSPACE_ID)}
 CREATE_BODY = {
     "provider": "openai",
     "name": "SOC budget",
@@ -219,12 +218,11 @@ async def test_binding_requires_a_workspace(
             id="unbind",
         ),
         pytest.param(
-            "PUT",
-            FALLBACK_PATH,
-            {"allow_default_provider_credentials": False},
-            id="set-fallback",
+            "POST",
+            "/organization/agent-provider-key-bindings",
+            WORKSPACE_BLOCK,
+            id="block-default",
         ),
-        pytest.param("GET", FALLBACK_PATH, None, id="get-fallback"),
     ],
 )
 async def test_writes_require_org_level_agent_update(
@@ -253,9 +251,13 @@ async def test_writes_require_org_level_agent_update(
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
-    ("payload", "preset_id"),
-    [(WORKSPACE_BIND, None), (PRESET_BIND, PRESET_ID)],
-    ids=["workspace", "preset"],
+    ("payload", "preset_id", "key_id"),
+    [
+        (WORKSPACE_BIND, None, KEY_ID),
+        (PRESET_BIND, PRESET_ID, KEY_ID),
+        (WORKSPACE_BLOCK, None, None),
+    ],
+    ids=["workspace", "preset", "block-default"],
 )
 async def test_org_admin_binds_with_one_service_call(
     client: TestClient,
@@ -263,10 +265,11 @@ async def test_org_admin_binds_with_one_service_call(
     mock_service: AsyncMock,
     payload: dict[str, str],
     preset_id: uuid.UUID | None,
+    key_id: uuid.UUID | None,
 ) -> None:
     mock_service.create_binding.return_value = AgentProviderKeyBindingRead(
         id=uuid.uuid4(),
-        key_id=KEY_ID,
+        key_id=key_id,
         provider="openai",
         preset_id=preset_id,
         workspace_id=WORKSPACE_ID,
@@ -277,8 +280,13 @@ async def test_org_admin_binds_with_one_service_call(
 
     assert response.status_code == status.HTTP_201_CREATED
     assert response.json()["workspace_id"] == str(WORKSPACE_ID)
+    assert response.json()["key_id"] == (str(key_id) if key_id else None)
     params = mock_service.create_binding.await_args.args[0]
-    assert (params.workspace_id, params.preset_id) == (WORKSPACE_ID, preset_id)
+    assert (params.workspace_id, params.preset_id, params.key_id) == (
+        WORKSPACE_ID,
+        preset_id,
+        key_id,
+    )
 
 
 @pytest.mark.anyio
@@ -289,29 +297,6 @@ async def test_unbind_takes_only_the_binding_id(
 
     assert response.status_code == status.HTTP_204_NO_CONTENT
     mock_service.delete_binding.assert_awaited_once_with(KEY_ID)
-
-
-@pytest.mark.anyio
-async def test_org_admin_sets_and_reads_workspace_fallback(
-    client: TestClient, test_admin_role: Role, mock_service: AsyncMock
-) -> None:
-    blocked = AgentProviderKeyWorkspaceFallbackRead(
-        workspace_id=WORKSPACE_ID, allow_default_provider_credentials=False
-    )
-    mock_service.set_workspace_fallback.return_value = blocked
-    mock_service.get_workspace_fallback.return_value = blocked
-
-    written = client.put(
-        FALLBACK_PATH, json={"allow_default_provider_credentials": False}
-    )
-    read = client.get(FALLBACK_PATH)
-
-    assert written.status_code == read.status_code == status.HTTP_200_OK
-    assert written.json() == read.json() == blocked.model_dump(mode="json")
-    workspace_id, params = mock_service.set_workspace_fallback.await_args.args
-    assert workspace_id == WORKSPACE_ID
-    assert params.allow_default_provider_credentials is False
-    mock_service.get_workspace_fallback.assert_awaited_once_with(WORKSPACE_ID)
 
 
 @pytest.mark.anyio
