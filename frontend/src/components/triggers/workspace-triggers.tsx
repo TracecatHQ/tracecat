@@ -429,8 +429,8 @@ export function WorkspaceTriggers() {
     redirecting ||
     isLoading ||
     kindTabLoading ||
-    (shownTriggers.length === 0 &&
-      (forms.isLoading || (tab === "all" && extraViewsLoading)))
+    (shownTriggers.length === 0 && forms.isLoading) ||
+    (noRows && tab === "all" && extraViewsLoading)
   ) {
     body = <CenteredSpinner />
   } else if (error && noRows && tab !== "form") {
