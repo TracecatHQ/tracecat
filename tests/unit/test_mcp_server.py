@@ -5530,9 +5530,9 @@ async def test_get_case(monkeypatch):
     assert payload["summary"] == "Suspicious login"
     assert payload["description"] == "Detailed description"
     assert payload["payload"] == {"key": "value"}
-    assert len(payload["fields"]) == 1
-    assert payload["fields"][0]["id"] == "my_field"
-    assert payload["fields"][0]["value"] == "hello"
+    assert payload["fields"] == [{"name": "my_field", "type": "TEXT", "value": "hello"}]
+    assert payload["created_at"] == now.isoformat().replace("+00:00", "Z")
+    assert payload["case_type"] == {"ref": "default", "name": "Default", "version": 1}
     assert payload["parent"] is None
     assert payload["num_sub_cases"] == 0
     assert payload["verdict"] is None
@@ -5723,6 +5723,305 @@ async def test_set_and_clear_case_parent(monkeypatch):
         await _tool(mcp_server.clear_case_parent)(
             workspace_id=str(uuid.uuid4()), case_ids=[]
         )
+
+
+_CASE_TOOL_ANNOTATIONS = {
+    "get_case": "_READ_ONLY",
+    "create_case": "_ADDITIVE",
+    "update_case": "_IDEMPOTENT",
+    "set_case_parent": "_IDEMPOTENT",
+    "clear_case_parent": "_IDEMPOTENT",
+    "list_case_comments": "_READ_ONLY",
+    "create_case_comment": "_EXECUTES",
+    "update_case_comment": "_IDEMPOTENT",
+    "delete_case_comment": "_DESTRUCTIVE",
+    "list_case_tasks": "_READ_ONLY",
+    "get_case_task": "_READ_ONLY",
+    "create_case_task": "_ADDITIVE",
+    "update_case_task": "_IDEMPOTENT",
+    "run_case_task": "_EXECUTES",
+    "list_case_events": "_READ_ONLY",
+    "get_case_state_at": "_READ_ONLY",
+}
+
+
+@pytest.mark.anyio
+async def test_case_tools_are_annotated_and_list_backend_enum_values() -> None:
+    from tracecat.cases.enums import CaseTaskStatus
+
+    tools = {tool.name: tool for tool in await mcp_server.mcp.list_tools()}
+    for name, preset in _CASE_TOOL_ANNOTATIONS.items():
+        assert tools[name].annotations == mcp_server.__dict__[preset], name
+
+    def _enum(tool_name: str, param: str) -> list[str]:
+        schema = tools[tool_name].parameters["properties"][param]
+        values: list[str] = []
+        for option in schema.get("anyOf", [schema]):
+            values.extend(option.get("enum", []))
+            if "const" in option:
+                values.append(option["const"])
+        return values
+
+    # The tools spell these values out, so they must track the backend enums.
+    assert set(_enum("create_case", "status")) == {s.value for s in CaseStatus}
+    assert set(_enum("create_case", "priority")) == {p.value for p in CasePriority}
+    assert set(_enum("create_case", "severity")) == {s.value for s in CaseSeverity}
+    assert set(_enum("create_case", "verdict")) == {v.value for v in CaseVerdict}
+    assert set(_enum("update_case", "verdict")) == {
+        *(v.value for v in CaseVerdict),
+        "none",
+    }
+    assert set(_enum("update_case_task", "status")) == {s.value for s in CaseTaskStatus}
+    assert set(_enum("create_case_task", "priority")) == {p.value for p in CasePriority}
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("resolved_workspace")
+async def test_create_case_forwards_dropdown_selections(monkeypatch):
+    captured: dict[str, Any] = {}
+
+    async def _create_case(params, *, tags, create_missing_tags):
+        captured["dropdown_values"] = params.dropdown_values
+        return SimpleNamespace(id=uuid.uuid4(), short_id="CASE-0001")
+
+    monkeypatch.setattr(
+        mcp_server,
+        "CasesService",
+        SimpleNamespace(
+            with_session=lambda role: _AsyncContext(
+                SimpleNamespace(create_case=_create_case)
+            )
+        ),
+    )
+    option_id = uuid.uuid4()
+
+    await _tool(mcp_server.create_case)(
+        workspace_id=str(uuid.uuid4()),
+        summary="Dropdowns",
+        description="",
+        status="new",
+        priority="low",
+        severity="low",
+        dropdown_values=[
+            mcp_server.MCPCaseDropdownSelection(
+                definition_ref="environment", option_id=option_id
+            )
+        ],
+    )
+
+    [selection] = captured["dropdown_values"]
+    assert (selection.definition_ref, selection.option_id) == ("environment", option_id)
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("resolved_workspace")
+async def test_update_case_rejects_unknown_tag_before_changing_the_case(monkeypatch):
+    from sqlalchemy.exc import NoResultFound
+
+    case_id = uuid.uuid4()
+    changes: list[str] = []
+
+    async def _get_case(_case_id, **kwargs):
+        return SimpleNamespace(id=case_id)
+
+    async def _update_case(case, params):
+        changes.append("update")
+
+    async def _get_tag(identifier):
+        if identifier == "missing":
+            raise NoResultFound("no such tag")
+        return SimpleNamespace(ref=identifier)
+
+    async def _list_tags_for_case(_case_id):
+        return [SimpleNamespace(ref="old")]
+
+    async def _remove_case_tag(_case_id, ref):
+        changes.append(f"remove:{ref}")
+
+    async def _add_case_tag(_case_id, tag, *, create_if_missing):
+        changes.append(f"add:{tag}")
+
+    monkeypatch.setattr(
+        mcp_server,
+        "CasesService",
+        SimpleNamespace(
+            with_session=lambda role: _AsyncContext(
+                SimpleNamespace(
+                    get_case=_get_case,
+                    update_case=_update_case,
+                    tags=SimpleNamespace(
+                        get_tag_by_ref_or_id=_get_tag,
+                        list_tags_for_case=_list_tags_for_case,
+                        remove_case_tag=_remove_case_tag,
+                        add_case_tag=_add_case_tag,
+                    ),
+                )
+            )
+        ),
+    )
+
+    with pytest.raises(ToolError, match="nothing was changed"):
+        await _tool(mcp_server.update_case)(
+            workspace_id=str(uuid.uuid4()),
+            case_id=str(case_id),
+            status="closed",
+            tags=["triage", "missing"],
+        )
+    assert changes == []
+
+    await _tool(mcp_server.update_case)(
+        workspace_id=str(uuid.uuid4()),
+        case_id=str(case_id),
+        verdict="none",
+        tags=["triage"],
+    )
+    assert changes == ["update", "remove:old", "add:triage"]
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("resolved_workspace")
+async def test_list_case_comments_flat_and_threaded(monkeypatch):
+    from tracecat.cases.schemas import CaseCommentRead, CaseCommentThreadRead
+
+    now = datetime.now(UTC)
+    root_id = uuid.uuid4()
+    author = UserRead(
+        id=uuid.uuid4(),
+        email="analyst@example.com",
+        role=UserRole.BASIC,
+        first_name="Test",
+        last_name="User",
+        settings={"theme": "dark"},
+    )
+    root = CaseCommentRead(
+        id=root_id, created_at=now, updated_at=now, content="Root", user=author
+    )
+    reply = CaseCommentRead(
+        id=uuid.uuid4(),
+        created_at=now,
+        updated_at=now,
+        content="Reply",
+        parent_id=root_id,
+    )
+
+    async def _get_case(_case_id):
+        return SimpleNamespace(id=uuid.uuid4())
+
+    class _Comments:
+        def __init__(self, session, role):
+            pass
+
+        async def list_comments(self, case):
+            return [root, reply]
+
+        async def list_comment_threads(self, case):
+            return [
+                CaseCommentThreadRead(
+                    comment=root, replies=[reply], reply_count=1, last_activity_at=now
+                )
+            ]
+
+    monkeypatch.setattr(
+        mcp_server,
+        "CasesService",
+        SimpleNamespace(
+            with_session=lambda role: _AsyncContext(
+                SimpleNamespace(get_case=_get_case, session=object())
+            )
+        ),
+    )
+    monkeypatch.setattr(mcp_server, "CaseCommentsService", _Comments)
+
+    flat = _payload(
+        await _tool(mcp_server.list_case_comments)(
+            workspace_id=str(uuid.uuid4()), case_id=str(uuid.uuid4())
+        )
+    )
+    assert [c["content"] for c in flat] == ["Root", "Reply"]
+    assert flat[1]["parent_id"] == str(root_id)
+    assert flat[0]["replies"] is None
+    # The author keeps identity fields; UI settings are dropped.
+    assert flat[0]["user"] == {
+        "id": str(author.id),
+        "email": "analyst@example.com",
+        "first_name": "Test",
+        "last_name": "User",
+        "role": "basic",
+        "is_active": True,
+    }
+
+    [thread] = _payload(
+        await _tool(mcp_server.list_case_comments)(
+            workspace_id=str(uuid.uuid4()), case_id=str(uuid.uuid4()), threaded=True
+        )
+    )
+    assert thread["id"] == str(root_id)
+    assert thread["reply_count"] == 1
+    assert [r["content"] for r in thread["replies"]] == ["Reply"]
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("resolved_workspace")
+async def test_list_case_tasks_returns_ids_for_the_next_call(monkeypatch):
+    now = datetime.now(UTC)
+    case_id = uuid.uuid4()
+    response_action_id = uuid.uuid4()
+    task = SimpleNamespace(
+        id=uuid.uuid4(),
+        case_id=case_id,
+        created_at=now,
+        updated_at=now,
+        title="Isolate host",
+        description=None,
+        priority=CasePriority.HIGH,
+        status=SimpleNamespace(value="todo"),
+        assignee=None,
+        workflow_id=None,
+        response_action_id=response_action_id,
+        response_action=SimpleNamespace(action_name="tools.example.isolate_host"),
+        default_trigger_values={"host": "srv-1"},
+        position=None,
+    )
+
+    async def _list_tasks(_case_id):
+        return [task]
+
+    async def _render(session, role, tasks):
+        return {}
+
+    monkeypatch.setattr(
+        mcp_server,
+        "CaseTasksService",
+        SimpleNamespace(
+            with_session=lambda role: _AsyncContext(
+                SimpleNamespace(list_tasks=_list_tasks, session=object())
+            )
+        ),
+    )
+    monkeypatch.setattr(mcp_server, "render_case_tasks", _render)
+
+    [payload] = _payload(
+        await _tool(mcp_server.list_case_tasks)(
+            workspace_id=str(uuid.uuid4()), case_id=str(case_id)
+        )
+    )
+    assert payload == {
+        "id": str(task.id),
+        "case_id": str(case_id),
+        "created_at": now.isoformat().replace("+00:00", "Z"),
+        "updated_at": now.isoformat().replace("+00:00", "Z"),
+        "title": "Isolate host",
+        "description": None,
+        "priority": "high",
+        "status": "todo",
+        "assignee": None,
+        "workflow_id": None,
+        "response_action_id": str(response_action_id),
+        "action_name": "tools.example.isolate_host",
+        "default_trigger_values": {"host": "srv-1"},
+        "position": None,
+        "group": None,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -5979,6 +6278,7 @@ async def test_create_case_comment_forwards_response_action(monkeypatch):
     case_id = uuid.uuid4()
     response_action_id = uuid.uuid4()
     case = SimpleNamespace(id=case_id)
+    comment_id = uuid.uuid4()
     created: dict[str, Any] = {}
 
     async def _get_case(_case_id):
@@ -5991,6 +6291,9 @@ async def test_create_case_comment_forwards_response_action(monkeypatch):
         async def create_comment(self, comment_case, params):
             created["case"] = comment_case
             created["params"] = params
+            return SimpleNamespace(
+                id=comment_id, workflow_wf_exec_id="wf_response/exec_comment"
+            )
 
     monkeypatch.setattr(
         mcp_server,
@@ -6003,13 +6306,18 @@ async def test_create_case_comment_forwards_response_action(monkeypatch):
     )
     monkeypatch.setattr(mcp_server, "CaseCommentsService", _Comments)
 
-    await _tool(mcp_server.create_case_comment)(
-        workspace_id=str(uuid.uuid4()),
-        case_id=str(case_id),
-        content="",
-        response_action_id=str(response_action_id),
+    payload = _payload(
+        await _tool(mcp_server.create_case_comment)(
+            workspace_id=str(uuid.uuid4()),
+            case_id=str(case_id),
+            content="",
+            response_action_id=str(response_action_id),
+        )
     )
 
+    # The caller gets the comment to reply to and the run to follow.
+    assert payload["id"] == str(comment_id)
+    assert payload["execution_id"] == "wf_response/exec_comment"
     assert created["case"] is case
     assert created["params"].response_action_id == response_action_id
     assert created["params"].workflow_id is None
@@ -6487,8 +6795,22 @@ async def test_list_case_events(monkeypatch):
     assert payload["events"][1]["response_action_id"] == str(response_action_id)
     assert payload["events"][1]["source_run_id"] == "source"
     assert payload["events"][1]["outcome"] == "terminated"
-    assert len(payload["users"]) == 1
-    assert payload["users"][0]["email"] == "analyst@example.com"
+    # Unset actor keys are left out rather than sent as nulls.
+    assert payload["events"][0]["actor"] == {
+        "actor_type": "user",
+        "actor_id": str(user_id),
+    }
+    assert payload["events"][0]["type"] == "case_created"
+    assert payload["users"] == [
+        {
+            "id": str(user_id),
+            "email": "analyst@example.com",
+            "first_name": "Test",
+            "last_name": "User",
+            "role": "basic",
+            "is_active": True,
+        }
+    ]
 
     # A case that never existed and has no events is not found.
     missing = uuid.uuid4()
@@ -15435,7 +15757,7 @@ async def test_case_task_reads_need_case_read(
     monkeypatch.setattr(mcp_server, "check_scopes", _deny)
     arg = "case_id" if tool_name == "list_case_tasks" else "task_id"
 
-    with pytest.raises(ToolError, match="permission"):
+    with pytest.raises(ToolError, match="Missing required scope: case:read"):
         await _tool(mcp_server.__dict__[tool_name])(
             workspace_id=str(uuid.uuid4()), **{arg: str(uuid.uuid4())}
         )
@@ -15833,6 +16155,7 @@ async def test_get_case_state_at_returns_the_rebuilt_case(
     )
 
     assert captured == {"case_id": case_id, "at": at}
+    assert (result["case_id"], result["deleted"]) == (str(case_id), False)
     assert (result["case"]["severity"], result["case"]["tags"]) == (
         "high",
         [{"id": str(tag_id), "ref": "triage"}],

@@ -154,7 +154,6 @@ from tracecat.agent.subagents import AgentSubagentsConfig, AttachedSubagentRef
 from tracecat.agent.tools import create_tool_from_registry
 from tracecat.agent.types import OutputType
 from tracecat.audit.logger import AuditEventDetails, audit_log
-from tracecat.auth.schemas import UserRead
 from tracecat.auth.types import Role
 from tracecat.authz.controls import check_scopes, has_scope
 from tracecat.build_info import AppVersionRead, get_app_version_info
@@ -208,11 +207,14 @@ from tracecat.cases.enums import (
     CaseVerdict,
     CaseViewVisibility,
 )
-from tracecat.cases.event_schemas import CaseEventsWithUsers, CaseStateRead
+from tracecat.cases.event_schemas import (
+    CaseEventRead,
+    CaseEventsWithUsers,
+    CaseStateRead,
+)
 from tracecat.cases.events import CaseEventsService
 from tracecat.cases.replay import CaseStateService
 from tracecat.cases.schemas import (
-    DEFAULT_CASE_TYPE,
     CaseBatchResponse,
     CaseCommentCreate,
     CaseCommentRead,
@@ -223,10 +225,8 @@ from tracecat.cases.schemas import (
     CaseFieldRead,
     CaseFieldReadMinimal,
     CaseFieldUpdate,
-    CaseParentRead,
     CaseReadMinimal,
     CaseTaskCreate,
-    CaseTaskGroupRead,
     CaseTaskUpdate,
     CaseTypeRef,
     CaseUpdate,
@@ -1377,49 +1377,6 @@ class CaseTaskRunStartedResponse(WorkflowRunStartedResponse):
     """Case-task workflow execution start response."""
 
     task_id: uuid.UUID
-
-
-class CaseFullResponse(BaseModel):
-    """MCP-friendly full case response."""
-
-    id: uuid.UUID
-    short_id: str
-    created_at: str
-    updated_at: str
-    summary: str
-    status: str
-    priority: str
-    severity: str
-    verdict: str | None = None
-    description: str | None = None
-    assignee: UserRead | None = None
-    payload: dict[str, Any] | None = None
-    fields: list[CaseFieldRead] = Field(default_factory=list)
-    tags: list[CaseTagRead] = Field(default_factory=list)
-    dropdown_values: list[CaseDropdownValueRead] = Field(default_factory=list)
-    parent: CaseParentRead | None = None
-    num_sub_cases: int = 0
-    case_type: CaseTypeRef = DEFAULT_CASE_TYPE
-
-
-class CaseTaskResponse(BaseModel):
-    """MCP-friendly case task response."""
-
-    id: uuid.UUID
-    created_at: str
-    updated_at: str
-    case_id: uuid.UUID
-    title: str
-    description: str | None = None
-    priority: str
-    status: str
-    assignee: UserRead | None = None
-    workflow_id: WorkflowIDShort | None = None
-    response_action_id: uuid.UUID | None = None
-    action_name: str | None = None
-    default_trigger_values: dict[str, Any] | None = None
-    position: int | None = None
-    group: CaseTaskGroupRead | None = None
 
 
 class TableSummaryResponse(BaseModel):
@@ -3978,97 +3935,6 @@ def _slugify_dropdown_ref(value: str, *, field_name: str) -> str:
     if not ref:
         raise ToolError(f"{field_name} must produce a valid reference")
     return ref
-
-
-def _case_full_payload(
-    case: Any,
-    *,
-    fields: list[CaseFieldRead] | None = None,
-    tags: list[CaseTagRead] | None = None,
-    dropdown_values: list[CaseDropdownValueRead] | None = None,
-    parent: CaseParentRead | None = None,
-    num_sub_cases: int = 0,
-    case_type: CaseTypeRef = DEFAULT_CASE_TYPE,
-) -> CaseFullResponse:
-    """Serialize a case to a full MCP-friendly dict."""
-    assignee = None
-    if case.assignee:
-        assignee = UserRead.model_validate(case.assignee, from_attributes=True)
-    return CaseFullResponse(
-        id=case.id,
-        short_id=case.short_id,
-        created_at=str(case.created_at),
-        updated_at=str(case.updated_at),
-        summary=case.summary,
-        status=case.status.value if hasattr(case.status, "value") else str(case.status),
-        priority=case.priority.value
-        if hasattr(case.priority, "value")
-        else str(case.priority),
-        severity=case.severity.value
-        if hasattr(case.severity, "value")
-        else str(case.severity),
-        verdict=case.verdict.value if case.verdict is not None else None,
-        description=case.description,
-        assignee=assignee,
-        payload=case.payload,
-        fields=fields or [],
-        tags=tags or [],
-        dropdown_values=dropdown_values or [],
-        parent=parent,
-        num_sub_cases=num_sub_cases,
-        case_type=case_type,
-    )
-
-
-async def _case_task_payloads(
-    session: AsyncSession, role: Role, tasks: Sequence[CaseTask]
-) -> list[CaseTaskResponse]:
-    """Serialize case tasks, with case type task text rendered for the case."""
-    rendered = await render_case_tasks(session, role, tasks)
-    return [_case_task_payload(task, rendered.get(task.id)) for task in tasks]
-
-
-def _case_task_payload(
-    task: CaseTask, rendered: RenderedTask | None = None
-) -> CaseTaskResponse:
-    """Serialize a case task to an MCP-friendly dict."""
-    assignee = None
-    if task.assignee:
-        assignee = UserRead.model_validate(task.assignee, from_attributes=True)
-    workflow_id = None
-    if task.workflow_id:
-        workflow_id = WorkflowUUID.new(task.workflow_id).short()
-    return CaseTaskResponse(
-        id=task.id,
-        created_at=str(task.created_at),
-        updated_at=str(task.updated_at),
-        case_id=task.case_id,
-        title=rendered.title if rendered is not None else task.title,
-        description=rendered.description if rendered is not None else task.description,
-        priority=task.priority.value
-        if hasattr(task.priority, "value")
-        else str(task.priority),
-        status=task.status.value if hasattr(task.status, "value") else str(task.status),
-        assignee=assignee,
-        workflow_id=workflow_id,
-        response_action_id=task.response_action_id,
-        action_name=task.response_action.action_name if task.response_action else None,
-        default_trigger_values=task.default_trigger_values,
-        position=task.position,
-        group=rendered.group if rendered is not None else None,
-    )
-
-
-def _case_comment_payload(comment: CaseCommentRead) -> CaseCommentRead:
-    """Serialize a case comment read model to an MCP-friendly dict."""
-    return comment
-
-
-def _case_comment_thread_payload(
-    thread: CaseCommentThreadRead,
-) -> CaseCommentThreadRead:
-    """Serialize a case comment thread read model to an MCP-friendly dict."""
-    return thread
 
 
 def _parse_sql_type_arg(raw_value: str, field_name: str = "type") -> SqlType:
@@ -8947,22 +8813,343 @@ async def update_workflow_run_view(
         raise _saved_view_tool_error(e, "update workflow run view") from e
 
 
-@mcp.tool()
+# Lean response models for the case, comment, task and event tools below.
+# They carry no docstrings: a model docstring is repeated as a schema
+# description in the `tools/list` payload of every tool that returns it.
+
+_CaseStatusArg = Literal[
+    "unknown", "new", "in_progress", "on_hold", "resolved", "closed", "other"
+]
+_CasePriorityArg = Literal["unknown", "low", "medium", "high", "critical", "other"]
+_CaseSeverityArg = Literal[
+    "unknown", "informational", "low", "medium", "high", "critical", "fatal", "other"
+]
+_CaseVerdictArg = Literal[
+    "unknown",
+    "false_positive",
+    "true_positive",
+    "disregard",
+    "suspicious",
+    "benign",
+    "test",
+]
+_CaseTaskStatusArg = Literal["todo", "in_progress", "completed", "blocked"]
+_CASE_ASSIGNEE_DESCRIPTION = (
+    "User UUID, e.g. an `assignee.id` or a `users[].id` from list_case_events."
+)
+_CASE_RESPONSE_ACTION_DESCRIPTION = "Ref or ID from list_response_actions."
+
+
+class MCPCaseUser(BaseModel):
+    id: uuid.UUID
+    email: str
+    first_name: str | None = Field(default=None)
+    last_name: str | None = Field(default=None)
+    role: str
+    is_active: bool = Field(default=True)
+
+
+class MCPCaseRef(BaseModel):
+    id: uuid.UUID
+    short_id: str
+    summary: str
+
+
+class MCPCaseField(BaseModel):
+    name: str
+    type: str
+    value: Any = Field(default=None)
+
+
+class MCPCaseTag(BaseModel):
+    id: uuid.UUID
+    ref: str
+    name: str
+
+
+class MCPCaseDropdownValue(BaseModel):
+    definition_id: uuid.UUID
+    definition_ref: str
+    definition_name: str
+    option_id: uuid.UUID | None = Field(default=None)
+    option_ref: str | None = Field(default=None)
+    option_label: str | None = Field(default=None)
+
+
+class MCPCaseTypeRef(BaseModel):
+    ref: str
+    name: str
+    version: int
+
+
+class MCPCaseDetail(BaseModel):
+    id: uuid.UUID
+    short_id: str
+    created_at: datetime
+    updated_at: datetime
+    summary: str
+    description: str | None = Field(default=None)
+    status: str
+    priority: str
+    severity: str
+    verdict: str | None = Field(default=None)
+    assignee: MCPCaseUser | None = Field(default=None)
+    payload: dict[str, Any] | None = Field(default=None)
+    fields: list[MCPCaseField] = Field(default_factory=list)
+    tags: list[MCPCaseTag] = Field(default_factory=list)
+    dropdown_values: list[MCPCaseDropdownValue] = Field(default_factory=list)
+    parent: MCPCaseRef | None = Field(default=None)
+    num_sub_cases: int = Field(default=0)
+    case_type: MCPCaseTypeRef
+
+
+class MCPCaseDropdownSelection(BaseModel):
+    definition_id: uuid.UUID | None = Field(default=None)
+    definition_ref: str | None = Field(default=None)
+    option_id: uuid.UUID | None = Field(default=None)
+    option_ref: str | None = Field(default=None)
+
+
+class MCPCaseBatchItem(BaseModel):
+    case_id: uuid.UUID
+    success: bool
+    error: str | None = Field(default=None)
+
+
+class MCPCaseBatchResult(BaseModel):
+    results: list[MCPCaseBatchItem]
+    succeeded: int
+    failed: int
+
+
+class MCPCaseCommentRun(BaseModel):
+    workflow_id: uuid.UUID | None = Field(default=None)
+    title: str
+    alias: str | None = Field(default=None)
+    action_name: str | None = Field(default=None)
+    wf_exec_id: str | None = Field(default=None)
+    status: Literal["running", "succeeded", "failed"]
+
+
+class MCPCaseCommentAgent(BaseModel):
+    invocation_id: uuid.UUID
+    preset_name: str
+    preset_slug: str
+    session_id: uuid.UUID | None = Field(default=None)
+
+
+class MCPCaseCommentReply(BaseModel):
+    id: uuid.UUID
+    created_at: datetime
+    updated_at: datetime
+    content: str
+    parent_id: uuid.UUID | None = Field(default=None)
+    user: MCPCaseUser | None = Field(default=None)
+    workflow: MCPCaseCommentRun | None = Field(default=None)
+    agent: MCPCaseCommentAgent | None = Field(default=None)
+    last_edited_at: datetime | None = Field(default=None)
+    deleted_at: datetime | None = Field(default=None)
+    is_deleted: bool = Field(default=False)
+    # Free-form on purpose: a mention nests an agent invocation, and typing it
+    # here would repeat that schema for every comment and reply.
+    mentions: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class MCPCaseComment(MCPCaseCommentReply):
+    replies: Annotated[
+        list[MCPCaseCommentReply] | None,
+        WithJsonSchema(
+            {
+                "type": ["array", "null"],
+                "items": {"type": "object"},
+                "description": "Threaded only: replies, each shaped like a comment.",
+            }
+        ),
+    ] = Field(default=None)
+    reply_count: int | None = Field(default=None)
+    last_activity_at: datetime | None = Field(default=None)
+
+
+class MCPCaseCommentCreated(BaseModel):
+    message: str
+    id: uuid.UUID
+    execution_id: str | None = Field(default=None)
+
+
+class MCPCaseTaskGroup(BaseModel):
+    index: int
+    title: str
+
+
+class MCPCaseTask(BaseModel):
+    id: uuid.UUID
+    case_id: uuid.UUID
+    created_at: datetime
+    updated_at: datetime
+    title: str
+    description: str | None = Field(default=None)
+    priority: str
+    status: str
+    assignee: MCPCaseUser | None = Field(default=None)
+    workflow_id: WorkflowIDShort | None = Field(default=None)
+    response_action_id: uuid.UUID | None = Field(default=None)
+    action_name: str | None = Field(default=None)
+    default_trigger_values: dict[str, Any] | None = Field(default=None)
+    position: int | None = Field(default=None)
+    group: MCPCaseTaskGroup | None = Field(default=None)
+
+
+class MCPCaseEvent(BaseModel):
+    # The 42 event variants declare ~75,000 characters of schema, so only the
+    # envelope is typed; each event keeps its type-specific fields as extras.
+    model_config = ConfigDict(extra="allow")
+
+    type: CaseEventType
+    created_at: datetime
+    actor: dict[str, Any]
+
+
+class MCPCaseEvents(BaseModel):
+    events: list[MCPCaseEvent]
+    users: list[MCPCaseUser]
+
+
+class MCPCaseState(BaseModel):
+    case_id: uuid.UUID
+    as_of: datetime
+    deleted: bool
+    created_at: datetime | None = Field(default=None)
+    deleted_at: datetime | None = Field(default=None)
+    # Free-form on purpose: the backend model's enums and truncation stubs
+    # declare ~4,000 characters of schema. The tool description lists the keys.
+    case: dict[str, Any]
+    applied_change_ids: list[uuid.UUID]
+
+
+def _case_tool_error(e: Exception, action: str) -> ToolError:
+    """Turn a case service failure into an error the caller can act on."""
+    match e:
+        case ToolError():
+            return e
+        case ScopeDeniedError():
+            return ToolError(f"Missing required scope: {', '.join(e.required_scopes)}")
+        case (
+            EntitlementRequired()
+            | TracecatNotFoundError()
+            | TracecatValidationError()
+            | TracecatConflictError()
+            | TracecatAuthorizationError()
+            | NoResultFound()
+            | ValueError()
+        ):
+            return ToolError(str(e))
+        case _:
+            logger.error(f"Failed to {action}", error=str(e))
+            return ToolError(f"Failed to {action}: {e}")
+
+
+def _case_not_found(case_id: uuid.UUID) -> ToolError:
+    return ToolError(f"Case {case_id} not found. Pass a case `id` from search_cases.")
+
+
+def _case_comment_not_found(case_id: uuid.UUID, comment_id: uuid.UUID) -> ToolError:
+    return ToolError(
+        f"Comment {comment_id} not found on case {case_id}. Get comment IDs "
+        "from list_case_comments."
+    )
+
+
+def _enum_text(value: Any) -> str:
+    """Read a status-like value as its string, whether an enum or plain text."""
+    return value.value if hasattr(value, "value") else str(value)
+
+
+def _case_user_payload(user: Any) -> MCPCaseUser | None:
+    return MCPCaseUser.model_validate(user, from_attributes=True) if user else None
+
+
+def _case_task_payload(
+    task: CaseTask, rendered: RenderedTask | None = None
+) -> MCPCaseTask:
+    """Serialize a case task, with case type task text rendered for the case."""
+    group = rendered.group if rendered is not None else None
+    return MCPCaseTask(
+        id=task.id,
+        case_id=task.case_id,
+        created_at=task.created_at,
+        updated_at=task.updated_at,
+        title=rendered.title if rendered is not None else task.title,
+        description=rendered.description if rendered is not None else task.description,
+        priority=_enum_text(task.priority),
+        status=_enum_text(task.status),
+        assignee=_case_user_payload(task.assignee),
+        workflow_id=WorkflowUUID.new(task.workflow_id).short()
+        if task.workflow_id
+        else None,
+        response_action_id=task.response_action_id,
+        action_name=task.response_action.action_name if task.response_action else None,
+        default_trigger_values=task.default_trigger_values,
+        position=task.position,
+        group=MCPCaseTaskGroup(index=group.index, title=group.title) if group else None,
+    )
+
+
+async def _case_task_payloads(
+    session: AsyncSession, role: Role, tasks: Sequence[CaseTask]
+) -> list[MCPCaseTask]:
+    rendered = await render_case_tasks(session, role, tasks)
+    return [_case_task_payload(task, rendered.get(task.id)) for task in tasks]
+
+
+def _case_comment_reply_payload(comment: CaseCommentRead) -> MCPCaseCommentReply:
+    return MCPCaseCommentReply.model_validate(comment.model_dump(mode="json"))
+
+
+def _case_comment_payload(
+    comment: CaseCommentRead, thread: CaseCommentThreadRead | None = None
+) -> MCPCaseComment:
+    payload = MCPCaseComment.model_validate(comment.model_dump(mode="json"))
+    if thread is not None:
+        payload.replies = [_case_comment_reply_payload(r) for r in thread.replies]
+        payload.reply_count = thread.reply_count
+        payload.last_activity_at = thread.last_activity_at
+    return payload
+
+
+def _case_event_payload(event: CaseEventRead) -> MCPCaseEvent:
+    """Serialize an event, leaving unset keys out of its actor blocks."""
+    data = event.model_dump(mode="json")
+    for key in ("actor", "overridden_by"):
+        if isinstance(block := data.get(key), dict):
+            data[key] = {k: v for k, v in block.items() if v is not None}
+    return MCPCaseEvent.model_validate(data)
+
+
+def _case_batch_payload(result: CaseBatchResponse) -> MCPCaseBatchResult:
+    return MCPCaseBatchResult.model_validate(result, from_attributes=True)
+
+
+def _validate_case_batch_ids(case_ids: list[uuid.UUID]) -> None:
+    if not 1 <= len(case_ids) <= 1000:
+        raise ToolError("case_ids must contain between 1 and 1000 case IDs")
+
+
+@mcp.tool(annotations=_READ_ONLY)
 async def get_case(
     workspace_id: uuid.UUID,
-    case_id: uuid.UUID,
-) -> CaseFullResponse:
-    """Get a specific case with full details including fields, tags, and
-    description.
+    case_id: Annotated[
+        uuid.UUID,
+        Field(description="Case UUID (`id` from search_cases), not the short ID."),
+    ],
+) -> MCPCaseDetail:
+    """Get one case in full: description, payload, custom field values, tags,
+    dropdown values, parent and case type. Use search_cases to find cases.
 
-    Args:
-        workspace_id: The workspace ID.
-        case_id: Case UUID.
-
-    Returns JSON with full case details, including ``parent`` (set on
-    sub-cases), ``num_sub_cases`` and ``case_type`` (ref, name and the
-    version the case was created with). A case with a case type only has the
-    type's fields.
+    Needs `case:read`. `fields` holds each custom field's `name`, `type` and
+    `value`; list_case_fields has the definitions. A case with a case type
+    only has that type's fields. `dropdown_values` is empty without the case
+    add-ons entitlement. Comments, tasks, tags and history have their own
+    tools (list_case_comments, list_case_tasks, list_case_events).
     """
 
     try:
@@ -8970,95 +9157,118 @@ async def get_case(
         async with CasesService.with_session(role=role) as svc:
             case = await svc.get_case(case_id)
             if case is None:
-                raise ToolError(f"Case {case_id!r} not found")
-
-            # Get custom field values and definitions
-            final_fields = await svc.fields.read_fields(case)
-
-            # Tags
-            tag_reads = [
-                CaseTagRead.model_validate(tag, from_attributes=True)
-                for tag in case.tags
-            ]
-
-            # Dropdown values (if entitlement active)
-            dropdown_reads: list[CaseDropdownValueRead] = []
+                raise _case_not_found(case_id)
+            fields: list[CaseFieldRead] = await svc.fields.read_fields(case)
+            dropdown_values: list[CaseDropdownValueRead] = []
             dropdown_service = CaseDropdownValuesService(session=svc.session, role=role)
             if await dropdown_service.has_entitlement(Entitlement.CASE_ADDONS):
                 dropdown_values = await dropdown_service.list_values_for_case(case_id)
-                dropdown_reads = dropdown_values
-
             hierarchy = (await svc.hierarchy.get_hierarchy([case])).get(case.id)
-            return _case_full_payload(
-                case,
-                fields=final_fields,
-                tags=tag_reads,
-                dropdown_values=dropdown_reads,
-                parent=hierarchy.parent if hierarchy else None,
+            parent = hierarchy.parent if hierarchy else None
+            case_type: CaseTypeRef = await read_case_type_ref(svc.session, case)
+            return MCPCaseDetail(
+                id=case.id,
+                short_id=case.short_id,
+                created_at=case.created_at,
+                updated_at=case.updated_at,
+                summary=case.summary,
+                description=case.description,
+                status=_enum_text(case.status),
+                priority=_enum_text(case.priority),
+                severity=_enum_text(case.severity),
+                verdict=_enum_text(case.verdict) if case.verdict is not None else None,
+                assignee=_case_user_payload(case.assignee),
+                payload=case.payload,
+                fields=[
+                    MCPCaseField(name=f.name, type=_enum_text(f.type), value=f.value)
+                    for f in fields
+                ],
+                tags=[
+                    MCPCaseTag.model_validate(tag, from_attributes=True)
+                    for tag in case.tags
+                ],
+                dropdown_values=[
+                    MCPCaseDropdownValue.model_validate(value, from_attributes=True)
+                    for value in dropdown_values
+                ],
+                parent=MCPCaseRef.model_validate(parent, from_attributes=True)
+                if parent
+                else None,
                 num_sub_cases=hierarchy.num_sub_cases if hierarchy else 0,
-                case_type=await read_case_type_ref(svc.session, case),
+                case_type=MCPCaseTypeRef.model_validate(
+                    case_type, from_attributes=True
+                ),
             )
-    except ToolError:
-        raise
-    except ValueError as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to get case", error=str(e))
-        raise ToolError(f"Failed to get case: {e}") from None
+        raise _case_tool_error(e, "get case") from e
 
 
-@mcp.tool()
+def _case_dropdown_inputs(
+    selections: list[MCPCaseDropdownSelection] | None,
+) -> list[CaseDropdownValueInput] | None:
+    if selections is None:
+        return None
+    return [
+        CaseDropdownValueInput.model_validate(selection.model_dump())
+        for selection in selections
+    ]
+
+
+_CASE_DROPDOWN_VALUES_DESCRIPTION = (
+    "Dropdown selections (case add-ons entitlement). Each item names a "
+    "dropdown by `definition_id` or `definition_ref` and an option by "
+    "`option_id` or `option_ref`; omit both option keys to clear it. See "
+    "list_case_dropdowns."
+)
+_CASE_FIELDS_DESCRIPTION = (
+    "Custom field values by field name; names come from list_case_fields."
+)
+
+
+@mcp.tool(annotations=_ADDITIVE)
 async def create_case(
     workspace_id: uuid.UUID,
-    summary: str,
+    summary: Annotated[str, Field(description="Case title.")],
     description: str,
-    status: str,
-    priority: str,
-    severity: str,
-    verdict: str | None = None,
-    assignee_id: uuid.UUID | None = None,
-    fields: dict[str, Any] | None = None,
-    payload: dict[str, Any] | None = None,
-    tags: list[str] | None = None,
-    create_missing_tags: bool = False,
-    dropdown_values: list[CaseDropdownValueInput] | None = None,
-    parent_id: uuid.UUID | None = None,
-    case_type: str | None = None,
+    status: _CaseStatusArg,
+    priority: _CasePriorityArg,
+    severity: _CaseSeverityArg,
+    verdict: _CaseVerdictArg | None = None,
+    assignee_id: Annotated[
+        uuid.UUID | None, Field(description=_CASE_ASSIGNEE_DESCRIPTION)
+    ] = None,
+    fields: Annotated[
+        dict[str, Any] | None, Field(description=_CASE_FIELDS_DESCRIPTION)
+    ] = None,
+    payload: Annotated[
+        dict[str, Any] | None,
+        Field(description="Arbitrary JSON kept with the case, such as the alert."),
+    ] = None,
+    tags: Annotated[
+        list[str] | None, Field(description="Tag IDs or refs from list_case_tags.")
+    ] = None,
+    create_missing_tags: Annotated[
+        bool, Field(description="Create tags in `tags` that do not exist yet.")
+    ] = False,
+    dropdown_values: Annotated[
+        list[MCPCaseDropdownSelection] | None,
+        Field(description=_CASE_DROPDOWN_VALUES_DESCRIPTION),
+    ] = None,
+    parent_id: Annotated[
+        uuid.UUID | None,
+        Field(description="Top-level case to create this one under as a sub-case."),
+    ] = None,
+    case_type: Annotated[
+        str | None,
+        Field(description="Case type ref from list_case_types. Omit for the default."),
+    ] = None,
 ) -> CaseCreatedResponse:
-    """Create a new case.
+    """Create a case. Returns its `id` (used by every other case tool) and
+    `short_id`.
 
-    Args:
-        workspace_id: The workspace ID.
-        summary: Case title / summary.
-        description: Case description text.
-        status: Case status. Values: new, in_progress, on_hold, resolved,
-            closed, unknown, other.
-        priority: Case priority. Values: unknown, low, medium, high,
-            critical, other.
-        severity: Case severity. Values: unknown, informational, low,
-            medium, high, critical, fatal, other.
-        verdict: Optional case verdict. Values: unknown, false_positive,
-            true_positive, disregard, suspicious, benign, test. Omit to leave
-            the case without a verdict.
-        assignee_id: Optional user UUID to assign the case to.
-        fields: Optional custom field values object. Field names must match
-            existing case field definitions from ``list_case_fields``.
-        payload: Optional arbitrary case payload object.
-        tags: Optional tag identifiers (IDs or refs) to add to the case.
-        create_missing_tags: If true, automatically create any tags that do
-            not already exist. Defaults to false.
-        dropdown_values: Optional dropdown selections. Each item provides
-            exactly one of `definition_id`/`definition_ref` and at most one
-            of `option_id`/`option_ref` (omit both to clear). Requires the
-            case add-ons entitlement.
-        parent_id: Optional UUID of a top-level case to create this case
-            under as a sub-case.
-        case_type: Optional case type ref from ``list_case_types``. The case
-            gets the type's latest version and keeps it: only the type's
-            fields can be set, and its tasks come from the type. Omit for the
-            default type.
-
-    Returns JSON with a confirmation message and the created case ID.
+    Needs `case:create`. A case gets its type's latest version and keeps it:
+    only that type's fields can be set, its tasks come from the type, and the
+    type cannot be changed later.
     """
 
     try:
@@ -9078,7 +9288,7 @@ async def create_case(
             assignee_id=assignee_id,
             fields=fields,
             payload=payload,
-            dropdown_values=dropdown_values,
+            dropdown_values=_case_dropdown_inputs(dropdown_values),
             parent_id=parent_id,
             case_type=case_type,
         )
@@ -9093,70 +9303,57 @@ async def create_case(
                 id=case.id,
                 short_id=case.short_id,
             )
-    except ToolError:
-        raise
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except EntitlementRequired as e:
-        raise ToolError(str(e)) from e
-    except TracecatNotFoundError as e:
-        raise ToolError(str(e)) from e
-    except TracecatValidationError as e:
-        raise ToolError(str(e)) from e
-    except ValueError as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to create case", error=str(e))
-        raise ToolError(f"Failed to create case: {e}") from None
+        raise _case_tool_error(e, "create case") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def update_case(
     workspace_id: uuid.UUID,
     case_id: uuid.UUID,
     summary: str | None = None,
     description: str | None = None,
-    status: str | None = None,
-    priority: str | None = None,
-    severity: str | None = None,
-    verdict: str | None = None,
-    assignee_id: uuid.UUID | None = None,
-    fields: dict[str, Any] | None = None,
-    payload: dict[str, Any] | None = None,
-    tags: list[str] | None = None,
-    create_missing_tags: bool = False,
-    dropdown_values: list[CaseDropdownValueInput] | None = None,
+    status: _CaseStatusArg | None = None,
+    priority: _CasePriorityArg | None = None,
+    severity: _CaseSeverityArg | None = None,
+    verdict: Annotated[
+        _CaseVerdictArg | Literal["none"] | None,
+        Field(description='"none" clears the verdict.'),
+    ] = None,
+    assignee_id: Annotated[
+        uuid.UUID | None, Field(description=_CASE_ASSIGNEE_DESCRIPTION)
+    ] = None,
+    fields: Annotated[
+        dict[str, Any] | None, Field(description=_CASE_FIELDS_DESCRIPTION)
+    ] = None,
+    payload: Annotated[
+        dict[str, Any] | None,
+        Field(description="Replaces the case's whole payload object."),
+    ] = None,
+    tags: Annotated[
+        list[str] | None,
+        Field(
+            description=(
+                "Tag IDs or refs. Replaces every tag on the case; use "
+                "add_case_tag or remove_case_tag to change one."
+            )
+        ),
+    ] = None,
+    create_missing_tags: Annotated[
+        bool, Field(description="Create tags in `tags` that do not exist yet.")
+    ] = False,
+    dropdown_values: Annotated[
+        list[MCPCaseDropdownSelection] | None,
+        Field(description=_CASE_DROPDOWN_VALUES_DESCRIPTION),
+    ] = None,
 ) -> MCPMessageResponse:
-    """Update a case. Only provided fields are changed.
+    """Update a case. Only the arguments passed change; omitted ones keep
+    their value.
 
-    Args:
-        workspace_id: The workspace ID.
-        case_id: Case UUID.
-        summary: New case summary.
-        description: New case description.
-        status: New case status. Values: new, in_progress, on_hold,
-            resolved, closed, unknown, other.
-        priority: New case priority. Values: unknown, low, medium, high,
-            critical, other.
-        severity: New case severity. Values: unknown, informational, low,
-            medium, high, critical, fatal, other.
-        verdict: New case verdict. Values: unknown, false_positive,
-            true_positive, disregard, suspicious, benign, test, or none to
-            clear the verdict.
-        assignee_id: User UUID to assign the case to.
-        fields: Custom field values object to update.
-        payload: Arbitrary payload object.
-        tags: Optional tag identifiers (IDs or refs) to set on the case.
-            Replaces all existing tags.
-        create_missing_tags: If true, automatically create any tags that do
-            not already exist. Defaults to false.
-        dropdown_values: Optional dropdown selections to apply. Each item
-            provides exactly one of `definition_id`/`definition_ref` and at
-            most one of `option_id`/`option_ref` (omit both to clear).
-            Requires the case add-ons entitlement.
-
-    Returns a confirmation message.
+    Needs `case:update`. Closing or resolving a parent case also closes or
+    resolves its open sub-cases unless the workspace turned that off. A
+    case's type cannot be changed, and a case with a type only accepts that
+    type's fields. Use set_case_parent to move a case under a parent.
     """
 
     try:
@@ -9165,6 +9362,8 @@ async def update_case(
             assignee_id = _coerce_uuid_arg(assignee_id, "assignee_id")
         _, role = await _resolve_workspace_role(workspace_id)
 
+        # Untyped on purpose: only the arguments passed are forwarded, so
+        # CaseUpdate's unset fields stay unset.
         update_kwargs: dict[str, Any] = {}
         if summary is not None:
             update_kwargs["summary"] = summary
@@ -9187,14 +9386,26 @@ async def update_case(
         if payload is not None:
             update_kwargs["payload"] = payload
         if dropdown_values is not None:
-            update_kwargs["dropdown_values"] = dropdown_values
+            update_kwargs["dropdown_values"] = _case_dropdown_inputs(dropdown_values)
 
         params = CaseUpdate(**update_kwargs)
 
         async with CasesService.with_session(role=role) as svc:
             case = await svc.get_case(case_id, for_update=True)
             if case is None:
-                raise ToolError(f"Case {case_id!r} not found")
+                raise _case_not_found(case_id)
+            if tags is not None and not create_missing_tags:
+                # Before any change: an unknown tag would otherwise fail after
+                # the case was updated and its existing tags were removed.
+                for tag in tags:
+                    try:
+                        await svc.tags.get_tag_by_ref_or_id(tag)
+                    except NoResultFound:
+                        raise ToolError(
+                            f"Case tag {tag!r} not found; nothing was changed. "
+                            "Use a tag from list_case_tags, or pass "
+                            "create_missing_tags=true."
+                        ) from None
             await svc.update_case(case, params)
 
             if tags is not None:
@@ -9207,43 +9418,22 @@ async def update_case(
                     )
 
             return MCPMessageResponse(message=f"Case {case_id} updated successfully")
-    except ToolError:
-        raise
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except EntitlementRequired as e:
-        raise ToolError(str(e)) from e
-    except TracecatNotFoundError as e:
-        raise ToolError(str(e)) from e
-    except TracecatValidationError as e:
-        raise ToolError(str(e)) from e
-    except ValueError as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to update case", error=str(e))
-        raise ToolError(f"Failed to update case: {e}") from None
+        raise _case_tool_error(e, "update case") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def set_case_parent(
     workspace_id: uuid.UUID,
-    case_ids: list[uuid.UUID],
-    parent_id: uuid.UUID,
-) -> CaseBatchResponse:
+    case_ids: Annotated[list[uuid.UUID], Field(description="Cases to group (1-1000).")],
+    parent_id: Annotated[uuid.UUID, Field(description="Top-level parent case.")],
+) -> MCPCaseBatchResult:
     """Group cases as sub-cases of a top-level parent case.
 
-    Sub-cases are one level deep: the parent must be a top-level case, and a
-    case that has its own sub-cases cannot be grouped. Cases already under
-    another parent are moved.
-
-    Args:
-        workspace_id: The workspace ID.
-        case_ids: UUIDs of the cases to group (1-1000).
-        parent_id: UUID of the top-level parent case.
-
-    Returns per-case results with ``success`` and ``error``, plus aggregate
-    counts.
+    Needs `case:update`. Sub-cases are one level deep: the parent must be a
+    top-level case, and a case that has its own sub-cases cannot be grouped.
+    Cases already under another parent are moved. Each case succeeds or
+    fails on its own; check `results[].error`. Undo with clear_case_parent.
     """
 
     try:
@@ -9252,38 +9442,24 @@ async def set_case_parent(
         _validate_case_batch_ids(parsed_ids)
         _, role = await _resolve_workspace_role(workspace_id)
         async with CasesService.with_session(role=role) as svc:
-            return await svc.batch_set_parent(parsed_ids, parent_id)
-    except ToolError:
-        raise
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except (
-        EntitlementRequired,
-        TracecatNotFoundError,
-        TracecatValidationError,
-        ValueError,
-    ) as e:
-        raise ToolError(str(e)) from e
+            return _case_batch_payload(
+                await svc.batch_set_parent(parsed_ids, parent_id)
+            )
     except Exception as e:
-        logger.error("Failed to set case parent", error=str(e))
-        raise ToolError(f"Failed to set case parent: {e}") from None
+        raise _case_tool_error(e, "set case parent") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def clear_case_parent(
     workspace_id: uuid.UUID,
-    case_ids: list[uuid.UUID],
-) -> CaseBatchResponse:
-    """Remove sub-cases from their parent case, returning them to the top
-    level. Cases without a parent are left unchanged.
+    case_ids: Annotated[
+        list[uuid.UUID], Field(description="Sub-cases to ungroup (1-1000).")
+    ],
+) -> MCPCaseBatchResult:
+    """Return sub-cases to the top level by removing them from their parent.
 
-    Args:
-        workspace_id: The workspace ID.
-        case_ids: UUIDs of the sub-cases to ungroup (1-1000).
-
-    Returns per-case results with ``success`` and ``error``, plus aggregate
-    counts.
+    Needs `case:update`. Cases without a parent are left unchanged. Each
+    case succeeds or fails on its own; check `results[].error`.
     """
 
     try:
@@ -9291,27 +9467,9 @@ async def clear_case_parent(
         _validate_case_batch_ids(parsed_ids)
         _, role = await _resolve_workspace_role(workspace_id)
         async with CasesService.with_session(role=role) as svc:
-            return await svc.batch_clear_parent(parsed_ids)
-    except ToolError:
-        raise
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except (
-        EntitlementRequired,
-        TracecatNotFoundError,
-        TracecatValidationError,
-        ValueError,
-    ) as e:
-        raise ToolError(str(e)) from e
+            return _case_batch_payload(await svc.batch_clear_parent(parsed_ids))
     except Exception as e:
-        logger.error("Failed to clear case parent", error=str(e))
-        raise ToolError(f"Failed to clear case parent: {e}") from None
-
-
-def _validate_case_batch_ids(case_ids: list[uuid.UUID]) -> None:
-    if not 1 <= len(case_ids) <= 1000:
-        raise ToolError("case_ids must contain between 1 and 1000 case IDs")
+        raise _case_tool_error(e, "clear case parent") from e
 
 
 # ---------------------------------------------------------------------------
@@ -9319,7 +9477,7 @@ def _validate_case_batch_ids(case_ids: list[uuid.UUID]) -> None:
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_case_comments(
     workspace_id: uuid.UUID,
     case_id: uuid.UUID,
@@ -9327,19 +9485,19 @@ async def list_case_comments(
         bool,
         Field(
             description=(
-                "When true, return root comments grouped with nested replies "
-                "(`comment`, `replies`, `reply_count`, `last_activity_at`). "
-                "Defaults to false (flat list)."
+                "Return only root comments, each with its `replies`, "
+                "`reply_count` and `last_activity_at`."
             )
         ),
     ] = False,
-) -> list[CaseCommentRead] | list[CaseCommentThreadRead]:
-    """List comments for a case (flat by default, or grouped into threads).
+) -> list[MCPCaseComment]:
+    """List every comment on a case, oldest first: a flat list where replies
+    carry `parent_id`, or root comments with nested replies when `threaded`.
 
-    Args:
-        workspace_id: The workspace ID.
-        case_id: Case UUID.
-        threaded: If true, return threads with nested replies instead of a flat list.
+    Needs `case:read`. `workflow` is the response action a comment ran and
+    its `status`; `agent` marks a reply an agent wrote; each of `mentions`
+    has `target_type`, `target_id`, `label` and, for an agent mention, the
+    `invocation` it started (`status`, `session_id`, `error`).
     """
 
     try:
@@ -9348,45 +9506,52 @@ async def list_case_comments(
         async with CasesService.with_session(role=role) as svc:
             case = await svc.get_case(case_id)
             if case is None:
-                raise ToolError(f"Case {case_id!r} not found")
+                raise _case_not_found(case_id)
             comments_svc = CaseCommentsService(session=svc.session, role=role)
             if threaded:
                 threads = await comments_svc.list_comment_threads(case)
-                return [_case_comment_thread_payload(t) for t in threads]
+                return [_case_comment_payload(t.comment, t) for t in threads]
             comments = await comments_svc.list_comments(case)
             return [_case_comment_payload(c) for c in comments]
-    except ToolError:
-        raise
-    except ValueError as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to list case comments", error=str(e))
-        raise ToolError(f"Failed to list case comments: {e}") from None
+        raise _case_tool_error(e, "list case comments") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_EXECUTES)
 async def create_case_comment(
     workspace_id: uuid.UUID,
     case_id: uuid.UUID,
-    content: str,
-    parent_id: uuid.UUID | None = None,
-    response_action_id: uuid.UUID | str | None = None,
-) -> MCPMessageResponse:
-    """Create a new comment on a case. Provide `parent_id` to reply to an
-    existing comment, or `response_action_id` to run a response action from the
-    comment the way a `/` command does.
+    content: Annotated[
+        str,
+        Field(
+            description=(
+                "Comment text, up to 25,000 characters. May be empty when "
+                "`response_action_id` is set."
+            )
+        ),
+    ],
+    parent_id: Annotated[
+        uuid.UUID | None,
+        Field(description="Root comment to reply to, from list_case_comments."),
+    ] = None,
+    response_action_id: Annotated[
+        str | None,
+        Field(
+            description=(
+                "Response action to run with this comment as its trigger. "
+                + _CASE_RESPONSE_ACTION_DESCRIPTION
+            )
+        ),
+    ] = None,
+) -> MCPCaseCommentCreated:
+    """Add a comment or a reply to a case, optionally running a response
+    action from it the way a `/` command does.
 
-    Args:
-        workspace_id: The workspace ID.
-        case_id: Case UUID.
-        content: Comment text (up to 25 000 characters). May be empty when
-            `response_action_id` is set.
-        parent_id: Optional parent comment UUID for creating a reply.
-        response_action_id: Optional ref or ID of a response action from
-            `list_response_actions` to run with this comment as its trigger. Needs `workflow:execute`
-            and the `case_addons` plan feature.
-
-    Returns a confirmation message.
+    Needs `case:update`. Replies are one level deep and need the case
+    add-ons entitlement. Running a response action also needs
+    `workflow:execute` and case add-ons; the result's `execution_id` is its
+    run, readable with get_workflow_execution. Mentioning an agent preset in
+    `content` can start that agent. Returns the new comment's `id`.
     """
 
     try:
@@ -9394,96 +9559,71 @@ async def create_case_comment(
         if parent_id is not None:
             parent_id = _coerce_uuid_arg(parent_id, "parent_id")
         _, role = await _resolve_workspace_role(workspace_id)
+        params = CaseCommentCreate(
+            content=content,
+            parent_id=parent_id,
+            response_action_id=response_action_id,
+        )
         async with CasesService.with_session(role=role) as svc:
             case = await svc.get_case(case_id)
             if case is None:
-                raise ToolError(f"Case {case_id!r} not found")
+                raise _case_not_found(case_id)
             comments_svc = CaseCommentsService(session=svc.session, role=role)
-            await comments_svc.create_comment(
-                case,
-                CaseCommentCreate(
-                    content=content,
-                    parent_id=parent_id,
-                    response_action_id=response_action_id,
-                ),
+            comment = await comments_svc.create_comment(case, params)
+            return MCPCaseCommentCreated(
+                message="Comment created successfully",
+                id=comment.id,
+                execution_id=comment.workflow_wf_exec_id,
             )
-            return MCPMessageResponse(message="Comment created successfully")
-    except ToolError:
-        raise
-    except (TracecatValidationError, TracecatNotFoundError) as e:
-        raise ToolError(str(e)) from e
-    except ValueError as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to create case comment", error=str(e))
-        raise ToolError(f"Failed to create case comment: {e}") from None
+        raise _case_tool_error(e, "create case comment") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def update_case_comment(
     workspace_id: uuid.UUID,
     case_id: uuid.UUID,
-    comment_id: uuid.UUID,
-    content: str,
+    comment_id: Annotated[uuid.UUID, Field(description="From list_case_comments.")],
+    content: Annotated[str, Field(description="New text, 1 to 25,000 characters.")],
 ) -> MCPMessageResponse:
-    """Update an existing comment on a case.
+    """Replace the text of a comment you wrote.
 
-    Args:
-        workspace_id: The workspace ID.
-        case_id: Case UUID.
-        comment_id: Comment UUID.
-        content: New comment text (1–25 000 characters).
-
-    Returns a confirmation message.
+    Needs `case:update`. Only the comment's author can edit it; deleted
+    comments and comments that ran a response action cannot be edited.
     """
 
     try:
         case_id = _coerce_uuid_arg(case_id, "case_id")
         comment_id = _coerce_uuid_arg(comment_id, "comment_id")
         _, role = await _resolve_workspace_role(workspace_id)
+        params = CaseCommentUpdate(content=content)
         async with CasesService.with_session(role=role) as svc:
             case = await svc.get_case(case_id)
             if case is None:
-                raise ToolError(f"Case {case_id!r} not found")
+                raise _case_not_found(case_id)
             comments_svc = CaseCommentsService(session=svc.session, role=role)
             comment = await comments_svc.get_comment_in_case(case.id, comment_id)
             if comment is None:
-                raise ToolError(f"Comment {comment_id!r} not found")
-            await comments_svc.update_comment(
-                comment, CaseCommentUpdate(content=content)
-            )
+                raise _case_comment_not_found(case_id, comment_id)
+            await comments_svc.update_comment(comment, params)
             return MCPMessageResponse(
                 message=f"Comment {comment_id} updated successfully"
             )
-    except ToolError:
-        raise
-    except (TracecatValidationError, TracecatNotFoundError) as e:
-        raise ToolError(str(e)) from e
-    except ValueError as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to update case comment", error=str(e))
-        raise ToolError(f"Failed to update case comment: {e}") from None
+        raise _case_tool_error(e, "update case comment") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_DESTRUCTIVE)
 async def delete_case_comment(
     workspace_id: uuid.UUID,
     case_id: uuid.UUID,
-    comment_id: uuid.UUID,
+    comment_id: Annotated[uuid.UUID, Field(description="From list_case_comments.")],
 ) -> MCPMessageResponse:
-    """Delete a comment from a case.
+    """Delete a comment from a case. It cannot be restored through MCP.
 
-    Workspace admins (``case:delete``) can delete any comment, including
-    other users' comments. Deletion is a soft delete: the comment is hidden
-    from the thread but kept in the database and recorded as a case event.
-
-    Args:
-        workspace_id: The workspace ID.
-        case_id: Case UUID.
-        comment_id: Comment UUID.
-
-    Returns a confirmation message.
+    Needs `case:delete`, which lets the caller delete anyone's comment. The
+    comment is hidden from the thread, kept in the database, and recorded as
+    a case event.
     """
 
     try:
@@ -9493,50 +9633,45 @@ async def delete_case_comment(
         async with CasesService.with_session(role=role) as svc:
             case = await svc.get_case(case_id)
             if case is None:
-                raise ToolError(f"Case {case_id!r} not found")
+                raise _case_not_found(case_id)
             comments_svc = CaseCommentsService(session=svc.session, role=role)
             comment = await comments_svc.get_comment_in_case(case.id, comment_id)
             if comment is None:
-                raise ToolError(f"Comment {comment_id!r} not found")
+                raise _case_comment_not_found(case_id, comment_id)
             await comments_svc.delete_comment(comment)
             return MCPMessageResponse(
                 message=f"Comment {comment_id} deleted successfully"
             )
-    except ToolError:
-        raise
-    except (
-        TracecatAuthorizationError,
-        TracecatValidationError,
-        TracecatNotFoundError,
-    ) as e:
-        raise ToolError(str(e)) from e
-    except ValueError as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to delete case comment", error=str(e))
-        raise ToolError(f"Failed to delete case comment: {e}") from None
+        raise _case_tool_error(e, "delete case comment") from e
 
 
 # ---------------------------------------------------------------------------
 # Case Tasks
 # ---------------------------------------------------------------------------
 
+_CASE_TASK_WORKFLOW_DESCRIPTION = (
+    "Must be a response action. `response_action_id` takes precedence."
+)
+_CASE_TASK_TRIGGER_VALUES_DESCRIPTION = (
+    "Default run inputs. Needs `workflow_id` or `response_action_id`."
+)
+_CASE_TASK_WRONG_CASE = (
+    "Task not found in the specified case. Get task IDs from list_case_tasks; "
+    "each task carries its `case_id`."
+)
 
-@mcp.tool()
+
+@mcp.tool(annotations=_READ_ONLY)
 async def list_case_tasks(
     workspace_id: uuid.UUID,
     case_id: uuid.UUID,
-) -> list[CaseTaskResponse]:
-    """List all tasks for a case.
+) -> list[MCPCaseTask]:
+    """List every task on a case, with full detail.
 
-    Args:
-        workspace_id: The workspace ID.
-        case_id: Case UUID.
-
-    Returns a JSON array of task objects with ``id``, ``title``,
-    ``description``, ``priority``, ``status``, ``assignee``,
-    ``workflow_id``, and ``default_trigger_values``. Tasks of a case with a
-    case type also carry ``position`` and ``group``, and their title and
+    Needs `case:read`. `response_action_id` (or `workflow_id`) and
+    `action_name` say what run_case_task would run. Tasks of a case with a
+    case type also have `position` and `group`, and their title and
     description are rendered from the case's current field and table values.
     """
 
@@ -9547,25 +9682,19 @@ async def list_case_tasks(
         async with CaseTasksService.with_session(role=role) as svc:
             tasks = await svc.list_tasks(case_id)
             return await _case_task_payloads(svc.session, role, tasks)
-    except ValueError as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to list case tasks", error=str(e))
-        raise ToolError(f"Failed to list case tasks: {e}") from None
+        raise _case_tool_error(e, "list case tasks") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def get_case_task(
     workspace_id: uuid.UUID,
-    task_id: uuid.UUID,
-) -> CaseTaskResponse:
-    """Get a specific case task by ID.
+    task_id: Annotated[uuid.UUID, Field(description="From list_case_tasks.")],
+) -> MCPCaseTask:
+    """Get one case task by ID, in the same shape list_case_tasks returns.
 
-    Args:
-        workspace_id: The workspace ID.
-        task_id: Task UUID.
-
-    Returns JSON with the task details.
+    Needs `case:read`. Use it to re-read a task, for example its status
+    after run_case_task.
     """
 
     try:
@@ -9575,51 +9704,45 @@ async def get_case_task(
         async with CaseTasksService.with_session(role=role) as svc:
             task = await svc.get_task(task_id)
             return (await _case_task_payloads(svc.session, role, [task]))[0]
-    except TracecatNotFoundError as e:
-        raise ToolError(str(e)) from e
-    except ValueError as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to get case task", error=str(e))
-        raise ToolError(f"Failed to get case task: {e}") from None
+        raise _case_tool_error(e, "get case task") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ADDITIVE)
 async def create_case_task(
     workspace_id: uuid.UUID,
     case_id: uuid.UUID,
-    title: str,
-    description: str | None = None,
-    priority: str = "unknown",
-    status: str = "todo",
-    assignee_id: uuid.UUID | None = None,
-    workflow_id: MCPWorkflowUUID | None = None,
-    default_trigger_values: dict[str, Any] | None = None,
-    response_action_id: uuid.UUID | str | None = None,
-) -> CaseTaskResponse:
-    """Create a new task on a case.
+    title: Annotated[str, Field(description="1-255 characters.")],
+    description: Annotated[
+        str | None, Field(description="Max 1,000 characters.")
+    ] = None,
+    priority: _CasePriorityArg = "unknown",
+    status: _CaseTaskStatusArg = "todo",
+    assignee_id: Annotated[
+        uuid.UUID | None, Field(description=_CASE_ASSIGNEE_DESCRIPTION)
+    ] = None,
+    workflow_id: Annotated[
+        MCPWorkflowUUID | None, Field(description=_CASE_TASK_WORKFLOW_DESCRIPTION)
+    ] = None,
+    default_trigger_values: Annotated[
+        dict[str, Any] | None,
+        Field(description=_CASE_TASK_TRIGGER_VALUES_DESCRIPTION),
+    ] = None,
+    response_action_id: Annotated[
+        str | None,
+        Field(
+            description=(
+                "Response action (workflow, registry action or agent) the "
+                "task runs. " + _CASE_RESPONSE_ACTION_DESCRIPTION
+            )
+        ),
+    ] = None,
+) -> MCPCaseTask:
+    """Add a task to a case, optionally attached to a response action that
+    run_case_task can run. Returns the task, including its `id`.
 
-    Args:
-        workspace_id: The workspace ID.
-        case_id: Case UUID.
-        title: Task title (1–255 characters).
-        description: Optional task description (max 1000 characters).
-        priority: Task priority. Values: unknown, low, medium, high,
-            critical, other. Default: unknown.
-        status: Task status. Values: todo, in_progress, completed, blocked.
-            Default: todo.
-        assignee_id: Optional user UUID to assign the task to.
-        workflow_id: Optional workflow ID to associate with the task. Can be
-            a full UUID or short ID. The workflow must be a response action; see
-            ``list_response_actions`` and ``create_response_action``.
-        default_trigger_values: Optional default inputs for the associated
-            workflow or action. Only valid when ``workflow_id`` or
-            ``response_action_id`` is set.
-        response_action_id: Optional ref or ID of a response action from
-            ``list_response_actions``. Use this to attach a registry action. Takes precedence over
-            ``workflow_id``.
-
-    Returns JSON with the created task details.
+    Needs `case:create`. Only response actions can be attached; register one
+    with create_response_action first.
     """
 
     try:
@@ -9644,53 +9767,45 @@ async def create_case_task(
         async with CaseTasksService.with_session(role=role) as svc:
             task = await svc.create_task(case_id, params)
             return (await _case_task_payloads(svc.session, role, [task]))[0]
-    except ToolError:
-        raise
-    except TracecatNotFoundError as e:
-        raise ToolError(str(e)) from e
-    except TracecatValidationError as e:
-        raise ToolError(str(e)) from e
-    except ValueError as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to create case task", error=str(e))
-        raise ToolError(f"Failed to create case task: {e}") from None
+        raise _case_tool_error(e, "create case task") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def update_case_task(
     workspace_id: uuid.UUID,
-    case_id: uuid.UUID,
-    task_id: uuid.UUID,
-    title: str | None = None,
-    description: str | None = None,
-    priority: str | None = None,
-    status: str | None = None,
-    assignee_id: uuid.UUID | None = None,
-    workflow_id: MCPWorkflowUUID | None = None,
-    default_trigger_values: dict[str, Any] | None = None,
-    response_action_id: uuid.UUID | str | None = None,
-) -> CaseTaskResponse:
-    """Update a case task. Only provided fields are changed.
+    case_id: Annotated[uuid.UUID, Field(description="The task's `case_id`.")],
+    task_id: Annotated[uuid.UUID, Field(description="From list_case_tasks.")],
+    title: Annotated[str | None, Field(description="1-255 characters.")] = None,
+    description: Annotated[
+        str | None, Field(description="Max 1,000 characters.")
+    ] = None,
+    priority: _CasePriorityArg | None = None,
+    status: _CaseTaskStatusArg | None = None,
+    assignee_id: Annotated[
+        uuid.UUID | None, Field(description=_CASE_ASSIGNEE_DESCRIPTION)
+    ] = None,
+    workflow_id: Annotated[
+        MCPWorkflowUUID | None, Field(description=_CASE_TASK_WORKFLOW_DESCRIPTION)
+    ] = None,
+    default_trigger_values: Annotated[
+        dict[str, Any] | None,
+        Field(description=_CASE_TASK_TRIGGER_VALUES_DESCRIPTION),
+    ] = None,
+    response_action_id: Annotated[
+        str | None,
+        Field(
+            description=(
+                "Response action the task runs. " + _CASE_RESPONSE_ACTION_DESCRIPTION
+            )
+        ),
+    ] = None,
+) -> MCPCaseTask:
+    """Update a case task, for example to mark it completed. Only the
+    arguments passed change. Returns the updated task.
 
-    Args:
-        workspace_id: The workspace ID.
-        case_id: Case UUID (must match the task's parent case).
-        task_id: Task UUID.
-        title: New task title (1–255 characters).
-        description: New task description (max 1000 characters).
-        priority: New task priority. Values: unknown, low, medium, high,
-            critical, other.
-        status: New task status. Values: todo, in_progress, completed,
-            blocked.
-        assignee_id: User UUID to assign the task to.
-        workflow_id: Workflow ID to associate with the task. The workflow
-            must be a response action; see ``list_response_actions``.
-        default_trigger_values: Default inputs for the workflow or action.
-        response_action_id: Ref or ID of a response action from
-            ``list_response_actions`` to associate with the task. Takes precedence over ``workflow_id``.
-
-    Returns JSON with the updated task details.
+    Needs `case:update`. A task that came from a case type keeps the type's
+    title, description and response action.
     """
 
     try:
@@ -9702,6 +9817,8 @@ async def update_case_task(
             workflow_id = WorkflowUUID.new(workflow_id)
         _, role = await _resolve_workspace_role(workspace_id)
 
+        # Untyped on purpose: only the arguments passed are forwarded, so
+        # CaseTaskUpdate's unset fields stay unset.
         update_kwargs: dict[str, Any] = {}
         if title is not None:
             update_kwargs["title"] = title
@@ -9725,46 +9842,38 @@ async def update_case_task(
         async with CaseTasksService.with_session(role=role) as svc:
             existing = await svc.get_task(task_id)
             if existing.case_id != case_id:
-                raise ToolError("Task not found in the specified case")
+                raise ToolError(_CASE_TASK_WRONG_CASE)
             task = await svc.update_task(task_id, params)
             return (await _case_task_payloads(svc.session, role, [task]))[0]
-    except ToolError:
-        raise
-    except TracecatNotFoundError as e:
-        raise ToolError(str(e)) from e
-    except TracecatValidationError as e:
-        raise ToolError(str(e)) from e
-    except ValueError as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to update case task", error=str(e))
-        raise ToolError(f"Failed to update case task: {e}") from None
+        raise _case_tool_error(e, "update case task") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_EXECUTES)
 async def run_case_task(
     workspace_id: uuid.UUID,
-    case_id: uuid.UUID,
-    task_id: uuid.UUID,
-    inputs: dict[str, Any] | None = None,
+    case_id: Annotated[uuid.UUID, Field(description="The task's `case_id`.")],
+    task_id: Annotated[uuid.UUID, Field(description="From list_case_tasks.")],
+    inputs: Annotated[
+        dict[str, Any] | None,
+        Field(
+            description=(
+                "Trigger inputs. They override the task's "
+                "`default_trigger_values`, which override the response "
+                "action's own arguments."
+            )
+        ),
+    ] = None,
 ) -> CaseTaskRunStartedResponse:
-    """Run the workflow associated with a case task.
+    """Run the response action or workflow attached to a case task, and
+    return once the run has started.
 
-    Fetches the task's `workflow_id` and `default_trigger_values`,
-    merges them with `case_id` and `task_id` context (plus any
-    caller-supplied overrides), then executes the latest published version
-    of the workflow.
-
-    Args:
-        workspace_id: The workspace ID.
-        case_id: Case UUID (must match the task's parent case).
-        task_id: Task UUID. The task must have an associated
-            `workflow_id`.
-        inputs: Optional additional trigger inputs object that overrides the
-            task's `default_trigger_values`.
-
-    Returns JSON with `workflow_id`, `execution_id`, and a message. A task
-    that runs an agent also returns `agent_session_id`.
+    The task needs a `response_action_id` or `workflow_id` (set one with
+    update_case_task). A workflow runs its latest published version with the
+    merged inputs plus `case_id` and `task_id`, validated against its trigger
+    schema. A registry action or an agent runs as a one-step workflow and
+    needs `workflow:execute`. Follow the run with get_workflow_execution and
+    the returned `execution_id`.
     """
 
     try:
@@ -9775,7 +9884,7 @@ async def run_case_task(
         async with CaseTasksService.with_session(role=role) as svc:
             task = await svc.get_task(task_id)
             if task.case_id != case_id:
-                raise ToolError("Task not found in the specified case")
+                raise ToolError(_CASE_TASK_WRONG_CASE)
             if (
                 response_action := task.response_action
             ) and response_action.workflow_id is None:
@@ -9871,17 +9980,13 @@ async def run_case_task(
             message=response["message"],
             task_id=task_id,
         )
-    except ToolError:
-        raise
-    except TracecatNotFoundError as e:
-        raise ToolError(str(e)) from e
-    except ValueError as e:
-        raise ToolError(str(e)) from e
     except BaseException as e:
-        msg = str(e)
         if isinstance(e, BaseExceptionGroup):
-            msgs = [str(exc) for exc in e.exceptions]
-            msg = "; ".join(msgs)
+            msg = "; ".join(str(exc) for exc in e.exceptions)
+        elif isinstance(e, Exception):
+            raise _case_tool_error(e, "run case task") from e
+        else:
+            msg = str(e)
         logger.error("Failed to run case task", error=msg)
         raise ToolError(f"Failed to run case task: {msg}") from None
 
@@ -9891,57 +9996,34 @@ async def run_case_task(
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_case_events(
     workspace_id: uuid.UUID,
-    case_id: uuid.UUID,
-) -> CaseEventsWithUsers:
-    """List activity events for a case. Events are system-generated audit
-    entries that track every change to a case — status changes, priority
-    changes, assignee changes, comments, tasks, tags, field changes, etc.
+    case_id: Annotated[
+        uuid.UUID, Field(description="Case UUID. Deleted cases work too.")
+    ],
+) -> MCPCaseEvents:
+    """List a case's full audit trail, newest first: every recorded change
+    (status, fields, tags, comments, tasks, response runs) and who made it.
+    Use get_case for current values and get_case_state_at for a past state.
 
-    Case response runs, pre- and post-response checks, and revert attempts
-    record both a dispatch and its outcome. These events name the response
-    action and execution; post-checks and reverts also name the source run.
+    Needs `case:read`. Each event has a `type`, an `actor` and type-specific
+    keys holding both sides of the change, usually `old` and `new`:
+    `case_created` and `case_deleted` have a `snapshot`, `payload_changed` a
+    JSON Patch `patch`, `task_updated` a list of `changes`, and
+    `description_changed` a `version_id` instead of the text. Comment text
+    is not in events. Response runs, checks and reverts record a dispatch
+    and an outcome, naming the response action and execution. An oversized
+    value reads as `{"truncated": true, "sha256": ..., "bytes": ...}`.
 
-    Args:
-        workspace_id: The workspace ID.
-        case_id: Case UUID.
-
-    Each event has an ``actor`` saying who made it (``user``, ``agent``,
-    ``service_account`` or ``system``; older events read as ``user`` when they
-    recorded a user, otherwise ``unknown``) and how
-    (``via``: ``workflow``, ``mcp`` or null for directly). Its ``actor_id`` is
-    the user, the service account, or for a Tracecat agent its session; it is
-    omitted for ``system`` and for MCP clients, which have no session. See the
-    ``actor`` field descriptions. Needs ``case:read``.
-
-    Events carry both sides of a change: ``case_created`` has a ``snapshot``
-    of the new case, ``case_updated`` (summary) has ``old`` and ``new``,
-    ``description_changed`` and ``case_updated`` have the ``version_id`` they
-    wrote (plus ``restored_from_version_id`` for a restore; read the version
-    for the description text), ``payload_changed`` has a
-    JSON Patch (RFC 6902) ``patch``, ``task_updated`` lists task title,
-    description and action input ``changes``, and ``duration_changed`` has
-    the ``old`` and ``new`` duration record. Comment text is not in events.
-    Deleting a tag, dropdown or custom field definition records the removed
-    value on each case that had it. Events recorded before these fields
-    existed may lack ``snapshot``, ``version_id`` or ``patch``, and a large
-    ``snapshot`` payload or ``patch`` reads as a truncation stub
-    (``{"truncated": true, "sha256": ..., "bytes": ...}``).
-
-    A deleted case's events stay readable by its ID; they end with a
-    ``case_deleted`` event holding the case's last ``snapshot``.
-
-    An event an agent made, or one made via a workflow, has ``overridden_by``:
-    the first person whose direct change replaced one of its values (the next
-    change to that value). That person's event has ``is_override`` true.
-    Deleting a case, or changing the status an agent created it with, is not
-    an override. See ``list_overrides``.
-
-    Returns JSON with ``events`` (array of event objects) and ``users``
-    (array of user objects referenced by events, including user actors and
-    the people agents acted for).
+    `actor` has `actor_type` (user, agent, service_account, system; unknown
+    on older events), `via` (workflow or mcp; absent when direct), and when
+    known `actor_id`, `actor_name`, `on_behalf_of_user_id`, `wf_id`,
+    `wf_title`, `wf_exec_id`, `agent_preset_id`, `agent_preset_version_id`
+    and `tool_call_id`. `overridden_by` is the same block for the person
+    whose direct change replaced a value an agent or workflow set; that
+    person's event has `is_override` true (see list_overrides). `users`
+    resolves the user IDs events refer to.
     """
 
     try:
@@ -9949,66 +10031,71 @@ async def list_case_events(
         _, role = await _resolve_workspace_role(workspace_id)
         check_scopes(role, "case:read")
         async with CaseEventsService.with_session(role=role) as svc:
-            return await svc.list_events_with_users(case_id)
-    except ToolError:
-        raise
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
+            result: CaseEventsWithUsers = await svc.list_events_with_users(case_id)
+        return MCPCaseEvents(
+            events=[_case_event_payload(event) for event in result.events],
+            users=[
+                MCPCaseUser.model_validate(user, from_attributes=True)
+                for user in result.users
+            ],
+        )
     except TracecatNotFoundError as e:
-        raise ToolError(f"Case {case_id!r} not found") from e
-    except ValueError as e:
-        raise ToolError(str(e)) from e
+        raise _case_not_found(case_id) from e
     except Exception as e:
-        logger.error("Failed to list case events", error=str(e))
-        raise ToolError(f"Failed to list case events: {e}") from None
+        raise _case_tool_error(e, "list case events") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def get_case_state_at(
     workspace_id: uuid.UUID,
-    case_id: uuid.UUID,
-    at: datetime | None = None,
-) -> CaseStateRead:
-    """Rebuild a case as it was at a moment from its recorded changes.
+    case_id: Annotated[
+        uuid.UUID, Field(description="Case UUID. Deleted cases work too.")
+    ],
+    at: Annotated[
+        datetime | None,
+        Field(
+            description=(
+                "ISO 8601 moment; a time without a zone is UTC. Defaults to now."
+            )
+        ),
+    ] = None,
+) -> MCPCaseState:
+    """Rebuild a case as it was at a past moment, from the snapshot taken
+    when it was created plus every change recorded up to `at`. Use get_case
+    for the current case.
 
-    Starts from the snapshot taken when the case was created and applies each
-    later recorded change up to ``at``, in order: status, priority, severity,
-    verdict, assignee, summary, description, payload, parent, custom
-    ``fields``, ``tags`` (each ``id`` and ``ref``) and ``dropdowns`` (by
-    definition ID, each ``ref`` and ``option_id``). Tags and dropdowns are
-    matched by ID, so renames don't split them. Custom fields are matched by
-    name and field renames are not recorded, so a field renamed since keeps
-    its old name in the result. Comments, tasks and attachments are not
-    part of the state. Works for deleted cases
-    by ID; a case deleted by ``at`` has ``deleted`` true and its last state.
-    ``applied_change_ids`` lists the change lines used. Needs ``case:read``.
+    Needs `case:read`. `case` holds `id`, `case_number`, `summary`,
+    `description`, `status`, `priority`, `severity`, `verdict`,
+    `assignee_id`, `parent_id`, `case_type_version_id`, `payload`, `fields`
+    (by field name), `tags` (each `id` and `ref`) and `dropdowns` (by
+    definition ID, each `ref` and `option_id`). Comments, tasks and
+    attachments are not part of the state. A field renamed since keeps its
+    old name. An oversized summary, description or payload reads as
+    `{"truncated": true, "sha256": ..., "bytes": ...}`. A case deleted by
+    `at` has `deleted` true and its last state. `applied_change_ids` lists
+    the changes used, oldest first.
 
-    Fails when the case was created after ``at``, or when its history can't
-    be rebuilt: cases created before change lines were recorded, or whose
-    snapshot was too large to store.
-
-    Args:
-        workspace_id: The workspace ID.
-        case_id: Case UUID.
-        at: The moment (ISO 8601). Defaults to now; a time without a zone is UTC.
+    Fails when the case was created after `at`, or when its history cannot
+    be rebuilt: it predates change recording, or its snapshot was too large
+    to store.
     """
 
     try:
         case_id = _coerce_uuid_arg(case_id, "case_id")
         _, role = await _resolve_workspace_role(workspace_id)
         async with CaseStateService.with_session(role=role) as svc:
-            return await svc.state_at(case_id, at)
-    except ToolError:
-        raise
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except (TracecatNotFoundError, TracecatConflictError, ValueError) as e:
-        raise ToolError(str(e)) from e
+            state: CaseStateRead = await svc.state_at(case_id, at)
+        return MCPCaseState(
+            case_id=state.case_id,
+            as_of=state.as_of,
+            deleted=state.deleted,
+            created_at=state.created_at,
+            deleted_at=state.deleted_at,
+            case=state.case.model_dump(mode="json"),
+            applied_change_ids=state.applied_change_ids,
+        )
     except Exception as e:
-        logger.error("Failed to rebuild case state", error=str(e))
-        raise ToolError(f"Failed to rebuild case state: {e}") from None
+        raise _case_tool_error(e, "rebuild case state") from e
 
 
 # ---------------------------------------------------------------------------
