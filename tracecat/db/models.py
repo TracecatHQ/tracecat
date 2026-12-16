@@ -6260,7 +6260,11 @@ class AgentProviderKey(TimestampMixin, Base):
 
 
 class AgentProviderKeyBinding(TimestampMixin, Base):
-    """Binds a provider key to a workspace, or to one agent preset in it."""
+    """Binds a provider key to a workspace, or to one agent preset in it.
+
+    A binding without a key blocks the organization's default credentials for
+    its provider and target.
+    """
 
     __tablename__ = "agent_provider_key_binding"
     __table_args__ = (
@@ -6301,33 +6305,14 @@ class AgentProviderKeyBinding(TimestampMixin, Base):
 
     id: Mapped[uuid.UUID] = mapped_column(UUID, primary_key=True, default=uuid.uuid4)
     organization_id: Mapped[OrganizationID] = mapped_column(UUID, nullable=False)
-    key_id: Mapped[uuid.UUID] = mapped_column(UUID, nullable=False)
-    # Copied from the key so the database can allow one key per provider per target.
+    # None blocks the organization's default credentials for the provider.
+    key_id: Mapped[uuid.UUID | None] = mapped_column(UUID, nullable=True)
+    # Copied from the key so the database can allow one binding per provider per target.
     provider: Mapped[str] = mapped_column(String(100), nullable=False)
     # Set for a preset binding; the workspace is then the preset's.
     preset_id: Mapped[uuid.UUID | None] = mapped_column(UUID, nullable=True)
     workspace_id: Mapped[WorkspaceID] = mapped_column(
         UUID, ForeignKey("workspace.id", ondelete="CASCADE"), nullable=False
-    )
-
-
-class AgentProviderKeyWorkspaceFallback(TimestampMixin, Base):
-    """Whether a workspace may use the organization's default provider credentials."""
-
-    __tablename__ = "agent_provider_key_workspace_fallback"
-
-    id: Mapped[uuid.UUID] = mapped_column(UUID, primary_key=True, default=uuid.uuid4)
-    organization_id: Mapped[OrganizationID] = mapped_column(
-        UUID, ForeignKey("organization.id", ondelete="CASCADE"), nullable=False
-    )
-    workspace_id: Mapped[WorkspaceID] = mapped_column(
-        UUID,
-        ForeignKey("workspace.id", ondelete="CASCADE"),
-        nullable=False,
-        unique=True,
-    )
-    allow_default_provider_credentials: Mapped[bool] = mapped_column(
-        Boolean, nullable=False
     )
 
 

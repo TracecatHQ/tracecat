@@ -1526,9 +1526,19 @@ export type AgentPresetWorkflowReference = {
 
 /**
  * Bind a provider key to a workspace, or to one agent preset in it.
+ *
+ * Without a key, the binding blocks the organization's default credentials
+ * for ``provider`` there.
  */
 export type AgentProviderKeyBindingCreate = {
-  key_id: string
+  /**
+   * The key to bind. Omit it, with provider set, to block the organization's default credentials for that provider.
+   */
+  key_id?: string | null
+  /**
+   * Required without key_id. With key_id, must be the key's provider.
+   */
+  provider?: string | null
   /**
    * The workspace to bind, or the preset's workspace.
    */
@@ -1544,7 +1554,10 @@ export type AgentProviderKeyBindingCreate = {
  */
 export type AgentProviderKeyBindingRead = {
   id: string
-  key_id: string
+  /**
+   * None when the binding blocks the organization's default credentials.
+   */
+  key_id: string | null
   provider: string
   preset_id: string | null
   /**
@@ -1619,24 +1632,6 @@ export type AgentProviderKeyUpdate = {
 export type AgentProviderKeyWorkloadIdentityRead = {
   issuer_url: string
   subject: string
-}
-
-/**
- * Whether a workspace may use the organization's default provider credentials.
- */
-export type AgentProviderKeyWorkspaceFallbackRead = {
-  workspace_id: string
-  /**
-   * Whether agents in the workspace may use the organization's default provider credentials when no preset or workspace key is bound.
-   */
-  allow_default_provider_credentials: boolean
-}
-
-/**
- * Set whether a workspace may use the organization's default provider credentials.
- */
-export type AgentProviderKeyWorkspaceFallbackUpdate = {
-  allow_default_provider_credentials: boolean
 }
 
 /**
@@ -22123,21 +22118,6 @@ export type DeleteAgentProviderKeyBindingData = {
 
 export type DeleteAgentProviderKeyBindingResponse = void
 
-export type GetAgentProviderKeyWorkspaceFallbackData = {
-  workspaceId: string
-}
-
-export type GetAgentProviderKeyWorkspaceFallbackResponse =
-  AgentProviderKeyWorkspaceFallbackRead
-
-export type SetAgentProviderKeyWorkspaceFallbackData = {
-  requestBody: AgentProviderKeyWorkspaceFallbackUpdate
-  workspaceId: string
-}
-
-export type SetAgentProviderKeyWorkspaceFallbackResponse =
-  AgentProviderKeyWorkspaceFallbackRead
-
 export type AgentSessionViewsListBuiltinAgentSessionViewsData = {
   workspaceId: string
 }
@@ -29961,34 +29941,6 @@ export type $OpenApiTs = {
          * Successful Response
          */
         204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/organization/agent-provider-key-workspace-fallbacks/{workspace_id}": {
-    get: {
-      req: GetAgentProviderKeyWorkspaceFallbackData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: AgentProviderKeyWorkspaceFallbackRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    put: {
-      req: SetAgentProviderKeyWorkspaceFallbackData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: AgentProviderKeyWorkspaceFallbackRead
         /**
          * Validation Error
          */

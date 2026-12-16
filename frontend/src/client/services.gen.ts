@@ -718,8 +718,6 @@ import type {
   FormsUploadFormFileResponse,
   FormsValidateFormData,
   FormsValidateFormResponse,
-  GetAgentProviderKeyWorkspaceFallbackData,
-  GetAgentProviderKeyWorkspaceFallbackResponse,
   GetCatalogEntryData,
   GetCatalogEntryResponse,
   GetCatalogModelMatchData,
@@ -1124,8 +1122,6 @@ import type {
   ServiceAccountsUpdateOrganizationServiceAccountResponse,
   ServiceAccountsUpdateWorkspaceServiceAccountData,
   ServiceAccountsUpdateWorkspaceServiceAccountResponse,
-  SetAgentProviderKeyWorkspaceFallbackData,
-  SetAgentProviderKeyWorkspaceFallbackResponse,
   SetCatalogModelMatchData,
   SetCatalogModelMatchResponse,
   SettingsCheckIpAllowlistData,
@@ -6134,6 +6130,8 @@ export const listAgentProviderKeyBindings = (
 /**
  * Create Agent Provider Key Binding
  * Bind a provider key to a workspace, or to one agent preset in it.
+ *
+ * Without a key, block the organization's default credentials for the provider there.
  * @param data The data for the request.
  * @param data.requestBody
  * @returns AgentProviderKeyBindingRead Successful Response
@@ -6170,55 +6168,6 @@ export const deleteAgentProviderKeyBinding = (
     path: {
       binding_id: data.bindingId,
     },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Agent Provider Key Workspace Fallback
- * Read whether a workspace may use the organization's default provider credentials.
- * @param data The data for the request.
- * @param data.workspaceId
- * @returns AgentProviderKeyWorkspaceFallbackRead Successful Response
- * @throws ApiError
- */
-export const getAgentProviderKeyWorkspaceFallback = (
-  data: GetAgentProviderKeyWorkspaceFallbackData
-): CancelablePromise<GetAgentProviderKeyWorkspaceFallbackResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/organization/agent-provider-key-workspace-fallbacks/{workspace_id}",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Set Agent Provider Key Workspace Fallback
- * Set whether a workspace may use the organization's default provider credentials.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.requestBody
- * @returns AgentProviderKeyWorkspaceFallbackRead Successful Response
- * @throws ApiError
- */
-export const setAgentProviderKeyWorkspaceFallback = (
-  data: SetAgentProviderKeyWorkspaceFallbackData
-): CancelablePromise<SetAgentProviderKeyWorkspaceFallbackResponse> => {
-  return __request(OpenAPI, {
-    method: "PUT",
-    url: "/organization/agent-provider-key-workspace-fallbacks/{workspace_id}",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
     errors: {
       422: "Validation Error",
     },

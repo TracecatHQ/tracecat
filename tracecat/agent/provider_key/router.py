@@ -14,8 +14,6 @@ from tracecat.agent.provider_key.schemas import (
     AgentProviderKeyCreate,
     AgentProviderKeyRead,
     AgentProviderKeyUpdate,
-    AgentProviderKeyWorkspaceFallbackRead,
-    AgentProviderKeyWorkspaceFallbackUpdate,
 )
 from tracecat.agent.provider_key.service import AgentProviderKeyService
 from tracecat.api.common import route_name_unique_id
@@ -143,7 +141,10 @@ async def create_agent_provider_key_binding(
     session: AsyncDBSession,
     params: AgentProviderKeyBindingCreate,
 ) -> AgentProviderKeyBindingRead:
-    """Bind a provider key to a workspace, or to one agent preset in it."""
+    """Bind a provider key to a workspace, or to one agent preset in it.
+
+    Without a key, block the organization's default credentials for the provider there.
+    """
     service = AgentProviderKeyService(session, role=role)
     with _http_errors():
         binding = await service.create_binding(params)
@@ -167,34 +168,3 @@ async def delete_agent_provider_key_binding(
     with _http_errors():
         await service.delete_binding(binding_id)
         await session.commit()
-
-
-@router.get("/agent-provider-key-workspace-fallbacks/{workspace_id}")
-@require_scope("agent:read")
-async def get_agent_provider_key_workspace_fallback(
-    *,
-    role: OrgUserRole,
-    session: AsyncDBSession,
-    workspace_id: UUID,
-) -> AgentProviderKeyWorkspaceFallbackRead:
-    """Read whether a workspace may use the organization's default provider credentials."""
-    service = AgentProviderKeyService(session, role=role)
-    with _http_errors():
-        return await service.get_workspace_fallback(workspace_id)
-
-
-@router.put("/agent-provider-key-workspace-fallbacks/{workspace_id}")
-@require_scope("agent:update")
-async def set_agent_provider_key_workspace_fallback(
-    *,
-    role: OrgUserRole,
-    session: AsyncDBSession,
-    workspace_id: UUID,
-    params: AgentProviderKeyWorkspaceFallbackUpdate,
-) -> AgentProviderKeyWorkspaceFallbackRead:
-    """Set whether a workspace may use the organization's default provider credentials."""
-    service = AgentProviderKeyService(session, role=role)
-    with _http_errors():
-        fallback = await service.set_workspace_fallback(workspace_id, params)
-        await session.commit()
-    return fallback
