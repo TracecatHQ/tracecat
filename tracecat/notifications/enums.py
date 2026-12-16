@@ -11,6 +11,20 @@ class NotificationResourceType(StrEnum):
     AGENT_PRESET = "agent_preset"
 
 
+class NotificationStatus(StrEnum):
+    """Which of a user's notifications to list."""
+
+    INBOX = "inbox"
+    """Read and unread, not archived."""
+    UNREAD = "unread"
+    """Unread and not archived."""
+    READ = "read"
+    """Read and not archived."""
+    ARCHIVED = "archived"
+    ALL = "all"
+    """Inbox and archived together."""
+
+
 class SubscriptionState(StrEnum):
     """Whether a user follows a resource or has muted it."""
 

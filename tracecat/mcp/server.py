@@ -19,11 +19,13 @@ from collections.abc import (
     Awaitable,
     Callable,
     Collection,
+    Iterator,
     Mapping,
     Sequence,
 )
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from datetime import UTC, datetime, timedelta
+from enum import StrEnum
 from pathlib import PurePosixPath
 from typing import (
     Annotated,
@@ -45,8 +47,11 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    SerializerFunctionWrapHandler,
+    TypeAdapter,
     ValidationError,
     WithJsonSchema,
+    model_serializer,
 )
 from redis.asyncio import Redis as AsyncRedis
 from slugify import slugify
@@ -56,7 +61,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from tracecat_ee.agent.session_views.service import AgentSessionViewsService
 from tracecat_ee.cases.views.schemas import (
     CaseViewCreate,
-    CaseViewListRead,
     CaseViewPinUpdate,
     CaseViewRead,
     CaseViewSort,
@@ -67,10 +71,9 @@ from tracecat_ee.tunnels.gateways import TunnelGatewayUnavailableError
 from tracecat_ee.tunnels.pangolin import PangolinError
 from tracecat_ee.tunnels.schemas import (
     NativeTunnelCreate,
-    NativeTunnelCreated,
     NativeTunnelEnrollment,
+    TunnelProvider,
     TunnelRead,
-    TunnelStatusRead,
     TunnelTarget,
 )
 from tracecat_ee.tunnels.service import TunnelsService
@@ -80,7 +83,6 @@ from tracecat_ee.workflow_run_views.service import WorkflowRunViewsService
 from tracecat import config
 from tracecat.agent.access.service import AgentModelAccessService
 from tracecat.agent.authoring_context import (
-    ActionContextResponse,
     ActionDiscoveryResponse,
     build_example_from_schema,
     evaluate_configuration,
@@ -90,8 +92,6 @@ from tracecat.agent.authoring_context import (
     secrets_to_requirements,
 )
 from tracecat.agent.catalog.enums import ReasoningLevel
-from tracecat.agent.catalog.schemas import ModelLifecycleRead
-from tracecat.agent.catalog.types import ModelContextWindowWarning
 from tracecat.agent.common.stream_types import StreamEventType, UnifiedStreamEvent
 from tracecat.agent.folders.service import AgentFolderService
 from tracecat.agent.peers.constants import (
@@ -109,19 +109,15 @@ from tracecat.agent.preset.schemas import (
     AgentPresetApproverRead,
     AgentPresetApproverRef,
     AgentPresetApproversUpdate,
-    AgentPresetChannelToolGroup,
     AgentPresetCreate,
     AgentPresetRead,
-    AgentPresetSkillBindingBase,
     AgentPresetUpdate,
 )
 from tracecat.agent.preset.service import AgentPresetService
-from tracecat.agent.resources.types import ResourceBinding
 from tracecat.agent.service import AgentManagementService
 from tracecat.agent.session.builtin_views import BuiltinAgentSessionViewsService
 from tracecat.agent.session.schemas import AgentSessionCreate
 from tracecat.agent.session.search import AgentSessionSearchService
-from tracecat.agent.session.search_schemas import AgentSessionSearchItem
 from tracecat.agent.session.service import AgentSessionService
 from tracecat.agent.session.types import (
     AgentSessionEntity,
@@ -135,7 +131,7 @@ from tracecat.agent.session.view_schemas import (
 from tracecat.agent.skill.folders.service import SkillFolderService
 from tracecat.agent.skill.schemas import (
     SkillCreate,
-    SkillDownloadPreparedResponse,
+    SkillDownloadPreparedFile,
     SkillDraftAttachUploadedBlobOp,
     SkillDraftDeleteFileOp,
     SkillDraftFileRead,
@@ -143,18 +139,15 @@ from tracecat.agent.skill.schemas import (
     SkillDraftPatch,
     SkillDraftRead,
     SkillPath,
-    SkillReadMinimal,
     SkillUploadSessionCreate,
-    SkillVersionRead,
+    SkillValidationErrorDetail,
 )
 from tracecat.agent.skill.service import SkillService
 from tracecat.agent.stream.connector import AgentStream
 from tracecat.agent.stream.events import StreamDelta, StreamEnd, StreamError
 from tracecat.agent.subagents import AgentSubagentsConfig, AttachedSubagentRef
 from tracecat.agent.tools import create_tool_from_registry
-from tracecat.agent.types import OutputType
 from tracecat.audit.logger import AuditEventDetails, audit_log
-from tracecat.auth.schemas import UserRead
 from tracecat.auth.types import Role
 from tracecat.authz.controls import check_scopes, has_scope
 from tracecat.build_info import AppVersionRead, get_app_version_info
@@ -162,9 +155,6 @@ from tracecat.case_types.schemas import (
     CaseTypeCreate,
     CaseTypeDefinition,
     CaseTypePreviewCreate,
-    CaseTypePreviewRead,
-    CaseTypeRead,
-    CaseTypeReadMinimal,
     CaseTypeUpdate,
 )
 from tracecat.case_types.service import (
@@ -190,8 +180,6 @@ from tracecat.cases.dropdowns.service import (
     CaseDropdownValuesService,
 )
 from tracecat.cases.durations.schemas import (
-    CaseDurationAnchor,
-    CaseDurationCapabilities,
     CaseDurationDefinitionCreate,
     CaseDurationDefinitionRead,
     CaseDurationDefinitionUpdate,
@@ -208,11 +196,14 @@ from tracecat.cases.enums import (
     CaseVerdict,
     CaseViewVisibility,
 )
-from tracecat.cases.event_schemas import CaseEventsWithUsers, CaseStateRead
+from tracecat.cases.event_schemas import (
+    CaseEventRead,
+    CaseEventsWithUsers,
+    CaseStateRead,
+)
 from tracecat.cases.events import CaseEventsService
 from tracecat.cases.replay import CaseStateService
 from tracecat.cases.schemas import (
-    DEFAULT_CASE_TYPE,
     CaseBatchResponse,
     CaseCommentCreate,
     CaseCommentRead,
@@ -221,12 +212,8 @@ from tracecat.cases.schemas import (
     CaseCreate,
     CaseFieldCreate,
     CaseFieldRead,
-    CaseFieldReadMinimal,
     CaseFieldUpdate,
-    CaseParentRead,
-    CaseReadMinimal,
     CaseTaskCreate,
-    CaseTaskGroupRead,
     CaseTaskUpdate,
     CaseTypeRef,
     CaseUpdate,
@@ -240,17 +227,21 @@ from tracecat.cases.service import (
 )
 from tracecat.cases.tags.schemas import CaseTagRead
 from tracecat.cases.tags.service import CaseTagsService
+from tracecat.change_sets.enums import ChangeActorType, ChangeVia, OverrideKind
 from tracecat.change_sets.overrides import (
     OverridesService,
     export_override_records,
 )
-from tracecat.change_sets.schemas import OverrideListRead, OverrideRecord
+from tracecat.change_sets.schemas import OverrideRecord
 from tracecat.change_sets.types import OverrideExportCutOff, OverrideFilters
 from tracecat.chat.schemas import BasicChatRequest
 from tracecat.content_pack.schemas import (
-    ConnectionTestRead,
+    CategoryRead,
+    ConnectionTestOutcome,
     ConnectionTestRequest,
     ContentPackRead,
+    InstallStatusRead,
+    ModelStatusRead,
 )
 from tracecat.content_pack.service import (
     ContentPackDisabledError,
@@ -260,7 +251,7 @@ from tracecat.db.engine import get_async_session_context_manager
 from tracecat.db.models import (
     Action,
     CaseTask,
-    Table,
+    TableColumn,
     Workflow,
     WorkflowDefinition,
     WorkspaceVariable,
@@ -286,7 +277,7 @@ from tracecat.exceptions import (
 from tracecat.forms.access import can_read_form_config
 from tracecat.forms.enums import FormStatus
 from tracecat.forms.exceptions import FormError
-from tracecat.forms.schemas import FormConfig, FormRead, FormReadMinimal, FormUpdate
+from tracecat.forms.schemas import FormConfig, FormUpdate
 from tracecat.forms.service import FormsService
 from tracecat.identifiers.workflow import (
     WorkflowExecutionID,
@@ -294,7 +285,11 @@ from tracecat.identifiers.workflow import (
     WorkflowUUID,
     exec_id_to_parts,
 )
-from tracecat.integrations.enums import IntegrationStatus, OAuthGrantType
+from tracecat.integrations.enums import (
+    IntegrationStatus,
+    MCPAuthType,
+    OAuthGrantType,
+)
 from tracecat.integrations.providers import all_providers
 from tracecat.integrations.service import IntegrationService
 from tracecat.logger import logger
@@ -335,7 +330,6 @@ from tracecat.mcp.schemas import (
     LayoutPosition,
     LayoutViewport,
     MCPPaginatedResponse,
-    MCPTriggerListResponse,
     ValidationResponse,
     WorkflowActionDetailResponse,
     WorkflowActionIndexEntry,
@@ -345,13 +339,16 @@ from tracecat.mcp.schemas import (
     WorkflowActionRunsResponse,
     WorkflowActionSummary,
     WorkflowEditDocument,
-    WorkflowEditResponse,
     WorkflowGraphResponse,
     WorkflowLayout,
     WorkflowYamlPayload,
 )
 from tracecat.mcp.workflow_graph import build_workflow_graph
-from tracecat.notifications.enums import NotificationResourceType, SubscriptionState
+from tracecat.notifications.enums import (
+    NotificationResourceType,
+    NotificationStatus,
+    SubscriptionState,
+)
 from tracecat.notifications.schemas import (
     MessageCreate,
     NotificationPreferenceRead,
@@ -410,16 +407,15 @@ from tracecat.response_actions.enums import (
 )
 from tracecat.response_actions.revert_runs import start_revert_run
 from tracecat.response_actions.schemas import (
-    DefendCatalogRead,
     ResponseActionCall,
     ResponseActionCheckRunCreate,
     ResponseActionClassification,
     ResponseActionCreate,
-    ResponseActionRead,
     ResponseActionUpdate,
 )
 from tracecat.response_actions.service import ResponseActionsService
 from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
+from tracecat.secrets.enums import SecretType
 from tracecat.secrets.service import SecretsService, secret_key_names
 from tracecat.storage import blob
 from tracecat.storage.object import (
@@ -428,7 +424,7 @@ from tracecat.storage.object import (
     retrieve_stored_object,
 )
 from tracecat.tables.common import coerce_optional_to_utc_datetime
-from tracecat.tables.enums import SqlType
+from tracecat.tables.enums import RowChangeOperation, SqlType, TableSchemaEventType
 from tracecat.tables.folders.service import TableFolderService
 from tracecat.tables.row_history import TableRowHistoryService
 from tracecat.tables.schema_events import TableSchemaEventsService
@@ -436,45 +432,36 @@ from tracecat.tables.schemas import (
     TableColumnCreate,
     TableColumnUpdate,
     TableCreate,
-    TableRowHistoryRead,
-    TableRowStateRead,
-    TableSchemaEventsRead,
     TableUpdate,
 )
 from tracecat.tables.service import TablesService
 from tracecat.tags.schemas import TagCreate, TagRead, TagUpdate
 from tracecat.tags.service import TagsService
 from tracecat.tiers.enums import Entitlement
-from tracecat.tiers.schemas import OrganizationLimitsRead
 from tracecat.tiers.service import OrgLimitsService
 from tracecat.triggers.dependencies import TRIGGERS_ENTITLEMENT
 from tracecat.triggers.enums import (
+    EventSourceKind,
+    ProvisioningStatus,
+    SubscriptionStatus,
+    TriggerBindingHealth,
     TriggerKind,
     TriggerStatus,
     TriggerTargetType,
 )
 from tracecat.triggers.exceptions import TriggerError
-from tracecat.triggers.runs.schemas import (
-    TriggerRunOrigin,
-    TriggerRunRead,
-    TriggerStoppedEventRead,
-)
 from tracecat.triggers.runs.service import TriggerRunsService
 from tracecat.triggers.schemas import (
     TRIGGER_SEARCH_MAX_LENGTH,
     BindingTarget,
     EventSourceConfig,
     EventSourceCreate,
-    EventSourceRead,
     EventSourceUpdate,
-    ManagedSnsSettingsRead,
     TriggerBindingCreate,
-    TriggerBindingRead,
     TriggerBindingUpdate,
     TriggerConfig,
     TriggerCreate,
     TriggerOrderBy,
-    TriggerRead,
     TriggerSortDirection,
     TriggerUpdate,
 )
@@ -501,15 +488,11 @@ from tracecat.workflow.case_triggers.schemas import (
 )
 from tracecat.workflow.case_triggers.service import CaseTriggersService
 from tracecat.workflow.events.activity import WorkflowActivityService
-from tracecat.workflow.events.schemas import WorkflowActivityPage
 from tracecat.workflow.executions.correlation import build_case_task_correlation_id
 from tracecat.workflow.executions.enums import WorkflowExecutionStatusLiteral
 from tracecat.workflow.executions.rerun import WorkflowRerunPlan
 from tracecat.workflow.executions.schemas import (
-    WorkflowExecutionActionResultResponse,
-    WorkflowExecutionDetailResponse,
     WorkflowExecutionEventCompact,
-    WorkflowExecutionSummaryResponse,
 )
 from tracecat.workflow.executions.service import WorkflowExecutionsService
 from tracecat.workflow.executions.shaping import (
@@ -578,36 +561,6 @@ type MCPWorkflowUUID = Annotated[
         }
     ),
 ]
-
-
-_PRESET_REASONING_EFFORT_DESCRIPTION = (
-    "Reasoning effort agent runs request, from off to max. A level the model "
-    "does not support runs as the nearest lower supported level. Omit it on "
-    "create to default to medium (rounded to the nearest supported level; off "
-    "for non-reasoning models)."
-)
-_PRESET_USE_IN_CHAT_DESCRIPTION = (
-    "Make this preset selectable in workspace chat. Only set this when the user "
-    "explicitly asks to enable or disable the preset in chat; otherwise omit it."
-)
-_PRESET_TOOL_TUNNELS_DESCRIPTION = (
-    "Workspace tunnel name keyed by registry action name, for actions that "
-    "reach private hosts (e.g. an on-prem API). MCP servers set their tunnel "
-    "on the MCP integration instead."
-)
-_PRESET_RESOURCE_BINDINGS_DESCRIPTION = (
-    "Tables and cases the agent may use, each as `kind` (`table` or `case`), "
-    "`resource_id`, and `access` (`read` or `write`; write includes read). "
-    "The agent gets tools pinned to each resource and cannot reach others "
-    "through them. Binding needs `table:read` or `case:read`, plus "
-    "`table:update` or `case:update` for `write`. Get table IDs from "
-    "`list_tables` and case IDs from `search_cases`."
-)
-_PRESET_OUTPUT_TYPE_DESCRIPTION = (
-    "Optional output schema: a primitive literal ('str', 'int', 'float', 'bool') "
-    "or a JSON Schema object. Leave unset unless the user explicitly asks for "
-    "structured output (prefer tool side effects over structured return values)."
-)
 
 
 def _coerce_uuid_arg(value: uuid.UUID | str, field_name: str) -> uuid.UUID:
@@ -794,7 +747,7 @@ async def _list_mcp_integrations(role: Role) -> list[IntegrationMCPItem]:
             slug=integration.slug,
             description=integration.description,
             server_type=integration.server_type,
-            auth_type=integration.auth_type.value,
+            auth_type=integration.auth_type,
             oauth_integration_id=integration.oauth_integration_id,
             tunnel_id=integration.tunnel_id,
             timeout=integration.timeout,
@@ -836,13 +789,13 @@ async def _list_oauth_providers(role: Role) -> list[OAuthProviderInventoryItem]:
                     provider_id=provider_impl.id,
                     name=metadata.name,
                     description=metadata.description,
-                    grant_type=provider_impl.grant_type.value,
+                    grant_type=provider_impl.grant_type,
                     enabled=metadata.enabled,
                     requires_config=metadata.requires_config,
                     integration_status=(
-                        integration.status.value
+                        integration.status
                         if integration
-                        else IntegrationStatus.NOT_CONFIGURED.value
+                        else IntegrationStatus.NOT_CONFIGURED
                     ),
                 )
             )
@@ -856,13 +809,13 @@ async def _list_oauth_providers(role: Role) -> list[OAuthProviderInventoryItem]:
                     provider_id=custom_provider.provider_id,
                     name=custom_provider.name,
                     description=custom_provider.description or "Custom OAuth provider",
-                    grant_type=custom_provider.grant_type.value,
+                    grant_type=custom_provider.grant_type,
                     enabled=True,
                     requires_config=True,
                     integration_status=(
-                        integration.status.value
+                        integration.status
                         if integration
-                        else IntegrationStatus.NOT_CONFIGURED.value
+                        else IntegrationStatus.NOT_CONFIGURED
                     ),
                 )
             )
@@ -953,8 +906,7 @@ class CaseDropdownOptionInput(BaseModel):
 
 
 class WorkspaceSummaryResponse(BaseModel):
-    """Workspace visible to the MCP caller."""
-
+    # Workspace visible to the MCP caller.
     id: uuid.UUID
     name: str
     org_id: uuid.UUID
@@ -962,15 +914,10 @@ class WorkspaceSummaryResponse(BaseModel):
 
 
 class WorkspaceAttachmentTypesResponse(BaseModel):
-    """Attachment file types allowed in a workspace."""
-
-    workspace_id: uuid.UUID
-    allowed_extensions: list[str] | None = Field(
-        description="Workspace override, or null when using system defaults."
-    )
-    allowed_mime_types: list[str] | None = Field(
-        description="Workspace override, or null when using system defaults."
-    )
+    # Attachment file types allowed in a workspace.
+    # ``allowed_*`` is the workspace override, null when system defaults apply.
+    allowed_extensions: list[str] | None
+    allowed_mime_types: list[str] | None
     effective_allowed_extensions: list[str]
     effective_allowed_mime_types: list[str]
 
@@ -1032,15 +979,13 @@ class MCPValidationErrorPayload(TypedDict, total=False):
 
 
 class WorkflowSummaryResponse(BaseModel):
-    """Compact workflow metadata returned by create/get/list tools."""
-
+    # Workflow summary returned by ``create_workflow`` and ``list_workflows``.
     id: WorkflowUUID
-    title: str | None = None
-    description: str | None = None
-    status: str | None = None
+    title: str
+    description: str
+    status: str
     version: int | None = None
     alias: str | None = None
-    entrypoint: str | None = None
     latest_definition_version: int | None = None
 
 
@@ -1057,11 +1002,19 @@ class InlineWorkflowDefinitionResponse(BaseModel):
         return super().model_dump(*args, **kwargs)
 
 
-class WorkflowMetadataResponse(WorkflowSummaryResponse):
-    """Workflow metadata, optionally with inline definition data."""
-
-    draft_revision: str | None = None
-    draft_document: WorkflowEditDocument | None = None
+class WorkflowMetadataResponse(BaseModel):
+    # Workflow metadata and draft, optionally with inline definition YAML.
+    id: WorkflowUUID
+    title: str
+    description: str
+    status: str
+    version: int | None
+    alias: str | None
+    entrypoint: str | None
+    draft_revision: str
+    # Typed in Python; declared as a free-form object so the tool's output
+    # schema does not inline the whole workflow DSL.
+    draft_document: Annotated[WorkflowEditDocument, WithJsonSchema({"type": "object"})]
     definition_transport: Literal["inline", "too_large"] | None = None
     definition_size_bytes: int | None = None
     inline_limit_bytes: int | None = None
@@ -1073,24 +1026,21 @@ class WorkflowMetadataResponse(WorkflowSummaryResponse):
 
 
 class WorkflowUpdateResponse(BaseModel):
-    """Workflow update confirmation."""
-
-    message: str
-    mode: str
+    # Workflow update confirmation.
+    id: WorkflowUUID
+    mode: Literal["metadata", "patch", "replace"]
 
 
 class WorkflowFolderCreatedResponse(BaseModel):
-    """Created workflow folder response."""
-
-    path: str
+    # Created workflow folder response.
     folder_id: uuid.UUID
+    path: str
     created_paths: list[str]
     already_existed: bool
 
 
 class WorkflowTreeFolderItem(BaseModel):
-    """Folder item in the workflow tree response."""
-
+    # Folder item in the workflow tree response.
     type: Literal["folder"]
     path: str
     name: str
@@ -1098,8 +1048,7 @@ class WorkflowTreeFolderItem(BaseModel):
 
 
 class WorkflowTreeWorkflowItem(BaseModel):
-    """Workflow item in the workflow tree response."""
-
+    # Workflow item in the workflow tree response.
     type: Literal["workflow"]
     workflow_id: WorkflowIDShort
     title: str
@@ -1114,33 +1063,24 @@ WorkflowTreeItem = WorkflowTreeFolderItem | WorkflowTreeWorkflowItem
 
 
 class WorkflowTreeResponse(MCPPaginatedResponse[WorkflowTreeItem]):
-    """Paginated workflow tree response."""
-
-    root_path: str
-    depth: int | Literal["unlimited"]
+    # Paginated workflow tree response.
+    pass
 
 
 class WorkflowMoveItem(BaseModel):
-    """Workflow move candidate/result item."""
-
+    # Workflow move candidate/result item.
     workflow_id: WorkflowUUID
     title: str
 
 
 class WorkflowMoveError(BaseModel):
-    """Per-workflow move error."""
-
-    workflow_id: WorkflowUUID | str
+    # Per-workflow move error.
+    workflow_id: str
     error: str
 
 
 class WorkflowMoveResponse(BaseModel):
-    """Bulk workflow move response."""
-
-    destination_path: str
-    requested_count: int
-    moved_count: int | None = None
-    movable_count: int | None = None
+    # Bulk workflow move response.
     moved_workflows: list[WorkflowMoveItem] = Field(default_factory=list)
     movable_workflows: list[WorkflowMoveItem] = Field(default_factory=list)
     errors: list[WorkflowMoveError] = Field(default_factory=list)
@@ -1252,6 +1192,7 @@ class SkillTreeSkillItem(BaseModel):
     """Skill item in the skill tree response."""
 
     type: Literal["skill"]
+    skill_id: uuid.UUID
     name: str
     skill_slug: str
     description: str | None = None
@@ -1300,8 +1241,6 @@ class SkillMoveResponse(BaseModel):
 
 
 class WorkflowPublishResponse(BaseModel):
-    """Workflow publish result."""
-
     workflow_id: WorkflowUUID
     status: Literal["success", "failure"]
     message: str
@@ -1310,18 +1249,12 @@ class WorkflowPublishResponse(BaseModel):
 
 
 class TemplateValidationResponse(BaseModel):
-    """Template action validation response."""
-
     valid: bool
     action_name: str | None = None
     errors: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class CustomRegistrySyncResult(BaseModel):
-    """Per-repository custom registry sync result."""
-
-    success: bool
-    synced_at: datetime
     repository_id: uuid.UUID
     origin: str
     version: str | None = None
@@ -1332,8 +1265,6 @@ class CustomRegistrySyncResult(BaseModel):
 
 
 class CustomRegistrySyncResponse(BaseModel):
-    """Aggregate custom registry sync response."""
-
     success: bool
     synced_at: datetime
     results: list[CustomRegistrySyncResult] = Field(default_factory=list)
@@ -1378,19 +1309,8 @@ class WorkflowRunStartedResponse(BaseModel):
     )
 
 
-class WorkflowRerunToolResponse(BaseModel):
-    """Result of rerunning a past workflow execution."""
-
-    started: bool
-    execution_id: WorkflowExecutionID | None = None
-    message: str
-    plan: WorkflowRerunPlan
-
-
 class WorkflowExecutionCancelResponse(BaseModel):
-    """Workflow execution cancellation request response."""
-
-    execution_id: WorkflowExecutionID
+    execution_id: str
     message: str
 
 
@@ -1398,203 +1318,6 @@ class CaseTaskRunStartedResponse(WorkflowRunStartedResponse):
     """Case-task workflow execution start response."""
 
     task_id: uuid.UUID
-
-
-class CaseFullResponse(BaseModel):
-    """MCP-friendly full case response."""
-
-    id: uuid.UUID
-    short_id: str
-    created_at: str
-    updated_at: str
-    summary: str
-    status: str
-    priority: str
-    severity: str
-    verdict: str | None = None
-    description: str | None = None
-    assignee: UserRead | None = None
-    payload: dict[str, Any] | None = None
-    fields: list[CaseFieldRead] = Field(default_factory=list)
-    tags: list[CaseTagRead] = Field(default_factory=list)
-    dropdown_values: list[CaseDropdownValueRead] = Field(default_factory=list)
-    parent: CaseParentRead | None = None
-    num_sub_cases: int = 0
-    case_type: CaseTypeRef = DEFAULT_CASE_TYPE
-
-
-class CaseTaskResponse(BaseModel):
-    """MCP-friendly case task response."""
-
-    id: uuid.UUID
-    created_at: str
-    updated_at: str
-    case_id: uuid.UUID
-    title: str
-    description: str | None = None
-    priority: str
-    status: str
-    assignee: UserRead | None = None
-    workflow_id: WorkflowIDShort | None = None
-    response_action_id: uuid.UUID | None = None
-    action_name: str | None = None
-    default_trigger_values: dict[str, Any] | None = None
-    position: int | None = None
-    group: CaseTaskGroupRead | None = None
-
-
-class TableSummaryResponse(BaseModel):
-    """Compact table response."""
-
-    id: uuid.UUID
-    name: str
-    audit_enabled: bool = Field(
-        description=(
-            "The table's row history setting. History is also off while the "
-            "operator's TRACECAT__TABLE_ROW_AUDIT_ENABLED switch is off."
-        )
-    )
-
-
-class TableColumnResponse(BaseModel):
-    """Table column metadata response."""
-
-    id: uuid.UUID
-    name: str
-    type: str
-    nullable: bool
-    default: Any | None = None
-    is_index: bool = False
-    options: list[str] | None = None
-
-
-class TableResponse(TableSummaryResponse):
-    """Table metadata response."""
-
-    columns: list[TableColumnResponse] = Field(default_factory=list)
-
-
-class TableFolderCreatedResponse(BaseModel):
-    """Created table folder response."""
-
-    path: str
-    folder_id: uuid.UUID
-    created_paths: list[str]
-    already_existed: bool
-
-
-class TableTreeFolderItem(BaseModel):
-    """Folder item in the table tree response."""
-
-    type: Literal["folder"]
-    path: str
-    name: str
-    depth: int
-
-
-class TableTreeTableItem(BaseModel):
-    """Table item in the table tree response."""
-
-    type: Literal["table"]
-    table_id: uuid.UUID
-    name: str
-    folder_path: str
-    depth: int
-
-
-TableTreeItem = TableTreeFolderItem | TableTreeTableItem
-
-
-class TableTreeResponse(MCPPaginatedResponse[TableTreeItem]):
-    """Paginated table tree response."""
-
-    root_path: str
-    depth: int | Literal["unlimited"]
-
-
-class TableMoveItem(BaseModel):
-    """Table move candidate/result item."""
-
-    table_id: uuid.UUID
-    name: str
-
-
-class TableMoveError(BaseModel):
-    """Per-table move error."""
-
-    table_id: str
-    error: str
-
-
-class TableMoveResponse(BaseModel):
-    """Bulk table move response."""
-
-    destination_path: str
-    requested_count: int
-    moved_count: int | None = None
-    movable_count: int | None = None
-    moved_tables: list[TableMoveItem] = Field(default_factory=list)
-    movable_tables: list[TableMoveItem] = Field(default_factory=list)
-    errors: list[TableMoveError] = Field(default_factory=list)
-
-
-class TableRowResponse(BaseModel):
-    """Dynamic table row response with optional system columns."""
-
-    model_config = ConfigDict(extra="allow")
-
-    id: uuid.UUID | None = Field(default=None, exclude_if=lambda value: value is None)
-    created_at: datetime | None = Field(
-        default=None,
-        exclude_if=lambda value: value is None,
-    )
-    updated_at: datetime | None = Field(
-        default=None,
-        exclude_if=lambda value: value is None,
-    )
-
-    def model_dump(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
-        kwargs.setdefault("exclude_none", True)
-        return super().model_dump(*args, **kwargs)
-
-
-class TableRowPayload(BaseModel):
-    """Dynamic table row write payload."""
-
-    model_config = ConfigDict(extra="allow")
-
-
-class TableRowsInsertResponse(BaseModel):
-    """Batch table row insert response."""
-
-    rows_inserted: int
-
-
-class TableRowsUpdateResponse(BaseModel):
-    """Batch table row update response."""
-
-    rows_updated: int
-
-
-def _table_row_payload_to_dict(
-    row: TableRowPayload | Mapping[str, Any],
-) -> dict[str, Any]:
-    """Normalize a dynamic table row write payload."""
-
-    if isinstance(row, TableRowPayload):
-        return row.model_dump()
-    return dict(row)
-
-
-class CSVExportResponse(BaseModel):
-    """CSV staged download response."""
-
-    table_id: uuid.UUID
-    name: str
-    suggested_relative_path: str
-    download_url: str | None = None
-    expires_at: str | None = None
-    transport: str | None = None
 
 
 class VariableSummaryResponse(BaseModel):
@@ -1611,6 +1334,7 @@ class VariableResponse(VariableSummaryResponse):
     """Workspace variable response including values."""
 
     values: dict[str, Any]
+    tags: dict[str, str] | None = Field(default=None)
 
 
 class SecretMetadataResponse(BaseModel):
@@ -1618,7 +1342,7 @@ class SecretMetadataResponse(BaseModel):
 
     id: uuid.UUID
     name: str
-    type: str
+    type: SecretType
     environment: str
     keys: list[str]
     tags: dict[str, str] | None = None
@@ -1639,25 +1363,41 @@ class AgentPresetListItem(BaseModel):
     name: str
 
 
-class MCPAgentModelItem(BaseModel):
-    """Compact workspace-enabled LLM model entry for MCP callers."""
+class MCPAgentModelRef(BaseModel):
+    """Model identity, as `create_agent_preset` and `update_agent_preset` take it."""
 
     model_provider: str
     model_name: str
-    is_default: bool = Field(default=False)
-    reasoning_levels: list[ReasoningLevel] | None = Field(default=None)
-    default_reasoning_level: ReasoningLevel = Field(default=ReasoningLevel.OFF)
-    context_window_warning: ModelContextWindowWarning | None = Field(default=None)
-    lifecycle: ModelLifecycleRead | None = Field(default=None)
+
+
+class MCPAgentModelItem(MCPAgentModelRef):
+    """Compact workspace-enabled LLM model entry for MCP callers."""
+
+    is_default: bool
+    reasoning_levels: list[str] | None = Field(
+        default=None, description="Supported reasoning efforts; null if unknown."
+    )
+    default_reasoning_level: str
+    # Loose objects keep the tool schema small; the catalog models they are
+    # dumped from stay the contract (`ModelContextWindowWarning`,
+    # `ModelLifecycleRead`).
+    context_window_warning: dict[str, Any] | None = Field(
+        default=None,
+        description="Set when the context window is below the recommended minimum.",
+    )
+    lifecycle: dict[str, Any] | None = Field(
+        default=None,
+        description="Provider deprecation: status, retires_on, replacement.",
+    )
 
 
 class MCPAgentModelListResponse(BaseModel):
     """Enabled LLM models for a workspace."""
 
-    items: list[MCPAgentModelItem] = Field(default_factory=list)
-    default_model: MCPAgentModelItem | None = Field(default=None)
-    has_org_default: bool = Field(default=False)
-    workspace_subset_disabled: bool = Field(default=False)
+    items: list[MCPAgentModelItem]
+    default_model: MCPAgentModelRef | None = Field(default=None)
+    has_org_default: bool
+    workspace_subset_disabled: bool
 
 
 class IntegrationMCPItem(BaseModel):
@@ -1668,7 +1408,7 @@ class IntegrationMCPItem(BaseModel):
     slug: str
     description: str | None = Field(default=None)
     server_type: str
-    auth_type: str
+    auth_type: MCPAuthType
     oauth_integration_id: uuid.UUID | None = Field(default=None)
     tunnel_id: uuid.UUID | None = Field(default=None)
     timeout: float | None = Field(default=None)
@@ -1680,32 +1420,13 @@ class OAuthProviderInventoryItem(BaseModel):
     provider_id: str
     name: str
     description: str | None = Field(default=None)
-    grant_type: str
+    grant_type: OAuthGrantType
     enabled: bool
     requires_config: bool
-    integration_status: str
-
-
-class AgentPresetWithChannelToolsRead(AgentPresetRead):
-    """A preset with the tools its channel connections grant."""
-
-    channel_tools: list[AgentPresetChannelToolGroup] = Field(
-        default_factory=list,
-        description=(
-            "Granted by the agent's channel connections, not selected in `actions`. "
-            "Set approval per tool name in `tool_approvals`; `requires_approval` is "
-            "the default. Registry actions under `supersedes` go unused while connected."
-        ),
-    )
-    channel_tools_failed_plugins: list[str] = Field(
-        default_factory=list,
-        description="Plugins that failed to describe their tools; `channel_tools` may miss them.",
-    )
+    integration_status: IntegrationStatus
 
 
 class TemplateUploadPreparedResponse(BaseModel):
-    """Prepared staged template upload metadata."""
-
     artifact_id: uuid.UUID
     upload_url: str
     expires_at: str
@@ -1741,7 +1462,6 @@ class SkillUploadPreparedFile(BaseModel):
 class SkillUploadPreparedResponse(BaseModel):
     """Prepared direct-upload plan for a local skill directory."""
 
-    workspace_id: uuid.UUID
     skill_id: uuid.UUID
     base_revision: int
     created: bool
@@ -2664,21 +2384,6 @@ def _build_table_csv_file_name(table_name: str, table_id: uuid.UUID) -> str:
     return f"{slug}--{table_id.hex[:8]}.csv"
 
 
-def _build_csv_export_payload(
-    *,
-    table: Table,
-    relative_path: str,
-    extra: dict[str, Any] | None = None,
-) -> CSVExportResponse:
-    """Build the common response payload for CSV export tools."""
-    return CSVExportResponse(
-        table_id=table.id,
-        name=table.name,
-        suggested_relative_path=relative_path,
-        **(extra or {}),
-    )
-
-
 auth = create_mcp_auth()
 
 _CASE_EVENT_TYPE_VALUES = [event_type.value for event_type in CASE_TRIGGER_EVENT_TYPES]
@@ -2709,179 +2414,97 @@ def _render_prompt_text(template: str) -> str:
 # ---------------------------------------------------------------------------
 
 _MCP_INSTRUCTIONS = """\
-Tracecat workflow management server.
+Tracecat security automation server: workflows, cases, tables, and agents.
 
-## MCP tools
-Use `list_workspaces` to discover available workspaces, then pass \
-`workspace_id` to workspace-scoped tools.
+Call `list_workspaces` first; almost every tool takes its `workspace_id`. Tool
+schemas and descriptions are the source of truth for tool arguments. List tools
+page with `limit` and `cursor`. Resources (read on demand):
+- `tracecat://platform/dsl-reference`: workflow YAML, expressions, `FN.*`
+  functions, trigger payloads, form config.
+- `tracecat://platform/authoring-guide`: graph shape, `run_if`, joins, loops,
+  batching, agent presets.
+- `tracecat://platform/domain-reference`: enum values.
+- `tracecat://workspaces/{workspace_id}/action-catalog`: every action (large;
+  prefer `list_actions`).
 
-## MCP tools vs workflow actions
-MCP tools manage Tracecat objects directly. Workflow action names are used only \
-inside workflow YAML under `definition.actions[*].action`.
+## Build and run automations
+A workflow is a YAML graph of actions. Action names (`core.*`, `ai.*`,
+`tools.<integration>.<action>`) go in `definition.actions[].action`; they are
+not MCP tools.
+1. Discover: `list_actions` (`search` is one literal substring such as a product
+   name; follow `next_cursor` while `has_more`), then `get_action` for exact
+   args and required secrets. Prefer a `tools.*` integration action, then
+   `core.http_request` / `core.http_paginate` and `core.transform.*`;
+   `core.script.run_python` only for logic no action covers, never for API
+   calls an action can make. Never invent action names. `list_variables`,
+   `list_secrets_metadata`, `list_oauth_providers`, and `list_agent_models`
+   show what a workflow can reference.
+2. Author: `create_workflow` with `definition_yaml`. For an existing workflow,
+   read with `list_workflow_actions`, `get_workflow_action`, or `get_workflow`,
+   then `edit_workflow`: RFC 6902 ops against `base_revision` (the latest
+   `draft_revision`), paths rooted at `/definition`, actions addressed as
+   `/definition/actions/@<ref>`. Call `get_workflow_graph` before changing
+   `run_if`, `depends_on`, or `join_strategy`, and do not repeat a condition
+   its `gated_by` already lists. `update_workflow` sets metadata or whole YAML
+   sections.
+3. Test: `validate_workflow`, then `run_workflow` (runs the draft by default),
+   then `get_workflow_execution`. Use `get_execution_action_result` when a
+   result is truncated. To iterate on later steps, use
+   `rerun_workflow_execution` (`dry_run=true` first) or `lock_workflow_action`.
+4. Ship: `publish_workflow`, then turn on a trigger. Triggers start the
+   published version. Per workflow: `update_webhook`, `update_case_trigger`,
+   `update_form`, or a `schedules` section in the YAML. Shared or event-driven
+   (schedule, table row, object storage, case event; workflow or agent
+   targets): `create_trigger`, then `create_trigger_binding`.
 
-- MCP examples: `create_workflow`, `edit_workflow`, `create_case`, \
-`search_table_rows`
-- Action namespaces: `core.*` built-ins, `ai.*` LLM actions, and \
-`tools.<integration_slug>.<action_name>` third-party integration actions
-- Discover actions with `list_actions`; inspect exact schemas with `get_action`
-- `tracecat://platform/dsl-reference` is a workflow YAML/DSL reference, not an \
-MCP tool argument reference. MCP tool schemas and tool docstrings are the source \
-of truth for tool calls.
-- Action priority: integration action > core action > Python. Before writing \
-any API call, search `list_actions` with a short product or action-name \
-substring, and follow `next_cursor` until a suitable action is found or \
-`has_more` is false. Use its \
-`tools.<integration_slug>.*` action when one exists; otherwise use \
-`core.http_request`, `core.http_paginate`, or `core.transform.*`. Use \
-`core.script.run_python` only for a self-contained step no action covers, and \
-never call an API from Python when an action can make the call.
-- Do not invent `tools.*` action names; use names from `list_actions`. If a \
-generic request fits several integrations, show the candidates first.
-- For `ai.agent`, prefer the `model` object. Use legacy top-level \
-`model_name`/`model_provider` only when requested.
-- For `ai.preset_agent`, tools come from the preset and its skills; the \
-`actions` input swaps the preset's registry actions for one run.
-- Leave `output_type` unset on `ai.*` actions unless structured output is \
-explicitly requested.
+Expression rules that fail validation when broken:
+- Values are `${{ ... }}` over `TRIGGER`, `ACTIONS.<ref>.result`,
+  `SECRETS.<name>.<KEY>`, `VARS.<name>.<key>`, `ENV`, `FN.<fn>(...)`, and
+  `var.<name>` inside `for_each`.
+- Literals are `None`, `True`, `False`; `null`, `true`, `false` do not parse.
+- Ternary is `a if cond else b`. A trailing `-> int|float|str|bool` is a cast.
+- No inline comprehensions; use `core.transform.map` / `core.transform.filter`.
+- OAuth tokens are `SECRETS.<provider_id>_oauth.<PROVIDER_ID_UPPER>_USER_TOKEN` or
+  `..._SERVICE_TOKEN`, with `provider_id` from `list_oauth_providers`.
 
-## Expression syntax (used in action `args:` values)
-- `${{ TRIGGER.<field> }}` — workflow trigger input
-- `${{ ACTIONS.<ref>.result }}` — output from a completed action
-- `${{ SECRETS.<name>.<KEY> }}` — secret value
-- `${{ VARS.<name>.<key> }}` — workspace variable
-- `${{ var.<key> }}` — current `for_each` iteration item (there is no `LOCAL` \
-context)
-- `${{ FN.<func>(<args>) }}` — built-in function call (e.g. FN.length, FN.join, FN.now)
-- Operators include `||`, `&&`, comparisons, and arithmetic
-- Ternary is Python-style: `${{ true_value if condition else false_value }}`. \
-`->` is NOT a ternary; it is a trailing typecast: `${{ TRIGGER.count -> int }}`, \
-casting to `int`, `float`, `str`, or `bool`
-- Literals: `None`, `True`, `False` — capitalized. `null`, `true`, and `false` \
-do not parse — `${{ TRIGGER.x || false }}` is a parse error. \
-Use `${{ TRIGGER.x || False }}`, `${{ TRIGGER.x || 0 }}`, or `${{ TRIGGER.x || "" }}`.
-- There is NO inline `for` comprehension syntax in expressions. \
-Use `core.transform.map` or `core.transform.filter` for list transformations; \
-see loop guidance below for workflow fan-out.
+## Work cases
+- Find and read: `search_cases` (filters, or a saved `view_id` from
+  `list_case_views`), then `get_case`.
+- Write: `create_case` and `update_case` set status, priority, severity,
+  verdict, assignee, tags, dropdowns, and custom `fields` (names from
+  `list_case_fields`). `update_case` `tags` replaces every tag; use
+  `add_case_tag` / `remove_case_tag` for one. `case_type` (from
+  `list_case_types`) is set on create only.
+- Comments, tasks, attachments, linked table rows, sub-cases, and events have
+  their own tools.
+- Response actions (`list_response_actions`, `create_response_action`) are the
+  workflows, registry actions, and agents runnable from a case: attach one to a
+  task (`create_case_task`, then `run_case_task`) or run one from a comment
+  (`create_case_comment` with `response_action_id`).
+- To automate cases, build a workflow of `core.cases.*` actions and start it
+  from a case trigger.
 
-### OAuth tokens in expressions
-Integration OAuth tokens resolve through a secret named `<provider_id>_oauth` \
-with key `<PROVIDER_ID_UPPER>_USER_TOKEN` for the `authorization_code` grant or \
-`<PROVIDER_ID_UPPER>_SERVICE_TOKEN` for `client_credentials`. The expression \
-validator rejects any other key name.
-- Built-in provider IDs are stable lowercase-with-underscores (`slack`, \
-`google_drive`, `microsoft_sentinel`). Custom providers get a `custom_` prefix.
-- Discover exact provider IDs with `list_oauth_providers`; never derive one from a \
-display name.
-- Use the grant `list_oauth_providers` reports as configured. Validation walks \
-both sides of a `||`, so a two-key fallback passes only when the provider has \
-both grants configured:
-
-```yaml
-headers:
-  Authorization: "Bearer ${{ SECRETS.azure_log_analytics_oauth.AZURE_LOG_ANALYTICS_USER_TOKEN || SECRETS.azure_log_analytics_oauth.AZURE_LOG_ANALYTICS_SERVICE_TOKEN }}"
-```
-
-## Conditions and transforms before Python
-Take the cheapest rung that does the job: an inline expression in `args`, then \
-`run_if` on the action, then a `core.transform.*` action for shaping, then \
-`core.script.run_python` only when the work is genuinely data-heavy.
-
-When several sibling branches genuinely need the same guard, repeating the \
-one-line `run_if` is fine — do not add a `core.script.run_python` router action \
-just to evaluate it once; that trades a duplicated expression for an extra \
-scheduled action and a serialization hop.
-
-## Loop and batching guidance
-- Default to `core.transform.scatter` for workflow-level fan-out. Add \
-`core.transform.gather` only when a downstream step needs combined results.
-- More than 10 concurrent DB-backed table/case branches can exhaust Postgres \
-connection slots ("remaining connection slots are reserved for roles with the \
-SUPERUSER attribute"). Scatter's `interval` staggers stream creation but is not \
-a DB throttle. Replace high-fanout `scatter -> gather` DB writes with \
-`core.table.insert_rows` or run-python batching.
-- One `core.table.insert_rows` action (up to 1000 rows per batch) beats \
-scattering one insert per row.
-- Avoid action-level `for_each` by default; large or unbounded loops hurt the \
-scheduler.
-- Use `core.loop.start` / `core.loop.end` for while-style workflow loops where \
-the next iteration depends on prior action output.
-
-## Graph shape
-`depends_on` is execution order, not data wiring: an action can read any upstream
-ancestor's `ACTIONS.<ref>.result`, so add an edge only when it must wait.
-- Prefer operational readability over parallelism: one linear chain ordered the
-  way the process reads. Branch only for independent work; rejoin only when a
-  later step needs both. Multiple parents mean a deliberate join.
-- A skipped or failed parent already stops its success-edge dependents. Before
-  adding or editing any `run_if`, call `get_workflow_graph` and inspect every
-  upstream action. State only the new condition; never `&&`/`||` a `gated_by`
-  condition back in. Keep it short.
-- Joins: `join_strategy: all` (default) needs all parents run; a skipped
-  branch makes it unreachable unless the join repeats its `run_if`. `any`
-  runs if any parent succeeds, even if others skip.
-- Canvas layout is automatic; omit `layout`.
-
-## Key DSL fields (inside each action under `actions:`)
-- `ref` — unique slug identifier for the action
-- `action` — action type (e.g. `core.http_request`)
-- `args` — action arguments as key-value pairs
-- `depends_on` — refs this action waits for
-- `run_if` — conditional expression to skip execution
-- `for_each` — iterate over a list
-- `retry_policy` — {max_attempts, timeout}
-- `join_strategy` — `all` (default) or `any`
-
-## Recommended authoring sequence
-1. `list_actions` / `get_action`, `list_variables`, `list_secrets_metadata`, and `list_agent_models` — inspect action schemas, credentials, and enabled models
-2. `create_workflow` for new workflows, or `get_workflow` for current draft state
-3. Prefer `edit_workflow` for focused existing-workflow edits
-4. `validate_workflow`, then publish and run only when appropriate
-5. Debug runs with `list_workflow_executions` and `get_workflow_execution`
-
-## Workflow definition editing
-- Default to `edit_workflow` for focused edits to an existing workflow; its \
-docstring carries the full RFC 6902 patch rules.
-- Patch paths are rooted at `draft_document`, so action edits use \
-`/definition/actions/N/...`, not `/actions/N/...`.
-
-## Template and CSV file tools
-- {_TEMPLATE_FILE_WARNING}
-- `prepare_template_file_upload` is required for remote `/mcp` template validation uploads.
-- {_CSV_FILE_WARNING}
-- `export_csv` returns a short-lived download URL for remote `/mcp` clients.
-
-## Skill file tools
-- {_SKILL_FILE_WARNING}
-- Call `prepare_skill_upload` with file metadata, upload the raw bytes to each
-  returned URL, then call `complete_skill_upload` with the upload IDs.
-
-## Agent preset versions
-- Always use the latest subagent and skill. Do NOT pin agent preset versions
-  (`subagents[].preset_version`) unless the user explicitly asks to.
-- Skills always run their latest published version. After `publish_skill`,
-  do NOT call `update_agent_preset`; touch `skills` only to attach/detach.
-
-## Structured argument quick reference
-Tool docstrings are the source of truth for every other argument shape.
-- Webhook status: `"online"` or `"offline"`; methods are uppercase HTTP verbs; \
-allowlisted CIDRs are CIDR strings.
-- Case trigger status: `"online"` or `"offline"`; valid event types are \
-listed on `update_case_trigger`.
-- Keep table names, column names, and case field names under 63 characters.
-
-Read the `tracecat://platform/dsl-reference` resource for the full DSL specification.
-Read the `tracecat://platform/authoring-guide` resource for worked graph-shape, \
-loop, batching, condition-ladder, and agent-preset guidance.
-
-## Canonical upstream references
-Fetch these when you need detail; this prompt does not restate them.
-- https://docs.tracecat.com/automations/core-concepts/expressions
-- https://docs.tracecat.com/automations/core-concepts/functions
-- https://docs.tracecat.com/automations/core-concepts/secrets
-- https://docs.tracecat.com/automations/integrations/oauth-integrations
-- https://docs.tracecat.com/automations/triggers/case-triggers
-- https://docs.tracecat.com/automations/tables
-- https://docs.tracecat.com/cheatsheets/common-mistakes
+## Configure a workspace
+- Variables: `create_variable`, `update_variable` (`values` replaces the whole
+  key set). Not encrypted; never store credentials in them.
+- Secrets: `list_secrets_metadata` and `get_secret_metadata` return names and
+  keys only. No tool creates secrets or sets values; ask the user to add them
+  in Tracecat.
+- Integrations: `list_oauth_providers` and `list_mcp_integrations` are
+  read-only. Tunnels to private hosts: `list_tunnels`, `create_native_tunnel`.
+- Agents: `list_agent_models`, then `create_agent_preset` or
+  `update_agent_preset` (tools from `actions`, `mcp_integration_ids`, and
+  skills), then `run_agent_preset`. Never set `subagents[].preset_version`
+  unless the user asks to pin. Skills always run their latest published
+  version, so do not call `update_agent_preset` after `publish_skill`.
+- Skills: {_SKILL_FILE_WARNING}
+- Tables: `create_table`, `create_column`, `insert_table_rows` (`upsert` needs
+  the unique index from `create_column_index`), `update_table_rows`,
+  `lookup_table_rows` (exact match), `search_table_rows` (text), `export_csv`
+  (returns a download URL). Column types are uppercase. Keep table, column,
+  and case field names under 63 characters.
+- Template actions: `prepare_template_file_upload`, then
+  `validate_template_action`; local file paths are not accepted.
 """
 
 _MCP_INSTRUCTIONS_RENDERED = _render_prompt_text(_MCP_INSTRUCTIONS)
@@ -2959,12 +2582,13 @@ logging.getLogger("fastmcp.server.server").addFilter(ToolRefusalLogFilter())
 _DSL_REFERENCE_TEXT = """\
 # Tracecat Workflow DSL Reference
 
-This resource covers workflow YAML/DSL syntax and examples. For MCP arguments,
-use each tool schema and docstring.
+Workflow YAML syntax, as passed in `definition_yaml` to `create_workflow` and
+`update_workflow`. For MCP tool arguments, use each tool's schema.
 
 ## Workflow YAML Structure
 
-A workflow definition YAML has four optional top-level sections:
+Top-level sections, all optional: `definition`, `schedules`, `case_trigger`.
+Canvas layout is automatic; omit `layout`.
 
 ```yaml
 definition:
@@ -2977,8 +2601,8 @@ definition:
         description: "The alert ID to investigate"
       severity:
         type: str
-        default: "medium"
-    ref: first_action   # Which action to start with (optional, defaults to first action)
+        default: "medium"   # no default means required
+    ref: first_action   # optional, defaults to the first action
   actions:
     - ref: first_action
       action: core.http_request
@@ -2998,214 +2622,153 @@ definition:
           result: "${{ ACTIONS.first_action.result }}"
   returns: "${{ ACTIONS.post_alert.result }}"
 
-layout:                # Optional UI positioning
-  trigger:
-    x: 0
-    y: 0
-  actions:
-    - ref: first_action
-      x: 0
-      y: 150
-    - ref: post_alert
-      x: 0
-      y: 300
-
-schedules:             # Optional recurring schedules
+schedules:             # run the published workflow on a timer
   - cron: "0 9 * * 1-5"
     status: online
-  - every: PT1H
+  - every: PT1H        # ISO 8601 duration
     status: offline
 
-case_trigger:          # Optional case-event trigger
+case_trigger:          # run the published workflow on case events
   status: offline
   event_types: ["case_created", "case_updated"]
   tag_filters: ["malware", "phishing"]
 ```
 
-## Action Statement Fields
+`expects` types: `str`, `int`, `float`, `bool`, `datetime`, `duration`, `any`,
+`list[T]`, `dict[K, V]`, `T | None`, `enum["a", "b"]`.
 
-Each action in the `actions` list supports:
+## Action Statement Fields
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `ref` | str (required) | Unique slug identifier (lowercase, hyphens, underscores) |
-| `action` | str (required) | Fully qualified action type (e.g. `core.http_request`) |
-| `description` | str | Human-readable summary of what this action does (default `""`) |
-| `args` | mapping | Action arguments — use expressions for dynamic values |
-| `depends_on` | list[str] | Refs of actions that must complete before this one runs |
-| `run_if` | expression | Conditional — skip this action if the expression is falsy |
-| `for_each` | expression or list | Iterate: run this action once per item in the list |
-| `retry_policy` | object | `{max_attempts: int, timeout: float}` |
-| `join_strategy` | str | `"all"` (default) or `"any"` — how to join parallel branches |
+| `ref` | str (required) | Unique slug: lowercase letters, digits, underscores |
+| `action` | str (required) | Action name from `list_actions`, e.g. `core.http_request` |
+| `description` | str | What this action does |
+| `args` | mapping | Action arguments; see `get_action` for the schema |
+| `depends_on` | list[str] | Refs to wait for. `<ref>` follows success, `<ref>.error` runs on failure |
+| `run_if` | expression | Skip this action when falsy |
+| `for_each` | expression or list | Run once per item; avoid by default (see authoring guide) |
+| `retry_policy` | object | `{max_attempts: int (1 = no retry, 0 = unlimited), timeout: seconds, retry_until: expression}` |
+| `join_strategy` | str | `all` (default) or `any`, for an action with several parents |
 | `start_delay` | float | Seconds to wait before starting |
-| `environment` | str | Override secrets environment for this action |
+| `wait_until` | str | Date and time to wait for; overrides `start_delay` |
+| `environment` | str | Secrets environment override for this action |
+| `tunnel` | str | Workspace tunnel that carries this action's HTTP(S) traffic |
+| `mask_output` | bool | Redact this action's result in execution responses |
 
 ## Expression Syntax
 
-Expressions are wrapped in `${{ }}` and can reference:
+Expressions are wrapped in `${{ }}`.
 
-### Context Variables
-- `TRIGGER.<field>` — workflow trigger inputs (defined in `entrypoint.expects`)
-- `ACTIONS.<ref>.result` — output from a completed action
-- `SECRETS.<secret_name>.<KEY>` — secret value from the workspace/org
-- `VARS.<variable_name>.<key>` — workspace variable value
-- `ENV.<field>` — workflow run metadata, e.g. `ENV.workflow.execution_id`,
-  `ENV.environment`, `ENV.workspace_id`
-- `var.<key>` — current `for_each` iteration item, bound by
-  `for var.<key> in <list>`. There is no `LOCAL` context.
+### Contexts
+- `TRIGGER.<field>`: trigger input. Manual, webhook, schedule, and form runs
+  get the inputs declared in `entrypoint.expects`; case and table triggers
+  deliver the payloads below.
+- `ACTIONS.<ref>.result`: result of any upstream action, not only a direct
+  parent.
+- `SECRETS.<secret_name>.<KEY>`: secret value. Names and keys come from
+  `list_secrets_metadata`.
+- `VARS.<variable_name>.<key>`: workspace variable.
+- `ENV.<field>`: run metadata: `ENV.workflow.execution_id`,
+  `ENV.workflow.trigger_type`, `ENV.workflow.start_time`, `ENV.environment`,
+  `ENV.workspace_id`.
+- `var.<name>`: current `for_each` item, bound by
+  `${{ for var.<name> in <list> }}`. There is no `LOCAL` context.
 
 ### Operators
-- Logical: `||` (or), `&&` (and)
-- Comparison: `==`, `!=`, `<`, `>`, `<=`, `>=`
-- Arithmetic: `+`, `-`, `*`, `/`
-- Ternary: `${{ true_value if condition else false_value }}` — Python-style
-- Typecast: `${{ <expr> -> int }}` — a trailing `->` casts to `int`, `float`,
-  `str`, or `bool`. It is not a ternary operator.
-- Literals: `None`, `True`, `False` (capitalized); `null`/`true`/`false` do not
-  parse
-- Member access: `obj.field` or `obj["field"]`
-- Indexing: `list[0]`, `list[-1]`
+- Logical: `||`, `&&`. Comparison: `==`, `!=`, `<`, `>`, `<=`, `>=`, `in`,
+  `not in`. Arithmetic: `+`, `-`, `*`, `/`.
+- Ternary is Python-style: `${{ a if condition else b }}`.
+- Typecast: a trailing `->` casts to `int`, `float`, `str`, or `bool`:
+  `${{ TRIGGER.count -> int }}`. It is not a ternary.
+- Literals: `None`, `True`, `False`. `null`, `true`, and `false` do not parse,
+  so write `${{ TRIGGER.x || False }}`, not `|| false`.
+- Access: `obj.field`, `obj["field"]`, `list[0]`, `list[-1]`.
+- No inline comprehensions. Use `core.transform.map` or
+  `core.transform.filter`.
+
+### OAuth tokens
+An integration's token is a secret named `<provider_id>_oauth` with key
+`<PROVIDER_ID_UPPER>_USER_TOKEN` (`authorization_code` grant) or
+`<PROVIDER_ID_UPPER>_SERVICE_TOKEN` (`client_credentials`). Any other key is
+rejected. Take `provider_id` and the configured grant from
+`list_oauth_providers`; never derive the ID from a display name. Custom
+providers have a `custom_` prefix. Validation checks both sides of `||`, so a
+two-key fallback passes only when both grants are configured:
+
+```yaml
+headers:
+  Authorization: "Bearer ${{ SECRETS.azure_log_analytics_oauth.AZURE_LOG_ANALYTICS_USER_TOKEN || SECRETS.azure_log_analytics_oauth.AZURE_LOG_ANALYTICS_SERVICE_TOKEN }}"
+```
 
 ### Built-in Functions (FN.)
 
-**String**: capitalize, concat, endswith, format, join, lowercase, prefix, replace, \
-slice, slugify, split, startswith, strip, suffix, titleize, uppercase, url_encode, \
+**String**: capitalize, concat, endswith, format, join, lowercase, prefix, replace,
+slice, slugify, split, startswith, strip, suffix, titleize, uppercase, url_encode,
 url_decode
 
-**Comparison**: greater_than, greater_than_or_equal, is_equal, is_null, \
+**Comparison**: greater_than, greater_than_or_equal, is_equal, is_null,
 less_than, less_than_or_equal, is_not_equal, is_not_null, not_equal, not_null
 
 **Regex**: regex_extract, regex_match, regex_not_match
 
-**Array/Collection**: compact, contains, does_not_contain, contains_any_of, \
-contains_none_of, difference, flatten, intersection, is_empty, is_in, length, \
-not_empty, is_not_empty, not_in, is_not_in, symmetric_difference, union, unique, \
-zip_map, at
+**Array/Collection**: at, compact, contains, does_not_contain, contains_any_of,
+contains_none_of, difference, drop_nulls, flatten, intersection, is_empty, is_in,
+length, not_empty, is_not_empty, not_in, is_not_in, symmetric_difference, union,
+unique, zip_map
 
 **Math**: add, sub, mul, div, mod, pow, sum, min, max
 
 **Iteration**: zip, iter_product, range
 
-**JSON/Dict**: lookup, map_keys, merge, to_keys, to_values, tabulate, \
-is_json, deserialize_json, deserialize_ndjson, deserialize_yaml, prettify_json, \
-serialize_json, serialize_yaml
+**JSON/Dict**: lookup, map_keys, merge, to_keys, to_values, tabulate, flatten_dict,
+is_json, deserialize_json, deserialize_ndjson, deserialize_yaml, prettify_json,
+serialize, serialize_json, serialize_yaml
 
 **Formatting**: to_markdown_list, to_markdown_table, to_markdown_tasks
 
 **Logical**: and, or, not
 
-**Time/Date**: datetime, days_between, days, format_datetime, from_timestamp, \
-get_day_of_week, get_day, get_hour, get_minute, get_month, get_second, get_year, \
-hours_between, hours, is_working_hours, minutes_between, minutes, now, \
-parse_datetime, parse_time, seconds_between, seconds, set_timezone, to_datetime, \
-to_isoformat, to_time, to_timestamp, today, unset_timezone, utcnow, wall_clock, \
+**Time/Date**: datetime, days_between, days, format_datetime, from_timestamp,
+get_day_of_week, get_day, get_hour, get_minute, get_month, get_second, get_year,
+hours_between, hours, is_working_hours, minutes_between, minutes, now,
+parse_datetime, parse_time, seconds_between, seconds, set_timezone, to_datetime,
+to_isoformat, to_time, to_timestamp, today, unset_timezone, utcnow, wall_clock,
 weeks_between, weeks, windows_filetime
 
 **Encoding**: to_base64, from_base64, to_base64url, from_base64url
 
 **Hash**: hash_md5, hash_sha1, hash_sha256, hash_sha512
 
-**IP Address**: ipv4_in_subnet, ipv6_in_subnet, ipv4_is_public, ipv6_is_public, \
+**IP Address**: ipv4_in_subnet, ipv6_in_subnet, ipv4_is_public, ipv6_is_public,
 check_ip_version
 
-**IOC Extraction**: extract_asns, extract_cves, extract_domains, extract_emails, \
-extract_md5, extract_sha1, extract_sha256, extract_sha512, extract_ip, \
+**IOC Extraction**: extract_asns, extract_cves, extract_domains, extract_emails,
+extract_md5, extract_sha1, extract_sha256, extract_sha512, extract_ip,
 extract_ipv4, extract_ipv6, extract_mac, extract_urls, normalize_email
 
-**Generators**: uuid4
+**Other**: uuid4, parse_csv, get_interaction
 
-**IO**: parse_csv
+## Actions
 
-## Registered Core and AI Actions
+Action names are not listed here because they change with the registry. Get
+exact names from `list_actions` (`namespace` is a prefix filter) and argument
+schemas from `get_action`. Never invent a name.
 
-Use these exact registered action names. For argument schemas, call
-`list_actions` and `get_action`.
-
-HTTP: `core.http_request`, `core.http_paginate`, `core.http_poll`
-
-Email: `core.send_email_smtp`
-
-DuckDB: `core.duckdb.execute_sql`
-
-SQL: `core.sql.execute_query`
-
-SSH: `core.ssh.execute_command`
-
-gRPC: `core.grpc.request`
-
-Transforms: `core.transform.apply`, `core.transform.deduplicate`,
-`core.transform.drop_nulls`, `core.transform.eval_jsonpaths`,
-`core.transform.filter`, `core.transform.flatten_json`,
-`core.transform.gather`, `core.transform.is_duplicate`,
-`core.transform.is_in`, `core.transform.map`, `core.transform.not_in`,
-`core.transform.reshape`, `core.transform.scatter`
-
-Loops: `core.loop.start`, `core.loop.end`
-
-Workflow: `core.workflow.create_workflow`, `core.workflow.edit_workflow`,
-`core.workflow.execute`, `core.workflow.get_authoring_context`,
-`core.workflow.get_case_trigger`, `core.workflow.get_status`,
-`core.workflow.delete_workflow_tag`, `core.workflow.get_webhook`,
-`core.workflow.get_workflow`, `core.workflow.list_executions`, `core.workflow.publish`,
-`core.workflow.run`, `core.workflow.update_case_trigger`,
-`core.workflow.update_webhook`
-
-Tables: `core.table.aggregate_rows`, `core.table.create_column`, `core.table.create_table`,
-`core.table.delete_column`, `core.table.delete_row`, `core.table.download`,
-`core.table.get_table_metadata`, `core.table.insert_row`,
-`core.table.insert_rows`, `core.table.is_in`, `core.table.list_tables`,
-`core.table.lookup`, `core.table.lookup_many`, `core.table.search`, `core.table.search_rows`,
-`core.table.update_column`, `core.table.update_row`, `core.table.update_table`
-
-Cases: `core.cases.add_case_tag`, `core.cases.add_sub_cases`,
-`core.cases.aggregate_cases`, `core.cases.assign_user`,
-`core.cases.assign_user_by_email`, `core.cases.create_case`,
-`core.cases.create_comment`, `core.cases.create_task`,
-`core.cases.delete_attachment`, `core.cases.delete_case`,
-`core.cases.delete_case_tag`, `core.cases.delete_comment`, `core.cases.delete_task`, `core.cases.download_attachment`,
-`core.cases.get_attachment`, `core.cases.get_attachment_download_url`,
-`core.cases.get_case`, `core.cases.get_case_metrics`,
-`core.cases.get_comment_thread`, `core.cases.get_linked_case_rows`,
-`core.cases.get_task`, `core.cases.insert_row`, `core.cases.link_row`,
-`core.cases.list_attachments`, `core.cases.list_case_events`,
-`core.cases.list_case_views`, `core.cases.list_cases`, `core.cases.list_cases_by_row`,
-`core.cases.list_comment_threads`, `core.cases.list_comments`,
-`core.cases.list_tasks`,
-`core.cases.remove_case_tag`, `core.cases.remove_sub_cases`,
-`core.cases.reply_to_comment`,
-`core.cases.run_task`, `core.cases.search_cases`, `core.cases.unlink_row`,
-`core.cases.update_case`, `core.cases.update_comment`,
-`core.cases.update_task`, `core.cases.upload_attachment`,
-`core.cases.upload_attachment_from_url`
-
-Require/Python: `core.require`, `core.script.run_python`
-
-AI: `ai.action`, `ai.agent`, `ai.preset_agent`, `ai.agent.create_preset`,
-`ai.agent.delete_preset`, `ai.agent.get_preset`, `ai.agent.list_presets`,
-`ai.agent.update_preset`, `ai.skill.create_skill`, `ai.skill.delete_skill`,
-`ai.skill.get_skill`, `ai.skill.list_skill_versions`, `ai.skill.list_skills`,
-`ai.skill.publish_skill`, `ai.skill.restore_skill_version`,
-`ai.skill.update_skill`
-
-## Third-Party Integration Action Syntax
-
-Use this structure for integration actions in workflow YAML:
-
-```yaml
-action: tools.<integration_slug>.<action_name>
-```
-
-### Action Priority
-1. Prefer matching `tools.*`. Search `list_actions` with a short literal
-   product/action substring (`query="crowdstrike"`) or namespace; follow
-   `next_cursor` until a fit appears or `has_more` is false; inspect its
-   schema and credentials.
-2. Otherwise use `core.http_request` / `core.http_paginate`; use
-   `core.transform.*`, `core.table.*`, and `core.cases.*` as needed.
-3. Use `core.script.run_python` only when no action covers the step. Never
-   call APIs from Python when an action can.
-
-Never invent `tools.*`; show candidates when ambiguous.
+| Namespace | Covers |
+|-----------|--------|
+| `tools.<integration>` | Third-party integrations; prefer these over raw HTTP |
+| `core` | `core.http_request`, `core.http_paginate`, `core.http_poll`, `core.send_email_smtp`, `core.require` |
+| `core.transform` | reshape, filter, map, deduplicate, drop_nulls, eval_jsonpaths, scatter, gather |
+| `core.loop` | `core.loop.start` / `core.loop.end` while-style loops |
+| `core.script` | `core.script.run_python` |
+| `core.cases` | Cases, comments, tasks, tags, attachments, linked rows, sub-cases |
+| `core.table` | Table and row reads and writes |
+| `core.workflow` | `core.workflow.execute` runs a child workflow |
+| `core.forms` | Form submissions and uploaded files |
+| `core.sql`, `core.duckdb`, `core.ssh`, `core.grpc` | Direct protocol clients |
+| `ai` | `ai.action` (one LLM call), `ai.agent` (tool calling), `ai.preset_agent` (saved preset) |
+| `ai.agent`, `ai.skill` | Manage presets and skills from a workflow |
 
 ## Common Workflow Patterns
 
@@ -3220,100 +2783,12 @@ actions:
       headers:
         Authorization: "Bearer ${{ SECRETS.api_creds.API_TOKEN }}"
 ```
-
-### Scatter/Gather (Parallel Fan-out/Fan-in)
-Default to scatter for workflow-level loops: scatter alerts into
-`core.cases.create_case`, run `ai.agent` or `ai.preset_agent` per item, branch
-enrichment, or call `core.workflow.execute`. Add gather only when a downstream
-step needs combined results; omit gather otherwise. Avoid high-fanout scatter for
-DB-backed table/case writes; >10 concurrent branches can exhaust Postgres
-connection slots. Scatter can stagger work with `interval`, but it does not batch
-DB writes. Use one `core.table.insert_rows` action for row-shaped table batches,
-or `core.script.run_python` for joins, dedupe, chunked table writes, or batch
-table uploads.
-```yaml
-actions:
-  - ref: scatter_alerts
-    action: core.transform.scatter
-    args:
-      collection: ${{ TRIGGER.alerts }}
-  - ref: create_case
-    action: core.cases.create_case
-    depends_on: [scatter_alerts]
-    args:
-      summary: ${{ ACTIONS.scatter_alerts.result.summary || "Alert" }}
-      description: ${{ ACTIONS.scatter_alerts.result.description || "Created from alert" }}
-      payload: ${{ ACTIONS.scatter_alerts.result }}
-  - ref: gather_results
-    action: core.transform.gather
-    depends_on: [create_case]
-    args:
-      items: ${{ ACTIONS.create_case.result }}
-```
-**Key**: Inside a scatter stream, `ACTIONS.<scatter_ref>.result` gives each item. \
-Omit gather when no downstream aggregate is needed.
-
-### AI Action (Simple LLM Call)
-```yaml
-actions:
-  - ref: analyze
-    action: ai.action
-    args:
-      user_prompt: "Analyze this data: ${{ ACTIONS.fetch.result }}"
-      model_name: claude-sonnet-4-20250514
-      model_provider: anthropic
-      instructions: "You are a security analyst. Be concise."
-      output_type: 'list[{"finding": "str", "severity": "str"}]'
-```
-
-### AI Agent (With Tool Calling)
-```yaml
-actions:
-  - ref: investigate
-    action: ai.agent
-    args:
-      user_prompt: "Investigate this alert and recommend case next-steps."
-      model:
-        model_name: claude-sonnet-4-6
-        model_provider: anthropic
-      actions:
-        - core.cases.get_case
-        - core.table.search_rows
-      instructions: "You are a SOC analyst. Be thorough."
-      max_tool_calls: 10
-```
-Use top-level `model_name` and `model_provider` only when explicitly requested.
-
-### AI Preset Agent
-Tools come from the preset and its skills.
-```yaml
-actions:
-  - ref: triage
-    action: ai.preset_agent
-    args:
-      preset: security-analyst
-      user_prompt: "Triage ${{ TRIGGER.alert }}"
-```
-
-### For-each Syntax (Avoid by Default)
-Avoid `for_each` unless the list is known and bounded and the user explicitly
-needs separate workflow action runs per item. `for_each` creates per-item
-scheduled work and can hurt the scheduler; use `core.script.run_python` for
-ordinary in-process loops and `core.transform.scatter` / `core.transform.gather`
-for durable workflow fan-out/fan-in.
-```yaml
-actions:
-  - ref: process_items
-    action: core.http_request
-    for_each: "${{ for var.x in TRIGGER.items }}"
-    args:
-      url: "https://api.example.com/process/${{ var.x }}"
-      method: POST
-```
+The result is `{status_code, headers, data}`; read the body from
+`ACTIONS.<ref>.result.data`.
 
 ### HTTP Pagination
-`core.http_paginate` returns a list of items from `items_jsonpath`; reference
-`ACTIONS.<ref>.result` directly as the list, not `.items` or `.data`.
+`core.http_paginate` returns the list of items matched by `items_jsonpath`:
+use `ACTIONS.<ref>.result` as the list, not `.items` or `.data`.
 `stop_condition` and `next_request` are Python lambda strings.
 ```yaml
 actions:
@@ -3340,10 +2815,44 @@ actions:
       method: POST
       payload:
         severity: "${{ TRIGGER.severity }}"
-        title: "${{ TRIGGER.alert_title }}"
 ```
 
-### Python Script for Complex Logic
+### Scatter/Gather
+Inside a scatter, `ACTIONS.<scatter_ref>.result` is the current item. Add
+gather only when a later step needs the combined results.
+```yaml
+actions:
+  - ref: scatter_alerts
+    action: core.transform.scatter
+    args:
+      collection: ${{ TRIGGER.alerts }}
+  - ref: create_case
+    action: core.cases.create_case
+    depends_on: [scatter_alerts]
+    args:
+      summary: ${{ ACTIONS.scatter_alerts.result.summary || "Alert" }}
+      description: ${{ ACTIONS.scatter_alerts.result.description || "Created from alert" }}
+      payload: ${{ ACTIONS.scatter_alerts.result }}
+  - ref: gather_results
+    action: core.transform.gather
+    depends_on: [create_case]
+    args:
+      items: ${{ ACTIONS.create_case.result }}
+```
+
+### For-each
+Avoid by default; see the authoring guide.
+```yaml
+actions:
+  - ref: process_items
+    action: core.http_request
+    for_each: "${{ for var.x in TRIGGER.items }}"
+    args:
+      url: "https://api.example.com/process/${{ var.x }}"
+      method: POST
+```
+
+### Python Script
 ```yaml
 actions:
   - ref: transform
@@ -3353,17 +2862,53 @@ actions:
         raw_data: "${{ ACTIONS.fetch.result }}"
       script: |
         def main(raw_data):
-            # Process and return transformed data
             return [item for item in raw_data if item["status"] == "active"]
 ```
 
-### Case-Triggered Workflow (Event Ingestion)
+### AI Actions
+Pick `model` from `list_agent_models`. Leave `output_type` unset unless the
+user asks for structured output. Use top-level `model_name` / `model_provider`
+only when asked.
+```yaml
+actions:
+  - ref: analyze
+    action: ai.action          # one LLM call, no tools
+    args:
+      user_prompt: "Analyze this data: ${{ ACTIONS.fetch.result }}"
+      instructions: "You are a security analyst. Be concise."
+      model:
+        model_name: claude-sonnet-4-6
+        model_provider: anthropic
+  - ref: investigate
+    action: ai.agent           # calls the listed actions as tools
+    args:
+      user_prompt: "Investigate this alert and recommend case next-steps."
+      model:
+        model_name: claude-sonnet-4-6
+        model_provider: anthropic
+      actions:
+        - core.cases.get_case
+        - core.table.search_rows
+      max_tool_calls: 10
+  - ref: triage
+    action: ai.preset_agent    # tools come from the preset and its skills
+    args:
+      preset: security-analyst
+      user_prompt: "Triage ${{ TRIGGER.alert }}"
+```
+The agent's answer is `ACTIONS.<ref>.result.output`.
+
+## Triggers
+
+### Case trigger payload
 There is no `TRIGGER.payload`. A case trigger delivers `case_id`, `event`
 (`id`, `type`, `data`, `created_at`, `user_id`, `wf_exec_id`), `tags` (objects
-with `id`, `ref`, `name`, `color`), and `workspace_id`. `status: online` requires
-a non-empty `event_types`. `tag_filters` are tag refs matched with OR semantics;
-an empty list means no tag filtering. `tag_added`/`tag_removed` events match the
-added or removed tag; other events match the case's current tags.
+with `id`, `ref`, `name`, `color`), and `workspace_id`; read the case with
+`core.cases.get_case`. `status: online` requires a non-empty `event_types`.
+`tag_filters` are tag refs matched with OR
+semantics; an empty list means no tag filtering. `tag_added`/`tag_removed`
+events match the added or removed tag; other events match the case's current
+tags.
 ```yaml
 case_trigger:
   status: online
@@ -3371,29 +2916,25 @@ case_trigger:
   tag_filters: ["high-priority", "triage"]
 
 actions:
-  - ref: summarize_case
-    action: core.script.run_python
+  - ref: get_case
+    action: core.cases.get_case
+    run_if: ${{ TRIGGER.event.type == "case_created" }}
     args:
-      inputs:
-        case_id: "${{ TRIGGER.case_id }}"
-        event_type: "${{ TRIGGER.event.type }}"
-        tags: "${{ TRIGGER.tags }}"
-      script: |
-        def main(case_id, event_type, tags):
-            return {
-                "case_id": case_id,
-                "event_type": event_type,
-                "tag_refs": [tag["ref"] for tag in tags],
-            }
+      case_id: ${{ TRIGGER.case_id }}
 ```
 
-### Form Trigger
-A form turns `entrypoint.expects` into a page people fill in. Submitting it runs
-the published workflow with trigger type `form`; answers arrive as
-`TRIGGER.<input>`. It is not part of the workflow definition: use `list_forms`,
-`get_form`, `update_form`. An empty config renders every input in schema order
-with its default widget, and an input with no default is required. A required
-`dict` or `list[dict]` input has no default widget: give it one or an autofill.
+### Table trigger payload
+A `table` trigger (`create_trigger`) delivers `operation` (`insert` or
+`update`), `row`, and `previous` (the row before an update, else null).
+
+### Form
+A form turns `entrypoint.expects` into a page people fill in. Submitting it
+runs the published workflow with trigger type `form`; answers arrive as
+`TRIGGER.<input>`. It is not part of the workflow YAML: use `list_forms`,
+`get_form`, `update_form`. `update_form` `config` replaces the stored config.
+An empty config renders every input in schema order with its default widget,
+and an input with no default is required. A required `dict` or `list[dict]`
+input has no default widget: give it one or an autofill.
 ```yaml
 title: Laptop request     # defaults to the workflow title
 description: Request a new laptop from IT.   # markdown
@@ -3440,7 +2981,7 @@ layout:
 @mcp.resource(
     "tracecat://platform/dsl-reference",
     name="DSL Reference",
-    description="Complete Tracecat workflow DSL specification including YAML structure, expression syntax, built-in functions, and common patterns.",
+    description="Workflow YAML syntax: structure, action fields, expressions, FN functions, action namespaces, common patterns, trigger payloads, and form config.",
     mime_type="text/plain",
 )
 def get_dsl_reference() -> str:
@@ -3452,47 +2993,53 @@ _AUTHORING_GUIDE_TEXT = """\
 # Tracecat Workflow Authoring Guide
 
 `tracecat://platform/dsl-reference` covers syntax. This resource covers the
-judgment calls the syntax leaves open: how to shape the graph, when to loop,
-when to reach for Python, and how to author an agent preset.
+judgment calls: which action to use, how to shape the graph, when to loop, how
+to debug a run, and how to author triggers and agent presets.
+
+## Choosing actions
+
+1. Prefer a `tools.<integration>.*` action. Search `list_actions` with one
+   short literal substring (`query="crowdstrike"`), follow `next_cursor` until
+   a fit appears or `has_more` is false, then read `get_action` for the schema
+   and required secrets. If several integrations fit, show the user the
+   candidates.
+2. Otherwise call the API with `core.http_request` or `core.http_paginate`.
+3. Shape data with the cheapest thing that works: an inline expression in
+   `args` (`${{ FN.lowercase(TRIGGER.email) }}`, a `||` default), then
+   `run_if` on the action, then a `core.transform.*` action
+   (`core.transform.reshape` to build a payload; `filter`, `map`,
+   `deduplicate`, `drop_nulls` for lists; `eval_jsonpaths` for nested fields).
+4. Use `core.script.run_python` only for data-heavy work: joins, grouping,
+   sorting, chunked writes. Never call an API from Python when an action can.
 
 ## Graph shape
 
 `depends_on` is execution order, not data wiring. An action can read
-`ACTIONS.<ref>.result` from any upstream ancestor, not just its direct parents,
-so add an edge only when the action must wait for that specific parent. Fewer
-edges is better: a wide dependency list makes the canvas unreadable without
-changing what runs.
+`ACTIONS.<ref>.result` from any upstream ancestor, so add an edge only when
+the action must wait for that parent.
 
-- Default to one linear chain. Branch only for work that is genuinely
-  independent, and rejoin only when a later step needs results from both sides.
-- A skipped parent already skips its dependents, and a failed parent prunes its
-  success edges, so a dependent on the default success edge never runs after
-  either. Do not re-assert an upstream condition in a downstream `run_if`.
-- A join is the exception, and the trap. A task with several parents is not
-  force-skipped while one parent survives, but reachability is checked next and
-  the default `join_strategy: all` requires *every* parent to have been visited.
-  One skipped branch therefore makes the join unreachable, which fails the
-  workflow rather than skipping it. Either set `join_strategy: any`, or repeat
-  the branch's condition in the join's own `run_if` so it self-skips before the
-  reachability check.
-- `join_strategy: any` means any. The join runs as soon as one parent succeeds,
-  even when another parent was skipped by its own `run_if`, so an upstream
-  condition only guards an `any` join when it sits on every path into it.
-  `gated_by` already accounts for this; state any other condition the join
-  needs in its own `run_if`.
-- One parent is the norm. Multiple parents should mean a deliberate join.
-- Prefer a readable operational sequence over maximum parallelism. Two lookups
-  that could run concurrently are still clearer as a chain when the reader
-  thinks of them as steps of one process.
+- Default to one linear chain, ordered the way the process reads, even when
+  two steps could run in parallel. Branch only for independent work; rejoin
+  only when a later step needs both sides. Several parents mean a deliberate
+  join.
+- A skipped parent skips its dependents, and a failed parent prunes its
+  success edges. Do not repeat an upstream condition in a downstream `run_if`.
+- Joins are the exception. The default `join_strategy: all` needs every
+  parent visited, so one skipped branch makes the join unreachable and fails
+  the workflow. Either set `join_strategy: any`, or repeat the branch's
+  condition in the join's own `run_if` so it skips itself.
+- `join_strategy: any` runs as soon as one parent succeeds, even when another
+  was skipped, so an upstream condition guards it only when it sits on every
+  path in. State any other condition in the join's own `run_if`.
 
 ### Before writing a `run_if`
 
-Walk every upstream ancestor first. `get_workflow_graph` returns a Mermaid
-diagram of refs and conditions plus a `gated_by` list for each action. A
-condition that appears in `gated_by` is already enforced: state only the new
-condition at this step, and keep it to one readable comparison.
+Call `get_workflow_graph`. It returns a Mermaid diagram of refs and
+conditions plus a `gated_by` list per action. A condition in `gated_by` is
+already enforced: state only the new condition, as one readable comparison.
+Compute a compound check once in the step that fetched the data, not inline.
 
-Too long, and it repeats an upstream gate:
+Too long, and it repeats the upstream gate `ACTIONS.hit.result`:
 
 ```yaml
   - ref: run_recurred
@@ -3503,8 +3050,7 @@ Too long, and it repeats an upstream gate:
       && ACTIONS.existing_case.result.last_seen != TRIGGER.seen_at }}
 ```
 
-Readable. `existing_case` already runs only on a hit, and the recurrence check is
-computed once by the step that fetched the data:
+Readable:
 
 ```yaml
   - ref: run_recurred
@@ -3515,40 +3061,9 @@ computed once by the step that fetched the data:
 
 ### Worked example
 
-Over-connected. Every action depends on everything before it, and the severity
-guard is repeated on each one:
-
-```yaml
-actions:
-  - ref: fetch_alert
-    action: core.http_request
-    args:
-      method: GET
-      url: https://api.example.com/alerts/latest
-  - ref: enrich_host
-    action: core.http_request
-    depends_on:
-      - fetch_alert
-    run_if: ${{ ACTIONS.fetch_alert.result.data.severity == "high" }}
-    args:
-      method: GET
-      url: https://api.example.com/hosts/${{ ACTIONS.fetch_alert.result.data.host }}
-  - ref: notify_owner
-    action: core.http_request
-    depends_on:
-      - fetch_alert
-      - enrich_host
-    run_if: ${{ ACTIONS.fetch_alert.result.data.severity == "high" }}
-    args:
-      method: POST
-      url: https://api.example.com/notify
-      payload:
-        alert_id: ${{ ACTIONS.fetch_alert.result.data.id }}
-        host: ${{ ACTIONS.enrich_host.result.data }}
-```
-
-Linear rewrite. One edge per action, one guard, and `notify_owner` still reads
-`fetch_alert` because it is an upstream ancestor:
+One edge per action and one guard. `notify_owner` reads `fetch_alert` without
+depending on it, and is skipped when `enrich_host` is skipped. Do not add
+`fetch_alert` to its `depends_on` or repeat the `run_if` on it.
 
 ```yaml
 actions:
@@ -3577,61 +3092,31 @@ actions:
         host: ${{ ACTIONS.enrich_host.result.data }}
 ```
 
-If `enrich_host` is skipped, `notify_owner` is skipped with it. If it fails,
-the success edge is pruned and `notify_owner` never runs.
+Repeating a one-line `run_if` on sibling branches that need the same guard is
+fine. Do not add a `core.script.run_python` router action just to evaluate it
+once.
 
-## Conditions and transforms before Python
+## Loops and batching
 
-Take the cheapest rung that does the job:
+- Default to `core.transform.scatter` for per-item work: create a case per
+  alert, run `ai.agent` or `ai.preset_agent` per item, or call
+  `core.workflow.execute`. Add `core.transform.gather` only when a later step
+  needs the combined results.
+- More than 10 concurrent table or case branches can exhaust Postgres
+  connection slots ("remaining connection slots are reserved for roles with
+  the SUPERUSER attribute"). Scatter's `interval` staggers streams but does
+  not throttle the database, and retries do not fix it.
+- For bulk table writes, use one `core.table.insert_rows` action (up to 1000
+  rows), never a scatter of single inserts. When rows need shaping or
+  chunking, batch inside `core.script.run_python`.
+- Avoid action-level `for_each`. Use it only for a known, bounded list when
+  the user needs a separate action run per item; large loops hurt the
+  scheduler.
+- Use `core.loop.start` / `core.loop.end` for while-style loops where the next
+  iteration depends on a prior result.
 
-1. An inline expression in `args` — `${{ FN.lowercase(TRIGGER.email) }}`,
-   `${{ ACTIONS.fetch.result.count > 10 }}`, or a `||` default.
-2. `run_if` on the action itself to skip it —
-   `run_if: ${{ TRIGGER.severity in ["high", "critical"] }}`.
-3. A `core.transform.*` action for shaping: `core.transform.reshape` to build a
-   payload, `core.transform.filter`, `core.transform.map`,
-   `core.transform.deduplicate`, or `core.transform.drop_nulls` for list work,
-   and `core.transform.eval_jsonpaths` to pull fields out of a nested response.
-4. `core.script.run_python` when the work is genuinely data-heavy — joins,
-   grouping, batching, or chunked writes. API calls belong in integration or
-   `core.http_*` actions, not Python (see Action Priority in the DSL reference).
-
-Repeating a one-line `run_if` across sibling branches that genuinely need the
-same guard is fine. Do not introduce a `core.script.run_python` router action
-purely to evaluate that condition in one place; that trades a duplicated
-expression for an extra scheduled action and a serialization hop.
-
-## Loop and batching guidance
-
-- Default to `core.transform.scatter` for workflow-level loop management:
-  scatter alerts into `core.cases.create_case`, run `ai.agent` or
-  `ai.preset_agent` per item, branch enrichment, or call
-  `core.workflow.execute`. Add `core.transform.gather` only when downstream
-  steps need combined results.
-- Use `core.script.run_python` for data-heavy in-process work such as
-  batching, joins, dedupe, sorting, grouping, chunked table writes, and batch
-  table uploads. Run-python scripts can import Tracecat modules for
-  platform-native helpers.
-- For bulk table writes, prefer one native `core.table.insert_rows` action when
-  rows are already shaped (up to 1000 rows per batch). Do not scatter one insert
-  per row. If shaping, chunking, or mixed table/case side effects are needed,
-  batch inside `core.script.run_python` and import helpers such as
-  `from tracecat_registry.core.table import insert_rows`.
-- Scatter is useful, but more than 10 concurrent DB-backed table/case branches
-  can exhaust Postgres connection slots (for example: "remaining connection
-  slots are reserved for roles with the SUPERUSER attribute"). Scatter's
-  optional `interval` can stagger stream creation, but it is not a DB
-  batch/throttle primitive; do not rely on retries to fix connection-starvation
-  fanout. Replace high-fanout `scatter -> gather` DB writes with
-  `core.table.insert_rows` or run-python batching.
-- Avoid action-level `for_each` by default. Use it only for known, bounded lists
-  when the user explicitly needs separate workflow action runs per item and
-  accepts the scheduler/concurrency tradeoff. Unbounded or large `for_each`
-  loops can hurt the scheduler.
-- Use `core.loop.start` / `core.loop.end` for while-style workflow loops where
-  the next iteration depends on prior action output.
-
-Run-python batching example for table helpers:
+Batching table writes from `core.script.run_python`; set the action's
+`allow_network: true` because the helper calls Tracecat:
 
 ```python
 from tracecat_registry.core.table import insert_rows
@@ -3650,45 +3135,77 @@ async def main(items: list[dict]) -> dict:
     return {"input_count": len(items), "inserted": inserted}
 ```
 
-Set the `core.script.run_python` action's `allow_network: true` when imported
-helpers call Tracecat APIs.
+## Editing, running, and debugging
 
-## Agent preset authoring
+- Edit with `edit_workflow`. `base_revision` is the `draft_revision` from
+  `get_workflow` or the previous edit. For a larger patch, call once with
+  `validate_only=true`, then repeat it with `false`.
+- `run_workflow` runs the draft unless `use_draft=false`. Pass trigger
+  `inputs` matching `entrypoint.expects`.
+- `get_workflow_execution` returns each action's status and error. Narrow it
+  with `action_refs`, or drop results with `include_results=false`. A long
+  result is cut to a preview; read it in full with
+  `get_execution_action_result`.
+- After fixing a failed step, `rerun_workflow_execution` reuses the earlier
+  inputs and every result that still matches. Call it with `dry_run=true`
+  first; `rerun_from_ref` reruns one action and everything after it.
+- `lock_workflow_action` pins an action to a past run's result (pick the run
+  with `list_workflow_action_runs`) so draft runs skip it. Published runs
+  ignore locks; pass `execution_id` null to unlock.
 
-1. `list_agent_models` — inspect enabled models, providers, reasoning levels, and default model
-2. `list_mcp_integrations` / `list_oauth_providers` — inspect attachable MCP servers and OAuth provider status
-3. `list_actions` / `get_action` — choose exact tools and schemas
-4. `list_variables` / `list_secrets_metadata` — inspect workspace variables and secrets if needed
-5. `create_agent_preset` or `update_agent_preset`
-6. `list_agent_presets`, `get_agent_preset`, or `run_agent_preset` as needed
+## Triggers
 
-### Where tools live
-- Preset tools: registry `actions`, plus MCP integrations attached via
-`mcp_integration_ids`.
-- A skill's `metadata.tools` (registry actions or `mcp.<slug>` references) fits a
-group of tools several agents share.
-- The `actions` input on an `ai.preset_agent` action swaps the preset's registry
-actions for one run — MCP tools stay, an empty list is ignored — which is handy
-for a test or an eval.
-- Set an `output_type` only when the user explicitly asks for structured output.
+Publish first: triggers start the published version, and a case trigger
+cannot go online without one.
 
-### Subagent and skill versions
-- Always use the latest subagent and skill. This is the default and the best
-practice: fixes and improvements to a child preset or skill reach every parent
-preset without re-editing it.
-- Do NOT pin agent preset versions unless the user explicitly asks to pin a
-specific version. Leave `preset_version` out of `subagents` refs, including
-when you copy refs from `get_agent_preset` into an update.
-- Skills cannot be pinned: bindings carry only `skill_id`.
-- If the user does ask to pin, confirm which version, set `preset_version` on
-that one ref only, and tell them the subagent will no longer pick up updates.
+| To start a workflow from | Use |
+|--------------------------|-----|
+| An HTTP request | `update_webhook` with `status="online"`; `get_webhook` returns the URL |
+| A timer | `schedules` in the workflow YAML, or `create_trigger` kind `schedule` |
+| Case events | `update_case_trigger` with `event_types`, or `case_trigger` in the YAML |
+| A submitted form | `update_form`; read `get_form` first because `config` replaces the stored one |
+| A table row insert or update | `create_trigger` kind `table` |
+| An object written to storage | `create_event_source`, then `create_trigger` kind `object_storage` |
+
+- `create_trigger` only defines the rule. Attach each workflow or agent
+  preset with `create_trigger_binding`. There is no delete: take a binding
+  offline with `update_trigger_binding`.
+- `list_triggers` shows each binding's `health`; `cannot_start` usually means
+  the workflow is unpublished. `list_trigger_runs` and
+  `get_trigger_run_origin` trace runs back to a trigger.
+- For a managed SNS event source, check `get_managed_sns_settings` first and
+  poll `get_event_source` after creating it.
+
+## Agent presets
+
+1. `list_agent_models`: pass an item's `model_name` and `model_provider`.
+2. `list_actions` / `get_action` for registry tools, `list_mcp_integrations`
+   for MCP servers, `list_skills` for published skills.
+3. `create_agent_preset` or `update_agent_preset`.
+4. `run_agent_preset` to test; `get_agent_preset` to inspect.
+
+- Tools come from the preset's `actions` and `mcp_integration_ids`, and from
+  each attached skill's `metadata.tools` (registry actions or `mcp.<slug>`),
+  which suits a tool group several agents share.
+- The `actions` input of an `ai.preset_agent` workflow action swaps the
+  preset's registry actions for that run; MCP tools stay and an empty list is
+  ignored.
+- Set `output_type` only when the user asks for structured output.
+- Never set `preset_version` on a `subagents` ref, including when copying refs
+  from `get_agent_preset` into an update, unless the user asks to pin. If they
+  do, confirm the version, pin only that ref, and tell them it will stop
+  receiving updates.
+- Skills cannot be pinned: bindings carry only `skill_id` and always run the
+  latest published version, so no preset update is needed after
+  `publish_skill`.
+- `use_in_chat` stays unset unless the user asks for the preset in chat.
 """
 
 
 @mcp.resource(
     "tracecat://platform/authoring-guide",
     name="Workflow Authoring Guide",
-    description="Judgment guidance for authoring Tracecat workflows: graph shape, condition and transform selection, loop and batching strategy, and agent preset authoring.",
+    description="How to author well: choosing actions, graph shape and run_if, loops and batching, running and debugging, triggers, and agent presets.",
     mime_type="text/plain",
 )
 def get_authoring_guide() -> str:
@@ -4001,97 +3518,6 @@ def _slugify_dropdown_ref(value: str, *, field_name: str) -> str:
     return ref
 
 
-def _case_full_payload(
-    case: Any,
-    *,
-    fields: list[CaseFieldRead] | None = None,
-    tags: list[CaseTagRead] | None = None,
-    dropdown_values: list[CaseDropdownValueRead] | None = None,
-    parent: CaseParentRead | None = None,
-    num_sub_cases: int = 0,
-    case_type: CaseTypeRef = DEFAULT_CASE_TYPE,
-) -> CaseFullResponse:
-    """Serialize a case to a full MCP-friendly dict."""
-    assignee = None
-    if case.assignee:
-        assignee = UserRead.model_validate(case.assignee, from_attributes=True)
-    return CaseFullResponse(
-        id=case.id,
-        short_id=case.short_id,
-        created_at=str(case.created_at),
-        updated_at=str(case.updated_at),
-        summary=case.summary,
-        status=case.status.value if hasattr(case.status, "value") else str(case.status),
-        priority=case.priority.value
-        if hasattr(case.priority, "value")
-        else str(case.priority),
-        severity=case.severity.value
-        if hasattr(case.severity, "value")
-        else str(case.severity),
-        verdict=case.verdict.value if case.verdict is not None else None,
-        description=case.description,
-        assignee=assignee,
-        payload=case.payload,
-        fields=fields or [],
-        tags=tags or [],
-        dropdown_values=dropdown_values or [],
-        parent=parent,
-        num_sub_cases=num_sub_cases,
-        case_type=case_type,
-    )
-
-
-async def _case_task_payloads(
-    session: AsyncSession, role: Role, tasks: Sequence[CaseTask]
-) -> list[CaseTaskResponse]:
-    """Serialize case tasks, with case type task text rendered for the case."""
-    rendered = await render_case_tasks(session, role, tasks)
-    return [_case_task_payload(task, rendered.get(task.id)) for task in tasks]
-
-
-def _case_task_payload(
-    task: CaseTask, rendered: RenderedTask | None = None
-) -> CaseTaskResponse:
-    """Serialize a case task to an MCP-friendly dict."""
-    assignee = None
-    if task.assignee:
-        assignee = UserRead.model_validate(task.assignee, from_attributes=True)
-    workflow_id = None
-    if task.workflow_id:
-        workflow_id = WorkflowUUID.new(task.workflow_id).short()
-    return CaseTaskResponse(
-        id=task.id,
-        created_at=str(task.created_at),
-        updated_at=str(task.updated_at),
-        case_id=task.case_id,
-        title=rendered.title if rendered is not None else task.title,
-        description=rendered.description if rendered is not None else task.description,
-        priority=task.priority.value
-        if hasattr(task.priority, "value")
-        else str(task.priority),
-        status=task.status.value if hasattr(task.status, "value") else str(task.status),
-        assignee=assignee,
-        workflow_id=workflow_id,
-        response_action_id=task.response_action_id,
-        action_name=task.response_action.action_name if task.response_action else None,
-        default_trigger_values=task.default_trigger_values,
-        position=task.position,
-        group=rendered.group if rendered is not None else None,
-    )
-
-
-def _case_comment_payload(comment: CaseCommentRead) -> CaseCommentRead:
-    """Serialize a case comment read model to an MCP-friendly dict."""
-    return comment
-
-
-def _case_comment_thread_payload(
-    thread: CaseCommentThreadRead,
-) -> CaseCommentThreadRead:
-    """Serialize a case comment thread read model to an MCP-friendly dict."""
-    return thread
-
-
 def _parse_sql_type_arg(raw_value: str, field_name: str = "type") -> SqlType:
     """Parse an uppercase SqlType string argument."""
     try:
@@ -4213,16 +3639,19 @@ def _serialize_temporal_exception(error: BaseException) -> dict[str, Any]:
     return payload
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_workspaces(
-    limit: int = config.TRACECAT__LIMIT_DEFAULT,
-    cursor: str | None = None,
+    limit: Annotated[int, Field(description="Page size, at most 200.")] = (
+        config.TRACECAT__LIMIT_DEFAULT
+    ),
+    cursor: Annotated[
+        str | None, Field(description="`next_cursor` from a previous call.")
+    ] = None,
 ) -> MCPPaginatedResponse[WorkspaceSummaryResponse]:
-    """List all workspaces accessible to the authenticated user.
+    """List the workspaces the caller can access, each with its organization.
 
-    Returns paginated workspace summaries including workspace id/name and the
-    owning org_id/org_slug. Multi-org users may receive workspaces from more
-    than one organization in a single response.
+    Call this first: most tools take a `workspace_id` from this list. Results
+    can span several organizations.
     """
     try:
         workspaces = [
@@ -4247,47 +3676,66 @@ async def list_workspaces(
         raise ToolError(f"Failed to list workspaces: {e}") from None
 
 
-@mcp.tool()
-async def get_platform_version(workspace_id: uuid.UUID) -> AppVersionRead:
-    """Read the running Tracecat platform version and build details.
+@mcp.tool(annotations=_READ_ONLY)
+async def get_platform_version(
+    workspace_id: Annotated[
+        uuid.UUID, Field(description="Any workspace the caller can access.")
+    ],
+) -> AppVersionRead:
+    """Get the running Tracecat version, Git commit, and build time.
 
-    Read-only. Returns the same JSON as `GET /version`: `version` (the release
-    tag or build-stamped version, falling back to the package version),
-    `commit` (Git SHA, or null when unavailable) and `built_at` (ISO 8601 UTC
-    build time, or null when unavailable). Needs access to the workspace and no
-    extra scope.
-
-    Args:
-        workspace_id: Any workspace the caller can access (see list_workspaces).
+    `commit` and `built_at` are null when the build did not record them.
     """
     await _resolve_workspace_role(workspace_id)
     return get_app_version_info()
 
 
-@mcp.tool()
+class ConcurrencyLimitItem(BaseModel):
+    # One concurrency limit, e.g. ``max_concurrent_actions``.
+    name: str
+    limit: int | None
+    in_use: int | None
+    observed_at: datetime | None
+
+
+class ConcurrencyLimitsResponse(BaseModel):
+    concurrency: list[ConcurrencyLimitItem]
+
+
+@mcp.tool(annotations=_READ_ONLY)
 async def get_concurrency_limits(
-    org_id: uuid.UUID | None = None,
-) -> OrganizationLimitsRead:
-    """Read the organization's concurrency limits and observed usage.
+    org_id: Annotated[
+        uuid.UUID | None,
+        Field(
+            description=(
+                "Required when the connection spans several organizations; "
+                "use an `org_id` from list_workspaces."
+            )
+        ),
+    ] = None,
+) -> ConcurrencyLimitsResponse:
+    """Get the organization's concurrency limits and their current usage.
 
-    Read-only. Limits are set by the Tracecat platform, not by the
-    organization. Requires the `org:read` scope.
-
-    Returns JSON with a `concurrency` array. Each entry has `name` (the limit,
-    such as `max_concurrent_actions`), `limit` (null means unlimited), `in_use`
-    (null means usage is unknown, not zero) and `observed_at` (when usage was
-    read).
-
-    Args:
-        org_id: Organization ID. Required when the connection covers more than
-            one organization; use the org_id values returned by
-            list_workspaces. May be omitted for single-org connections.
+    Limits are set by the Tracecat platform and cannot be changed through MCP.
+    `limit` null means unlimited; `in_use` null means usage is unknown, not
+    zero. Requires the `org:read` scope.
     """
     try:
         role = await _resolve_org_role(org_id)
         _role_organization_id(role)
         async with get_async_session_context_manager() as session:
-            return await OrgLimitsService(session, role=role).get_limits()
+            limits = await OrgLimitsService(session, role=role).get_limits()
+        return ConcurrencyLimitsResponse(
+            concurrency=[
+                ConcurrencyLimitItem(
+                    name=item.name,
+                    limit=item.limit,
+                    in_use=item.in_use,
+                    observed_at=item.observed_at,
+                )
+                for item in limits.concurrency
+            ]
+        )
     except ToolError:
         raise
     except ScopeDeniedError as e:
@@ -4298,33 +3746,39 @@ async def get_concurrency_limits(
         raise ToolError(f"Failed to get concurrency limits: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def update_workspace_attachment_types(
     workspace_id: uuid.UUID,
-    allowed_extensions: list[str] | None = None,
-    allowed_mime_types: list[str] | None = None,
+    allowed_extensions: Annotated[
+        list[str] | None,
+        Field(
+            description=(
+                'E.g. `[".pdf", ".zip"]`. Values are lowercased and a missing '
+                "leading dot is added."
+            )
+        ),
+    ] = None,
+    allowed_mime_types: Annotated[
+        list[str] | None,
+        Field(
+            description=(
+                'E.g. `["application/pdf"]`. Wildcards such as `image/*` are '
+                "not supported."
+            )
+        ),
+    ] = None,
 ) -> WorkspaceAttachmentTypesResponse:
-    """Configure which file extensions and MIME types case attachments may use.
+    """Read or replace the file types allowed for case attachments in a workspace.
 
-    A list replaces the workspace's current allowlist; it does not append. To
-    add or remove one entry, call this tool without arguments first, edit the
-    returned effective list, and pass the full list back. An empty list clears
-    the workspace override so the system defaults apply again. Omitted
-    arguments are left unchanged, and calling with no arguments only reads the
-    current settings. An upload must match both an allowed extension and an
-    allowed MIME type, so update both lists together when adding a file type.
-    Changing settings requires the `workspace:update` scope.
+    With no lists it only reads the settings (`workspace:read`). A list
+    replaces that allowlist rather than appending (`workspace:update`): to add
+    or remove one entry, read first, then pass the full edited list. An empty
+    list clears the workspace override so system defaults apply; an omitted
+    list is left unchanged. An upload must match both an allowed extension and
+    an allowed MIME type, so update both lists together.
 
-    Args:
-        workspace_id: The workspace ID.
-        allowed_extensions: File extensions such as `[".pdf", ".zip"]`. A
-            missing leading dot is added and values are lowercased.
-        allowed_mime_types: MIME types such as
-            `["application/pdf", "application/zip"]`. Wildcards like
-            `image/*` are not supported.
-
-    Returns the workspace override (null when using system defaults) and the
-    effective allowlists for extensions and MIME types.
+    `allowed_*` is the workspace override (null when using system defaults);
+    `effective_*` is what uploads are checked against.
     """
     try:
         workspace_id, role = await _resolve_workspace_role(workspace_id)
@@ -4343,7 +3797,10 @@ async def update_workspace_attachment_types(
             service = WorkspaceService(session, role=role)
             workspace = await service.get_workspace(workspace_id)
             if workspace is None:
-                raise ToolError(f"Workspace {workspace_id} not found")
+                raise ToolError(
+                    f"Workspace {workspace_id} not found. Use list_workspaces "
+                    "to find accessible workspace IDs."
+                )
             if settings_update:
                 workspace = await service.update_workspace(
                     workspace,
@@ -4353,7 +3810,6 @@ async def update_workspace_attachment_types(
                 )
             settings = WorkspaceSettingsRead.model_validate(workspace.settings or {})
         return WorkspaceAttachmentTypesResponse(
-            workspace_id=workspace_id,
             allowed_extensions=settings.allowed_attachment_extensions,
             allowed_mime_types=settings.allowed_attachment_mime_types,
             effective_allowed_extensions=settings.effective_allowed_attachment_extensions,
@@ -4371,24 +3827,29 @@ async def update_workspace_attachment_types(
         raise ToolError(f"Failed to update workspace attachment types: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ADDITIVE)
 async def create_workflow(
     workspace_id: uuid.UUID,
-    title: str,
-    description: str = "",
-    definition_yaml: str | None = None,
+    title: Annotated[str, Field(description="3-100 characters.")],
+    description: Annotated[str, Field(description="Up to 1000 characters.")] = "",
+    definition_yaml: Annotated[
+        str | None,
+        Field(
+            description=(
+                "Workflow YAML with top-level `definition` and optional "
+                "`layout`, `schedules`, and `case_trigger`. Must fit the MCP "
+                "input size limit."
+            )
+        ),
+    ] = None,
 ) -> WorkflowSummaryResponse:
-    """Create a new workflow in a workspace.
+    """Create a workflow, empty or from inline YAML.
 
-    Args:
-        workspace_id: The workspace ID (from list_workspaces).
-        title: Workflow title (3-100 characters).
-        description: Optional workflow description (up to 1000 characters).
-        definition_yaml: Optional inline workflow YAML up to the MCP input limit.
-            The canvas is auto-formatted from `definition.actions`; any
-            `layout` action or trigger positions are ignored.
-
-    Returns JSON with the new workflow's id, title, description, and status.
+    Pass `definition_yaml` to create the actions in the same call; without it
+    the workflow is empty and you add actions with `edit_workflow`, using the
+    `draft_revision` from `get_workflow`. The canvas is laid out
+    automatically, so `layout` positions in the YAML are ignored. The workflow
+    starts offline and unpublished. Requires the `workflow:create` scope.
     """
 
     try:
@@ -4414,6 +3875,8 @@ async def create_workflow(
             title=workflow.title,
             description=workflow.description,
             status=workflow.status,
+            version=workflow.version,
+            alias=workflow.alias,
         )
     except WorkflowEditError as e:
         raise _workflow_edit_error_to_tool_error(e) from e
@@ -4426,21 +3889,34 @@ async def create_workflow(
         raise ToolError(f"Failed to create workflow: {e}") from None
 
 
-@mcp.tool()
+def _workflow_not_found_message(workflow_id: WorkflowUUID) -> str:
+    return f"Workflow {workflow_id} not found. Use list_workflows to find workflow IDs."
+
+
+@mcp.tool(annotations=_READ_ONLY)
 async def get_workflow(
     workspace_id: uuid.UUID,
     workflow_id: MCPWorkflowUUID,
-    include_definition_yaml: bool = False,
+    include_definition_yaml: Annotated[
+        bool,
+        Field(
+            description=(
+                "Also return the draft as YAML in `definition_yaml` when it "
+                "fits the inline limit; otherwise `definition_transport` is "
+                "`too_large`."
+            )
+        ),
+    ] = False,
 ) -> WorkflowMetadataResponse:
-    """Get metadata for a specific workflow.
+    """Get a workflow's metadata and its full draft for editing.
 
-    Args:
-        workspace_id: The workspace ID.
-        workflow_id: The workflow ID (short or full format).
-        include_definition_yaml: When true, include inline YAML if small enough.
-
-    Returns JSON with workflow metadata. Use include_definition_yaml for small
-    inline YAML payloads or draft_document with edit_workflow for targeted edits.
+    `draft_document` holds `metadata`, `definition` (entrypoint, actions,
+    config, returns), `layout`, `schedules`, and `case_trigger`; these are the
+    roots of `edit_workflow` patch paths, and `draft_revision` is its
+    `base_revision`. On large workflows prefer `list_workflow_actions` and
+    `get_workflow_action`, which return the same revision without every
+    action's `args`. `version` is the latest published version, null if never
+    published.
     """
 
     try:
@@ -4449,7 +3925,7 @@ async def get_workflow(
         async with WorkflowsManagementService.with_session(role=role) as svc:
             workflow = await svc.get_workflow(workflow_id)
             if not workflow:
-                raise ToolError(f"Workflow {workflow_id} not found")
+                raise ToolError(_workflow_not_found_message(workflow_id))
             draft_document = build_workflow_edit_document(workflow)
             payload = WorkflowMetadataResponse(
                 id=WorkflowUUID.new(workflow.id),
@@ -4505,32 +3981,23 @@ async def _load_workflow_edit_document(
     async with WorkflowsManagementService.with_session(role=role) as svc:
         workflow = await svc.get_workflow(wf_id)
         if not workflow:
-            raise ToolError(f"Workflow {wf_id} not found")
+            raise ToolError(_workflow_not_found_message(wf_id))
         return wf_id, build_workflow_edit_document(workflow)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_workflow_actions(
     workspace_id: uuid.UUID,
     workflow_id: MCPWorkflowUUID,
 ) -> WorkflowActionListResponse:
-    """List the actions in a draft workflow as a compact index-and-ref table.
+    """List a draft workflow's actions as compact rows without `args`.
 
-    Use this instead of `get_workflow` when you only need to know which actions
-    exist, their order, their `depends_on` wiring, or the current array index
-    of a ref for `edit_workflow`. It returns one small row per action and no
-    `args`, so it stays cheap on large workflows. Follow up with
-    `get_workflow_action` to read one action in full, or `get_workflow` when
-    you need the whole `draft_document`.
-
-    Args:
-        workspace_id: The workspace ID.
-        workflow_id: The workflow ID (short or full format).
-
-    Returns JSON with `draft_revision` (usable as `base_revision` for
-    `edit_workflow`), the definition `entrypoint`, and `actions`, each with
-    `index`, `ref`, `action`, `depends_on`, `has_run_if`, `has_for_each`,
-    `environment`, and `locked_execution_id`, in the order they appear in `draft_document.definition.actions`.
+    Use this instead of `get_workflow` to see which actions exist, their
+    `depends_on` wiring, and each ref's array `index`; it stays small on large
+    workflows. Also returns the `draft_revision` for `edit_workflow` and the
+    definition `entrypoint` (`ref`, `expects`). Read one action in full with
+    `get_workflow_action`. `locked_execution_id` is set when the action is
+    pinned to a past run's result (see `lock_workflow_action`).
     """
 
     try:
@@ -4543,7 +4010,6 @@ async def list_workflow_actions(
             if action.locked_execution_id
         }
         return WorkflowActionListResponse(
-            workflow_id=str(wf_id),
             draft_revision=compute_workflow_edit_revision(document),
             entrypoint=document.definition.entrypoint,
             actions=[
@@ -4571,38 +4037,29 @@ async def list_workflow_actions(
         raise ToolError(f"Failed to list workflow actions: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def get_workflow_graph(
     workspace_id: uuid.UUID,
     workflow_id: MCPWorkflowUUID,
 ) -> WorkflowGraphResponse:
-    """Get a draft workflow's control flow as a compact Mermaid flowchart.
+    """Get a draft workflow's control flow as a Mermaid flowchart with gating.
 
     Call this before adding or editing any `run_if`, `depends_on`, or
     `join_strategy`. Each node shows the action ref, action type, `for_each`,
-    `join: any`, and its `run_if`; error-path edges are dotted. No `args` are
+    `join: any`, and `run_if`; error-path edges are dotted. No `args` are
     returned.
 
-    Use `gated_by` to see which upstream conditions already guard an action:
-    a skipped ancestor skips everything below it on the success path, so do
-    not restate those conditions in a downstream `run_if`. `join: any` means
-    any: it runs once one parent succeeds, even if another parent was skipped,
-    so its `gated_by` keeps only conditions on every path into it.
-
-    Args:
-        workspace_id: The workspace ID.
-        workflow_id: The workflow ID (short or full format).
-
-    Returns JSON with `draft_revision`, `mermaid` (a `flowchart TD` diagram),
-    and `actions`, each with `ref`, `depends_on`, `run_if`, `join_strategy`,
-    and `gated_by`.
+    `gated_by` lists the upstream refs whose `run_if` already guards an
+    action: a skipped ancestor skips everything below it on the success path,
+    so do not restate those conditions in a downstream `run_if`. A `join: any`
+    action runs once one parent succeeds, even if another was skipped, so its
+    `gated_by` keeps only conditions on every path into it.
     """
 
     try:
         wf_id, document = await _load_workflow_edit_document(workspace_id, workflow_id)
         mermaid, graph_actions = build_workflow_graph(document.definition.actions)
         return WorkflowGraphResponse(
-            workflow_id=str(wf_id),
             draft_revision=compute_workflow_edit_revision(document),
             mermaid=mermaid,
             actions=graph_actions,
@@ -4618,28 +4075,21 @@ async def get_workflow_graph(
         raise ToolError(f"Failed to get workflow graph: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def get_workflow_action(
     workspace_id: uuid.UUID,
     workflow_id: MCPWorkflowUUID,
-    ref: str,
+    ref: Annotated[
+        str, Field(description="Action ref, as listed by list_workflow_actions.")
+    ],
 ) -> WorkflowActionDetailResponse:
-    """Get one action from a draft workflow by its `ref`.
+    """Get one action of a draft workflow in full, by its `ref`.
 
-    Use this instead of `get_workflow` when you need the full definition of a
-    single action (its `args`, `run_if`, `for_each`, retry policy, and so on)
-    without loading the whole `draft_document`. Pair it with
-    `list_workflow_actions` to discover refs. Edit the action afterwards with
-    `edit_workflow` using `/definition/actions/@<ref>/...` paths.
-
-    Args:
-        workspace_id: The workspace ID.
-        workflow_id: The workflow ID (short or full format).
-        ref: The action `ref` (for example `build_alert`).
-
-    Returns JSON with `draft_revision`, the action's current `index` in
-    `draft_document.definition.actions`, the full `action` object, and its
-    `layout` entry (or null when the action has no layout position).
+    Use this instead of `get_workflow` to read a single action's `args`,
+    `run_if`, `for_each`, retry policy, and other settings. Edit it afterwards
+    with `edit_workflow` paths under `/definition/actions/@<ref>`, passing the
+    returned `draft_revision`. `index` is the action's position in
+    `definition.actions`; `layout` is its canvas position, or null.
     """
 
     try:
@@ -4657,7 +4107,6 @@ async def get_workflow_action(
             None,
         )
         return WorkflowActionDetailResponse(
-            workflow_id=str(wf_id),
             draft_revision=compute_workflow_edit_revision(document),
             index=index,
             action=action,
@@ -4674,89 +4123,95 @@ async def get_workflow_action(
         raise ToolError(f"Failed to get workflow action: {e}") from None
 
 
-@mcp.tool()
+# Hand-written schema: the generated one inlines recursive JSON value `$defs`.
+_WorkflowPatchOp = Annotated[
+    JsonPatchOperation,
+    WithJsonSchema(
+        {
+            "type": "object",
+            "properties": {
+                "op": {"enum": ["add", "remove", "replace", "move", "copy", "test"]},
+                "path": {"type": "string"},
+                "from": {"type": "string", "description": "For move and copy."},
+                "value": {"description": "For add, replace and test."},
+            },
+            "required": ["op", "path"],
+            "additionalProperties": False,
+        }
+    ),
+]
+
+
+class WorkflowEditToolResponse(BaseModel):
+    # Result of ``edit_workflow``.
+    draft_revision: str
+    applied: bool
+    actions: list[WorkflowActionIndexEntry]
+
+
+@mcp.tool(annotations=_DESTRUCTIVE)
 async def edit_workflow(
     workspace_id: uuid.UUID,
     workflow_id: MCPWorkflowUUID,
-    base_revision: str,
-    patch_ops: list[JsonPatchOperation],
-    validate_only: bool = False,
-) -> WorkflowEditResponse:
-    """Edit a draft workflow using RFC 6902 JSON Patch.
+    base_revision: Annotated[
+        str,
+        Field(
+            description=(
+                "`draft_revision` from get_workflow, list_workflow_actions, "
+                "get_workflow_action, or the previous applied edit_workflow."
+            )
+        ),
+    ],
+    patch_ops: Annotated[
+        list[_WorkflowPatchOp],
+        Field(description="Applied in order; the patch succeeds or fails as a whole."),
+    ],
+    validate_only: Annotated[
+        bool,
+        Field(
+            description=(
+                "Validate without saving. For nontrivial patches call with "
+                "true first, then repeat the same patch and `base_revision` "
+                "with false."
+            )
+        ),
+    ] = False,
+) -> WorkflowEditToolResponse:
+    """Edit a draft workflow with RFC 6902 JSON Patch operations.
 
-    Prefer this tool over `update_workflow` for focused edits to an existing
-    workflow. If the latest `draft_document` and `draft_revision` are already in
-    the context window, reuse them and build the smallest patch that changes the
-    intended fields. Call `get_workflow` only when the latest draft is missing,
-    stale, or a revision conflict says the draft changed.
+    The tool for targeted changes to an existing workflow: actions, wiring,
+    metadata, schedules, case trigger. Use `update_workflow` only to replace
+    whole sections from YAML. Reuse a `draft_document` and `draft_revision`
+    already in context and send the smallest patch.
 
-    Patch paths are rooted at `draft_document`, so action edits use
-    `/definition/actions/...`, not `/actions/...`.
+    Paths are rooted at the `draft_document` from `get_workflow`, so actions
+    live under `/definition/actions`, not `/actions`. Address actions by ref,
+    not index: `/definition/actions/@<ref>` (with any suffix) and
+    `/layout/actions/@<ref>` resolve to the current index as each op runs.
+    `add` to `/definition/actions/@<ref>` appends a new action (the value's
+    `ref` must match) and `remove` deletes it. An unknown ref fails the patch
+    and names the known refs. Numeric indexes and `/-` follow RFC 6902, but
+    actions are re-sorted by ref on save.
 
-    Address actions by ref, not index: `/definition/actions/@<ref>` (with any
-    suffix, e.g. `/definition/actions/@build_alert/args/url`) and
-    `/layout/actions/@<ref>` resolve to the action's current index when each
-    op runs, so you never need to `test` an index first or track how earlier
-    ops shifted the array. `add` to `/definition/actions/@<ref>` appends a new
-    action when the ref does not exist yet (the value's `ref` must match);
-    `remove` on `/definition/actions/@<ref>` deletes that action. An unknown
-    ref fails the whole patch and names the known refs. Numeric paths
-    (`/definition/actions/N/...`) still work with RFC 6902 array rules (`/-`
-    appends, indexes shift after array edits), but the server re-sorts
-    actions by ref on save, so prefer `@<ref>`.
-
-    Args:
-        workspace_id: The workspace ID.
-        workflow_id: The workflow ID.
-        base_revision: `draft_revision` the patch is built against. Every
-            successful write returns a new `draft_revision`; use it as the next
-            `base_revision`, or refetch with `get_workflow`.
-        patch_ops: RFC 6902 operations applied sequentially.
-        validate_only: For nontrivial patches, call once with `true`, then
-            repeat the same patch with `false` and the same `base_revision`.
-
-    Use `update_workflow` without `definition_yaml` for metadata-only updates.
-    Use inline YAML on `create_workflow`/`update_workflow` only for creation or
-    intentional bulk replacement.
-
-    Example request:
+    Example:
 
     ```json
-    {
-      "base_revision": "<draft_revision from get_workflow>",
-      "validate_only": true,
-      "patch_ops": [
-        {
-          "op": "replace",
-          "path": "/definition/actions/@run_script/args/script",
-          "value": "def main(): return {'ok': True}"
-        },
-        {
-          "op": "add",
-          "path": "/definition/actions/@notify_owner",
-          "value": {
-            "ref": "notify_owner",
-            "action": "core.http_request",
-            "description": "Notify the event owner",
-            "depends_on": ["parse_event"],
-            "args": {
-              "method": "POST",
-              "url": "https://api.example.com/notify",
-              "payload": {"owner": "${{ ACTIONS.parse_event.result.owner }}"}
-            }
-          }
-        }
-      ]
-    }
+    {"patch_ops": [
+      {"op": "replace", "path": "/definition/actions/@run_script/args/script",
+       "value": "def main(): return {'ok': True}"},
+      {"op": "add", "path": "/definition/actions/@notify_owner",
+       "value": {"ref": "notify_owner", "action": "core.http_request",
+                 "depends_on": ["parse_event"],
+                 "args": {"method": "POST", "url": "https://api.example.com/notify"}}}
+    ]}
     ```
 
-    The server re-runs auto-layout whenever a patch adds actions or changes
-    any `depends_on`, so do not patch `/layout` alongside graph edits. A
-    patch that only touches `/layout` is applied as given.
-
-    Returns JSON with the workflow id, the new `draft_revision`, and `actions`
-    (`[{index, ref}]`) as stored after the patch and the server's re-sort, so
-    numeric paths in a follow-up patch can be built without refetching.
+    The canvas is laid out again whenever a patch adds actions or changes any
+    `depends_on`, so do not patch `/layout` alongside graph edits. A stale
+    `base_revision` fails with a conflict carrying `current_revision`; refetch
+    and rebuild the patch. Returns the resulting `draft_revision`, `applied`
+    (false for `validate_only`, when nothing was saved), and `actions` in
+    stored order. Requires the `workflow:update` scope.
     """
 
     try:
@@ -4776,7 +4231,7 @@ async def edit_workflow(
             await _ensure_workflow_unmanaged(svc.session, workspace_id, wf_id)
             workflow = await svc.get_workflow(wf_id, for_update=True)
             if workflow is None:
-                raise ToolError(f"Workflow {workflow_id} not found")
+                raise ToolError(_workflow_not_found_message(wf_id))
 
             draft_document = build_workflow_edit_document(workflow)
             current_revision = compute_workflow_edit_revision(draft_document)
@@ -4785,7 +4240,11 @@ async def edit_workflow(
                     {
                         "type": "conflict",
                         "status": "conflict",
-                        "message": "Draft revision mismatch",
+                        "message": (
+                            "Draft revision mismatch: the draft changed since "
+                            "base_revision. Refetch it with get_workflow and "
+                            "rebuild the patch."
+                        ),
                         "current_revision": current_revision,
                     }
                 )
@@ -4815,11 +4274,8 @@ async def edit_workflow(
             )
 
             if request.validate_only:
-                return WorkflowEditResponse(
-                    message=f"Workflow {workflow_id} patch is valid",
-                    workflow_id=str(workflow.id),
-                    valid=True,
-                    validate_only=True,
+                return WorkflowEditToolResponse(
+                    applied=False,
                     draft_revision=compute_workflow_edit_revision(
                         normalize_workflow_edit_document_for_persisted_revision(
                             updated_document
@@ -4844,9 +4300,8 @@ async def edit_workflow(
                 ["actions", "schedules", "case_trigger"],
             )
             refreshed_document = build_workflow_edit_document(workflow)
-            return WorkflowEditResponse(
-                message=f"Workflow {workflow_id} updated successfully",
-                workflow_id=str(workflow.id),
+            return WorkflowEditToolResponse(
+                applied=True,
                 draft_revision=compute_workflow_edit_revision(refreshed_document),
                 actions=_action_index_entries(refreshed_document),
             )
@@ -4864,40 +4319,57 @@ async def edit_workflow(
         raise ToolError(f"Failed to edit workflow: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_DESTRUCTIVE)
 async def update_workflow(
     workspace_id: uuid.UUID,
     workflow_id: MCPWorkflowUUID,
-    title: str | None = None,
-    description: str | None = None,
-    status: str | None = None,
-    alias: str | None = None,
-    error_handler: str | None = None,
-    definition_yaml: str | None = None,
-    update_mode: Literal["replace", "patch"] = "patch",
+    title: Annotated[str | None, Field(description="3-100 characters.")] = None,
+    description: Annotated[
+        str | None, Field(description="Up to 1000 characters.")
+    ] = None,
+    status: Literal["online", "offline"] | None = None,
+    alias: Annotated[
+        str | None,
+        Field(description='Unique name other workflows call it by; "" clears it.'),
+    ] = None,
+    error_handler: Annotated[
+        str | None,
+        Field(
+            description=(
+                'Alias or ID of the workflow to run when this one fails; "" clears it.'
+            )
+        ),
+    ] = None,
+    definition_yaml: Annotated[
+        str | None,
+        Field(
+            description=(
+                "Workflow YAML with any of the top-level sections "
+                "`definition`, `layout`, `schedules`, `case_trigger`. Must fit "
+                "the MCP input size limit."
+            )
+        ),
+    ] = None,
+    update_mode: Annotated[
+        Literal["replace", "patch"],
+        Field(
+            description=(
+                "How a `case_trigger` section is applied: `patch` merges the "
+                "given fields, `replace` overwrites the whole trigger config."
+            )
+        ),
+    ] = "patch",
 ) -> WorkflowUpdateResponse:
-    """Update workflow metadata and optional inline YAML.
+    """Update workflow metadata, or overwrite draft sections from inline YAML.
 
-    This tool does not accept `patch_ops`. Use `edit_workflow` for RFC 6902
-    draft patches with a `base_revision`.
+    Omitted arguments are unchanged. Each `definition`, `layout`, or
+    `schedules` section present in `definition_yaml` replaces that whole
+    section of the draft, so prefer `edit_workflow` for targeted changes; it
+    is revision-checked and this tool is not. When `definition` adds actions
+    or changes any `depends_on`, the canvas is laid out again and a supplied
+    `layout` is ignored; otherwise a supplied `layout` is applied.
 
-    Args:
-        workspace_id: The workspace ID.
-        workflow_id: The workflow ID.
-        title: New title (3-100 characters, optional).
-        description: New description (optional).
-        status: New status - "online" or "offline" (optional).
-        alias: New alias for the workflow (optional).
-        error_handler: Error handler workflow alias (optional).
-        definition_yaml: Optional inline workflow YAML up to the MCP input limit.
-        update_mode: "patch" to update provided YAML sections, or "replace" to
-            replace provided YAML state sections.
-
-    When `definition` adds actions or changes any `depends_on`, the canvas is
-    auto-formatted and any supplied `layout` positions are ignored. Otherwise a
-    supplied `layout` is applied, and without one current positions are kept.
-
-    Returns a confirmation message.
+    Returns `mode`: `metadata` when no YAML was given, else the `update_mode`.
     """
 
     try:
@@ -4914,8 +4386,6 @@ async def update_workflow(
             update_kwargs["alias"] = alias
         if error_handler is not None:
             update_kwargs["error_handler"] = error_handler
-        if update_mode not in {"replace", "patch"}:
-            raise ToolError("update_mode must be 'replace' or 'patch'")
         if definition_yaml is not None:
             _ensure_inline_workflow_yaml_size(definition_yaml)
         update_params = WorkflowUpdate(**update_kwargs)
@@ -4928,7 +4398,7 @@ async def update_workflow(
             await _ensure_workflow_unmanaged(svc.session, workspace_id, workflow_id)
             workflow = await svc.get_workflow(workflow_id, for_update=True)
             if workflow is None:
-                raise ToolError(f"Workflow {workflow_id} not found")
+                raise ToolError(_workflow_not_found_message(workflow_id))
             await _apply_workflow_yaml_update(
                 role=role,
                 service=svc,
@@ -4939,11 +4409,9 @@ async def update_workflow(
                 definition_yaml=definition_yaml,
                 update_mode=update_mode,
             )
-            mode = update_mode if definition_yaml is not None else "metadata"
-
             return WorkflowUpdateResponse(
-                message=f"Workflow {workflow_id} updated successfully",
-                mode=mode,
+                id=workflow_id,
+                mode=update_mode if definition_yaml is not None else "metadata",
             )
     except WorkflowEditError as e:
         raise _workflow_edit_error_to_tool_error(e) from e
@@ -4956,15 +4424,24 @@ async def update_workflow(
         raise ToolError(f"Failed to update workflow: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_workflows(
     workspace_id: uuid.UUID,
-    status: str | None = None,
-    limit: int = 50,
-    search: str | None = None,
-    cursor: str | None = None,
+    status: Literal["online", "offline"] | None = None,
+    limit: Annotated[int, Field(description="Page size, at most 200.")] = 50,
+    search: Annotated[
+        str | None, Field(description="Substring of the title or description.")
+    ] = None,
+    cursor: Annotated[
+        str | None, Field(description="`next_cursor` from a previous call.")
+    ] = None,
 ) -> MCPPaginatedResponse[WorkflowSummaryResponse]:
-    """List workflows in a workspace."""
+    """List or search the workflows in a workspace, as summaries.
+
+    Use `list_workflow_tree` to browse by folder and `get_workflow` for one
+    workflow's draft. `version` is the latest published version and null when
+    the workflow was never published.
+    """
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -5002,30 +4479,38 @@ async def list_workflows(
         raise ToolError(f"Failed to list workflows: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_workflow_tree(
     workspace_id: uuid.UUID,
-    path: str = "/",
-    depth: int = 1,
-    include_workflows: bool = True,
-    limit: int = config.TRACECAT__LIMIT_DEFAULT,
-    cursor: str | None = None,
+    path: Annotated[
+        str, Field(description='Absolute folder path to list from, e.g. "/security/".')
+    ] = "/",
+    depth: Annotated[
+        int,
+        Field(description="Folder levels to descend: 1 is direct children, 0 is all."),
+    ] = 1,
+    include_workflows: Annotated[
+        bool, Field(description="False returns folders only.")
+    ] = True,
+    limit: Annotated[int, Field(description="Page size, at most 200.")] = (
+        config.TRACECAT__LIMIT_DEFAULT
+    ),
+    cursor: Annotated[
+        str | None, Field(description="`next_cursor` from a previous call.")
+    ] = None,
 ) -> WorkflowTreeResponse:
-    """List workflow folders and workflows under a path.
+    """List workflow folders and the workflows in them, as a flat list.
 
-    Args:
-        workspace_id: The workspace ID.
-        path: Folder path to list from. Use "/" for the workspace root.
-        depth: Number of folder levels to traverse. Use 1 for direct children
-            only. Use 0 for unlimited depth.
-        include_workflows: Whether to include workflows alongside folders.
-
-    Returns JSON with the normalized root path and a flat list of items.
+    Use this to browse by folder or find folder paths for the folder tools;
+    use `list_workflows` to search across the workspace. Items are in
+    breadth-first order; each has a `type` of `folder` (with its `path`) or
+    `workflow` (with the `folder_path` that contains it) and a `depth`
+    counted from `path`.
     """
 
     try:
         if depth < 0:
-            raise ToolError("depth must be >= 0")
+            raise ToolError("depth must be >= 0 (0 lists every level)")
 
         _, role = await _resolve_workspace_role(workspace_id)
         root_path = _normalize_folder_path_arg(path)
@@ -5074,8 +4559,6 @@ async def list_workflow_tree(
             prev_cursor=page.prev_cursor,
             has_more=page.has_more,
             has_previous=page.has_previous,
-            root_path=root_path,
-            depth="unlimited" if depth == 0 else depth,
         )
     except ToolError:
         raise
@@ -5094,20 +4577,21 @@ async def list_workflow_tree(
         raise ToolError(f"Failed to list workflow tree: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def create_workflow_folder(
     workspace_id: uuid.UUID,
-    path: str,
-    parents: bool = False,
+    path: Annotated[
+        str, Field(description='Absolute folder path, e.g. "/security/triage/".')
+    ],
+    parents: Annotated[
+        bool, Field(description="Also create missing parent folders.")
+    ] = False,
 ) -> WorkflowFolderCreatedResponse:
-    """Create a workflow folder by absolute path.
+    """Create a workflow folder at an absolute path.
 
-    Args:
-        workspace_id: The workspace ID.
-        path: Absolute folder path to create, e.g. "/security/detections/".
-        parents: When true, create missing parent folders as needed.
-
-    Returns JSON describing the resulting folder and any created paths.
+    Safe to repeat: an existing folder is returned with `already_existed` true.
+    Without `parents` the parent folder must already exist. Put workflows in
+    the folder with `move_workflows`. Requires the `workflow:create` scope.
     """
 
     try:
@@ -5149,8 +4633,8 @@ async def create_workflow_folder(
                     raise ToolError(f"Failed to create folder {normalized_path}")
 
             return WorkflowFolderCreatedResponse(
-                path=normalized_path,
                 folder_id=folder.id,
+                path=normalized_path,
                 created_paths=created_paths,
                 already_existed=not created_paths,
             )
@@ -5171,22 +4655,29 @@ async def create_workflow_folder(
         raise ToolError(f"Failed to create workflow folder: {e}") from None
 
 
-@mcp.tool()
+def _workflow_folder_not_found_message(path: str) -> str:
+    return f"Folder {path} not found. Use list_workflow_tree to find folder paths."
+
+
+class WorkflowFolderResponse(BaseModel):
+    # A workflow folder after a rename, move or delete.
+    folder_id: uuid.UUID
+    path: str
+
+
+@mcp.tool(annotations=_IDEMPOTENT)
 async def rename_workflow_folder(
     workspace_id: uuid.UUID,
-    path: str,
-    new_name: str,
-) -> FolderOperationResponse:
-    """Rename a workflow folder by absolute path.
+    path: Annotated[
+        str, Field(description='Absolute folder path, e.g. "/security/triage/".')
+    ],
+    new_name: Annotated[str, Field(description='Must not contain "/".')],
+) -> WorkflowFolderResponse:
+    """Rename a workflow folder in place.
 
-    The folder keeps its position; its path and every descendant path change.
-
-    Args:
-        workspace_id: The workspace ID.
-        path: Absolute folder path, e.g. "/security/triage/".
-        new_name: New folder name. Must not contain "/".
-
-    Returns JSON with the folder ID and its new path.
+    The paths of the folder and of everything inside it change; the new `path`
+    is returned. Use `move_workflow_folder` to change its parent. Requires the
+    `workflow:update` scope.
     """
 
     try:
@@ -5196,13 +4687,9 @@ async def rename_workflow_folder(
         async with WorkflowFolderService.with_session(role=role) as svc:
             folder = await svc.get_folder_by_path(normalized_path)
             if folder is None:
-                raise ToolError(f"Folder {normalized_path} not found")
+                raise ToolError(_workflow_folder_not_found_message(normalized_path))
             renamed = await svc.rename_folder(folder.id, new_name)
-            return FolderOperationResponse(
-                folder_id=renamed.id,
-                path=renamed.path,
-                message=f"Workflow folder {normalized_path} renamed to {renamed.path}",
-            )
+            return WorkflowFolderResponse(folder_id=renamed.id, path=renamed.path)
     except ToolError:
         raise
     except ScopeDeniedError as e:
@@ -5220,23 +4707,20 @@ async def rename_workflow_folder(
         raise ToolError(f"Failed to rename workflow folder: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def move_workflow_folder(
     workspace_id: uuid.UUID,
-    path: str,
-    destination_parent_path: str = "/",
-) -> FolderOperationResponse:
-    """Move a workflow folder under a new parent path.
+    path: Annotated[
+        str, Field(description='Absolute folder path, e.g. "/security/triage/".')
+    ],
+    destination_parent_path: Annotated[
+        str, Field(description='Existing folder to move it under; "/" is the root.')
+    ] = "/",
+) -> WorkflowFolderResponse:
+    """Move a workflow folder, with its subfolders and workflows, under a new parent.
 
-    The folder's subfolders and workflows move with it.
-
-    Args:
-        workspace_id: The workspace ID.
-        path: Absolute path of the folder to move, e.g. "/security/triage/".
-        destination_parent_path: Absolute path of the new parent folder, or "/"
-            for the workspace root.
-
-    Returns JSON with the folder ID and its new path.
+    Returns the folder's new `path`. Use `rename_workflow_folder` to change
+    its name. Requires the `workflow:update` scope.
     """
 
     try:
@@ -5247,24 +4731,19 @@ async def move_workflow_folder(
         async with WorkflowFolderService.with_session(role=role) as svc:
             folder = await svc.get_folder_by_path(normalized_path)
             if folder is None:
-                raise ToolError(f"Folder {normalized_path} not found")
+                raise ToolError(_workflow_folder_not_found_message(normalized_path))
 
             new_parent_id = None
             if normalized_parent_path != "/":
                 parent_folder = await svc.get_folder_by_path(normalized_parent_path)
                 if parent_folder is None:
-                    raise ToolError(f"Folder {normalized_parent_path} not found")
+                    raise ToolError(
+                        _workflow_folder_not_found_message(normalized_parent_path)
+                    )
                 new_parent_id = parent_folder.id
 
             moved = await svc.move_folder(folder.id, new_parent_id)
-            return FolderOperationResponse(
-                folder_id=moved.id,
-                path=moved.path,
-                message=(
-                    f"Workflow folder {normalized_path} moved under "
-                    f"{normalized_parent_path}"
-                ),
-            )
+            return WorkflowFolderResponse(folder_id=moved.id, path=moved.path)
     except ToolError:
         raise
     except ScopeDeniedError as e:
@@ -5282,22 +4761,26 @@ async def move_workflow_folder(
         raise ToolError(f"Failed to move workflow folder: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_DESTRUCTIVE)
 async def delete_workflow_folder(
     workspace_id: uuid.UUID,
-    path: str,
-    recursive: bool = False,
-) -> FolderDeleteResponse:
-    """Delete a workflow folder by absolute path.
+    path: Annotated[
+        str, Field(description='Absolute folder path, e.g. "/security/triage/".')
+    ],
+    recursive: Annotated[
+        bool,
+        Field(
+            description=(
+                "Also delete subfolders, moving their workflows to the "
+                "workspace root. When false the folder must be empty."
+            )
+        ),
+    ] = False,
+) -> WorkflowFolderResponse:
+    """Delete a workflow folder. Workflows are never deleted.
 
-    Args:
-        workspace_id: The workspace ID.
-        path: Absolute folder path, e.g. "/security/triage/".
-        recursive: When false, the folder must be empty. When true, subfolders
-            are deleted and their workflows move to the workspace root.
-            Workflows are never deleted.
-
-    Returns JSON with the deleted folder's ID and path.
+    Returns the deleted folder's ID and path. Requires the `workflow:delete`
+    scope.
     """
 
     try:
@@ -5307,15 +4790,10 @@ async def delete_workflow_folder(
         async with WorkflowFolderService.with_session(role=role) as svc:
             folder = await svc.get_folder_by_path(normalized_path)
             if folder is None:
-                raise ToolError(f"Folder {normalized_path} not found")
+                raise ToolError(_workflow_folder_not_found_message(normalized_path))
             folder_id = folder.id
             await svc.delete_folder(folder_id, recursive=recursive)
-            return FolderDeleteResponse(
-                folder_id=folder_id,
-                path=normalized_path,
-                recursive=recursive,
-                message=f"Workflow folder {normalized_path} deleted",
-            )
+            return WorkflowFolderResponse(folder_id=folder_id, path=normalized_path)
     except ToolError:
         raise
     except ScopeDeniedError as e:
@@ -5333,25 +4811,26 @@ async def delete_workflow_folder(
         raise ToolError(f"Failed to delete workflow folder: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def move_workflows(
     workspace_id: uuid.UUID,
-    workflow_ids: list[str],
-    destination_path: str = "/",
-    dry_run: bool = False,
+    workflow_ids: Annotated[
+        list[str], Field(description="Workflow UUIDs or short workflow IDs.")
+    ],
+    destination_path: Annotated[
+        str, Field(description='Existing folder path; "/" is the workspace root.')
+    ] = "/",
+    dry_run: Annotated[
+        bool, Field(description="Report what would move without moving anything.")
+    ] = False,
 ) -> WorkflowMoveResponse:
-    """Move workflows into or out of a folder.
+    """Move workflows into a folder, or to the workspace root.
 
-    This tool is best-effort and non-atomic. If one workflow fails to move,
-    the remaining workflow moves still proceed.
-
-    Args:
-        workspace_id: The workspace ID.
-        workflow_ids: Workflow IDs in short or full format.
-        destination_path: Destination folder path, or "/" for root.
-        dry_run: When true, validate and report the move without mutating state.
-
-    Returns JSON with moved workflows and per-workflow errors.
+    Best-effort, not atomic: a workflow that cannot move is reported in
+    `errors` and the rest still move. `moved_workflows` lists what moved; with
+    `dry_run` nothing moves and `movable_workflows` lists what would. Create
+    the folder first with `create_workflow_folder`. Requires the
+    `workflow:update` scope.
     """
 
     try:
@@ -5366,7 +4845,9 @@ async def move_workflows(
             if normalized_destination != "/":
                 folder = await folder_svc.get_folder_by_path(normalized_destination)
                 if folder is None:
-                    raise ToolError(f"Folder {normalized_destination} not found")
+                    raise ToolError(
+                        _workflow_folder_not_found_message(normalized_destination)
+                    )
 
             errors: list[WorkflowMoveError] = []
             requested_uuids: list[tuple[str, WorkflowUUID]] = []
@@ -5402,13 +4883,7 @@ async def move_workflows(
                 )
 
             if dry_run:
-                return WorkflowMoveResponse(
-                    destination_path=normalized_destination,
-                    requested_count=len(workflow_ids),
-                    movable_count=len(validated),
-                    movable_workflows=validated,
-                    errors=errors,
-                )
+                return WorkflowMoveResponse(movable_workflows=validated, errors=errors)
 
             moved: list[WorkflowMoveItem] = []
             for workflow_info in validated:
@@ -5429,18 +4904,12 @@ async def move_workflows(
                             ) from None
                     errors.append(
                         WorkflowMoveError(
-                            workflow_id=workflow_info.workflow_id,
+                            workflow_id=str(workflow_info.workflow_id),
                             error=str(e),
                         )
                     )
 
-            return WorkflowMoveResponse(
-                destination_path=normalized_destination,
-                requested_count=len(workflow_ids),
-                moved_count=len(moved),
-                moved_workflows=moved,
-                errors=errors,
-            )
+            return WorkflowMoveResponse(moved_workflows=moved, errors=errors)
     except ToolError:
         raise
     except ScopeDeniedError as e:
@@ -5458,45 +4927,40 @@ async def move_workflows(
         raise ToolError(f"Failed to move workflows: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_actions(
     workspace_id: uuid.UUID,
-    query: str | None = None,
-    namespace: str | None = None,
-    limit: int = 50,
-    cursor: str | None = None,
+    search: Annotated[
+        str | None,
+        Field(
+            description=(
+                "Literal substring of an action name or description; "
+                "not a multi-word keyword search."
+            )
+        ),
+    ] = None,
+    namespace: Annotated[
+        str | None,
+        Field(description="Namespace prefix such as `core`, `tools` or `ai`."),
+    ] = None,
+    limit: Annotated[int, Field(description="1-200.")] = 50,
+    cursor: Annotated[
+        str | None,
+        Field(
+            description=(
+                "`next_cursor` of the previous page; keep the other arguments "
+                "unchanged."
+            )
+        ),
+    ] = None,
 ) -> MCPPaginatedResponse[ActionDiscoveryResponse]:
-    """Search or browse available actions and return compact context metadata.
+    """Find workflow actions by `search` and/or `namespace`, or list them all.
 
-    Supports three usage modes:
-    - **Search**: provide a literal substring `query` to search by name/description
-      across all `namespaces`; this is not a multi-word keyword search.
-      Example: list_actions(workspace_id, query="message")
-    - **Browse by `namespace`**: provide `namespace` without `query` to list all actions
-      in a `namespace`. Example: list_actions(workspace_id, namespace="core")
-    - **Browse all**: omit both to list all available actions.
-
-    Common `namespaces`: `core`, `tools`, `ai`.
-    Exact namespace/name matches appear before prefix and description matches.
-    A missing first-page match does not mean the action is absent: continue with
-    `next_cursor` while `has_more` is true.
-
-    Args:
-        workspace_id: The workspace ID (from list_workspaces).
-        query: Optional search string to match against action names and descriptions.
-        namespace: Optional namespace prefix filter (e.g. "core").
-        limit: Maximum number of results (1-200, default 50).
-        cursor: Pass `next_cursor` to continue when `has_more` is true. Keep
-            the same query, namespace, and limit across pages.
-
-    Returns a paginated `items` array of objects with fields:
-    - action_name: Fully qualified name (e.g. "core.http_request")
-    - description: One-line description of the action
-    - configured: Whether required secrets are present in the workspace
-    - missing_requirements: List of missing secret names/keys (if any)
-    - optional_secrets: Credentials you *may* supply (e.g. mtls/ca_cert for
-      mTLS targets) but are not required to run the action. Their absence never
-      makes an action unconfigured.
+    Call `get_action` with an `action_name` for its argument schema. Exact name
+    matches come first, then prefix and description matches; a miss on the
+    first page does not mean the action is absent, so page while `has_more`.
+    `configured` is false when a required secret or OAuth integration is
+    missing (see `missing_requirements`); `optional_secrets` never affect it.
     """
 
     try:
@@ -5506,7 +4970,7 @@ async def list_actions(
         oauth_inventory = await load_oauth_inventory(role)
         async with RegistryActionsService.with_session(role=role) as svc:
             page = await list_action_entry_page(
-                svc, query=query, namespace=namespace, limit=limit, cursor=cursor
+                svc, query=search, namespace=namespace, limit=limit, cursor=cursor
             )
             items: list[ActionDiscoveryResponse] = []
             for entry, _ in page.entries:
@@ -5537,6 +5001,9 @@ async def list_actions(
                 has_more=page.has_more,
                 has_previous=page.has_previous,
             )
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except ValueError as e:
         raise ToolError(str(e)) from e
     except Exception as e:
@@ -5544,30 +5011,29 @@ async def list_actions(
         raise ToolError(f"Failed to list actions: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def sync_custom_registry(
-    org_id: uuid.UUID | None = None,
-    target_commit_sha: str | None = None,
+    org_id: Annotated[
+        uuid.UUID | None,
+        Field(
+            description=(
+                "Required when the connection covers several organizations; "
+                "use an `org_id` from `list_workspaces`."
+            )
+        ),
+    ] = None,
+    target_commit_sha: Annotated[
+        str | None,
+        Field(description="40-character commit SHA. Defaults to the remote HEAD."),
+    ] = None,
 ) -> CustomRegistrySyncResponse:
-    """Sync the organization's custom action registry from its remote git repository.
+    """Sync the organization's custom action registry from its git repository.
 
-    Pulls the latest code from the custom registry repo registered in the
-    caller's organization, builds a versioned tarball, and makes the synced
-    actions available to agents and workflows. Use this after pushing changes
-    to the custom integrations repo, or to roll forward/back to a specific
-    commit. Existing published workflows must be republished to
-    pick up newly synced action versions.
-
-    Args:
-        org_id: Organization ID to sync. Required when the connection covers
-            more than one organization; use the org_id values returned by
-            list_workspaces. May be omitted for single-org connections.
-        target_commit_sha: 40-character commit SHA to sync to. Defaults to
-            the remote's HEAD when omitted.
-
-    Returns JSON with `success`, `synced_at`, and a `results` array containing
-    the per-repository `repository_id`, `origin`, `version`, `commit_sha`,
-    `actions_count`, `forced`, and `error` (if the sync failed).
+    Use after pushing to the custom integrations repo, or to roll forward or
+    back to `target_commit_sha`. Builds a new registry version and makes its
+    actions available to workflows and agents; republish published workflows
+    to pick the new version up. Requires `org:registry:update`. A failed sync
+    returns `success: false` with the reason in `results[].error`.
     """
     try:
         role = await _resolve_org_role(org_id)
@@ -5590,7 +5056,11 @@ async def sync_custom_registry(
                 not in (DEFAULT_REGISTRY_ORIGIN, DEFAULT_LOCAL_REGISTRY_ORIGIN)
             ]
             if not repositories:
-                raise ToolError("No custom registry repository found")
+                raise ToolError(
+                    "No custom registry repository is configured for this "
+                    "organization; add its git URL in the organization "
+                    "registry settings first."
+                )
             if len(repositories) > 1:
                 raise ToolError("Expected exactly one custom registry repository")
 
@@ -5616,8 +5086,6 @@ async def sync_custom_registry(
                     synced_at=synced_at,
                     results=[
                         CustomRegistrySyncResult(
-                            success=False,
-                            synced_at=synced_at,
                             repository_id=repo.id,
                             origin=repo.origin,
                             forced=False,
@@ -5631,8 +5099,6 @@ async def sync_custom_registry(
                 synced_at=synced_at,
                 results=[
                     CustomRegistrySyncResult(
-                        success=response.success,
-                        synced_at=synced_at,
                         repository_id=response.repository_id,
                         origin=response.origin,
                         version=response.version,
@@ -5654,40 +5120,43 @@ async def sync_custom_registry(
         raise ToolError(f"Failed to sync custom registry: {e}") from None
 
 
-@mcp.tool()
+class MCPActionRequirement(BaseModel):
+    type: Literal["secret", "oauth"]
+    name: str
+    optional: bool
+    required_keys: list[str] | None = Field(default=None)
+    optional_keys: list[str] | None = Field(default=None)
+    provider_id: str | None = Field(default=None)
+    grant_type: str | None = Field(default=None)
+
+
+class MCPActionDetail(BaseModel):
+    action_name: str
+    description: str | None = Field(default=None)
+    configured: bool
+    missing_requirements: list[str] = Field(default_factory=list)
+    optional_secrets: list[str] = Field(default_factory=list)
+    parameters_json_schema: dict[str, Any]
+    required_secrets: list[MCPActionRequirement] = Field(default_factory=list)
+    examples: list[dict[str, Any]] = Field(default_factory=list)
+
+
+@mcp.tool(annotations=_READ_ONLY)
 async def get_action(
-    workspace_id: uuid.UUID, action_name: str
-) -> ActionContextResponse:
-    """Get full schema and configuration status for a single action.
+    workspace_id: uuid.UUID,
+    action_name: Annotated[
+        str,
+        Field(description="Fully qualified name, e.g. `core.http_request`."),
+    ],
+) -> MCPActionDetail:
+    """Get one action's argument schema, example args and credential status.
 
-    Use this after discovering an action via `list_actions` to get the complete
-    parameter schema needed to write the `args:` block in a workflow definition.
-
-    Example action names: "core.http_request", "core.script.run_python",
-    "core.transform.reshape".
-
-    For grouped counts and metrics in workflows, use
-    `core.cases.aggregate_cases` for cases or `core.table.aggregate_rows` for
-    table rows. Pass either action name to this tool to get its input schema.
-
-    Args:
-        workspace_id: The workspace ID (from list_workspaces).
-        action_name: Fully qualified action name (e.g. "core.http_request").
-
-    Returns JSON with fields:
-    - action_name: The action name
-    - description: What the action does
-    - parameters_json_schema: JSON Schema for the action's args (map these to the
-      YAML `args:` block in a workflow action definition)
-    - required_secrets: List of requirements the action needs. Workspace secrets
-      are {type: "secret", name, required_keys, optional_keys}; OAuth-backed
-      integrations are {type: "oauth", name, provider_id, grant_type}.
-    - configured: Whether all required secrets and OAuth integrations are present
-    - missing_requirements: List of missing secrets/keys or OAuth integrations
-    - optional_secrets: Credentials you *may* supply (e.g. mtls/ca_cert for mTLS
-      targets) but are not required to run the action; their absence never makes
-      an action unconfigured.
-    - examples: Example args payload based on the schema
+    Call before writing the action's `args:` in a workflow definition; find
+    names with `list_actions`. `required_secrets` entries have `type` `secret`
+    (workspace secret `name` with `required_keys`/`optional_keys`) or `oauth`
+    (integration `provider_id` and `grant_type`); `configured` is false when a
+    non-optional one is missing. For grouped counts use
+    `core.cases.aggregate_cases` or `core.table.aggregate_rows`.
     """
 
     try:
@@ -5697,7 +5166,10 @@ async def get_action(
         async with RegistryActionsService.with_session(role=role) as svc:
             indexed = await svc.get_action_from_index(action_name)
             if indexed is None:
-                raise ToolError(f"Action {action_name} not found")
+                raise ToolError(
+                    f"Action {action_name!r} not found. Search for the exact "
+                    "name with list_actions."
+                )
             tool = await create_tool_from_registry(action_name, indexed)
             secrets = svc.aggregate_secrets_from_manifest(indexed.manifest, action_name)
             requirements = secrets_to_requirements(secrets)
@@ -5705,11 +5177,14 @@ async def get_action(
                 requirements, workspace_inventory, oauth_inventory
             )
             schema = tool.parameters_json_schema
-            return ActionContextResponse(
+            return MCPActionDetail(
                 action_name=action_name,
                 description=tool.description,
                 parameters_json_schema=schema,
-                required_secrets=requirements,
+                required_secrets=[
+                    MCPActionRequirement.model_validate(requirement)
+                    for requirement in requirements
+                ],
                 configured=configured,
                 missing_requirements=missing,
                 optional_secrets=optional_secret_names(requirements),
@@ -5717,6 +5192,9 @@ async def get_action(
             )
     except ToolError:
         raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except ValueError as e:
         raise ToolError(str(e)) from e
     except Exception as e:
@@ -5724,20 +5202,17 @@ async def get_action(
         raise ToolError(f"Failed to get action: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def validate_workflow(
     workspace_id: uuid.UUID,
     workflow_id: MCPWorkflowUUID,
 ) -> ValidationResponse:
-    """Validate a workflow's draft state.
+    """Validate a workflow's draft without publishing or running it.
 
-    Checks that the workflow DSL is structurally sound and that arguments are valid.
-
-    Args:
-        workspace_id: The workspace ID.
-        workflow_id: The workflow ID.
-
-    Returns JSON with valid (bool) and any errors.
+    Checks the definition's structure, then action arguments, expressions and
+    secret references. Returns `valid` and `errors` (each has `type` and
+    `message`; argument errors add `details`). Run after editing a draft and
+    before `publish_workflow`, which repeats these checks.
     """
 
     try:
@@ -5771,6 +5246,9 @@ async def validate_workflow(
             return ValidationResponse(valid=True, errors=[])
     except ToolError:
         raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except ValueError as e:
         raise ToolError(str(e)) from e
     except BaseException as e:
@@ -5790,13 +5268,25 @@ async def validate_workflow(
         )
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ADDITIVE)
 async def prepare_template_file_upload(
     workspace_id: uuid.UUID,
-    relative_path: str,
+    relative_path: Annotated[
+        str,
+        Field(
+            description=(
+                "Relative path of the template file; must end in `.yaml` or `.yml`."
+            )
+        ),
+    ],
     ctx: Context | None = None,
 ) -> TemplateUploadPreparedResponse:
-    """Prepare a staged template YAML upload for remote `/mcp` clients."""
+    """Stage a template action YAML file for `validate_template_action`.
+
+    Remote (streamable HTTP) clients only. PUT the file to `upload_url` with
+    `Content-Type: application/yaml` before `expires_at`, then pass
+    `artifact_id` to `validate_template_action`.
+    """
 
     try:
         _require_remote_mcp_context(ctx, tool_name="prepare_template_file_upload")
@@ -5834,6 +5324,9 @@ async def prepare_template_file_upload(
         )
     except ToolError:
         raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except ValueError as exc:
         raise ToolError(str(exc)) from exc
     except Exception as exc:
@@ -5841,25 +5334,30 @@ async def prepare_template_file_upload(
         raise ToolError(f"Failed to prepare template file upload: {exc}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def validate_template_action(
     workspace_id: uuid.UUID,
-    artifact_id: uuid.UUID,
-    check_db: bool = False,
+    artifact_id: Annotated[
+        uuid.UUID,
+        Field(description="From `prepare_template_file_upload`, after the upload."),
+    ],
+    check_db: Annotated[
+        bool,
+        Field(
+            description=(
+                "Also resolve step actions that are not built in against the "
+                "synced registry in the database."
+            )
+        ),
+    ] = False,
     ctx: Context | None = None,
 ) -> TemplateValidationResponse:
-    """Validate a template action YAML file.
+    """Validate an uploaded template action YAML file without registering it.
 
-    Validates YAML parsing, template schema correctness, step action references,
-    argument schemas, and expression references.
-
-    Args:
-        workspace_id: The workspace ID.
-        artifact_id: Uploaded template artifact id for remote `/mcp` clients.
-        check_db: When True, also resolve missing actions from registry DB.
-            Defaults to False for local-only validation.
-
-    Returns JSON with valid (bool), action_name (if available), and any errors.
+    Checks YAML syntax, the template schema, step action references, argument
+    schemas and expressions. Returns `valid`, `action_name` and `errors`. The
+    upload is single-use: after a result, stage the fixed file again with
+    `prepare_template_file_upload`. Remote (streamable HTTP) clients only.
     """
 
     try:
@@ -5871,7 +5369,10 @@ async def validate_template_action(
             ctx=ctx,
         )
         if not await blob.file_exists(artifact.blob_key, _template_file_bucket()):
-            raise ToolError("Uploaded template file was not found in staged storage")
+            raise ToolError(
+                "Uploaded template file was not found in staged storage. PUT the "
+                "file to the upload_url from prepare_template_file_upload first."
+            )
         content = await blob.download_file(artifact.blob_key, _template_file_bucket())
         template_text, sha256 = _parse_uploaded_text_file(
             content,
@@ -5886,6 +5387,9 @@ async def validate_template_action(
         return result
     except ToolError:
         raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except ValueError as exc:
         raise ToolError(str(exc)) from exc
     except BaseException as exc:
@@ -5906,21 +5410,17 @@ async def validate_template_action(
         )
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ADDITIVE)
 async def publish_workflow(
     workspace_id: uuid.UUID,
     workflow_id: MCPWorkflowUUID,
 ) -> WorkflowPublishResponse:
-    """Publish (commit) a workflow, creating a new versioned definition.
+    """Publish a workflow's draft as a new numbered version.
 
-    This validates the workflow, freezes registry dependencies, and creates a
-    new workflow definition version.
-
-    Args:
-        workspace_id: The workspace ID.
-        workflow_id: The workflow ID.
-
-    Returns JSON with workflow_id, status, message, version, and any errors.
+    Validates the draft and pins the registry action versions it uses. On
+    `status: failure` nothing is published and `errors` lists what to fix.
+    Published runs (`run_workflow` with `use_draft=false`) use the new
+    `version`.
     """
 
     try:
@@ -5947,6 +5447,9 @@ async def publish_workflow(
         )
     except ToolError:
         raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except ValueError as e:
         raise ToolError(str(e)) from e
     except BaseException as e:
@@ -5958,33 +5461,44 @@ async def publish_workflow(
         raise ToolError(f"Failed to publish workflow: {msg}") from None
 
 
-@mcp.tool()
+class MCPWorkflowRunStarted(BaseModel):
+    workflow_id: WorkflowUUID
+    execution_id: str
+    message: str
+
+
+@mcp.tool(annotations=_EXECUTES)
 async def run_workflow(
     workspace_id: uuid.UUID,
     workflow_id: MCPWorkflowUUID,
-    inputs: dict[str, Any] | None = None,
-    use_draft: bool = True,
-    version: int | None = None,
-) -> WorkflowRunStartedResponse:
-    """Run a workflow from its draft state or a published definition.
+    inputs: Annotated[
+        dict[str, Any] | None,
+        Field(description="Trigger inputs, read as `TRIGGER` in expressions."),
+    ] = None,
+    use_draft: Annotated[
+        bool,
+        Field(
+            description=(
+                "True runs the current draft without publishing; false runs a "
+                "published version."
+            )
+        ),
+    ] = True,
+    version: Annotated[
+        int | None,
+        Field(
+            description=(
+                "Published version to run when `use_draft` is false; null runs "
+                "the latest. Ignored for draft runs."
+            )
+        ),
+    ] = None,
+) -> MCPWorkflowRunStarted:
+    """Start a workflow run and return its `execution_id` without waiting.
 
-    By default runs the current draft (unpublished edits) so changes can be
-    tested before publishing. Draft runs reuse the result of every locked
-    action (see `lock_workflow_action`) instead of running it. Set
-    ``use_draft=False`` to run a published version instead; published runs
-    ignore locks.
-
-    Args:
-        workspace_id: The workspace ID.
-        workflow_id: The workflow ID.
-        inputs: Optional trigger inputs object.
-        use_draft: When true (default), run the current draft graph without
-            publishing. When false, run a published definition (see ``version``).
-        version: Published definition version to run. Only applies when
-            ``use_draft`` is false; null runs the current published version.
-            Ignored when ``use_draft`` is true.
-
-    Returns JSON with workflow_id, execution_id, and a message.
+    Follow the run with `get_workflow_execution`. Draft runs reuse the stored
+    result of every locked action (see `lock_workflow_action`) instead of
+    running it; published runs ignore locks. Requires `workflow:execute`.
     """
 
     try:
@@ -5998,13 +5512,16 @@ async def run_workflow(
                 version=version,
             )
         response_workflow_id = WorkflowUUID.new(response["wf_id"])
-        return WorkflowRunStartedResponse(
+        return MCPWorkflowRunStarted(
             workflow_id=response_workflow_id,
             execution_id=response["wf_exec_id"],
             message=response["message"],
         )
     except ToolError:
         raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except TracecatNotFoundError as e:
         raise ToolError(str(e)) from e
     except TracecatValidationError as e:
@@ -6045,27 +5562,22 @@ def _event_status(event: Any) -> str:
     return str(getattr(status, "value", status))
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_workflow_action_runs(
     workspace_id: uuid.UUID,
     workflow_id: MCPWorkflowUUID,
-    ref: str,
-    limit: int = 10,
+    ref: Annotated[str, Field(description="The action's `ref` in the draft.")],
+    limit: Annotated[
+        int, Field(description="Recent workflow runs to inspect, 1-25.")
+    ] = 10,
 ) -> WorkflowActionRunsResponse:
-    """List an action's recent runs, to pick one for `lock_workflow_action`.
+    """List how one action fared in a workflow's recent runs, newest first.
 
-    Args:
-        workspace_id: The workspace ID.
-        workflow_id: The workflow ID.
-        ref: The action `ref`.
-        limit: Number of recent workflow runs to inspect (1-25, default 10).
-
-    Returns JSON with the action's current `locked_execution_id`,
-    `locked_run_available` (false once the locked run has been deleted by
-    history retention, in which case draft runs run the action fresh), and `runs`,
-    newest first, each with `execution_id`, `execution_type`, `start_time`,
-    `run_status`, `action_status` (null when the action didn't run),
-    `lockable` (the action completed in that run), and `locked`.
+    Use to pick an `execution_id` for `lock_workflow_action`: a run is
+    `lockable` when the action completed in it. `action_status` is null when
+    the action did not run. `locked_run_available` is false once the locked
+    run was removed by history retention; draft runs then run the action
+    fresh.
     """
 
     try:
@@ -6120,6 +5632,9 @@ async def list_workflow_action_runs(
         )
     except ToolError:
         raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except ValueError as e:
         raise ToolError(str(e)) from e
     except Exception as e:
@@ -6127,28 +5642,27 @@ async def list_workflow_action_runs(
         raise ToolError(f"Failed to list workflow action runs: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def lock_workflow_action(
     workspace_id: uuid.UUID,
     workflow_id: MCPWorkflowUUID,
-    ref: str,
-    execution_id: str | None,
+    ref: Annotated[str, Field(description="The action's `ref` in the draft.")],
+    execution_id: Annotated[
+        str | None,
+        Field(
+            description=(
+                "A `lockable` run from `list_workflow_action_runs`. Null unlocks "
+                "the action."
+            )
+        ),
+    ],
 ) -> WorkflowActionLockResponse:
-    """Lock a draft action to a past run's result, or unlock it.
+    """Lock a draft action to its result from a past run, or unlock it.
 
-    While locked, every draft run (`run_workflow` with `use_draft=True`)
-    reuses the action's result from that run instead of executing it, which
-    lets you debug downstream actions against a fixed input. Published runs
-    ignore locks. Find a lockable run with `list_workflow_action_runs`.
-
-    Args:
-        workspace_id: The workspace ID.
-        workflow_id: The workflow ID.
-        ref: The action `ref`.
-        execution_id: A run of this workflow in which the action completed.
-            Pass null to unlock.
-
-    Returns JSON with `workflow_id`, `ref`, and the new `locked_execution_id`.
+    While locked, draft runs (`run_workflow` with `use_draft=true`) reuse that
+    result instead of executing the action, so downstream actions can be
+    debugged against a fixed input. Published runs ignore locks. Requires
+    `workflow:update`.
     """
 
     from tracecat.workflow.actions.schemas import ActionUpdate
@@ -6172,7 +5686,8 @@ async def lock_workflow_action(
                 if event is None or _event_status(event) != "COMPLETED":
                     raise ToolError(
                         f"Action {ref!r} did not complete in {execution_id}, "
-                        "so its result can't be locked."
+                        "so its result can't be locked. Pick a lockable run "
+                        "with list_workflow_action_runs."
                     )
             action = await svc.update_action(
                 actions[ref], ActionUpdate(locked_execution_id=execution_id)
@@ -6184,6 +5699,9 @@ async def lock_workflow_action(
             )
     except ToolError:
         raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except TracecatValidationError as e:
         raise ToolError(str(e)) from e
     except ValueError as e:
@@ -6193,25 +5711,29 @@ async def lock_workflow_action(
         raise ToolError(f"Failed to lock workflow action: {e}") from None
 
 
-@mcp.tool()
+class MCPExecutionSummary(BaseModel):
+    id: str
+    run_id: str
+    status: str | None = Field(default=None)
+    start_time: str
+    close_time: str | None = Field(default=None)
+    trigger_type: str | None = Field(default=None)
+    execution_type: str | None = Field(default=None)
+
+
+@mcp.tool(annotations=_READ_ONLY)
 async def list_workflow_executions(
     workspace_id: uuid.UUID,
     workflow_id: MCPWorkflowUUID,
-    limit: int = 20,
-    cursor: str | None = None,
-) -> MCPPaginatedResponse[WorkflowExecutionSummaryResponse]:
-    """List recent executions for a workflow.
+    limit: Annotated[int, Field(description="1-100.")] = 20,
+    cursor: Annotated[
+        str | None, Field(description="`next_cursor` of the previous page.")
+    ] = None,
+) -> MCPPaginatedResponse[MCPExecutionSummary]:
+    """List a workflow's runs, newest first, with status and timing.
 
-    Use this to see run history, check which runs succeeded or failed, and
-    find execution IDs for deeper inspection with `get_workflow_execution`.
-
-    Args:
-        workspace_id: The workspace ID.
-        workflow_id: The workflow ID.
-        limit: Maximum number of executions to return (1-100, default 20).
-
-    Returns JSON array of execution objects with id, run_id, status,
-    start_time, close_time, trigger_type, and execution_type.
+    Pass an item's `id` as `execution_id` to `get_workflow_execution` for the
+    action timeline, or to the rerun and cancel tools.
     """
 
     try:
@@ -6224,14 +5746,22 @@ async def list_workflow_executions(
             pagination=CursorPaginationParams(limit=limit, cursor=cursor),
             workflow_id=workflow_id,
         )
-        items = [build_execution_summary(execution) for execution in executions.items]
-        return MCPPaginatedResponse[WorkflowExecutionSummaryResponse](
+        items = [
+            MCPExecutionSummary.model_validate(
+                build_execution_summary(execution).model_dump(mode="json")
+            )
+            for execution in executions.items
+        ]
+        return MCPPaginatedResponse[MCPExecutionSummary](
             items=items,
             next_cursor=executions.next_cursor,
             prev_cursor=executions.prev_cursor,
             has_more=executions.has_more,
             has_previous=executions.has_previous,
         )
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except ValueError as e:
         raise ToolError(str(e)) from e
     except Exception as e:
@@ -6239,31 +5769,63 @@ async def list_workflow_executions(
         raise ToolError(f"Failed to list workflow executions: {e}") from None
 
 
-@mcp.tool()
+class MCPWorkflowActivityItem(BaseModel):
+    # Type-specific fields pass through untyped: declaring the six-way union
+    # costs MCP clients ~20k characters of output schema.
+    model_config = ConfigDict(extra="allow")
+
+    type: Literal[
+        "workflow_created",
+        "workflow_updated",
+        "workflow_published",
+        "workflow_deleted",
+        "run_viewed",
+        "run_started",
+    ]
+    created_at: datetime
+    # Kept free-form for the same reason; the tool description lists its keys.
+    actor: dict[str, Any] | None = Field(default=None)
+
+
+class MCPWorkflowActivityUser(BaseModel):
+    id: uuid.UUID
+    email: str
+    role: str
+    first_name: str | None = Field(default=None)
+    last_name: str | None = Field(default=None)
+    is_active: bool = Field(default=True)
+    is_superuser: bool = Field(default=False)
+    is_verified: bool = Field(default=False)
+
+
+class MCPWorkflowActivityPage(MCPPaginatedResponse[MCPWorkflowActivityItem]):
+    users: list[MCPWorkflowActivityUser]
+    since: datetime
+
+
+@mcp.tool(annotations=_READ_ONLY)
 async def list_workflow_activity(
     workspace_id: uuid.UUID,
     workflow_id: MCPWorkflowUUID,
-    limit: int = config.TRACECAT__LIMIT_DEFAULT,
-    cursor: str | None = None,
-) -> WorkflowActivityPage:
+    limit: Annotated[
+        int, Field(description=f"1-{config.TRACECAT__LIMIT_CURSOR_MAX}.")
+    ] = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: Annotated[
+        str | None, Field(description="`next_cursor` of the previous page.")
+    ] = None,
+) -> MCPWorkflowActivityPage:
     """List who did what to a workflow in the last 7 days, newest first.
 
-    Covers who created, updated, published or deleted the workflow (updates
-    keep old and new settings, schedules and case trigger, and the refs of
-    changed actions), who started each run (with its trigger type and status),
-    and who viewed a run in the UI. Works for a deleted workflow too.
-
-    Args:
-        workspace_id: The workspace ID.
-        workflow_id: The workflow ID (short or full format).
-        limit: Maximum number of activity items to return.
-        cursor: `next_cursor` from a previous page.
-
-    Returns JSON with `items` (each has `type`, `actor` (who did it and how:
-    `actor_type` user, agent, service_account or system, `actor_id`,
-    `actor_name`, `on_behalf_of_user_id`, `via` workflow or mcp), `created_at`,
-    and type-specific fields), `users` (the people the actors name), `since`,
-    and the cursor fields.
+    An audit trail, also for deleted workflows; use `list_workflow_executions`
+    for run history alone. Requires `workflow:read`. Each item has `type`,
+    `created_at`, `actor` (`actor_type` user, agent, service_account or system,
+    `actor_id`, `actor_name`, `on_behalf_of_user_id`, `via` workflow or mcp)
+    and type-specific fields: `workflow_updated` has `metadata` and
+    `case_trigger` (`old`/`new` settings), `definition` (refs of actions
+    added, removed and edited) and `schedules`; `workflow_published` has
+    `version`; `workflow_deleted` has `title`; `run_started` has `wf_exec_id`,
+    `status`, `trigger_type` and `close_time`; `run_viewed` has `wf_exec_id`.
+    `users` describes the people the actors name.
     """
 
     try:
@@ -6278,9 +5840,29 @@ async def list_workflow_activity(
             cursor=cursor,
         )
         async with WorkflowActivityService.with_session(role=role) as svc:
-            return await svc.list_activity(workflow_id, page)
+            activity = await svc.list_activity(workflow_id, page)
+        return MCPWorkflowActivityPage(
+            items=[
+                MCPWorkflowActivityItem.model_validate(
+                    item.model_dump(mode="json", exclude_none=True)
+                )
+                for item in activity.items
+            ],
+            next_cursor=activity.next_cursor,
+            prev_cursor=activity.prev_cursor,
+            has_more=activity.has_more,
+            has_previous=activity.has_previous,
+            users=[
+                MCPWorkflowActivityUser.model_validate(user, from_attributes=True)
+                for user in activity.users
+            ],
+            since=activity.since,
+        )
     except ToolError:
         raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except (ValueError, TracecatNotFoundError) as e:
         raise ToolError(str(e)) from e
     except Exception as e:
@@ -6288,51 +5870,111 @@ async def list_workflow_activity(
         raise ToolError(f"Failed to list workflow activity: {e}") from None
 
 
-@mcp.tool()
+type MCPRunExecutionID = Annotated[
+    str,
+    Field(
+        description=(
+            "`execution_id` from `run_workflow`, or an `id` from "
+            "`list_workflow_executions`."
+        )
+    ),
+]
+
+
+def _require_run_execution_id(execution_id: str) -> None:
+    """Reject a malformed execution ID before any service call."""
+    try:
+        exec_id_to_parts(execution_id)
+    except ValueError:
+        raise ToolError(
+            f"Invalid execution ID {execution_id!r}. Use the execution_id "
+            "returned by run_workflow or an id from list_workflow_executions."
+        ) from None
+
+
+class MCPRerunActionMatch(BaseModel):
+    ref: str
+    status: Literal["fixed", "excluded", "runs", "not_in_target", "action_changed"]
+    source_action: str | None = Field(default=None)
+    target_action: str | None = Field(default=None)
+    reason: str | None = Field(default=None)
+
+
+class MCPRerunPlan(BaseModel):
+    workflow_id: str
+    version: int | None = Field(default=None)
+    actions: list[MCPRerunActionMatch]
+    fixed_action_refs: list[str]
+    unmatched_refs: list[str]
+    inputs_error: str | None = Field(default=None)
+
+
+class MCPWorkflowRerunResult(BaseModel):
+    started: bool
+    execution_id: str | None = Field(default=None)
+    message: str
+    plan: MCPRerunPlan
+
+
+@mcp.tool(annotations=_EXECUTES)
 async def rerun_workflow_execution(
     workspace_id: uuid.UUID,
-    execution_id: WorkflowExecutionID,
-    use_draft: bool = True,
-    version: int | None = None,
-    fixed_action_refs: list[str] | None = None,
-    rerun_from_ref: str | None = None,
-    dry_run: bool = False,
-) -> WorkflowRerunToolResponse:
-    """Rerun a past execution against the draft or a published version.
+    execution_id: MCPRunExecutionID,
+    use_draft: Annotated[
+        bool,
+        Field(
+            description=(
+                "True reruns against the current draft; false against a "
+                "published version."
+            )
+        ),
+    ] = True,
+    version: Annotated[
+        int | None,
+        Field(
+            description=(
+                "Published version when `use_draft` is false; null uses the latest."
+            )
+        ),
+    ] = None,
+    fixed_action_refs: Annotated[
+        list[str] | None,
+        Field(
+            description=(
+                "Refs whose results to reuse. Null reuses every match; an empty "
+                "list reruns everything. A ref that cannot be reused is "
+                "rejected."
+            )
+        ),
+    ] = None,
+    rerun_from_ref: Annotated[
+        str | None,
+        Field(
+            description=(
+                "Run this action and everything downstream of it fresh; other "
+                "matches are still reused."
+            )
+        ),
+    ] = None,
+    dry_run: Annotated[
+        bool, Field(description="Return the plan without starting a run.")
+    ] = False,
+) -> MCPWorkflowRerunResult:
+    """Rerun a past execution with its trigger inputs, reusing action results.
 
-    The new run reuses the past run's trigger inputs. Each action that
-    succeeded in the past run and exists in the target with the same ref and
-    action type reuses its stored result instead of running. Everything else
-    runs. Actions inside scatter or loop scopes, and control flow actions,
-    always run.
-
-    Call with ``dry_run=true`` first to see the match plan. Each entry in
-    ``plan.actions`` has a status: ``fixed`` (result reused), ``excluded``
-    (reusable but not in ``fixed_action_refs``), ``runs`` (no reusable
-    result), ``not_in_target`` (the target has no action with this ref), or
-    ``action_changed`` (the target action uses a different action type).
-    ``plan.unmatched_refs`` lists source results the target cannot use, and
-    ``plan.inputs_error`` is set when the past inputs fail the target's input
-    schema.
-
-    Args:
-        workspace_id: The workspace ID.
-        execution_id: The past workflow execution ID to rerun.
-        use_draft: When true (default), rerun against the current draft.
-            When false, rerun against a published version.
-        version: Published version when ``use_draft`` is false; null uses the
-            current published version.
-        fixed_action_refs: Refs whose results to reuse. Null reuses every
-            match; an empty list reruns everything. Refs that cannot be
-            reused are rejected.
-        rerun_from_ref: Rerun from this action. It and every action
-            downstream of it run fresh; other matches are still reused.
-        dry_run: Return the match plan without starting a run.
-
-    Returns JSON with ``started``, the new ``execution_id`` (when started),
-    a message, and the match ``plan``.
+    Use instead of `run_workflow` to retry a run or to test a changed draft
+    against real inputs. An action that succeeded in the past run and has the
+    same ref and action type in the target reuses its stored result; all else
+    runs, as do control flow actions and actions in scatter or loop scopes.
+    Call with `dry_run=true` first. `plan.actions[].status` is `fixed` (result
+    reused), `excluded` (reusable but not in `fixed_action_refs`), `runs` (no
+    reusable result), `not_in_target` (no action with this ref) or
+    `action_changed` (different action type). `plan.unmatched_refs` are past
+    results the target cannot use; `plan.inputs_error` is set when the past
+    inputs fail the target's input schema.
     """
     try:
+        _require_run_execution_id(execution_id)
         _, role = await _resolve_workspace_role(workspace_id)
         async with WorkflowsManagementService.with_session(role=role) as svc:
             result = await svc.rerun_workflow_execution(
@@ -6344,19 +5986,22 @@ async def rerun_workflow_execution(
                 dry_run=dry_run,
             )
         if isinstance(result, WorkflowRerunPlan):
-            return WorkflowRerunToolResponse(
+            return MCPWorkflowRerunResult(
                 started=False,
                 message="Dry run. No execution started.",
-                plan=result,
+                plan=MCPRerunPlan.model_validate(result, from_attributes=True),
             )
-        return WorkflowRerunToolResponse(
+        return MCPWorkflowRerunResult(
             started=True,
             execution_id=result.wf_exec_id,
             message=result.message,
-            plan=result.plan,
+            plan=MCPRerunPlan.model_validate(result.plan, from_attributes=True),
         )
     except ToolError:
         raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except TracecatNotFoundError as e:
         raise ToolError(str(e)) from e
     except TracecatValidationError as e:
@@ -6397,10 +6042,8 @@ async def _load_execution_with_events(
     _, role = await _resolve_workspace_role(workspace_id)
 
     # Verify the execution's workflow belongs to this workspace
-    try:
-        wf_id, _ = exec_id_to_parts(execution_id)
-    except ValueError as e:
-        raise ToolError(f"Invalid execution ID: {e}") from e
+    _require_run_execution_id(execution_id)
+    wf_id, _ = exec_id_to_parts(execution_id)
     async with WorkflowsManagementService.with_session(role=role) as mgmt_svc:
         workflow = await mgmt_svc.get_workflow(wf_id)
     if workflow is None:
@@ -6411,7 +6054,10 @@ async def _load_execution_with_events(
     exec_service = await WorkflowExecutionsService.connect(role=role)
     execution = await exec_service.get_execution(execution_id, run_id=selected_run_id)
     if execution is None:
-        raise ToolError(f"Execution {execution_id} not found")
+        raise ToolError(
+            f"Execution {execution_id} not found. It may have been removed by "
+            "history retention; list current runs with list_workflow_executions."
+        )
 
     compact_events = await exec_service.list_workflow_execution_events_compact(
         execution_id, run_id=selected_run_id
@@ -6419,41 +6065,67 @@ async def _load_execution_with_events(
     return execution, compact_events
 
 
-@mcp.tool()
+class MCPExecutionEventError(BaseModel):
+    message: str
+    cause: Any | None = Field(default=None)
+
+
+class MCPExecutionEvent(BaseModel):
+    action_ref: str | None = Field(default=None)
+    action_name: str | None = Field(default=None)
+    status: str
+    schedule_time: str
+    start_time: str | None = Field(default=None)
+    close_time: str | None = Field(default=None)
+    error: MCPExecutionEventError | None = Field(default=None)
+    result: Any | None = Field(default=None)
+    result_truncated: str | None = Field(default=None)
+
+
+class MCPExecutionDetail(MCPExecutionSummary):
+    history_length: int
+    events: list[MCPExecutionEvent] = Field(default_factory=list)
+
+
+@mcp.tool(annotations=_READ_ONLY)
 async def get_workflow_execution(
     workspace_id: uuid.UUID,
-    execution_id: WorkflowExecutionID,
-    action_refs: list[str] | None = None,
-    include_results: bool = True,
-    run_id: uuid.UUID | None = None,
-) -> WorkflowExecutionDetailResponse:
-    """Get status and details of a specific workflow execution.
+    execution_id: MCPRunExecutionID,
+    action_refs: Annotated[
+        list[str] | None,
+        Field(
+            description=(
+                "Only return events for these action refs. The synthetic "
+                "`__workflow_trigger__`, `__workflow_completed__` and "
+                "`__workflow_failure__` events are always kept."
+            )
+        ),
+    ] = None,
+    include_results: Annotated[
+        bool,
+        Field(
+            description=(
+                "False omits every event's `result` and `result_truncated`, "
+                "for status and timing only."
+            )
+        ),
+    ] = True,
+    run_id: Annotated[
+        uuid.UUID | None,
+        Field(
+            description=(
+                "Temporal run ID of an earlier attempt: a reset keeps the "
+                "execution ID and starts a new run. Omit for the latest run."
+            )
+        ),
+    ] = None,
+) -> MCPExecutionDetail:
+    """Get a run's status and its per-action event timeline.
 
-    Returns execution metadata (status, timing) and a compact event timeline
-    showing each action's status, timing, and any errors. Use this to debug
-    failed runs or check the progress of running workflows.
-
-    Each event's `result` is inlined only when its JSON is short; longer
-    results appear as a cut-off `result_truncated` preview. To read one
-    action's complete result at any size, call `get_execution_action_result`.
-
-    Args:
-        workspace_id: The workspace ID.
-        execution_id: The workflow execution ID (returned by run_* tools or
-            list_workflow_executions).
-        action_refs: When set, only events for these action refs are returned.
-            The synthetic `__workflow_trigger__`, `__workflow_completed__`, and
-            `__workflow_failure__` events are always kept.
-        include_results: Set to false to omit `result` and `result_truncated`
-            from every event, which keeps the response small when you only
-            need status and timing.
-        run_id: The Temporal run ID of one attempt. A reset keeps the
-            execution ID and starts a new run, so pass the `run_id` of an
-            earlier attempt to read it. Omit to read the latest run.
-
-    Returns JSON with execution metadata (id, run_id, status, start_time,
-    close_time) and an events array with per-action status, timing, results,
-    and errors.
+    Use to follow a running workflow or debug a failed one: each event has the
+    action's status, timing and error. A `result` is inlined only when its
+    JSON is short; longer ones appear as a cut-off `result_truncated` preview,
+    so read the whole value with `get_execution_action_result`.
     """
 
     try:
@@ -6467,13 +6139,19 @@ async def get_workflow_execution(
             events = strip_event_results(events)
 
         summary = build_execution_summary(execution)
-        return WorkflowExecutionDetailResponse(
-            **summary.model_dump(),
+        return MCPExecutionDetail(
+            **summary.model_dump(mode="json"),
             history_length=execution.history_length,
-            events=events,
+            events=[
+                MCPExecutionEvent.model_validate(event, from_attributes=True)
+                for event in events
+            ],
         )
     except ToolError:
         raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except ValueError as e:
         raise ToolError(str(e)) from e
     except Exception as e:
@@ -6481,34 +6159,24 @@ async def get_workflow_execution(
         raise ToolError(f"Failed to get workflow execution: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_DESTRUCTIVE)
 async def cancel_workflow_execution(
     workspace_id: uuid.UUID,
-    execution_id: WorkflowExecutionID,
+    execution_id: MCPRunExecutionID,
 ) -> WorkflowExecutionCancelResponse:
-    """Request graceful cancellation of a workflow execution.
+    """Request graceful cancellation of a running workflow execution.
 
-    Sends a cancellation request so the run can clean up before it closes
-    with status CANCELED. It may take a moment to stop. Cancelling a run that
-    has already finished does nothing. Call `get_workflow_execution` afterwards
-    to confirm the final status.
-
-    Args:
-        workspace_id: The workspace ID.
-        execution_id: The workflow execution ID (returned by run_* tools or
-            list_workflow_executions).
-
-    Returns JSON with execution_id and a message.
+    The run cleans up and then closes as `CANCELED`, which can take a moment;
+    confirm with `get_workflow_execution`. Does nothing to a run that already
+    finished. Requires `workflow:terminate`.
     """
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         check_scopes(role, "workflow:terminate")
 
-        try:
-            wf_id, _ = exec_id_to_parts(execution_id)
-        except ValueError as e:
-            raise ToolError(f"Invalid execution ID: {e}") from e
+        _require_run_execution_id(execution_id)
+        wf_id, _ = exec_id_to_parts(execution_id)
         async with WorkflowsManagementService.with_session(role=role) as mgmt_svc:
             workflow = await mgmt_svc.get_workflow(wf_id)
         if workflow is None:
@@ -6553,40 +6221,58 @@ async def _materialize_action_result(value: Any) -> Any:
             return value
 
 
-@mcp.tool()
+class MCPActionResultWindow(BaseModel):
+    stream_id: str
+    status: str
+    result: str
+    total_bytes: int
+    offset: int
+    truncated: bool
+    next_offset: int | None = Field(default=None)
+
+
+@mcp.tool(annotations=_READ_ONLY)
 async def get_execution_action_result(
     workspace_id: uuid.UUID,
-    execution_id: WorkflowExecutionID,
-    action_ref: str,
-    stream_id: str | None = None,
-    max_bytes: int = DEFAULT_ACTION_RESULT_WINDOW_BYTES,
-    offset: int = 0,
-    run_id: uuid.UUID | None = None,
-) -> WorkflowExecutionActionResultResponse:
-    """Get the full stored result of one action in a workflow execution.
+    execution_id: MCPRunExecutionID,
+    action_ref: Annotated[
+        str,
+        Field(description="The action's `ref`; its most recent attempt is read."),
+    ],
+    stream_id: Annotated[
+        str | None,
+        Field(
+            description=(
+                "Needed only when the ref ran in several streams (e.g. scatter "
+                "items); the error lists the available IDs."
+            )
+        ),
+    ] = None,
+    max_bytes: Annotated[
+        int,
+        Field(
+            description=f"Window size in bytes, up to {MAX_ACTION_RESULT_WINDOW_BYTES}."
+        ),
+    ] = DEFAULT_ACTION_RESULT_WINDOW_BYTES,
+    offset: Annotated[
+        int, Field(description="Byte offset; pass the previous `next_offset`.")
+    ] = 0,
+    run_id: Annotated[
+        uuid.UUID | None,
+        Field(
+            description=(
+                "Temporal run ID of an earlier attempt of a reset execution. "
+                "Omit for the latest run."
+            )
+        ),
+    ] = None,
+) -> MCPActionResultWindow:
+    """Read one action's complete stored result from a workflow execution.
 
-    Use this when `get_workflow_execution` shows `result_truncated` for an
-    action, or when the result was offloaded to blob storage, and you need the
-    whole value (a findings list, a classification summary, an API payload).
-    The result is returned as JSON text in byte windows: read `total_bytes`,
-    and if `truncated` is true call again with `offset=next_offset` until
-    `next_offset` is null. Concatenate the `result` strings in order to rebuild
-    the JSON.
-
-    Args:
-        workspace_id: The workspace ID.
-        execution_id: The workflow execution ID.
-        action_ref: The action `ref` whose result to read. The most recent
-            attempt for that ref is used.
-        stream_id: Required only when the ref ran in several execution streams
-            (for example scatter items); the error lists the available ids.
-        max_bytes: Window size in bytes (default 65536, max 1048576).
-        offset: Byte offset to start from; pass the previous `next_offset`.
-        run_id: The Temporal run ID of one attempt of an execution that was
-            reset. Omit to read the latest run.
-
-    Returns JSON with `result` (JSON text slice), `total_bytes`, `offset`,
-    `truncated`, and `next_offset`, plus the event's `status` and `stream_id`.
+    Use when `get_workflow_execution` shows `result_truncated`. `result` is a
+    byte window of the value's JSON text: while `truncated` is true, call
+    again with `offset=next_offset` and concatenate the `result` strings in
+    order to rebuild the JSON.
     """
 
     try:
@@ -6633,9 +6319,7 @@ async def get_execution_action_result(
                 max_limit=MAX_ACTION_RESULT_WINDOW_BYTES,
             ),
         )
-        return WorkflowExecutionActionResultResponse(
-            execution_id=execution_id,
-            action_ref=action_ref,
+        return MCPActionResultWindow(
             stream_id=str(event.stream_id),
             status=str(event.status),
             result=window.result,
@@ -6646,6 +6330,9 @@ async def get_execution_action_result(
         )
     except ToolError:
         raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except ValueError as e:
         raise ToolError(str(e)) from e
     except Exception as e:
@@ -6653,19 +6340,405 @@ async def get_execution_action_result(
         raise ToolError(f"Failed to get execution action result: {e}") from None
 
 
-@mcp.tool()
+# ---------------------------------------------------------------------------
+# Triggers, forms and workflow tags: result models and parameter types
+# ---------------------------------------------------------------------------
+
+
+# JSON Schema is an open-ended document, so the hook edits it as a plain dict.
+def _lean_triggers_schema(schema: dict[str, Any]) -> None:
+    """Drop the model docstring and the null branch of optional fields."""
+    schema.pop("description", None)
+    for prop in schema.get("properties", {}).values():
+        if "default" in prop and prop["default"] is None:
+            del prop["default"]
+        match prop.get("anyOf"):
+            case [branch, {"type": "null"}]:
+                del prop["anyOf"]
+                prop.update(branch)
+
+
+class _TriggersResult(BaseModel):
+    """Result of a trigger, form or workflow tag tool. Null fields are left out."""
+
+    model_config = ConfigDict(json_schema_extra=_lean_triggers_schema)
+
+    @model_serializer(mode="wrap")
+    def _omit_null_fields(self, handler: SerializerFunctionWrapHandler):  # noqa: ANN202
+        # A return annotation would replace the fields in the output schema.
+        return {key: value for key, value in handler(self).items() if value is not None}
+
+
+def _triggers_result[T: _TriggersResult](model: type[T], value: BaseModel) -> T:
+    """Narrow a backend read model to a tool's result model."""
+    return model.model_validate(value.model_dump(mode="json", exclude_none=True))
+
+
+def _triggers_enum_schema(enum: type[StrEnum]) -> WithJsonSchema:
+    """Declare an enum inline as its values, without its docstring."""
+    return WithJsonSchema({"enum": [member.value for member in enum], "type": "string"})
+
+
+_OnlineStatus = Literal["online", "offline"]
+# A kind's settings differ per kind, so the declared schema stays an open object.
+_TriggersConfig = Annotated[dict[str, Any], WithJsonSchema({"type": "object"})]
+_TriggersLimit = Annotated[
+    int, Field(description=f"Page size, 1-{config.TRACECAT__LIMIT_CURSOR_MAX}.")
+]
+_TriggersCursor = Annotated[
+    str | None, Field(description="`next_cursor` of the previous page.")
+]
+_TriggerIdArg = Annotated[uuid.UUID, Field(description="From `list_triggers`.")]
+_EventSourceIdArg = Annotated[
+    uuid.UUID, Field(description="From `list_event_sources`.")
+]
+_WorkflowTagIdArg = Annotated[
+    uuid.UUID, Field(description="Tag UUID from `list_workflow_tags`.")
+]
+_WorkflowTagRefArg = Annotated[
+    str, Field(description="Tag UUID or ref from `list_workflow_tags`.")
+]
+
+
+class _WebhookApiKeyResult(_TriggersResult):
+    preview: str
+    created_at: datetime
+    last_used_at: datetime | None = Field(default=None)
+    revoked_at: datetime | None = Field(default=None)
+    is_active: bool
+
+
+class _WebhookResult(_TriggersResult):
+    id: uuid.UUID
+    workflow_id: str
+    status: _OnlineStatus
+    url: str
+    secret: str
+    methods: list[str]
+    entrypoint_ref: str | None = Field(default=None)
+    allowlisted_cidrs: list[str]
+    filters: _TriggersConfig
+    include_headers: bool
+    awaitable: bool
+    api_key: _WebhookApiKeyResult | None = Field(default=None)
+
+
+class _CaseTriggerResult(_TriggersResult):
+    id: uuid.UUID
+    workflow_id: str
+    status: _OnlineStatus
+    event_types: list[str]
+    tag_filters: list[str]
+
+
+class _FormSummary(_TriggersResult):
+    id: uuid.UUID
+    workflow_id: str | None = Field(default=None)
+    workflow_title: str | None = Field(default=None)
+    status: _OnlineStatus
+    title: str
+    description: str | None = Field(default=None)
+    submission_count: int | None = Field(default=None)
+    last_submitted_at: datetime | None = Field(default=None)
+
+
+class _FormIssueResult(_TriggersResult):
+    severity: str
+    code: str
+    message: str
+    loc: list[str | int]
+
+
+class _FormCountsResult(_TriggersResult):
+    views: int
+    submissions: int
+
+
+class _FormResult(_TriggersResult):
+    id: uuid.UUID
+    workflow_id: str
+    workflow_title: str
+    workflow_version: int | None = Field(default=None)
+    status: _OnlineStatus
+    url: str
+    config: _TriggersConfig
+    config_version: str
+    issues: list[_FormIssueResult]
+    counts: _FormCountsResult | None = Field(default=None)
+    created_at: datetime
+    updated_at: datetime
+
+
+class _EventSourceSummary(_TriggersResult):
+    id: uuid.UUID
+    kind: Annotated[str, _triggers_enum_schema(EventSourceKind)]
+    name: str
+    status: _OnlineStatus
+    config: _TriggersConfig
+    provisioning_status: Annotated[str, _triggers_enum_schema(ProvisioningStatus)]
+    subscription_status: Annotated[str, _triggers_enum_schema(SubscriptionStatus)]
+
+
+class _EventSourceResult(_EventSourceSummary):
+    provisioning_error: str | None = Field(default=None)
+    subscription_ref: str | None = Field(default=None)
+    endpoint_url: str | None = Field(default=None)
+    created_at: datetime
+    updated_at: datetime
+
+
+class _ManagedSnsSettingsResult(_TriggersResult):
+    enabled: bool
+    allowed_regions: list[str]
+
+
+class _TriggerBindingSummary(_TriggersResult):
+    id: uuid.UUID
+    target_type: Literal["workflow", "agent"]
+    target_id: uuid.UUID
+    target_name: str
+    status: _OnlineStatus
+    health: Annotated[str, _triggers_enum_schema(TriggerBindingHealth)]
+    health_reason: str | None = Field(default=None)
+
+
+class _TriggerBindingResult(_TriggerBindingSummary):
+    trigger_id: uuid.UUID
+    instruction: str | None = Field(default=None)
+    created_at: datetime
+    updated_at: datetime
+
+
+class _TriggerSummary(_TriggersResult):
+    id: uuid.UUID
+    kind: Annotated[str, _triggers_enum_schema(TriggerKind)]
+    name: str
+    status: _OnlineStatus
+    config: _TriggersConfig
+    bindings: list[_TriggerBindingSummary]
+
+
+class _TriggerResult(_TriggersResult):
+    id: uuid.UUID
+    kind: Annotated[str, _triggers_enum_schema(TriggerKind)]
+    name: str
+    status: _OnlineStatus
+    config: _TriggersConfig
+    bindings: list[_TriggerBindingResult]
+    created_at: datetime
+    updated_at: datetime
+
+
+class _TriggerKindCountResult(_TriggersResult):
+    kind: str
+    count: int
+
+
+class _LockedTriggersResult(_TriggerKindCountResult):
+    entitlement: str
+
+
+class _TriggerPage(MCPPaginatedResponse[_TriggerSummary]):
+    locked: list[_LockedTriggersResult] = Field(default_factory=list)
+    counts: list[_TriggerKindCountResult] = Field(default_factory=list)
+
+
+class _TriggerRunResult(_TriggersResult):
+    target_type: Literal["workflow", "agent"]
+    target_name: str | None = Field(default=None)
+    wf_exec_id: str
+    workflow_id: str | None = Field(default=None)
+    session_id: uuid.UUID | None = Field(default=None)
+    agent_preset_id: uuid.UUID | None = Field(default=None)
+    status: WorkflowExecutionStatusLiteral
+    start_time: datetime
+    close_time: datetime | None = Field(default=None)
+
+
+class _TriggerStoppedEventResult(_TriggersResult):
+    attempts: int
+    error: str | None = Field(default=None)
+    created_at: datetime
+
+
+class _TriggerRunOriginResult(_TriggersResult):
+    trigger_id: uuid.UUID
+    name: str | None = Field(default=None)
+    kind: str | None = Field(default=None)
+    deleted: bool
+
+
+class _WorkflowTagResult(_TriggersResult):
+    id: uuid.UUID
+    name: str
+    ref: str
+    color: str | None = Field(default=None)
+
+
+# The declared schemas below name each kind's keys and leave out the backend
+# models' prose and nested definitions; arguments are still validated against
+# the backend models.
+_EVENT_SOURCE_CONFIG_SCHEMA = {
+    "type": "object",
+    "oneOf": [
+        {
+            "properties": {
+                "kind": {"const": "aws_sns"},
+                "topic_arn": {
+                    "type": "string",
+                    "description": "ARN of your SNS topic; no other is accepted.",
+                },
+                "bucket": {
+                    "type": "string",
+                    "description": "S3 bucket name or ARN. Accept only its events;"
+                    " omit to accept every bucket publishing to the topic.",
+                },
+            },
+            "required": ["kind", "topic_arn"],
+        },
+        {
+            "properties": {
+                "kind": {"const": "aws_sns_managed"},
+                "bucket": {
+                    "type": "string",
+                    "description": "S3 bucket name or ARN allowed to publish.",
+                },
+                "aws_account_id": {
+                    "type": "string",
+                    "description": "12-digit account that owns the bucket.",
+                },
+                "region": {"type": "string", "description": "The bucket's region."},
+            },
+            "required": ["kind", "bucket", "aws_account_id", "region"],
+        },
+    ],
+}
+_WORKFLOW_ID_SCHEMA = {"type": "string", "description": "Fixed after create."}
+_TRIGGER_CONFIG_SCHEMA = {
+    "type": "object",
+    "oneOf": [
+        {
+            "properties": {
+                "kind": {"const": "object_storage"},
+                "source_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "From `list_event_sources`.",
+                },
+                "key_prefix": {
+                    "type": "string",
+                    "description": "Only keys starting with this fire. Default"
+                    ' "" matches every key.',
+                },
+            },
+            "required": ["kind", "source_id"],
+        },
+        {
+            "properties": {
+                "kind": {"const": "schedule"},
+                "workflow_id": _WORKFLOW_ID_SCHEMA,
+                "cron": {"type": "string", "description": "Set this or `every`."},
+                "every": {
+                    "type": "string",
+                    "description": 'ISO 8601 interval, e.g. "PT1H".',
+                },
+                "offset": {
+                    "type": "string",
+                    "description": "ISO 8601 delay before the first interval run.",
+                },
+                "start_at": {"type": "string", "format": "date-time"},
+                "end_at": {"type": "string", "format": "date-time"},
+                "timeout": {
+                    "type": "number",
+                    "description": "Seconds a run may take. Default 0: no limit.",
+                },
+                "inputs": {
+                    "type": "object",
+                    "description": "Trigger inputs for each run.",
+                },
+            },
+            "required": ["kind", "workflow_id"],
+        },
+        {
+            "properties": {
+                "kind": {"const": "webhook"},
+                "workflow_id": _WORKFLOW_ID_SCHEMA,
+                "methods": {
+                    "type": "array",
+                    "items": {"enum": ["GET", "POST"]},
+                    "minItems": 1,
+                },
+                "allowlisted_cidrs": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "IPv4/IPv6 addresses or CIDRs allowed to"
+                    " call. Empty allows all.",
+                },
+                "include_headers": {
+                    "type": "boolean",
+                    "description": "Pass request headers to the workflow too.",
+                },
+                "awaitable": {
+                    "type": "boolean",
+                    "description": "Wait mode, on unless set to false.",
+                },
+            },
+            "required": ["kind", "workflow_id"],
+        },
+        {
+            "properties": {
+                "kind": {"const": "case_trigger"},
+                "workflow_id": {
+                    "type": "string",
+                    "description": "Fixed after create. Omit for a case trigger"
+                    " with no workflow of its own.",
+                },
+                "event_types": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Values listed on `update_case_trigger`.",
+                },
+                "tag_filters": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Existing case tag refs; fire only for cases"
+                    " with one of them. Empty matches every case.",
+                },
+            },
+            "required": ["kind"],
+        },
+        {
+            "properties": {
+                "kind": {"const": "table"},
+                "table_id": {"type": "string", "format": "uuid"},
+                "operations": {
+                    "type": "array",
+                    "items": {"enum": ["insert", "update"]},
+                    "minItems": 1,
+                },
+                "filter": {
+                    "type": "object",
+                    "description": "Table-query filter tree over column names,"
+                    " `created_at` and `updated_at`, e.g. "
+                    '{"and": [{"field": "severity", "op": "eq", "value":'
+                    ' "high"}]}. Omit to match every row.',
+                },
+            },
+            "required": ["kind", "table_id", "operations"],
+        },
+    ],
+}
+
+
+@mcp.tool(annotations=_READ_ONLY)
 async def get_webhook(
     workspace_id: uuid.UUID,
     workflow_id: MCPWorkflowUUID,
-) -> WebhookRead:
-    """Get webhook configuration for a workflow.
+) -> _WebhookResult:
+    """Get a workflow's webhook: URL, secret, status, methods, allowlist and API key preview.
 
-    Args:
-        workspace_id: The workspace ID.
-        workflow_id: The workflow ID.
-
-    Returns JSON with the webhook configuration (id, secret, status, methods,
-    url, entrypoint_ref, allowlisted_cidrs, filters, api_key).
+    Every workflow has one webhook. Change it with `update_webhook`; once it is
+    a trigger, `list_triggers` shows it too. Null fields are omitted.
     """
 
     try:
@@ -6679,7 +6752,10 @@ async def get_webhook(
             )
             if webhook is None:
                 raise ToolError(f"Webhook not found for workflow {workflow_id}")
-            return WebhookRead.model_validate(webhook, from_attributes=True)
+            return _triggers_result(
+                _WebhookResult,
+                WebhookRead.model_validate(webhook, from_attributes=True),
+            )
     except ToolError:
         raise
     except ValueError as e:
@@ -6689,27 +6765,31 @@ async def get_webhook(
         raise ToolError(f"Failed to get webhook: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def update_webhook(
     workspace_id: uuid.UUID,
     workflow_id: MCPWorkflowUUID,
-    status: str | None = None,
+    status: _OnlineStatus | None = None,
     methods: list[WebhookMethod] | None = None,
-    entrypoint_ref: str | None = None,
-    allowlisted_cidrs: list[str] | None = None,
+    entrypoint_ref: Annotated[
+        str | None, Field(description="Ref of the action the webhook starts at.")
+    ] = None,
+    allowlisted_cidrs: Annotated[
+        list[str] | None,
+        Field(
+            description="IPv4/IPv6 addresses or CIDRs allowed to call, e.g."
+            ' `["10.0.0.0/8"]`. Empty allows all.'
+        ),
+    ] = None,
+    include_headers: Annotated[
+        bool | None,
+        Field(description="Pass request headers to the workflow too."),
+    ] = None,
 ) -> MCPMessageResponse:
-    """Update webhook configuration for a workflow.
+    """Change a workflow's webhook status, methods, entrypoint, IP allowlist or header passing.
 
-    Args:
-        workspace_id: The workspace ID.
-        workflow_id: The workflow ID.
-        status: Enum string: `"online"` or `"offline"`.
-        methods: List of uppercase HTTP methods, e.g. `["GET","POST"]`.
-        entrypoint_ref: Entrypoint action ref.
-        allowlisted_cidrs: List of IPv4 or IPv6 IP/CIDR strings, e.g.
-            `["10.0.0.0/8","2001:db8::/32"]`.
-
-    Returns a confirmation message.
+    Only the arguments you pass change. Read the result with `get_webhook`.
+    Wait mode is set with `update_trigger` once the webhook is a trigger.
     """
 
     try:
@@ -6724,6 +6804,8 @@ async def update_webhook(
             update_kwargs["entrypoint_ref"] = entrypoint_ref
         if allowlisted_cidrs is not None:
             update_kwargs["allowlisted_cidrs"] = allowlisted_cidrs
+        if include_headers is not None:
+            update_kwargs["include_headers"] = include_headers
 
         update_params = WebhookUpdate(**update_kwargs)
 
@@ -6749,19 +6831,14 @@ async def update_webhook(
         raise ToolError(f"Failed to update webhook: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def get_case_trigger(
     workspace_id: uuid.UUID,
     workflow_id: MCPWorkflowUUID,
-) -> CaseTriggerRead:
-    """Get case trigger configuration for a workflow.
+) -> _CaseTriggerResult:
+    """Get a workflow's case trigger: status, case event types and tag filters.
 
-    Args:
-        workspace_id: The workspace ID.
-        workflow_id: The workflow ID.
-
-    Returns JSON with the case trigger (id, workflow_id, status, event_types,
-    tag_filters).
+    Requires `workflow:read`. Change it with `update_case_trigger`.
     """
 
     try:
@@ -6771,7 +6848,10 @@ async def get_case_trigger(
         check_scopes(role, "workflow:read")
         async with CaseTriggersService.with_session(role=role) as svc:
             case_trigger = await svc.get_case_trigger(workflow_id)
-            return CaseTriggerRead.model_validate(case_trigger, from_attributes=True)
+            return _triggers_result(
+                _CaseTriggerResult,
+                CaseTriggerRead.model_validate(case_trigger, from_attributes=True),
+            )
     except ScopeDeniedError as e:
         required = ", ".join(e.required_scopes)
         raise ToolError(f"Missing required scope: {required}") from e
@@ -6799,43 +6879,38 @@ class _CaseTriggerUpdateArgs(TypedDict):
 # Plain literal so `scripts/generate_mcp_docs.py` can resolve it statically. The
 # live `CaseEventType` values are appended at decoration time, below, rather
 # than interpolated here - that keeps this the single source of the prose.
-_UPDATE_CASE_TRIGGER_DESCRIPTION = """Update an existing case trigger for a workflow.
+_UPDATE_CASE_TRIGGER_DESCRIPTION = """Change a workflow's case trigger: status, event types or tag filters.
 
-Only the arguments you pass change; the rest keep their saved values. A
-status-only call keeps the saved `event_types` and `tag_filters`: `"offline"`
-always works, and `"online"` works when the saved event types are non-empty
-and the workflow is published. Pass an empty list to clear `event_types` or
-`tag_filters`.
+Requires `workflow:update`. Only the arguments you pass change; an empty list
+clears `event_types` or `tag_filters`. `"online"` is refused unless the event
+types (saved or passed) are non-empty and the workflow is published, so publish
+first. Read the result with `get_case_trigger`.
 
 Valid `event_types` values: {_CASE_EVENT_TYPE_VALUES_CSV}.
-
-Args:
-    workspace_id: The workspace ID.
-    workflow_id: The workflow ID.
-    status: Enum string: `"online"` or `"offline"`. `"online"` is rejected
-        unless the trigger's event types (saved or passed) are non-empty and
-        the workflow has a runnable published definition, so publish before
-        enabling. Omit to leave unchanged.
-    event_types: List of case event type strings using underscores. The
-        valid values are listed above. Omit to leave unchanged.
-    tag_filters: List of case tag *refs* (slugs), e.g. `["malware","phishing"]`,
-        not tag names or UUIDs. Refs are OR-matched: the trigger fires when the
-        case carries any listed tag, or for `tag_added`/`tag_removed` when the
-        added or removed tag is listed. An empty list means no tag filtering.
-        Refs that do not exist yet are created automatically. Omit to leave
-        unchanged.
-
-Returns a confirmation message.
 """
 
 
-@mcp.tool(description=_render_prompt_text(_UPDATE_CASE_TRIGGER_DESCRIPTION))
+@mcp.tool(
+    description=_render_prompt_text(_UPDATE_CASE_TRIGGER_DESCRIPTION),
+    annotations=_IDEMPOTENT,
+)
 async def update_case_trigger(
     workspace_id: uuid.UUID,
     workflow_id: MCPWorkflowUUID,
-    status: str | None = None,
-    event_types: list[CaseEventType] | None = None,
-    tag_filters: list[str] | None = None,
+    status: _OnlineStatus | None = None,
+    # The description lists the values once; the schema does not repeat them.
+    event_types: Annotated[
+        list[CaseEventType] | None,
+        WithJsonSchema({"type": "array", "items": {"type": "string"}}),
+    ] = None,
+    tag_filters: Annotated[
+        list[str] | None,
+        Field(
+            description="Case tag refs (slugs), not names or IDs; missing refs"
+            " are created. Fires when the case carries any of them, or for"
+            " `tag_added`/`tag_removed` when that tag is listed."
+        ),
+    ] = None,
 ) -> MCPMessageResponse:
     """Update an existing case trigger for a workflow.
 
@@ -6916,27 +6991,20 @@ async def _forms_service(
         raise ToolError(f"Failed to {action}: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_forms(
     workspace_id: uuid.UUID,
-    limit: int = config.TRACECAT__LIMIT_DEFAULT,
-    cursor: str | None = None,
-) -> MCPPaginatedResponse[FormReadMinimal]:
-    """List the forms of a workspace, newest first.
+    limit: _TriggersLimit = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: _TriggersCursor = None,
+) -> MCPPaginatedResponse[_FormSummary]:
+    """List a workspace's forms, newest first; use `get_form` for a form's config and issues.
 
-    A form turns a workflow's input schema into a page people fill in.
-    Submitting it runs the workflow. Callers who cannot edit forms only see
-    online forms.
-
-    Args:
-        workspace_id: The workspace ID.
-        limit: Maximum number of forms to return.
-        cursor: `next_cursor` from a previous page.
-
-    Returns JSON with `items` (id, workflow_id, workflow_title, status, title,
-    description, submission_count, last_submitted_at) and the cursor fields.
-    `workflow_id` and `workflow_title` are null unless the caller holds
-    `form:update` or `form:submission:read`.
+    A form turns a workflow's input schema into a page people fill in;
+    submitting it runs the workflow. Requires `form:read` and the `forms` plan
+    feature. Callers who cannot edit forms see online forms only.
+    `workflow_id` and `workflow_title` need `form:update` or
+    `form:submission:read`, and `submission_count` needs
+    `form:submission:read`; null fields are omitted.
     """
     async with _forms_service(workspace_id, "list forms", "form:read") as svc:
         limit = _normalize_limit(
@@ -6946,7 +7014,7 @@ async def list_forms(
         )
         forms = await svc.list_forms(PageParams(limit=limit, cursor=cursor))
     return MCPPaginatedResponse(
-        items=forms.items,
+        items=[_triggers_result(_FormSummary, form) for form in forms.items],
         next_cursor=forms.next_cursor,
         prev_cursor=forms.prev_cursor,
         has_more=forms.has_more,
@@ -6954,24 +7022,19 @@ async def list_forms(
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def get_form(
     workspace_id: uuid.UUID,
-    form_id: uuid.UUID,
-) -> FormRead:
-    """Get a form: its status, its config and the issues the config has.
+    form_id: Annotated[uuid.UUID, Field(description="From `list_forms`.")],
+) -> _FormResult:
+    """Get one form: status, URL, full config and the issues its config has.
 
-    `issues` lists what does not resolve against the workflow's published
-    input schema (its draft inputs before the first publish), each with a
-    `loc` path into the config. A form with an error-severity issue cannot be
-    filled in until it is fixed. Find form IDs with `list_forms`.
-
-    Args:
-        workspace_id: The workspace ID.
-        form_id: The form ID.
-
-    Returns JSON with id, workflow_id, workflow_title, workflow_version,
-    status, config, issues, url and counts.
+    Requires `form:read` plus `form:update` or `form:submission:read` (else
+    not found). `issues` lists what does not resolve against the workflow's
+    published input schema (draft inputs before the first publish), each with
+    a `loc` path into the config; an error-severity issue blocks the form
+    until fixed. `counts` needs `form:submission:read`. Null fields are
+    omitted.
     """
     async with _forms_service(workspace_id, "get form", "form:read") as svc:
         form_id = _coerce_uuid_arg(form_id, "form_id")
@@ -6980,38 +7043,43 @@ async def get_form(
         form = await svc.get_form(form_id) if can_read_form_config(svc.role) else None
         if form is None:
             raise ToolError(f"Form {form_id} not found")
-        return await svc.read_form(form)
+        return _triggers_result(_FormResult, await svc.read_form(form))
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def update_form(
     workspace_id: uuid.UUID,
     workflow_id: MCPWorkflowUUID,
-    status: Literal["online", "offline"] | None = None,
-    config: FormConfig | None = None,
-) -> FormRead:
-    """Update the form of a workflow, creating it if the workflow has none.
+    status: Annotated[
+        _OnlineStatus | None,
+        Field(
+            description='`"online"` accepts submissions; needs a published workflow.'
+        ),
+    ] = None,
+    config: Annotated[
+        FormConfig | None,
+        WithJsonSchema(
+            {
+                "type": "object",
+                "description": "The whole config (`title`, `description`,"
+                " `success_message`, `layout`). It replaces the saved one, so"
+                " send back what `get_form` returned with your changes.",
+            }
+        ),
+    ] = None,
+) -> _FormResult:
+    """Set a workflow's form status or config, creating the form if the workflow has none.
 
-    The workflow's input schema (`entrypoint.expects`) supplies each field's
-    name, type, default and whether it is required. `config` only controls
-    presentation. Inputs left out of `layout` are appended in schema order
-    with their default widget. A required input with no default widget,
-    such as `dict` or `list[dict]`, needs a `user` or `file` widget or an
-    autofill. Read the "Form Trigger" section of
-    `tracecat://platform/dsl-reference` for the layout entries, widgets and
-    rules.
-
-    Args:
-        workspace_id: The workspace ID.
-        workflow_id: The workflow the form belongs to.
-        status: `"online"` lets people submit the form and needs a published
-            workflow. `"offline"` stops submissions. Omit to leave unchanged.
-        config: The whole config (`title`, `description`, `success_message`,
-            `layout`). It replaces the stored config, so call `get_form` first
-            and send back what you mean to keep. Omit to leave unchanged.
-
-    Returns the saved form as JSON, in the same shape as `get_form`. A config
-    with errors is rejected with the list of issues and nothing is saved.
+    Requires `form:read` and `form:update`, plus `form:create` when the
+    workflow has no form yet. Omitted arguments keep their saved values. The
+    workflow's input schema (`entrypoint.expects`) supplies each field's name,
+    type, default and whether it is required; `config` only controls
+    presentation, and inputs left out of `layout` are appended with their
+    default widget. A required `dict` or `list[dict]` input needs a `user` or
+    `file` widget or an autofill. Layout entries, widgets and rules: the "Form
+    Trigger" section of `tracecat://platform/dsl-reference`. A config with
+    errors is refused with its issues and nothing is saved. Returns the form
+    as `get_form` does.
     """
     scopes = ("form:read", "form:update")
     async with _forms_service(workspace_id, "update form", *scopes) as svc:
@@ -7022,7 +7090,7 @@ async def update_form(
             status=FormStatus(status) if status else None, config=config
         )
         form = await svc.upsert_form(workflow_id, params)
-        return await svc.read_form(form)
+        return _triggers_result(_FormResult, await svc.read_form(form))
 
 
 @asynccontextmanager
@@ -7068,28 +7136,20 @@ def _trigger_page_limit(limit: int) -> int:
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_event_sources(
     workspace_id: uuid.UUID,
-    limit: int = config.TRACECAT__LIMIT_DEFAULT,
-    cursor: str | None = None,
-) -> MCPPaginatedResponse[EventSourceRead]:
-    """List the event sources of a workspace, newest first.
+    limit: _TriggersLimit = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: _TriggersCursor = None,
+) -> MCPPaginatedResponse[_EventSourceSummary]:
+    """List a workspace's event sources, newest first; use `get_event_source` for the endpoint URL and errors.
 
-    An event source is a configured inbound feed of events. Kind `aws_sns` is a
-    customer-owned SNS topic, pinned by its ARN, that S3 publishes to. Kind
-    `aws_sns_managed` is an SNS topic Tracecat creates and owns for one S3
-    bucket; `config.topic_arn` is its ARN once `provisioning_status` is
-    `ready`. Triggers read a source; one source can feed many triggers.
-
-    Args:
-        workspace_id: The workspace ID.
-        limit: Maximum number of sources to return.
-        cursor: `next_cursor` from a previous page.
-
-    Returns JSON with `items` (id, kind, name, config, status,
-    provisioning_status, provisioning_error, subscription_status,
-    subscription_ref, endpoint_url) and the cursor fields.
+    An event source is an inbound feed of S3 object events that
+    `object_storage` triggers read; one source can feed many triggers. Kind
+    `aws_sns` is your own SNS topic; `aws_sns_managed` is a topic Tracecat
+    creates for one bucket, with `config.topic_arn` set once
+    `provisioning_status` is `ready`. Requires `trigger:read` and the
+    `object_triggers` plan feature.
     """
     async with _triggers_service(
         workspace_id, "list event sources", "trigger:read", event_sources=True
@@ -7098,7 +7158,7 @@ async def list_event_sources(
             PageParams(limit=_trigger_page_limit(limit), cursor=cursor)
         )
     return MCPPaginatedResponse(
-        items=page.items,
+        items=[_triggers_result(_EventSourceSummary, item) for item in page.items],
         next_cursor=page.next_cursor,
         prev_cursor=page.prev_cursor,
         has_more=page.has_more,
@@ -7106,91 +7166,74 @@ async def list_event_sources(
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def get_event_source(
     workspace_id: uuid.UUID,
-    source_id: uuid.UUID,
-) -> EventSourceRead:
-    """Get an event source with its endpoint URL and subscription state.
+    source_id: _EventSourceIdArg,
+) -> _EventSourceResult:
+    """Get one event source with its config, endpoint URL and provisioning and subscription state.
 
-    Args:
-        workspace_id: The workspace ID.
-        source_id: The source ID, from `list_event_sources`.
-
-    Returns the source as JSON. `endpoint_url` (null without `trigger:update`)
-    is the HTTPS URL the feed must
-    deliver to (for `aws_sns`, the SNS subscription endpoint). It never changes.
-    `subscription_ref` is also null without `trigger:update`. For
-    `aws_sns_managed`, `endpoint_url` is always null (Tracecat subscribes its
-    own ingest endpoint to the topic), `provisioning_status` is `pending`,
-    `ready` or `failed`, and `config.topic_arn` is the topic the bucket's S3
-    event notification must point at once it is `ready`. A deleted source is
-    not found while Tracecat tears its topic down.
+    Requires `trigger:read` and the `object_triggers` plan feature;
+    `endpoint_url`, `subscription_ref` and `provisioning_error` also need
+    `trigger:update`. `endpoint_url` is the HTTPS URL an `aws_sns` topic must
+    be subscribed to; it never changes and is absent for `aws_sns_managed`,
+    where Tracecat subscribes itself. For `aws_sns_managed`,
+    `provisioning_status` is `pending`, `ready` or `failed`, and once `ready`
+    the bucket's S3 event notification must point at `config.topic_arn`. Null
+    fields are omitted.
     """
     async with _triggers_service(
         workspace_id, "get event source", "trigger:read", event_sources=True
     ) as svc:
         source = await svc.get_event_source(_coerce_uuid_arg(source_id, "source_id"))
-        return read_event_source(source, svc.role)
+        return _triggers_result(_EventSourceResult, read_event_source(source, svc.role))
 
 
-@mcp.tool()
-async def get_managed_sns_settings(workspace_id: uuid.UUID) -> ManagedSnsSettingsRead:
-    """Whether managed SNS event sources can be created here, and in which regions.
+@mcp.tool(annotations=_READ_ONLY)
+async def get_managed_sns_settings(
+    workspace_id: uuid.UUID,
+) -> _ManagedSnsSettingsResult:
+    """Check whether `aws_sns_managed` event sources can be created here, and in which regions.
 
-    Args:
-        workspace_id: The workspace ID.
-
-    Returns JSON with `enabled` and `allowed_regions`. `create_event_source`
-    refuses `aws_sns_managed` when `enabled` is false or the bucket's region is
-    not in `allowed_regions`.
+    Call before `create_event_source` with that kind: it is refused when
+    `enabled` is false or the bucket's region is not in `allowed_regions`.
+    Requires `trigger:read` and the `object_triggers` plan feature.
     """
     async with _triggers_service(
         workspace_id, "get managed SNS settings", "trigger:read", event_sources=True
     ):
-        return managed_sns_settings()
+        return _triggers_result(_ManagedSnsSettingsResult, managed_sns_settings())
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ADDITIVE)
 async def create_event_source(
     workspace_id: uuid.UUID,
     name: str,
-    config: EventSourceConfig,
-    status: Literal["online", "offline"] = "offline",
-) -> EventSourceRead:
-    """Create an event source and get the endpoint URL to subscribe.
+    config: Annotated[EventSourceConfig, WithJsonSchema(_EVENT_SOURCE_CONFIG_SCHEMA)],
+    status: Annotated[
+        _OnlineStatus, Field(description='`"online"` accepts events.')
+    ] = "offline",
+) -> _EventSourceResult:
+    """Create an event source: the feed of S3 object events that `object_storage` triggers read.
 
-    For `{"kind": "aws_sns", "topic_arn": "arn:aws:sns:..."}`, subscribe the
-    topic to the returned `endpoint_url` (null unless the caller also holds
-    `trigger:update`) over HTTPS with raw message delivery
-    off. The source accepts messages from that topic only. A workspace has at
-    most one source per topic. Add `"bucket": "<name or bucket ARN>"` to accept
-    events for that S3 bucket only; a message with an `ObjectCreated:*` record
-    for any other bucket is refused. The pin checks only the bucket name
-    written in each message and is not an ownership check: the topic policy's
-    `aws:SourceArn` and `aws:SourceAccount` conditions remain the ownership
-    controls.
+    Requires `trigger:create` and the `object_triggers` plan feature. Returns
+    the source as `get_event_source` does.
 
-    For `{"kind": "aws_sns_managed", "bucket": "<name or bucket ARN>",
-    "aws_account_id": "<12 digits>", "region": "<bucket's region>"}`, Tracecat
-    creates an SNS topic in that region that only that bucket in that account
-    can publish to, and subscribes it itself. The source starts with
-    `provisioning_status` `pending`; poll `get_event_source` until it is
-    `ready` or `failed`. On `failed`, callers with `trigger:update` can read
-    `provisioning_error` and send the same config to `update_event_source` to
-    retry. Once `ready`, the bucket's
-    owner points the bucket's S3 event notification (`s3:ObjectCreated:*`) at
-    `config.topic_arn`. Check
-    `get_managed_sns_settings` first: the kind must be enabled and the region
-    allowed. A workspace holds a capped number of managed sources.
+    `aws_sns`: subscribe your topic to the returned `endpoint_url` (needs
+    `trigger:update` to see) over HTTPS with raw message delivery off. One
+    source per topic per workspace. `bucket` refuses messages with an
+    `ObjectCreated:*` record for another bucket; it checks the name in the
+    message only, so the topic policy's `aws:SourceArn` and
+    `aws:SourceAccount` conditions remain the ownership controls.
 
-    Args:
-        workspace_id: The workspace ID.
-        name: A display name.
-        config: The source kind and its settings.
-        status: `"online"` accepts events; `"offline"` (default) does not.
-
-    Returns the new source as JSON, in the same shape as `get_event_source`.
+    `aws_sns_managed`: Tracecat creates a topic in `region` that only that
+    bucket in that account can publish to, and subscribes itself. Check
+    `get_managed_sns_settings` first. The source starts `pending`: poll
+    `get_event_source` until `provisioning_status` is `ready`, then point the
+    bucket's S3 event notification (`s3:ObjectCreated:*`) at
+    `config.topic_arn`. On `failed`, read `provisioning_error` and send the
+    same config to `update_event_source` to retry. Managed sources per
+    workspace are capped.
     """
     async with _triggers_service(
         workspace_id, "create event source", "trigger:create", event_sources=True
@@ -7198,41 +7241,40 @@ async def create_event_source(
         params = EventSourceCreate(
             name=name, config=config, status=TriggerStatus(status)
         )
-        return read_event_source(await svc.create_event_source(params), svc.role)
+        source = await svc.create_event_source(params)
+        return _triggers_result(_EventSourceResult, read_event_source(source, svc.role))
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def update_event_source(
     workspace_id: uuid.UUID,
-    source_id: uuid.UUID,
+    source_id: _EventSourceIdArg,
     name: str | None = None,
-    config: EventSourceConfig | None = None,
-    status: Literal["online", "offline"] | None = None,
-) -> EventSourceRead:
-    """Rename an event source, change its feed, or take it online or offline.
+    config: Annotated[
+        EventSourceConfig | None,
+        WithJsonSchema(
+            {
+                "type": "object",
+                "description": "The whole new config, shaped as in"
+                " `create_event_source`; the kind cannot change. Leave"
+                " `bucket` out of an `aws_sns` config to clear the pin.",
+            }
+        ),
+    ] = None,
+    status: _OnlineStatus | None = None,
+) -> _EventSourceResult:
+    """Rename an event source, replace its config, or take it online or offline.
 
-    Event sources cannot be deleted over MCP: take a source offline here, or
-    delete it through the UI or API once no triggers reference it. Changing
-    where events come from (for `aws_sns`, the topic ARN) resets the
-    subscription to pending; setting or clearing the `bucket` pin does not.
-    Turning a source online, or changing the config of a source that stays or
-    becomes online, also needs `workflow:execute` or `agent:execute` for the
-    targets its online triggers run.
-    The kind cannot change. The endpoint URL never changes. For
-    `aws_sns_managed`, send the whole config with the same `region` (it cannot
-    change); a new `bucket` or `aws_account_id` sets `provisioning_status` back
-    to `pending` while Tracecat updates the topic policy, and the topic ARN
-    stays. Sending the same config to a `failed` source retries provisioning.
-
-    Args:
-        workspace_id: The workspace ID.
-        source_id: The source ID.
-        name: A new display name. Omit to leave unchanged.
-        config: The whole new config. Omit to leave unchanged. Leave `bucket`
-            out (or null) to clear the pin.
-        status: `"online"` or `"offline"`. Omit to leave unchanged.
-
-    Returns the saved source as JSON.
+    Requires `trigger:update` and the `object_triggers` plan feature; turning
+    a source online, or changing the config of one that is or becomes online,
+    also needs `workflow:execute` or `agent:execute` for the targets its
+    online triggers start. Omitted arguments keep their saved values. There
+    is no delete tool: take a source offline instead. Changing an `aws_sns`
+    topic ARN resets the subscription to pending; changing `bucket` does not.
+    For `aws_sns_managed`, `region` cannot change; a new `bucket` or
+    `aws_account_id` sets `provisioning_status` back to `pending`, and
+    sending the same config to a `failed` source retries provisioning.
+    Returns the source as `get_event_source` does.
     """
     async with _triggers_service(
         workspace_id, "update event source", "trigger:update", event_sources=True
@@ -7244,84 +7286,67 @@ async def update_event_source(
             status=TriggerStatus(status) if status else None,
         )
         source = await svc.update_event_source(coerced_source_id, params)
-        return read_event_source(source, svc.role)
+        return _triggers_result(_EventSourceResult, read_event_source(source, svc.role))
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_triggers(
     workspace_id: uuid.UUID,
     kind: Literal["object_storage", "schedule", "webhook", "case_trigger", "table"]
     | None = None,
-    source_id: uuid.UUID | None = None,
-    workflow_id: MCPWorkflowUUID | None = None,
-    agent_preset_id: uuid.UUID | None = None,
-    status: Literal["online", "offline"] | None = None,
-    search: Annotated[str, Field(max_length=TRIGGER_SEARCH_MAX_LENGTH)] | None = None,
-    order_by: TriggerOrderBy = "created_at",
-    sort: TriggerSortDirection | None = None,
-    limit: int = config.TRACECAT__LIMIT_DEFAULT,
-    cursor: str | None = None,
-) -> MCPTriggerListResponse:
-    """List triggers with their config and bindings, newest first by default.
+    source_id: Annotated[
+        uuid.UUID | None, Field(description="Only triggers reading this event source.")
+    ] = None,
+    workflow_id: Annotated[
+        MCPWorkflowUUID | None,
+        Field(description="Only triggers bound to this workflow."),
+    ] = None,
+    agent_preset_id: Annotated[
+        uuid.UUID | None,
+        Field(description="Only triggers bound to this agent preset."),
+    ] = None,
+    status: _OnlineStatus | None = None,
+    search: Annotated[
+        str | None,
+        Field(
+            max_length=TRIGGER_SEARCH_MAX_LENGTH,
+            description="Case-insensitive substring of the name.",
+        ),
+    ] = None,
+    order_by: Annotated[
+        TriggerOrderBy, Field(description="Ties keep newest first.")
+    ] = "created_at",
+    sort: Annotated[
+        TriggerSortDirection | None,
+        Field(description='Default: `"desc"` for `created_at`, else `"asc"`.'),
+    ] = None,
+    limit: _TriggersLimit = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: Annotated[
+        str | None,
+        Field(
+            description="`next_cursor` of the previous page, with the same"
+            " filters and sort."
+        ),
+    ] = None,
+) -> _TriggerPage:
+    """List triggers (rules that start workflows or agents on events) with config and bindings; use `get_trigger` for binding instructions and timestamps.
 
-    A trigger is a rule over events; its bindings start a Workflow or an Agent
-    for each matching event. Kind `object_storage` fires once per object
-    created in its source whose key starts with `config.key_prefix`. Kind
-    `schedule` is a workflow schedule (the same one a workflow's `schedules`
-    holds): it runs its own workflow on `config.cron` or `config.every`, and,
-    with the `trigger_targets` plan feature, its other online bindings too.
-    Kind `webhook` is a workflow's webhook (the one `get_webhook` shows),
-    listed once it has been turned on: it runs its one bound workflow for each
-    request to `config.url`. Kind `case_trigger` is a workflow's case trigger
-    (the one `get_case_trigger` shows), listed once it has been turned on or
-    made a trigger with `create_trigger`, or a case trigger with no workflow
-    of its own (`config.workflow_id` null): it starts its online bindings for
-    each case event in `config.event_types`. Kind `table` fires once for each
-    row of `config.table_id` that is inserted or updated (`config.operations`)
-    and matches `config.filter`. Forms are not listed here, though
-    an online form starts its workflow on each submission: `list_forms` lists
-    them, and they are managed with the form tools only. Each binding carries
-    `health` (`ok` or `cannot_start`) and a plain-language `health_reason`
-    when its target cannot start (for example, an unpublished or invalid
-    workflow definition, or a deleted workflow or agent preset).
+    Requires `trigger:read`; listing schedules also needs `schedule:read`,
+    webhooks and case triggers `workflow:read`, and table triggers
+    `table:read`. Kinds: `object_storage` (objects created in an event
+    source), `schedule`, `webhook` and `case_trigger` (a workflow's own, once
+    turned on or made a trigger with `create_trigger`) and `table` (row
+    inserts and updates). Forms are not listed here: use `list_forms`.
 
-    Args:
-        workspace_id: The workspace ID.
-        kind: Only triggers of this kind.
-        source_id: Only triggers reading this event source.
-        workflow_id: Only triggers bound to this workflow.
-        agent_preset_id: Only triggers bound to this agent preset.
-        status: Only `"online"` or only `"offline"` triggers.
-        search: Only triggers whose name contains this text, ignoring case.
-        order_by: Sort by `"created_at"` (default), `"name"` (ignoring case),
-            `"kind"` or `"status"`. Ties keep newest first.
-        sort: `"asc"` or `"desc"`. Default: `"desc"` for `created_at`,
-            `"asc"` otherwise.
-        limit: Maximum number of triggers to return.
-        cursor: `next_cursor` from a previous page, with the same filters and
-            sort; a cursor from another sort is refused.
-
-    Returns JSON with `items` (id, kind, name, status, config, bindings with
-    target_type, target_id, target_name, health `ok` or `cannot_start`, and
-    health_reason when the target cannot start — e.g. unpublished or invalid
-    workflow definition, or deleted workflow/preset) and the cursor fields. An
-    `object_storage` config holds source_id, source_name and key_prefix. A
-    `schedule` config holds schedule_id, workflow_id, cron or every, offset,
-    start_at, end_at, timeout and inputs. A `webhook` config holds webhook_id,
-    workflow_id, methods, allowlisted_cidrs, include_headers, url (it contains
-    the webhook's secret) and api_key (preview only). A `case_trigger` config
-    holds case_trigger_id, workflow_id (null if it has no workflow of its
-    own), event_types and tag_filters. A `table`
-    config holds table_id, table_name, operations, filter and filter_error
-    (set when the filter no longer fits the table, e.g. after a column it uses
-    was deleted; the trigger then matches no rows). Schedules need
-    `schedule:read`, webhooks and case triggers `workflow:read`, and table
-    triggers `table:read`, to be listed. Triggers of a kind the plan lacks
-    (such as `object_storage` without `object_triggers`, `case_trigger`
-    without `case_addons`, or `table` without `table_triggers`) are
-    not listed but counted in `locked` (kind, entitlement, count). `counts`
-    holds the workspace's listable triggers per kind (kind, count), ignoring
-    every filter.
+    `config` holds the kind's settings as in `create_trigger`, plus
+    `source_name`, `schedule_id`, `webhook_id`, `url` (contains the webhook's
+    secret), `api_key` (preview only), `case_trigger_id`, `table_name` and
+    `filter_error` (set when a table filter no longer fits the table; the
+    trigger then matches no rows). A binding's `health` is `cannot_start`,
+    with a `health_reason`, when its workflow is unpublished or invalid or
+    its target was deleted. `locked` counts matching triggers hidden because
+    the plan lacks their kind's feature; `counts` is the workspace's listable
+    triggers per kind, ignoring filters. Null fields are omitted.
     """
     async with _triggers_service(workspace_id, "list triggers", "trigger:read") as svc:
         page = await svc.list_triggers(
@@ -7335,79 +7360,61 @@ async def list_triggers(
             order_by=order_by,
             sort=sort,
         )
-    return MCPTriggerListResponse(
-        items=page.items,
+    return _TriggerPage(
+        items=[_triggers_result(_TriggerSummary, item) for item in page.items],
         next_cursor=page.next_cursor,
         prev_cursor=page.prev_cursor,
         has_more=page.has_more,
         has_previous=page.has_previous,
-        locked=page.locked,
-        counts=page.counts,
+        locked=[_triggers_result(_LockedTriggersResult, item) for item in page.locked],
+        counts=[
+            _triggers_result(_TriggerKindCountResult, item) for item in page.counts
+        ],
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def get_trigger(
     workspace_id: uuid.UUID,
-    trigger_id: uuid.UUID,
-) -> TriggerRead:
-    """Get a trigger with its config and bindings.
+    trigger_id: _TriggerIdArg,
+) -> _TriggerResult:
+    """Get one trigger with its config and full bindings (IDs, agent instructions, health, timestamps).
 
-    Each binding carries `health` (`ok` or `cannot_start`) and a
-    plain-language `health_reason` when its target cannot start.
-
-    Args:
-        workspace_id: The workspace ID.
-        trigger_id: The trigger ID, from `list_triggers`.
-
-    Returns the trigger as JSON, in the same shape as a `list_triggers` item.
+    Requires `trigger:read` and the kind's read scope, as `list_triggers`
+    does. `config` is described there. A binding's `health` is `ok` or
+    `cannot_start`, the latter with a `health_reason`. Null fields are omitted.
     """
     async with _triggers_service(workspace_id, "get trigger", "trigger:read") as svc:
-        return await svc.get_trigger(_coerce_uuid_arg(trigger_id, "trigger_id"))
+        trigger = await svc.get_trigger(_coerce_uuid_arg(trigger_id, "trigger_id"))
+        return _triggers_result(_TriggerResult, trigger)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_trigger_runs(
     workspace_id: uuid.UUID,
-    trigger_id: uuid.UUID,
-    status: list[WorkflowExecutionStatusLiteral] | None = None,
-    workflow_id: MCPWorkflowUUID | None = None,
+    trigger_id: _TriggerIdArg,
+    status: Annotated[
+        list[WorkflowExecutionStatusLiteral] | None,
+        Field(description="Only runs in any of these states."),
+    ] = None,
+    workflow_id: Annotated[
+        MCPWorkflowUUID | None,
+        Field(description="Only this workflow's runs (so no agent runs)."),
+    ] = None,
     target_type: Literal["workflow", "agent"] | None = None,
-    limit: int = config.TRACECAT__LIMIT_DEFAULT,
-    cursor: str | None = None,
-) -> MCPPaginatedResponse[TriggerRunRead]:
-    """List the root runs a trigger started, open runs first, then by close time.
+    limit: _TriggersLimit = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: _TriggersCursor = None,
+) -> MCPPaginatedResponse[_TriggerRunResult]:
+    """List the workflow runs and agent sessions a trigger started, open runs first, then by close time.
 
-    Child runs of a workflow run carry the link too but are left out.
-
-    Covers runs started since the `TracecatTriggerId` link shipped, by object
-    storage triggers and by webhooks and case triggers listed in the Triggers
-    tab. A schedule trigger lists every run its schedule started, older ones
-    included: runs its schedule action started directly carry Temporal's
-    built-in `TemporalScheduledById`; once it has other targets, every target
-    run (its own workflow's included) is started by a starter workflow and
-    linked by `TracecatTriggerId`. Needs
-    `trigger:read` and the trigger kind's read scope (`schedule:read` for
-    schedules, `workflow:read` for webhooks and case triggers); workflow runs
-    also need `workflow:read` and agent runs `agent:read`; with only one, only
-    that kind is listed. A schedule needs `workflow:read`; its agent runs
-    (from agent targets) are listed too with `agent:read`.
-
-    Args:
-        workspace_id: The workspace ID.
-        trigger_id: The trigger ID, from `list_triggers`.
-        status: Only runs in any of these states, such as `["RUNNING",
-            "FAILED"]`.
-        workflow_id: Only this workflow's runs (so no agent runs).
-        target_type: Only `"workflow"` runs or only `"agent"` runs.
-        limit: Maximum number of runs to return.
-        cursor: `next_cursor` from a previous page.
-
-    Returns JSON with `items` (target_type `workflow` or `agent`,
-    target_name, wf_exec_id, workflow_id for a workflow run, session_id for an
-    agent run, status, start_time, close_time) and the cursor fields. Open a
-    workflow run with `get_workflow_execution`; an agent run is a turn of the
-    session `session_id`.
+    Requires `trigger:read` and the kind's read scope (`schedule:read` for
+    schedules, `workflow:read` for webhooks and case triggers). Workflow runs
+    also need `workflow:read` and agent runs `agent:read`; with only one,
+    only that type is listed. Root runs only: child runs are left out. A
+    schedule lists every run its schedule started; other kinds list runs
+    started since trigger run tracking began. Open a workflow run with
+    `get_workflow_execution` and `wf_exec_id`; an agent run is a turn of
+    session `session_id`. Null fields are omitted.
     """
     async with _triggers_service(
         workspace_id, "list trigger runs", "trigger:read"
@@ -7420,7 +7427,7 @@ async def list_trigger_runs(
             target_type=TriggerTargetType(target_type) if target_type else None,
         )
     return MCPPaginatedResponse(
-        items=page.items,
+        items=[_triggers_result(_TriggerRunResult, item) for item in page.items],
         next_cursor=page.next_cursor,
         prev_cursor=page.prev_cursor,
         has_more=page.has_more,
@@ -7428,31 +7435,23 @@ async def list_trigger_runs(
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_trigger_stopped_events(
     workspace_id: uuid.UUID,
-    trigger_id: uuid.UUID,
-    limit: int = config.TRACECAT__LIMIT_DEFAULT,
-    cursor: str | None = None,
-) -> MCPPaginatedResponse[TriggerStoppedEventRead]:
-    """List events a trigger matched that stopped retrying, newest first.
+    trigger_id: _TriggerIdArg,
+    limit: _TriggersLimit = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: _TriggersCursor = None,
+) -> MCPPaginatedResponse[_TriggerStoppedEventResult]:
+    """List events a trigger matched whose targets never started, newest first, to diagnose missing runs.
 
-    An `object_storage` trigger's event, or a request to a `webhook` trigger
-    with wait mode off, is retried with backoff when a target fails to
-    start, and stops after 8 attempts. Other kinds list none. The
-    event itself is not returned. An event is shared by every trigger on the
-    same source whose key prefix matches it, so an error can name another
-    such trigger's targets. Needs `trigger:read`, `workflow:read` and
-    `agent:read`.
-
-    Args:
-        workspace_id: The workspace ID.
-        trigger_id: The trigger ID, from `list_triggers`.
-        limit: Maximum number of events to return.
-        cursor: `next_cursor` from a previous page.
-
-    Returns JSON with `items` (attempts, error with credentials redacted,
-    created_at) and the cursor fields.
+    Requires `trigger:read`, `workflow:read` and `agent:read`. An
+    `object_storage` event, or a request to a `webhook` trigger with wait
+    mode off, is retried with backoff when a target fails to start and stops
+    after 8 attempts; other kinds list none. Each item has the attempt
+    count, the last error (credentials redacted) and when the event arrived,
+    not the event itself. An event is shared by every trigger on the same
+    source whose key prefix matches, so an error can name another trigger's
+    targets.
     """
     async with _triggers_service(
         workspace_id, "list trigger stopped events", "trigger:read"
@@ -7462,125 +7461,92 @@ async def list_trigger_stopped_events(
             CursorPaginationParams(limit=_trigger_page_limit(limit), cursor=cursor),
         )
     return MCPPaginatedResponse(
-        items=page.items,
+        items=[
+            _triggers_result(_TriggerStoppedEventResult, item) for item in page.items
+        ],
         next_cursor=page.next_cursor,
         has_more=page.has_more,
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def get_trigger_run_origin(
     workspace_id: uuid.UUID,
-    wf_exec_id: str | None = None,
-    session_id: uuid.UUID | None = None,
-) -> TriggerRunOrigin | None:
-    """Get the trigger that started a workflow run or an agent session.
+    wf_exec_id: Annotated[
+        str | None,
+        Field(description="A workflow execution ID. Also needs `workflow:read`."),
+    ] = None,
+    session_id: Annotated[
+        uuid.UUID | None,
+        Field(description="An agent session ID. Also needs `agent:read`."),
+    ] = None,
+) -> _TriggerRunOriginResult | None:
+    """Find which trigger started a workflow run or an agent session; null when none did.
 
-    Needs `trigger:read`, and the trigger kind's read scope to name it
-    (`schedule:read` for schedules, `workflow:read` for webhooks and case
-    triggers). Give exactly one of `wf_exec_id` (also needs `workflow:read`)
-    and `session_id` (also needs `agent:read`). A child run answers with its root run's trigger.
-    A run a schedule started answers with the schedule's trigger while the
-    schedule exists, and needs `schedule:read` (null without it).
-
-    Args:
-        workspace_id: The workspace ID.
-        wf_exec_id: A workflow execution ID.
-        session_id: An agent session ID.
-
-    Returns JSON with trigger_id, name, kind (both null if the trigger was
-    deleted or its kind is not installed), and deleted (true only when the
-    trigger no longer exists in the workspace), or null when no trigger
-    started it.
+    Pass exactly one of `wf_exec_id` and `session_id`. Requires
+    `trigger:read`, and the trigger kind's read scope to name it
+    (`schedule:read` for schedules, without which the answer is null;
+    `workflow:read` for webhooks and case triggers). A child run answers with
+    its root run's trigger. `name` and `kind` are absent when the trigger was
+    deleted or its kind is not installed; `deleted` is true only when the
+    trigger no longer exists.
     """
     async with _triggers_service(
         workspace_id, "get trigger run origin", "trigger:read"
     ) as svc:
-        return await TriggerRunsService(svc.session, svc.role).run_origin(
+        origin = await TriggerRunsService(svc.session, svc.role).run_origin(
             wf_exec_id=wf_exec_id,
             session_id=_coerce_uuid_arg(session_id, "session_id")
             if session_id is not None
             else None,
         )
+        if origin is None:
+            return None
+        return _triggers_result(_TriggerRunOriginResult, origin)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ADDITIVE)
 async def create_trigger(
     workspace_id: uuid.UUID,
     name: str,
-    config: TriggerConfig,
-    status: Literal["online", "offline"] | None = None,
-) -> TriggerRead:
-    """Create a trigger. Add targets with `create_trigger_binding`.
+    config: Annotated[TriggerConfig, WithJsonSchema(_TRIGGER_CONFIG_SCHEMA)],
+    status: Annotated[
+        _OnlineStatus | None,
+        Field(
+            description="Omit for the default: offline, except a webhook or"
+            " case trigger keeps its current status."
+        ),
+    ] = None,
+) -> _TriggerResult:
+    """Create a trigger, a rule over events of one kind; then add the workflows or agents it starts with `create_trigger_binding`.
 
-    For `{"kind": "object_storage", "source_id": ..., "key_prefix": "..."}`,
-    the source must be an event source of this workspace that delivers object
-    events (kind `aws_sns` or `aws_sns_managed`). An empty `key_prefix`
-    matches every key. A
-    workflow that writes under the prefix it watches triggers itself. Needs
-    the `object_triggers` plan feature.
-
-    For `{"kind": "schedule", "workflow_id": ..., "cron": "0 9 * * *"}` (or
-    `"every": "PT1H"` instead of `cron`, plus optional `offset`, `start_at`,
-    `end_at`, `timeout` seconds and `inputs`), this creates the workflow's
-    schedule, bound to that workflow; the workflow must have been saved. It
-    needs `schedule:create`, `schedule:read` and `workflow:execute`. A
-    schedule always starts its workflow. With the `trigger_targets` plan
-    feature, `create_trigger_binding` adds other workflows and agents; each
-    online one starts once per fire. Without it, it refuses one.
-
-    For `{"kind": "webhook", "workflow_id": ...}` (plus optional `methods`,
-    `allowlisted_cidrs`, `include_headers` and `awaitable`), this makes the
-    workflow's existing webhook a trigger, bound to that workflow. Settings
-    you leave out keep the webhook's saved values, and so does its status
-    unless you pass `status`. The webhook URL does not change. It needs
-    `workflow:update` and `workflow:execute`, and fails if the webhook already
-    is a trigger. `awaitable` is wait mode, on by default: the webhook starts
-    its own workflow only and its `/wait` and `/draft` URLs work. With it off
-    (needs the `trigger_targets` plan feature; a managed workflow's webhook
-    keeps it on), each request starts every
-    online target, and `/wait` and `/draft` answer 409; add targets with
-    `create_trigger_binding`. Manage its API key with the workflow's webhook.
-
-    For `{"kind": "case_trigger", "workflow_id": ...}` (plus optional
-    `event_types` and `tag_filters`), this makes the workflow's existing case
-    trigger a trigger, bound to that workflow, the same way: settings you
-    leave out keep their saved values, and its status stays unless you pass
-    `status`. Online needs at least one event type and a published workflow.
-    Tag filters must name existing case tags. It needs `workflow:update`,
-    `workflow:execute` and the `case_addons` plan feature, and fails if the
-    case trigger already is a trigger or the workflow is managed. The
-    workflow stays one of its targets; with the `trigger_targets` plan
-    feature, `create_trigger_binding` adds others. Leave out `workflow_id`
-    to create a case trigger with no workflow of its own, which starts only
-    the targets you bind to it; that needs `workflow:read`, `case_addons` and
-    `trigger_targets`.
-
-    For `{"kind": "table", "table_id": ..., "operations": ["insert", "update"],
-    "filter": ...}`, each inserted or updated row of the table that matches
-    `filter` starts every bound target once, with `{"operation": "insert" |
-    "update", "row": {...}, "previous": {...} | null}` as its input (`previous`
-    holds the pre-write row on updates, and `null` on inserts and on an upsert
-    that updates a row another write inserted at the same moment; an upsert
-    reports the operation it performed). `filter` uses the filter language of table
-    queries over the table's column names (and `created_at`, `updated_at`), for
-    example
-    `{"and": [{"field": "severity", "op": "eq", "value": "high"}]}`; omit it to
-    match every row. The filter is checked against the table's columns; a
-    column it uses keeps working when renamed, and a deleted one makes the
-    trigger match nothing until the filter is replaced. It needs `table:read`
-    and the `table_triggers` plan feature. Add targets with
-    `create_trigger_binding`.
-
-    Args:
-        workspace_id: The workspace ID.
-        name: A display name.
-        config: The trigger kind and its settings.
-        status: `"online"` fires; `"offline"` does not. Omit it for the
-            default: offline, except a webhook or case trigger keeps its
-            current status.
-
-    Returns the new trigger as JSON, in the same shape as `get_trigger`.
+    Requires `trigger:create`. Returns the trigger as `get_trigger` does.
+    - `object_storage`: fires per object created in the event source (kind
+      `aws_sns` or `aws_sns_managed`) under `key_prefix`. A workflow that
+      writes under the prefix it watches triggers itself. Needs the
+      `object_triggers` plan feature.
+    - `schedule`: creates the saved workflow's schedule, which always starts
+      that workflow. Also needs `schedule:create`, `schedule:read` and
+      `workflow:execute`.
+    - `webhook`, `case_trigger`: makes the workflow's existing webhook or
+      case trigger a trigger bound to that workflow; fails if it already is
+      one. Settings and status you leave out keep their saved values, and
+      the webhook URL does not change. Also needs `workflow:update` and
+      `workflow:execute`. With `awaitable` on, a webhook starts its own
+      workflow only and its `/wait` and `/draft` URLs work; off (not for a
+      managed workflow), each request starts every online target and those
+      URLs answer 409. A `case_trigger` needs the `case_addons` plan feature
+      and an unmanaged workflow, and to be online an event type and a
+      published workflow. Without `workflow_id` it starts only the targets
+      you bind and needs `workflow:read` instead.
+    - `table`: each inserted or updated row matching `filter` starts every
+      target with input `{"operation": "insert" | "update", "row": {...},
+      "previous": {...} | null}` (`previous` is the pre-write row on
+      updates). A filter on a deleted column matches nothing until replaced.
+      Also needs `table:read` and the `table_triggers` plan feature.
+    Targets beyond a schedule's, webhook's or case trigger's own workflow,
+    turning `awaitable` off, and a `case_trigger` without `workflow_id` need
+    the `trigger_targets` plan feature.
     """
     async with _triggers_service(
         workspace_id, "create trigger", "trigger:create"
@@ -7593,53 +7559,45 @@ async def create_trigger(
             else TriggerCreate(name=name, config=config)
         )
         trigger = await svc.create_trigger(params)
-        return await svc.get_trigger(trigger.id)
+        return _triggers_result(_TriggerResult, await svc.get_trigger(trigger.id))
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def update_trigger(
     workspace_id: uuid.UUID,
-    trigger_id: uuid.UUID,
+    trigger_id: _TriggerIdArg,
     name: str | None = None,
-    config: TriggerConfig | None = None,
-    status: Literal["online", "offline"] | None = None,
-) -> TriggerRead:
+    config: Annotated[
+        TriggerConfig | None,
+        WithJsonSchema(
+            {
+                "type": "object",
+                "description": "The new config, shaped as in `create_trigger`."
+                " `kind`, `workflow_id` and `table_id` cannot change.",
+            }
+        ),
+    ] = None,
+    status: _OnlineStatus | None = None,
+) -> _TriggerResult:
     """Rename a trigger, replace its config, or take it online or offline.
 
-    There is no delete tool: take a trigger offline instead. Turning a trigger
-    online or changing an online trigger's config also needs `workflow:execute`
-    or `agent:execute` for the targets of its online bindings. A `schedule`
-    trigger's name, config and status are written through its schedule, so
-    any change to one also needs `schedule:update` (which grants
-    `schedule:read`); a config replaces every schedule setting, and its
-    `workflow_id` must stay the same. A `webhook` trigger's name, config and
-    status are written through its webhook (as `update_webhook` does), so
-    any change needs `workflow:update` on top of `trigger:update`; a config
-    sets the methods, allowlisted_cidrs, include_headers and awaitable it
-    names (the rest keep their values), and its `workflow_id` must stay the
-    same. Turning `awaitable` (wait mode) off needs the `trigger_targets` plan
-    feature and is refused for a managed workflow's webhook; turning it back
-    on needs the webhook's own workflow to be its only target, so remove the
-    others first. A
-    `case_trigger` trigger is written through its case trigger (as
-    `update_case_trigger` does) the same way, with `event_types` and
-    `tag_filters`; any change needs `workflow:update` on top of
-    `trigger:update`, and the `case_addons` plan feature. A case trigger with
-    no workflow of its own needs `trigger:update`, `workflow:read` and
-    `case_addons`; putting it online also needs `trigger_targets` and at
-    least one event type (no published workflow). A `table` trigger's
-    config replaces its operations and filter; its `table_id` must stay the
-    same. It needs `table:read` and the `table_triggers` plan feature.
-
-    Args:
-        workspace_id: The workspace ID.
-        trigger_id: The trigger ID.
-        name: A new display name. Omit to leave unchanged.
-        config: The whole new config; the kind cannot change. Omit to leave
-            unchanged.
-        status: `"online"` or `"offline"`. Omit to leave unchanged.
-
-    Returns the saved trigger as JSON.
+    Requires `trigger:update`; omitted arguments keep their saved values.
+    There is no delete tool: take a trigger offline instead. Turning a
+    trigger online, or changing an online trigger's config, also needs
+    `workflow:execute` or `agent:execute` for the targets of its online
+    bindings. Returns the trigger as `get_trigger` does. Per kind:
+    - `schedule`: written through its schedule, so any change also needs
+      `schedule:update`. A config replaces every schedule setting.
+    - `webhook`, `case_trigger`: written through the workflow's webhook or
+      case trigger, so any change also needs `workflow:update`
+      (`case_trigger` also the `case_addons` plan feature). A config sets
+      only the settings it names. Turning `awaitable` off needs the
+      `trigger_targets` plan feature and is refused for a managed workflow;
+      turning it on needs the webhook's own workflow to be its only target.
+      A case trigger with no workflow of its own needs `workflow:read`
+      instead, and to go online `trigger_targets` and an event type.
+    - `table`: a config replaces its operations and filter. Also needs
+      `table:read` and the `table_triggers` plan feature.
     """
     async with _triggers_service(
         workspace_id, "update trigger", "trigger:update"
@@ -7651,50 +7609,59 @@ async def update_trigger(
             status=TriggerStatus(status) if status else None,
         )
         await svc.update_trigger(trigger_id, params)
-        return await svc.get_trigger(trigger_id)
+        return _triggers_result(_TriggerResult, await svc.get_trigger(trigger_id))
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ADDITIVE)
 async def create_trigger_binding(
     workspace_id: uuid.UUID,
-    trigger_id: uuid.UUID,
-    target: BindingTarget,
-    status: Literal["online", "offline"] = "online",
-) -> TriggerBindingRead:
-    """Bind a trigger to a Workflow or an Agent, so each event starts it.
+    trigger_id: _TriggerIdArg,
+    target: Annotated[
+        BindingTarget,
+        WithJsonSchema(
+            {
+                "type": "object",
+                "oneOf": [
+                    {
+                        "properties": {
+                            "type": {"const": "workflow"},
+                            "workflow_id": {"type": "string"},
+                        },
+                        "required": ["type", "workflow_id"],
+                    },
+                    {
+                        "properties": {
+                            "type": {"const": "agent"},
+                            "agent_preset_id": {"type": "string", "format": "uuid"},
+                            "instruction": {
+                                "type": "string",
+                                "maxLength": 20000,
+                                "description": "What the agent should do with"
+                                " each event.",
+                            },
+                        },
+                        "required": ["type", "agent_preset_id", "instruction"],
+                    },
+                ],
+            }
+        ),
+    ],
+    status: _OnlineStatus = "online",
+) -> _TriggerBindingResult:
+    """Bind a trigger to a workflow or an agent preset, so each matching event starts it.
 
-    `{"type": "workflow", "workflow_id": ...}` runs the workflow's published
-    definition with the event as its trigger input. Needs `workflow:execute`.
-    `{"type": "agent", "agent_preset_id": ..., "instruction": "..."}` starts a
-    new session of the preset's current version with the instruction; the
-    event is added to the first message as data. Needs `agent:execute`.
-    A trigger can be bound to the same target only once. A `schedule`
-    trigger always starts its own workflow, and with the `trigger_targets`
-    plan feature also every other online target, once per fire (an agent
-    gets the scheduled time and the schedule's inputs as data); without the
-    feature it takes no other target. A `webhook` trigger always keeps its
-    own workflow; other targets need the `trigger_targets` plan feature and
-    wait mode off (`awaitable` false, set with `update_trigger`). A webhook
-    target gets the request as today's webhook run does; an agent gets the
-    request body only, as data. A `case_trigger` trigger takes other targets
-    with the `trigger_targets` plan feature, and each case event starts every
-    online one once; its own workflow's binding cannot be changed or removed.
-    Its binding also needs `case:read`, since each case event reaches the
-    target. A `table` trigger's binding also needs `table:read`, since each
-    row reaches the target. Binding an unpublished workflow still succeeds
-    and returns `health: "cannot_start"` with a plain-language
-    `health_reason` warning.
-
-    Args:
-        workspace_id: The workspace ID.
-        trigger_id: The trigger ID.
-        target: The workflow or agent to start.
-        status: `"online"` (default) or `"offline"`.
-
-    Returns the new binding as JSON (id, trigger_id, target_type, target_id,
-    target_name, instruction, status, health, health_reason). Binding an
-    unpublished workflow still succeeds and returns `health: "cannot_start"`
-    with a plain-language `health_reason` warning.
+    Requires `trigger:update`, plus `workflow:execute` for a workflow target
+    or `agent:execute` for an agent target, `case:read` on a `case_trigger`
+    trigger and `table:read` on a `table` trigger. A workflow target runs its
+    published definition with the event as trigger input; binding an
+    unpublished workflow succeeds but returns `health: "cannot_start"` with a
+    `health_reason`. An agent target starts a new session of the preset's
+    current version, with the event added to the first message as data (a
+    schedule gives the scheduled time and inputs, a webhook the request
+    body). A trigger takes each target once. A `schedule`, `webhook` or
+    `case_trigger` trigger always keeps its own workflow; other targets need
+    the `trigger_targets` plan feature, and for a webhook wait mode off
+    (`awaitable` false, set with `update_trigger`).
     """
     async with _triggers_service(
         workspace_id, "create trigger binding", "trigger:update"
@@ -7703,39 +7670,30 @@ async def create_trigger_binding(
         binding = await svc.create_binding(
             _coerce_uuid_arg(trigger_id, "trigger_id"), params
         )
-        return await svc.read_binding(binding)
+        return _triggers_result(_TriggerBindingResult, await svc.read_binding(binding))
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def update_trigger_binding(
     workspace_id: uuid.UUID,
-    trigger_id: uuid.UUID,
-    binding_id: uuid.UUID,
-    status: Literal["online", "offline"] | None = None,
-    instruction: str | None = None,
-) -> TriggerBindingRead:
-    """Take a binding online or offline, or change an agent binding's instruction.
+    trigger_id: _TriggerIdArg,
+    binding_id: Annotated[uuid.UUID, Field(description="From `get_trigger`.")],
+    status: _OnlineStatus | None = None,
+    instruction: Annotated[
+        str | None, Field(description="New instruction; agent bindings only.")
+    ] = None,
+) -> _TriggerBindingResult:
+    """Take a trigger binding online or offline, or change an agent binding's instruction.
 
-    There is no delete tool: take a binding offline instead. Turning a binding
-    online or changing its instruction needs `workflow:execute` or
-    `agent:execute` for its target, as creating it does, and `table:read` for
-    a `table` trigger, and `case:read` for a `case_trigger` trigger. The
-    target cannot change; add a new binding for another target. A `schedule`,
-    `webhook` or `case_trigger` trigger's own workflow binding cannot change:
-    take the trigger offline instead. Their other bindings need the
-    `trigger_targets` plan feature to go online or get a new instruction;
-    taking one offline does not.
-
-    Args:
-        workspace_id: The workspace ID.
-        trigger_id: The trigger ID.
-        binding_id: The binding ID, from `get_trigger`.
-        status: `"online"` or `"offline"`. Omit to leave unchanged.
-        instruction: New instruction (agent bindings only). Omit to leave
-            unchanged.
-
-    Returns the saved binding as JSON (including `health` and `health_reason`
-    when the target cannot start).
+    Requires `trigger:update`; omitted arguments keep their saved values.
+    Turning a binding online or changing its instruction also needs
+    `workflow:execute` or `agent:execute` for its target, `table:read` on a
+    `table` trigger and `case:read` on a `case_trigger` trigger. There is no
+    delete tool: take a binding offline instead. The target cannot change;
+    add a new binding. A `schedule`, `webhook` or `case_trigger` trigger's
+    own workflow binding cannot change: take the trigger offline instead.
+    Their other bindings need the `trigger_targets` plan feature to go
+    online or get a new instruction, but not to go offline.
     """
     async with _triggers_service(
         workspace_id, "update trigger binding", "trigger:update"
@@ -7749,26 +7707,27 @@ async def update_trigger_binding(
             _coerce_uuid_arg(binding_id, "binding_id"),
             params,
         )
-        return await svc.read_binding(binding)
+        return _triggers_result(_TriggerBindingResult, await svc.read_binding(binding))
 
 
-@mcp.tool()
+def _workflow_tag_result(tag: object) -> _WorkflowTagResult:
+    return _WorkflowTagResult.model_validate(tag, from_attributes=True)
+
+
+@mcp.tool(annotations=_READ_ONLY)
 async def list_workflow_tags(
     workspace_id: uuid.UUID,
-    limit: int = config.TRACECAT__LIMIT_DEFAULT,
-    cursor: str | None = None,
-) -> MCPPaginatedResponse[TagRead]:
-    """List workflow tag definitions in a workspace.
-
-    Returns a JSON array of tag objects with `id`, `name`, `ref`, and `color`.
-    """
+    limit: _TriggersLimit = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: _TriggersCursor = None,
+) -> MCPPaginatedResponse[_WorkflowTagResult]:
+    """List the workspace's workflow tag definitions; use `list_tags_for_workflow` for one workflow's tags."""
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         async with TagsService.with_session(role=role) as svc:
             tags = await svc.list_tags()
             page = _paginate_items(
-                [_workflow_tag_payload(tag) for tag in tags],
+                [_workflow_tag_result(tag) for tag in tags],
                 tool_name="list_workflow_tags",
                 limit=_normalize_limit(
                     limit,
@@ -7785,27 +7744,27 @@ async def list_workflow_tags(
         raise ToolError(f"Failed to list workflow tags: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ADDITIVE)
 async def create_workflow_tag(
     workspace_id: uuid.UUID,
     name: str,
-    color: str | None = None,
-) -> TagRead:
-    """Create a workflow tag definition.
+    color: Annotated[
+        str | None, Field(description='Hex color such as `"#ff0000"`.')
+    ] = None,
+) -> _WorkflowTagResult:
+    """Create a workflow tag definition; attach it to workflows with `add_workflow_tag`.
 
-    Args:
-        workspace_id: The workspace ID.
-        name: Tag display name.
-        color: Optional hex color string such as `"#ff0000"`.
-
-    Returns JSON with the created tag's `id`, `name`, `ref`, and `color`.
+    Requires `tag:create`.
     """
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         async with TagsService.with_session(role=role) as svc:
             tag = await svc.create_tag(TagCreate(name=name, color=color))
-            return _workflow_tag_payload(tag)
+            return _workflow_tag_result(tag)
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except ValueError as e:
         raise ToolError(str(e)) from e
     except Exception as e:
@@ -7813,22 +7772,18 @@ async def create_workflow_tag(
         raise ToolError(f"Failed to create workflow tag: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def update_workflow_tag(
     workspace_id: uuid.UUID,
-    tag_id: str,
+    tag_id: _WorkflowTagRefArg,
     name: str | None = None,
-    color: str | None = None,
-) -> TagRead:
-    """Update a workflow tag definition.
+    color: Annotated[
+        str | None, Field(description='Hex color such as `"#ff0000"`.')
+    ] = None,
+) -> _WorkflowTagResult:
+    """Rename or recolor a workflow tag definition.
 
-    Args:
-        workspace_id: The workspace ID.
-        tag_id: Tag UUID from `list_workflow_tags`. Tag refs are also accepted.
-        name: Optional new tag name.
-        color: Optional new hex color string such as `"#ff0000"`.
-
-    Returns JSON with the updated tag's `id`, `name`, `ref`, and `color`.
+    Requires `tag:update`. Omitted arguments keep their saved values.
     """
 
     try:
@@ -7839,9 +7794,14 @@ async def update_workflow_tag(
                 tag,
                 _build_tag_update_params(name=name, color=color),
             )
-            return _workflow_tag_payload(updated)
+            return _workflow_tag_result(updated)
     except NoResultFound:
-        raise ToolError(f"Workflow tag {tag_id!r} not found") from None
+        raise ToolError(
+            f"Workflow tag {tag_id!r} not found. Find tags with `list_workflow_tags`."
+        ) from None
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except ValueError as e:
         raise ToolError(str(e)) from e
     except Exception as e:
@@ -7849,17 +7809,14 @@ async def update_workflow_tag(
         raise ToolError(f"Failed to update workflow tag: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_DESTRUCTIVE)
 async def delete_workflow_tag(
-    workspace_id: uuid.UUID, tag_id: str
+    workspace_id: uuid.UUID, tag_id: _WorkflowTagRefArg
 ) -> MCPMessageResponse:
-    """Delete a workflow tag definition.
+    """Delete a workflow tag definition, detaching it from every workflow.
 
-    Args:
-        workspace_id: The workspace ID.
-        tag_id: Tag UUID from `list_workflow_tags`. Tag refs are also accepted.
-
-    Returns a confirmation message.
+    Requires `tag:delete`. Use `remove_workflow_tag` to detach it from one
+    workflow only.
     """
 
     try:
@@ -7871,7 +7828,12 @@ async def delete_workflow_tag(
                 message=f"Workflow tag {tag_id} deleted successfully"
             )
     except NoResultFound:
-        raise ToolError(f"Workflow tag {tag_id!r} not found") from None
+        raise ToolError(
+            f"Workflow tag {tag_id!r} not found. Find tags with `list_workflow_tags`."
+        ) from None
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except ValueError as e:
         raise ToolError(str(e)) from e
     except Exception as e:
@@ -7879,17 +7841,14 @@ async def delete_workflow_tag(
         raise ToolError(f"Failed to delete workflow tag: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_tags_for_workflow(
     workspace_id: uuid.UUID,
     workflow_id: MCPWorkflowUUID,
-    limit: int = config.TRACECAT__LIMIT_DEFAULT,
-    cursor: str | None = None,
-) -> MCPPaginatedResponse[TagRead]:
-    """List tags attached to a workflow.
-
-    Returns a JSON array of tag objects with `id`, `name`, `ref`, and `color`.
-    """
+    limit: _TriggersLimit = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: _TriggersCursor = None,
+) -> MCPPaginatedResponse[_WorkflowTagResult]:
+    """List the tags attached to one workflow; use `list_workflow_tags` for every tag definition."""
 
     try:
         workflow_id = WorkflowUUID.new(workflow_id)
@@ -7897,7 +7856,7 @@ async def list_tags_for_workflow(
         async with WorkflowTagsService.with_session(role=role) as svc:
             tags = await svc.list_tags_for_workflow(workflow_id)
             page = _paginate_items(
-                [_workflow_tag_payload(tag) for tag in tags],
+                [_workflow_tag_result(tag) for tag in tags],
                 tool_name="list_tags_for_workflow",
                 limit=_normalize_limit(
                     limit,
@@ -7915,20 +7874,15 @@ async def list_tags_for_workflow(
         raise ToolError(f"Failed to list workflow tags for workflow: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def add_workflow_tag(
     workspace_id: uuid.UUID,
     workflow_id: MCPWorkflowUUID,
-    tag_id: uuid.UUID,
+    tag_id: _WorkflowTagIdArg,
 ) -> MCPMessageResponse:
-    """Attach an existing workflow tag definition to a workflow.
+    """Attach an existing workflow tag to a workflow; create the tag first with `create_workflow_tag`.
 
-    Args:
-        workspace_id: The workspace ID.
-        workflow_id: Workflow ID.
-        tag_id: Workflow tag UUID from `list_workflow_tags`.
-
-    Returns a confirmation message.
+    Requires `workflow:update`.
     """
 
     try:
@@ -7940,6 +7894,9 @@ async def add_workflow_tag(
             return MCPMessageResponse(
                 message=f"Workflow tag {tag_id} added to workflow {workflow_id}"
             )
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except ValueError as e:
         raise ToolError(str(e)) from e
     except Exception as e:
@@ -7947,20 +7904,15 @@ async def add_workflow_tag(
         raise ToolError(f"Failed to add workflow tag: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_DESTRUCTIVE)
 async def remove_workflow_tag(
     workspace_id: uuid.UUID,
     workflow_id: MCPWorkflowUUID,
-    tag_id: uuid.UUID,
+    tag_id: _WorkflowTagIdArg,
 ) -> MCPMessageResponse:
-    """Remove a workflow tag association from a workflow.
+    """Detach a workflow tag from one workflow; the tag definition stays.
 
-    Args:
-        workspace_id: The workspace ID.
-        workflow_id: Workflow ID.
-        tag_id: Workflow tag UUID from `list_workflow_tags`.
-
-    Returns a confirmation message.
+    Requires `workflow:update`. Re-attach with `add_workflow_tag`.
     """
 
     try:
@@ -7977,6 +7929,9 @@ async def remove_workflow_tag(
         raise ToolError(
             f"Workflow tag {tag_id!r} is not attached to workflow {workflow_id}"
         ) from None
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except ValueError as e:
         raise ToolError(str(e)) from e
     except Exception as e:
@@ -7989,134 +7944,358 @@ async def remove_workflow_tag(
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool()
+class MCPCaseSearchItem(BaseModel):
+    # Nested objects are free-form so they keep every backend field.
+
+    id: uuid.UUID
+    short_id: str
+    summary: str
+    status: str
+    priority: str
+    severity: str
+    verdict: str | None = Field(default=None)
+    created_at: datetime
+    updated_at: datetime
+    assignee: dict[str, Any] | None = Field(default=None)
+    tags: list[dict[str, Any]] = Field(default_factory=list)
+    dropdown_values: list[dict[str, Any]] = Field(default_factory=list)
+    parent: dict[str, Any] | None = Field(default=None)
+    num_sub_cases: int = Field(default=0)
+    num_tasks_completed: int = Field(default=0)
+    num_tasks_total: int = Field(default=0)
+    rows: list[dict[str, Any]] = Field(default_factory=list)
+    durations: list[dict[str, Any]] | None = Field(default=None)
+    field_values: dict[str, Any] | None = Field(default=None)
+    payload: dict[str, Any] | None = Field(default=None)
+    search_match: dict[str, Any] | None = Field(default=None)
+    is_exact_match: bool = Field(default=False)
+    is_outside_filters: bool = Field(default=False)
+
+
+class MCPCaseSearchPage(MCPPaginatedResponse[MCPCaseSearchItem]):
+    total_estimate: int | None = Field(default=None)
+
+
+class MCPSavedView(BaseModel):
+    # `query` holds only the criteria that are set.
+
+    id: str
+    kind: str
+    name: str
+    visibility: str
+    owner_id: uuid.UUID | None = Field(default=None)
+    query: dict[str, Any]
+    order_by: str | None = Field(default=None)
+    sort: str | None = Field(default=None)
+    columns: list[str] | None = Field(default=None)
+    can_edit: bool
+    pinned: bool = Field(default=False)
+    pin_position: int | None = Field(default=None)
+    created_at: datetime | None = Field(default=None)
+    updated_at: datetime | None = Field(default=None)
+
+
+class MCPCaseView(MCPSavedView):
+    layout: str | None = Field(default=None)
+
+
+class MCPCaseViewList(BaseModel):
+    builtins: list[MCPCaseView]
+    saved: MCPPaginatedResponse[MCPCaseView]
+
+
+class MCPSavedViewList(BaseModel):
+    builtins: list[MCPSavedView]
+    saved: MCPPaginatedResponse[MCPSavedView]
+
+
+class MCPAgentSessionItem(BaseModel):
+    # Nested objects are free-form so they keep every backend field.
+
+    id: uuid.UUID
+    type: str
+    title: str
+    preview: str
+    status: str
+    status_group: str
+    unread: bool
+    created_at: datetime
+    updated_at: datetime
+    source_id: uuid.UUID
+    source_type: str
+    workflow: dict[str, Any] | None = Field(default=None)
+    trigger: dict[str, Any] | None = Field(default=None)
+    created_by: dict[str, Any] | None = Field(default=None)
+    metadata: dict[str, Any] | None = Field(default=None)
+    channel_thread: dict[str, Any] | None = Field(default=None)
+
+
+def _mcp_view_payload(
+    view: CaseViewRead | AgentSessionViewRead | WorkflowRunViewRead,
+) -> dict[str, Any]:
+    # The typed query is dumped without nulls: an unset criterion carries nothing.
+    payload = view.model_dump(mode="json", exclude={"query"})
+    payload["query"] = view.query.model_dump(mode="json", exclude_none=True)
+    return payload
+
+
+def _mcp_case_view(view: CaseViewRead) -> MCPCaseView:
+    return MCPCaseView.model_validate(_mcp_view_payload(view))
+
+
+def _mcp_saved_view(view: AgentSessionViewRead | WorkflowRunViewRead) -> MCPSavedView:
+    return MCPSavedView.model_validate(_mcp_view_payload(view))
+
+
+def _search_views_page[S, T](
+    page: CursorPaginatedResponse[S] | Page[S], convert: Callable[[S], T]
+) -> MCPPaginatedResponse[T]:
+    """Give every search and view listing the same page shape."""
+    return MCPPaginatedResponse[T](
+        items=[convert(item) for item in page.items],
+        next_cursor=page.next_cursor,
+        prev_cursor=page.prev_cursor,
+        has_more=page.has_more,
+        has_previous=page.has_previous,
+    )
+
+
+def _search_views_limit(limit: int) -> int:
+    return _normalize_limit(
+        limit,
+        default=config.TRACECAT__LIMIT_DEFAULT,
+        max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
+    )
+
+
+def _parse_case_enum_csv[E: (CaseStatus, CasePriority, CaseSeverity)](
+    value: str | None, enum_cls: type[E], param: str
+) -> list[E] | None:
+    """Parse a comma-separated enum filter, naming the valid values on failure."""
+    if not value:
+        return None
+    parsed: list[E] = []
+    for raw in value.split(","):
+        try:
+            parsed.append(enum_cls(raw.strip()))
+        except ValueError:
+            valid = ", ".join(member.value for member in enum_cls)
+            raise ToolError(
+                f"Invalid {param} {raw.strip()!r}. Pass comma-separated values "
+                f"from: {valid}"
+            ) from None
+    return parsed
+
+
+def _lean_enum(members: Collection[str]) -> WithJsonSchema:
+    """Declare a StrEnum parameter by its values, without the class docstring."""
+    return WithJsonSchema(
+        {"enum": [str(member) for member in members], "type": "string"}
+    )
+
+
+_ViewLimit = Annotated[
+    int,
+    Field(description="Saved views per page; default 20, clamped to 1-200."),
+]
+_ViewCursor = Annotated[
+    str | None, Field(description="`next_cursor` or `prev_cursor` of a prior page.")
+]
+_ViewColumns = Annotated[
+    list[str] | None, Field(description="UI column IDs shown for this view.")
+]
+
+
+@mcp.tool(annotations=_READ_ONLY)
 async def search_cases(
     workspace_id: uuid.UUID,
-    limit: int = config.TRACECAT__LIMIT_DEFAULT,
-    cursor: str | None = None,
-    view_id: str | None = None,
-    search_term: str | None = None,
-    search_mode: Literal["full_text", "literal"] | None = None,
-    search_columns: list[Literal["summary", "description"]] | None = None,
-    short_id: str | None = None,
-    status: str | None = None,
-    priority: str | None = None,
-    severity: str | None = None,
-    order_by: str | None = None,
+    limit: Annotated[
+        int, Field(description="Cases per page; default 20, clamped to 1-200.")
+    ] = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: Annotated[
+        str | None,
+        Field(description="`next_cursor` or `prev_cursor` of a prior page."),
+    ] = None,
+    view_id: Annotated[
+        str | None,
+        Field(
+            description="Run a view from `list_case_views` (UUID or built-in ID "
+            "such as assigned_to_me). The view supplies the criteria: `filters` "
+            "is ANDed with it and other matching arguments are rejected. "
+            "`order_by`/`sort` override the view's saved order."
+        ),
+    ] = None,
+    search_term: Annotated[
+        str | None,
+        Field(description="Text in summary, description, short ID, or case UUID."),
+    ] = None,
+    search_mode: Annotated[
+        Literal["full_text", "literal"] | None,
+        Field(description="full_text words/phrases or literal substring."),
+    ] = None,
+    search_columns: Annotated[
+        list[Literal["summary", "description"]] | None,
+        Field(description="Columns `search_term` reads; default both."),
+    ] = None,
+    short_id: Annotated[
+        str | None, Field(description="Exact short ID, e.g. 42 or CASE-0042.")
+    ] = None,
+    status: Annotated[
+        str | None,
+        Field(
+            description="Comma-separated: new, in_progress, on_hold, resolved, "
+            "closed, unknown, other."
+        ),
+    ] = None,
+    priority: Annotated[
+        str | None,
+        Field(
+            description="Comma-separated: unknown, low, medium, high, critical, other."
+        ),
+    ] = None,
+    severity: Annotated[
+        str | None,
+        Field(
+            description="Comma-separated: unknown, informational, low, medium, "
+            "high, critical, fatal, other."
+        ),
+    ] = None,
+    order_by: Annotated[
+        CaseSearchOrder | None,
+        Field(
+            description="relevance needs a full_text search. assignee sorts by "
+            "lowercase email, tags by the first tag alphabetically; missing "
+            "assignees, tags, and verdicts sort last."
+        ),
+    ] = None,
     sort: Literal["asc", "desc"] | None = None,
-    case_id: uuid.UUID | None = None,
-    filters: dict[str, Any] | None = None,
+    case_id: Annotated[
+        uuid.UUID | None, Field(description="Exact case, ANDed with the rest.")
+    ] = None,
+    filters: Annotated[
+        dict[str, Any] | None,
+        Field(
+            description='AND/OR/NOT tree: {"field", "op", "value"} leaves under '
+            '{"and": [...]}, {"or": [...]}, or {"not": {...}}. Verdict: '
+            'field="verdict" with op="in" or "is_null". Tags: "in" matches any, '
+            'AND of "contains" requires all, "is_null" matches untagged. '
+            "Exclusions omit unset values unless ORed with is_null. Payload: "
+            'field="payload.a.b.0" (dot-separated keys or array indices; keys '
+            "containing dots unsupported), ops eq/ne/is_null only; JSON types "
+            "are preserved and is_null matches a missing path, not JSON null."
+        ),
+    ] = None,
     hierarchy: Literal["all", "top_level"] = "all",
-    parent_id: uuid.UUID | None = None,
-    tags: list[str] | None = None,
-    exclude_tags: list[str] | None = None,
-    dropdown: list[str] | None = None,
-    exclude_dropdown: list[str] | None = None,
-    assignee_id: list[str] | None = None,
-    exclude_assignee_id: list[str] | None = None,
-    start_time: datetime | None = None,
-    end_time: datetime | None = None,
-    created_time_of_day: dict[str, Any] | None = None,
-    updated_after: datetime | None = None,
-    updated_before: datetime | None = None,
-    created_by: list[str] | None = None,
-    created_within: dict[str, Any] | None = None,
-    updated_within: dict[str, Any] | None = None,
-    include_rows: bool = False,
-    field_ids: list[str] | None = None,
-    include_durations: bool = False,
-    duration_definition_ids: list[uuid.UUID] | None = None,
-    include_payload: bool = False,
-    include_count: bool = True,
-    cap_broad_matches: bool = False,
-) -> CursorPaginatedResponse[CaseReadMinimal]:
-    """Search cases with filtering and sorting.
+    parent_id: Annotated[
+        uuid.UUID | None, Field(description="Only sub-cases of this case.")
+    ] = None,
+    tags: Annotated[
+        list[str] | None, Field(description="Tag IDs or refs; matches any.")
+    ] = None,
+    exclude_tags: Annotated[
+        list[str] | None,
+        Field(description="Tag IDs or refs to exclude; untagged cases still match."),
+    ] = None,
+    dropdown: Annotated[
+        list[str] | None,
+        Field(description="`definition_ref:option_ref` selections; matches any."),
+    ] = None,
+    exclude_dropdown: Annotated[
+        list[str] | None,
+        Field(
+            description="`definition_ref:option_ref` selections to exclude; cases "
+            "without the dropdown still match."
+        ),
+    ] = None,
+    assignee_id: Annotated[
+        list[str] | None,
+        Field(description='User UUIDs, "me", or "unassigned".'),
+    ] = None,
+    exclude_assignee_id: Annotated[
+        list[str] | None,
+        Field(
+            description='User UUIDs, "me", or "unassigned". Unassigned cases '
+            'still match unless "unassigned" is listed.'
+        ),
+    ] = None,
+    start_time: Annotated[
+        datetime | None, Field(description="Created at or after.")
+    ] = None,
+    end_time: Annotated[
+        datetime | None, Field(description="Created at or before.")
+    ] = None,
+    created_time_of_day: Annotated[
+        dict[str, Any] | None,
+        Field(
+            description='Daily local creation window [start, end), e.g. {"start": '
+            '"09:00", "end": "17:00", "timezone": "America/New_York"}; start > '
+            "end wraps past midnight."
+        ),
+    ] = None,
+    updated_after: Annotated[
+        datetime | None, Field(description="Updated at or after.")
+    ] = None,
+    updated_before: Annotated[
+        datetime | None, Field(description="Updated at or before.")
+    ] = None,
+    created_by: Annotated[
+        list[str] | None, Field(description='Creator user IDs, or "me".')
+    ] = None,
+    created_within: Annotated[
+        dict[str, Any] | None,
+        Field(
+            description='Created in a window ending now, e.g. {"amount": 30, '
+            '"unit": "day"}; units hour, day, week, month. Replaces '
+            "start_time/end_time."
+        ),
+    ] = None,
+    updated_within: Annotated[
+        dict[str, Any] | None,
+        Field(
+            description="Like `created_within`, on update time. Replaces "
+            "updated_after/updated_before."
+        ),
+    ] = None,
+    include_rows: Annotated[
+        bool, Field(description="Fill `rows` with linked table rows.")
+    ] = False,
+    field_ids: Annotated[
+        list[str] | None,
+        Field(description="Custom field IDs to return in `field_values`."),
+    ] = None,
+    include_durations: Annotated[
+        bool,
+        Field(description="Fill `durations`; needs the case add-ons entitlement."),
+    ] = False,
+    duration_definition_ids: Annotated[
+        list[uuid.UUID] | None,
+        Field(
+            description="Compute only these duration definitions (turns "
+            "`include_durations` on); omit for all."
+        ),
+    ] = None,
+    include_payload: Annotated[
+        bool, Field(description="Fill `payload` with the case's raw payload.")
+    ] = False,
+    include_count: Annotated[
+        bool, Field(description="Return the exact match count in `total_estimate`.")
+    ] = True,
+    cap_broad_matches: Annotated[
+        bool,
+        Field(
+            description="For a full_text search without `order_by` matching over "
+            "10,000 cases, rank only the 10,000 newest: much faster, older "
+            "matches are left out. Pass it again with each cursor and set "
+            "include_count=False, since the count still reads every match."
+        ),
+    ] = False,
+) -> MCPCaseSearchPage:
+    """Search, filter, and sort a workspace's cases; use `get_case` for one
+    case's description, comments, and full fields. Needs `case:read`.
 
-    Args:
-        workspace_id: The workspace ID.
-        limit: Maximum items per page.
-        cursor: Cursor for pagination.
-        view_id: Run a saved case view (UUID from list_case_views) or a
-            built-in assigned_to_me view.
-            The view supplies the matching criteria: ``filters`` is ANDed with
-            it, and other matching arguments are rejected. Paging, result
-            options, and order_by/sort still apply; order_by overrides the
-            view's saved order.
-        search_term: Text to search for in case summary, description, short
-            ID, or case UUID.
-        search_mode: Explicit full_text words/phrases or literal substring; omitted preserves legacy behavior.
-        search_columns: Summary/description fields to search; omitted uses both.
-        short_id: Search by exact case short ID (e.g. ``42`` or
-            ``CASE-0042``).
-        status: Comma-separated case statuses to filter by. Values: new,
-            in_progress, on_hold, resolved, closed, unknown, other.
-        priority: Comma-separated case priorities to filter by. Values:
-            unknown, low, medium, high, critical, other.
-        severity: Comma-separated case severities to filter by. Values:
-            unknown, informational, low, medium, high, critical, fatal, other.
-        order_by: Column to order by. One of: created_at, updated_at,
-            priority, severity, verdict, status, tasks, assignee, tags.
-            Assignee uses lowercase email; tags uses the first normalized tag
-            alphabetically. Missing assignees, tags, and verdicts sort last in
-            either direction.
-        sort: Sort direction. One of: asc, desc.
-        case_id: Exact case UUID, ANDed with all matching conditions.
-        filters: Shared AND/OR/NOT JSON filter tree. Filter verdict with
-            field="verdict" (e.g. op="in", value=["true_positive"], or
-            op="is_null" for cases without a verdict). Tag in matches any tag,
-            AND of contains requires all, NOT in excludes selected tags, and
-            is_null matches untagged cases. Scalar exclusions omit unset values
-            unless ORed with is_null. Payload equality uses
-            field="payload.metadata.product.vendor_name", op="eq", value="Microsoft".
-            Payload paths support only eq/ne/is_null. Use dot-separated literal
-            keys or numeric array indices; keys containing dots are unsupported.
-            Combine with and/or/not; JSON scalar types are preserved. is_null
-            matches missing paths, not explicit JSON null.
-        hierarchy: Return all cases or top-level cases.
-        parent_id: Return sub-cases of this parent UUID.
-        tags: Legacy tag IDs or refs with any-tag semantics.
-        exclude_tags: Exclude cases carrying any of these tag IDs or refs.
-            Untagged cases still match.
-        dropdown: Legacy definition_ref:option_ref selections.
-        exclude_dropdown: Exclude cases matching any of these
-            definition_ref:option_ref selections. Cases without the dropdown
-            still match.
-        assignee_id: User UUIDs, "me", or "unassigned".
-        exclude_assignee_id: Exclude cases assigned to these user UUIDs, "me",
-            or "unassigned". Excluding users keeps unassigned cases unless
-            "unassigned" is also excluded.
-        start_time: Inclusive creation lower bound.
-        end_time: Inclusive creation upper bound.
-        created_time_of_day: Daily local wall-clock time-of-day window on
-            created_at, e.g. {"start": "09:00", "end": "17:00",
-            "timezone": "America/New_York"}. Matches [start, end); when
-            start > end, wraps across midnight.
-        updated_after: Inclusive update lower bound.
-        updated_before: Inclusive update upper bound.
-        created_by: User IDs who created the case, or "me" for you.
-        created_within: Created in a window ending now, e.g.
-            {"amount": 30, "unit": "day"}; units hour, day, week, month.
-            Replaces start_time/end_time.
-        updated_within: Updated in a window ending now. Replaces
-            updated_after/updated_before.
-        include_rows: Include linked table rows.
-        field_ids: Include these custom field values.
-        include_durations: Include durations when entitled.
-        duration_definition_ids: With include_durations, compute only these
-            duration definitions (a returned duration's definition_id).
-            Omit to compute every definition.
-        include_payload: Include payload.
-        include_count: Include exact total_estimate.
-        cap_broad_matches: For a full_text search in relevance order (no
-            order_by) that matches more than 10,000 cases, rank only the
-            10,000 newest matches. Much faster for broad keywords; older
-            matches are left out. Has no effect on literal searches or column
-            orders, which return every match. Pass it again with each cursor.
-            Combine with include_count=False: the exact count still reads
-            every match.
-
-    Returns a paginated JSON array of case objects. Each case includes
-    ``parent`` (set on sub-cases) and ``num_sub_cases``.
+    Each case has `assignee` (full user record), `tags`, `dropdown_values`,
+    `parent` (set on sub-cases), and task counts. `rows`, `durations`,
+    `field_values`, and `payload` are filled only when requested.
     """
 
     try:
@@ -8124,24 +8303,14 @@ async def search_cases(
             parent_id = _coerce_uuid_arg(parent_id, "parent_id")
         _, role = await _resolve_workspace_role(workspace_id)
 
-        parsed_status: list[CaseStatus] | None = None
-        if status:
-            parsed_status = [CaseStatus(s.strip()) for s in status.split(",")]
-        parsed_priority: list[CasePriority] | None = None
-        if priority:
-            parsed_priority = [CasePriority(p.strip()) for p in priority.split(",")]
-        parsed_severity: list[CaseSeverity] | None = None
-        if severity:
-            parsed_severity = [CaseSeverity(s.strip()) for s in severity.split(",")]
+        parsed_status = _parse_case_enum_csv(status, CaseStatus, "status")
+        parsed_priority = _parse_case_enum_csv(priority, CasePriority, "priority")
+        parsed_severity = _parse_case_enum_csv(severity, CaseSeverity, "severity")
 
         check_scopes(role, "case:read")
         request = CaseSearchRequest.model_validate(
             {
-                "limit": _normalize_limit(
-                    limit,
-                    default=config.TRACECAT__LIMIT_DEFAULT,
-                    max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
-                ),
+                "limit": _search_views_limit(limit),
                 "cursor": cursor,
                 "view_id": view_id,
                 "search_term": search_term,
@@ -8181,7 +8350,16 @@ async def search_cases(
             }
         )
         async with CasesService.with_session(role=role) as svc:
-            return await svc.query_cases(request)
+            result = await svc.query_cases(request)
+        page = _search_views_page(
+            result,
+            lambda case: MCPCaseSearchItem.model_validate(case.model_dump(mode="json")),
+        )
+        return MCPCaseSearchPage(
+            **page.model_dump(), total_estimate=result.total_estimate
+        )
+    except ToolError:
+        raise
     except ScopeDeniedError as e:
         raise ToolError(
             f"Missing required scope: {', '.join(e.required_scopes)}"
@@ -8222,82 +8400,75 @@ def _case_view_tool_error(exc: Exception, action: str) -> ToolError:
     return ToolError(f"Failed to {action}")
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_case_views(
     workspace_id: uuid.UUID,
-    limit: int = config.TRACECAT__LIMIT_DEFAULT,
-    cursor: str | None = None,
-    pinned: bool = False,
+    limit: _ViewLimit = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: _ViewCursor = None,
+    pinned: Annotated[
+        bool,
+        Field(
+            description="Only views you pinned, in pin order; saved and built-in "
+            "pins share one order (`pin_position`)."
+        ),
+    ] = False,
     include_builtins: bool = True,
-) -> CaseViewListRead:
-    """List case views you can see, to run with search_cases(view_id=...).
+) -> MCPCaseViewList:
+    """List the case views you can see, to run with `search_cases(view_id=...)`
+    or to find a view ID to update or pin. Needs `case:read` and the case
+    add-ons entitlement.
 
-    Saved views are personal (only you) or shared with the workspace and come
-    back one page at a time in ``saved``. The read-only built-in view,
-    assigned_to_me, is defined by Tracecat and comes back separately in
-    ``builtins``. With ``pinned``, both lists hold only the views you pinned.
-
-    Args:
-        workspace_id: The workspace ID.
-        limit: Maximum saved views per page.
-        cursor: Cursor for the next page of saved views.
-        pinned: Only views you pinned to your sidebar, in pin order. Saved
-            and built-in pins share one order; compare ``pin_position``.
-        include_builtins: Return the built-in views in ``builtins``.
-
-    Returns ``builtins`` and a paginated ``saved`` list. Each view has its
-    ``id``, ``name``, ``visibility``, and the ``query`` it runs.
+    `saved` is one page of personal and workspace-shared views; `builtins`
+    holds the read-only Tracecat-defined views (assigned_to_me), unpaginated.
+    A view's `query` uses the `search_cases` matching arguments.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         check_scopes(role, "case:read")
-        page_params = PageParams(
-            limit=_normalize_limit(
-                limit,
-                default=config.TRACECAT__LIMIT_DEFAULT,
-                max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
-            ),
-            cursor=cursor,
-        )
+        page_params = PageParams(limit=_search_views_limit(limit), cursor=cursor)
         async with CaseViewsService.with_session(role=role) as svc:
             saved = await svc.list_views(page_params, pinned_only=pinned)
             builtins = (
                 await svc.list_builtins(pinned_only=pinned) if include_builtins else []
             )
-            return CaseViewListRead(builtins=builtins, saved=saved)
+        return MCPCaseViewList(
+            builtins=[_mcp_case_view(view) for view in builtins],
+            saved=_search_views_page(saved, _mcp_case_view),
+        )
     except Exception as e:
         raise _case_view_tool_error(e, "list case views") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ADDITIVE)
 async def create_case_view(
     workspace_id: uuid.UUID,
     name: str,
-    query: dict[str, Any] | None = None,
-    visibility: CaseViewVisibility = CaseViewVisibility.PERSONAL,
+    query: Annotated[
+        dict[str, Any] | None,
+        Field(
+            description="Criteria using the `search_cases` matching arguments, "
+            'e.g. {"status": ["new"], "tags": ["phishing"], "created_within": '
+            '{"amount": 30, "unit": "day"}}. Omit to match every case.'
+        ),
+    ] = None,
+    visibility: Annotated[
+        Annotated[CaseViewVisibility, _lean_enum(CaseViewVisibility)],
+        Field(description="workspace shares it with everyone; needs `case:update`."),
+    ] = CaseViewVisibility.PERSONAL,
     order_by: CaseSearchOrder | None = None,
     sort: CaseViewSort | None = None,
-    columns: list[str] | None = None,
-    layout: CaseListLayout | None = None,
-) -> CaseViewRead:
-    """Save a case search as a named view, to run with search_cases(view_id=...).
-
-    Args:
-        workspace_id: The workspace ID.
-        name: The view's name.
-        query: The matching criteria, with the same fields as search_cases,
-            such as {"status": ["new"], "tags": ["phishing"],
-            "created_within": {"amount": 30, "unit": "day"}}. Omit to match
-            every case.
-        visibility: "personal" (only you) or "workspace" (everyone in the
-            workspace). Sharing with the workspace requires case:update.
-        order_by: The saved sort field, such as "created_at" or "priority".
-        sort: The saved sort direction.
-        columns: Column IDs the cases page shows for this view.
-        layout: "minimal" (rows grouped by status) or "columns" (a flat table
-            with column headers). Omit to use each viewer's own layout.
-
-    Returns the saved view, including its ``id``.
+    columns: _ViewColumns = None,
+    layout: Annotated[
+        Annotated[CaseListLayout, _lean_enum(CaseListLayout)] | None,
+        Field(
+            description="minimal groups rows by status, columns is a flat table; "
+            "omit to use each viewer's own layout."
+        ),
+    ] = None,
+) -> MCPCaseView:
+    """Save a case search as a named view, to run later with
+    `search_cases(view_id=...)`. Needs `case:read` and the case add-ons
+    entitlement. Returns the view with its `id`.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -8314,73 +8485,79 @@ async def create_case_view(
             }
         )
         async with CaseViewsService.with_session(role=role) as svc:
-            return await svc.create_view(params)
+            return _mcp_case_view(await svc.create_view(params))
     except Exception as e:
         raise _case_view_tool_error(e, "create case view") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def update_case_view(
     workspace_id: uuid.UUID,
-    view_id: str,
-    changes: dict[str, Any],
-) -> CaseViewRead:
-    """Change, share, or unshare a saved case view you can edit.
-
-    Args:
-        workspace_id: The workspace ID.
-        view_id: The saved view's ID. Built-in views cannot be changed.
-        changes: Only the fields to change: name, visibility ("personal" or
-            "workspace"), query, order_by, sort, columns, and layout
-            ("minimal" or "columns"). query replaces the whole saved query.
-            order_by, sort, columns, and layout accept null to clear them. Sharing with the workspace requires case:update.
-
-    Returns the updated view.
+    view_id: Annotated[
+        str, Field(description="Saved view UUID from `list_case_views`.")
+    ],
+    changes: Annotated[
+        dict[str, Any],
+        Field(
+            description="Only the fields to change: name, visibility (personal "
+            "or workspace), query (replaces the whole saved query), order_by, "
+            "sort, columns, layout (minimal or columns). The last four accept "
+            "null to clear them."
+        ),
+    ],
+) -> MCPCaseView:
+    """Rename, re-query, share, or unshare a saved case view you can edit
+    (`can_edit`); built-in views cannot be changed. Needs `case:read`, plus
+    `case:update` to share with the workspace. Returns the updated view.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         check_scopes(role, "case:read")
         params = CaseViewUpdate.model_validate(changes)
         async with CaseViewsService.with_session(role=role) as svc:
-            return await svc.update_view(view_id, params)
+            return _mcp_case_view(await svc.update_view(view_id, params))
     except Exception as e:
         raise _case_view_tool_error(e, "update case view") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def pin_case_view(
     workspace_id: uuid.UUID,
-    view_id: str,
-    position: int | None = None,
-) -> CaseViewRead:
-    """Pin a case view to your own sidebar.
-
-    Args:
-        workspace_id: The workspace ID.
-        view_id: A saved view's ID or a built-in view ID, such as
-            assigned_to_me.
-        position: Where to place it among your pins, from 0. Omit to add it
-            last; a view that is already pinned keeps its current place.
-
-    Returns the view with its pin position.
+    view_id: Annotated[
+        str,
+        Field(description="Saved view UUID or built-in ID from `list_case_views`."),
+    ],
+    position: Annotated[
+        int | None,
+        Field(
+            description="Place among your pins, from 0. Omit to add it last; an "
+            "already pinned view keeps its place."
+        ),
+    ] = None,
+) -> MCPCaseView:
+    """Pin a saved or built-in case view to your own sidebar, or move an
+    existing pin. Needs `case:read`. Returns the view with its `pin_position`.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         check_scopes(role, "case:read")
         pin = CaseViewPinUpdate.model_validate({"position": position})
         async with CaseViewsService.with_session(role=role) as svc:
-            return await svc.pin_view(view_id, position=pin.position)
+            return _mcp_case_view(await svc.pin_view(view_id, position=pin.position))
     except Exception as e:
         raise _case_view_tool_error(e, "pin case view") from e
 
 
-@mcp.tool()
-async def unpin_case_view(workspace_id: uuid.UUID, view_id: str) -> MCPMessageResponse:
-    """Remove a case view from your own sidebar.
-
-    Args:
-        workspace_id: The workspace ID.
-        view_id: A saved view's ID or a built-in view ID.
+@mcp.tool(annotations=_IDEMPOTENT)
+async def unpin_case_view(
+    workspace_id: uuid.UUID,
+    view_id: Annotated[
+        str,
+        Field(description="Saved view UUID or built-in ID from `list_case_views`."),
+    ],
+) -> MCPMessageResponse:
+    """Remove a case view from your own sidebar; the view itself is kept and
+    can be pinned again with `pin_case_view`. Needs `case:read`.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -8395,13 +8572,6 @@ async def unpin_case_view(workspace_id: uuid.UUID, view_id: str) -> MCPMessageRe
 # ---------------------------------------------------------------------------
 # Agent sessions, and saved views of sessions and workflow runs
 # ---------------------------------------------------------------------------
-
-
-class AgentSessionViewListRead(BaseModel):
-    """Built-in session views, and one page of saved views, kept apart."""
-
-    builtins: list[AgentSessionViewRead]
-    saved: CursorPaginatedResponse[AgentSessionViewRead]
 
 
 def _saved_view_tool_error(exc: Exception, action: str) -> ToolError:
@@ -8432,76 +8602,65 @@ def _saved_view_tool_error(exc: Exception, action: str) -> ToolError:
 
 
 def _view_page_params(limit: int, cursor: str | None) -> PageParams:
-    return PageParams(
-        limit=_normalize_limit(
-            limit,
-            default=config.TRACECAT__LIMIT_DEFAULT,
-            max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
-        ),
-        cursor=cursor,
-    )
+    return PageParams(limit=_search_views_limit(limit), cursor=cursor)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def search_agent_sessions(
     workspace_id: uuid.UUID,
-    limit: int = config.TRACECAT__LIMIT_DEFAULT,
-    cursor: str | None = None,
-    search: str | None = None,
-    status: list[AgentSessionStatusGroup] | None = None,
-    entity_type: AgentSessionEntity | None = None,
-    created_by: uuid.UUID | None = None,
+    limit: Annotated[
+        int, Field(description="Sessions per page; default 20, clamped to 1-200.")
+    ] = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: _ViewCursor = None,
+    search: Annotated[
+        str | None, Field(description="Case-insensitive text in session titles.")
+    ] = None,
+    status: Annotated[
+        list[Annotated[AgentSessionStatusGroup, _lean_enum(AgentSessionStatusGroup)]]
+        | None,
+        Field(description="Matches items' `status_group`."),
+    ] = None,
+    entity_type: Annotated[
+        Annotated[AgentSessionEntity, _lean_enum(AgentSessionEntity)] | None,
+        Field(
+            description="What the session is attached to; copilot is workspace chat."
+        ),
+    ] = None,
+    created_by: Annotated[
+        uuid.UUID | None, Field(description="Creator's user ID.")
+    ] = None,
     agent_preset_id: uuid.UUID | None = None,
     created_after: datetime | None = None,
     created_before: datetime | None = None,
     updated_after: datetime | None = None,
     updated_before: datetime | None = None,
-    case_id: uuid.UUID | None = None,
-    order_by: Literal["created_at", "updated_at"] | None = None,
-    sort: Literal["asc", "desc"] | None = None,
-) -> CursorPaginatedResponse[AgentSessionSearchItem]:
-    """Search the agent sessions shown on the Sessions page.
+    case_id: Annotated[
+        uuid.UUID | None, Field(description="Only sessions attached to this case.")
+    ] = None,
+    order_by: Annotated[
+        Literal["created_at", "updated_at"] | None,
+        Field(description="Default created_at."),
+    ] = None,
+    sort: Annotated[
+        Literal["asc", "desc"] | None, Field(description="Default desc.")
+    ] = None,
+) -> MCPPaginatedResponse[MCPAgentSessionItem]:
+    """Search the workspace's agent sessions as the Sessions page lists them,
+    to find a session ID or sessions waiting on approval. Needs `agent:read`.
+    Time bounds are inclusive.
 
-    Each returned item includes ``status_group`` and, for trigger-started
-    ``agent_preset`` sessions when the caller has ``trigger:read``, ``trigger``
-    (``id``, ``name``, and ``kind`` are set only when the caller can read the
-    trigger in this workspace, and are null otherwise).
-
-    Args:
-        workspace_id: The workspace ID.
-        limit: Maximum items per page.
-        cursor: Cursor for pagination.
-        search: Case-insensitive text to find in session titles.
-        status: Only sessions in one of these statuses: approval_required
-            (waiting on a human approval), running, error, completed.
-        entity_type: Only sessions of this type, such as workflow, case,
-            copilot (workspace chat), external_channel, or agent_preset.
-        created_by: Only sessions created by this user ID.
-        agent_preset_id: Only sessions that run this agent preset.
-        created_after: Only sessions created at or after this time.
-        created_before: Only sessions created at or before this time.
-        updated_after: Only sessions updated at or after this time.
-        updated_before: Only sessions updated at or before this time.
-        case_id: Only sessions of this case.
-        order_by: created_at or updated_at. Defaults to created_at.
-        sort: asc or desc. Defaults to desc.
-
-    Returns a paginated list of sessions, each with its ``status_group`` and,
-    for trigger-started ``agent_preset`` sessions when the caller has
-    ``trigger:read``, ``trigger`` (``id``, ``name``, and ``kind`` are set only
-    when the caller can read the trigger in this workspace, and are null
-    otherwise).
+    `metadata` holds `entity_type`, `entity_id`, `pending_count`, `approvals`
+    (`id`, `tool_name`, `status`), `temporal_status`, and `last_error`.
+    `workflow` is the run behind a workflow session. `trigger` is set on
+    trigger-started agent_preset sessions when you have `trigger:read`; its
+    `id`, `name`, and `kind` are null if you cannot read that trigger.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         check_scopes(role, "agent:read")
         async with get_async_session_context_manager() as session:
-            return await AgentSessionSearchService(session, role).list_items(
-                limit=_normalize_limit(
-                    limit,
-                    default=config.TRACECAT__LIMIT_DEFAULT,
-                    max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
-                ),
+            result = await AgentSessionSearchService(session, role).list_items(
+                limit=_search_views_limit(limit),
                 cursor=cursor,
                 reverse=False,
                 order_by=order_by,
@@ -8517,6 +8676,12 @@ async def search_agent_sessions(
                 created_before=created_before,
                 updated_before=updated_before,
             )
+        return _search_views_page(
+            result,
+            lambda item: MCPAgentSessionItem.model_validate(
+                item.model_dump(mode="json")
+            ),
+        )
     except ScopeDeniedError as e:
         raise ToolError(
             f"Missing required scope: {', '.join(e.required_scopes)}"
@@ -8525,30 +8690,27 @@ async def search_agent_sessions(
         raise ToolError(str(e)) from e
     except Exception as e:
         logger.error("Failed to search agent sessions", error=str(e))
-        raise ToolError("Failed to search agent sessions") from None
+        raise ToolError(
+            "Failed to search agent sessions; retry, or narrow the filters"
+        ) from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_agent_session_views(
     workspace_id: uuid.UUID,
-    limit: int = config.TRACECAT__LIMIT_DEFAULT,
-    cursor: str | None = None,
-    pinned: bool = False,
-) -> AgentSessionViewListRead:
-    """List views of the Sessions page you can see.
+    limit: _ViewLimit = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: _ViewCursor = None,
+    pinned: Annotated[
+        bool, Field(description="Only views you pinned, in pin order.")
+    ] = False,
+) -> MCPSavedViewList:
+    """List the Sessions page views you can see, to find a view ID or the
+    filters a view stands for. Needs `agent:read`.
 
-    The read-only built-in view, approval_required, is defined by Tracecat,
-    needs no entitlement, and comes back in ``builtins``. Saved views are
-    personal (only you) or shared with the workspace and come back one page at
-    a time in ``saved``; they need the custom views entitlement, and ``saved``
-    is empty without it. Pass a view's ``query`` fields to
-    search_agent_sessions to run it.
-
-    Args:
-        workspace_id: The workspace ID.
-        limit: Maximum saved views per page.
-        cursor: Cursor for the next page of saved views.
-        pinned: Only saved views you pinned to your sidebar, in pin order.
+    `builtins` holds the read-only approval_required view and needs no
+    entitlement. `saved` is one page of personal and workspace-shared views;
+    it is empty without the custom views entitlement. To run a view, pass its
+    `query` fields to `search_agent_sessions`.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -8566,40 +8728,38 @@ async def list_agent_session_views(
             saved = CursorPaginatedResponse[AgentSessionViewRead](
                 items=[], next_cursor=None, prev_cursor=None, has_more=False
             )
-        return AgentSessionViewListRead(builtins=builtins, saved=saved)
+        return MCPSavedViewList(
+            builtins=[_mcp_saved_view(view) for view in builtins],
+            saved=_search_views_page(saved, _mcp_saved_view),
+        )
     except Exception as e:
         raise _saved_view_tool_error(e, "list agent session views") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ADDITIVE)
 async def create_agent_session_view(
     workspace_id: uuid.UUID,
     name: str,
-    query: dict[str, Any] | None = None,
-    visibility: ViewVisibility = ViewVisibility.PERSONAL,
+    query: Annotated[
+        dict[str, Any] | None,
+        Field(
+            description="Filters: search, status (list), entity_type, created_by "
+            '(user ID or "me"), agent_preset_id, and `updated`/`created` windows '
+            '({"preset": "1d"|"3d"|"1w"|"1m"} or {"start": ..., "end": ...}), '
+            'e.g. {"status": ["error"], "updated": {"preset": "1w"}}. Omit to '
+            "match every session."
+        ),
+    ] = None,
+    visibility: Annotated[
+        Annotated[ViewVisibility, _lean_enum(ViewVisibility)],
+        Field(description="workspace shares it with everyone; needs `agent:update`."),
+    ] = ViewVisibility.PERSONAL,
     order_by: AgentSessionViewOrder | None = None,
     sort: ViewSort | None = None,
-    columns: list[str] | None = None,
-) -> AgentSessionViewRead:
-    """Save a filtered Sessions list as a named view.
-
-    Needs the custom views entitlement.
-
-    Args:
-        workspace_id: The workspace ID.
-        name: The view's name.
-        query: The filters, such as {"status": ["error"], "entity_type":
-            "workflow", "updated": {"preset": "1w"}}. Fields: search, status,
-            entity_type, created_by (a user ID or "me"), agent_preset_id, and
-            updated / created time windows ({"preset": "1d"|"3d"|"1w"|"1m"} or
-            {"start": ..., "end": ...}). Omit to match every session.
-        visibility: "personal" (only you) or "workspace" (everyone in the
-            workspace). Sharing with the workspace requires agent:update.
-        order_by: "updated_at" or "created_at".
-        sort: "asc" or "desc".
-        columns: Column IDs the Sessions page shows for this view.
-
-    Returns the saved view, including its ``id``.
+    columns: _ViewColumns = None,
+) -> MCPSavedView:
+    """Save a filtered Sessions list as a named view. Needs `agent:read` and
+    the custom views entitlement. Returns the view with its `id`.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -8617,29 +8777,29 @@ async def create_agent_session_view(
             }
         )
         async with AgentSessionViewsService.with_session(role=role) as svc:
-            return await svc.create_view(params)
+            return _mcp_saved_view(await svc.create_view(params))
     except Exception as e:
         raise _saved_view_tool_error(e, "create agent session view") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def update_agent_session_view(
     workspace_id: uuid.UUID,
-    view_id: uuid.UUID,
-    changes: dict[str, Any],
-) -> AgentSessionViewRead:
-    """Change, share, or unshare a saved session view you can edit.
-
-    Needs the custom views entitlement. Built-in views cannot be changed.
-
-    Args:
-        workspace_id: The workspace ID.
-        view_id: The saved view's ID.
-        changes: Only the fields to change: name, visibility ("personal" or
-            "workspace"), query, order_by, sort, and columns. query replaces
-            the whole saved query. Sharing with the workspace requires
-            agent:update.
-
+    view_id: Annotated[
+        uuid.UUID, Field(description="Saved view from `list_agent_session_views`.")
+    ],
+    changes: Annotated[
+        dict[str, Any],
+        Field(
+            description="Only the fields to change: name, visibility (personal "
+            "or workspace), query (replaces the whole saved query), order_by, "
+            "sort, columns. The last three accept null to clear them."
+        ),
+    ],
+) -> MCPSavedView:
+    """Rename, re-query, share, or unshare a saved session view you can edit
+    (`can_edit`); built-in views cannot be changed. Needs `agent:read` and the
+    custom views entitlement, plus `agent:update` to share with the workspace.
     Returns the updated view.
     """
     try:
@@ -8649,7 +8809,7 @@ async def update_agent_session_view(
             AgentSessionViewQuery, AgentSessionViewOrder
         ].model_validate(changes)
         async with AgentSessionViewsService.with_session(role=role) as svc:
-            return await svc.update_view(view_id, params)
+            return _mcp_saved_view(await svc.update_view(view_id, params))
     except Exception as e:
         raise _saved_view_tool_error(e, "update agent session view") from e
 
@@ -8678,72 +8838,54 @@ def _peer_group_tool_error(e: Exception, action: str) -> ToolError:
             return ToolError(f"Failed to {action}")
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_agent_peer_groups(
     workspace_id: uuid.UUID,
-    limit: int = config.TRACECAT__LIMIT_DEFAULT,
-    cursor: str | None = None,
-) -> Page[AgentPeerGroupRead]:
-    """List the workspace's agent peer groups, newest first.
+    limit: Annotated[
+        int, Field(description="Groups per page; default 20, clamped to 1-200.")
+    ] = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: _ViewCursor = None,
+) -> MCPPaginatedResponse[AgentPeerGroupRead]:
+    """List the workspace's agent peer groups, newest first, to find a group
+    ID. Needs `agent:read`.
 
-    A peer group lets its root agent sessions find each other and send each
-    other messages. Each group has loop budgets within a rolling hour:
-    ``max_turns`` caps how many peer messages the group delivers, and
-    ``max_hops`` refuses a reply chain once its hop count reaches it. Hops count
-    replies to peer messages, so an agent that keeps sending without receiving
-    is bounded by ``max_turns`` alone.
-
-    Args:
-        workspace_id: The workspace ID.
-        limit: Maximum groups per page.
-        cursor: Cursor for the next page.
+    A peer group lets its root agent sessions find and message each other.
+    Within a rolling hour, `max_turns` caps the peer messages the group
+    delivers and `max_hops` refuses a reply chain once its hop count reaches
+    it.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         check_scopes(role, "agent:read")
         async with AgentPeerGroupService.with_session(role=role) as svc:
             page = await svc.list_groups(
-                PageParams(
-                    limit=_normalize_limit(
-                        limit,
-                        default=config.TRACECAT__LIMIT_DEFAULT,
-                        max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
-                    ),
-                    cursor=cursor,
-                )
+                PageParams(limit=_search_views_limit(limit), cursor=cursor)
             )
-            return Page(
-                items=[AgentPeerGroupRead.model_validate(g) for g in page.items],
-                next_cursor=page.next_cursor,
-                prev_cursor=page.prev_cursor,
-            )
+            return _search_views_page(page, AgentPeerGroupRead.model_validate)
     except Exception as e:
         raise _peer_group_tool_error(e, "list agent peer groups") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ADDITIVE)
 async def create_agent_peer_group(
     workspace_id: uuid.UUID,
-    name: str,
+    name: Annotated[str, Field(description="Unique in the workspace.")],
     description: str | None = None,
-    max_hops: int = DEFAULT_PEER_MAX_HOPS,
-    max_turns: int = DEFAULT_PEER_MAX_TURNS,
+    max_hops: Annotated[
+        int,
+        Field(
+            description="2-50. A message whose reply-chain hop count reaches "
+            "this within an hour is refused."
+        ),
+    ] = DEFAULT_PEER_MAX_HOPS,
+    max_turns: Annotated[
+        int,
+        Field(description="1-1000. Most peer messages delivered within an hour."),
+    ] = DEFAULT_PEER_MAX_TURNS,
 ) -> AgentPeerGroupRead:
-    """Create an empty agent peer group. Needs ``agent:create``.
-
-    Add sessions with add_agent_peer_group_member; agents in the group then get
-    tools to list their peers and send them messages.
-
-    Args:
-        workspace_id: The workspace ID.
-        name: The group's name, unique in the workspace.
-        description: What the group is for.
-        max_hops: Hop limit for one agent-to-agent message chain within an
-            hour: a message whose hop count reaches it is refused (2-50).
-        max_turns: Most peer messages the group may deliver within an hour
-            (1-1000).
-
-    Returns the group, including its ``id``.
+    """Create an empty agent peer group; then add sessions with
+    `add_agent_peer_group_member` so they can list and message each other.
+    Needs `agent:create`. Returns the group with its `id`.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -8761,60 +8903,44 @@ async def create_agent_peer_group(
         raise _peer_group_tool_error(e, "create agent peer group") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_agent_peer_group_members(
     workspace_id: uuid.UUID,
-    group_id: uuid.UUID,
-    limit: int = config.TRACECAT__LIMIT_DEFAULT,
-    cursor: str | None = None,
-) -> Page[AgentPeerGroupMemberRead]:
-    """List the agent sessions in a peer group, oldest member first.
-
-    Args:
-        workspace_id: The workspace ID.
-        group_id: The peer group's ID.
-        limit: Maximum members per page.
-        cursor: Cursor for the next page.
-
-    Returns a page of members with ``session_id``, ``title`` and ``created_at``.
+    group_id: Annotated[uuid.UUID, Field(description="From `list_agent_peer_groups`.")],
+    limit: Annotated[
+        int, Field(description="Members per page; default 20, clamped to 1-200.")
+    ] = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: _ViewCursor = None,
+) -> MCPPaginatedResponse[AgentPeerGroupMemberRead]:
+    """List the agent sessions in a peer group, oldest member first. Needs
+    `agent:read`.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         check_scopes(role, "agent:read")
         async with AgentPeerGroupService.with_session(role=role) as svc:
-            return await svc.list_members(
+            page = await svc.list_members(
                 group_id,
-                PageParams(
-                    limit=_normalize_limit(
-                        limit,
-                        default=config.TRACECAT__LIMIT_DEFAULT,
-                        max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
-                    ),
-                    cursor=cursor,
-                ),
+                PageParams(limit=_search_views_limit(limit), cursor=cursor),
             )
+        return _search_views_page(page, lambda member: member)
     except Exception as e:
         raise _peer_group_tool_error(e, "list agent peer group members") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def add_agent_peer_group_member(
     workspace_id: uuid.UUID,
-    group_id: uuid.UUID,
-    session_id: uuid.UUID,
+    group_id: Annotated[uuid.UUID, Field(description="From `list_agent_peer_groups`.")],
+    session_id: Annotated[
+        uuid.UUID, Field(description="From `search_agent_sessions`.")
+    ],
 ) -> AgentPeerGroupMemberRead:
-    """Add a root agent session you can act on to a peer group you own.
+    """Add a root agent session you can act on to a peer group you own; its
+    next turn gets the peer messaging tools. Needs `agent:execute`.
 
-    Needs ``agent:execute``. Only the group's owner can add sessions to it. A session is in at most one group, and subagent
-    sessions cannot join. Adding a session to its own group again is a no-op.
-    The session's next turn gets the peer messaging tools.
-
-    Args:
-        workspace_id: The workspace ID.
-        group_id: The peer group's ID.
-        session_id: The agent session's ID.
-
-    Returns the membership.
+    A session is in at most one group and subagent sessions cannot join.
+    Adding a session to its own group again is a no-op.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -8825,25 +8951,19 @@ async def add_agent_peer_group_member(
         raise _peer_group_tool_error(e, "add agent peer group member") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def remove_agent_peer_group_member(
     workspace_id: uuid.UUID,
-    group_id: uuid.UUID,
-    session_id: uuid.UUID,
+    group_id: Annotated[uuid.UUID, Field(description="From `list_agent_peer_groups`.")],
+    session_id: Annotated[
+        uuid.UUID, Field(description="From `list_agent_peer_group_members`.")
+    ],
 ) -> MCPMessageResponse:
-    """Remove an agent session from a peer group.
+    """Remove an agent session from a peer group; the session is kept but can
+    no longer exchange messages with the group. Needs `agent:execute`.
 
-    Needs ``agent:execute``. The group's owner can remove any member, and a
-    session's owner can take their own session out. The session stays; it can no longer message the
-    group, and the group can no longer message it. Add it back with
-    add_agent_peer_group_member.
-
-    Args:
-        workspace_id: The workspace ID.
-        group_id: The peer group's ID.
-        session_id: The agent session's ID.
-
-    Returns a confirmation message.
+    The group's owner can remove any member and a session's owner can take
+    their own session out. Undo with `add_agent_peer_group_member`.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -8857,65 +8977,59 @@ async def remove_agent_peer_group_member(
         raise _peer_group_tool_error(e, "remove agent peer group member") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_workflow_run_views(
     workspace_id: uuid.UUID,
-    limit: int = config.TRACECAT__LIMIT_DEFAULT,
-    cursor: str | None = None,
-    pinned: bool = False,
-) -> CursorPaginatedResponse[WorkflowRunViewRead]:
-    """List saved views of the Runs page you can see.
-
-    Saved views are personal (only you) or shared with the workspace. Needs
-    the custom views entitlement. There are no built-in run views.
-
-    Args:
-        workspace_id: The workspace ID.
-        limit: Maximum views per page.
-        cursor: Cursor for the next page.
-        pinned: Only views you pinned to your sidebar, in pin order.
+    limit: _ViewLimit = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: _ViewCursor = None,
+    pinned: Annotated[
+        bool, Field(description="Only views you pinned, in pin order.")
+    ] = False,
+) -> MCPPaginatedResponse[MCPSavedView]:
+    """List the saved Runs page views you can see (personal and
+    workspace-shared), to find a view ID or the filters a view stands for.
+    Needs `workflow:read` and the custom views entitlement. There are no
+    built-in run views.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         check_scopes(role, "workflow:read")
         async with WorkflowRunViewsService.with_session(role=role) as svc:
-            return await svc.list_views(
+            page = await svc.list_views(
                 _view_page_params(limit, cursor), pinned_only=pinned
             )
+        return _search_views_page(page, _mcp_saved_view)
     except Exception as e:
         raise _saved_view_tool_error(e, "list workflow run views") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ADDITIVE)
 async def create_workflow_run_view(
     workspace_id: uuid.UUID,
     name: str,
-    query: dict[str, Any] | None = None,
-    visibility: ViewVisibility = ViewVisibility.PERSONAL,
+    query: Annotated[
+        dict[str, Any] | None,
+        Field(
+            description="Filters: search, relation (all, root, child), status "
+            "(list), status_mode (include or exclude), trigger (list), user_id "
+            '(user ID or "me"), `start_time`/`close_time` windows ({"start": '
+            '..., "end": ...}), duration_gte_seconds, duration_lte_seconds, '
+            'e.g. {"status": ["FAILED", "TIMED_OUT"], "trigger": ["webhook"]}. '
+            "Omit to match every run."
+        ),
+    ] = None,
+    visibility: Annotated[
+        Annotated[ViewVisibility, _lean_enum(ViewVisibility)],
+        Field(
+            description="workspace shares it with everyone; needs `workflow:update`."
+        ),
+    ] = ViewVisibility.PERSONAL,
     order_by: WorkflowRunViewOrder | None = None,
     sort: ViewSort | None = None,
-    columns: list[str] | None = None,
-) -> WorkflowRunViewRead:
-    """Save a filtered Runs list as a named view.
-
-    Needs the custom views entitlement.
-
-    Args:
-        workspace_id: The workspace ID.
-        name: The view's name.
-        query: The filters, such as {"status": ["FAILED", "TIMED_OUT"],
-            "trigger": ["webhook"]}. Fields: search, relation ("all", "root",
-            "child"), status, status_mode ("include" or "exclude"), trigger,
-            user_id (a user ID or "me"), start_time / close_time windows
-            ({"start": ..., "end": ...}), duration_gte_seconds, and
-            duration_lte_seconds. Omit to match every run.
-        visibility: "personal" (only you) or "workspace" (everyone in the
-            workspace). Sharing with the workspace requires workflow:update.
-        order_by: "start_time" or "close_time".
-        sort: "asc" or "desc".
-        columns: Column IDs the Runs page shows for this view.
-
-    Returns the saved view, including its ``id``.
+    columns: _ViewColumns = None,
+) -> MCPSavedView:
+    """Save a filtered Runs list as a named view. Needs `workflow:read` and
+    the custom views entitlement. Returns the view with its `id`.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -8931,30 +9045,29 @@ async def create_workflow_run_view(
             }
         )
         async with WorkflowRunViewsService.with_session(role=role) as svc:
-            return await svc.create_view(params)
+            return _mcp_saved_view(await svc.create_view(params))
     except Exception as e:
         raise _saved_view_tool_error(e, "create workflow run view") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def update_workflow_run_view(
     workspace_id: uuid.UUID,
-    view_id: uuid.UUID,
-    changes: dict[str, Any],
-) -> WorkflowRunViewRead:
-    """Change, share, or unshare a saved run view you can edit.
-
-    Needs the custom views entitlement.
-
-    Args:
-        workspace_id: The workspace ID.
-        view_id: The saved view's ID.
-        changes: Only the fields to change: name, visibility ("personal" or
-            "workspace"), query, order_by, sort, and columns. query replaces
-            the whole saved query. Sharing with the workspace requires
-            workflow:update.
-
-    Returns the updated view.
+    view_id: Annotated[
+        uuid.UUID, Field(description="Saved view from `list_workflow_run_views`.")
+    ],
+    changes: Annotated[
+        dict[str, Any],
+        Field(
+            description="Only the fields to change: name, visibility (personal "
+            "or workspace), query (replaces the whole saved query), order_by, "
+            "sort, columns. The last three accept null to clear them."
+        ),
+    ],
+) -> MCPSavedView:
+    """Rename, re-query, share, or unshare a saved run view you can edit
+    (`can_edit`). Needs `workflow:read` and the custom views entitlement, plus
+    `workflow:update` to share with the workspace. Returns the updated view.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -8963,27 +9076,348 @@ async def update_workflow_run_view(
             changes
         )
         async with WorkflowRunViewsService.with_session(role=role) as svc:
-            return await svc.update_view(view_id, params)
+            return _mcp_saved_view(await svc.update_view(view_id, params))
     except Exception as e:
         raise _saved_view_tool_error(e, "update workflow run view") from e
 
 
-@mcp.tool()
+# Lean response models for the case, comment, task and event tools below.
+# They carry no docstrings: a model docstring is repeated as a schema
+# description in the `tools/list` payload of every tool that returns it.
+
+_CaseStatusArg = Literal[
+    "unknown", "new", "in_progress", "on_hold", "resolved", "closed", "other"
+]
+_CasePriorityArg = Literal["unknown", "low", "medium", "high", "critical", "other"]
+_CaseSeverityArg = Literal[
+    "unknown", "informational", "low", "medium", "high", "critical", "fatal", "other"
+]
+_CaseVerdictArg = Literal[
+    "unknown",
+    "false_positive",
+    "true_positive",
+    "disregard",
+    "suspicious",
+    "benign",
+    "test",
+]
+_CaseTaskStatusArg = Literal["todo", "in_progress", "completed", "blocked"]
+_CASE_ASSIGNEE_DESCRIPTION = (
+    "User UUID, e.g. an `assignee.id` or a `users[].id` from list_case_events."
+)
+_CASE_RESPONSE_ACTION_DESCRIPTION = "Ref or ID from list_response_actions."
+
+
+class MCPCaseUser(BaseModel):
+    id: uuid.UUID
+    email: str
+    first_name: str | None = Field(default=None)
+    last_name: str | None = Field(default=None)
+    role: str
+    is_active: bool = Field(default=True)
+
+
+class MCPCaseRef(BaseModel):
+    id: uuid.UUID
+    short_id: str
+    summary: str
+
+
+class MCPCaseField(BaseModel):
+    name: str
+    type: str
+    value: Any = Field(default=None)
+
+
+class MCPCaseTag(BaseModel):
+    id: uuid.UUID
+    ref: str
+    name: str
+
+
+class MCPCaseDropdownValue(BaseModel):
+    definition_id: uuid.UUID
+    definition_ref: str
+    definition_name: str
+    option_id: uuid.UUID | None = Field(default=None)
+    option_ref: str | None = Field(default=None)
+    option_label: str | None = Field(default=None)
+
+
+class MCPCaseTypeRef(BaseModel):
+    ref: str
+    name: str
+    version: int
+
+
+class MCPCaseDetail(BaseModel):
+    id: uuid.UUID
+    short_id: str
+    created_at: datetime
+    updated_at: datetime
+    summary: str
+    description: str | None = Field(default=None)
+    status: str
+    priority: str
+    severity: str
+    verdict: str | None = Field(default=None)
+    assignee: MCPCaseUser | None = Field(default=None)
+    payload: dict[str, Any] | None = Field(default=None)
+    fields: list[MCPCaseField] = Field(default_factory=list)
+    tags: list[MCPCaseTag] = Field(default_factory=list)
+    dropdown_values: list[MCPCaseDropdownValue] = Field(default_factory=list)
+    parent: MCPCaseRef | None = Field(default=None)
+    num_sub_cases: int = Field(default=0)
+    case_type: MCPCaseTypeRef
+
+
+class MCPCaseDropdownSelection(BaseModel):
+    definition_id: uuid.UUID | None = Field(default=None)
+    definition_ref: str | None = Field(default=None)
+    option_id: uuid.UUID | None = Field(default=None)
+    option_ref: str | None = Field(default=None)
+
+
+class MCPCaseBatchItem(BaseModel):
+    case_id: uuid.UUID
+    success: bool
+    error: str | None = Field(default=None)
+
+
+class MCPCaseBatchResult(BaseModel):
+    results: list[MCPCaseBatchItem]
+    succeeded: int
+    failed: int
+
+
+class MCPCaseCommentRun(BaseModel):
+    workflow_id: uuid.UUID | None = Field(default=None)
+    title: str
+    alias: str | None = Field(default=None)
+    action_name: str | None = Field(default=None)
+    wf_exec_id: str | None = Field(default=None)
+    status: Literal["running", "succeeded", "failed"]
+
+
+class MCPCaseCommentAgent(BaseModel):
+    invocation_id: uuid.UUID
+    preset_name: str
+    preset_slug: str
+    session_id: uuid.UUID | None = Field(default=None)
+
+
+class MCPCaseCommentReply(BaseModel):
+    id: uuid.UUID
+    created_at: datetime
+    updated_at: datetime
+    content: str
+    parent_id: uuid.UUID | None = Field(default=None)
+    user: MCPCaseUser | None = Field(default=None)
+    workflow: MCPCaseCommentRun | None = Field(default=None)
+    agent: MCPCaseCommentAgent | None = Field(default=None)
+    last_edited_at: datetime | None = Field(default=None)
+    deleted_at: datetime | None = Field(default=None)
+    is_deleted: bool = Field(default=False)
+    # Free-form on purpose: a mention nests an agent invocation, and typing it
+    # here would repeat that schema for every comment and reply.
+    mentions: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class MCPCaseComment(MCPCaseCommentReply):
+    replies: Annotated[
+        list[MCPCaseCommentReply] | None,
+        WithJsonSchema(
+            {
+                "type": ["array", "null"],
+                "items": {"type": "object"},
+                "description": "Threaded only: replies, each shaped like a comment.",
+            }
+        ),
+    ] = Field(default=None)
+    reply_count: int | None = Field(default=None)
+    last_activity_at: datetime | None = Field(default=None)
+
+
+class MCPCaseCommentCreated(BaseModel):
+    message: str
+    id: uuid.UUID
+    execution_id: str | None = Field(default=None)
+
+
+class MCPCaseTaskGroup(BaseModel):
+    index: int
+    title: str
+
+
+class MCPCaseTask(BaseModel):
+    id: uuid.UUID
+    case_id: uuid.UUID
+    created_at: datetime
+    updated_at: datetime
+    title: str
+    description: str | None = Field(default=None)
+    priority: str
+    status: str
+    assignee: MCPCaseUser | None = Field(default=None)
+    workflow_id: WorkflowIDShort | None = Field(default=None)
+    response_action_id: uuid.UUID | None = Field(default=None)
+    action_name: str | None = Field(default=None)
+    default_trigger_values: dict[str, Any] | None = Field(default=None)
+    position: int | None = Field(default=None)
+    group: MCPCaseTaskGroup | None = Field(default=None)
+
+
+class MCPCaseEvent(BaseModel):
+    # The 42 event variants declare ~75,000 characters of schema, so only the
+    # envelope is typed; each event keeps its type-specific fields as extras.
+    model_config = ConfigDict(extra="allow")
+
+    type: CaseEventType
+    created_at: datetime
+    actor: dict[str, Any]
+
+
+class MCPCaseEvents(BaseModel):
+    events: list[MCPCaseEvent]
+    users: list[MCPCaseUser]
+
+
+class MCPCaseState(BaseModel):
+    case_id: uuid.UUID
+    as_of: datetime
+    deleted: bool
+    created_at: datetime | None = Field(default=None)
+    deleted_at: datetime | None = Field(default=None)
+    # Free-form on purpose: the backend model's enums and truncation stubs
+    # declare ~4,000 characters of schema. The tool description lists the keys.
+    case: dict[str, Any]
+    applied_change_ids: list[uuid.UUID]
+
+
+def _case_tool_error(e: Exception, action: str) -> ToolError:
+    """Turn a case service failure into an error the caller can act on."""
+    match e:
+        case ToolError():
+            return e
+        case ScopeDeniedError():
+            return ToolError(f"Missing required scope: {', '.join(e.required_scopes)}")
+        case (
+            EntitlementRequired()
+            | TracecatNotFoundError()
+            | TracecatValidationError()
+            | TracecatConflictError()
+            | TracecatAuthorizationError()
+            | NoResultFound()
+            | ValueError()
+        ):
+            return ToolError(str(e))
+        case _:
+            logger.error(f"Failed to {action}", error=str(e))
+            return ToolError(f"Failed to {action}: {e}")
+
+
+def _case_not_found(case_id: uuid.UUID) -> ToolError:
+    return ToolError(f"Case {case_id} not found. Pass a case `id` from search_cases.")
+
+
+def _case_comment_not_found(case_id: uuid.UUID, comment_id: uuid.UUID) -> ToolError:
+    return ToolError(
+        f"Comment {comment_id} not found on case {case_id}. Get comment IDs "
+        "from list_case_comments."
+    )
+
+
+def _enum_text(value: Any) -> str:
+    """Read a status-like value as its string, whether an enum or plain text."""
+    return value.value if hasattr(value, "value") else str(value)
+
+
+def _case_user_payload(user: Any) -> MCPCaseUser | None:
+    return MCPCaseUser.model_validate(user, from_attributes=True) if user else None
+
+
+def _case_task_payload(
+    task: CaseTask, rendered: RenderedTask | None = None
+) -> MCPCaseTask:
+    """Serialize a case task, with case type task text rendered for the case."""
+    group = rendered.group if rendered is not None else None
+    return MCPCaseTask(
+        id=task.id,
+        case_id=task.case_id,
+        created_at=task.created_at,
+        updated_at=task.updated_at,
+        title=rendered.title if rendered is not None else task.title,
+        description=rendered.description if rendered is not None else task.description,
+        priority=_enum_text(task.priority),
+        status=_enum_text(task.status),
+        assignee=_case_user_payload(task.assignee),
+        workflow_id=WorkflowUUID.new(task.workflow_id).short()
+        if task.workflow_id
+        else None,
+        response_action_id=task.response_action_id,
+        action_name=task.response_action.action_name if task.response_action else None,
+        default_trigger_values=task.default_trigger_values,
+        position=task.position,
+        group=MCPCaseTaskGroup(index=group.index, title=group.title) if group else None,
+    )
+
+
+async def _case_task_payloads(
+    session: AsyncSession, role: Role, tasks: Sequence[CaseTask]
+) -> list[MCPCaseTask]:
+    rendered = await render_case_tasks(session, role, tasks)
+    return [_case_task_payload(task, rendered.get(task.id)) for task in tasks]
+
+
+def _case_comment_reply_payload(comment: CaseCommentRead) -> MCPCaseCommentReply:
+    return MCPCaseCommentReply.model_validate(comment.model_dump(mode="json"))
+
+
+def _case_comment_payload(
+    comment: CaseCommentRead, thread: CaseCommentThreadRead | None = None
+) -> MCPCaseComment:
+    payload = MCPCaseComment.model_validate(comment.model_dump(mode="json"))
+    if thread is not None:
+        payload.replies = [_case_comment_reply_payload(r) for r in thread.replies]
+        payload.reply_count = thread.reply_count
+        payload.last_activity_at = thread.last_activity_at
+    return payload
+
+
+def _case_event_payload(event: CaseEventRead) -> MCPCaseEvent:
+    """Serialize an event, leaving unset keys out of its actor blocks."""
+    data = event.model_dump(mode="json")
+    for key in ("actor", "overridden_by"):
+        if isinstance(block := data.get(key), dict):
+            data[key] = {k: v for k, v in block.items() if v is not None}
+    return MCPCaseEvent.model_validate(data)
+
+
+def _case_batch_payload(result: CaseBatchResponse) -> MCPCaseBatchResult:
+    return MCPCaseBatchResult.model_validate(result, from_attributes=True)
+
+
+def _validate_case_batch_ids(case_ids: list[uuid.UUID]) -> None:
+    if not 1 <= len(case_ids) <= 1000:
+        raise ToolError("case_ids must contain between 1 and 1000 case IDs")
+
+
+@mcp.tool(annotations=_READ_ONLY)
 async def get_case(
     workspace_id: uuid.UUID,
-    case_id: uuid.UUID,
-) -> CaseFullResponse:
-    """Get a specific case with full details including fields, tags, and
-    description.
+    case_id: Annotated[
+        uuid.UUID,
+        Field(description="Case UUID (`id` from search_cases), not the short ID."),
+    ],
+) -> MCPCaseDetail:
+    """Get one case in full: description, payload, custom field values, tags,
+    dropdown values, parent and case type. Use search_cases to find cases.
 
-    Args:
-        workspace_id: The workspace ID.
-        case_id: Case UUID.
-
-    Returns JSON with full case details, including ``parent`` (set on
-    sub-cases), ``num_sub_cases`` and ``case_type`` (ref, name and the
-    version the case was created with). A case with a case type only has the
-    type's fields.
+    Needs `case:read`. `fields` holds each custom field's `name`, `type` and
+    `value`; list_case_fields has the definitions. A case with a case type
+    only has that type's fields. `dropdown_values` is empty without the case
+    add-ons entitlement. Comments, tasks, tags and history have their own
+    tools (list_case_comments, list_case_tasks, list_case_events).
     """
 
     try:
@@ -8991,95 +9425,118 @@ async def get_case(
         async with CasesService.with_session(role=role) as svc:
             case = await svc.get_case(case_id)
             if case is None:
-                raise ToolError(f"Case {case_id!r} not found")
-
-            # Get custom field values and definitions
-            final_fields = await svc.fields.read_fields(case)
-
-            # Tags
-            tag_reads = [
-                CaseTagRead.model_validate(tag, from_attributes=True)
-                for tag in case.tags
-            ]
-
-            # Dropdown values (if entitlement active)
-            dropdown_reads: list[CaseDropdownValueRead] = []
+                raise _case_not_found(case_id)
+            fields: list[CaseFieldRead] = await svc.fields.read_fields(case)
+            dropdown_values: list[CaseDropdownValueRead] = []
             dropdown_service = CaseDropdownValuesService(session=svc.session, role=role)
             if await dropdown_service.has_entitlement(Entitlement.CASE_ADDONS):
                 dropdown_values = await dropdown_service.list_values_for_case(case_id)
-                dropdown_reads = dropdown_values
-
             hierarchy = (await svc.hierarchy.get_hierarchy([case])).get(case.id)
-            return _case_full_payload(
-                case,
-                fields=final_fields,
-                tags=tag_reads,
-                dropdown_values=dropdown_reads,
-                parent=hierarchy.parent if hierarchy else None,
+            parent = hierarchy.parent if hierarchy else None
+            case_type: CaseTypeRef = await read_case_type_ref(svc.session, case)
+            return MCPCaseDetail(
+                id=case.id,
+                short_id=case.short_id,
+                created_at=case.created_at,
+                updated_at=case.updated_at,
+                summary=case.summary,
+                description=case.description,
+                status=_enum_text(case.status),
+                priority=_enum_text(case.priority),
+                severity=_enum_text(case.severity),
+                verdict=_enum_text(case.verdict) if case.verdict is not None else None,
+                assignee=_case_user_payload(case.assignee),
+                payload=case.payload,
+                fields=[
+                    MCPCaseField(name=f.name, type=_enum_text(f.type), value=f.value)
+                    for f in fields
+                ],
+                tags=[
+                    MCPCaseTag.model_validate(tag, from_attributes=True)
+                    for tag in case.tags
+                ],
+                dropdown_values=[
+                    MCPCaseDropdownValue.model_validate(value, from_attributes=True)
+                    for value in dropdown_values
+                ],
+                parent=MCPCaseRef.model_validate(parent, from_attributes=True)
+                if parent
+                else None,
                 num_sub_cases=hierarchy.num_sub_cases if hierarchy else 0,
-                case_type=await read_case_type_ref(svc.session, case),
+                case_type=MCPCaseTypeRef.model_validate(
+                    case_type, from_attributes=True
+                ),
             )
-    except ToolError:
-        raise
-    except ValueError as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to get case", error=str(e))
-        raise ToolError(f"Failed to get case: {e}") from None
+        raise _case_tool_error(e, "get case") from e
 
 
-@mcp.tool()
+def _case_dropdown_inputs(
+    selections: list[MCPCaseDropdownSelection] | None,
+) -> list[CaseDropdownValueInput] | None:
+    if selections is None:
+        return None
+    return [
+        CaseDropdownValueInput.model_validate(selection.model_dump())
+        for selection in selections
+    ]
+
+
+_CASE_DROPDOWN_VALUES_DESCRIPTION = (
+    "Dropdown selections (case add-ons entitlement). Each item names a "
+    "dropdown by `definition_id` or `definition_ref` and an option by "
+    "`option_id` or `option_ref`; omit both option keys to clear it. See "
+    "list_case_dropdowns."
+)
+_CASE_FIELDS_DESCRIPTION = (
+    "Custom field values by field name; names come from list_case_fields."
+)
+
+
+@mcp.tool(annotations=_ADDITIVE)
 async def create_case(
     workspace_id: uuid.UUID,
-    summary: str,
+    summary: Annotated[str, Field(description="Case title.")],
     description: str,
-    status: str,
-    priority: str,
-    severity: str,
-    verdict: str | None = None,
-    assignee_id: uuid.UUID | None = None,
-    fields: dict[str, Any] | None = None,
-    payload: dict[str, Any] | None = None,
-    tags: list[str] | None = None,
-    create_missing_tags: bool = False,
-    dropdown_values: list[CaseDropdownValueInput] | None = None,
-    parent_id: uuid.UUID | None = None,
-    case_type: str | None = None,
+    status: _CaseStatusArg,
+    priority: _CasePriorityArg,
+    severity: _CaseSeverityArg,
+    verdict: _CaseVerdictArg | None = None,
+    assignee_id: Annotated[
+        uuid.UUID | None, Field(description=_CASE_ASSIGNEE_DESCRIPTION)
+    ] = None,
+    fields: Annotated[
+        dict[str, Any] | None, Field(description=_CASE_FIELDS_DESCRIPTION)
+    ] = None,
+    payload: Annotated[
+        dict[str, Any] | None,
+        Field(description="Arbitrary JSON kept with the case, such as the alert."),
+    ] = None,
+    tags: Annotated[
+        list[str] | None, Field(description="Tag IDs or refs from list_case_tags.")
+    ] = None,
+    create_missing_tags: Annotated[
+        bool, Field(description="Create tags in `tags` that do not exist yet.")
+    ] = False,
+    dropdown_values: Annotated[
+        list[MCPCaseDropdownSelection] | None,
+        Field(description=_CASE_DROPDOWN_VALUES_DESCRIPTION),
+    ] = None,
+    parent_id: Annotated[
+        uuid.UUID | None,
+        Field(description="Top-level case to create this one under as a sub-case."),
+    ] = None,
+    case_type: Annotated[
+        str | None,
+        Field(description="Case type ref from list_case_types. Omit for the default."),
+    ] = None,
 ) -> CaseCreatedResponse:
-    """Create a new case.
+    """Create a case. Returns its `id` (used by every other case tool) and
+    `short_id`.
 
-    Args:
-        workspace_id: The workspace ID.
-        summary: Case title / summary.
-        description: Case description text.
-        status: Case status. Values: new, in_progress, on_hold, resolved,
-            closed, unknown, other.
-        priority: Case priority. Values: unknown, low, medium, high,
-            critical, other.
-        severity: Case severity. Values: unknown, informational, low,
-            medium, high, critical, fatal, other.
-        verdict: Optional case verdict. Values: unknown, false_positive,
-            true_positive, disregard, suspicious, benign, test. Omit to leave
-            the case without a verdict.
-        assignee_id: Optional user UUID to assign the case to.
-        fields: Optional custom field values object. Field names must match
-            existing case field definitions from ``list_case_fields``.
-        payload: Optional arbitrary case payload object.
-        tags: Optional tag identifiers (IDs or refs) to add to the case.
-        create_missing_tags: If true, automatically create any tags that do
-            not already exist. Defaults to false.
-        dropdown_values: Optional dropdown selections. Each item provides
-            exactly one of `definition_id`/`definition_ref` and at most one
-            of `option_id`/`option_ref` (omit both to clear). Requires the
-            case add-ons entitlement.
-        parent_id: Optional UUID of a top-level case to create this case
-            under as a sub-case.
-        case_type: Optional case type ref from ``list_case_types``. The case
-            gets the type's latest version and keeps it: only the type's
-            fields can be set, and its tasks come from the type. Omit for the
-            default type.
-
-    Returns JSON with a confirmation message and the created case ID.
+    Needs `case:create`. A case gets its type's latest version and keeps it:
+    only that type's fields can be set, its tasks come from the type, and the
+    type cannot be changed later.
     """
 
     try:
@@ -9099,7 +9556,7 @@ async def create_case(
             assignee_id=assignee_id,
             fields=fields,
             payload=payload,
-            dropdown_values=dropdown_values,
+            dropdown_values=_case_dropdown_inputs(dropdown_values),
             parent_id=parent_id,
             case_type=case_type,
         )
@@ -9114,70 +9571,57 @@ async def create_case(
                 id=case.id,
                 short_id=case.short_id,
             )
-    except ToolError:
-        raise
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except EntitlementRequired as e:
-        raise ToolError(str(e)) from e
-    except TracecatNotFoundError as e:
-        raise ToolError(str(e)) from e
-    except TracecatValidationError as e:
-        raise ToolError(str(e)) from e
-    except ValueError as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to create case", error=str(e))
-        raise ToolError(f"Failed to create case: {e}") from None
+        raise _case_tool_error(e, "create case") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def update_case(
     workspace_id: uuid.UUID,
     case_id: uuid.UUID,
     summary: str | None = None,
     description: str | None = None,
-    status: str | None = None,
-    priority: str | None = None,
-    severity: str | None = None,
-    verdict: str | None = None,
-    assignee_id: uuid.UUID | None = None,
-    fields: dict[str, Any] | None = None,
-    payload: dict[str, Any] | None = None,
-    tags: list[str] | None = None,
-    create_missing_tags: bool = False,
-    dropdown_values: list[CaseDropdownValueInput] | None = None,
+    status: _CaseStatusArg | None = None,
+    priority: _CasePriorityArg | None = None,
+    severity: _CaseSeverityArg | None = None,
+    verdict: Annotated[
+        _CaseVerdictArg | Literal["none"] | None,
+        Field(description='"none" clears the verdict.'),
+    ] = None,
+    assignee_id: Annotated[
+        uuid.UUID | None, Field(description=_CASE_ASSIGNEE_DESCRIPTION)
+    ] = None,
+    fields: Annotated[
+        dict[str, Any] | None, Field(description=_CASE_FIELDS_DESCRIPTION)
+    ] = None,
+    payload: Annotated[
+        dict[str, Any] | None,
+        Field(description="Replaces the case's whole payload object."),
+    ] = None,
+    tags: Annotated[
+        list[str] | None,
+        Field(
+            description=(
+                "Tag IDs or refs. Replaces every tag on the case; use "
+                "add_case_tag or remove_case_tag to change one."
+            )
+        ),
+    ] = None,
+    create_missing_tags: Annotated[
+        bool, Field(description="Create tags in `tags` that do not exist yet.")
+    ] = False,
+    dropdown_values: Annotated[
+        list[MCPCaseDropdownSelection] | None,
+        Field(description=_CASE_DROPDOWN_VALUES_DESCRIPTION),
+    ] = None,
 ) -> MCPMessageResponse:
-    """Update a case. Only provided fields are changed.
+    """Update a case. Only the arguments passed change; omitted ones keep
+    their value.
 
-    Args:
-        workspace_id: The workspace ID.
-        case_id: Case UUID.
-        summary: New case summary.
-        description: New case description.
-        status: New case status. Values: new, in_progress, on_hold,
-            resolved, closed, unknown, other.
-        priority: New case priority. Values: unknown, low, medium, high,
-            critical, other.
-        severity: New case severity. Values: unknown, informational, low,
-            medium, high, critical, fatal, other.
-        verdict: New case verdict. Values: unknown, false_positive,
-            true_positive, disregard, suspicious, benign, test, or none to
-            clear the verdict.
-        assignee_id: User UUID to assign the case to.
-        fields: Custom field values object to update.
-        payload: Arbitrary payload object.
-        tags: Optional tag identifiers (IDs or refs) to set on the case.
-            Replaces all existing tags.
-        create_missing_tags: If true, automatically create any tags that do
-            not already exist. Defaults to false.
-        dropdown_values: Optional dropdown selections to apply. Each item
-            provides exactly one of `definition_id`/`definition_ref` and at
-            most one of `option_id`/`option_ref` (omit both to clear).
-            Requires the case add-ons entitlement.
-
-    Returns a confirmation message.
+    Needs `case:update`. Closing or resolving a parent case also closes or
+    resolves its open sub-cases unless the workspace turned that off. A
+    case's type cannot be changed, and a case with a type only accepts that
+    type's fields. Use set_case_parent to move a case under a parent.
     """
 
     try:
@@ -9186,6 +9630,8 @@ async def update_case(
             assignee_id = _coerce_uuid_arg(assignee_id, "assignee_id")
         _, role = await _resolve_workspace_role(workspace_id)
 
+        # Untyped on purpose: only the arguments passed are forwarded, so
+        # CaseUpdate's unset fields stay unset.
         update_kwargs: dict[str, Any] = {}
         if summary is not None:
             update_kwargs["summary"] = summary
@@ -9208,14 +9654,26 @@ async def update_case(
         if payload is not None:
             update_kwargs["payload"] = payload
         if dropdown_values is not None:
-            update_kwargs["dropdown_values"] = dropdown_values
+            update_kwargs["dropdown_values"] = _case_dropdown_inputs(dropdown_values)
 
         params = CaseUpdate(**update_kwargs)
 
         async with CasesService.with_session(role=role) as svc:
             case = await svc.get_case(case_id, for_update=True)
             if case is None:
-                raise ToolError(f"Case {case_id!r} not found")
+                raise _case_not_found(case_id)
+            if tags is not None and not create_missing_tags:
+                # Before any change: an unknown tag would otherwise fail after
+                # the case was updated and its existing tags were removed.
+                for tag in tags:
+                    try:
+                        await svc.tags.get_tag_by_ref_or_id(tag)
+                    except NoResultFound:
+                        raise ToolError(
+                            f"Case tag {tag!r} not found; nothing was changed. "
+                            "Use a tag from list_case_tags, or pass "
+                            "create_missing_tags=true."
+                        ) from None
             await svc.update_case(case, params)
 
             if tags is not None:
@@ -9228,43 +9686,22 @@ async def update_case(
                     )
 
             return MCPMessageResponse(message=f"Case {case_id} updated successfully")
-    except ToolError:
-        raise
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except EntitlementRequired as e:
-        raise ToolError(str(e)) from e
-    except TracecatNotFoundError as e:
-        raise ToolError(str(e)) from e
-    except TracecatValidationError as e:
-        raise ToolError(str(e)) from e
-    except ValueError as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to update case", error=str(e))
-        raise ToolError(f"Failed to update case: {e}") from None
+        raise _case_tool_error(e, "update case") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def set_case_parent(
     workspace_id: uuid.UUID,
-    case_ids: list[uuid.UUID],
-    parent_id: uuid.UUID,
-) -> CaseBatchResponse:
+    case_ids: Annotated[list[uuid.UUID], Field(description="Cases to group (1-1000).")],
+    parent_id: Annotated[uuid.UUID, Field(description="Top-level parent case.")],
+) -> MCPCaseBatchResult:
     """Group cases as sub-cases of a top-level parent case.
 
-    Sub-cases are one level deep: the parent must be a top-level case, and a
-    case that has its own sub-cases cannot be grouped. Cases already under
-    another parent are moved.
-
-    Args:
-        workspace_id: The workspace ID.
-        case_ids: UUIDs of the cases to group (1-1000).
-        parent_id: UUID of the top-level parent case.
-
-    Returns per-case results with ``success`` and ``error``, plus aggregate
-    counts.
+    Needs `case:update`. Sub-cases are one level deep: the parent must be a
+    top-level case, and a case that has its own sub-cases cannot be grouped.
+    Cases already under another parent are moved. Each case succeeds or
+    fails on its own; check `results[].error`. Undo with clear_case_parent.
     """
 
     try:
@@ -9273,38 +9710,24 @@ async def set_case_parent(
         _validate_case_batch_ids(parsed_ids)
         _, role = await _resolve_workspace_role(workspace_id)
         async with CasesService.with_session(role=role) as svc:
-            return await svc.batch_set_parent(parsed_ids, parent_id)
-    except ToolError:
-        raise
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except (
-        EntitlementRequired,
-        TracecatNotFoundError,
-        TracecatValidationError,
-        ValueError,
-    ) as e:
-        raise ToolError(str(e)) from e
+            return _case_batch_payload(
+                await svc.batch_set_parent(parsed_ids, parent_id)
+            )
     except Exception as e:
-        logger.error("Failed to set case parent", error=str(e))
-        raise ToolError(f"Failed to set case parent: {e}") from None
+        raise _case_tool_error(e, "set case parent") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def clear_case_parent(
     workspace_id: uuid.UUID,
-    case_ids: list[uuid.UUID],
-) -> CaseBatchResponse:
-    """Remove sub-cases from their parent case, returning them to the top
-    level. Cases without a parent are left unchanged.
+    case_ids: Annotated[
+        list[uuid.UUID], Field(description="Sub-cases to ungroup (1-1000).")
+    ],
+) -> MCPCaseBatchResult:
+    """Return sub-cases to the top level by removing them from their parent.
 
-    Args:
-        workspace_id: The workspace ID.
-        case_ids: UUIDs of the sub-cases to ungroup (1-1000).
-
-    Returns per-case results with ``success`` and ``error``, plus aggregate
-    counts.
+    Needs `case:update`. Cases without a parent are left unchanged. Each
+    case succeeds or fails on its own; check `results[].error`.
     """
 
     try:
@@ -9312,27 +9735,9 @@ async def clear_case_parent(
         _validate_case_batch_ids(parsed_ids)
         _, role = await _resolve_workspace_role(workspace_id)
         async with CasesService.with_session(role=role) as svc:
-            return await svc.batch_clear_parent(parsed_ids)
-    except ToolError:
-        raise
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except (
-        EntitlementRequired,
-        TracecatNotFoundError,
-        TracecatValidationError,
-        ValueError,
-    ) as e:
-        raise ToolError(str(e)) from e
+            return _case_batch_payload(await svc.batch_clear_parent(parsed_ids))
     except Exception as e:
-        logger.error("Failed to clear case parent", error=str(e))
-        raise ToolError(f"Failed to clear case parent: {e}") from None
-
-
-def _validate_case_batch_ids(case_ids: list[uuid.UUID]) -> None:
-    if not 1 <= len(case_ids) <= 1000:
-        raise ToolError("case_ids must contain between 1 and 1000 case IDs")
+        raise _case_tool_error(e, "clear case parent") from e
 
 
 # ---------------------------------------------------------------------------
@@ -9340,7 +9745,7 @@ def _validate_case_batch_ids(case_ids: list[uuid.UUID]) -> None:
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_case_comments(
     workspace_id: uuid.UUID,
     case_id: uuid.UUID,
@@ -9348,19 +9753,19 @@ async def list_case_comments(
         bool,
         Field(
             description=(
-                "When true, return root comments grouped with nested replies "
-                "(`comment`, `replies`, `reply_count`, `last_activity_at`). "
-                "Defaults to false (flat list)."
+                "Return only root comments, each with its `replies`, "
+                "`reply_count` and `last_activity_at`."
             )
         ),
     ] = False,
-) -> list[CaseCommentRead] | list[CaseCommentThreadRead]:
-    """List comments for a case (flat by default, or grouped into threads).
+) -> list[MCPCaseComment]:
+    """List every comment on a case, oldest first: a flat list where replies
+    carry `parent_id`, or root comments with nested replies when `threaded`.
 
-    Args:
-        workspace_id: The workspace ID.
-        case_id: Case UUID.
-        threaded: If true, return threads with nested replies instead of a flat list.
+    Needs `case:read`. `workflow` is the response action a comment ran and
+    its `status`; `agent` marks a reply an agent wrote; each of `mentions`
+    has `target_type`, `target_id`, `label` and, for an agent mention, the
+    `invocation` it started (`status`, `session_id`, `error`).
     """
 
     try:
@@ -9369,45 +9774,52 @@ async def list_case_comments(
         async with CasesService.with_session(role=role) as svc:
             case = await svc.get_case(case_id)
             if case is None:
-                raise ToolError(f"Case {case_id!r} not found")
+                raise _case_not_found(case_id)
             comments_svc = CaseCommentsService(session=svc.session, role=role)
             if threaded:
                 threads = await comments_svc.list_comment_threads(case)
-                return [_case_comment_thread_payload(t) for t in threads]
+                return [_case_comment_payload(t.comment, t) for t in threads]
             comments = await comments_svc.list_comments(case)
             return [_case_comment_payload(c) for c in comments]
-    except ToolError:
-        raise
-    except ValueError as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to list case comments", error=str(e))
-        raise ToolError(f"Failed to list case comments: {e}") from None
+        raise _case_tool_error(e, "list case comments") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_EXECUTES)
 async def create_case_comment(
     workspace_id: uuid.UUID,
     case_id: uuid.UUID,
-    content: str,
-    parent_id: uuid.UUID | None = None,
-    response_action_id: uuid.UUID | str | None = None,
-) -> MCPMessageResponse:
-    """Create a new comment on a case. Provide `parent_id` to reply to an
-    existing comment, or `response_action_id` to run a response action from the
-    comment the way a `/` command does.
+    content: Annotated[
+        str,
+        Field(
+            description=(
+                "Comment text, up to 25,000 characters. May be empty when "
+                "`response_action_id` is set."
+            )
+        ),
+    ],
+    parent_id: Annotated[
+        uuid.UUID | None,
+        Field(description="Root comment to reply to, from list_case_comments."),
+    ] = None,
+    response_action_id: Annotated[
+        str | None,
+        Field(
+            description=(
+                "Response action to run with this comment as its trigger. "
+                + _CASE_RESPONSE_ACTION_DESCRIPTION
+            )
+        ),
+    ] = None,
+) -> MCPCaseCommentCreated:
+    """Add a comment or a reply to a case, optionally running a response
+    action from it the way a `/` command does.
 
-    Args:
-        workspace_id: The workspace ID.
-        case_id: Case UUID.
-        content: Comment text (up to 25 000 characters). May be empty when
-            `response_action_id` is set.
-        parent_id: Optional parent comment UUID for creating a reply.
-        response_action_id: Optional ref or ID of a response action from
-            `list_response_actions` to run with this comment as its trigger. Needs `workflow:execute`
-            and the `case_addons` plan feature.
-
-    Returns a confirmation message.
+    Needs `case:update`. Replies are one level deep and need the case
+    add-ons entitlement. Running a response action also needs
+    `workflow:execute` and case add-ons; the result's `execution_id` is its
+    run, readable with get_workflow_execution. Mentioning an agent preset in
+    `content` can start that agent. Returns the new comment's `id`.
     """
 
     try:
@@ -9415,96 +9827,71 @@ async def create_case_comment(
         if parent_id is not None:
             parent_id = _coerce_uuid_arg(parent_id, "parent_id")
         _, role = await _resolve_workspace_role(workspace_id)
+        params = CaseCommentCreate(
+            content=content,
+            parent_id=parent_id,
+            response_action_id=response_action_id,
+        )
         async with CasesService.with_session(role=role) as svc:
             case = await svc.get_case(case_id)
             if case is None:
-                raise ToolError(f"Case {case_id!r} not found")
+                raise _case_not_found(case_id)
             comments_svc = CaseCommentsService(session=svc.session, role=role)
-            await comments_svc.create_comment(
-                case,
-                CaseCommentCreate(
-                    content=content,
-                    parent_id=parent_id,
-                    response_action_id=response_action_id,
-                ),
+            comment = await comments_svc.create_comment(case, params)
+            return MCPCaseCommentCreated(
+                message="Comment created successfully",
+                id=comment.id,
+                execution_id=comment.workflow_wf_exec_id,
             )
-            return MCPMessageResponse(message="Comment created successfully")
-    except ToolError:
-        raise
-    except (TracecatValidationError, TracecatNotFoundError) as e:
-        raise ToolError(str(e)) from e
-    except ValueError as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to create case comment", error=str(e))
-        raise ToolError(f"Failed to create case comment: {e}") from None
+        raise _case_tool_error(e, "create case comment") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def update_case_comment(
     workspace_id: uuid.UUID,
     case_id: uuid.UUID,
-    comment_id: uuid.UUID,
-    content: str,
+    comment_id: Annotated[uuid.UUID, Field(description="From list_case_comments.")],
+    content: Annotated[str, Field(description="New text, 1 to 25,000 characters.")],
 ) -> MCPMessageResponse:
-    """Update an existing comment on a case.
+    """Replace the text of a comment you wrote.
 
-    Args:
-        workspace_id: The workspace ID.
-        case_id: Case UUID.
-        comment_id: Comment UUID.
-        content: New comment text (1–25 000 characters).
-
-    Returns a confirmation message.
+    Needs `case:update`. Only the comment's author can edit it; deleted
+    comments and comments that ran a response action cannot be edited.
     """
 
     try:
         case_id = _coerce_uuid_arg(case_id, "case_id")
         comment_id = _coerce_uuid_arg(comment_id, "comment_id")
         _, role = await _resolve_workspace_role(workspace_id)
+        params = CaseCommentUpdate(content=content)
         async with CasesService.with_session(role=role) as svc:
             case = await svc.get_case(case_id)
             if case is None:
-                raise ToolError(f"Case {case_id!r} not found")
+                raise _case_not_found(case_id)
             comments_svc = CaseCommentsService(session=svc.session, role=role)
             comment = await comments_svc.get_comment_in_case(case.id, comment_id)
             if comment is None:
-                raise ToolError(f"Comment {comment_id!r} not found")
-            await comments_svc.update_comment(
-                comment, CaseCommentUpdate(content=content)
-            )
+                raise _case_comment_not_found(case_id, comment_id)
+            await comments_svc.update_comment(comment, params)
             return MCPMessageResponse(
                 message=f"Comment {comment_id} updated successfully"
             )
-    except ToolError:
-        raise
-    except (TracecatValidationError, TracecatNotFoundError) as e:
-        raise ToolError(str(e)) from e
-    except ValueError as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to update case comment", error=str(e))
-        raise ToolError(f"Failed to update case comment: {e}") from None
+        raise _case_tool_error(e, "update case comment") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_DESTRUCTIVE)
 async def delete_case_comment(
     workspace_id: uuid.UUID,
     case_id: uuid.UUID,
-    comment_id: uuid.UUID,
+    comment_id: Annotated[uuid.UUID, Field(description="From list_case_comments.")],
 ) -> MCPMessageResponse:
-    """Delete a comment from a case.
+    """Delete a comment from a case. It cannot be restored through MCP.
 
-    Workspace admins (``case:delete``) can delete any comment, including
-    other users' comments. Deletion is a soft delete: the comment is hidden
-    from the thread but kept in the database and recorded as a case event.
-
-    Args:
-        workspace_id: The workspace ID.
-        case_id: Case UUID.
-        comment_id: Comment UUID.
-
-    Returns a confirmation message.
+    Needs `case:delete`, which lets the caller delete anyone's comment. The
+    comment is hidden from the thread, kept in the database, and recorded as
+    a case event.
     """
 
     try:
@@ -9514,50 +9901,45 @@ async def delete_case_comment(
         async with CasesService.with_session(role=role) as svc:
             case = await svc.get_case(case_id)
             if case is None:
-                raise ToolError(f"Case {case_id!r} not found")
+                raise _case_not_found(case_id)
             comments_svc = CaseCommentsService(session=svc.session, role=role)
             comment = await comments_svc.get_comment_in_case(case.id, comment_id)
             if comment is None:
-                raise ToolError(f"Comment {comment_id!r} not found")
+                raise _case_comment_not_found(case_id, comment_id)
             await comments_svc.delete_comment(comment)
             return MCPMessageResponse(
                 message=f"Comment {comment_id} deleted successfully"
             )
-    except ToolError:
-        raise
-    except (
-        TracecatAuthorizationError,
-        TracecatValidationError,
-        TracecatNotFoundError,
-    ) as e:
-        raise ToolError(str(e)) from e
-    except ValueError as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to delete case comment", error=str(e))
-        raise ToolError(f"Failed to delete case comment: {e}") from None
+        raise _case_tool_error(e, "delete case comment") from e
 
 
 # ---------------------------------------------------------------------------
 # Case Tasks
 # ---------------------------------------------------------------------------
 
+_CASE_TASK_WORKFLOW_DESCRIPTION = (
+    "Must be a response action. `response_action_id` takes precedence."
+)
+_CASE_TASK_TRIGGER_VALUES_DESCRIPTION = (
+    "Default run inputs. Needs `workflow_id` or `response_action_id`."
+)
+_CASE_TASK_WRONG_CASE = (
+    "Task not found in the specified case. Get task IDs from list_case_tasks; "
+    "each task carries its `case_id`."
+)
 
-@mcp.tool()
+
+@mcp.tool(annotations=_READ_ONLY)
 async def list_case_tasks(
     workspace_id: uuid.UUID,
     case_id: uuid.UUID,
-) -> list[CaseTaskResponse]:
-    """List all tasks for a case.
+) -> list[MCPCaseTask]:
+    """List every task on a case, with full detail.
 
-    Args:
-        workspace_id: The workspace ID.
-        case_id: Case UUID.
-
-    Returns a JSON array of task objects with ``id``, ``title``,
-    ``description``, ``priority``, ``status``, ``assignee``,
-    ``workflow_id``, and ``default_trigger_values``. Tasks of a case with a
-    case type also carry ``position`` and ``group``, and their title and
+    Needs `case:read`. `response_action_id` (or `workflow_id`) and
+    `action_name` say what run_case_task would run. Tasks of a case with a
+    case type also have `position` and `group`, and their title and
     description are rendered from the case's current field and table values.
     """
 
@@ -9568,25 +9950,19 @@ async def list_case_tasks(
         async with CaseTasksService.with_session(role=role) as svc:
             tasks = await svc.list_tasks(case_id)
             return await _case_task_payloads(svc.session, role, tasks)
-    except ValueError as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to list case tasks", error=str(e))
-        raise ToolError(f"Failed to list case tasks: {e}") from None
+        raise _case_tool_error(e, "list case tasks") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def get_case_task(
     workspace_id: uuid.UUID,
-    task_id: uuid.UUID,
-) -> CaseTaskResponse:
-    """Get a specific case task by ID.
+    task_id: Annotated[uuid.UUID, Field(description="From list_case_tasks.")],
+) -> MCPCaseTask:
+    """Get one case task by ID, in the same shape list_case_tasks returns.
 
-    Args:
-        workspace_id: The workspace ID.
-        task_id: Task UUID.
-
-    Returns JSON with the task details.
+    Needs `case:read`. Use it to re-read a task, for example its status
+    after run_case_task.
     """
 
     try:
@@ -9596,51 +9972,45 @@ async def get_case_task(
         async with CaseTasksService.with_session(role=role) as svc:
             task = await svc.get_task(task_id)
             return (await _case_task_payloads(svc.session, role, [task]))[0]
-    except TracecatNotFoundError as e:
-        raise ToolError(str(e)) from e
-    except ValueError as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to get case task", error=str(e))
-        raise ToolError(f"Failed to get case task: {e}") from None
+        raise _case_tool_error(e, "get case task") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ADDITIVE)
 async def create_case_task(
     workspace_id: uuid.UUID,
     case_id: uuid.UUID,
-    title: str,
-    description: str | None = None,
-    priority: str = "unknown",
-    status: str = "todo",
-    assignee_id: uuid.UUID | None = None,
-    workflow_id: MCPWorkflowUUID | None = None,
-    default_trigger_values: dict[str, Any] | None = None,
-    response_action_id: uuid.UUID | str | None = None,
-) -> CaseTaskResponse:
-    """Create a new task on a case.
+    title: Annotated[str, Field(description="1-255 characters.")],
+    description: Annotated[
+        str | None, Field(description="Max 1,000 characters.")
+    ] = None,
+    priority: _CasePriorityArg = "unknown",
+    status: _CaseTaskStatusArg = "todo",
+    assignee_id: Annotated[
+        uuid.UUID | None, Field(description=_CASE_ASSIGNEE_DESCRIPTION)
+    ] = None,
+    workflow_id: Annotated[
+        MCPWorkflowUUID | None, Field(description=_CASE_TASK_WORKFLOW_DESCRIPTION)
+    ] = None,
+    default_trigger_values: Annotated[
+        dict[str, Any] | None,
+        Field(description=_CASE_TASK_TRIGGER_VALUES_DESCRIPTION),
+    ] = None,
+    response_action_id: Annotated[
+        str | None,
+        Field(
+            description=(
+                "Response action (workflow, registry action or agent) the "
+                "task runs. " + _CASE_RESPONSE_ACTION_DESCRIPTION
+            )
+        ),
+    ] = None,
+) -> MCPCaseTask:
+    """Add a task to a case, optionally attached to a response action that
+    run_case_task can run. Returns the task, including its `id`.
 
-    Args:
-        workspace_id: The workspace ID.
-        case_id: Case UUID.
-        title: Task title (1–255 characters).
-        description: Optional task description (max 1000 characters).
-        priority: Task priority. Values: unknown, low, medium, high,
-            critical, other. Default: unknown.
-        status: Task status. Values: todo, in_progress, completed, blocked.
-            Default: todo.
-        assignee_id: Optional user UUID to assign the task to.
-        workflow_id: Optional workflow ID to associate with the task. Can be
-            a full UUID or short ID. The workflow must be a response action; see
-            ``list_response_actions`` and ``create_response_action``.
-        default_trigger_values: Optional default inputs for the associated
-            workflow or action. Only valid when ``workflow_id`` or
-            ``response_action_id`` is set.
-        response_action_id: Optional ref or ID of a response action from
-            ``list_response_actions``. Use this to attach a registry action. Takes precedence over
-            ``workflow_id``.
-
-    Returns JSON with the created task details.
+    Needs `case:create`. Only response actions can be attached; register one
+    with create_response_action first.
     """
 
     try:
@@ -9665,53 +10035,45 @@ async def create_case_task(
         async with CaseTasksService.with_session(role=role) as svc:
             task = await svc.create_task(case_id, params)
             return (await _case_task_payloads(svc.session, role, [task]))[0]
-    except ToolError:
-        raise
-    except TracecatNotFoundError as e:
-        raise ToolError(str(e)) from e
-    except TracecatValidationError as e:
-        raise ToolError(str(e)) from e
-    except ValueError as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to create case task", error=str(e))
-        raise ToolError(f"Failed to create case task: {e}") from None
+        raise _case_tool_error(e, "create case task") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def update_case_task(
     workspace_id: uuid.UUID,
-    case_id: uuid.UUID,
-    task_id: uuid.UUID,
-    title: str | None = None,
-    description: str | None = None,
-    priority: str | None = None,
-    status: str | None = None,
-    assignee_id: uuid.UUID | None = None,
-    workflow_id: MCPWorkflowUUID | None = None,
-    default_trigger_values: dict[str, Any] | None = None,
-    response_action_id: uuid.UUID | str | None = None,
-) -> CaseTaskResponse:
-    """Update a case task. Only provided fields are changed.
+    case_id: Annotated[uuid.UUID, Field(description="The task's `case_id`.")],
+    task_id: Annotated[uuid.UUID, Field(description="From list_case_tasks.")],
+    title: Annotated[str | None, Field(description="1-255 characters.")] = None,
+    description: Annotated[
+        str | None, Field(description="Max 1,000 characters.")
+    ] = None,
+    priority: _CasePriorityArg | None = None,
+    status: _CaseTaskStatusArg | None = None,
+    assignee_id: Annotated[
+        uuid.UUID | None, Field(description=_CASE_ASSIGNEE_DESCRIPTION)
+    ] = None,
+    workflow_id: Annotated[
+        MCPWorkflowUUID | None, Field(description=_CASE_TASK_WORKFLOW_DESCRIPTION)
+    ] = None,
+    default_trigger_values: Annotated[
+        dict[str, Any] | None,
+        Field(description=_CASE_TASK_TRIGGER_VALUES_DESCRIPTION),
+    ] = None,
+    response_action_id: Annotated[
+        str | None,
+        Field(
+            description=(
+                "Response action the task runs. " + _CASE_RESPONSE_ACTION_DESCRIPTION
+            )
+        ),
+    ] = None,
+) -> MCPCaseTask:
+    """Update a case task, for example to mark it completed. Only the
+    arguments passed change. Returns the updated task.
 
-    Args:
-        workspace_id: The workspace ID.
-        case_id: Case UUID (must match the task's parent case).
-        task_id: Task UUID.
-        title: New task title (1–255 characters).
-        description: New task description (max 1000 characters).
-        priority: New task priority. Values: unknown, low, medium, high,
-            critical, other.
-        status: New task status. Values: todo, in_progress, completed,
-            blocked.
-        assignee_id: User UUID to assign the task to.
-        workflow_id: Workflow ID to associate with the task. The workflow
-            must be a response action; see ``list_response_actions``.
-        default_trigger_values: Default inputs for the workflow or action.
-        response_action_id: Ref or ID of a response action from
-            ``list_response_actions`` to associate with the task. Takes precedence over ``workflow_id``.
-
-    Returns JSON with the updated task details.
+    Needs `case:update`. A task that came from a case type keeps the type's
+    title, description and response action.
     """
 
     try:
@@ -9723,6 +10085,8 @@ async def update_case_task(
             workflow_id = WorkflowUUID.new(workflow_id)
         _, role = await _resolve_workspace_role(workspace_id)
 
+        # Untyped on purpose: only the arguments passed are forwarded, so
+        # CaseTaskUpdate's unset fields stay unset.
         update_kwargs: dict[str, Any] = {}
         if title is not None:
             update_kwargs["title"] = title
@@ -9746,46 +10110,38 @@ async def update_case_task(
         async with CaseTasksService.with_session(role=role) as svc:
             existing = await svc.get_task(task_id)
             if existing.case_id != case_id:
-                raise ToolError("Task not found in the specified case")
+                raise ToolError(_CASE_TASK_WRONG_CASE)
             task = await svc.update_task(task_id, params)
             return (await _case_task_payloads(svc.session, role, [task]))[0]
-    except ToolError:
-        raise
-    except TracecatNotFoundError as e:
-        raise ToolError(str(e)) from e
-    except TracecatValidationError as e:
-        raise ToolError(str(e)) from e
-    except ValueError as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to update case task", error=str(e))
-        raise ToolError(f"Failed to update case task: {e}") from None
+        raise _case_tool_error(e, "update case task") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_EXECUTES)
 async def run_case_task(
     workspace_id: uuid.UUID,
-    case_id: uuid.UUID,
-    task_id: uuid.UUID,
-    inputs: dict[str, Any] | None = None,
+    case_id: Annotated[uuid.UUID, Field(description="The task's `case_id`.")],
+    task_id: Annotated[uuid.UUID, Field(description="From list_case_tasks.")],
+    inputs: Annotated[
+        dict[str, Any] | None,
+        Field(
+            description=(
+                "Trigger inputs. They override the task's "
+                "`default_trigger_values`, which override the response "
+                "action's own arguments."
+            )
+        ),
+    ] = None,
 ) -> CaseTaskRunStartedResponse:
-    """Run the workflow associated with a case task.
+    """Run the response action or workflow attached to a case task, and
+    return once the run has started.
 
-    Fetches the task's `workflow_id` and `default_trigger_values`,
-    merges them with `case_id` and `task_id` context (plus any
-    caller-supplied overrides), then executes the latest published version
-    of the workflow.
-
-    Args:
-        workspace_id: The workspace ID.
-        case_id: Case UUID (must match the task's parent case).
-        task_id: Task UUID. The task must have an associated
-            `workflow_id`.
-        inputs: Optional additional trigger inputs object that overrides the
-            task's `default_trigger_values`.
-
-    Returns JSON with `workflow_id`, `execution_id`, and a message. A task
-    that runs an agent also returns `agent_session_id`.
+    The task needs a `response_action_id` or `workflow_id` (set one with
+    update_case_task). A workflow runs its latest published version with the
+    merged inputs plus `case_id` and `task_id`, validated against its trigger
+    schema. A registry action or an agent runs as a one-step workflow and
+    needs `workflow:execute`. Follow the run with get_workflow_execution and
+    the returned `execution_id`.
     """
 
     try:
@@ -9796,7 +10152,7 @@ async def run_case_task(
         async with CaseTasksService.with_session(role=role) as svc:
             task = await svc.get_task(task_id)
             if task.case_id != case_id:
-                raise ToolError("Task not found in the specified case")
+                raise ToolError(_CASE_TASK_WRONG_CASE)
             if (
                 response_action := task.response_action
             ) and response_action.workflow_id is None:
@@ -9892,17 +10248,13 @@ async def run_case_task(
             message=response["message"],
             task_id=task_id,
         )
-    except ToolError:
-        raise
-    except TracecatNotFoundError as e:
-        raise ToolError(str(e)) from e
-    except ValueError as e:
-        raise ToolError(str(e)) from e
     except BaseException as e:
-        msg = str(e)
         if isinstance(e, BaseExceptionGroup):
-            msgs = [str(exc) for exc in e.exceptions]
-            msg = "; ".join(msgs)
+            msg = "; ".join(str(exc) for exc in e.exceptions)
+        elif isinstance(e, Exception):
+            raise _case_tool_error(e, "run case task") from e
+        else:
+            msg = str(e)
         logger.error("Failed to run case task", error=msg)
         raise ToolError(f"Failed to run case task: {msg}") from None
 
@@ -9912,57 +10264,34 @@ async def run_case_task(
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_case_events(
     workspace_id: uuid.UUID,
-    case_id: uuid.UUID,
-) -> CaseEventsWithUsers:
-    """List activity events for a case. Events are system-generated audit
-    entries that track every change to a case — status changes, priority
-    changes, assignee changes, comments, tasks, tags, field changes, etc.
+    case_id: Annotated[
+        uuid.UUID, Field(description="Case UUID. Deleted cases work too.")
+    ],
+) -> MCPCaseEvents:
+    """List a case's full audit trail, newest first: every recorded change
+    (status, fields, tags, comments, tasks, response runs) and who made it.
+    Use get_case for current values and get_case_state_at for a past state.
 
-    Case response runs, pre- and post-response checks, and revert attempts
-    record both a dispatch and its outcome. These events name the response
-    action and execution; post-checks and reverts also name the source run.
+    Needs `case:read`. Each event has a `type`, an `actor` and type-specific
+    keys holding both sides of the change, usually `old` and `new`:
+    `case_created` and `case_deleted` have a `snapshot`, `payload_changed` a
+    JSON Patch `patch`, `task_updated` a list of `changes`, and
+    `description_changed` a `version_id` instead of the text. Comment text
+    is not in events. Response runs, checks and reverts record a dispatch
+    and an outcome, naming the response action and execution. An oversized
+    value reads as `{"truncated": true, "sha256": ..., "bytes": ...}`.
 
-    Args:
-        workspace_id: The workspace ID.
-        case_id: Case UUID.
-
-    Each event has an ``actor`` saying who made it (``user``, ``agent``,
-    ``service_account`` or ``system``; older events read as ``user`` when they
-    recorded a user, otherwise ``unknown``) and how
-    (``via``: ``workflow``, ``mcp`` or null for directly). Its ``actor_id`` is
-    the user, the service account, or for a Tracecat agent its session; it is
-    omitted for ``system`` and for MCP clients, which have no session. See the
-    ``actor`` field descriptions. Needs ``case:read``.
-
-    Events carry both sides of a change: ``case_created`` has a ``snapshot``
-    of the new case, ``case_updated`` (summary) has ``old`` and ``new``,
-    ``description_changed`` and ``case_updated`` have the ``version_id`` they
-    wrote (plus ``restored_from_version_id`` for a restore; read the version
-    for the description text), ``payload_changed`` has a
-    JSON Patch (RFC 6902) ``patch``, ``task_updated`` lists task title,
-    description and action input ``changes``, and ``duration_changed`` has
-    the ``old`` and ``new`` duration record. Comment text is not in events.
-    Deleting a tag, dropdown or custom field definition records the removed
-    value on each case that had it. Events recorded before these fields
-    existed may lack ``snapshot``, ``version_id`` or ``patch``, and a large
-    ``snapshot`` payload or ``patch`` reads as a truncation stub
-    (``{"truncated": true, "sha256": ..., "bytes": ...}``).
-
-    A deleted case's events stay readable by its ID; they end with a
-    ``case_deleted`` event holding the case's last ``snapshot``.
-
-    An event an agent made, or one made via a workflow, has ``overridden_by``:
-    the first person whose direct change replaced one of its values (the next
-    change to that value). That person's event has ``is_override`` true.
-    Deleting a case, or changing the status an agent created it with, is not
-    an override. See ``list_overrides``.
-
-    Returns JSON with ``events`` (array of event objects) and ``users``
-    (array of user objects referenced by events, including user actors and
-    the people agents acted for).
+    `actor` has `actor_type` (user, agent, service_account, system; unknown
+    on older events), `via` (workflow or mcp; absent when direct), and when
+    known `actor_id`, `actor_name`, `on_behalf_of_user_id`, `wf_id`,
+    `wf_title`, `wf_exec_id`, `agent_preset_id`, `agent_preset_version_id`
+    and `tool_call_id`. `overridden_by` is the same block for the person
+    whose direct change replaced a value an agent or workflow set; that
+    person's event has `is_override` true (see list_overrides). `users`
+    resolves the user IDs events refer to.
     """
 
     try:
@@ -9970,66 +10299,71 @@ async def list_case_events(
         _, role = await _resolve_workspace_role(workspace_id)
         check_scopes(role, "case:read")
         async with CaseEventsService.with_session(role=role) as svc:
-            return await svc.list_events_with_users(case_id)
-    except ToolError:
-        raise
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
+            result: CaseEventsWithUsers = await svc.list_events_with_users(case_id)
+        return MCPCaseEvents(
+            events=[_case_event_payload(event) for event in result.events],
+            users=[
+                MCPCaseUser.model_validate(user, from_attributes=True)
+                for user in result.users
+            ],
+        )
     except TracecatNotFoundError as e:
-        raise ToolError(f"Case {case_id!r} not found") from e
-    except ValueError as e:
-        raise ToolError(str(e)) from e
+        raise _case_not_found(case_id) from e
     except Exception as e:
-        logger.error("Failed to list case events", error=str(e))
-        raise ToolError(f"Failed to list case events: {e}") from None
+        raise _case_tool_error(e, "list case events") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def get_case_state_at(
     workspace_id: uuid.UUID,
-    case_id: uuid.UUID,
-    at: datetime | None = None,
-) -> CaseStateRead:
-    """Rebuild a case as it was at a moment from its recorded changes.
+    case_id: Annotated[
+        uuid.UUID, Field(description="Case UUID. Deleted cases work too.")
+    ],
+    at: Annotated[
+        datetime | None,
+        Field(
+            description=(
+                "ISO 8601 moment; a time without a zone is UTC. Defaults to now."
+            )
+        ),
+    ] = None,
+) -> MCPCaseState:
+    """Rebuild a case as it was at a past moment, from the snapshot taken
+    when it was created plus every change recorded up to `at`. Use get_case
+    for the current case.
 
-    Starts from the snapshot taken when the case was created and applies each
-    later recorded change up to ``at``, in order: status, priority, severity,
-    verdict, assignee, summary, description, payload, parent, custom
-    ``fields``, ``tags`` (each ``id`` and ``ref``) and ``dropdowns`` (by
-    definition ID, each ``ref`` and ``option_id``). Tags and dropdowns are
-    matched by ID, so renames don't split them. Custom fields are matched by
-    name and field renames are not recorded, so a field renamed since keeps
-    its old name in the result. Comments, tasks and attachments are not
-    part of the state. Works for deleted cases
-    by ID; a case deleted by ``at`` has ``deleted`` true and its last state.
-    ``applied_change_ids`` lists the change lines used. Needs ``case:read``.
+    Needs `case:read`. `case` holds `id`, `case_number`, `summary`,
+    `description`, `status`, `priority`, `severity`, `verdict`,
+    `assignee_id`, `parent_id`, `case_type_version_id`, `payload`, `fields`
+    (by field name), `tags` (each `id` and `ref`) and `dropdowns` (by
+    definition ID, each `ref` and `option_id`). Comments, tasks and
+    attachments are not part of the state. A field renamed since keeps its
+    old name. An oversized summary, description or payload reads as
+    `{"truncated": true, "sha256": ..., "bytes": ...}`. A case deleted by
+    `at` has `deleted` true and its last state. `applied_change_ids` lists
+    the changes used, oldest first.
 
-    Fails when the case was created after ``at``, or when its history can't
-    be rebuilt: cases created before change lines were recorded, or whose
-    snapshot was too large to store.
-
-    Args:
-        workspace_id: The workspace ID.
-        case_id: Case UUID.
-        at: The moment (ISO 8601). Defaults to now; a time without a zone is UTC.
+    Fails when the case was created after `at`, or when its history cannot
+    be rebuilt: it predates change recording, or its snapshot was too large
+    to store.
     """
 
     try:
         case_id = _coerce_uuid_arg(case_id, "case_id")
         _, role = await _resolve_workspace_role(workspace_id)
         async with CaseStateService.with_session(role=role) as svc:
-            return await svc.state_at(case_id, at)
-    except ToolError:
-        raise
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except (TracecatNotFoundError, TracecatConflictError, ValueError) as e:
-        raise ToolError(str(e)) from e
+            state: CaseStateRead = await svc.state_at(case_id, at)
+        return MCPCaseState(
+            case_id=state.case_id,
+            as_of=state.as_of,
+            deleted=state.deleted,
+            created_at=state.created_at,
+            deleted_at=state.deleted_at,
+            case=state.case.model_dump(mode="json"),
+            applied_change_ids=state.applied_change_ids,
+        )
     except Exception as e:
-        logger.error("Failed to rebuild case state", error=str(e))
-        raise ToolError(f"Failed to rebuild case state: {e}") from None
+        raise _case_tool_error(e, "rebuild case state") from e
 
 
 # ---------------------------------------------------------------------------
@@ -10055,115 +10389,264 @@ def _case_type_tool_error(e: Exception, action: str) -> ToolError:
             return ToolError(f"Failed to {action}: {e}")
 
 
-@mcp.tool()
+def _drop_null_branches(schema: dict[str, Any]) -> None:
+    for name, prop in schema.get("properties", {}).items():
+        branches = prop.get("anyOf")
+        if branches is None or {"type": "null"} not in branches:
+            continue
+        kept = [branch for branch in branches if branch != {"type": "null"}]
+        prop.pop("default", None)
+        if len(kept) == 1:
+            del prop["anyOf"]
+            schema["properties"][name] = prop | kept[0]
+        else:
+            prop["anyOf"] = kept
+
+
+def _is_null(value: object) -> bool:
+    return value is None
+
+
+class _CaseConfigModel(BaseModel):
+    """Lean MCP model for the case configuration tools.
+
+    Optional fields are declared with ``exclude_if=_is_null``: a null is left
+    out of the result, so the schema declares the field without a null branch.
+    """
+
+    model_config = ConfigDict(json_schema_extra=_drop_null_branches)
+
+
+_CasePriorityName = Literal["unknown", "low", "medium", "high", "critical", "other"]
+_CASE_TYPE_TASK_GROUPS_DESCRIPTION = "Each a `title` and `tasks`, shaped as `tasks`."
+
+
+class _CaseTypeTask(_CaseConfigModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str
+    description: str | None = Field(default=None, exclude_if=_is_null)
+    priority: _CasePriorityName = Field(default="unknown")
+    response_action: str | None = Field(default=None, exclude_if=_is_null)
+    args: dict[str, Any] | None = Field(default=None, exclude_if=_is_null)
+
+
+class _CaseTypeDefinition(_CaseConfigModel):
+    """Lean MCP shape of ``CaseTypeDefinition``, which validates it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    fields: list[str] = Field(default_factory=list)
+    tables: list[str] = Field(default_factory=list)
+    task_groups: list[dict[str, Any]] = Field(
+        default_factory=list, description=_CASE_TYPE_TASK_GROUPS_DESCRIPTION
+    )
+    tasks: list[_CaseTypeTask] = Field(default_factory=list)
+
+
+class _CaseFieldDefinition(_CaseConfigModel):
+    name: str
+    display_name: str
+    type: str
+    description: str
+    nullable: bool
+    default: str | None = Field(default=None, exclude_if=_is_null)
+    reserved: bool
+    options: list[str] | None = Field(default=None, exclude_if=_is_null)
+    kind: str | None = Field(default=None, exclude_if=_is_null)
+    required_on_closure: bool = Field(default=False)
+
+
+class _CaseTypeSummary(_CaseConfigModel):
+    id: uuid.UUID | None = Field(default=None, exclude_if=_is_null)
+    ref: str
+    name: str
+    description: str | None = Field(default=None, exclude_if=_is_null)
+    version: int
+    case_count: int | None = Field(default=None, exclude_if=_is_null)
+
+
+class _CaseTypeDetail(_CaseTypeSummary):
+    latest_version: int
+    icon: str | None = Field(default=None, exclude_if=_is_null)
+    icon_color: str | None = Field(default=None, exclude_if=_is_null)
+    created_at: datetime | None = Field(default=None, exclude_if=_is_null)
+    updated_at: datetime | None = Field(default=None, exclude_if=_is_null)
+    definition: _CaseTypeDefinition
+    eligible_fields: list[_CaseFieldDefinition]
+
+
+class _PreviewExpression(_CaseConfigModel):
+    expression: str
+    kind: str
+    name: str
+    resolved: bool
+
+
+class _PreviewText(_CaseConfigModel):
+    raw: str
+    rendered: str
+    expressions: list[_PreviewExpression]
+
+
+class _CaseTypeTaskPreview(_CaseConfigModel):
+    position: int
+    title: _PreviewText
+    description: _PreviewText | None = Field(default=None, exclude_if=_is_null)
+    priority: str
+    response_action: str | None = Field(default=None, exclude_if=_is_null)
+    response_action_id: uuid.UUID | None = Field(default=None, exclude_if=_is_null)
+
+
+class _CaseTypeProblem(_CaseConfigModel):
+    message: str
+    path: list[str | int]
+
+
+class _CaseTypePreview(_CaseConfigModel):
+    fields: list[str]
+    tables: list[str]
+    task_groups: list[dict[str, Any]] = Field(
+        description=_CASE_TYPE_TASK_GROUPS_DESCRIPTION
+    )
+    tasks: list[_CaseTypeTaskPreview]
+    problems: list[_CaseTypeProblem]
+
+
+def _case_type_definition(definition: _CaseTypeDefinition) -> CaseTypeDefinition:
+    return CaseTypeDefinition.model_validate(definition.model_dump(exclude_unset=True))
+
+
+def _case_config_payload[T: BaseModel](model: type[T], source: BaseModel) -> T:
+    """Narrow a backend read model to the lean model a tool declares."""
+    return model.model_validate(source.model_dump(mode="json"))
+
+
+def _case_config_page[T: BaseModel](
+    model: type[T], page: Page[Any]
+) -> MCPPaginatedResponse[T]:
+    return MCPPaginatedResponse[T](
+        items=[_case_config_payload(model, item) for item in page.items],
+        next_cursor=page.next_cursor,
+        prev_cursor=page.prev_cursor,
+        has_more=page.has_more,
+        has_previous=page.has_previous,
+    )
+
+
+def _case_config_page_params(limit: int, cursor: str | None) -> PageParams:
+    return PageParams(
+        limit=_normalize_limit(
+            limit,
+            default=config.TRACECAT__LIMIT_DEFAULT,
+            max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
+        ),
+        cursor=cursor,
+    )
+
+
+_CASE_TYPE_DEFINITION_DESCRIPTION = (
+    "`fields`: custom field names from `list_case_fields`. `tables`: table "
+    "names always shown on the case. `task_groups`: each a `title` and "
+    "`tasks`. `tasks`: ungrouped tasks, after the groups. A task has `title`, "
+    "`description`, `priority`, `response_action` (ref or ID from "
+    "`list_response_actions`) and static `args` for it."
+)
+_CASE_TYPE_ICON_DESCRIPTION = "Lucide icon as `lucide:<icon name>`."
+_CASE_TYPE_ICON_COLOR_DESCRIPTION = "Hex color such as `#ef4444`."
+
+
+@mcp.tool(annotations=_READ_ONLY)
 async def list_case_types(
     workspace_id: uuid.UUID,
-    search: str | None = None,
+    search: Annotated[
+        str | None, Field(description="Text matched against ref and name.")
+    ] = None,
     limit: int = config.TRACECAT__LIMIT_DEFAULT,
     cursor: str | None = None,
-) -> Page[CaseTypeReadMinimal]:
-    """List the workspace's case types by ref.
+) -> MCPPaginatedResponse[_CaseTypeSummary]:
+    """List the workspace's case types; use `get_case_type` for a definition.
 
     A case type sets which custom fields a case has, the tables it always
-    shows, and the tasks it is created with. The built-in ``default`` type
-    (every field, no tasks) is not listed.
-
-    Args:
-        workspace_id: The workspace ID.
-        search: Optional text matched against the type ref and name.
-        limit: Page size.
-        cursor: Cursor from a previous page.
-
-    Returns a page of case types with ``ref``, ``name``, latest ``version``
-    and ``case_count``.
+    shows, and the tasks it is created with. The built-in `default` type
+    (every field, no tasks) is not listed. `version` is the latest. Requires
+    `case:read`.
     """
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         async with CaseTypesService.with_session(role=role) as svc:
-            return await svc.list_case_types(
-                page=PageParams(
-                    limit=_normalize_limit(
-                        limit,
-                        default=config.TRACECAT__LIMIT_DEFAULT,
-                        max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
-                    ),
-                    cursor=cursor,
-                ),
+            page = await svc.list_case_types(
+                page=_case_config_page_params(limit, cursor),
                 search=search,
             )
+            return _case_config_page(_CaseTypeSummary, page)
     except ToolError:
         raise
     except Exception as e:
         raise _case_type_tool_error(e, "list case types") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def get_case_type(
     workspace_id: uuid.UUID,
-    ref: str,
-    version: int | None = None,
-) -> CaseTypeRead:
-    """Get a case type version with the custom fields its cases can set.
+    ref: Annotated[
+        str,
+        Field(
+            description="Ref from `list_case_types`, or `default` for the "
+            "built-in type that allows every field."
+        ),
+    ],
+    version: Annotated[int | None, Field(description="Defaults to the latest.")] = None,
+) -> _CaseTypeDetail:
+    """Get one version of a case type: its definition and the custom fields
+    its cases accept.
 
-    Args:
-        workspace_id: The workspace ID.
-        ref: Case type ref from ``list_case_types``, or ``default`` for the
-            built-in type that allows every field.
-        version: Optional version. Defaults to the latest.
-
-    Returns the type's ``definition`` (``fields``, ``tables``, ``task_groups``,
-    ``tasks``), its ``version`` and ``latest_version``, and ``eligible_fields``:
-    the definitions (id, type, options) of the fields a case of this type
-    accepts in ``create_case`` and ``update_case``.
+    `eligible_fields` are the fields `create_case` and `update_case` accept
+    for a case of this type. Requires `case:read`.
     """
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         async with CaseTypesService.with_session(role=role) as svc:
-            return await svc.get_case_type(ref, version)
+            return _case_config_payload(
+                _CaseTypeDetail, await svc.get_case_type(ref, version)
+            )
     except ToolError:
         raise
     except Exception as e:
         raise _case_type_tool_error(e, "get case type") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ADDITIVE)
 async def create_case_type(
     workspace_id: uuid.UUID,
-    ref: str,
-    name: str,
-    definition: CaseTypeDefinition,
+    ref: Annotated[
+        str,
+        Field(
+            description="Immutable slug such as `phishing`: lowercase "
+            "letters, digits and underscores, starting with a letter."
+        ),
+    ],
+    name: Annotated[str, Field(description="Display name, at most 64 characters.")],
+    definition: Annotated[
+        _CaseTypeDefinition, Field(description=_CASE_TYPE_DEFINITION_DESCRIPTION)
+    ],
     description: str | None = None,
-    icon: str | None = None,
-    icon_color: str | None = None,
-) -> CaseTypeRead:
-    """Create a case type at version 1.
+    icon: Annotated[str | None, Field(description=_CASE_TYPE_ICON_DESCRIPTION)] = None,
+    icon_color: Annotated[
+        str | None, Field(description=_CASE_TYPE_ICON_COLOR_DESCRIPTION)
+    ] = None,
+) -> _CaseTypeSummary:
+    """Create a case type at version 1; check the definition with
+    `preview_case_type` first.
 
-    Titles and descriptions of tasks and task groups may hold
-    ``${{ case.fields.<field> }}``; task descriptions may also hold
-    ``${{ case.tables.<table> }}``, rendered as a Markdown table of the case's
-    linked rows. Nothing else is allowed inside ``${{ }}``. Expressions are
-    rendered from the case's current values on every read. Check a definition
-    with ``preview_case_type`` before saving it.
-
-    Args:
-        workspace_id: The workspace ID.
-        ref: Immutable slug, such as ``phishing``. Lowercase letters, digits
-            and underscores.
-        name: Display name, at most 64 characters.
-        definition: ``fields`` (custom field IDs from ``list_case_fields``),
-            ``tables`` (table names always shown on the case), ``task_groups``
-            (each with ``title`` and ``tasks``) and ungrouped ``tasks``. A task
-            has ``title``, optional ``description``, ``priority``,
-            ``response_action`` (ref from ``list_response_actions``; an ID also works) and static
-            ``args`` for it.
-        description: Optional description of the type.
-        icon: Optional Lucide icon as ``lucide:<icon name>``, such as
-            ``lucide:shield-check``.
-        icon_color: Optional hex color of the icon, such as ``#ef4444``.
-
-    Returns the created case type, as ``get_case_type`` does.
+    Task and task group titles and descriptions may hold
+    `${{ case.fields.<field> }}`; task descriptions may also hold
+    `${{ case.tables.<table> }}`, rendered as a Markdown table of the case's
+    linked rows. Nothing else is allowed inside `${{ }}`, and the field or
+    table must be in the definition. Expressions render from the case's
+    current values on every read. Requires `case:create`.
     """
 
     try:
@@ -10174,44 +10657,42 @@ async def create_case_type(
             description=description,
             icon=icon,
             icon_color=icon_color,
-            definition=definition,
+            definition=_case_type_definition(definition),
         )
         async with CaseTypesService.with_session(role=role) as svc:
-            return await svc.create_case_type(params)
+            return _case_config_payload(
+                _CaseTypeSummary, await svc.create_case_type(params)
+            )
     except ToolError:
         raise
     except Exception as e:
         raise _case_type_tool_error(e, "create case type") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def update_case_type(
     workspace_id: uuid.UUID,
     ref: str,
     name: str | None = None,
     description: str | None = None,
-    definition: CaseTypeDefinition | None = None,
-    icon: str | None = None,
-    icon_color: str | None = None,
-) -> CaseTypeRead:
-    """Update a case type.
+    definition: Annotated[
+        _CaseTypeDefinition | None,
+        Field(
+            description="Replaces the whole definition, in the shape "
+            "`create_case_type` takes."
+        ),
+    ] = None,
+    icon: Annotated[str | None, Field(description=_CASE_TYPE_ICON_DESCRIPTION)] = None,
+    icon_color: Annotated[
+        str | None, Field(description=_CASE_TYPE_ICON_COLOR_DESCRIPTION)
+    ] = None,
+) -> _CaseTypeSummary:
+    """Update a case type; omitted fields keep their value.
 
-    A ``definition`` that differs from the latest version creates a new
-    version, used by cases created from then on. Existing cases keep the
-    version they were created with. ``definition`` replaces the whole
-    definition; read it with ``get_case_type`` first.
-
-    Args:
-        workspace_id: The workspace ID.
-        ref: Case type ref.
-        name: Optional new display name.
-        description: Optional new description.
-        definition: Optional new definition, in the shape ``create_case_type``
-            takes.
-        icon: Optional new Lucide icon as ``lucide:<icon name>``.
-        icon_color: Optional new hex color of the icon.
-
-    Returns the case type at its latest version.
+    A `definition` that differs from the latest version saves a new version,
+    used by cases created from then on; existing cases keep theirs. Read the
+    current definition with `get_case_type` first. Returns the latest
+    `version`. Requires `case:update`.
     """
 
     try:
@@ -10222,46 +10703,56 @@ async def update_case_type(
         if description is not None:
             update_kwargs["description"] = description
         if definition is not None:
-            update_kwargs["definition"] = definition
+            update_kwargs["definition"] = _case_type_definition(definition)
         if icon is not None:
             update_kwargs["icon"] = icon
         if icon_color is not None:
             update_kwargs["icon_color"] = icon_color
         async with CaseTypesService.with_session(role=role) as svc:
-            return await svc.update_case_type(ref, CaseTypeUpdate(**update_kwargs))
+            return _case_config_payload(
+                _CaseTypeSummary,
+                await svc.update_case_type(ref, CaseTypeUpdate(**update_kwargs)),
+            )
     except ToolError:
         raise
     except Exception as e:
         raise _case_type_tool_error(e, "update case type") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def preview_case_type(
     workspace_id: uuid.UUID,
-    ref: str | None = None,
-    version: int | None = None,
-    definition: CaseTypeDefinition | None = None,
-    case_id: uuid.UUID | None = None,
-) -> CaseTypePreviewRead:
-    """Render a case type's task groups and tasks without saving anything.
+    ref: Annotated[
+        str | None, Field(description="A saved case type to render.")
+    ] = None,
+    version: Annotated[
+        int | None,
+        Field(description="Version of the saved type. Defaults to the latest."),
+    ] = None,
+    definition: Annotated[
+        _CaseTypeDefinition | None,
+        Field(
+            description="An unsaved definition to render, in the shape "
+            "`create_case_type` takes."
+        ),
+    ] = None,
+    case_id: Annotated[
+        uuid.UUID | None,
+        Field(
+            description="Case whose field and linked table values fill the "
+            "expressions. Without it each renders as a `{name}` placeholder."
+        ),
+    ] = None,
+) -> _CaseTypePreview:
+    """Render a case type's task groups and tasks without saving anything;
+    use it to test a definition before `create_case_type` or
+    `update_case_type`.
 
-    Give exactly one of ``ref`` (a saved type) or ``definition`` (an unsaved
-    one). Use it to test a definition before ``create_case_type`` or
-    ``update_case_type``.
-
-    Args:
-        workspace_id: The workspace ID.
-        ref: A saved case type to render.
-        version: Optional version of the saved type. Defaults to the latest.
-        definition: An unsaved definition to render.
-        case_id: Optional case whose field and linked table values fill the
-            expressions. Without it each expression renders as a ``{name}``
-            placeholder.
-
-    Returns every title and description as ``raw`` and ``rendered`` text with
-    its ``expressions`` (and whether each resolved), plus ``problems``: the
-    fields, tables and response actions the definition names that do not
-    exist, each with a ``message`` and its ``path`` in the definition. An empty ``problems`` means the definition can be saved.
+    Give exactly one of `ref` or `definition`. Each title and description
+    returns as `raw` and `rendered` text with its `expressions`. `problems`
+    lists the fields, tables and response actions the definition names that
+    do not exist, each with its `path` in the definition; when empty the
+    definition can be saved. Requires `case:read`.
     """
 
     try:
@@ -10269,10 +10760,15 @@ async def preview_case_type(
             case_id = _coerce_uuid_arg(case_id, "case_id")
         _, role = await _resolve_workspace_role(workspace_id)
         params = CaseTypePreviewCreate(
-            ref=ref, version=version, definition=definition, case_id=case_id
+            ref=ref,
+            version=version,
+            definition=_case_type_definition(definition)
+            if definition is not None
+            else None,
+            case_id=case_id,
         )
         async with CaseTypesService.with_session(role=role) as svc:
-            return await svc.preview(params)
+            return _case_config_payload(_CaseTypePreview, await svc.preview(params))
     except ToolError:
         raise
     except Exception as e:
@@ -10284,58 +10780,186 @@ async def preview_case_type(
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool()
+class _DefendTechnique(_CaseConfigModel):
+    id: str
+    name: str | None = Field(default=None, exclude_if=_is_null)
+    tactic: str | None = Field(default=None, exclude_if=_is_null)
+    parent_id: str | None = Field(default=None, exclude_if=_is_null)
+    url: str | None = Field(default=None, exclude_if=_is_null)
+
+
+class _ResponseActionClassification(_CaseConfigModel):
+    defend: list[_DefendTechnique] = Field(default_factory=list)
+
+
+class _ResponseActionCall(_CaseConfigModel):
+    workflow_id: str | None = Field(default=None, exclude_if=_is_null)
+    workflow_alias: str | None = Field(default=None, exclude_if=_is_null)
+    workflow_title: str | None = Field(default=None, exclude_if=_is_null)
+    action_name: str | None = Field(default=None, exclude_if=_is_null)
+    agent: str | None = Field(default=None, exclude_if=_is_null)
+    agent_preset_id: uuid.UUID | None = Field(default=None, exclude_if=_is_null)
+    agent_name: str | None = Field(default=None, exclude_if=_is_null)
+    prompt: str | None = Field(default=None, exclude_if=_is_null)
+    args: dict[str, Any] | None = Field(default=None, exclude_if=_is_null)
+
+
+class _ResponseActionSummary(_CaseConfigModel):
+    id: uuid.UUID
+    ref: str
+    kind: Literal["workflow", "action", "agent"]
+    title: str
+    description: str | None = Field(default=None, exclude_if=_is_null)
+    revertible: bool
+
+
+class _ResponseAction(_ResponseActionSummary):
+    workflow_id: str | None = Field(default=None, exclude_if=_is_null)
+    workflow_alias: str | None = Field(default=None, exclude_if=_is_null)
+    workflow_published: bool | None = Field(default=None, exclude_if=_is_null)
+    action_name: str | None = Field(default=None, exclude_if=_is_null)
+    action_type: str | None = Field(default=None, exclude_if=_is_null)
+    action_group: str | None = Field(default=None, exclude_if=_is_null)
+    available: bool = Field(
+        default=True,
+        description="False when the action left the registry or the agent was deleted.",
+    )
+    agent: str | None = Field(default=None, exclude_if=_is_null)
+    agent_preset_id: uuid.UUID | None = Field(default=None, exclude_if=_is_null)
+    agent_name: str | None = Field(default=None, exclude_if=_is_null)
+    prompt: str | None = Field(default=None, exclude_if=_is_null)
+    args: dict[str, Any] | None = Field(default=None, exclude_if=_is_null)
+    icon: str | None = Field(default=None, exclude_if=_is_null)
+    icon_color: str | None = Field(default=None, exclude_if=_is_null)
+    classification: _ResponseActionClassification
+    revert: _ResponseActionCall | None = Field(default=None, exclude_if=_is_null)
+    check: _ResponseActionCall | None = Field(default=None, exclude_if=_is_null)
+    task_count: int = Field(description="Case tasks that use it.")
+    created_at: datetime
+    updated_at: datetime
+
+
+class _ResponseActionCallInput(_CaseConfigModel):
+    """Lean MCP shape of ``ResponseActionCall``, which validates it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    workflow_id: str | None = Field(default=None, exclude_if=_is_null)
+    action_name: str | None = Field(default=None, exclude_if=_is_null)
+    agent: str | None = Field(default=None, exclude_if=_is_null)
+    prompt: str | None = Field(default=None, exclude_if=_is_null)
+    args: dict[str, Any] | None = Field(default=None, exclude_if=_is_null)
+
+
+class _ResponseActionClassificationInput(_CaseConfigModel):
+    model_config = ConfigDict(extra="forbid")
+
+    defend: list[str] | None = Field(default=None, exclude_if=_is_null)
+
+
+def _response_action_call(
+    call: _ResponseActionCallInput | None,
+) -> ResponseActionCall | None:
+    if call is None:
+        return None
+    return ResponseActionCall.model_validate(call.model_dump(exclude_unset=True))
+
+
+def _response_action_classification(
+    classification: _ResponseActionClassificationInput | None,
+) -> ResponseActionClassification | None:
+    if classification is None:
+        return None
+    return ResponseActionClassification.model_validate(
+        classification.model_dump(exclude_unset=True)
+    )
+
+
+def _response_action_tool_error(e: Exception, action: str) -> ToolError:
+    match e:
+        case ScopeDeniedError():
+            return ToolError(f"Missing required scope: {', '.join(e.required_scopes)}")
+        case (
+            TracecatNotFoundError()
+            | TracecatValidationError()
+            | TracecatConflictError()
+            | PaginationError()
+            | ValueError()
+        ):
+            return ToolError(str(e))
+        case _:
+            logger.error(f"Failed to {action}", error_type=type(e).__name__)
+            return ToolError(f"Failed to {action}: {e}")
+
+
+_RESPONSE_ACTION_ID_DESCRIPTION = "Ref or ID from `list_response_actions`."
+_RESPONSE_ACTION_ARGS_DESCRIPTION = (
+    "An action's arguments, or the base of a workflow's trigger payload."
+)
+_RESPONSE_ACTION_ICON_DESCRIPTION = (
+    "Custom icon, workflows only: `lucide:<icon name>` or `logo:<icon key>` "
+    "such as `logo:tools.slack`."
+)
+_RESPONSE_ACTION_ICON_COLOR_DESCRIPTION = (
+    "Hex color such as `#ef4444`, for a `lucide:` icon."
+)
+_RESPONSE_ACTION_CLASSIFICATION_DESCRIPTION = (
+    'Security framework IDs, one list per framework, such as `{"defend": '
+    '["D3-NI"]}`. Find D3FEND IDs with `list_defend_techniques`.'
+)
+_RESPONSE_ACTION_REF_DESCRIPTION = (
+    "Slug that case types, case tasks and other tools name it by, such as "
+    "`isolate_host`: lowercase letters, digits and underscores, starting "
+    "with a letter."
+)
+_RESPONSE_ACTION_CALL_DESCRIPTION = (
+    "Exactly one of `workflow_id` or `action_name`, plus `args`; or `agent` "
+    "plus `prompt`."
+)
+_RESPONSE_ACTION_AGENT_DESCRIPTION = "Agent preset slug from `list_agent_presets`."
+
+
+@mcp.tool(annotations=_READ_ONLY)
 async def list_response_actions(
     workspace_id: uuid.UUID,
-    search: str | None = None,
+    search: Annotated[
+        str | None,
+        Field(
+            description="Text matched against ref, title, workflow alias and "
+            "action name."
+        ),
+    ] = None,
     kind: Literal["workflow", "action", "agent"] | None = None,
-    defend_technique: str | None = None,
+    defend_technique: Annotated[
+        str | None,
+        Field(
+            description="MITRE D3FEND technique ID such as `D3-NI`; also "
+            "matches the techniques below it in the D3FEND tree."
+        ),
+    ] = None,
     defend_tactic: DefendTactic | None = None,
-    revertible: bool | None = None,
+    revertible: Annotated[
+        bool | None,
+        Field(description="True: only those with a revert. False: only those without."),
+    ] = None,
     sort_by: Literal["name", "created_at", "updated_at"] = "name",
     descending: bool = False,
     limit: int = config.TRACECAT__LIMIT_DEFAULT,
     cursor: str | None = None,
-) -> Page[ResponseActionRead]:
-    """List response actions: the workflows, registry actions and agents that
-    case tasks and comment slash commands may run.
+) -> MCPPaginatedResponse[_ResponseAction]:
+    """List response actions, in full: the workflows, registry actions and
+    agents that case tasks and comment slash commands may run.
 
-    Args:
-        workspace_id: The workspace ID.
-        search: Optional text matched against ref, title, workflow alias and
-            action name.
-        kind: Optional filter: ``workflow``, ``action`` or ``agent``.
-        defend_technique: Optional MITRE D3FEND technique ID such as
-            ``D3-NI``. Also matches the techniques below it in the D3FEND tree.
-        defend_tactic: Optional D3FEND tactic such as ``Isolate`` or ``Evict``.
-        revertible: Optional filter. True lists the response actions that have
-            a revert, false the ones that have none.
-        sort_by: Sort field. Default: name.
-        descending: Sort descending. Default: false.
-        limit: Page size.
-        cursor: Cursor from a previous page.
-
-    Returns a page of response actions with ``id``, ``ref``, ``kind``, ``title``,
-    ``workflow_id``, ``action_name`` or ``agent`` (an agent preset's slug, with
-    its ``prompt``), default ``args``, ``classification`` (``defend``
-    techniques, each with ``id``, ``name``, ``tactic`` and ``url``), ``revert``
-    and ``check`` (each the ``workflow_id`` or ``action_name`` it calls with
-    its ``args``, or the ``agent`` it runs with its ``prompt``, or null),
-    ``revertible`` and ``task_count``.
+    Each has exactly one of `workflow_id`, `action_name` or `agent` (an agent
+    preset's slug, with its `prompt`), and default `args`. `revert` and
+    `check` are what undoes or checks a run, or null. Requires `case:read`.
     """
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         async with ResponseActionsService.with_session(role=role) as svc:
-            return await svc.list_response_actions(
-                page=PageParams(
-                    limit=_normalize_limit(
-                        limit,
-                        default=config.TRACECAT__LIMIT_DEFAULT,
-                        max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
-                    ),
-                    cursor=cursor,
-                ),
+            page = await svc.list_response_actions(
+                page=_case_config_page_params(limit, cursor),
                 search=search,
                 kind=ResponseActionKind(kind) if kind else None,
                 defend_technique=defend_technique.strip().upper()
@@ -10346,96 +10970,87 @@ async def list_response_actions(
                 sort_by=ResponseActionSortBy(sort_by),
                 descending=descending,
             )
+            return _case_config_page(_ResponseAction, page)
     except ToolError:
         raise
-    except (ValueError, PaginationError, TracecatValidationError) as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to list response actions", error_type=type(e).__name__)
-        raise ToolError(f"Failed to list response actions: {e}") from None
+        raise _response_action_tool_error(e, "list response actions") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ADDITIVE)
 async def create_response_action(
     workspace_id: uuid.UUID,
     workflow_id: MCPWorkflowUUID | None = None,
-    action_name: str | None = None,
-    args: dict[str, Any] | None = None,
-    icon: str | None = None,
-    icon_color: str | None = None,
-    title: str | None = None,
-    description: str | None = None,
-    classification: ResponseActionClassification | None = None,
-    ref: str | None = None,
-    revert: ResponseActionCall | None = None,
-    check: ResponseActionCall | None = None,
-    agent: str | None = None,
-    prompt: str | None = None,
-) -> ResponseActionRead:
-    """Add a workflow, registry action or agent to the workspace's response actions.
+    action_name: Annotated[
+        str | None,
+        Field(
+            description="Registry action (UDF or template) such as "
+            "`tools.slack.post_message`."
+        ),
+    ] = None,
+    args: Annotated[
+        dict[str, Any] | None, Field(description=_RESPONSE_ACTION_ARGS_DESCRIPTION)
+    ] = None,
+    icon: Annotated[
+        str | None, Field(description=_RESPONSE_ACTION_ICON_DESCRIPTION)
+    ] = None,
+    icon_color: Annotated[
+        str | None, Field(description=_RESPONSE_ACTION_ICON_COLOR_DESCRIPTION)
+    ] = None,
+    title: Annotated[
+        str | None,
+        Field(description="Defaults to the workflow's or action's title."),
+    ] = None,
+    description: Annotated[
+        str | None,
+        Field(description="Defaults to the workflow's or action's description."),
+    ] = None,
+    classification: Annotated[
+        _ResponseActionClassificationInput | None,
+        Field(description=_RESPONSE_ACTION_CLASSIFICATION_DESCRIPTION),
+    ] = None,
+    ref: Annotated[
+        str | None,
+        Field(
+            description=_RESPONSE_ACTION_REF_DESCRIPTION
+            + " Defaults to one built from the workflow's alias or the title."
+        ),
+    ] = None,
+    revert: Annotated[
+        _ResponseActionCallInput | None,
+        Field(description="What undoes a run. " + _RESPONSE_ACTION_CALL_DESCRIPTION),
+    ] = None,
+    check: Annotated[
+        _ResponseActionCallInput | None,
+        Field(
+            description="What checks a run, before it starts or after it "
+            "finished. " + _RESPONSE_ACTION_CALL_DESCRIPTION
+        ),
+    ] = None,
+    agent: Annotated[
+        str | None, Field(description=_RESPONSE_ACTION_AGENT_DESCRIPTION)
+    ] = None,
+    prompt: Annotated[
+        str | None, Field(description="What the agent is asked to do.")
+    ] = None,
+) -> _ResponseActionSummary:
+    """Add a workflow, registry action or agent to the workspace's response
+    actions, the only things case tasks and comment slash commands can run.
+    Returns a summary; `list_response_actions` returns it in full.
 
-    Only response actions can be attached to case tasks or run from comment
-    slash commands. Provide exactly one of ``workflow_id``, ``action_name``
-    or ``agent``.
+    Give exactly one of `workflow_id`, `action_name` or `agent`. An agent
+    needs a `prompt` and takes no `args`; a run starts a session of the
+    preset, returns `output` (its answer), `session_id`, `duration` and
+    `usage`, and pauses while a tool call waits for approval in the session.
 
-    An agent is an agent preset, which holds its instructions, skills, tools
-    and the tools that need approval. A run of it starts a session of the
-    agent with the ``prompt``, listed in the case's Agent sessions when a case
-    task started it. The run returns what ``ai.preset_agent`` returns in a
-    workflow: the agent's answer is in ``output``, next to ``session_id``,
-    ``duration`` and ``usage``. A tool call that needs approval pauses the run
-    until it is approved or denied in the session.
-
-    Args:
-        workspace_id: The workspace ID.
-        workflow_id: Workflow ID (short or full format) to add.
-        action_name: Registry action name to add, such as
-            ``tools.slack.post_message``. UDFs and templates both work.
-        args: Optional inputs the response action runs with. For an action
-            they are its arguments, and values may use
-            ``${{ TRIGGER.<field> }}`` to read the inputs given at run time.
-            For a workflow they are the base of its trigger payload.
-        icon: Optional custom icon for a workflow: ``lucide:<icon name>`` such
-            as ``lucide:shield-check``, or ``logo:<icon key>`` such as
-            ``logo:tools.slack``. Actions always use their registry icon,
-            and agents the agent icon.
-        icon_color: Optional hex color such as ``#ef4444`` for a ``lucide:`` icon.
-        title: Optional display title. Defaults to the title of the workflow or
-            registry action.
-        description: Optional description. Defaults to the description of the
-            workflow or registry action.
-        classification: Optional security framework IDs the response action
-            maps to, one list per framework, such as ``{"defend": ["D3-NI"]}``
-            for MITRE D3FEND techniques. Find IDs with
-            ``list_defend_techniques``.
-        ref: Optional slug that case types, case tasks and other tools name
-            the response action by, such as ``isolate_host``. Lowercase
-            letters, digits and underscores, starting with a letter. Defaults
-            to one built from the workflow's alias or the title.
-        revert: Optional workflow, registry action or agent that undoes a
-            run of this one: exactly one of ``workflow_id`` or
-            ``action_name`` plus ``args``, or ``agent`` plus ``prompt``. The
-            args or the prompt may read the run being reverted:
-            ``${{ TRIGGER.<field> }}`` is what it was started with and
-            ``${{ RUN.result.<field> }}`` what it returned. For an action
-            they are its arguments; for a workflow its trigger inputs, which
-            default to the reverted run's inputs. A run of an agent returns
-            its answer in ``${{ RUN.result.output }}``.
-        check: Optional workflow, registry action or agent that checks a run
-            of this one, before it starts or after it finished, such as one
-            that looks the target up: exactly one of ``workflow_id`` or
-            ``action_name`` plus ``args``, or ``agent`` plus ``prompt``. The
-            args or the prompt may read the inputs of the run from
-            ``${{ TRIGGER.<field> }}`` and what a finished run returned from
-            ``${{ RUN.result.<field> }}``. ``RUN.result`` is empty in a check
-            before the run, so fall back to the inputs:
-            ``${{ RUN.result.snapshot_id || TRIGGER.snapshot_id }}``.
-        agent: Slug of the agent preset to add, from ``list_agent_presets``.
-            Requires ``prompt`` and takes no ``args``.
-        prompt: What the agent is asked to do. It may read the inputs given
-            at run time, such as ``${{ TRIGGER.host }}``.
-
-    Returns JSON with the created response action.
+    `args` values and `prompt` may read the inputs given at run time as
+    `${{ TRIGGER.<field> }}`. In `revert` and `check`, `TRIGGER` is what the
+    run was started with and `${{ RUN.result.<field> }}` what it returned (an
+    agent's answer is `RUN.result.output`). `RUN.result` is empty in a check
+    before the run, so fall back:
+    `${{ RUN.result.snapshot_id || TRIGGER.snapshot_id }}`. A revert or check
+    workflow without `args` starts with the run's inputs. Requires
+    `workflow:update`.
     """
 
     try:
@@ -10450,102 +11065,100 @@ async def create_response_action(
             icon_color=icon_color,
             title=title,
             description=description,
-            classification=classification,
+            classification=_response_action_classification(classification),
             ref=ref,
-            revert=revert,
-            check=check,
+            revert=_response_action_call(revert),
+            check=_response_action_call(check),
         )
         async with ResponseActionsService.with_session(role=role) as svc:
             response_action = await svc.create_response_action(params)
-            return (await svc.to_read([response_action]))[0]
+            return _case_config_payload(
+                _ResponseActionSummary, (await svc.to_read([response_action]))[0]
+            )
     except ToolError:
         raise
-    except (
-        ValueError,
-        TracecatValidationError,
-        TracecatNotFoundError,
-        TracecatConflictError,
-    ) as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to create response action", error_type=type(e).__name__)
-        raise ToolError(f"Failed to create response action: {e}") from None
+        raise _response_action_tool_error(e, "create response action") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def update_response_action(
     workspace_id: uuid.UUID,
-    response_action_id: uuid.UUID | str,
-    args: dict[str, Any] | None = None,
-    icon: str | None = None,
-    icon_color: str | None = None,
+    response_action_id: Annotated[
+        str, Field(description=_RESPONSE_ACTION_ID_DESCRIPTION)
+    ],
+    args: Annotated[
+        dict[str, Any] | None,
+        Field(description=_RESPONSE_ACTION_ARGS_DESCRIPTION + " `{}` clears them."),
+    ] = None,
+    icon: Annotated[
+        str | None, Field(description=_RESPONSE_ACTION_ICON_DESCRIPTION)
+    ] = None,
+    icon_color: Annotated[
+        str | None, Field(description=_RESPONSE_ACTION_ICON_COLOR_DESCRIPTION)
+    ] = None,
     title: str | None = None,
     description: str | None = None,
-    classification: ResponseActionClassification | None = None,
-    ref: str | None = None,
-    revert: ResponseActionCall | None = None,
-    check: ResponseActionCall | None = None,
-    remove_revert: bool = False,
-    remove_check: bool = False,
-    agent: str | None = None,
-    prompt: str | None = None,
-) -> ResponseActionRead:
-    """Update a response action's ref, title, description, default arguments,
-    agent, prompt, icon, security framework classification, revert or check.
+    classification: Annotated[
+        _ResponseActionClassificationInput | None,
+        Field(
+            description=_RESPONSE_ACTION_CLASSIFICATION_DESCRIPTION
+            + " Each framework given replaces its list; `[]` clears it."
+        ),
+    ] = None,
+    ref: Annotated[
+        str | None, Field(description=_RESPONSE_ACTION_REF_DESCRIPTION)
+    ] = None,
+    revert: Annotated[
+        _ResponseActionCallInput | None,
+        Field(
+            description="Replaces what undoes a run. "
+            + _RESPONSE_ACTION_CALL_DESCRIPTION
+        ),
+    ] = None,
+    check: Annotated[
+        _ResponseActionCallInput | None,
+        Field(
+            description="Replaces what checks a run. "
+            + _RESPONSE_ACTION_CALL_DESCRIPTION
+        ),
+    ] = None,
+    remove_revert: Annotated[
+        bool, Field(description="Not allowed with `revert`.")
+    ] = False,
+    remove_check: Annotated[
+        bool, Field(description="Not allowed with `check`.")
+    ] = False,
+    agent: Annotated[
+        str | None,
+        Field(
+            description=_RESPONSE_ACTION_AGENT_DESCRIPTION
+            + " Only for one that runs an agent."
+        ),
+    ] = None,
+    prompt: Annotated[
+        str | None, Field(description="Only for one that runs an agent.")
+    ] = None,
+) -> _ResponseActionSummary:
+    """Update a response action; omitted fields keep their value. Returns a
+    summary; `list_response_actions` returns it in full.
 
-    Fields left out keep their current value. Changing the ref fails while a
-    case type or case task uses the response action.
-
-    Args:
-        workspace_id: The workspace ID.
-        response_action_id: Ref or ID of the response action, from
-            ``list_response_actions``.
-        args: New inputs: an action's arguments, or the base of a workflow's
-            trigger payload. Pass an empty
-            object to clear them. Omit to keep the current arguments.
-        icon: Custom icon for a workflow: ``lucide:<icon name>`` or
-            ``logo:<icon key>``. Pass an empty string to remove it. Omit to
-            keep the current icon.
-        icon_color: Hex color such as ``#ef4444`` for a ``lucide:`` icon. Pass
-            an empty string to remove it. Omit to keep the current color.
-        title: Display title. Pass an empty string to restore the title of the
-            workflow or registry action. Omit to keep the current title.
-        description: Description. Pass an empty string to restore the default.
-            Omit to keep the current description.
-        classification: Security framework IDs, one list per framework, such
-            as ``{"defend": ["D3-NI"]}`` for MITRE D3FEND techniques. Each
-            framework that is set replaces its current list; pass an empty
-            list to clear it. Omit to keep the current classification.
-        ref: New slug that case types, case tasks and other tools name the
-            response action by. Omit to keep the current ref.
-        revert: Workflow, registry action or agent that undoes a run of this
-            one: exactly one of ``workflow_id`` or ``action_name`` plus
-            ``args``, or ``agent`` plus ``prompt``, that may read
-            ``${{ TRIGGER.<field> }}`` and ``${{ RUN.result.<field> }}``.
-            Replaces the current one as a whole. Omit to keep the current one.
-        check: Workflow, registry action or agent that checks a run of this
-            one, before it starts or after it finished: exactly one of
-            ``workflow_id`` or ``action_name`` plus ``args``, or ``agent``
-            plus ``prompt``, that may read ``${{ TRIGGER.<field> }}`` and
-            ``${{ RUN.result.<field> }}``, which is empty in a check before
-            the run. Replaces the current one as a whole. Omit to keep the
-            current one.
-        remove_revert: True removes the revert. Not allowed with ``revert``.
-        remove_check: True removes the check. Not allowed with
-            ``check``.
-        agent: Slug of another agent preset to run, for a response action
-            that runs an agent. Omit to keep the current agent.
-        prompt: New prompt, for a response action that runs an agent. Omit to
-            keep the current prompt.
-
-    Returns JSON with the updated response action.
+    An empty string clears `title`, `description`, `icon` or `icon_color`
+    (title and description fall back to the workflow's or action's own).
+    Changing `ref` fails while a case type or case task uses the response
+    action. See `create_response_action` for the `TRIGGER` and `RUN.result`
+    expressions `args`, `prompt`, `revert` and `check` may hold. Requires
+    `workflow:update`.
     """
 
     try:
         if (remove_revert and revert is not None) or (
             remove_check and check is not None
         ):
-            raise ToolError("Set a revert or check, or remove it, not both")
+            raise ToolError(
+                "Pass either revert or remove_revert=True, and either check or "
+                "remove_check=True, not both of a pair"
+            )
         _, role = await _resolve_workspace_role(workspace_id)
         async with ResponseActionsService.with_session(role=role) as svc:
             update: dict[str, Any] = {}
@@ -10560,13 +11173,15 @@ async def update_response_action(
             if icon_color is not None:
                 update["icon_color"] = icon_color or None
             if classification is not None:
-                update["classification"] = classification
+                update["classification"] = _response_action_classification(
+                    classification
+                )
             if ref is not None:
                 update["ref"] = ref
             if revert is not None or remove_revert:
-                update["revert"] = revert
+                update["revert"] = _response_action_call(revert)
             if check is not None or remove_check:
-                update["check"] = check
+                update["check"] = _response_action_call(check)
             if agent is not None:
                 update["agent"] = agent
             if prompt is not None:
@@ -10574,58 +11189,54 @@ async def update_response_action(
             response_action = await svc.update_response_action(
                 response_action_id, ResponseActionUpdate(**update)
             )
-            return (await svc.to_read([response_action]))[0]
+            return _case_config_payload(
+                _ResponseActionSummary, (await svc.to_read([response_action]))[0]
+            )
     except ToolError:
         raise
-    except (
-        ValueError,
-        TracecatValidationError,
-        TracecatNotFoundError,
-        TracecatConflictError,
-    ) as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to update response action", error_type=type(e).__name__)
-        raise ToolError(f"Failed to update response action: {e}") from None
+        raise _response_action_tool_error(e, "update response action") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_EXECUTES)
 async def check_response_action_run(
     workspace_id: uuid.UUID,
-    response_action_id: uuid.UUID | str,
-    inputs: dict[str, Any] | None = None,
-    case_task_id: uuid.UUID | None = None,
-    execution_id: str | None = None,
+    response_action_id: Annotated[
+        str,
+        Field(description=_RESPONSE_ACTION_ID_DESCRIPTION + " It must have a `check`."),
+    ],
+    inputs: Annotated[
+        dict[str, Any] | None,
+        Field(
+            description="Inputs the run would start with. Not allowed with "
+            "`execution_id`."
+        ),
+    ] = None,
+    case_task_id: Annotated[
+        uuid.UUID | None,
+        Field(
+            description="Case task the run would be for: its saved inputs "
+            "apply and the check is listed under it. Not allowed with "
+            "`execution_id`."
+        ),
+    ] = None,
+    execution_id: Annotated[
+        str | None,
+        Field(
+            description="Completed run of this response action to check; not "
+            "a revert or check run."
+        ),
+    ] = None,
 ) -> WorkflowRunStartedResponse:
-    """Check a run of a response action by running its check.
+    """Run a response action's `check` workflow, action or agent, before a
+    run or after one finished.
 
-    The check is the workflow, action or agent the response action names as
-    its ``check``, such as a check that the target exists. Its ``args`` or
-    ``prompt`` read the inputs of the run from ``TRIGGER`` and what a finished
-    run returned from ``RUN.result``. Read what the check found from its
-    execution. A check is advisory: a later run is not bound to what it saw.
-
-    Without ``execution_id`` the check runs before a run: ``TRIGGER`` is the
-    inputs the run would start with, ``RUN.result`` is empty, and the run
-    itself is not started. With ``execution_id`` the check runs after that
-    completed run: ``TRIGGER`` is the inputs it started with and
-    ``RUN.result`` is what it returned.
-
-    Args:
-        workspace_id: The workspace ID.
-        response_action_id: Ref or ID of the response action, from
-            ``list_response_actions``. It must have a ``check``.
-        inputs: Inputs the run would start with. Not allowed with
-            ``execution_id``.
-        case_task_id: Optional case task the run would be for. Its saved
-            inputs apply and the check is listed under it. Not allowed with
-            ``execution_id``.
-        execution_id: Optional completed run of this response action to
-            check. A revert or a check cannot be checked. The check is listed
-            under the case task the run was started from.
-
-    Returns JSON with the workflow ID and execution ID of the check run, and
-    ``agent_session_id`` when the check is an agent.
+    Without `execution_id` it checks before a run: `TRIGGER` is the inputs
+    the run would start with, `RUN.result` is empty, and the run itself is not
+    started. With `execution_id` it checks that run: `TRIGGER` is the inputs
+    it started with and `RUN.result` what it returned. Read the finding with
+    `get_workflow_execution`. A check is advisory: a later run is not bound
+    to what it saw. Requires `workflow:execute`.
     """
 
     try:
@@ -10651,41 +11262,30 @@ async def check_response_action_run(
             )
     except ToolError:
         raise
-    except (
-        ValueError,
-        TracecatValidationError,
-        TracecatNotFoundError,
-        TracecatConflictError,
-    ) as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to check response action run", error_type=type(e).__name__)
-        raise ToolError(f"Failed to check response action run: {e}") from None
+        raise _response_action_tool_error(e, "check response action run") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_EXECUTES)
 async def revert_response_action_run(
     workspace_id: uuid.UUID,
-    execution_id: str,
+    execution_id: Annotated[
+        str,
+        Field(
+            description="Run to revert, from `list_workflow_executions` or "
+            "`run_case_task`; not itself a revert or check run."
+        ),
+    ],
 ) -> WorkflowRunStartedResponse:
-    """Revert a completed run of a response action by running its revert.
+    """Undo a completed run of a response action by running its `revert`
+    workflow, action or agent.
 
-    The revert is the workflow, action or agent the response action names as
-    its ``revert``. Its ``args`` or ``prompt`` read the run: ``TRIGGER`` is what the run was
-    started with and ``RUN.result`` is what it returned. A revert workflow
-    without args starts with the run's inputs. A run started from a case task is reverted on that
-    task. A run can be reverted once; a revert that failed can be retried.
-
-    Args:
-        workspace_id: The workspace ID.
-        execution_id: Execution ID of the run to revert, from
-            ``list_workflow_executions`` or ``run_case_task``. Its response
-            action must have a revert (``revertible`` in
-            ``list_response_actions``), and the run must not itself be a
-            revert or a check.
-
-    Returns JSON with the workflow ID and execution ID of the revert run, and
-    ``agent_session_id`` when the revert is an agent.
+    The response action must be `revertible` (see `list_response_actions`).
+    In the revert, `TRIGGER` is what the run was started with and
+    `RUN.result` what it returned; a revert workflow without args starts with
+    the run's inputs. A run started from a case task is reverted on that
+    task. A run can be reverted once; a failed revert can be retried.
+    Requires `workflow:execute`.
     """
 
     try:
@@ -10702,48 +11302,39 @@ async def revert_response_action_run(
             )
     except ToolError:
         raise
-    except (
-        ValueError,
-        TracecatValidationError,
-        TracecatNotFoundError,
-        TracecatConflictError,
-    ) as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error(
-            "Failed to revert response action run", error_type=type(e).__name__
-        )
-        raise ToolError(f"Failed to revert response action run: {e}") from None
+        raise _response_action_tool_error(e, "revert response action run") from e
 
 
-@mcp.tool()
+class _DefendCatalog(_CaseConfigModel):
+    version: str
+    techniques: list[_DefendTechnique]
+
+
+@mcp.tool(annotations=_READ_ONLY)
 async def list_defend_techniques(
     workspace_id: uuid.UUID,
     tactic: DefendTactic | None = None,
-    search: str | None = None,
-) -> DefendCatalogRead:
-    """List MITRE D3FEND techniques for tagging response actions.
+    search: Annotated[
+        str | None,
+        Field(description="Text matched against technique ID and name."),
+    ] = None,
+) -> _DefendCatalog:
+    """List MITRE D3FEND techniques, in matrix order, to classify response
+    actions with.
 
-    Reads the D3FEND catalog bundled with Tracecat, so no network access is
-    needed. Use the IDs with ``create_response_action``,
-    ``update_response_action`` and the ``list_response_actions`` filters.
-
-    Args:
-        workspace_id: The workspace ID.
-        tactic: Optional D3FEND tactic: ``Model``, ``Harden``, ``Detect``,
-            ``Isolate``, ``Deceive``, ``Evict`` or ``Restore``.
-        search: Optional text matched against technique ID and name.
-
-    Returns JSON with the catalog ``version`` and ``techniques`` in D3FEND
-    matrix order, each with ``id``, ``name``, ``tactic``, ``parent_id`` and
-    ``url``.
+    Reads the catalog bundled with Tracecat (no network access). Use the IDs
+    in `create_response_action`, `update_response_action` and the
+    `list_response_actions` filters. Requires `case:read`.
     """
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         if not has_scope(role.scopes or frozenset(), "case:read"):
             raise ToolError("Missing required scope: case:read")
-        return list_defend(tactic=tactic, search=search)
+        return _case_config_payload(
+            _DefendCatalog, list_defend(tactic=tactic, search=search)
+        )
     except ToolError:
         raise
     except ValueError as e:
@@ -10758,16 +11349,44 @@ async def list_defend_techniques(
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool()
+def _case_config_tool_error(e: Exception, action: str) -> ToolError:
+    match e:
+        case ScopeDeniedError():
+            return ToolError(f"Missing required scope: {', '.join(e.required_scopes)}")
+        case (
+            NoResultFound()
+            | TracecatNotFoundError()
+            | TracecatValidationError()
+            | TracecatConflictError()
+            | ValueError()
+        ):
+            return ToolError(str(e))
+        case _:
+            logger.error(f"Failed to {action}", error_type=type(e).__name__)
+            return ToolError(f"Failed to {action}: {e}")
+
+
+def _case_tag_not_found(tag_id: str) -> ToolError:
+    return ToolError(
+        f"Case tag {tag_id!r} not found. Pass an `id` or `ref` from `list_case_tags`."
+    )
+
+
+_CASE_TAG_ID_DESCRIPTION = "Tag `id` or `ref` from `list_case_tags`."
+_CASE_TAG_IDENTIFIER_DESCRIPTION = (
+    "Tag `id`, `ref` or name from `list_case_tags`; a name is matched by its slug."
+)
+_CASE_TAG_COLOR_DESCRIPTION = "Hex color such as `#ff0000`."
+
+
+@mcp.tool(annotations=_READ_ONLY)
 async def list_case_tags(
     workspace_id: uuid.UUID,
     limit: int = config.TRACECAT__LIMIT_DEFAULT,
     cursor: str | None = None,
 ) -> MCPPaginatedResponse[CaseTagRead]:
-    """List case tag definitions in a workspace.
-
-    Returns a JSON array of tag objects with `id`, `name`, `ref`, and `color`.
-    """
+    """List the workspace's case tag definitions; use `list_tags_for_case`
+    for the tags on one case."""
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -10784,58 +11403,40 @@ async def list_case_tags(
                 cursor=cursor,
             )
             return page
-    except ValueError as e:
-        raise ToolError(str(e)) from e
+    except ToolError:
+        raise
     except Exception as e:
-        logger.error("Failed to list case tags", error=str(e))
-        raise ToolError(f"Failed to list case tags: {e}") from None
+        raise _case_config_tool_error(e, "list case tags") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ADDITIVE)
 async def create_case_tag(
     workspace_id: uuid.UUID,
     name: str,
-    color: str | None = None,
+    color: Annotated[str | None, Field(description=_CASE_TAG_COLOR_DESCRIPTION)] = None,
 ) -> CaseTagRead:
-    """Create a case tag definition.
-
-    Args:
-        workspace_id: The workspace ID.
-        name: Tag display name.
-        color: Optional hex color string such as `"#ff0000"`.
-
-    Returns JSON with the created tag's `id`, `name`, `ref`, and `color`.
-    """
+    """Create a case tag definition, to attach to cases with `add_case_tag`."""
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         async with CaseTagsService.with_session(role=role) as svc:
             tag = await svc.create_tag(TagCreate(name=name, color=color))
             return _case_tag_payload(tag)
-    except ValueError as e:
-        raise ToolError(str(e)) from e
+    except ToolError:
+        raise
     except Exception as e:
-        logger.error("Failed to create case tag", error=str(e))
-        raise ToolError(f"Failed to create case tag: {e}") from None
+        raise _case_config_tool_error(e, "create case tag") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def update_case_tag(
     workspace_id: uuid.UUID,
-    tag_id: str,
+    tag_id: Annotated[str, Field(description=_CASE_TAG_ID_DESCRIPTION)],
     name: str | None = None,
-    color: str | None = None,
+    color: Annotated[str | None, Field(description=_CASE_TAG_COLOR_DESCRIPTION)] = None,
 ) -> CaseTagRead:
-    """Update a case tag definition.
-
-    Args:
-        workspace_id: The workspace ID.
-        tag_id: Case tag UUID or ref from `list_case_tags`.
-        name: Optional new tag name.
-        color: Optional new hex color string such as `"#ff0000"`.
-
-    Returns JSON with the updated tag's `id`, `name`, `ref`, and `color`.
-    """
+    """Rename or recolor a case tag definition; omitted fields keep their
+    value."""
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -10846,25 +11447,21 @@ async def update_case_tag(
                 _build_tag_update_params(name=name, color=color),
             )
             return _case_tag_payload(updated)
+    except ToolError:
+        raise
     except NoResultFound:
-        raise ToolError(f"Case tag {tag_id!r} not found") from None
-    except ValueError as e:
-        raise ToolError(str(e)) from e
+        raise _case_tag_not_found(tag_id) from None
     except Exception as e:
-        logger.error("Failed to update case tag", error=str(e))
-        raise ToolError(f"Failed to update case tag: {e}") from None
+        raise _case_config_tool_error(e, "update case tag") from e
 
 
-@mcp.tool()
-async def delete_case_tag(workspace_id: uuid.UUID, tag_id: str) -> MCPMessageResponse:
-    """Delete a case tag definition.
-
-    Args:
-        workspace_id: The workspace ID.
-        tag_id: Case tag UUID or ref from `list_case_tags`.
-
-    Returns a confirmation message.
-    """
+@mcp.tool(annotations=_DESTRUCTIVE)
+async def delete_case_tag(
+    workspace_id: uuid.UUID,
+    tag_id: Annotated[str, Field(description=_CASE_TAG_ID_DESCRIPTION)],
+) -> MCPMessageResponse:
+    """Delete a case tag definition, which also removes it from every case;
+    use `remove_case_tag` to take it off one case."""
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -10872,26 +11469,22 @@ async def delete_case_tag(workspace_id: uuid.UUID, tag_id: str) -> MCPMessageRes
             tag = await svc.get_tag_by_ref_or_id(tag_id)
             await svc.delete_tag(tag)
             return MCPMessageResponse(message=f"Case tag {tag_id} deleted successfully")
+    except ToolError:
+        raise
     except NoResultFound:
-        raise ToolError(f"Case tag {tag_id!r} not found") from None
-    except ValueError as e:
-        raise ToolError(str(e)) from e
+        raise _case_tag_not_found(tag_id) from None
     except Exception as e:
-        logger.error("Failed to delete case tag", error=str(e))
-        raise ToolError(f"Failed to delete case tag: {e}") from None
+        raise _case_config_tool_error(e, "delete case tag") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_tags_for_case(
     workspace_id: uuid.UUID,
     case_id: uuid.UUID,
     limit: int = config.TRACECAT__LIMIT_DEFAULT,
     cursor: str | None = None,
 ) -> MCPPaginatedResponse[CaseTagRead]:
-    """List tags attached to a case.
-
-    Returns a JSON array of tag objects with `id`, `name`, `ref`, and `color`.
-    """
+    """List the tags attached to one case."""
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -10909,31 +11502,21 @@ async def list_tags_for_case(
                 filters={"case_id": case_id},
             )
             return page
-    except ValueError as e:
-        raise ToolError(str(e)) from e
+    except ToolError:
+        raise
     except Exception as e:
-        logger.error("Failed to list case tags for case", error=str(e))
-        raise ToolError(f"Failed to list case tags for case: {e}") from None
+        raise _case_config_tool_error(e, "list case tags for case") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def add_case_tag(
     workspace_id: uuid.UUID,
     case_id: uuid.UUID,
-    tag_identifier: str,
+    tag_identifier: Annotated[str, Field(description=_CASE_TAG_IDENTIFIER_DESCRIPTION)],
 ) -> CaseTagRead:
-    """Attach a case tag to a case.
-
-    Args:
-        workspace_id: The workspace ID.
-        case_id: Case UUID.
-        tag_identifier: Case tag UUID, ref, or free-form name that resolves to an
-            existing tag definition. Resolution order is UUID, then exact ref, then
-            slugified free-form name. Create the tag first with `create_case_tag`
-            if needed.
-
-    Returns JSON for the added tag with `id`, `name`, `ref`, and `color`.
-    """
+    """Attach an existing case tag to a case; create it first with
+    `create_case_tag` if needed. Adding a tag the case already has changes
+    nothing."""
 
     try:
         case_id = _coerce_uuid_arg(case_id, "case_id")
@@ -10941,31 +11524,20 @@ async def add_case_tag(
         async with CaseTagsService.with_session(role=role) as svc:
             tag = await svc.add_case_tag(case_id, tag_identifier)
             return _case_tag_payload(tag)
-    except NoResultFound as e:
-        raise ToolError(str(e)) from e
-    except ValueError as e:
-        raise ToolError(str(e)) from e
+    except ToolError:
+        raise
     except Exception as e:
-        logger.error("Failed to add case tag", error=str(e))
-        raise ToolError(f"Failed to add case tag: {e}") from None
+        raise _case_config_tool_error(e, "add case tag") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_DESTRUCTIVE)
 async def remove_case_tag(
     workspace_id: uuid.UUID,
     case_id: uuid.UUID,
-    tag_identifier: str,
+    tag_identifier: Annotated[str, Field(description=_CASE_TAG_IDENTIFIER_DESCRIPTION)],
 ) -> MCPMessageResponse:
-    """Remove a case tag association from a case.
-
-    Args:
-        workspace_id: The workspace ID.
-        case_id: Case UUID.
-        tag_identifier: Case tag UUID, ref, or free-form name. Resolution order is
-            UUID, then exact ref, then slugified free-form name.
-
-    Returns a confirmation message.
-    """
+    """Take a tag off a case; the tag definition stays. Fails if the case
+    does not have the tag."""
 
     try:
         case_id = _coerce_uuid_arg(case_id, "case_id")
@@ -10975,13 +11547,10 @@ async def remove_case_tag(
             return MCPMessageResponse(
                 message=f"Case tag {tag_identifier} removed from case {case_id}"
             )
-    except (NoResultFound, TracecatNotFoundError) as e:
-        raise ToolError(str(e)) from e
-    except ValueError as e:
-        raise ToolError(str(e)) from e
+    except ToolError:
+        raise
     except Exception as e:
-        logger.error("Failed to remove case tag", error=str(e))
-        raise ToolError(f"Failed to remove case tag: {e}") from None
+        raise _case_config_tool_error(e, "remove case tag") from e
 
 
 def _notification_tool_error(action: str, exc: Exception) -> ToolError:
@@ -11026,7 +11595,7 @@ class MCPSubscriptionRead(MySubscriptionRead):
 
 class MCPNotificationListResponse(MCPPaginatedResponse[NotificationRead]):
     unread_count: int = Field(
-        description="Unread inbox notifications matching `workspace_id`."
+        description="Unread inbox notifications in `workspace_id`, or all workspaces."
     )
 
 
@@ -11108,16 +11677,38 @@ async def list_notifications(
         uuid.UUID | None,
         Field(description="Only notifications from this workspace."),
     ] = None,
-    unread_only: bool = False,
-    archived: Annotated[
-        bool, Field(description="List archived notifications instead of the inbox.")
-    ] = False,
+    status: Annotated[
+        NotificationStatus,
+        Field(
+            description=(
+                "`inbox` is read and unread, not archived; `unread` and `read` "
+                "exclude archived; `all` adds archived."
+            )
+        ),
+    ] = NotificationStatus.INBOX,
+    type: Annotated[
+        str | None,
+        Field(
+            description=(
+                "Only this notification `type`, from `get_notification_preferences`."
+            )
+        ),
+    ] = None,
+    resource_type: Annotated[
+        NotificationResourceType | None,
+        Field(description="Only notifications about this kind of resource."),
+    ] = None,
+    resource_id: Annotated[
+        uuid.UUID | None,
+        Field(description="Only notifications about this case, workflow or preset."),
+    ] = None,
     limit: int = config.TRACECAT__LIMIT_DEFAULT,
     cursor: str | None = None,
 ) -> MCPNotificationListResponse:
     """List your notifications across the organization's workspaces, newest first.
 
-    Also returns `unread_count`, the number of unread inbox notifications.
+    Filters combine. Also returns `unread_count`, your unread inbox total for
+    `workspace_id`, whatever the other filters.
     """
     try:
         role = await _resolve_org_role(org_id)
@@ -11125,8 +11716,14 @@ async def list_notifications(
             page = await svc.list_notifications(
                 _view_page_params(limit, cursor),
                 workspace_id=workspace_id,
-                unread_only=unread_only,
-                archived=archived,
+                status=status,
+                type_key=type,
+                resource_type=resource_type,
+                resource_id=(
+                    _coerce_uuid_arg(resource_id, "resource_id")
+                    if resource_id is not None
+                    else None
+                ),
             )
             unread_count = await svc.unread_count(workspace_id=workspace_id)
         return MCPNotificationListResponse(
@@ -11289,25 +11886,30 @@ async def send_notification(
         raise _notification_tool_error("send notification", e) from None
 
 
-@mcp.tool()
+_CASE_FIELD_OPTIONS_DESCRIPTION = (
+    "Allowed values, for `SELECT` and `MULTI_SELECT` only."
+)
+
+
+@mcp.tool(annotations=_READ_ONLY)
 async def list_case_fields(
     workspace_id: uuid.UUID,
     limit: int = config.TRACECAT__LIMIT_DEFAULT,
     cursor: str | None = None,
-) -> MCPPaginatedResponse[CaseFieldReadMinimal]:
-    """List case field definitions in a workspace.
+) -> MCPPaginatedResponse[_CaseFieldDefinition]:
+    """List the workspace's case field definitions, built-in (`reserved`) and
+    custom.
 
-    Returns a JSON array of field objects with `name` (the field name used by
-    `update_case_field` and case `fields`), `id` (alias of `name`),
-    `display_name`, `type`, `description`, `nullable`, `default`, `reserved`,
-    `options`, and optional `kind`.
+    `name` identifies a field in `update_case_field`, in a case's `fields`
+    and in a case type definition.
     """
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         async with CaseFieldsService.with_session(role=role) as svc:
+            fields = await svc.list_field_definitions()
             page = _paginate_items(
-                await svc.list_field_definitions(),
+                [_case_config_payload(_CaseFieldDefinition, field) for field in fields],
                 tool_name="list_case_fields",
                 limit=_normalize_limit(
                     limit,
@@ -11317,41 +11919,40 @@ async def list_case_fields(
                 cursor=cursor,
             )
             return page
-    except ValueError as e:
-        raise ToolError(str(e)) from e
+    except ToolError:
+        raise
     except Exception as e:
-        logger.error("Failed to list case fields", error=str(e))
-        raise ToolError(f"Failed to list case fields: {e}") from None
+        raise _case_config_tool_error(e, "list case fields") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ADDITIVE)
 async def create_case_field(
     workspace_id: uuid.UUID,
-    name: str,
-    type: str,
-    display_name: str | None = None,
-    kind: str | None = None,
-    options: list[str] | None = None,
+    name: Annotated[
+        str,
+        Field(
+            description="Column name and field identifier: letters, digits "
+            "and underscores, not starting with a digit."
+        ),
+    ],
+    type: SqlType,
+    display_name: Annotated[
+        str | None, Field(description="Defaults to `name`.")
+    ] = None,
+    kind: Annotated[
+        CaseFieldKind | None,
+        Field(
+            description="Create-only. `LONG_TEXT` needs type `TEXT`; `URL` "
+            "needs type `JSONB`."
+        ),
+    ] = None,
+    options: Annotated[
+        list[str] | None,
+        Field(description=_CASE_FIELD_OPTIONS_DESCRIPTION + " Required for them."),
+    ] = None,
 ) -> MCPMessageResponse:
-    """Create a case field definition.
-
-    Supports optional create-only `kind`: `LONG_TEXT` requires `type="TEXT"`
-    and `URL` requires `type="JSONB"`.
-
-    Args:
-        workspace_id: The workspace ID.
-        name: Field name / column id. Schema: string matching
-            `^[a-zA-Z_][a-zA-Z0-9_]*$`.
-        display_name: Optional human-readable field name. Defaults to `name`.
-        type: Uppercase SqlType value: TEXT, INTEGER, NUMERIC, DATE, BOOLEAN,
-            TIMESTAMPTZ, JSONB, SELECT, or MULTI_SELECT.
-        kind: Optional semantic kind. Valid values: LONG_TEXT and URL.
-            LONG_TEXT requires type TEXT. URL requires type JSONB.
-        options: Optional list of strings. Required for SELECT and
-            MULTI_SELECT, and invalid for all other field types.
-
-    Returns a confirmation message.
-    """
+    """Create a custom case field for every case in the workspace. Requires
+    `case:create`."""
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -11370,37 +11971,35 @@ async def create_case_field(
             return MCPMessageResponse(message=f"Case field {name} created successfully")
     except ToolError:
         raise
-    except ValueError as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to create case field", error=str(e))
-        raise ToolError(f"Failed to create case field: {e}") from None
+        raise _case_config_tool_error(e, "create case field") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def update_case_field(
     workspace_id: uuid.UUID,
-    field_id: str,
-    name: str | None = None,
+    field_id: Annotated[
+        str, Field(description="Field `name` from `list_case_fields`.")
+    ],
+    name: Annotated[
+        str | None,
+        Field(description="New name; fails while a case type uses the field."),
+    ] = None,
     display_name: str | None = None,
-    type: str | None = None,
-    options: list[str] | None = None,
+    type: SqlType | None = None,
+    options: Annotated[
+        list[str] | None,
+        Field(
+            description=_CASE_FIELD_OPTIONS_DESCRIPTION
+            + " Replaces the current list; `[]` clears it."
+        ),
+    ] = None,
 ) -> MCPMessageResponse:
-    """Update a case field definition.
+    """Rename a custom case field or change its display name, type or
+    options; omitted fields keep their value.
 
-    Args:
-        workspace_id: The workspace ID.
-        field_id: Existing field `name` from `list_case_fields` (not a UUID).
-        name: Optional new field name. Schema: string matching
-            `^[a-zA-Z_][a-zA-Z0-9_]*$`.
-        display_name: Optional new human-readable field name.
-        type: Optional uppercase SqlType value: TEXT, INTEGER, NUMERIC, DATE,
-            BOOLEAN, TIMESTAMPTZ, JSONB, SELECT, or MULTI_SELECT.
-        options: Optional list of strings. For SELECT and MULTI_SELECT fields,
-            sets the available values (e.g. `["low","medium","high"]`); use
-            `[]` to clear them. Invalid for all other field types.
-
-    Returns a confirmation message.
+    Changing `type` converts the column for every case. `kind` cannot
+    be changed. Requires `case:update`.
     """
 
     try:
@@ -11423,11 +12022,8 @@ async def update_case_field(
             )
     except ToolError:
         raise
-    except ValueError as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to update case field", error=str(e))
-        raise ToolError(f"Failed to update case field: {e}") from None
+        raise _case_config_tool_error(e, "update case field") from e
 
 
 # ---------------------------------------------------------------------------
@@ -11435,10 +12031,16 @@ async def update_case_field(
 # ---------------------------------------------------------------------------
 
 
-def _case_duration_tool_error(e: Exception, action: str) -> ToolError:
+def _case_addon_tool_error(e: Exception, action: str) -> ToolError:
     match e:
         case ScopeDeniedError():
             return ToolError(f"Missing required scope: {', '.join(e.required_scopes)}")
+        case ValidationError():
+            problems = "; ".join(
+                f"{'.'.join(str(part) for part in error['loc'])}: {error['msg']}"
+                for error in e.errors()
+            )
+            return ToolError(f"Invalid arguments. {problems}")
         case (
             EntitlementRequired()
             | TracecatNotFoundError()
@@ -11451,18 +12053,52 @@ def _case_duration_tool_error(e: Exception, action: str) -> ToolError:
             return ToolError(f"Failed to {action}: {e}")
 
 
-@mcp.tool()
+class MCPCaseDurationAnchor(BaseModel):
+    """Duration boundary; the other keys depend on `kind`."""
+
+    model_config = ConfigDict(extra="allow")
+
+    kind: Literal["event", "change"] = Field(default="event")
+
+
+class MCPCaseDurationDefinition(BaseModel):
+    id: uuid.UUID
+    name: str
+    description: str | None = Field(default=None)
+    start_anchor: MCPCaseDurationAnchor
+    end_anchor: MCPCaseDurationAnchor
+
+
+class MCPCaseDurationCapabilities(BaseModel):
+    change_anchors: bool
+
+
+# An untyped dict: the anchor's keys depend on its kind, and the backend's
+# anchor union validates them before anything is written.
+def _case_duration_anchor_payload(anchor: MCPCaseDurationAnchor) -> dict[str, Any]:
+    return anchor.model_dump(mode="json")
+
+
+def _case_duration_definition_payload(
+    definition: CaseDurationDefinitionRead,
+) -> MCPCaseDurationDefinition:
+    return MCPCaseDurationDefinition.model_validate(definition.model_dump(mode="json"))
+
+
+@mcp.tool(annotations=_READ_ONLY)
 async def list_case_duration_definitions(
     workspace_id: uuid.UUID,
-    limit: int = config.TRACECAT__LIMIT_DEFAULT,
+    limit: Annotated[
+        int, Field(description=f"Page size, max {config.TRACECAT__LIMIT_CURSOR_MAX}.")
+    ] = config.TRACECAT__LIMIT_DEFAULT,
     cursor: str | None = None,
-) -> MCPPaginatedResponse[CaseDurationDefinitionRead]:
-    """List case duration definitions in a workspace, oldest first. Needs
-    `case:read` and the case add-ons entitlement.
+) -> MCPPaginatedResponse[MCPCaseDurationDefinition]:
+    """List the workspace's case duration definitions (a named time from a
+    start anchor to an end anchor on each case), oldest first, with their
+    anchors. Needs `case:read` and the case add-ons entitlement.
 
-    Returns a paginated JSON array of definitions with `id`, `name`,
-    `description`, `start_anchor` and `end_anchor`. Durations themselves are
-    computed per case: use `search_cases` with `include_durations`.
+    Durations themselves are computed per case: use `search_cases` with
+    `include_durations`.
     """
 
     try:
@@ -11470,7 +12106,7 @@ async def list_case_duration_definitions(
         async with CaseDurationDefinitionService.with_session(role=role) as svc:
             definitions = await svc.list_definitions()
             return _paginate_items(
-                definitions,
+                [_case_duration_definition_payload(d) for d in definitions],
                 tool_name="list_case_duration_definitions",
                 limit=_normalize_limit(
                     limit,
@@ -11482,170 +12118,182 @@ async def list_case_duration_definitions(
     except ToolError:
         raise
     except Exception as e:
-        raise _case_duration_tool_error(e, "list case duration definitions") from e
+        raise _case_addon_tool_error(e, "list case duration definitions") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def get_case_duration_definition(
     workspace_id: uuid.UUID,
-    definition_id: uuid.UUID,
-) -> CaseDurationDefinitionRead:
-    """Get one case duration definition. Needs `case:read` and the case
-    add-ons entitlement.
-
-    Returns JSON with `id`, `name`, `description`, `start_anchor` and
-    `end_anchor`.
+    definition_id: Annotated[
+        uuid.UUID, Field(description="From `list_case_duration_definitions`.")
+    ],
+) -> MCPCaseDurationDefinition:
+    """Get one case duration definition with its anchors. Needs `case:read`
+    and the case add-ons entitlement.
     """
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         async with CaseDurationDefinitionService.with_session(role=role) as svc:
-            return await svc.get_definition(definition_id)
+            return _case_duration_definition_payload(
+                await svc.get_definition(definition_id)
+            )
     except ToolError:
         raise
     except Exception as e:
-        raise _case_duration_tool_error(e, "get case duration definition") from e
+        raise _case_addon_tool_error(e, "get case duration definition") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def get_case_duration_capabilities(
     workspace_id: uuid.UUID,
-) -> CaseDurationCapabilities:
-    """What case duration definitions this deployment can store. Requires the
-    case add-ons entitlement.
+) -> MCPCaseDurationCapabilities:
+    """Check whether duration definitions can use change anchors
+    (`kind: change`) before creating or updating one. Needs `case:read` and
+    the case add-ons entitlement.
 
-    Returns JSON with `change_anchors`: whether definitions can use change
-    anchors (`kind: change`). It is false until the upgrade finishes moving
-    existing durations, about a day after upgrading; until then, use event
-    anchors.
+    `change_anchors` is false until the upgrade finishes moving existing
+    durations, about a day after upgrading; until then, use event anchors.
     """
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         async with CaseDurationDefinitionService.with_session(role=role) as svc:
-            return await svc.get_capabilities()
+            capabilities = await svc.get_capabilities()
+            return MCPCaseDurationCapabilities(
+                change_anchors=capabilities.change_anchors
+            )
     except ToolError:
         raise
     except Exception as e:
-        raise _case_duration_tool_error(e, "get case duration capabilities") from e
+        raise _case_addon_tool_error(e, "get case duration capabilities") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ADDITIVE)
 async def create_case_duration_definition(
     workspace_id: uuid.UUID,
-    name: str,
-    start_anchor: CaseDurationAnchor,
-    end_anchor: CaseDurationAnchor,
+    name: Annotated[
+        str,
+        Field(
+            description='Unique in the workspace, e.g. "Time to first human action".'
+        ),
+    ],
+    start_anchor: MCPCaseDurationAnchor,
+    end_anchor: MCPCaseDurationAnchor,
     description: str | None = None,
-) -> CaseDurationDefinitionRead:
+) -> MCPCaseDurationDefinition:
     """Create a case duration definition: the time from a start anchor to an
-    end anchor on each case. Needs `case:create` and the case add-ons
-    entitlement.
+    end anchor on each case, computed when cases are read. Needs
+    `case:create` and the case add-ons entitlement.
 
-    Args:
-        workspace_id: The workspace ID.
-        name: Unique display name, for example "Time to first human action".
-        start_anchor: The event or field change that starts the duration.
-        end_anchor: The event or field change that ends the duration.
-        description: Optional description.
+    Both anchor kinds take `selection`: "first" (default) or "last" match; the
+    end only counts matches at or after the start.
 
-    Each anchor is an event anchor or a change anchor. An event anchor
-    matches case events by type, for occurrences that change no field
-    (case_created, case_viewed, comment and reply events):
-    {"kind": "event", "event_type": "case_created", "selection": "first"}.
-    Optional `filters` narrow older event types (new_values, tag_refs,
-    field_ids, dropdown_definition_id, dropdown_option_ids).
-
-    A change anchor matches a change to one case field:
+    Change anchor, preferred for a field changing value:
     {"kind": "change", "field": "status", "from_values": ["new"],
-    "to_values": ["in_progress"], "actor": {"types": ["user"]},
-    "selection": "first"}. `field` is status, priority, severity, verdict,
-    assignee, summary, description, payload or parent; field:<ref>;
-    tag:<tag_id> (true when added, false when removed);
-    dropdown:<definition_id> (the option ID); task:*:<attribute>; or
-    attachment:*, row:* or sub_case:*. from_values match the value a change
-    replaced, as recorded with the change. Omit from_values or to_values to
-    match any value; null in the list means no value. `actor` filters by
-    `types` (user, agent, service_account, system), `via` (direct, workflow,
-    mcp) and `overrides_only`. `ignore_creation` skips the values a case or
-    task was created with. `selection` picks the first or last match; the end only
-    counts matches at or after the start. Change anchors are accepted once
-    the upgrade finishes moving existing durations, about a day after
-    upgrading; until then a change anchor is rejected, so use an event
-    anchor. After that move, an event anchor on a value change (such as
-    status_changed) is computed from change lines, but still reads back as
-    the event anchor it was written as.
+    "to_values": ["in_progress"], "actor": {"types": ["user"]}}
+    - `field`: status, priority, severity, verdict, assignee, summary,
+      description, payload or parent; field:<ref> (custom field);
+      tag:<tag_id> (true when added, false when removed);
+      dropdown:<definition_id> (the option ID); task:*:<attribute> (status,
+      priority, assignee, workflow, title, description, response_action_id,
+      default_trigger_values); attachment:*, row:* or sub_case:*.
+    - `from_values`, `to_values`: non-empty lists; null in a list means no
+      value. Omit to match any.
+    - `actor`: `types` (user, agent, service_account, system), `via` (direct,
+      workflow, mcp), `overrides_only` (a person replacing an agent's or
+      workflow's value). Changes recorded before actors were tracked never
+      match.
+    - `ignore_creation`: skip values set when the case or task was created.
+    Rejected until `get_case_duration_capabilities` reports `change_anchors`,
+    and matches only cases with recorded change lines.
 
-    Returns JSON with the created definition.
+    Event anchor: {"kind": "event", "event_type": "case_closed"}
+    - `event_type`: case_created, case_updated, case_closed, case_reopened,
+      case_viewed, case_deleted, priority_changed, severity_changed,
+      status_changed, verdict_changed, fields_changed, assignee_changed,
+      description_changed, payload_changed, parent_changed, duration_changed,
+      tag_added, tag_removed, dropdown_value_changed, attachment_created,
+      attachment_deleted, table_row_linked, table_row_unlinked,
+      sub_cases_added, sub_cases_removed, task_created, task_updated,
+      task_deleted, task_status_changed, task_priority_changed,
+      task_workflow_changed, task_assignee_changed, comment_created,
+      comment_updated, comment_deleted, comment_reply_created,
+      comment_reply_updated, comment_reply_deleted, response_action_run,
+      response_action_pre_check, response_action_post_check,
+      response_action_revert.
+    - `filters`, required for and limited to: priority_changed,
+      severity_changed, status_changed {"new_values": [...]}; tag_added,
+      tag_removed {"tag_refs": [...]}; fields_changed {"field_ids": [...]};
+      dropdown_value_changed {"dropdown_definition_id": "...",
+      "dropdown_option_ids": [...]}.
     """
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
-        params = CaseDurationDefinitionCreate(
-            name=name,
-            description=description,
-            start_anchor=start_anchor,
-            end_anchor=end_anchor,
+        params = CaseDurationDefinitionCreate.model_validate(
+            {
+                "name": name,
+                "description": description,
+                "start_anchor": _case_duration_anchor_payload(start_anchor),
+                "end_anchor": _case_duration_anchor_payload(end_anchor),
+            }
         )
         async with CaseDurationDefinitionService.with_session(role=role) as svc:
-            return await svc.create_definition(params)
+            return _case_duration_definition_payload(
+                await svc.create_definition(params)
+            )
     except ToolError:
         raise
     except Exception as e:
-        raise _case_duration_tool_error(e, "create case duration definition") from e
+        raise _case_addon_tool_error(e, "create case duration definition") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def update_case_duration_definition(
     workspace_id: uuid.UUID,
-    definition_id: uuid.UUID,
+    definition_id: Annotated[
+        uuid.UUID, Field(description="From `list_case_duration_definitions`.")
+    ],
     name: str | None = None,
-    description: str | None = None,
-    start_anchor: CaseDurationAnchor | None = None,
-    end_anchor: CaseDurationAnchor | None = None,
-) -> CaseDurationDefinitionRead:
-    """Update a case duration definition. Omitted arguments are unchanged.
-    Needs `case:update` and the case add-ons entitlement. The next read of
-    any case's durations uses the new definition, over the case's whole
-    history.
+    description: Annotated[
+        str | None, Field(description="An empty string clears it.")
+    ] = None,
+    start_anchor: MCPCaseDurationAnchor | None = None,
+    end_anchor: MCPCaseDurationAnchor | None = None,
+) -> MCPCaseDurationDefinition:
+    """Update a case duration definition; omitted arguments are unchanged.
+    Needs `case:update` and the case add-ons entitlement.
 
-    Args:
-        workspace_id: The workspace ID.
-        definition_id: The definition to update.
-        name: New unique display name.
-        description: New description. Pass an empty string to clear it.
-        start_anchor: New start anchor.
-        end_anchor: New end anchor.
-
-    Anchors take the same shape as in `create_case_duration_definition`.
-    Change anchors are accepted once the upgrade finishes moving existing
-    durations, about a day after upgrading; until then a change anchor is
-    rejected. An anchor sent back as it reads keeps how it is stored.
-
-    Returns JSON with the updated definition.
+    Anchors are written as in `create_case_duration_definition` and replace
+    the stored anchor whole; sending one back exactly as it reads keeps how
+    it is stored. The next read of a case's durations applies the new
+    definition to the case's whole history.
     """
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
-        updates: dict[str, Any] = {
-            key: value
-            for key, value in {
-                "name": name,
-                "start_anchor": start_anchor,
-                "end_anchor": end_anchor,
-            }.items()
-            if value is not None
-        }
+        # An untyped dict: only the given keys may reach the update model,
+        # whose `model_fields_set` tells the service what to change.
+        updates: dict[str, Any] = {}
+        if name is not None:
+            updates["name"] = name
         if description is not None:
             # An empty string clears the description.
             updates["description"] = description or None
+        if start_anchor is not None:
+            updates["start_anchor"] = _case_duration_anchor_payload(start_anchor)
+        if end_anchor is not None:
+            updates["end_anchor"] = _case_duration_anchor_payload(end_anchor)
         params = CaseDurationDefinitionUpdate.model_validate(updates)
         async with CaseDurationDefinitionService.with_session(role=role) as svc:
-            return await svc.update_definition(definition_id, params)
+            return _case_duration_definition_payload(
+                await svc.update_definition(definition_id, params)
+            )
     except ToolError:
         raise
     except Exception as e:
-        raise _case_duration_tool_error(e, "update case duration definition") from e
+        raise _case_addon_tool_error(e, "update case duration definition") from e
 
 
 # ---------------------------------------------------------------------------
@@ -11653,25 +12301,26 @@ async def update_case_duration_definition(
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_case_dropdowns(
     workspace_id: uuid.UUID,
-    limit: int = config.TRACECAT__LIMIT_DEFAULT,
+    limit: Annotated[
+        int, Field(description=f"Page size, max {config.TRACECAT__LIMIT_CURSOR_MAX}.")
+    ] = config.TRACECAT__LIMIT_DEFAULT,
     cursor: str | None = None,
 ) -> MCPPaginatedResponse[CaseDropdownDefinitionRead]:
-    """List case dropdown definitions in a workspace. Requires the case
-    add-ons entitlement.
-
-    Returns a paginated JSON array of dropdown objects with `id`, `name`,
-    `ref`, `icon_name`, `is_ordered`, `required_on_closure`, `position`, and
-    embedded `options`.
+    """List the workspace's case dropdowns (custom single-select case
+    properties) with their options, ordered by position. Use it to find the
+    dropdown and option IDs or refs the other dropdown tools, `create_case`
+    and `update_case` take. Needs `case:read` and the case add-ons
+    entitlement.
     """
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         async with CaseDropdownDefinitionsService.with_session(role=role) as svc:
             definitions = await svc.list_definitions()
-            page = _paginate_items(
+            return _paginate_items(
                 [_case_dropdown_definition_payload(d) for d in definitions],
                 tool_name="list_case_dropdowns",
                 limit=_normalize_limit(
@@ -11681,48 +12330,40 @@ async def list_case_dropdowns(
                 ),
                 cursor=cursor,
             )
-            return page
     except ToolError:
         raise
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except EntitlementRequired as e:
-        raise ToolError(str(e)) from e
-    except ValueError as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to list case dropdowns", error=str(e))
-        raise ToolError(f"Failed to list case dropdowns: {e}") from None
+        raise _case_addon_tool_error(e, "list case dropdowns") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ADDITIVE)
 async def create_case_dropdown(
     workspace_id: uuid.UUID,
     name: str,
-    ref: str | None = None,
+    ref: Annotated[
+        str | None,
+        Field(
+            description="Unique slug. Defaults to the slugified name "
+            '("Threat Level" -> "threat_level").'
+        ),
+    ] = None,
     icon_name: str | None = None,
-    is_ordered: bool = False,
-    required_on_closure: bool = False,
-    position: int = 0,
+    is_ordered: Annotated[
+        bool, Field(description="Whether the option order is meaningful.")
+    ] = False,
+    required_on_closure: Annotated[
+        bool, Field(description="Whether a case needs a value to be closed.")
+    ] = False,
+    position: Annotated[
+        int, Field(description="Sort position among the workspace's dropdowns.")
+    ] = 0,
     options: list[CaseDropdownOptionInput] | None = None,
 ) -> CaseDropdownDefinitionRead:
-    """Create a case dropdown definition with optional initial options.
-    Requires the case add-ons entitlement.
+    """Create a case dropdown, optionally with its initial options. Needs
+    `case:create` and the case add-ons entitlement.
 
-    Args:
-        workspace_id: The workspace ID.
-        name: Display name for the dropdown.
-        ref: Optional slug identifier. Defaults to the slugified name
-            (e.g. "Threat Level" -> "threat_level").
-        icon_name: Optional icon name.
-        is_ordered: Whether option order is semantically meaningful.
-        required_on_closure: Whether a value is required to close a case.
-        position: Sort position among the workspace dropdowns.
-        options: Optional initial options. Each option's `ref` defaults to
-            its slugified label and `position` defaults to its list order.
-
-    Returns JSON with the created dropdown definition and its options.
+    Add options later with `add_case_dropdown_option`; select one on a case
+    with `set_case_dropdown_value`.
     """
 
     try:
@@ -11752,101 +12393,68 @@ async def create_case_dropdown(
             return _case_dropdown_definition_payload(definition)
     except ToolError:
         raise
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except EntitlementRequired as e:
-        raise ToolError(str(e)) from e
-    except TracecatValidationError as e:
-        raise ToolError(str(e)) from e
-    except ValueError as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to create case dropdown", error=str(e))
-        raise ToolError(f"Failed to create case dropdown: {e}") from None
+        raise _case_addon_tool_error(e, "create case dropdown") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def update_case_dropdown(
     workspace_id: uuid.UUID,
-    dropdown_id: uuid.UUID,
-    name: str | None = None,
+    dropdown_id: Annotated[uuid.UUID, Field(description="From `list_case_dropdowns`.")],
+    name: Annotated[
+        str | None,
+        Field(description="Renaming without `ref` regenerates the ref from it."),
+    ] = None,
     ref: str | None = None,
-    icon_name: str | None = None,
+    icon_name: Annotated[
+        str | None, Field(description="An empty string clears it.")
+    ] = None,
     is_ordered: bool | None = None,
     required_on_closure: bool | None = None,
     position: int | None = None,
 ) -> CaseDropdownDefinitionRead:
-    """Update a case dropdown definition. Only provided fields are changed.
-    Requires the case add-ons entitlement.
-
-    Args:
-        workspace_id: The workspace ID.
-        dropdown_id: Dropdown definition UUID from `list_case_dropdowns`.
-        name: New display name. Renaming without an explicit `ref`
-            regenerates the ref from the new name.
-        ref: New slug identifier.
-        icon_name: New icon name.
-        is_ordered: Whether option order is semantically meaningful.
-        required_on_closure: Whether a value is required to close a case.
-        position: New sort position.
-
-    Returns JSON with the updated dropdown definition and its options.
+    """Update a case dropdown's own settings; omitted arguments are
+    unchanged. Edit its options with the `*_case_dropdown_option` tools.
+    Needs `case:update` and the case add-ons entitlement.
     """
 
     try:
         dropdown_id = _coerce_uuid_arg(dropdown_id, "dropdown_id")
         _, role = await _resolve_workspace_role(workspace_id)
+        # An untyped dict: only the given keys may reach the update model,
+        # which the service applies with `exclude_unset`.
         update_kwargs: dict[str, Any] = {}
         if name is not None:
             update_kwargs["name"] = name
         if ref is not None:
             update_kwargs["ref"] = ref
         if icon_name is not None:
-            update_kwargs["icon_name"] = icon_name
+            update_kwargs["icon_name"] = icon_name or None
         if is_ordered is not None:
             update_kwargs["is_ordered"] = is_ordered
         if required_on_closure is not None:
             update_kwargs["required_on_closure"] = required_on_closure
         if position is not None:
             update_kwargs["position"] = position
+        params = CaseDropdownDefinitionUpdate(**update_kwargs)
         async with CaseDropdownDefinitionsService.with_session(role=role) as svc:
             definition = await svc.get_definition(dropdown_id)
-            updated = await svc.update_definition(
-                definition, CaseDropdownDefinitionUpdate(**update_kwargs)
-            )
+            updated = await svc.update_definition(definition, params)
             return _case_dropdown_definition_payload(updated)
     except ToolError:
         raise
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except EntitlementRequired as e:
-        raise ToolError(str(e)) from e
-    except TracecatNotFoundError as e:
-        raise ToolError(str(e)) from e
-    except TracecatValidationError as e:
-        raise ToolError(str(e)) from e
-    except ValueError as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to update case dropdown", error=str(e))
-        raise ToolError(f"Failed to update case dropdown: {e}") from None
+        raise _case_addon_tool_error(e, "update case dropdown") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_DESTRUCTIVE)
 async def delete_case_dropdown(
     workspace_id: uuid.UUID,
-    dropdown_id: uuid.UUID,
+    dropdown_id: Annotated[uuid.UUID, Field(description="From `list_case_dropdowns`.")],
 ) -> MCPMessageResponse:
-    """Delete a case dropdown definition along with all its options and
-    per-case values. Requires the case add-ons entitlement.
-
-    Args:
-        workspace_id: The workspace ID.
-        dropdown_id: Dropdown definition UUID from `list_case_dropdowns`.
-
-    Returns a confirmation message.
+    """Permanently delete a case dropdown with all its options, clearing its
+    value on every case that had one. Needs `case:delete` and the case
+    add-ons entitlement.
     """
 
     try:
@@ -11860,43 +12468,29 @@ async def delete_case_dropdown(
             )
     except ToolError:
         raise
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except EntitlementRequired as e:
-        raise ToolError(str(e)) from e
-    except TracecatNotFoundError as e:
-        raise ToolError(str(e)) from e
-    except ValueError as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to delete case dropdown", error=str(e))
-        raise ToolError(f"Failed to delete case dropdown: {e}") from None
+        raise _case_addon_tool_error(e, "delete case dropdown") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ADDITIVE)
 async def add_case_dropdown_option(
     workspace_id: uuid.UUID,
-    dropdown_id: uuid.UUID,
+    dropdown_id: Annotated[uuid.UUID, Field(description="From `list_case_dropdowns`.")],
     label: str,
-    ref: str | None = None,
+    ref: Annotated[
+        str | None,
+        Field(
+            description="Slug, unique in the dropdown. Defaults to the slugified label."
+        ),
+    ] = None,
     icon_name: str | None = None,
     color: str | None = None,
-    position: int | None = None,
+    position: Annotated[
+        int | None, Field(description="Sort position. Defaults to the end.")
+    ] = None,
 ) -> CaseDropdownOptionRead:
-    """Add an option to a case dropdown definition. Requires the case
-    add-ons entitlement.
-
-    Args:
-        workspace_id: The workspace ID.
-        dropdown_id: Dropdown definition UUID from `list_case_dropdowns`.
-        label: Display label for the option.
-        ref: Optional slug identifier. Defaults to the slugified label.
-        icon_name: Optional icon name.
-        color: Optional display color.
-        position: Sort position. Defaults to the end of the option list.
-
-    Returns JSON with the created option.
+    """Add one option to an existing case dropdown. Needs `case:create` and
+    the case add-ons entitlement.
     """
 
     try:
@@ -11921,103 +12515,73 @@ async def add_case_dropdown_option(
             return _case_dropdown_option_payload(option)
     except ToolError:
         raise
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except EntitlementRequired as e:
-        raise ToolError(str(e)) from e
-    except TracecatNotFoundError as e:
-        raise ToolError(str(e)) from e
-    except TracecatValidationError as e:
-        raise ToolError(str(e)) from e
-    except ValueError as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to add case dropdown option", error=str(e))
-        raise ToolError(f"Failed to add case dropdown option: {e}") from None
+        raise _case_addon_tool_error(e, "add case dropdown option") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def update_case_dropdown_option(
     workspace_id: uuid.UUID,
-    dropdown_id: uuid.UUID,
-    option_id: uuid.UUID,
+    dropdown_id: Annotated[uuid.UUID, Field(description="From `list_case_dropdowns`.")],
+    option_id: Annotated[
+        uuid.UUID,
+        Field(description="An option `id` of that dropdown in `list_case_dropdowns`."),
+    ],
     label: str | None = None,
     ref: str | None = None,
-    icon_name: str | None = None,
-    color: str | None = None,
+    icon_name: Annotated[
+        str | None, Field(description="An empty string clears it.")
+    ] = None,
+    color: Annotated[
+        str | None, Field(description="An empty string clears it.")
+    ] = None,
     position: int | None = None,
 ) -> CaseDropdownOptionRead:
-    """Update an option within a case dropdown definition. Only provided
-    fields are changed. Requires the case add-ons entitlement.
-
-    Args:
-        workspace_id: The workspace ID.
-        dropdown_id: Dropdown definition UUID from `list_case_dropdowns`.
-        option_id: Option UUID within the dropdown definition.
-        label: New display label.
-        ref: New slug identifier.
-        icon_name: New icon name.
-        color: New display color.
-        position: New sort position.
-
-    Returns JSON with the updated option.
+    """Update one option of a case dropdown; omitted arguments are
+    unchanged. Changing `label` leaves `ref` as it is. Needs `case:update`
+    and the case add-ons entitlement.
     """
 
     try:
         dropdown_id = _coerce_uuid_arg(dropdown_id, "dropdown_id")
         option_id = _coerce_uuid_arg(option_id, "option_id")
         _, role = await _resolve_workspace_role(workspace_id)
+        # An untyped dict: only the given keys may reach the update model,
+        # which the service applies with `exclude_unset`.
         update_kwargs: dict[str, Any] = {}
         if label is not None:
             update_kwargs["label"] = label
         if ref is not None:
             update_kwargs["ref"] = ref
         if icon_name is not None:
-            update_kwargs["icon_name"] = icon_name
+            update_kwargs["icon_name"] = icon_name or None
         if color is not None:
-            update_kwargs["color"] = color
+            update_kwargs["color"] = color or None
         if position is not None:
             update_kwargs["position"] = position
+        params = CaseDropdownOptionUpdate(**update_kwargs)
         async with CaseDropdownDefinitionsService.with_session(role=role) as svc:
             await svc.get_definition(dropdown_id)
-            option = await svc.update_option(
-                dropdown_id, option_id, CaseDropdownOptionUpdate(**update_kwargs)
-            )
+            option = await svc.update_option(dropdown_id, option_id, params)
             return _case_dropdown_option_payload(option)
     except ToolError:
         raise
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except EntitlementRequired as e:
-        raise ToolError(str(e)) from e
-    except TracecatNotFoundError as e:
-        raise ToolError(str(e)) from e
-    except TracecatValidationError as e:
-        raise ToolError(str(e)) from e
-    except ValueError as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to update case dropdown option", error=str(e))
-        raise ToolError(f"Failed to update case dropdown option: {e}") from None
+        raise _case_addon_tool_error(e, "update case dropdown option") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_DESTRUCTIVE)
 async def delete_case_dropdown_option(
     workspace_id: uuid.UUID,
-    dropdown_id: uuid.UUID,
-    option_id: uuid.UUID,
+    dropdown_id: Annotated[uuid.UUID, Field(description="From `list_case_dropdowns`.")],
+    option_id: Annotated[
+        uuid.UUID,
+        Field(description="An option `id` of that dropdown in `list_case_dropdowns`."),
+    ],
 ) -> MCPMessageResponse:
-    """Delete an option from a case dropdown definition. Requires the case
+    """Permanently delete one option of a case dropdown, clearing the value
+    on every case that had it selected. Needs `case:delete` and the case
     add-ons entitlement.
-
-    Args:
-        workspace_id: The workspace ID.
-        dropdown_id: Dropdown definition UUID from `list_case_dropdowns`.
-        option_id: Option UUID within the dropdown definition.
-
-    Returns a confirmation message.
     """
 
     try:
@@ -12032,44 +12596,32 @@ async def delete_case_dropdown_option(
             )
     except ToolError:
         raise
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except EntitlementRequired as e:
-        raise ToolError(str(e)) from e
-    except TracecatNotFoundError as e:
-        raise ToolError(str(e)) from e
-    except ValueError as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to delete case dropdown option", error=str(e))
-        raise ToolError(f"Failed to delete case dropdown option: {e}") from None
+        raise _case_addon_tool_error(e, "delete case dropdown option") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def set_case_dropdown_value(
     workspace_id: uuid.UUID,
     case_id: uuid.UUID,
-    definition_id: uuid.UUID | None = None,
-    definition_ref: str | None = None,
+    definition_id: Annotated[
+        uuid.UUID | None,
+        Field(description="Dropdown `id` from `list_case_dropdowns`."),
+    ] = None,
+    definition_ref: Annotated[
+        str | None, Field(description="Dropdown `ref`, instead of `definition_id`.")
+    ] = None,
     option_id: uuid.UUID | None = None,
     option_ref: str | None = None,
-) -> CaseDropdownValueRead:
-    """Set or clear a dropdown value on a case. Provide exactly one of
-    `definition_id` or `definition_ref`, and at most one of `option_id` or
-    `option_ref`; omit both option arguments to clear the value. Requires
-    the case add-ons entitlement.
+) -> MCPCaseDropdownValue:
+    """Select an option of one dropdown on a case, or clear the selection.
+    To set several dropdowns while editing a case, use `update_case` with
+    `dropdown_values` instead. Needs `case:update` and the case add-ons
+    entitlement.
 
-    Args:
-        workspace_id: The workspace ID.
-        case_id: Case UUID.
-        definition_id: Dropdown definition UUID.
-        definition_ref: Dropdown definition slug ref.
-        option_id: Option UUID to select.
-        option_ref: Option slug ref to select.
-
-    Returns JSON with the resulting value including definition and option
-    info.
+    Give exactly one of `definition_id` or `definition_ref`, and at most one
+    of `option_id` or `option_ref`; omit both option arguments to clear the
+    value.
     """
 
     try:
@@ -12086,39 +12638,424 @@ async def set_case_dropdown_value(
             option_ref=option_ref,
         )
         async with CaseDropdownValuesService.with_session(role=role) as svc:
-            return await svc.set_value_from_input(case_id, value_input)
+            value = await svc.set_value_from_input(case_id, value_input)
+            return MCPCaseDropdownValue.model_validate(value, from_attributes=True)
+    except ToolError:
+        raise
+    except Exception as e:
+        raise _case_addon_tool_error(e, "set case dropdown value") from e
+
+
+# ---------------------------------------------------------------------------
+# Tables: result models, parameter types and helpers
+# ---------------------------------------------------------------------------
+
+
+# JSON Schema is an open-ended document, so the hook edits it as a plain dict.
+def _lean_tables_schema(schema: dict[str, Any]) -> None:
+    """Drop the model docstring and the null branch of optional fields."""
+    schema.pop("description", None)
+    for prop in schema.get("properties", {}).values():
+        if "default" in prop and prop["default"] is None:
+            del prop["default"]
+        match prop.get("anyOf"):
+            case [branch, {"type": "null"}]:
+                del prop["anyOf"]
+                prop.update(branch)
+
+
+class _TablesResult(BaseModel):
+    """Result of a tables tool. Fields that are null are left out."""
+
+    model_config = ConfigDict(json_schema_extra=_lean_tables_schema)
+
+    @model_serializer(mode="wrap")
+    def _omit_null_fields(self, handler: SerializerFunctionWrapHandler):  # noqa: ANN202
+        # A return annotation would replace the fields in the output schema.
+        return {key: value for key, value in handler(self).items() if value is not None}
+
+
+def _tables_enum_schema(enum: type[StrEnum]) -> WithJsonSchema:
+    """Declare an enum inline as its values, without its docstring."""
+    return WithJsonSchema({"enum": [member.value for member in enum], "type": "string"})
+
+
+# Declared once per result; repeats of the same object stay free-form.
+_SAME_AS_ACTOR = WithJsonSchema({"type": "object"})
+
+
+class TableSummaryResponse(_TablesResult):
+    """Compact table response."""
+
+    id: uuid.UUID
+    name: str
+    audit_enabled: bool
+
+
+class TableColumnResponse(_TablesResult):
+    """Table column metadata response."""
+
+    id: uuid.UUID
+    name: str
+    type: str
+    nullable: bool
+    default: Any | None = Field(default=None)
+    is_index: bool = Field(default=False)
+    options: list[str] | None = Field(default=None)
+
+
+class TableResponse(TableSummaryResponse):
+    """Table metadata response."""
+
+    columns: list[TableColumnResponse] = Field(default_factory=list)
+
+
+class TableColumnInput(BaseModel):
+    """Column definition accepted by `create_table` and `create_column`."""
+
+    model_config = ConfigDict(json_schema_extra=_lean_tables_schema)
+
+    name: str = Field(description="Letters, digits and underscores.")
+    type: Annotated[SqlType, _tables_enum_schema(SqlType)]
+    nullable: bool = Field(default=True)
+    default: Any | None = Field(default=None)
+    is_index: bool = Field(default=False, description="Create a unique index.")
+    options: list[str] | None = Field(
+        default=None, description="Required for SELECT and MULTI_SELECT only."
+    )
+
+
+class TableChangeActor(_TablesResult):
+    """Who made a change, and how."""
+
+    actor_type: Annotated[ChangeActorType, _tables_enum_schema(ChangeActorType)]
+    actor_id: uuid.UUID | None = Field(default=None)
+    actor_name: str | None = Field(default=None)
+    on_behalf_of_user_id: uuid.UUID | None = Field(default=None)
+    via: Annotated[ChangeVia | None, _tables_enum_schema(ChangeVia)] = Field(
+        default=None
+    )
+    wf_id: uuid.UUID | None = Field(default=None)
+    wf_title: str | None = Field(default=None)
+    wf_exec_id: str | None = Field(default=None)
+    agent_preset_id: uuid.UUID | None = Field(default=None)
+    agent_preset_version_id: uuid.UUID | None = Field(default=None)
+    tool_call_id: str | None = Field(default=None)
+
+
+class TableChangeUser(_TablesResult):
+    """A person named by a page's actors."""
+
+    id: uuid.UUID
+    email: str
+    first_name: str | None = Field(default=None)
+    last_name: str | None = Field(default=None)
+    role: str
+    is_active: bool
+    is_superuser: bool
+    is_verified: bool
+
+
+class TableRowChange(_TablesResult):
+    """One recorded insert, update or delete of a table row."""
+
+    id: uuid.UUID
+    operation: Annotated[RowChangeOperation, _tables_enum_schema(RowChangeOperation)]
+    old: dict[str, Any] | None = Field(default=None)
+    new: dict[str, Any] | None = Field(default=None)
+    created_at: datetime
+    actor: TableChangeActor | None = Field(default=None)
+    overridden_by: Annotated[TableChangeActor | None, _SAME_AS_ACTOR] = Field(
+        default=None
+    )
+    is_override: bool = Field(default=False)
+
+
+class TableRowHistoryResponse(MCPPaginatedResponse[TableRowChange]):
+    users: list[TableChangeUser] = Field(default_factory=list)
+
+
+class TableRowStateResponse(_TablesResult):
+    """A table row as it was at a moment."""
+
+    as_of: datetime
+    deleted: bool
+    row: dict[str, Any]
+    inserted_at: datetime
+    deleted_at: datetime | None = Field(default=None)
+    applied_change_ids: list[uuid.UUID]
+
+
+class OverriddenChange(_TablesResult):
+    """The agent or workflow change that a person's change replaced."""
+
+    id: uuid.UUID
+    old: Any = Field(default=None)
+    value: Any = Field(default=None)
+    created_at: datetime
+    actor: Annotated[TableChangeActor, _SAME_AS_ACTOR]
+
+
+class OverrideItem(_TablesResult):
+    """A person's direct change to a value an agent or a workflow set."""
+
+    id: uuid.UUID
+    kind: Annotated[OverrideKind, _tables_enum_schema(OverrideKind)]
+    case_id: uuid.UUID | None = Field(default=None)
+    field_key: str | None = Field(default=None)
+    table_id: uuid.UUID | None = Field(default=None)
+    row_id: uuid.UUID | None = Field(default=None)
+    columns: list[str] | None = Field(default=None)
+    old: Any = Field(default=None)
+    new: Any = Field(default=None)
+    created_at: datetime
+    actor: TableChangeActor
+    overridden: OverriddenChange
+
+
+class OverrideListResponse(MCPPaginatedResponse[OverrideItem]):
+    users: list[TableChangeUser] = Field(default_factory=list)
+
+
+class OverrideExportRecord(_TablesResult):
+    """One override as a flat dataset record."""
+
+    kind: Annotated[OverrideKind, _tables_enum_schema(OverrideKind)]
+    override_id: uuid.UUID
+    overridden_id: uuid.UUID
+    case_id: uuid.UUID | None = Field(default=None)
+    field_key: str | None = Field(default=None)
+    table_id: uuid.UUID | None = Field(default=None)
+    row_id: uuid.UUID | None = Field(default=None)
+    columns: list[str] | None = Field(default=None)
+    before_value: Any = Field(default=None)
+    agent_value: Any = Field(default=None)
+    human_value: Any = Field(default=None)
+    agent_changed_at: datetime
+    human_changed_at: datetime
+    agent_actor_type: Annotated[ChangeActorType, _tables_enum_schema(ChangeActorType)]
+    agent_via: Annotated[ChangeVia | None, _tables_enum_schema(ChangeVia)] = Field(
+        default=None
+    )
+    agent_preset_id: uuid.UUID | None = Field(default=None)
+    agent_preset_version_id: uuid.UUID | None = Field(default=None)
+    agent_session_id: uuid.UUID | None = Field(default=None)
+    tool_call_id: str | None = Field(default=None)
+    wf_exec_id: str | None = Field(default=None)
+    transcript_url: str | None = Field(default=None)
+    human_user_id: uuid.UUID | None = Field(default=None)
+
+
+class TableSchemaEvent(_TablesResult):
+    """One change to a table's schema; the shape of `data` depends on `type`."""
+
+    id: uuid.UUID
+    type: Annotated[TableSchemaEventType, _tables_enum_schema(TableSchemaEventType)]
+    data: dict[str, Any]
+    created_at: datetime
+    actor: TableChangeActor | None = Field(default=None)
+
+
+class TableSchemaEventsResponse(MCPPaginatedResponse[TableSchemaEvent]):
+    users: list[TableChangeUser] = Field(default_factory=list)
+
+
+class TableTreeFolderItem(_TablesResult):
+    """Folder item in the table tree response."""
+
+    type: Literal["folder"]
+    path: str
+    name: str
+    depth: int
+
+
+class TableTreeTableItem(_TablesResult):
+    """Table item in the table tree response."""
+
+    type: Literal["table"]
+    table_id: uuid.UUID
+    name: str
+    folder_path: str
+    depth: int
+
+
+TableTreeItem = TableTreeFolderItem | TableTreeTableItem
+
+
+class TableFolderCreatedResponse(_TablesResult):
+    """Created table folder response."""
+
+    path: str
+    folder_id: uuid.UUID
+    created_paths: list[str]
+    already_existed: bool
+
+
+class TableMoveItem(_TablesResult):
+    """Table move candidate/result item."""
+
+    table_id: uuid.UUID
+    name: str
+
+
+class TableMoveError(_TablesResult):
+    """Per-table move error."""
+
+    table_id: str
+    error: str
+
+
+class TableMoveResponse(_TablesResult):
+    """Bulk table move response."""
+
+    destination_path: str
+    requested_count: int
+    moved_count: int | None = Field(default=None)
+    movable_count: int | None = Field(default=None)
+    moved_tables: list[TableMoveItem] = Field(default_factory=list)
+    movable_tables: list[TableMoveItem] = Field(default_factory=list)
+    errors: list[TableMoveError] = Field(default_factory=list)
+
+
+class TableRowResponse(BaseModel):
+    """Dynamic table row response with optional system columns."""
+
+    model_config = ConfigDict(extra="allow", json_schema_extra=_lean_tables_schema)
+
+    id: uuid.UUID | None = Field(default=None, exclude_if=lambda value: value is None)
+    created_at: datetime | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+    )
+    updated_at: datetime | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+    )
+
+    def model_dump(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        kwargs.setdefault("exclude_none", True)
+        return super().model_dump(*args, **kwargs)
+
+
+class TableRowsInsertResponse(_TablesResult):
+    """Batch table row insert response."""
+
+    rows_inserted: int
+
+
+class TableRowsUpdateResponse(_TablesResult):
+    """Batch table row update response."""
+
+    rows_updated: int
+
+
+class CSVExportResponse(_TablesResult):
+    """CSV staged download response."""
+
+    table_id: uuid.UUID
+    name: str
+    suggested_relative_path: str
+    download_url: str
+    expires_at: str
+    transport: str
+
+
+class TableColumnIndexResponse(_TablesResult):
+    """Unique index state of a column after a change."""
+
+    column_id: uuid.UUID
+    column: str
+    is_index: bool
+
+
+_TablesLimit = Annotated[int, Field(description="Page size, 1-200.")]
+_TablesCursor = Annotated[
+    str | None, Field(description="`next_cursor` of the previous page.")
+]
+_TableFolderPath = Annotated[
+    str, Field(description='Absolute folder path, e.g. "/security/iocs/".')
+]
+# Row values are keyed by the table's own column names, so no model can type them.
+_TableRowValues = dict[str, Any]
+
+_TABLE_ID_HINT = "Find table IDs with list_tables or list_table_tree."
+_TABLE_ROW_HINT = (
+    "Find table IDs with list_tables and row IDs with search_table_rows; a row"
+    " has history only if it was written while history was on."
+)
+_TABLE_COLUMN_HINT = "Find table IDs with list_tables and column IDs with get_table."
+_TABLE_ROWS_BATCH_MAX = 1000
+
+
+@contextmanager
+def _tables_tool_errors(
+    action: str, *, not_found_hint: str | None = None
+) -> Iterator[None]:
+    """Turn service errors raised by a tables tool into ``ToolError``."""
+    try:
+        yield
     except ToolError:
         raise
     except ScopeDeniedError as e:
         required = ", ".join(e.required_scopes)
         raise ToolError(f"Missing required scope: {required}") from e
-    except EntitlementRequired as e:
-        raise ToolError(str(e)) from e
     except TracecatNotFoundError as e:
-        raise ToolError(str(e)) from e
-    except TracecatValidationError as e:
-        raise ToolError(str(e)) from e
-    except ValueError as e:
+        message = str(e)
+        if not_found_hint:
+            message = f"{message.rstrip('.')}. {not_found_hint}"
+        raise ToolError(message) from e
+    except (
+        ValueError,
+        TracecatValidationError,
+        TracecatConflictError,
+        TracecatAuthorizationError,
+    ) as e:
         raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to set case dropdown value", error=str(e))
-        raise ToolError(f"Failed to set case dropdown value: {e}") from None
+        logger.error(f"Failed to {action}", error=str(e))
+        raise ToolError(f"Failed to {action}: {e}") from None
 
 
-@mcp.tool()
+def _table_column_response(
+    column: TableColumn, *, is_index: bool
+) -> TableColumnResponse:
+    return TableColumnResponse(
+        id=column.id,
+        name=column.name,
+        type=SqlType(column.type).value,
+        nullable=column.nullable,
+        default=column.default,
+        is_index=is_index,
+        options=column.options,
+    )
+
+
+def _tables_page_limit(limit: int) -> int:
+    return _normalize_limit(
+        limit,
+        default=config.TRACECAT__LIMIT_DEFAULT,
+        max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
+    )
+
+
+@mcp.tool(annotations=_READ_ONLY)
 async def list_tables(
     workspace_id: uuid.UUID,
-    limit: int = config.TRACECAT__LIMIT_DEFAULT,
-    cursor: str | None = None,
+    limit: _TablesLimit = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: _TablesCursor = None,
 ) -> MCPPaginatedResponse[TableSummaryResponse]:
-    """List workspace tables."""
+    """List every table in the workspace: ID, name and row-history setting.
 
-    try:
+    Use `list_table_tree` to browse by folder and `get_table` for a table's
+    columns. Requires `table:read`.
+    """
+
+    with _tables_tool_errors("list tables"):
         _, role = await _resolve_workspace_role(workspace_id)
         check_scopes(role, "table:read")
         async with TablesService.with_session(role=role) as svc:
             tables = await svc.list_tables()
-            page = _paginate_items(
+            return _paginate_items(
                 [
                     TableSummaryResponse(
                         id=table.id, name=table.name, audit_enabled=table.audit_enabled
@@ -12126,70 +13063,48 @@ async def list_tables(
                     for table in tables
                 ],
                 tool_name="list_tables",
-                limit=_normalize_limit(
-                    limit,
-                    default=config.TRACECAT__LIMIT_DEFAULT,
-                    max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
-                ),
+                limit=_tables_page_limit(limit),
                 cursor=cursor,
             )
-            return page
-    except ValueError as e:
-        raise ToolError(str(e)) from e
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except Exception as e:
-        logger.error("Failed to list tables", error=str(e))
-        raise ToolError(f"Failed to list tables: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ADDITIVE)
 async def create_table(
     workspace_id: uuid.UUID,
-    name: str,
-    columns: list[TableColumnCreate] | None = None,
+    name: Annotated[str, Field(description="Letters, digits and underscores.")],
+    columns: list[TableColumnInput] | None = None,
 ) -> TableSummaryResponse:
-    """Create a table with optional columns.
+    """Create a table, optionally with its columns. Requires `table:create`.
 
-    Args:
-        workspace_id: The workspace ID.
-        name: Table name.
-        columns: Optional array of column definitions. Each column object schema is:
-            `{"name": str, "type": SqlType, "nullable": bool?, "default": any?,`
-            ` "options": list[str]?}`.
-            Column type must be UPPERCASE — one of: TEXT, INTEGER, NUMERIC,
-            DATE, BOOLEAN, TIMESTAMPTZ, JSONB, SELECT, MULTI_SELECT.
-            `options` are only valid for SELECT or MULTI_SELECT.
-
-    This tool does not create unique indexes. To index a column, call
-    `get_table`, then `create_column_index` with the table UUID and column UUID.
-
-    Returns JSON with the new table's id and name.
+    Add columns later with `create_column` and rows with `insert_table_rows`.
+    Column `type` is uppercase. At most one column can set `is_index`: a
+    unique index is what `insert_table_rows` upserts on.
     """
 
-    try:
+    with _tables_tool_errors("create table"):
+        params = TableCreate(
+            name=name,
+            columns=[
+                TableColumnCreate.model_validate(column.model_dump())
+                for column in columns or []
+            ],
+        )
         _, role = await _resolve_workspace_role(workspace_id)
-        params = TableCreate(name=name, columns=columns or [])
         async with TablesService.with_session(role=role) as svc:
             table = await svc.create_table(params)
             return TableSummaryResponse(
                 id=table.id, name=table.name, audit_enabled=table.audit_enabled
             )
-    except ToolError:
-        raise
-    except ValueError as e:
-        raise ToolError(str(e)) from e
-    except Exception as e:
-        logger.error("Failed to create table", error=str(e))
-        raise ToolError(f"Failed to create table: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def get_table(workspace_id: uuid.UUID, table_id: uuid.UUID) -> TableResponse:
-    """Get table definition and index metadata."""
+    """Get a table's columns: IDs, names, types, defaults, options and unique index.
 
-    try:
+    Call it before writing rows or indexing a column. Requires `table:read`.
+    """
+
+    with _tables_tool_errors("get table", not_found_hint=_TABLE_ID_HINT):
         table_id = _coerce_uuid_arg(table_id, "table_id")
         _, role = await _resolve_workspace_role(workspace_id)
         check_scopes(role, "table:read")
@@ -12201,50 +13116,38 @@ async def get_table(workspace_id: uuid.UUID, table_id: uuid.UUID) -> TableRespon
                 name=table.name,
                 audit_enabled=table.audit_enabled,
                 columns=[
-                    TableColumnResponse(
-                        id=column.id,
-                        name=column.name,
-                        type=SqlType(column.type).value,
-                        nullable=column.nullable,
-                        default=column.default,
-                        is_index=column.name in index_columns,
-                        options=column.options,
+                    _table_column_response(
+                        column, is_index=column.name in index_columns
                     )
                     for column in table.columns
                 ],
             )
-    except ValueError as e:
-        raise ToolError(str(e)) from e
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except Exception as e:
-        logger.error("Failed to get table", error=str(e))
-        raise ToolError(f"Failed to get table: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def update_table(
     workspace_id: uuid.UUID,
     table_id: uuid.UUID,
-    name: str | None = None,
-    audit_enabled: bool | None = None,
+    name: Annotated[
+        str | None, Field(description="New name; workflows look tables up by name.")
+    ] = None,
+    audit_enabled: Annotated[
+        bool | None,
+        Field(description="Record every row insert, update and delete."),
+    ] = None,
 ) -> TableSummaryResponse:
-    """Update table metadata.
+    """Rename a table or turn its row history on or off. Requires `table:update`.
 
-    Args:
-        workspace_id: The workspace ID.
-        table_id: The table ID.
-        name: New table name. Omit to keep it.
-        audit_enabled: The table's row history setting: record every row
-            insert, update and delete (see `list_table_row_history`). Turning
-            it off stops new history lines; existing ones are kept. History is
-            also off for every table while the operator's
-            TRACECAT__TABLE_ROW_AUDIT_ENABLED switch is off. Omit to keep it.
+    Omitted arguments keep their value. Turning `audit_enabled` off stops new
+    history but keeps what `list_table_row_history` already returns. No
+    history is recorded while the operator's
+    TRACECAT__TABLE_ROW_AUDIT_ENABLED switch is off.
     """
 
-    try:
+    with _tables_tool_errors("update table", not_found_hint=_TABLE_ID_HINT):
         table_id = _coerce_uuid_arg(table_id, "table_id")
+        if name is None and audit_enabled is None:
+            raise ToolError("Nothing to update: pass name, audit_enabled or both.")
         _, role = await _resolve_workspace_role(workspace_id)
         async with TablesService.with_session(role=role) as svc:
             table = await svc.get_table(table_id)
@@ -12254,126 +13157,101 @@ async def update_table(
             return TableSummaryResponse(
                 id=updated.id, name=updated.name, audit_enabled=updated.audit_enabled
             )
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except ValueError as e:
-        raise ToolError(str(e)) from e
-    except Exception as e:
-        logger.error("Failed to update table", error=str(e))
-        raise ToolError(f"Failed to update table: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_table_row_history(
     workspace_id: uuid.UUID,
     table_id: uuid.UUID,
-    row_id: uuid.UUID,
-    limit: int = config.TRACECAT__LIMIT_DEFAULT,
-    cursor: str | None = None,
-) -> TableRowHistoryRead:
-    """List a table row's recorded changes, newest first. Needs `table:read`.
+    row_id: Annotated[uuid.UUID, Field(description="Row `id`; may be a deleted row.")],
+    limit: _TablesLimit = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: _TablesCursor = None,
+) -> TableRowHistoryResponse:
+    """List a table row's recorded changes, newest first. Requires `table:read`.
 
-    Each change has `operation` (insert, update or delete), `old`, `new`,
-    `created_at` and `actor`:
+    Use `get_table_row_state_at` for the whole row at one moment. Null fields
+    are omitted. An insert has only `new` (the whole row), a delete only `old`
+    (the whole row), and an update the changed columns in both; `old` is
+    missing when a concurrent write hid the previous values. A value over
+    64 KB reads as `{"truncated": true, "sha256": ..., "bytes": ...}`.
 
-    - an insert has `old` null and `new` the whole row;
-    - a delete has `old` the whole row and `new` null;
-    - an update has the changed columns in both, except that `old` is null
-      when another write changed the row at the same moment and its previous
-      values couldn't be read;
-    - a value over 64 KB, or nested too deeply to serialize, reads as
-      `{"truncated": true, "sha256": ..., "bytes": ...}`.
+    `actor` is who made the change (`actor_type`, `unknown` when no longer
+    recorded) and how (`via`: workflow or mcp; absent means directly); it is
+    missing when the change has no recorded actor. `users` holds the people
+    that actor IDs name. `overridden_by` is the first person
+    whose direct change replaced a value this agent or workflow change set,
+    and `is_override` marks such a change by a person.
 
-    `actor` says who made the change (user, agent, service account or system)
-    and how (`via`: workflow, MCP, or null for directly). It is null when the
-    change has no recorded change set, and `actor_type` is `unknown` when the
-    change set no longer says who. `users` holds the people the actors name. Works for deleted rows, and for rows of deleted tables, while
-    retention keeps their history; a dropped column's values stay in earlier
-    changes until retention removes them. Changes are recorded only while both
-    the table's `audit_enabled` setting and the operator's
-    TRACECAT__TABLE_ROW_AUDIT_ENABLED switch are on.
-
-    Args:
-        workspace_id: The workspace ID.
-        table_id: The table ID.
-        row_id: The row ID.
-        limit: Maximum changes per page.
-        cursor: Pass ``next_cursor`` from the previous page while ``has_more``
-            is true.
+    Changes are recorded only while the table's `audit_enabled` and the
+    operator's TRACECAT__TABLE_ROW_AUDIT_ENABLED switch are both on. History
+    of deleted rows, deleted tables and dropped columns stays readable until
+    retention removes it.
     """
 
-    try:
+    with _tables_tool_errors("list table row history"):
         table_id = _coerce_uuid_arg(table_id, "table_id")
         row_id = _coerce_uuid_arg(row_id, "row_id")
         _, role = await _resolve_workspace_role(workspace_id)
-        page = PageParams(
-            limit=_normalize_limit(
-                limit,
-                default=config.TRACECAT__LIMIT_DEFAULT,
-                max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
-            ),
-            cursor=cursor,
-        )
+        page = PageParams(limit=_tables_page_limit(limit), cursor=cursor)
         async with TableRowHistoryService.with_session(role=role) as svc:
-            return await svc.list_row_history(table_id, row_id, page)
-    except ToolError:
-        raise
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except (TracecatValidationError, ValueError) as e:
-        raise ToolError(str(e)) from e
-    except Exception as e:
-        logger.error("Failed to list table row history", error=str(e))
-        raise ToolError(f"Failed to list table row history: {e}") from None
+            history = await svc.list_row_history(table_id, row_id, page)
+        return TableRowHistoryResponse.model_validate(history, from_attributes=True)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def get_table_row_state_at(
     workspace_id: uuid.UUID,
     table_id: uuid.UUID,
-    row_id: uuid.UUID,
-    at: datetime | None = None,
-) -> TableRowStateRead:
-    """Rebuild a table row as it was at a moment from its history. Needs `table:read`.
+    row_id: Annotated[uuid.UUID, Field(description="Row `id`; may be a deleted row.")],
+    at: Annotated[
+        datetime | None,
+        Field(description="ISO 8601 moment; UTC if it has no zone. Default: now."),
+    ] = None,
+) -> TableRowStateResponse:
+    """Rebuild a table row as it was at a moment from its history. Requires `table:read`.
 
     Starts from the row's latest insert up to `at` and applies each later
-    update's new values in order. A row deleted by `at` has `deleted` true and
-    its last values. `row` holds the visible columns; `updated_at` is the time
-    of the last history line applied. `applied_change_ids` lists the history
-    lines used. Works for deleted rows and rows of deleted tables while
-    retention keeps their history.
+    update in order. `row` holds the visible columns, with `updated_at` the
+    time of the last change applied; `applied_change_ids` are the
+    `list_table_row_history` changes used, oldest first. A row deleted by `at`
+    has `deleted` true, `deleted_at` and its last values.
 
-    Fails when the row was inserted after `at`, when its insert isn't in its
-    history (the row predates history, history was off for the table, or
-    retention removed it), or when a column was added, dropped, renamed or
-    retyped, the table's history setting changed, or the table was deleted
-    between its insert and `at`.
-
-    Args:
-        workspace_id: The workspace ID.
-        table_id: The table ID.
-        row_id: The row ID.
-        at: The moment (ISO 8601). Defaults to now; a time without a zone is UTC.
+    Fails when the row was inserted after `at`, when its insert is not in its
+    history (the row predates history, history was off, or retention removed
+    it), or when the table's columns or history setting changed, or the table
+    was deleted, between the insert and `at`.
     """
 
-    try:
+    with _tables_tool_errors("rebuild table row state", not_found_hint=_TABLE_ROW_HINT):
         table_id = _coerce_uuid_arg(table_id, "table_id")
         row_id = _coerce_uuid_arg(row_id, "row_id")
         _, role = await _resolve_workspace_role(workspace_id)
         async with TableRowHistoryService.with_session(role=role) as svc:
-            return await svc.row_state_at(table_id, row_id, at)
-    except ToolError:
-        raise
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except (TracecatNotFoundError, TracecatConflictError, ValueError) as e:
-        raise ToolError(str(e)) from e
-    except Exception as e:
-        logger.error("Failed to rebuild table row state", error=str(e))
-        raise ToolError(f"Failed to rebuild table row state: {e}") from None
+            state = await svc.row_state_at(table_id, row_id, at)
+        return TableRowStateResponse.model_validate(state, from_attributes=True)
+
+
+_OverrideCaseFilter = Annotated[
+    uuid.UUID | None, Field(description="Only this case's overrides.")
+]
+_OverrideTableFilter = Annotated[
+    uuid.UUID | None,
+    Field(description="Only this table's row overrides. Not with `case_id`."),
+]
+_OverrideRowFilter = Annotated[
+    uuid.UUID | None, Field(description="Only this row's; needs `table_id`.")
+]
+_OverridePresetVersionFilter = Annotated[
+    uuid.UUID | None,
+    Field(description="Only overrides of changes an agent made with this version."),
+]
+_OverrideSince = Annotated[
+    datetime | None,
+    Field(description="Made at or after this ISO 8601 time; UTC if no zone."),
+]
+_OverrideUntil = Annotated[
+    datetime | None, Field(description="Made before this ISO 8601 time.")
+]
 
 
 async def _overrides_request(
@@ -12400,56 +13278,41 @@ async def _overrides_request(
         until=coerce_optional_to_utc_datetime(until),
     )
     _, role = await _resolve_workspace_role(workspace_id)
-    page_size = _normalize_limit(
-        limit,
-        default=config.TRACECAT__LIMIT_DEFAULT,
-        max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
-    )
-    return role, filters, page_size
+    return role, filters, _tables_page_limit(limit)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_overrides(
     workspace_id: uuid.UUID,
-    case_id: uuid.UUID | None = None,
-    table_id: uuid.UUID | None = None,
-    row_id: uuid.UUID | None = None,
-    agent_preset_version_id: uuid.UUID | None = None,
-    since: datetime | None = None,
-    until: datetime | None = None,
-    limit: int = config.TRACECAT__LIMIT_DEFAULT,
-    cursor: str | None = None,
-) -> OverrideListRead:
-    """List overrides, newest first.
+    case_id: _OverrideCaseFilter = None,
+    table_id: _OverrideTableFilter = None,
+    row_id: _OverrideRowFilter = None,
+    agent_preset_version_id: _OverridePresetVersionFilter = None,
+    since: _OverrideSince = None,
+    until: _OverrideUntil = None,
+    limit: _TablesLimit = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: _TablesCursor = None,
+) -> OverrideListResponse:
+    """List overrides, newest first, to review where people corrected agents or workflows.
 
     An override is a person's direct change (not through a workflow or an MCP
-    client) to a case field or a table row value that an agent (including an
-    MCP client) or a workflow set. Each item has `kind` (`case` or
-    `table_row`), `case_id` and `field_key`, or `table_id`, `row_id` and
-    `columns`; the person's change (`old`, `new`, `created_at`, `actor`); and
-    `overridden`: the replaced change (`old`, `value`, `created_at`,
-    `actor`). `users` holds the people the actors name. Case overrides need
-    `case:read` and table row overrides `table:read`. Without one, that kind
-    is left out of an unfiltered list, and filtering by `case_id` or
-    `table_id` without its scope fails.
+    client) to a case field or table row value that an agent (including an
+    MCP client) or a workflow set. Use `export_overrides` for flat dataset
+    records of the same overrides.
 
-    Args:
-        workspace_id: The workspace ID.
-        case_id: Only this case's overrides.
-        table_id: Only this table's row overrides. Not with case_id.
-        row_id: Only this row's overrides; needs table_id.
-        agent_preset_version_id: Only overrides of changes an agent made with
-            this preset version.
-        since: Only overrides made at or after this time (ISO 8601; UTC
-            if it has no zone).
-        until: Only overrides made before this time (ISO 8601; UTC if it
-            has no zone).
-        limit: Maximum overrides per page.
-        cursor: Pass ``next_cursor`` from the previous page while ``has_more``
-            is true.
+    Each item is the person's change (`old`, `new`, `created_at`, `actor`)
+    with `overridden`, the change it replaced (`old`, `value`, `created_at`,
+    `actor`). `kind` is `case` (with `case_id` and `field_key`, such as
+    `status` or `field:<ref>`) or `table_row` (with `table_id`, `row_id` and
+    `columns`). Null fields are omitted. `users` holds the people that actor
+    IDs name.
+
+    Case overrides require `case:read` and table row overrides `table:read`.
+    Without one, that kind is left out, and filtering by `case_id` or
+    `table_id` without its scope fails.
     """
 
-    try:
+    with _tables_tool_errors("list overrides"):
         role, filters, page_size = await _overrides_request(
             workspace_id,
             case_id,
@@ -12461,66 +13324,40 @@ async def list_overrides(
             limit,
         )
         async with OverridesService.with_session(role=role) as svc:
-            return await svc.list_overrides(
+            overrides = await svc.list_overrides(
                 filters, PageParams(limit=page_size, cursor=cursor)
             )
-    except ToolError:
-        raise
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except (TracecatValidationError, ValueError) as e:
-        raise ToolError(str(e)) from e
-    except Exception as e:
-        logger.error("Failed to list overrides", error=str(e))
-        raise ToolError(f"Failed to list overrides: {e}") from None
+        return OverrideListResponse.model_validate(overrides, from_attributes=True)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def export_overrides(
     workspace_id: uuid.UUID,
-    case_id: uuid.UUID | None = None,
-    table_id: uuid.UUID | None = None,
-    row_id: uuid.UUID | None = None,
-    agent_preset_version_id: uuid.UUID | None = None,
-    since: datetime | None = None,
-    until: datetime | None = None,
-    limit: int = config.TRACECAT__LIMIT_DEFAULT,
-    cursor: str | None = None,
-) -> CursorPaginatedResponse[OverrideRecord]:
-    """Export overrides as flat dataset records, newest first, one page at a time.
+    case_id: _OverrideCaseFilter = None,
+    table_id: _OverrideTableFilter = None,
+    row_id: _OverrideRowFilter = None,
+    agent_preset_version_id: _OverridePresetVersionFilter = None,
+    since: _OverrideSince = None,
+    until: _OverrideUntil = None,
+    limit: _TablesLimit = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: _TablesCursor = None,
+) -> MCPPaginatedResponse[OverrideExportRecord]:
+    """Export overrides as flat records for feedback and evaluation datasets, newest first.
 
-    The same overrides, filters and scopes as `list_overrides`, as records for
-    feedback and evaluation datasets (`GET /overrides/export` streams the
-    same records as NDJSON). Each record has `kind`, `override_id`,
-    `overridden_id`, `case_id` and `field_key` or `table_id`, `row_id` and
-    `columns`; `before_value` (before the agent's change), `agent_value` and
-    `human_value` (for a table row, only the overridden columns);
-    `agent_changed_at` and `human_changed_at`; the overridden change's
-    `agent_actor_type`, `agent_via`, `agent_preset_id`,
-    `agent_preset_version_id`, `agent_session_id`, `tool_call_id` and
-    `wf_exec_id`; `transcript_url`, an app-relative link to the agent
-    session (null without one, as for MCP clients and workflows); and
-    `human_user_id`. For a change made via a workflow, `agent_actor_type` is
-    whoever the workflow ran as and `agent_via` is `workflow`.
+    Same overrides, filters and scopes as `list_overrides`, one record each:
+    `before_value` (before the agent's change), `agent_value` and
+    `human_value`; for a table row these hold only the overridden `columns`.
+    Null fields are omitted.
 
-    Args:
-        workspace_id: The workspace ID.
-        case_id: Only this case's overrides.
-        table_id: Only this table's row overrides. Not with case_id.
-        row_id: Only this row's overrides; needs table_id.
-        agent_preset_version_id: Only overrides of changes an agent made with
-            this preset version.
-        since: Only overrides made at or after this time (ISO 8601; UTC
-            if it has no zone).
-        until: Only overrides made before this time (ISO 8601; UTC if it
-            has no zone).
-        limit: Maximum records per page.
-        cursor: Pass ``next_cursor`` from the previous page while ``has_more``
-            is true.
+    The `agent_*` fields, `tool_call_id` and `wf_exec_id` describe the
+    overridden change. For a change made via a workflow, `agent_actor_type`
+    is whoever the workflow ran as and `agent_via` is `workflow`; for an MCP
+    client it is `agent` with `agent_via` `mcp`. `transcript_url` is an
+    app-relative link to the agent session, present only for Tracecat agent
+    sessions. Only `next_cursor` pages forward.
     """
 
-    try:
+    with _tables_tool_errors("export overrides"):
         role, filters, page_size = await _overrides_request(
             workspace_id,
             case_id,
@@ -12531,110 +13368,106 @@ async def export_overrides(
             until,
             limit,
         )
-        records: list[OverrideRecord] = []
+        records: list[OverrideExportRecord] = []
         next_cursor: str | None = None
         async for item in export_override_records(
             role, filters, cursor, max_records=page_size
         ):
             match item:
                 case OverrideRecord():
-                    records.append(item)
+                    records.append(
+                        OverrideExportRecord.model_validate(item, from_attributes=True)
+                    )
                 case OverrideExportCutOff():
                     next_cursor = item.next_cursor
-        return CursorPaginatedResponse[OverrideRecord](
+        return MCPPaginatedResponse[OverrideExportRecord](
             items=records, next_cursor=next_cursor, has_more=next_cursor is not None
         )
-    except ToolError:
-        raise
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except (TracecatValidationError, ValueError) as e:
-        raise ToolError(str(e)) from e
-    except Exception as e:
-        logger.error("Failed to export overrides", error=str(e))
-        raise ToolError(f"Failed to export overrides: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_table_schema_events(
     workspace_id: uuid.UUID,
-    table_id: uuid.UUID,
-    limit: int = config.TRACECAT__LIMIT_DEFAULT,
-    cursor: str | None = None,
-) -> TableSchemaEventsRead:
-    """List a table's schema changes, newest first. Needs ``table:read``.
+    table_id: Annotated[
+        uuid.UUID, Field(description="Table ID; may be a deleted table.")
+    ],
+    limit: _TablesLimit = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: _TablesCursor = None,
+) -> TableSchemaEventsResponse:
+    """List a table's schema changes, newest first. Requires `table:read`.
 
-    Each event has a ``type``: ``table_created``, ``table_updated``,
-    ``table_deleted``, ``column_created``, ``column_updated`` or
-    ``column_deleted``. ``data`` holds the table or column definition, or the
-    ``old`` and ``new`` values of the settings that changed: a table's
-    ``name`` and ``audit_enabled``, and a column's ``name``, ``type``,
-    ``nullable``, ``default``, ``options`` and ``is_index`` (a unique index
-    created or dropped). A ``column_updated`` event's ``data`` also has
-    ``column_id`` and ``column_name`` (the name after the change). Row values
-    are never recorded here:
-    dropping a column deletes its current values, and values already in row
-    history (see ``list_table_row_history``) stay there until retention
-    removes them. A deleted table's history stays readable by its ID.
-    ``actor`` has the same shape as on case events (see ``list_case_events``),
-    and ``users`` holds the people the actors name.
+    Use `list_table_row_history` for row values, which are never recorded
+    here. `data` depends on `type`:
 
-    Args:
-        workspace_id: The workspace ID.
-        table_id: The table ID, including that of a deleted table.
-        limit: Maximum events per page.
-        cursor: Pass ``next_cursor`` from the previous page while ``has_more``
-            is true.
+    - `table_created`, `table_deleted`: `name` and `columns`.
+    - `column_created`, `column_deleted`: `column`, the column definition.
+    - `table_updated`: `old` and `new` values of the changed settings
+      (`name`, `audit_enabled`).
+    - `column_updated`: `column_id`, `column_name` (after the change), and
+      `old` and `new` values of the changed settings (`name`, `type`,
+      `nullable`, `default`, `options`, `is_index`).
+
+    `actor` has the shape described in `list_table_row_history`; `users`
+    holds the people that actor IDs name.
     """
 
-    try:
+    with _tables_tool_errors("list table schema events"):
         table_id = _coerce_uuid_arg(table_id, "table_id")
         _, role = await _resolve_workspace_role(workspace_id)
-        page = PageParams(
-            limit=_normalize_limit(
-                limit,
-                default=config.TRACECAT__LIMIT_DEFAULT,
-                max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
-            ),
-            cursor=cursor,
-        )
+        page = PageParams(limit=_tables_page_limit(limit), cursor=cursor)
         async with TableSchemaEventsService.with_session(role=role) as svc:
-            return await svc.list_events(table_id, page)
-    except ToolError:
-        raise
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except (TracecatValidationError, ValueError) as e:
-        raise ToolError(str(e)) from e
-    except Exception as e:
-        logger.error("Failed to list table schema events", error=str(e))
-        raise ToolError(f"Failed to list table schema events: {e}") from None
+            events = await svc.list_events(table_id, page)
+        return TableSchemaEventsResponse(
+            items=[
+                TableSchemaEvent(
+                    id=event.id,
+                    type=event.type,
+                    data=event.data.model_dump(mode="json"),
+                    created_at=event.created_at,
+                    actor=(
+                        TableChangeActor.model_validate(
+                            event.actor, from_attributes=True
+                        )
+                        if event.actor
+                        else None
+                    ),
+                )
+                for event in events.items
+            ],
+            next_cursor=events.next_cursor,
+            prev_cursor=events.prev_cursor,
+            has_more=events.has_more,
+            has_previous=events.has_previous,
+            users=[
+                TableChangeUser.model_validate(user, from_attributes=True)
+                for user in events.users
+            ],
+        )
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_table_tree(
     workspace_id: uuid.UUID,
-    path: str = "/",
-    depth: int = 1,
-    include_tables: bool = True,
-    limit: int = config.TRACECAT__LIMIT_DEFAULT,
-    cursor: str | None = None,
-) -> TableTreeResponse:
-    """List table folders and tables under a path.
+    path: Annotated[
+        str, Field(description='Folder to list from; "/" is the workspace root.')
+    ] = "/",
+    depth: Annotated[
+        int, Field(description="Folder levels to traverse; 0 is unlimited.")
+    ] = 1,
+    include_tables: Annotated[
+        bool, Field(description="False lists folders only.")
+    ] = True,
+    limit: _TablesLimit = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: _TablesCursor = None,
+) -> MCPPaginatedResponse[TableTreeItem]:
+    """List table folders and the tables in them under a path, as a flat list.
 
-    Args:
-        workspace_id: The workspace ID.
-        path: Folder path to list from. Use "/" for the workspace root.
-        depth: Number of folder levels to traverse. Use 1 for direct children
-            only. Use 0 for unlimited depth.
-        include_tables: Whether to include tables alongside folders.
-
-    Returns JSON with the normalized root path and a flat list of items.
+    Use it to find a table by folder or a folder path for the folder tools;
+    `list_tables` lists every table without folders. A table item's
+    `folder_path` is the folder that holds it. Requires `table:read`.
     """
 
-    try:
+    with _tables_tool_errors("list table tree"):
         if depth < 0:
             raise ToolError("depth must be >= 0")
 
@@ -12662,7 +13495,7 @@ async def list_table_tree(
             )
 
         async with TableFolderService.with_session(role=role) as svc:
-            page = await _list_folder_tree_page(
+            return await _list_folder_tree_page(
                 tool_name="list_table_tree",
                 list_directory=lambda p: svc.get_directory_items(p, order_by="desc"),
                 build_item=build_item,
@@ -12676,49 +13509,23 @@ async def list_table_tree(
                     "include_tables": include_tables,
                 },
             )
-        return TableTreeResponse(
-            items=page.items,
-            next_cursor=page.next_cursor,
-            prev_cursor=page.prev_cursor,
-            has_more=page.has_more,
-            has_previous=page.has_previous,
-            root_path=root_path,
-            depth="unlimited" if depth == 0 else depth,
-        )
-    except ToolError:
-        raise
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except (
-        ValueError,
-        TracecatValidationError,
-        TracecatNotFoundError,
-        TracecatAuthorizationError,
-    ) as e:
-        raise ToolError(str(e)) from e
-    except Exception as e:
-        logger.error("Failed to list table tree", error=str(e))
-        raise ToolError(f"Failed to list table tree: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def create_table_folder(
     workspace_id: uuid.UUID,
-    path: str,
-    parents: bool = False,
+    path: _TableFolderPath,
+    parents: Annotated[
+        bool, Field(description="Also create missing parent folders.")
+    ] = False,
 ) -> TableFolderCreatedResponse:
-    """Create a table folder by absolute path.
+    """Create a table folder at a path; an existing folder is returned unchanged.
 
-    Args:
-        workspace_id: The workspace ID.
-        path: Absolute folder path to create, e.g. "/security/iocs/".
-        parents: When true, create missing parent folders as needed.
-
-    Returns JSON describing the resulting folder and any created paths.
+    `created_paths` lists the folders this call created. Put tables in it with
+    `move_tables`. Requires `table:create`.
     """
 
-    try:
+    with _tables_tool_errors("create table folder"):
         _, role = await _resolve_workspace_role(workspace_id)
         normalized_path = _normalize_folder_path_arg(path, allow_root=False)
         parts = [part for part in normalized_path.strip("/").split("/") if part]
@@ -12762,42 +13569,21 @@ async def create_table_folder(
                 created_paths=created_paths,
                 already_existed=not created_paths,
             )
-    except ToolError:
-        raise
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except (
-        ValueError,
-        TracecatValidationError,
-        TracecatNotFoundError,
-        TracecatAuthorizationError,
-    ) as e:
-        raise ToolError(str(e)) from e
-    except Exception as e:
-        logger.error("Failed to create table folder", error=str(e))
-        raise ToolError(f"Failed to create table folder: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def rename_table_folder(
     workspace_id: uuid.UUID,
-    path: str,
-    new_name: str,
+    path: _TableFolderPath,
+    new_name: Annotated[str, Field(description='Must not contain "/".')],
 ) -> FolderOperationResponse:
-    """Rename a table folder by absolute path.
+    """Rename a table folder in place. Requires `table:update`.
 
-    The folder keeps its position; its path and every descendant path change.
-
-    Args:
-        workspace_id: The workspace ID.
-        path: Absolute folder path, e.g. "/security/triage/".
-        new_name: New folder name. Must not contain "/".
-
-    Returns JSON with the folder ID and its new path.
+    Its path and every descendant path change; the new path is returned. Use
+    `move_table_folder` to change its parent.
     """
 
-    try:
+    with _tables_tool_errors("rename table folder"):
         _, role = await _resolve_workspace_role(workspace_id)
         normalized_path = _normalize_folder_path_arg(path, allow_root=False)
 
@@ -12811,43 +13597,23 @@ async def rename_table_folder(
                 path=renamed.path,
                 message=f"Table folder {normalized_path} renamed to {renamed.path}",
             )
-    except ToolError:
-        raise
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except (
-        ValueError,
-        TracecatValidationError,
-        TracecatNotFoundError,
-        TracecatAuthorizationError,
-    ) as e:
-        raise ToolError(str(e)) from e
-    except Exception as e:
-        logger.error("Failed to rename table folder", error=str(e))
-        raise ToolError(f"Failed to rename table folder: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def move_table_folder(
     workspace_id: uuid.UUID,
-    path: str,
-    destination_parent_path: str = "/",
+    path: _TableFolderPath,
+    destination_parent_path: Annotated[
+        str, Field(description='New parent folder path; "/" is the workspace root.')
+    ] = "/",
 ) -> FolderOperationResponse:
-    """Move a table folder under a new parent path.
+    """Move a table folder, with its subfolders and tables, under another folder.
 
-    The folder's subfolders and tables move with it.
-
-    Args:
-        workspace_id: The workspace ID.
-        path: Absolute path of the folder to move, e.g. "/security/triage/".
-        destination_parent_path: Absolute path of the new parent folder, or "/"
-            for the workspace root.
-
-    Returns JSON with the folder ID and its new path.
+    Returns the folder's new path. Use `move_tables` to move tables only.
+    Requires `table:update`.
     """
 
-    try:
+    with _tables_tool_errors("move table folder"):
         _, role = await _resolve_workspace_role(workspace_id)
         normalized_path = _normalize_folder_path_arg(path, allow_root=False)
         normalized_parent_path = _normalize_folder_path_arg(destination_parent_path)
@@ -12873,42 +13639,25 @@ async def move_table_folder(
                     f"{normalized_parent_path}"
                 ),
             )
-    except ToolError:
-        raise
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except (
-        ValueError,
-        TracecatValidationError,
-        TracecatNotFoundError,
-        TracecatAuthorizationError,
-    ) as e:
-        raise ToolError(str(e)) from e
-    except Exception as e:
-        logger.error("Failed to move table folder", error=str(e))
-        raise ToolError(f"Failed to move table folder: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_DESTRUCTIVE)
 async def delete_table_folder(
     workspace_id: uuid.UUID,
-    path: str,
-    recursive: bool = False,
+    path: _TableFolderPath,
+    recursive: Annotated[
+        bool,
+        Field(
+            description=(
+                "False: the folder must be empty. True: also delete its"
+                " subfolders and move their tables to the workspace root."
+            )
+        ),
+    ] = False,
 ) -> FolderDeleteResponse:
-    """Delete a table folder by absolute path.
+    """Delete a table folder. Tables are never deleted. Requires `table:delete`."""
 
-    Args:
-        workspace_id: The workspace ID.
-        path: Absolute folder path, e.g. "/security/triage/".
-        recursive: When false, the folder must be empty. When true, subfolders
-            are deleted and their tables move to the workspace root.
-            Tables are never deleted.
-
-    Returns JSON with the deleted folder's ID and path.
-    """
-
-    try:
+    with _tables_tool_errors("delete table folder"):
         _, role = await _resolve_workspace_role(workspace_id)
         normalized_path = _normalize_folder_path_arg(path, allow_root=False)
 
@@ -12924,45 +13673,28 @@ async def delete_table_folder(
                 recursive=recursive,
                 message=f"Table folder {normalized_path} deleted",
             )
-    except ToolError:
-        raise
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except (
-        ValueError,
-        TracecatValidationError,
-        TracecatNotFoundError,
-        TracecatAuthorizationError,
-    ) as e:
-        raise ToolError(str(e)) from e
-    except Exception as e:
-        logger.error("Failed to delete table folder", error=str(e))
-        raise ToolError(f"Failed to delete table folder: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def move_tables(
     workspace_id: uuid.UUID,
-    table_ids: list[str],
-    destination_path: str = "/",
-    dry_run: bool = False,
+    table_ids: Annotated[list[str], Field(description="Table UUIDs.")],
+    destination_path: Annotated[
+        str, Field(description='Destination folder path; "/" is the workspace root.')
+    ] = "/",
+    dry_run: Annotated[
+        bool, Field(description="Report what would move without moving anything.")
+    ] = False,
 ) -> TableMoveResponse:
-    """Move tables into or out of a folder.
+    """Move tables into a folder or back to the workspace root. Requires `table:update`.
 
-    This tool is best-effort and non-atomic. If one table fails to move,
-    the remaining table moves still proceed.
-
-    Args:
-        workspace_id: The workspace ID.
-        table_ids: Table UUIDs.
-        destination_path: Destination folder path, or "/" for root.
-        dry_run: When true, validate and report the move without mutating state.
-
-    Returns JSON with moved tables and per-table errors.
+    Not atomic: a table that cannot move is reported in `errors` and the rest
+    still move. A real run fills `moved_tables` and `moved_count`; a dry run
+    fills `movable_tables` and `movable_count`. Create the destination first
+    with `create_table_folder`.
     """
 
-    try:
+    with _tables_tool_errors("move tables"):
         if not table_ids:
             raise ToolError("table_ids must not be empty")
 
@@ -13044,138 +13776,99 @@ async def move_tables(
                 moved_tables=moved,
                 errors=errors,
             )
-    except ToolError:
-        raise
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except (
-        ValueError,
-        TracecatValidationError,
-        TracecatNotFoundError,
-        TracecatAuthorizationError,
-    ) as e:
-        raise ToolError(str(e)) from e
-    except Exception as e:
-        logger.error("Failed to move tables", error=str(e))
-        raise ToolError(f"Failed to move tables: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ADDITIVE)
 async def create_column(
     workspace_id: uuid.UUID,
     table_id: uuid.UUID,
-    column: TableColumnCreate,
+    column: TableColumnInput,
 ) -> TableColumnResponse:
-    """Add a column to an existing table. Migrating a table is never needed to
-    add a field. This alters the schema every workflow and view reads, so tell
-    the user which table and column you are about to change and get their
-    confirmation before calling this tool.
+    """Add a column to an existing table; no table migration is needed. Requires `table:create`.
 
-    Args:
-        workspace_id: The workspace ID.
-        table_id: The table ID.
-        column: Column definition with schema
-            `{"name": str, "type": SqlType, "nullable": bool?, "default": any?,`
-            ` "options": list[str]?}`.
-            Column type must be UPPERCASE — one of: TEXT, INTEGER, NUMERIC,
-            DATE, BOOLEAN, TIMESTAMPTZ, JSONB, SELECT, MULTI_SELECT.
-            `options` are only valid for SELECT or MULTI_SELECT.
-            On a table that already has rows, keep `nullable` true or set a
-            `default`; a non-nullable column without a default fails.
-
-    Returns JSON with the new column's id, name, type, nullability, default,
-    and options.
+    This alters the schema every workflow and view reads, so tell the user
+    which table and column you are about to change and get their
+    confirmation first. Column `type` is uppercase. On a table that already
+    has rows, keep `nullable` true or set a `default`: a non-nullable column
+    without a default fails. A table has one unique index (`is_index`).
     """
 
-    try:
+    with _tables_tool_errors("create table column", not_found_hint=_TABLE_ID_HINT):
         table_id = _coerce_uuid_arg(table_id, "table_id")
+        params = TableColumnCreate.model_validate(column.model_dump())
         _, role = await _resolve_workspace_role(workspace_id)
         async with TablesService.with_session(role=role) as svc:
             table = await svc.get_table(table_id)
-            created = await svc.create_column(table, column)
-            return TableColumnResponse(
-                id=created.id,
-                name=created.name,
-                type=SqlType(created.type).value,
-                nullable=created.nullable,
-                default=created.default,
-                is_index=False,
-                options=created.options,
-            )
-    except ToolError:
-        raise
-    except TracecatNotFoundError as e:
-        raise ToolError(str(e)) from e
-    except ValueError as e:
-        raise ToolError(str(e)) from e
-    except Exception as e:
-        logger.error("Failed to create table column", error=str(e))
-        raise ToolError(f"Failed to create table column: {e}") from None
+            created = await svc.create_column(table, params)
+            return _table_column_response(created, is_index=params.is_index)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ADDITIVE)
 async def insert_table_rows(
     workspace_id: uuid.UUID,
     table_id: uuid.UUID,
-    rows: list[TableRowPayload],
-    upsert: bool = False,
+    rows: Annotated[
+        list[_TableRowValues],
+        Field(description="Up to 1000 objects of column name to value."),
+    ],
+    upsert: Annotated[
+        bool,
+        Field(
+            description=(
+                "Update the row that has the same unique-index value instead"
+                " of failing; columns a row omits keep their value."
+            )
+        ),
+    ] = False,
 ) -> TableRowsInsertResponse:
-    """Insert one or more table rows.
+    """Insert up to 1000 rows into a table, all or nothing. Requires `table:create`.
 
-    Args:
-        workspace_id: The workspace ID.
-        table_id: The table ID.
-        rows: Array of row objects to insert.
-        upsert: If true, update existing rows on conflict using the table's
-            unique index.
-
-    Returns the number of rows inserted or upserted.
+    Column names and types come from `get_table`. `upsert` needs a unique
+    index (`create_column_index`) and its column in every row. Returns the
+    number of rows inserted or updated.
     """
 
-    try:
+    with _tables_tool_errors("insert table rows", not_found_hint=_TABLE_ID_HINT):
         table_id = _coerce_uuid_arg(table_id, "table_id")
-        rows_data = [_table_row_payload_to_dict(row) for row in rows]
+        rows_data = [dict(row) for row in rows]
+        if not rows_data:
+            raise ToolError("rows must contain at least one row")
+        if len(rows_data) > _TABLE_ROWS_BATCH_MAX:
+            raise ToolError(
+                f"rows cannot contain more than {_TABLE_ROWS_BATCH_MAX} rows;"
+                " split them across calls"
+            )
         _, role = await _resolve_workspace_role(workspace_id)
         async with TablesService.with_session(role=role) as svc:
             table = await svc.get_table(table_id)
             count = await svc.batch_insert_rows(table, rows_data, upsert=upsert)
             return TableRowsInsertResponse(rows_inserted=count)
-    except ToolError:
-        raise
-    except ValueError as e:
-        raise ToolError(str(e)) from e
-    except Exception as e:
-        logger.error("Failed to insert table rows", error=str(e))
-        raise ToolError(f"Failed to insert table rows: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def update_table_rows(
     workspace_id: uuid.UUID,
     table_id: uuid.UUID,
-    row_ids: list[uuid.UUID],
-    row: TableRowPayload,
+    row_ids: Annotated[
+        list[uuid.UUID],
+        Field(description="1-1000 row `id` values from the row search tools."),
+    ],
+    row: Annotated[_TableRowValues, Field(description="Column name to new value.")],
 ) -> TableRowsUpdateResponse:
-    """Update one or more table rows with the same values.
+    """Set the same column values on one or more table rows. Requires `table:update`.
 
-    Args:
-        workspace_id: The workspace ID.
-        table_id: The table ID.
-        row_ids: Array of row IDs to update. Maximum 1000 IDs.
-        row: Row fields and values to set on each matching row.
-
-    Returns the number of rows updated.
+    Columns not named in `row` keep their value. Returns the number of rows
+    updated; IDs that match no row are skipped.
     """
 
-    try:
+    with _tables_tool_errors("update table rows", not_found_hint=_TABLE_ID_HINT):
         table_id = _coerce_uuid_arg(table_id, "table_id")
         parsed_row_ids = [_coerce_uuid_arg(row_id, "row_id") for row_id in row_ids]
         if not parsed_row_ids:
             raise ToolError("row_ids must contain at least one row ID")
-        if len(parsed_row_ids) > 1000:
+        if len(parsed_row_ids) > _TABLE_ROWS_BATCH_MAX:
             raise ToolError("row_ids cannot contain more than 1000 row IDs")
-        row_data = _table_row_payload_to_dict(row)
+        row_data = dict(row)
         if not row_data:
             raise ToolError("row must contain at least one field to update")
         _, role = await _resolve_workspace_role(workspace_id)
@@ -13183,34 +13876,41 @@ async def update_table_rows(
             table = await svc.get_table(table_id)
             count = await svc.batch_update_rows(table, parsed_row_ids, row_data)
             return TableRowsUpdateResponse(rows_updated=count)
-    except ToolError:
-        raise
-    except ValueError as e:
-        raise ToolError(str(e)) from e
-    except Exception as e:
-        logger.error("Failed to update table rows", error=str(e))
-        raise ToolError(f"Failed to update table rows: {e}") from None
 
 
-@mcp.tool()
+_TableRowsLimit = Annotated[int, Field(description="Page size, 1-200.")]
+
+
+def _table_rows_page(
+    page: CursorPaginatedResponse[dict[str, Any]],
+) -> MCPPaginatedResponse[TableRowResponse]:
+    return MCPPaginatedResponse[TableRowResponse](
+        items=[TableRowResponse.model_validate(row) for row in page.items],
+        next_cursor=page.next_cursor,
+        prev_cursor=page.prev_cursor,
+        has_more=page.has_more,
+        has_previous=page.has_previous,
+    )
+
+
+@mcp.tool(annotations=_READ_ONLY)
 async def search_table_rows(
     workspace_id: uuid.UUID,
     table_id: uuid.UUID,
-    search_term: str | None = None,
-    limit: int = 100,
-    cursor: str | None = None,
-) -> CursorPaginatedResponse[TableRowResponse]:
-    """Search rows in a table with cursor-based pagination.
+    search: Annotated[
+        str | None,
+        Field(description="Text to find in text and JSON columns; omit for all rows."),
+    ] = None,
+    limit: _TableRowsLimit = config.TRACECAT__LIMIT_TABLE_SEARCH_DEFAULT,
+    cursor: _TablesCursor = None,
+) -> MCPPaginatedResponse[TableRowResponse]:
+    """List a table's rows, optionally filtered by a text search. Requires `table:read`.
 
-    Args:
-        workspace_id: The workspace ID.
-        table_id: The table ID.
-        search_term: Optional text to match across text and JSON columns.
-        limit: Maximum rows per page (1-200, default 100).
-        cursor: Pass ``next_cursor`` from the previous page while ``has_more`` is true.
+    Use `lookup_table_rows` for an exact match on one column. Each row has
+    `id`, `created_at`, `updated_at` and the table's columns.
     """
 
-    try:
+    with _tables_tool_errors("search table rows", not_found_hint=_TABLE_ID_HINT):
         table_id = _coerce_uuid_arg(table_id, "table_id")
         _, role = await _resolve_workspace_role(workspace_id)
         check_scopes(role, "table:read")
@@ -13223,45 +13923,29 @@ async def search_table_rows(
             table = await svc.get_table(table_id)
             page = await svc.search_rows(
                 table,
-                search_term=search_term,
+                search_term=search,
                 limit=limit,
                 cursor=cursor,
             )
-            return CursorPaginatedResponse[TableRowResponse](
-                items=[TableRowResponse.model_validate(row) for row in page.items],
-                next_cursor=page.next_cursor,
-                prev_cursor=page.prev_cursor,
-                has_more=page.has_more,
-                has_previous=page.has_previous,
-            )
-    except ValueError as e:
-        raise ToolError(str(e)) from e
-    except Exception as e:
-        logger.error("Failed to search table rows", error=str(e))
-        raise ToolError(f"Failed to search table rows: {e}") from None
+            return _table_rows_page(page)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def lookup_table_rows(
     workspace_id: uuid.UUID,
     table_id: uuid.UUID,
-    column: str,
-    value: Any,
-    limit: int = 100,
-    cursor: str | None = None,
-) -> CursorPaginatedResponse[TableRowResponse]:
-    """Lookup rows in a table matching an exact column value with cursor-based pagination.
+    column: Annotated[str, Field(description="Column name, from `get_table`.")],
+    value: Annotated[Any, Field(description="Value the column must equal.")],
+    limit: _TableRowsLimit = config.TRACECAT__LIMIT_TABLE_SEARCH_DEFAULT,
+    cursor: _TablesCursor = None,
+) -> MCPPaginatedResponse[TableRowResponse]:
+    """Find the rows of a table whose column equals a value exactly. Requires `table:read`.
 
-    Args:
-        workspace_id: The workspace ID.
-        table_id: The table ID.
-        column: Column name to match exactly.
-        value: Exact value to match against ``column``.
-        limit: Maximum rows per page (1-200, default 100).
-        cursor: Pass ``next_cursor`` from the previous page while ``has_more`` is true.
+    Use `search_table_rows` for a text search or to list all rows. Each row
+    has `id`, `created_at`, `updated_at` and the table's columns.
     """
 
-    try:
+    with _tables_tool_errors("lookup table rows", not_found_hint=_TABLE_ID_HINT):
         table_id = _coerce_uuid_arg(table_id, "table_id")
         _, role = await _resolve_workspace_role(workspace_id)
         check_scopes(role, "table:read")
@@ -13279,45 +13963,33 @@ async def lookup_table_rows(
                 limit=limit,
                 cursor=cursor,
             )
-            return CursorPaginatedResponse[TableRowResponse](
-                items=[TableRowResponse.model_validate(row) for row in page.items],
-                next_cursor=page.next_cursor,
-                prev_cursor=page.prev_cursor,
-                has_more=page.has_more,
-                has_previous=page.has_previous,
-            )
-    except ValueError as e:
-        raise ToolError(str(e)) from e
-    except Exception as e:
-        logger.error("Failed to lookup table rows", error=str(e))
-        raise ToolError(f"Failed to lookup table rows: {e}") from None
+            return _table_rows_page(page)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def export_csv(
     workspace_id: uuid.UUID,
     table_id: uuid.UUID,
     include_header: bool = True,
     ctx: Context | None = None,
 ) -> CSVExportResponse:
-    """Export table data as a staged download URL.
+    """Export a whole table as a CSV file behind a short-lived `download_url`.
 
-    Args:
-        workspace_id: The workspace ID.
-        table_id: The table ID.
-        include_header: Whether to include a header row (default True).
-
-    Returns file metadata and a staged download URL.
+    Use the row search tools to read rows in the conversation instead. Only
+    for remote `/mcp` clients, not stdio. System columns (`id`, `created_at`,
+    `updated_at`) are omitted, and JSON and multi-select cells are
+    JSON-encoded. Requires `table:read`.
     """
 
-    try:
+    with _tables_tool_errors("export CSV", not_found_hint=_TABLE_ID_HINT):
         table_id = _coerce_uuid_arg(table_id, "table_id")
         _require_remote_mcp_context(ctx, tool_name="export_csv")
         _, role = await _resolve_workspace_role(workspace_id)
         check_scopes(role, "table:read")
         async with TablesService.with_session(role=role) as svc:
             table = await svc.get_table(table_id)
-            relative_path = _build_table_csv_file_name(table.name, table.id)
+            table_name = table.name
+            relative_path = _build_table_csv_file_name(table_name, table.id)
             csv_text = "".join(
                 [
                     chunk
@@ -13325,10 +13997,6 @@ async def export_csv(
                         table, include_header=include_header
                     )
                 ]
-            )
-            result_payload = _build_csv_export_payload(
-                table=table,
-                relative_path=relative_path,
             )
 
         artifact_id = uuid.uuid4()
@@ -13349,84 +14017,88 @@ async def export_csv(
             expiry=_mcp_file_transfer_ttl_seconds(),
             override_content_type="text/csv",
         )
-        result_payload = result_payload.model_copy(
-            update={
-                "download_url": download_url,
-                "expires_at": expires_at.isoformat(),
-                "transport": _get_context_transport(ctx),
-            }
+        return CSVExportResponse(
+            table_id=table_id,
+            name=table_name,
+            suggested_relative_path=relative_path,
+            download_url=download_url,
+            expires_at=expires_at.isoformat(),
+            transport=_get_context_transport(ctx),
         )
-        return result_payload
-    except ToolError:
-        raise
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except ValueError as e:
-        raise ToolError(str(e)) from e
-    except Exception as e:
-        logger.error("Failed to export CSV", error=str(e))
-        raise ToolError(f"Failed to export CSV: {e}") from None
 
 
-@mcp.tool()
+async def _set_table_column_index(
+    workspace_id: uuid.UUID,
+    table_id: uuid.UUID,
+    column_id: uuid.UUID,
+    *,
+    is_index: bool,
+) -> TableColumnIndexResponse:
+    table_id = _coerce_uuid_arg(table_id, "table_id")
+    column_id = _coerce_uuid_arg(column_id, "column_id")
+    _, role = await _resolve_workspace_role(workspace_id)
+    async with TablesService.with_session(role=role) as svc:
+        column = await svc.get_column(table_id, column_id)
+        await svc.update_column(column, TableColumnUpdate(is_index=is_index))
+        return TableColumnIndexResponse(
+            column_id=column_id, column=column.name, is_index=is_index
+        )
+
+
+_TableColumnId = Annotated[
+    uuid.UUID, Field(description="Column `id` from `get_table`.")
+]
+
+
+@mcp.tool(annotations=_IDEMPOTENT)
 async def create_column_index(
     workspace_id: uuid.UUID,
     table_id: uuid.UUID,
-    column_id: uuid.UUID,
-) -> dict[str, str]:
-    """Create a unique index on a table column. Only one unique index per table is allowed."""
+    column_id: _TableColumnId,
+) -> TableColumnIndexResponse:
+    """Create a unique index on a table column, which `insert_table_rows` upserts on.
 
-    try:
-        table_id = _coerce_uuid_arg(table_id, "table_id")
-        column_id = _coerce_uuid_arg(column_id, "column_id")
-        _, role = await _resolve_workspace_role(workspace_id)
-        async with TablesService.with_session(role=role) as svc:
-            column = await svc.get_column(table_id, column_id)
-            await svc.update_column(column, TableColumnUpdate(is_index=True))
-            return {"status": "ok", "column": column.name}
-    except ToolError:
-        raise
-    except ValueError as e:
-        raise ToolError(str(e)) from e
-    except Exception as e:
-        logger.error("Failed to create column index", error=str(e))
-        raise ToolError(f"Failed to create column index: {e}") from None
+    A table can have one unique index, and the column's existing values must
+    be unique. Requires `table:update`.
+    """
+
+    with _tables_tool_errors("create column index", not_found_hint=_TABLE_COLUMN_HINT):
+        return await _set_table_column_index(
+            workspace_id, table_id, column_id, is_index=True
+        )
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def drop_column_index(
     workspace_id: uuid.UUID,
     table_id: uuid.UUID,
-    column_id: uuid.UUID,
-) -> dict[str, str]:
-    """Drop the unique index on a table column."""
+    column_id: _TableColumnId,
+) -> TableColumnIndexResponse:
+    """Drop the unique index on a table column; the column and its values stay.
 
-    try:
-        table_id = _coerce_uuid_arg(table_id, "table_id")
-        column_id = _coerce_uuid_arg(column_id, "column_id")
-        _, role = await _resolve_workspace_role(workspace_id)
-        async with TablesService.with_session(role=role) as svc:
-            column = await svc.get_column(table_id, column_id)
-            await svc.update_column(column, TableColumnUpdate(is_index=False))
-            return {"status": "ok", "column": column.name}
-    except ToolError:
-        raise
-    except ValueError as e:
-        raise ToolError(str(e)) from e
-    except Exception as e:
-        logger.error("Failed to drop column index", error=str(e))
-        raise ToolError(f"Failed to drop column index: {e}") from None
+    Upserts with `insert_table_rows` then fail until `create_column_index`
+    is called again. Requires `table:update`.
+    """
+
+    with _tables_tool_errors("drop column index", not_found_hint=_TABLE_COLUMN_HINT):
+        return await _set_table_column_index(
+            workspace_id, table_id, column_id, is_index=False
+        )
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_variables(
     workspace_id: uuid.UUID,
     environment: str = DEFAULT_SECRETS_ENVIRONMENT,
     limit: int = config.TRACECAT__LIMIT_DEFAULT,
     cursor: str | None = None,
 ) -> MCPPaginatedResponse[VariableSummaryResponse]:
-    """List workspace variables."""
+    """List one environment's workspace variables with their key names only.
+
+    Variables hold non-secret configuration that workflows read as
+    `${{ VARS.<name>.<key> }}`. Call `get_variable` for the values. Requires
+    `variable:read`.
+    """
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -13464,22 +14136,81 @@ async def list_variables(
         raise ToolError(f"Failed to list variables: {e}") from None
 
 
-@mcp.tool()
-async def get_content_pack_status(workspace_id: uuid.UUID) -> ContentPackRead:
-    """Get the built-in SOC content pack's status for a workspace.
+# The per-resource lists carry the full `ContentPackRead` entries as free-form
+# objects: declaring their nested backend types costs about 6,000 characters of
+# output schema, so the fields a caller acts on are named in the field
+# descriptions instead. (A comment, not a docstring, to stay out of the schema.)
+class MCPContentPackStatus(BaseModel):
+    version: str
+    categories: list[CategoryRead]
+    connections: list[dict[str, Any]] = Field(
+        description="Per vendor: `id`, `name`, `category`, `status` "
+        "(`connected`|`incomplete`|`not_connected`), `auth` alternatives "
+        "(`id`, `kind` `secret`|`oauth`, `secret`, `keys`, `provider_id`, "
+        "`satisfied`, `missing_keys`), `settings_variable`, `settings` "
+        "(`key`, `required`, `is_set`), `unlocks_skills`, `unlocks_workflows`, "
+        "`last_test`."
+    )
+    skills: list[dict[str, Any]] = Field(
+        description="`slug`, `category`, `connection`, `tools`, `active`."
+    )
+    agents: list[dict[str, Any]] = Field(
+        description="`slug`, `installed`, `ready`, `needs_model`, "
+        "`missing_slots`, `slots` (`category`, `required`, `active_skills`, "
+        "`connections` that can fill it)."
+    )
+    workflows: list[dict[str, Any]] = Field(
+        description="`alias`, `installed`, `active`, `ready`, `online`, "
+        "`requires`, `missing_connections`, `writes_tables`, `schedules` "
+        "(`id`, `status`, `cron`, `every_seconds`)."
+    )
+    tables: list[dict[str, Any]] = Field(
+        description="`name`, `columns`, `filled_by` (workflows)."
+    )
+    model: ModelStatusRead
+    install: InstallStatusRead
 
-    Returns every connection (with separate configured status and advisory
-    `last_test` result), skill, agent, workflow (with schedule state and
-    readiness), and table in the content pack, whether the default model is
-    usable, and install status including deployed version and managed-rollout
-    ownership. Refused unless the built-in content pack is enabled
-    (single-tenant with the `builtin-content-pack` feature flag).
+
+class MCPContentPackInstallResult(BaseModel):
+    version: str
+    install: InstallStatusRead
+
+
+def _content_pack_status(status: ContentPackRead) -> MCPContentPackStatus:
+    def dump(items: Sequence[BaseModel]) -> list[dict[str, Any]]:
+        return [item.model_dump(mode="json") for item in items]
+
+    return MCPContentPackStatus(
+        version=status.version,
+        categories=status.categories,
+        connections=dump(status.connections),
+        skills=dump(status.skills),
+        agents=dump(status.agents),
+        workflows=dump(status.workflows),
+        tables=dump(status.tables),
+        model=status.model,
+        install=status.install,
+    )
+
+
+@mcp.tool(annotations=_READ_ONLY)
+async def get_content_pack_status(workspace_id: uuid.UUID) -> MCPContentPackStatus:
+    """Get the built-in SOC content pack's status: what is connected, installed and ready.
+
+    Use it to find which vendor connections still need credentials (in the
+    `default` environment; `status` is separate from the advisory
+    `last_test`), which built-in agents and workflows are ready, and the IDs
+    of installed resources (`install.*_ids`, keyed by slug, alias or name).
+    `install.installed_version` is the lowest deployed pack version and
+    `has_managed_target` marks a workspace owned by managed rollouts.
+    Requires `agent:read`; refused unless the built-in content pack is
+    enabled (single-tenant with the `builtin-content-pack` feature flag).
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         check_scopes(role, "agent:read")
         async with ContentPackService.with_session(role=role) as svc:
-            return await svc.get_status()
+            return _content_pack_status(await svc.get_status())
     except ScopeDeniedError as e:
         required = ", ".join(e.required_scopes)
         raise ToolError(f"Missing required scope: {required}") from e
@@ -13490,20 +14221,24 @@ async def get_content_pack_status(workspace_id: uuid.UUID) -> ContentPackRead:
         raise ToolError(f"Failed to get content pack status: {e}") from None
 
 
-@mcp.tool()
-async def install_content_pack(workspace_id: uuid.UUID) -> ContentPackRead:
-    """Install or upgrade the built-in SOC content pack as Tracecat-managed resources.
+@mcp.tool(annotations=_IDEMPOTENT)
+async def install_content_pack(
+    workspace_id: uuid.UUID,
+) -> MCPContentPackInstallResult:
+    """Install or upgrade the built-in SOC content pack and return the installed resource IDs.
 
-    Single-tenant (OSS) deployments with the `builtin-content-pack` feature
-    flag only; refuses workspaces owned by managed rollouts. Installs built-in skills, agents, workflows (with paused default
-    schedules), and tables atomically as managed resources, upgrades pack-owned
-    rows when a newer pack version ships (while preserving customer-added skill
-    bindings and user-enabled schedules), and blocks with zero writes on name
-    collisions with non-pack resources. Those deployments also apply the pack
-    on API startup. Built-in agents inherit the workspace/organization
-    default model at run time. Needs ``agent:create``, ``agent:update``,
-    ``table:create``, ``table:update``, ``workflow:create``, ``workflow:update``,
-    ``schedule:create``, and ``schedule:update``.
+    Creates the built-in skills, agents, workflows (default schedules start
+    paused) and tables atomically as Tracecat-managed resources. Running it
+    again upgrades pack-owned rows to a newer pack version and keeps
+    customer-added skill bindings and user-enabled schedules. A name collision
+    with a non-pack resource fails with nothing written. Built-in agents use
+    the workspace or organization default model at run time. Single-tenant
+    deployments with the `builtin-content-pack` feature flag only (they also
+    apply the pack on API startup); refuses workspaces owned by managed
+    rollouts. Call `get_content_pack_status` afterwards for what is ready.
+    Requires `agent:create`, `agent:update`, `table:create`,
+    `table:update`, `workflow:create`, `workflow:update`, `schedule:create`
+    and `schedule:update`.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -13519,7 +14254,10 @@ async def install_content_pack(workspace_id: uuid.UUID) -> ContentPackRead:
             "schedule:update",
         )
         async with ContentPackService.with_session(role=role) as svc:
-            return await svc.install()
+            status = await svc.install()
+        return MCPContentPackInstallResult(
+            version=status.version, install=status.install
+        )
     except ScopeDeniedError as e:
         required = ", ".join(e.required_scopes)
         raise ToolError(f"Missing required scope: {required}") from e
@@ -13535,30 +14273,57 @@ async def install_content_pack(workspace_id: uuid.UUID) -> ContentPackRead:
         raise ToolError(f"Failed to install content pack: {e}") from None
 
 
-@mcp.tool()
+class MCPConnectionTestResult(BaseModel):
+    outcome: ConnectionTestOutcome
+    definitive_auth_failure: bool
+    http_status: int | None
+    message: str
+    tested_at: datetime
+
+
+@mcp.tool(annotations=_EXECUTES)
 async def test_content_pack_connection(
     workspace_id: uuid.UUID,
-    connection_id: str,
-    auth_id: str | None = None,
-    persist: bool = True,
-) -> ConnectionTestRead:
-    """Run one advisory read-only connection test for a built-in vendor.
+    connection_id: Annotated[
+        str,
+        Field(description="A `connections[].id` from `get_content_pack_status`."),
+    ],
+    auth_id: Annotated[
+        str | None,
+        Field(
+            description="The connection's `auth[].id` to test; omit to let "
+            "Tracecat pick a complete one."
+        ),
+    ] = None,
+    persist: Annotated[
+        bool,
+        Field(description="Record the result as the connection's `last_test`."),
+    ] = True,
+) -> MCPConnectionTestResult:
+    """Check that a content pack connection's saved credentials work against the vendor.
 
-    Executes one cheap read-only (or OAuth2 token-exchange) probe against the
-    vendor using the workspace's saved default-environment credentials and
-    settings. Tests are strictly advisory and never change whether a connection
-    is configured or whether built-in skills, agents, or workflows are ready.
-    When `persist` is true (default), records the result as `last_test` on
-    the workspace; set `persist=False` for a non-persisted check. Credential
-    values are never returned. Refused unless the built-in content pack is
-    enabled (single-tenant with the `builtin-content-pack` feature flag).
+    Sends one cheap read-only request (or an OAuth2 token exchange) to the
+    vendor using the credentials and settings saved in the `default`
+    environment. The result is advisory: it never changes a connection's
+    `status` or whether skills, agents or workflows are ready. `outcome`
+    `not_configured` means nothing usable is saved yet;
+    `definitive_auth_failure` means the vendor rejected the credentials
+    rather than failing for another reason. Requires `secret:update` and
+    `variable:update`; refused unless the built-in content pack is enabled.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         check_scopes(role, "secret:update", "variable:update")
         request = ConnectionTestRequest(auth_id=auth_id, persist=persist)
         async with ContentPackService.with_session(role=role) as svc:
-            return await svc.test_connection(connection_id, request)
+            result = await svc.test_connection(connection_id, request)
+        return MCPConnectionTestResult(
+            outcome=result.outcome,
+            definitive_auth_failure=result.definitive_auth_failure,
+            http_status=result.http_status,
+            message=result.message,
+            tested_at=result.tested_at,
+        )
     except ScopeDeniedError as e:
         required = ", ".join(e.required_scopes)
         raise ToolError(f"Missing required scope: {required}") from e
@@ -13587,16 +14352,20 @@ def _variable_response(
         environment=variable.environment,
         keys=sorted(variable.values.keys()),
         values=variable.values if include_values else {},
+        tags=variable.tags,
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def get_variable(
     workspace_id: uuid.UUID,
     variable_name: str,
     environment: str = DEFAULT_SECRETS_ENVIRONMENT,
 ) -> VariableResponse:
-    """Get a workspace variable."""
+    """Get a workspace variable with its values and tags, by name.
+
+    Requires `variable:read`; the read is audited.
+    """
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -13609,6 +14378,11 @@ async def get_variable(
     except ScopeDeniedError as e:
         required = ", ".join(e.required_scopes)
         raise ToolError(f"Missing required scope: {required}") from e
+    except TracecatNotFoundError:
+        raise ToolError(
+            f"Variable {variable_name!r} not found in environment {environment!r}; "
+            "call list_variables for the names that exist"
+        ) from None
     except ValueError as e:
         raise ToolError(str(e)) from e
     except Exception as e:
@@ -13616,30 +14390,29 @@ async def get_variable(
         raise ToolError(f"Failed to get variable: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ADDITIVE)
 async def create_variable(
     workspace_id: uuid.UUID,
-    name: str,
-    values: dict[str, Any],
+    name: Annotated[
+        str,
+        Field(
+            description="Lowercase letters, digits and underscores; workflows read it as "
+            "`${{ VARS.<name>.<key> }}`."
+        ),
+    ],
+    values: Annotated[
+        dict[str, Any],
+        Field(description="At least one key; values may be any JSON."),
+    ],
     description: str | None = None,
     environment: str = DEFAULT_SECRETS_ENVIRONMENT,
     tags: dict[str, str] | None = None,
 ) -> VariableResponse:
-    """Create a workspace variable.
+    """Create a workspace variable for non-secret configuration.
 
-    Variable values are not encrypted. Do not put credentials or other
-    sensitive values in variables; use workspace secrets instead.
-
-    Args:
-        workspace_id: The workspace ID.
-        name: Variable name, referenced in workflows as `${{ VARS.<name>.<key> }}`.
-        values: Key/value pairs for the variable. Must contain at least one key.
-        description: Optional description.
-        environment: Variable environment.
-        tags: Optional string tags.
-
-    Returns the created variable. `values` is empty unless the caller has
-    `variable:read`.
+    Values are stored unencrypted, so never put credentials in a variable;
+    those belong in workspace secrets. Requires `variable:create`. The
+    returned `values` is empty unless the caller also has `variable:read`.
     """
 
     try:
@@ -13663,7 +14436,8 @@ async def create_variable(
         raise ToolError(f"Missing required scope: {required}") from e
     except IntegrityError:
         raise ToolError(
-            f"Variable {name!r} already exists in environment {environment!r}"
+            f"Variable {name!r} already exists in environment {environment!r}; "
+            "use update_variable to change it"
         ) from None
     except ValueError as e:
         raise ToolError(str(e)) from e
@@ -13672,33 +14446,31 @@ async def create_variable(
         raise ToolError(f"Failed to create variable: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def update_variable(
     workspace_id: uuid.UUID,
-    variable_name: str,
-    environment: str = DEFAULT_SECRETS_ENVIRONMENT,
+    variable_name: Annotated[str, Field(description="Current name.")],
+    environment: Annotated[
+        str, Field(description="Environment the variable is in now.")
+    ] = DEFAULT_SECRETS_ENVIRONMENT,
     new_name: str | None = None,
     description: str | None = None,
-    values: dict[str, Any] | None = None,
-    tags: dict[str, str] | None = None,
-    new_environment: str | None = None,
+    values: Annotated[
+        dict[str, Any] | None,
+        Field(description="Replaces every key; needs at least one."),
+    ] = None,
+    tags: Annotated[
+        dict[str, str] | None, Field(description="Replaces all tags.")
+    ] = None,
+    new_environment: Annotated[
+        str | None, Field(description="Moves the variable to this environment.")
+    ] = None,
 ) -> VariableResponse:
-    """Update a workspace variable.
+    """Update a workspace variable; omitted fields stay unchanged.
 
-    Omitted fields are left unchanged. `values` replaces the full key set, so
-    call `get_variable` first and send every key you want to keep.
-
-    Args:
-        workspace_id: The workspace ID.
-        variable_name: Current variable name.
-        environment: Current variable environment.
-        new_name: Optional new name.
-        description: Optional new description.
-        values: Optional replacement key/value pairs. Must contain at least one key.
-        tags: Optional replacement string tags.
-        new_environment: Optional new environment.
-
-    Returns the updated variable, including its values.
+    `values` replaces the whole key set, so call `get_variable` first and
+    send every key you want to keep. Renaming breaks workflows that still
+    reference `${{ VARS.<old name>... }}`. Requires `variable:update`.
     """
 
     try:
@@ -13715,7 +14487,10 @@ async def update_variable(
             **{key: value for key, value in updates.items() if value is not None}
         )
         if not params.model_fields_set:
-            raise ToolError("No fields to update")
+            raise ToolError(
+                "No fields to update; pass at least one of new_name, description, "
+                "values, tags or new_environment"
+            )
         async with VariablesService.with_session(role=role) as svc:
             variable = await svc.get_variable_by_name(
                 variable_name, environment=environment
@@ -13730,11 +14505,13 @@ async def update_variable(
         raise ToolError(f"Missing required scope: {required}") from e
     except TracecatNotFoundError:
         raise ToolError(
-            f"Variable {variable_name!r} not found in environment {environment!r}"
+            f"Variable {variable_name!r} not found in environment {environment!r}; "
+            "call list_variables for the names that exist"
         ) from None
     except IntegrityError:
         raise ToolError(
-            "A variable with that name already exists in the target environment"
+            "A variable with that name already exists in the target environment; "
+            "choose another new_name or new_environment"
         ) from None
     except ValueError as e:
         raise ToolError(str(e)) from e
@@ -13743,23 +14520,16 @@ async def update_variable(
         raise ToolError(f"Failed to update variable: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_DESTRUCTIVE)
 async def delete_variable(
     workspace_id: uuid.UUID,
     variable_name: str,
     environment: str = DEFAULT_SECRETS_ENVIRONMENT,
 ) -> MCPMessageResponse:
-    """Delete a workspace variable.
+    """Permanently delete a workspace variable from one environment.
 
-    Workflows that still reference `${{ VARS.<name>... }}` will fail to
-    resolve it after deletion.
-
-    Args:
-        workspace_id: The workspace ID.
-        variable_name: Variable name.
-        environment: Variable environment.
-
-    Returns a confirmation message.
+    Workflows that still reference `${{ VARS.<name>... }}` fail to resolve it
+    afterwards. Requires `variable:delete`.
     """
 
     try:
@@ -13778,7 +14548,8 @@ async def delete_variable(
         raise ToolError(f"Missing required scope: {required}") from e
     except TracecatNotFoundError:
         raise ToolError(
-            f"Variable {variable_name!r} not found in environment {environment!r}"
+            f"Variable {variable_name!r} not found in environment {environment!r}; "
+            "call list_variables for the names that exist"
         ) from None
     except ValueError as e:
         raise ToolError(str(e)) from e
@@ -13787,14 +14558,19 @@ async def delete_variable(
         raise ToolError(f"Failed to delete variable: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_secrets_metadata(
     workspace_id: uuid.UUID,
     environment: str = DEFAULT_SECRETS_ENVIRONMENT,
     limit: int = config.TRACECAT__LIMIT_DEFAULT,
     cursor: str | None = None,
 ) -> MCPPaginatedResponse[SecretMetadataResponse]:
-    """List secret metadata without secret values."""
+    """List one environment's workspace secrets: names, types, key names and tags, never values.
+
+    Use it to check that the secret an action needs exists with the expected
+    keys (workflows read them as `${{ SECRETS.<name>.<KEY> }}`). Secret
+    values cannot be read or written through MCP. Requires `secret:read`.
+    """
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -13840,13 +14616,16 @@ async def list_secrets_metadata(
         raise ToolError(f"Failed to list secrets metadata: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def get_secret_metadata(
     workspace_id: uuid.UUID,
     secret_name: str,
     environment: str = DEFAULT_SECRETS_ENVIRONMENT,
 ) -> SecretMetadataResponse:
-    """Get secret metadata by name without secret values."""
+    """Get one workspace secret's type, key names and tags by name, never its values.
+
+    Requires `secret:read`; the read is audited.
+    """
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -13856,7 +14635,11 @@ async def get_secret_metadata(
                     secret_name, environment=environment
                 )
             except TracecatNotFoundError:
-                raise ToolError(f"Secret {secret_name!r} not found") from None
+                raise ToolError(
+                    f"Secret {secret_name!r} not found in environment "
+                    f"{environment!r}; call list_secrets_metadata for the names "
+                    "that exist"
+                ) from None
             return SecretMetadataResponse(
                 id=secret.id,
                 name=secret.name,
@@ -13877,21 +14660,21 @@ async def get_secret_metadata(
         raise ToolError(f"Failed to get secret metadata: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_mcp_integrations(
     workspace_id: uuid.UUID,
     search: Annotated[
         str | None,
         Field(
-            description=(
-                "Optional case-insensitive substring filter matched against "
-                "`name`, `slug`, and `description`."
-            )
+            description="Case-insensitive substring of `name`, `slug` or `description`."
         ),
     ] = None,
 ) -> list[IntegrationMCPItem]:
-    """List workspace MCP integrations attachable to agent presets via `mcp_integration_ids`.
+    """List the workspace's external MCP server integrations, all in one response.
 
+    Pass an `id` in `mcp_integration_ids` of `create_agent_preset` or
+    `update_agent_preset` to give an agent that server's tools. `timeout` is
+    in seconds; `tunnel_id` is the tunnel the server is reached through.
     Requires `integration:read`.
     """
 
@@ -13925,31 +14708,28 @@ async def list_mcp_integrations(
         raise ToolError(f"Failed to list MCP integrations: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_oauth_providers(
     workspace_id: uuid.UUID,
     search: Annotated[
         str | None,
         Field(
-            description=(
-                "Optional case-insensitive substring filter matched against "
-                "`provider_id`, `name`, and `description`."
-            )
+            description="Case-insensitive substring of `provider_id`, `name` or "
+            "`description`."
         ),
     ] = None,
     configured_only: Annotated[
         bool,
-        Field(
-            description=(
-                "When true, return only providers whose `integration_status` is "
-                "not `not_configured`."
-            )
-        ),
+        Field(description="Leave out providers that are `not_configured`."),
     ] = False,
 ) -> list[OAuthProviderInventoryItem]:
-    """List workspace OAuth providers and their connection status.
+    """List every OAuth provider (built-in and custom) with its workspace connection status, in one response.
 
-    Requires `integration:read`.
+    Use it to check that the OAuth integration an action needs is
+    `connected` before running it. `integration_status` is workspace-wide:
+    the most advanced state any member reached, per provider and grant type.
+    `configured` has client credentials but no token yet; `reauth_required`
+    needs a user to reconnect in the UI. Requires `integration:read`.
     """
 
     try:
@@ -13960,7 +14740,7 @@ async def list_oauth_providers(
             items = [
                 item
                 for item in items
-                if item.integration_status != IntegrationStatus.NOT_CONFIGURED.value
+                if item.integration_status is not IntegrationStatus.NOT_CONFIGURED
             ]
         if search is not None:
             search_norm = search.strip().lower()
@@ -13988,40 +14768,28 @@ async def list_oauth_providers(
         raise ToolError(f"Failed to list OAuth providers: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_agent_models(
     workspace_id: uuid.UUID,
     provider: Annotated[
         str | None,
-        Field(
-            description=(
-                "Optional case-insensitive provider filter (e.g. 'anthropic', "
-                "'openai', 'bedrock', 'google')."
-            )
-        ),
+        Field(description="Exact provider, case-insensitive, e.g. 'anthropic'."),
     ] = None,
     search: Annotated[
         str | None,
         Field(
             description=(
-                "Optional case-insensitive substring filter matched against "
-                "`model_name` and `model_provider`."
+                "Case-insensitive substring of `model_name` or `model_provider`."
             )
         ),
     ] = None,
 ) -> MCPAgentModelListResponse:
-    """List LLM models enabled for a workspace, along with its default model.
+    """List the LLM models a workspace may use in agent presets and AI actions.
 
-    Returns every model the workspace is allowed to use in agent presets and
-    AI workflow actions, with `model_provider`, `model_name`, `is_default`,
-    `reasoning_levels`, `default_reasoning_level`, `context_window_warning`,
-    and `lifecycle`, plus `default_model`, `has_org_default`, and
-    `workspace_subset_disabled`.
-
-    Pass `model_name` and `model_provider` from an item in `items` to
-    `create_agent_preset` or `update_agent_preset`. Requires `agent:read`.
+    Pass an item's `model_name` and `model_provider` to `create_agent_preset`
+    or `update_agent_preset`. `default_model` is the workspace default and
+    ignores the filters. Requires `agent:read`.
     """
-
     try:
         resolved_workspace_id, role = await _resolve_workspace_role(workspace_id)
         async with AgentModelAccessService.with_session(role=role) as access_svc:
@@ -14033,14 +14801,34 @@ async def list_agent_models(
                 model_provider=item.model_provider,
                 model_name=item.model_name,
                 is_default=(default_id is not None and item.id == default_id),
-                reasoning_levels=item.reasoning_levels,
-                default_reasoning_level=item.default_reasoning_level,
-                context_window_warning=item.context_window_warning,
-                lifecycle=item.lifecycle,
+                reasoning_levels=(
+                    [level.value for level in item.reasoning_levels]
+                    if item.reasoning_levels is not None
+                    else None
+                ),
+                default_reasoning_level=item.default_reasoning_level.value,
+                context_window_warning=(
+                    item.context_window_warning.model_dump(mode="json")
+                    if item.context_window_warning is not None
+                    else None
+                ),
+                lifecycle=(
+                    item.lifecycle.model_dump(mode="json")
+                    if item.lifecycle is not None
+                    else None
+                ),
             )
             for item in result.items
         ]
-        default_model = next((item for item in all_items if item.is_default), None)
+        default_item = next((item for item in all_items if item.is_default), None)
+        default_model = (
+            MCPAgentModelRef(
+                model_provider=default_item.model_provider,
+                model_name=default_item.model_name,
+            )
+            if default_item is not None
+            else None
+        )
 
         items = all_items
         if provider is not None:
@@ -14078,77 +14866,184 @@ async def list_agent_models(
         raise ToolError(f"Failed to list agent models: {e}") from None
 
 
-@mcp.tool()
+_PRESET_USE_IN_CHAT_DESCRIPTION = (
+    "Make the preset selectable in workspace chat. Set only when the user "
+    "explicitly asks."
+)
+_PRESET_OUTPUT_TYPE_DESCRIPTION = (
+    "Structured output: 'str', 'int', 'float', 'bool', a 'list[...]' of one, "
+    "or a JSON Schema object. Omit unless the user asks for structured output."
+)
+_PRESET_ACTIONS_DESCRIPTION = (
+    "Registry actions the agent may call (see `list_actions`)."
+)
+_PRESET_NAMESPACES_DESCRIPTION = "Action-name prefixes, e.g. 'tools.slack'."
+_PRESET_TOOL_APPROVALS_DESCRIPTION = (
+    "Tool name -> whether each call needs human approval."
+)
+_PRESET_TOOL_TUNNELS_DESCRIPTION = (
+    "Action name -> workspace tunnel name (see `list_tunnels`), for actions "
+    "that reach private hosts."
+)
+_PRESET_MCP_INTEGRATION_IDS_DESCRIPTION = "IDs from `list_mcp_integrations`."
+_PRESET_REASONING_EFFORT_DESCRIPTION = (
+    "Runs as the nearest lower level the model supports. Create default: medium."
+)
+_PRESET_SKILLS_DESCRIPTION = (
+    "Published skills as `{skill_id}` (see `list_skills`). The latest "
+    "published version always runs."
+)
+_PRESET_SUBAGENTS_DESCRIPTION = (
+    "Presets to delegate to, as `{preset, name?, description?, max_turns?, "
+    "preset_version?}`: `preset` is the child slug, `name` its alias. Omit "
+    "`preset_version` (latest runs) unless the user asks to pin one. A child "
+    "cannot have subagents of its own."
+)
+_PRESET_RESOURCE_BINDINGS_DESCRIPTION = (
+    "Tables and cases the agent gets pinned tools for, as `{kind: table|case, "
+    "resource_id, access: read|write}` (see `list_tables`, `search_cases`). "
+    "Needs `table:read`/`case:read`, plus `:update` for write."
+)
+_PRESET_NOT_FOUND_HINT = "Call list_agent_presets for valid slugs."
+
+# Nested preset values are declared as plain objects because their typed
+# schemas inline thousands of characters into each tool schema. Inputs are
+# still validated by the service schemas before anything is written, and
+# outputs are dumped from the backend read schemas.
+type _PresetObject = dict[str, Any]
+_ATTACHED_SUBAGENTS_ADAPTER: TypeAdapter[list[AttachedSubagentRef]] = TypeAdapter(
+    list[AttachedSubagentRef]
+)
+# Resolved keys `get_agent_preset` returns that the write schemas reject.
+_PRESET_SUBAGENT_READ_ONLY_KEYS = frozenset({"preset_id", "preset_version_id"})
+_PRESET_RESOURCE_BINDING_READ_ONLY_KEYS = frozenset({"name", "tools"})
+
+
+def _preset_writable_entries(
+    entries: list[_PresetObject] | None, read_only_keys: frozenset[str]
+) -> list[_PresetObject] | None:
+    """Drop read-only keys so `get_agent_preset` entries can be sent back."""
+    if entries is None:
+        return None
+    return [
+        {key: value for key, value in entry.items() if key not in read_only_keys}
+        for entry in entries
+    ]
+
+
+class AgentPresetWriteResponse(BaseModel):
+    """Identifiers and resolved model of a created or updated agent preset."""
+
+    id: uuid.UUID
+    slug: str
+    name: str
+    current_version_id: uuid.UUID | None
+    inherit_default_model: bool
+    model_provider: str | None
+    model_name: str | None
+    reasoning_effort: str | None
+    context_window_warning: str | None
+
+
+def _agent_preset_write_response(preset: AgentPresetRead) -> AgentPresetWriteResponse:
+    warning = preset.context_window_warning
+    return AgentPresetWriteResponse(
+        id=preset.id,
+        slug=preset.slug,
+        name=preset.name,
+        current_version_id=preset.current_version_id,
+        inherit_default_model=preset.inherit_default_model,
+        model_provider=preset.model_provider,
+        model_name=preset.model_name,
+        reasoning_effort=(
+            preset.reasoning_effort.value
+            if preset.reasoning_effort is not None
+            else None
+        ),
+        context_window_warning=warning.message if warning is not None else None,
+    )
+
+
+@mcp.tool(annotations=_ADDITIVE)
 async def create_agent_preset(
     workspace_id: uuid.UUID,
     name: str,
-    slug: str | None = None,
+    slug: Annotated[
+        str | None, Field(description="Defaults to a slug derived from `name`.")
+    ] = None,
     description: str | None = None,
     use_in_chat: Annotated[
         bool | None, Field(description=_PRESET_USE_IN_CHAT_DESCRIPTION)
     ] = None,
-    instructions: str | None = None,
+    instructions: Annotated[str | None, Field(description="System prompt.")] = None,
     inherit_default_model: Annotated[
         bool | None,
         Field(
             description=(
-                "When true, the preset has no model of its own and resolves the "
-                "workspace/organization default model at run time. Cannot be "
-                "combined with model_name, model_provider, or base_url. Needs "
-                "the builtin-content-pack feature flag."
+                "Resolve the workspace/organization default model at run time "
+                "instead of storing one. Excludes model_name, model_provider, "
+                "and base_url. Needs the builtin-content-pack feature flag."
             )
         ),
     ] = None,
-    model_name: str | None = None,
+    model_name: Annotated[
+        str | None,
+        Field(
+            description=(
+                "From `list_agent_models`, with `model_provider`. Omit both to "
+                "store the current default model."
+            )
+        ),
+    ] = None,
     model_provider: str | None = None,
     base_url: str | None = None,
     output_type: Annotated[
-        OutputType | None, Field(description=_PRESET_OUTPUT_TYPE_DESCRIPTION)
+        str | _PresetObject | None,
+        Field(description=_PRESET_OUTPUT_TYPE_DESCRIPTION),
     ] = None,
-    actions: list[str] | None = None,
-    namespaces: list[str] | None = None,
-    tool_approvals: dict[str, bool] | None = None,
+    actions: Annotated[
+        list[str] | None, Field(description=_PRESET_ACTIONS_DESCRIPTION)
+    ] = None,
+    namespaces: Annotated[
+        list[str] | None, Field(description=_PRESET_NAMESPACES_DESCRIPTION)
+    ] = None,
+    tool_approvals: Annotated[
+        dict[str, bool] | None, Field(description=_PRESET_TOOL_APPROVALS_DESCRIPTION)
+    ] = None,
     tool_tunnels: Annotated[
         dict[str, str] | None, Field(description=_PRESET_TOOL_TUNNELS_DESCRIPTION)
     ] = None,
-    mcp_integration_ids: list[str] | None = None,
-    retries: int | None = None,
+    mcp_integration_ids: Annotated[
+        list[str] | None, Field(description=_PRESET_MCP_INTEGRATION_IDS_DESCRIPTION)
+    ] = None,
+    retries: Annotated[
+        int | None, Field(description="Model request retries; create default 3.")
+    ] = None,
     reasoning_effort: Annotated[
         ReasoningLevel | None,
         Field(description=_PRESET_REASONING_EFFORT_DESCRIPTION),
     ] = None,
     enable_internet_access: bool | None = None,
-    skills: list[AgentPresetSkillBindingBase] | None = None,
-    subagents: list[AttachedSubagentRef] | None = None,
+    skills: Annotated[
+        list[_PresetObject] | None,
+        Field(description=_PRESET_SKILLS_DESCRIPTION),
+    ] = None,
+    subagents: Annotated[
+        list[_PresetObject] | None,
+        Field(description=_PRESET_SUBAGENTS_DESCRIPTION),
+    ] = None,
     resource_bindings: Annotated[
-        list[ResourceBinding] | None,
+        list[_PresetObject] | None,
         Field(description=_PRESET_RESOURCE_BINDINGS_DESCRIPTION),
     ] = None,
-) -> AgentPresetRead:
-    """Create an agent preset in the selected workspace.
+) -> AgentPresetWriteResponse:
+    """Create an agent preset: a saved agent with a model, instructions, and tools.
 
-    Use `skills` to attach published skills. Each binding contains `skill_id`
-    only; the preset always runs each skill's latest published version, so
-    there is no version to pin.
-
-    Attach tools via `actions`, `mcp_integration_ids`, or a skill's
-    `metadata.tools`.
-
-    Use `subagents` to attach other presets as subagents. Each ref contains
-    `preset` (the child preset slug) and optional `name` (runtime alias),
-    `description`, and `max_turns`. Always omit `preset_version` so the
-    subagent follows the child preset's latest version; set it only when the
-    user explicitly asks to pin a specific version. A child preset cannot have
-    its own subagents, and its tools can require manual approval only when an
-    enabled agent backend supports subagent approvals.
-
-    Use `resource_bindings` to let the agent use specific tables and cases
-    through tools pinned to each one.
-
-    Presets are not available in chat by default. Set `use_in_chat=true` only
-    when the user explicitly asks to enable the preset in chat.
+    Tools come from `actions`, `mcp_integration_ids`, `resource_bindings`, and
+    attached skills. Returns the new preset's identifiers and resolved model;
+    call `get_agent_preset` for the full configuration and `run_agent_preset`
+    to try it. Requires `agent:create`.
     """
-
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         create_data: dict[str, Any]
@@ -14199,9 +15094,19 @@ async def create_agent_preset(
             "reasoning_effort": reasoning_effort,
             "enable_internet_access": enable_internet_access,
             "skills": skills,
-            "resource_bindings": resource_bindings,
+            "resource_bindings": _preset_writable_entries(
+                resource_bindings, _PRESET_RESOURCE_BINDING_READ_ONLY_KEYS
+            ),
             "agents": (
-                AgentSubagentsConfig(subagents=list(subagents))
+                AgentSubagentsConfig(
+                    subagents=list(
+                        _ATTACHED_SUBAGENTS_ADAPTER.validate_python(
+                            _preset_writable_entries(
+                                subagents, _PRESET_SUBAGENT_READ_ONLY_KEYS
+                            )
+                        )
+                    )
+                )
                 if subagents is not None
                 else None
             ),
@@ -14217,7 +15122,7 @@ async def create_agent_preset(
         async with AgentPresetService.with_session(role=role) as svc:
             preset = await svc.create_preset(params)
             preset_read = await svc.build_preset_read(preset)
-        return preset_read
+        return _agent_preset_write_response(preset_read)
     except ToolError:
         raise
     except ValidationError as e:
@@ -14232,97 +15137,92 @@ async def create_agent_preset(
         raise ToolError(f"Failed to create agent preset: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def update_agent_preset(
     workspace_id: uuid.UUID,
     preset_slug: str,
     name: str | None = None,
-    slug: str | None = None,
+    slug: Annotated[str | None, Field(description="New slug.")] = None,
     description: str | None = None,
     use_in_chat: Annotated[
         bool | None, Field(description=_PRESET_USE_IN_CHAT_DESCRIPTION)
     ] = None,
-    instructions: str | None = None,
+    instructions: Annotated[str | None, Field(description="System prompt.")] = None,
     inherit_default_model: Annotated[
         bool | None,
         Field(
             description=(
-                "Set true to clear the preset's explicit model and resolve the "
-                "workspace/organization default at run time, or false with "
-                "model_name and model_provider to pin a specific model. Omit to "
-                "leave unchanged. Switching to true needs the "
-                "builtin-content-pack feature flag."
+                "True drops the stored model and resolves the "
+                "workspace/organization default at run time (needs the "
+                "builtin-content-pack feature flag; excludes model_name, "
+                "model_provider, and base_url). False keeps or sets a stored "
+                "model."
             )
         ),
     ] = None,
-    model_name: str | None = None,
+    model_name: Annotated[
+        str | None,
+        Field(description="From `list_agent_models`; pass with `model_provider`."),
+    ] = None,
     model_provider: str | None = None,
     base_url: str | None = None,
     output_type: Annotated[
-        OutputType | None, Field(description=_PRESET_OUTPUT_TYPE_DESCRIPTION)
+        str | _PresetObject | None,
+        Field(description=_PRESET_OUTPUT_TYPE_DESCRIPTION),
     ] = None,
-    clear_output_type: bool = False,
-    actions: list[str] | None = None,
-    namespaces: list[str] | None = None,
-    tool_approvals: dict[str, bool] | None = None,
+    clear_output_type: Annotated[
+        bool, Field(description="Remove `output_type` so the agent returns text.")
+    ] = False,
+    actions: Annotated[
+        list[str] | None, Field(description=_PRESET_ACTIONS_DESCRIPTION)
+    ] = None,
+    namespaces: Annotated[
+        list[str] | None, Field(description=_PRESET_NAMESPACES_DESCRIPTION)
+    ] = None,
+    tool_approvals: Annotated[
+        dict[str, bool] | None, Field(description=_PRESET_TOOL_APPROVALS_DESCRIPTION)
+    ] = None,
     tool_tunnels: Annotated[
         dict[str, str] | None, Field(description=_PRESET_TOOL_TUNNELS_DESCRIPTION)
     ] = None,
-    mcp_integration_ids: list[str] | None = None,
-    retries: int | None = None,
+    mcp_integration_ids: Annotated[
+        list[str] | None, Field(description=_PRESET_MCP_INTEGRATION_IDS_DESCRIPTION)
+    ] = None,
+    retries: Annotated[
+        int | None, Field(description="Model request retries; create default 3.")
+    ] = None,
     reasoning_effort: Annotated[
         ReasoningLevel | None,
         Field(description=_PRESET_REASONING_EFFORT_DESCRIPTION),
     ] = None,
-    clear_reasoning_effort: bool = False,
+    clear_reasoning_effort: Annotated[
+        bool, Field(description="Reset `reasoning_effort` to the create default.")
+    ] = False,
     enable_internet_access: bool | None = None,
-    skills: list[AgentPresetSkillBindingBase] | None = None,
-    subagents: list[AttachedSubagentRef] | None = None,
+    skills: Annotated[
+        list[_PresetObject] | None,
+        Field(description=_PRESET_SKILLS_DESCRIPTION),
+    ] = None,
+    subagents: Annotated[
+        list[_PresetObject] | None,
+        Field(description=_PRESET_SUBAGENTS_DESCRIPTION),
+    ] = None,
     resource_bindings: Annotated[
-        list[ResourceBinding] | None,
+        list[_PresetObject] | None,
         Field(description=_PRESET_RESOURCE_BINDINGS_DESCRIPTION),
     ] = None,
-) -> AgentPresetRead:
-    """Update an existing agent preset in the selected workspace.
+) -> AgentPresetWriteResponse:
+    """Update an agent preset's configuration, identified by its current slug.
 
-    Use `skills` to replace attached published skills. Each binding contains
-    `skill_id`. Omit `skills` to leave bindings unchanged, or pass an empty list
-    to detach all skills. Attached skills always run at their latest published
-    version, so do not call this after `publish_skill` just to refresh a
-    skill version; only pass `skills` when adding or removing a skill.
-
-    Attach tools via `actions`, `mcp_integration_ids`, or a skill's
-    `metadata.tools`.
-
-    Use `subagents` to replace attached preset-backed subagents. Each ref
-    contains `preset` (the child preset slug) and optional `name` (runtime
-    alias), `description`, and `max_turns`. Always omit `preset_version` so
-    the subagent follows the child preset's latest version; set it only when
-    the user explicitly asks to pin a specific version. When re-sending
-    existing subagents, drop any `preset_version` the user did not ask for.
-    Omit `subagents` to leave them unchanged, or pass an empty list to detach
-    all subagents.
-    A child preset cannot have its own subagents, and its tools can require
-    manual approval only when an enabled agent backend supports subagent
-    approvals.
-
-    Use `resource_bindings` to replace the tables and cases the agent can use.
-    Omit it to leave them unchanged, or pass an empty list to unbind all.
-    Approvals for generated resource tools go in `tool_approvals`, keyed by the
-    exact `name` from `get_agent_preset`'s `resource_bindings[].tools[]` or, for
-    tools from skill-declared resources, `skill_resource_bindings[].tools[]`.
-
-    Set `clear_output_type=true` to remove an existing `output_type` (agent
-    returns plain text). Omitting `output_type` leaves it unchanged.
-
-    Set `clear_reasoning_effort=true` to reset to the default (medium, rounded
-    to the nearest supported level; off for non-reasoning models). Omitting
-    `reasoning_effort` leaves it unchanged.
-
-    Set `use_in_chat` only when the user explicitly asks to enable or disable
-    the preset in chat. Omit it to leave chat availability unchanged.
+    Omitted fields stay unchanged. List and map fields (`actions`,
+    `tool_approvals`, `skills`, `subagents`, `resource_bindings`, ...) replace
+    the stored value; pass an empty one to clear it. When re-sending
+    `subagents`, drop any `preset_version` the user did not ask to pin. No
+    update is needed after `publish_skill`. Approvals for resource and channel
+    tools go in `tool_approvals`, keyed by the tool `name` that
+    `get_agent_preset` reports. Returns the preset's identifiers and resolved
+    model. Requires `agent:update`.
     """
-
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         update_data: dict[str, Any] = {}
@@ -14343,9 +15243,19 @@ async def update_agent_preset(
             "reasoning_effort": reasoning_effort,
             "enable_internet_access": enable_internet_access,
             "skills": skills,
-            "resource_bindings": resource_bindings,
+            "resource_bindings": _preset_writable_entries(
+                resource_bindings, _PRESET_RESOURCE_BINDING_READ_ONLY_KEYS
+            ),
             "agents": (
-                AgentSubagentsConfig(subagents=list(subagents))
+                AgentSubagentsConfig(
+                    subagents=list(
+                        _ATTACHED_SUBAGENTS_ADAPTER.validate_python(
+                            _preset_writable_entries(
+                                subagents, _PRESET_SUBAGENT_READ_ONLY_KEYS
+                            )
+                        )
+                    )
+                )
                 if subagents is not None
                 else None
             ),
@@ -14398,10 +15308,12 @@ async def update_agent_preset(
         async with AgentPresetService.with_session(role=role) as svc:
             preset = await svc.get_preset_by_slug(preset_slug)
             if not preset:
-                raise ToolError(f"Agent preset '{preset_slug}' not found")
+                raise ToolError(
+                    f"Agent preset '{preset_slug}' not found. {_PRESET_NOT_FOUND_HINT}"
+                )
             updated_preset = await svc.update_preset(preset, params)
             updated_preset_read = await svc.build_preset_read(updated_preset)
-        return updated_preset_read
+        return _agent_preset_write_response(updated_preset_read)
     except ToolError:
         raise
     except ValidationError as e:
@@ -14418,27 +15330,26 @@ async def update_agent_preset(
         raise ToolError(f"Failed to update agent preset: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_agent_tree(
     workspace_id: uuid.UUID,
-    path: str = "/",
-    depth: int = 1,
+    path: Annotated[
+        str, Field(description='Folder to list from; "/" is the workspace root.')
+    ] = "/",
+    depth: Annotated[
+        int,
+        Field(description="Folder levels to traverse: 1 is direct children, 0 all."),
+    ] = 1,
     include_presets: bool = True,
     limit: int = config.TRACECAT__LIMIT_DEFAULT,
     cursor: str | None = None,
 ) -> AgentTreeResponse:
-    """List agent folders and presets under a path.
+    """List agent folders and the presets in them, as a flat list under a path.
 
-    Args:
-        workspace_id: The workspace ID.
-        path: Folder path to list from. Use "/" for the workspace root.
-        depth: Number of folder levels to traverse. Use 1 for direct children
-            only. Use 0 for unlimited depth.
-        include_presets: Whether to include presets alongside folders.
-
-    Returns JSON with the normalized root path and a flat list of items.
+    Use this to browse by folder or to see each preset's model and tags; use
+    `list_agent_presets` for a plain slug list. Requires `agent:read` and the
+    agent add-ons entitlement.
     """
-
     try:
         if depth < 0:
             raise ToolError("depth must be >= 0")
@@ -14510,22 +15421,21 @@ async def list_agent_tree(
         raise ToolError(f"Failed to list agent tree: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def create_agent_folder(
     workspace_id: uuid.UUID,
-    path: str,
-    parents: bool = False,
+    path: Annotated[
+        str, Field(description='Absolute folder path, e.g. "/security/triage/".')
+    ],
+    parents: Annotated[
+        bool, Field(description="Also create missing parent folders.")
+    ] = False,
 ) -> AgentFolderCreatedResponse:
-    """Create an agent folder by absolute path.
+    """Create an agent folder for organizing presets; a no-op if it exists.
 
-    Args:
-        workspace_id: The workspace ID.
-        path: Absolute folder path to create, e.g. "/security/triage/".
-        parents: When true, create missing parent folders as needed.
-
-    Returns JSON describing the resulting folder and any created paths.
+    Move presets into it with `move_agent_presets`. Requires `agent:create`
+    and the agent add-ons entitlement.
     """
-
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         normalized_path = _normalize_folder_path_arg(path, allow_root=False)
@@ -14587,24 +15497,19 @@ async def create_agent_folder(
         raise ToolError(f"Failed to create agent folder: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def rename_agent_folder(
     workspace_id: uuid.UUID,
-    path: str,
-    new_name: str,
+    path: Annotated[
+        str, Field(description='Absolute folder path, e.g. "/security/triage/".')
+    ],
+    new_name: Annotated[str, Field(description='A single name without "/".')],
 ) -> FolderOperationResponse:
-    """Rename an agent folder by absolute path.
+    """Rename an agent folder in place; use `move_agent_folder` to re-parent it.
 
-    The folder keeps its position; its path and every descendant path change.
-
-    Args:
-        workspace_id: The workspace ID.
-        path: Absolute folder path, e.g. "/security/triage/".
-        new_name: New folder name. Must not contain "/".
-
-    Returns JSON with the folder ID and its new path.
+    The folder's path and every descendant path change. Requires
+    `agent:update` and the agent add-ons entitlement.
     """
-
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         normalized_path = _normalize_folder_path_arg(path, allow_root=False)
@@ -14636,25 +15541,20 @@ async def rename_agent_folder(
         raise ToolError(f"Failed to rename agent folder: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def move_agent_folder(
     workspace_id: uuid.UUID,
-    path: str,
-    destination_parent_path: str = "/",
+    path: Annotated[
+        str, Field(description='Absolute folder path, e.g. "/security/triage/".')
+    ],
+    destination_parent_path: Annotated[
+        str, Field(description='Existing folder to move under; "/" is the root.')
+    ] = "/",
 ) -> FolderOperationResponse:
-    """Move an agent folder under a new parent path.
+    """Move an agent folder, with its subfolders and presets, under a new parent.
 
-    The folder's subfolders and presets move with it.
-
-    Args:
-        workspace_id: The workspace ID.
-        path: Absolute path of the folder to move, e.g. "/security/triage/".
-        destination_parent_path: Absolute path of the new parent folder, or "/"
-            for the workspace root.
-
-    Returns JSON with the folder ID and its new path.
+    Requires `agent:update` and the agent add-ons entitlement.
     """
-
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         normalized_path = _normalize_folder_path_arg(path, allow_root=False)
@@ -14698,24 +15598,26 @@ async def move_agent_folder(
         raise ToolError(f"Failed to move agent folder: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_DESTRUCTIVE)
 async def delete_agent_folder(
     workspace_id: uuid.UUID,
-    path: str,
-    recursive: bool = False,
+    path: Annotated[
+        str, Field(description='Absolute folder path, e.g. "/security/triage/".')
+    ],
+    recursive: Annotated[
+        bool,
+        Field(
+            description=(
+                "False requires an empty folder. True also deletes subfolders "
+                "and moves their presets to the workspace root."
+            )
+        ),
+    ] = False,
 ) -> FolderDeleteResponse:
-    """Delete an agent folder by absolute path.
+    """Delete an agent folder; presets are never deleted.
 
-    Args:
-        workspace_id: The workspace ID.
-        path: Absolute folder path, e.g. "/security/triage/".
-        recursive: When false, the folder must be empty. When true, subfolders
-            are deleted and their presets move to the workspace root.
-            Presets are never deleted.
-
-    Returns JSON with the deleted folder's ID and path.
+    Requires `agent:delete` and the agent add-ons entitlement.
     """
-
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         normalized_path = _normalize_folder_path_arg(path, allow_root=False)
@@ -14749,27 +15651,23 @@ async def delete_agent_folder(
         raise ToolError(f"Failed to delete agent folder: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def move_agent_presets(
     workspace_id: uuid.UUID,
     preset_slugs: list[str],
-    destination_path: str = "/",
-    dry_run: bool = False,
+    destination_path: Annotated[
+        str, Field(description='Existing folder path; "/" is the workspace root.')
+    ] = "/",
+    dry_run: Annotated[
+        bool, Field(description="Validate and report without moving anything.")
+    ] = False,
 ) -> AgentPresetMoveResponse:
-    """Move agent presets into or out of a folder by preset slug.
+    """Move agent presets into a folder, or out of one to the workspace root.
 
-    This tool is best-effort and non-atomic. If one preset fails to move,
-    the remaining preset moves still proceed.
-
-    Args:
-        workspace_id: The workspace ID.
-        preset_slugs: Agent preset slugs.
-        destination_path: Destination folder path, or "/" for root.
-        dry_run: When true, validate and report the move without mutating state.
-
-    Returns JSON with moved presets and per-preset errors.
+    Best-effort, not atomic: presets that fail are reported in `errors` and
+    the rest still move. Requires `agent:update` and the agent add-ons
+    entitlement.
     """
-
     try:
         if not preset_slugs:
             raise ToolError("preset_slugs must not be empty")
@@ -14886,25 +15784,26 @@ async def move_agent_presets(
         raise ToolError(f"Failed to move agent presets: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_skill_tree(
     workspace_id: uuid.UUID,
-    path: str = "/",
-    depth: int = 1,
-    include_skills: bool = True,
+    path: Annotated[
+        str, Field(description='Folder to list from; "/" is the workspace root.')
+    ] = "/",
+    depth: Annotated[
+        int,
+        Field(description="Folder levels to traverse: 1 is direct children, 0 all."),
+    ] = 1,
+    include_skills: Annotated[
+        bool, Field(description="False returns folders only.")
+    ] = True,
     limit: int = config.TRACECAT__LIMIT_DEFAULT,
     cursor: str | None = None,
 ) -> SkillTreeResponse:
-    """List skill folders and skills under a path.
+    """Browse skill folders and the skills inside them as one flat list.
 
-    Args:
-        workspace_id: The workspace ID.
-        path: Folder path to list from. Use "/" for the workspace root.
-        depth: Number of folder levels to traverse. Use 1 for direct children
-            only. Use 0 for unlimited depth.
-        include_skills: Whether to include skills alongside folders.
-
-    Returns JSON with the normalized root path and a flat list of items.
+    Use this to find a skill by location or to get folder paths for the skill
+    folder tools; use `list_skills` for every skill regardless of folder.
     """
 
     try:
@@ -14928,6 +15827,7 @@ async def list_skill_tree(
                 return None
             return SkillTreeSkillItem(
                 type="skill",
+                skill_id=payload["id"],
                 skill_slug=payload["slug"],
                 name=payload["name"],
                 description=payload.get("description"),
@@ -14980,20 +15880,20 @@ async def list_skill_tree(
         raise ToolError(f"Failed to list skill tree: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def create_skill_folder(
     workspace_id: uuid.UUID,
-    path: str,
-    parents: bool = False,
+    path: Annotated[
+        str, Field(description='Absolute folder path, e.g. "/security/triage/".')
+    ],
+    parents: Annotated[
+        bool, Field(description="Also create missing parent folders.")
+    ] = False,
 ) -> SkillFolderCreatedResponse:
-    """Create a skill folder by absolute path.
+    """Create a folder for organizing skills.
 
-    Args:
-        workspace_id: The workspace ID.
-        path: Absolute folder path to create, e.g. "/security/triage/".
-        parents: When true, create missing parent folders as needed.
-
-    Returns JSON describing the resulting folder and any created paths.
+    An existing folder is returned with `already_existed` true. Put skills in
+    it with `move_skills`.
     """
 
     try:
@@ -15057,22 +15957,18 @@ async def create_skill_folder(
         raise ToolError(f"Failed to create skill folder: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def rename_skill_folder(
     workspace_id: uuid.UUID,
-    path: str,
-    new_name: str,
+    path: Annotated[
+        str, Field(description='Absolute folder path, e.g. "/security/triage/".')
+    ],
+    new_name: Annotated[str, Field(description='A single name without "/".')],
 ) -> FolderOperationResponse:
-    """Rename a skill folder by absolute path.
+    """Rename a skill folder in place.
 
-    The folder keeps its position; its path and every descendant path change.
-
-    Args:
-        workspace_id: The workspace ID.
-        path: Absolute folder path, e.g. "/security/triage/".
-        new_name: New folder name. Must not contain "/".
-
-    Returns JSON with the folder ID and its new path.
+    Its path and every descendant folder path change; use `move_skill_folder`
+    to change the parent instead.
     """
 
     try:
@@ -15106,24 +16002,17 @@ async def rename_skill_folder(
         raise ToolError(f"Failed to rename skill folder: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def move_skill_folder(
     workspace_id: uuid.UUID,
-    path: str,
-    destination_parent_path: str = "/",
+    path: Annotated[
+        str, Field(description='Absolute folder path, e.g. "/security/triage/".')
+    ],
+    destination_parent_path: Annotated[
+        str, Field(description='Existing folder to move under; "/" is the root.')
+    ] = "/",
 ) -> FolderOperationResponse:
-    """Move a skill folder under a new parent path.
-
-    The folder's subfolders and skills move with it.
-
-    Args:
-        workspace_id: The workspace ID.
-        path: Absolute path of the folder to move, e.g. "/security/triage/".
-        destination_parent_path: Absolute path of the new parent folder, or "/"
-            for the workspace root.
-
-    Returns JSON with the folder ID and its new path.
-    """
+    """Move a skill folder, with its subfolders and skills, under a new parent."""
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -15168,23 +16057,21 @@ async def move_skill_folder(
         raise ToolError(f"Failed to move skill folder: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_DESTRUCTIVE)
 async def delete_skill_folder(
     workspace_id: uuid.UUID,
-    path: str,
-    recursive: bool = False,
+    path: Annotated[
+        str, Field(description='Absolute folder path, e.g. "/security/triage/".')
+    ],
+    recursive: Annotated[
+        bool,
+        Field(
+            description="False requires an empty folder. True also deletes "
+            "subfolders and moves their skills to the workspace root."
+        ),
+    ] = False,
 ) -> FolderDeleteResponse:
-    """Delete a skill folder by absolute path.
-
-    Args:
-        workspace_id: The workspace ID.
-        path: Absolute folder path, e.g. "/security/triage/".
-        recursive: When false, the folder must be empty. When true, subfolders
-            are deleted and their skills move to the workspace root.
-            Skills are never deleted.
-
-    Returns JSON with the deleted folder's ID and path.
-    """
+    """Delete a skill folder. Skills are never deleted."""
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -15219,30 +16106,29 @@ async def delete_skill_folder(
         raise ToolError(f"Failed to delete skill folder: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def move_skills(
     workspace_id: uuid.UUID,
-    skill_slugs: list[str],
-    destination_path: str = "/",
-    dry_run: bool = False,
+    skill_slugs: Annotated[
+        list[str],
+        Field(description="`slug` from `list_skills` or `skill_slug` from the tree."),
+    ],
+    destination_path: Annotated[
+        str, Field(description='Existing folder path; "/" is the workspace root.')
+    ] = "/",
+    dry_run: Annotated[
+        bool, Field(description="Validate and report without moving anything.")
+    ] = False,
 ) -> SkillMoveResponse:
-    """Move skills into or out of a folder by skill slug.
+    """Move skills into a folder, or back to the workspace root.
 
-    This tool is best-effort and non-atomic. If one skill fails to move,
-    the remaining skill moves still proceed.
-
-    Args:
-        workspace_id: The workspace ID.
-        skill_slugs: Skill slugs.
-        destination_path: Destination folder path, or "/" for root.
-        dry_run: When true, validate and report the move without mutating state.
-
-    Returns JSON with moved skills and per-skill errors.
+    Not atomic: each skill moves on its own, and failures are listed in
+    `errors` while the others still move. Tracecat-managed skills cannot move.
     """
 
     try:
         if not skill_slugs:
-            raise ToolError("skill_slugs must not be empty")
+            raise ToolError("skill_slugs must list at least one skill slug")
 
         _, role = await _resolve_workspace_role(workspace_id)
         normalized_destination = _normalize_folder_path_arg(destination_path)
@@ -15352,21 +16238,44 @@ async def move_skills(
         raise ToolError(f"Failed to move skills: {e}") from None
 
 
-@mcp.tool()
+class SkillTagItem(BaseModel):
+    # Tag on a skill.
+    id: uuid.UUID
+    name: str
+    ref: str
+    color: str | None = Field(default=None)
+
+
+class SkillSummary(BaseModel):
+    # Skill list item.
+    id: uuid.UUID
+    name: str
+    slug: str
+    description: str | None = Field(default=None)
+    current_version_id: uuid.UUID | None = Field(default=None)
+    folder_id: uuid.UUID | None = Field(default=None)
+    tags: list[SkillTagItem] = Field(default_factory=list)
+    created_at: datetime
+    updated_at: datetime
+
+
+@mcp.tool(annotations=_READ_ONLY)
 async def list_skills(
     workspace_id: uuid.UUID,
     limit: int = config.TRACECAT__LIMIT_DEFAULT,
     cursor: str | None = None,
-) -> CursorPaginatedResponse[SkillReadMinimal]:
-    """List workspace skills with IDs, names, and current published versions.
+) -> MCPPaginatedResponse[SkillSummary]:
+    """List every skill in the workspace, most recently updated first.
 
-    Use this before updating, publishing, or attaching skills to agent presets.
+    Use this to get the `id` that the other skill tools and agent preset
+    `skills` take, and the `slug` that `move_skills` takes. A skill without a
+    `current_version_id` is unpublished and cannot be attached to a preset.
     """
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         async with SkillService.with_session(role=role) as svc:
-            return await svc.list_skills(
+            page = await svc.list_skills(
                 CursorPaginationParams(
                     limit=_normalize_limit(
                         limit,
@@ -15375,6 +16284,31 @@ async def list_skills(
                     ),
                     cursor=cursor,
                 )
+            )
+            return MCPPaginatedResponse[SkillSummary](
+                items=[
+                    SkillSummary(
+                        id=skill.id,
+                        name=skill.name,
+                        slug=skill.slug,
+                        description=skill.description,
+                        current_version_id=skill.current_version_id,
+                        folder_id=skill.folder_id,
+                        tags=[
+                            SkillTagItem(
+                                id=tag.id, name=tag.name, ref=tag.ref, color=tag.color
+                            )
+                            for tag in skill.tags
+                        ],
+                        created_at=skill.created_at,
+                        updated_at=skill.updated_at,
+                    )
+                    for skill in page.items
+                ],
+                next_cursor=page.next_cursor,
+                prev_cursor=page.prev_cursor,
+                has_more=page.has_more,
+                has_previous=page.has_previous,
             )
     except ToolError:
         raise
@@ -15387,25 +16321,76 @@ async def list_skills(
         raise ToolError(f"Failed to list skills: {e}") from None
 
 
-@mcp.tool()
+class SkillFileItem(BaseModel):
+    # File in a skill draft or published version.
+    path: str
+    sha256: str
+    size_bytes: int
+    content_type: str
+
+
+class SkillDraftResponse(BaseModel):
+    # Mutable draft of a skill: its file manifest and publish readiness.
+    skill_id: uuid.UUID
+    skill_name: str
+    draft_revision: int
+    name: str | None = Field(default=None, description="From SKILL.md frontmatter.")
+    description: str | None = Field(default=None)
+    files: list[SkillFileItem] = Field(default_factory=list)
+    resources: dict[str, Any] | None = Field(
+        default=None, description="SKILL.md `metadata.resources`: tables, cases."
+    )
+    is_publishable: bool
+    validation_errors: list[SkillValidationErrorDetail] = Field(default_factory=list)
+
+
+def _skill_draft_response(draft: SkillDraftRead) -> SkillDraftResponse:
+    return SkillDraftResponse(
+        skill_id=draft.skill_id,
+        skill_name=draft.skill_name,
+        draft_revision=draft.draft_revision,
+        name=draft.name,
+        description=draft.description,
+        files=[
+            SkillFileItem(
+                path=file.path,
+                sha256=file.sha256,
+                size_bytes=file.size_bytes,
+                content_type=file.content_type,
+            )
+            for file in draft.files
+        ],
+        resources=draft.resources.model_dump(mode="json")
+        if draft.resources is not None
+        else None,
+        is_publishable=draft.is_publishable,
+        validation_errors=draft.validation_errors,
+    )
+
+
+@mcp.tool(annotations=_READ_ONLY)
 async def get_skill(
     workspace_id: uuid.UUID,
-    skill_id: uuid.UUID,
-    path: str | None = None,
+    skill_id: Annotated[uuid.UUID, Field(description="`id` from `list_skills`.")],
+    path: Annotated[
+        str | None,
+        Field(
+            description="Draft file to read, e.g. `SKILL.md`; omit for the manifest."
+        ),
+    ] = None,
     ctx: Context | None = None,
-) -> SkillDraftRead | SkillDraftFileRead:
-    """Get skill details and the mutable draft manifest, or read one draft file.
+) -> SkillDraftResponse | SkillDraftFileRead:
+    """Get a skill's draft manifest, or read one draft file. Needs `agent:read`.
 
-    Without `path`, return the draft manifest: paths, SHA-256 digests, sizes,
-    `draft_revision`, declared `resources`, `is_publishable`, and
-    `validation_errors`; it never returns file contents. Call this before updating an existing skill to
-    reconcile after a `draft_revision_conflict` and to see what a complete-tree
-    replacement would delete.
+    Without `path`: every file's path, SHA-256 and size, plus `draft_revision`,
+    declared `resources`, `is_publishable` and `validation_errors`, never file
+    contents. Call it before replacing a draft to see what would be removed,
+    and after a `draft_revision_conflict`.
 
-    With `path`, read that one file from the draft. Small UTF-8 text files are
-    returned inline. Other files return a short-lived download URL whose bytes
-    must be fetched to disk with a plain HTTP GET; never inline downloaded bytes
-    into context.
+    With `path`: small UTF-8 text comes back inline (`kind` `inline`). Anything
+    else is a short-lived `download_url`; GET it to disk and never read the
+    bytes into context. Reading a file needs the remote (HTTP) MCP transport.
+    Use `prepare_skill_download` for the whole draft.
     """
 
     if path is None:
@@ -15415,8 +16400,10 @@ async def get_skill(
             async with SkillService.with_session(role=role) as svc:
                 draft = await svc.get_draft(skill_id)
                 if draft is None:
-                    raise ToolError(f"Skill '{skill_id}' not found")
-                return draft
+                    raise ToolError(
+                        f"Skill '{skill_id}' not found; get IDs from `list_skills`"
+                    )
+                return _skill_draft_response(draft)
         except ScopeDeniedError as e:
             required = ", ".join(e.required_scopes)
             raise ToolError(f"Missing required scope: {required}") from e
@@ -15443,7 +16430,10 @@ async def get_skill(
                 url_expiry_seconds=_mcp_file_transfer_ttl_seconds(),
             )
             if draft_file is None:
-                raise ToolError(f"Draft file '{path}' not found for skill '{skill_id}'")
+                raise ToolError(
+                    f"Draft file '{path}' not found for skill '{skill_id}'; call "
+                    "`get_skill` without `path` to list the draft's files"
+                )
             return draft_file
     except ScopeDeniedError as e:
         required = ", ".join(e.required_scopes)
@@ -15461,18 +16451,26 @@ async def get_skill(
         raise ToolError(f"Failed to get skill draft file: {e}") from None
 
 
-@mcp.tool()
+class SkillDownloadResponse(BaseModel):
+    # Short-lived download plan for every file in a skill draft.
+    skill_id: uuid.UUID
+    skill_name: str
+    draft_revision: int
+    files: list[SkillDownloadPreparedFile]
+
+
+@mcp.tool(annotations=_READ_ONLY)
 async def prepare_skill_download(
     workspace_id: uuid.UUID,
-    skill_id: uuid.UUID,
+    skill_id: Annotated[uuid.UUID, Field(description="`id` from `list_skills`.")],
     ctx: Context | None = None,
-) -> SkillDownloadPreparedResponse:
-    """Prepare direct HTTP downloads of the complete mutable skill draft.
+) -> SkillDownloadResponse:
+    """Get short-lived download URLs for every file in a skill's draft.
 
-    Pass the response to the local helper, which streams each file's bytes to
-    disk and verifies its SHA-256 digest. Never fetch these URLs into model
-    context. Use `get_skill` without `path` when only file digests are needed,
-    and use `get_skill` with `path` to read one small text file inline.
+    Use it to copy a whole skill to disk: GET each `download_url` straight to
+    a file and check its SHA-256; never read the bytes into context. Use
+    `get_skill` for digests only or to read one small text file. Needs
+    `agent:read` and the remote (HTTP) MCP transport.
     """
 
     try:
@@ -15485,8 +16483,15 @@ async def prepare_skill_download(
                 url_expiry_seconds=_mcp_file_transfer_ttl_seconds(),
             )
             if prepared is None:
-                raise ToolError(f"Skill '{skill_id}' not found")
-            return prepared
+                raise ToolError(
+                    f"Skill '{skill_id}' not found; get IDs from `list_skills`"
+                )
+            return SkillDownloadResponse(
+                skill_id=prepared.skill_id,
+                skill_name=prepared.skill_name,
+                draft_revision=prepared.draft_revision,
+                files=prepared.files,
+            )
     except ScopeDeniedError as e:
         required = ", ".join(e.required_scopes)
         raise ToolError(f"Missing required scope: {required}") from e
@@ -15503,33 +16508,48 @@ async def prepare_skill_download(
         raise ToolError(f"Failed to prepare skill download: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ADDITIVE)
 async def prepare_skill_upload(
     workspace_id: uuid.UUID,
-    files: list[SkillUploadFileMetadata],
-    skill_id: uuid.UUID | None = None,
-    name: str | None = None,
-    description: str | None = None,
+    files: Annotated[
+        list[SkillUploadFileMetadata],
+        Field(
+            description="Every file of the skill directory, with paths relative "
+            "to its root; must include a root `SKILL.md`."
+        ),
+    ],
+    skill_id: Annotated[
+        uuid.UUID | None,
+        Field(description="Skill whose draft to replace; omit to create a skill."),
+    ] = None,
+    name: Annotated[
+        str | None,
+        Field(
+            description="Required to create: lowercase letters, digits and "
+            "single hyphens, at most 64 characters. Omit with `skill_id`."
+        ),
+    ] = None,
+    description: Annotated[
+        str | None, Field(description="Create only; omit with `skill_id`.")
+    ] = None,
     ctx: Context | None = None,
 ) -> SkillUploadPreparedResponse:
-    """Prepare direct HTTP uploads for a complete local skill directory.
+    """Start creating a skill, or replacing a skill's draft, from local files.
 
-    This is the preferred local-directory upload path. Pass file paths, SHA-256
-    digests, sizes, and content types only; never inline file contents or
-    base64. Omit `skill_id` and provide `name` to create a skill, or provide
-    `skill_id` and omit `name`/`description` to replace an existing draft.
+    Step 1 of 3, the only way to upload skill files. Pass file metadata only,
+    never contents or base64. Then send each file's raw bytes to its
+    `upload_url` with the returned `method` and `headers` before `expires_at`,
+    and call `complete_skill_upload` with the returned `skill_id`,
+    `base_revision`, and each file's `path` and `upload_id`. Creating twice
+    with one `name` makes two skills. Needs `agent:update`, plus `agent:create`
+    to create, and the remote (HTTP) MCP transport.
 
-    Upload every file to its short-lived URL with the returned method and
-    headers, then call `complete_skill_upload` with the returned `skill_id`,
-    `base_revision`, paths, and upload IDs.
-
-    Declare the skill's tools in its SKILL.md frontmatter `metadata.tools`.
-
-    Declare tables and cases in `metadata.resources` as
+    SKILL.md frontmatter: declare the skill's tools in `metadata.tools`, and
+    its tables and cases in `metadata.resources` as
     `{tables: [{name, access}], cases: [{id, access}]}`: tables by name
     (matched in the workspace that runs the skill), cases by UUID (this
-    workspace only), `access` `read` (default) or `write`, and at most 16 of
-    each. No other keys are accepted.
+    workspace only), `access` `read` (default) or `write`, at most 16 of
+    each, no other keys.
     """
 
     try:
@@ -15537,10 +16557,14 @@ async def prepare_skill_upload(
         normalized_paths = _validate_staged_skill_files(files)
         creating = skill_id is None
         if creating and name is None:
-            raise ToolError("name is required when creating a skill")
+            raise ToolError(
+                "name is required when creating a skill; pass skill_id instead "
+                "to replace an existing skill's draft"
+            )
         if not creating and (name is not None or description is not None):
             raise ToolError(
-                "name and description must be omitted when updating an existing skill"
+                "name and description must be omitted when updating an existing "
+                "skill; they are read from the uploaded SKILL.md frontmatter"
             )
 
         _, role = await _resolve_workspace_role(workspace_id)
@@ -15597,7 +16621,6 @@ async def prepare_skill_upload(
         ]
 
         return SkillUploadPreparedResponse(
-            workspace_id=workspace_id,
             skill_id=prepared.skill_id,
             base_revision=prepared.draft_revision,
             created=prepared.created,
@@ -15619,20 +16642,40 @@ async def prepare_skill_upload(
         raise ToolError(f"Failed to prepare skill upload: {e}") from None
 
 
-@mcp.tool()
+class SkillUploadCompletedResponse(BaseModel):
+    # Draft state after a completed skill upload.
+    skill_id: uuid.UUID
+    skill_name: str
+    draft_revision: int
+    file_count: int
+    is_publishable: bool
+    validation_errors: list[SkillValidationErrorDetail] = Field(default_factory=list)
+
+
+@mcp.tool(annotations=_DESTRUCTIVE)
 async def complete_skill_upload(
     workspace_id: uuid.UUID,
-    skill_id: uuid.UUID,
-    base_revision: int,
-    files: list[SkillUploadedFile],
+    skill_id: Annotated[
+        uuid.UUID, Field(description="`skill_id` from `prepare_skill_upload`.")
+    ],
+    base_revision: Annotated[
+        int, Field(description="`base_revision` from `prepare_skill_upload`.")
+    ],
+    files: Annotated[
+        list[SkillUploadedFile],
+        Field(description="Every file's `path` and `upload_id` from the prepare call."),
+    ],
     ctx: Context | None = None,
-) -> SkillDraftRead:
-    """Attach staged uploads and replace a skill draft with the local file set.
+) -> SkillUploadCompletedResponse:
+    """Replace a skill's draft with the files uploaded after `prepare_skill_upload`.
 
-    Call this only after every URL returned by `prepare_skill_upload` has
-    received its raw file bytes. Files absent from this complete set are
-    removed. `base_revision` prevents overwriting a concurrent draft edit.
-    This does not publish the draft.
+    Step 3 of 3: call it once every `upload_url` has received its bytes. The
+    draft becomes exactly `files`; draft files not listed are removed. Fails
+    with `draft_revision_conflict` if the draft changed since the prepare
+    call. Does not publish: when `is_publishable` is true call `publish_skill`,
+    otherwise fix `validation_errors` and upload again. `get_skill` returns
+    the resulting manifest. Needs `agent:update` and the remote (HTTP) MCP
+    transport.
     """
 
     try:
@@ -15643,10 +16686,14 @@ async def complete_skill_upload(
         async with SkillService.with_session(role=role) as svc:
             draft = await svc.get_draft(skill_id)
             if draft is None:
-                raise ToolError(f"Skill '{skill_id}' not found")
+                raise ToolError(
+                    f"Skill '{skill_id}' not found; get IDs from `list_skills`"
+                )
             if draft.draft_revision != base_revision:
                 raise TracecatValidationError(
-                    "Draft revision conflict",
+                    "Draft revision conflict: the draft changed since "
+                    "`prepare_skill_upload`; review it with `get_skill`, then "
+                    "retry with the current revision as `base_revision`",
                     detail={
                         "code": "draft_revision_conflict",
                         "current_revision": draft.draft_revision,
@@ -15667,12 +16714,20 @@ async def complete_skill_upload(
                 )
                 for file, normalized_path in zip(files, normalized_paths, strict=True)
             )
-            return await svc.patch_draft(
+            updated = await svc.patch_draft(
                 skill_id=skill_id,
                 params=SkillDraftPatch(
                     base_revision=base_revision,
                     operations=operations,
                 ),
+            )
+            return SkillUploadCompletedResponse(
+                skill_id=updated.skill_id,
+                skill_name=updated.skill_name,
+                draft_revision=updated.draft_revision,
+                file_count=len(updated.files),
+                is_publishable=updated.is_publishable,
+                validation_errors=updated.validation_errors,
             )
     except ScopeDeniedError as e:
         required = ", ".join(e.required_scopes)
@@ -15690,22 +16745,60 @@ async def complete_skill_upload(
         raise ToolError(f"Failed to complete skill upload: {e}") from None
 
 
-@mcp.tool()
+class SkillVersionResponse(BaseModel):
+    # Published, immutable skill version.
+    id: uuid.UUID
+    skill_id: uuid.UUID
+    version: int
+    manifest_sha256: str
+    file_count: int
+    total_size_bytes: int
+    name: str
+    description: str | None = Field(default=None)
+    created_at: datetime
+    updated_at: datetime
+    files: list[SkillFileItem] = Field(default_factory=list)
+
+
+@mcp.tool(annotations=_ADDITIVE)
 async def publish_skill(
     workspace_id: uuid.UUID,
-    skill_id: uuid.UUID,
-) -> SkillVersionRead:
-    """Publish a skill draft into an immutable skill version.
+    skill_id: Annotated[uuid.UUID, Field(description="`id` from `list_skills`.")],
+) -> SkillVersionResponse:
+    """Publish a skill's current draft as a new immutable version.
 
-    Only published skills can be attached to agent presets. Presets that
-    already have this skill attached pick up the new version automatically on
-    their next run; no `update_agent_preset` call is needed afterwards.
+    The draft must be publishable (`is_publishable` from `get_skill` or
+    `complete_skill_upload`). Only published skills can be attached to agent
+    presets. Presets that already have this skill attached pick up the new
+    version automatically on their next run; no `update_agent_preset` call is
+    needed afterwards.
     """
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         async with SkillService.with_session(role=role) as svc:
-            return await svc.publish_skill(skill_id)
+            version = await svc.publish_skill(skill_id)
+            return SkillVersionResponse(
+                id=version.id,
+                skill_id=version.skill_id,
+                version=version.version,
+                manifest_sha256=version.manifest_sha256,
+                file_count=version.file_count,
+                total_size_bytes=version.total_size_bytes,
+                name=version.name,
+                description=version.description,
+                created_at=version.created_at,
+                updated_at=version.updated_at,
+                files=[
+                    SkillFileItem(
+                        path=file.path,
+                        sha256=file.sha256,
+                        size_bytes=file.size_bytes,
+                        content_type=file.content_type,
+                    )
+                    for file in version.files
+                ],
+            )
     except ToolError:
         raise
     except ValidationError as e:
@@ -15778,15 +16871,17 @@ async def _collect_agent_response(
     return "".join(text_parts) or "(no output)"
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_agent_presets(
     workspace_id: uuid.UUID,
     limit: int = config.TRACECAT__LIMIT_DEFAULT,
     cursor: str | None = None,
 ) -> MCPPaginatedResponse[AgentPresetListItem]:
-    """List saved agent preset slugs and names.
+    """List the slugs and names of a workspace's agent presets.
 
-    Use `get_agent_preset` for the full preset definition.
+    Pass a `slug` to `get_agent_preset` for its configuration or to
+    `run_agent_preset` to run it; use `list_agent_tree` for folders, models,
+    and tags.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -15811,22 +16906,91 @@ async def list_agent_presets(
         return page
     except ToolError:
         raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except Exception as e:
         logger.error("Failed to list agent presets", error=str(e))
         raise ToolError(f"Failed to list agent presets: {e}") from None
 
 
-@mcp.tool()
+class AgentPresetDetailResponse(BaseModel):
+    """Full agent preset configuration for MCP callers."""
+
+    id: uuid.UUID
+    slug: str
+    name: str
+    description: str | None
+    use_in_chat: bool
+    folder_id: uuid.UUID | None
+    current_version_id: uuid.UUID | None
+    created_at: datetime
+    updated_at: datetime
+    instructions: str | None
+    inherit_default_model: bool
+    model_provider: str | None
+    model_name: str | None
+    catalog_id: uuid.UUID | None
+    base_url: str | None
+    output_type: str | _PresetObject | None
+    actions: list[str] | None
+    namespaces: list[str] | None
+    tool_approvals: dict[str, bool] | None
+    tool_tunnels: dict[str, str] | None
+    mcp_integration_ids: list[str] | None
+    retries: int
+    reasoning_effort: str | None
+    enable_internet_access: bool
+    skills: list[_PresetObject] = Field(
+        description="Each: skill_id, skill_version_id, skill_name, skill_version."
+    )
+    subagents: list[_PresetObject] = Field(
+        description=(
+            "Each: preset, preset_id, preset_version, preset_version_id (the "
+            "version that runs), name, description, max_turns."
+        )
+    )
+    resource_bindings: list[_PresetObject] = Field(
+        description=(
+            "Each: kind, resource_id, access, name, tools[]. Each tool: name, "
+            "operation, access, action, requires_approval, rule_names."
+        )
+    )
+    skill_resource_bindings: list[_PresetObject] = Field(
+        description="Resources that attached skills declare; same shape."
+    )
+    tool_policy: _PresetObject = Field(
+        description=(
+            "Effective policy: actions, skill_actions, max_tools, "
+            "requires_internet_access, has_approvals, blocked_tools, "
+            "internet_sources."
+        )
+    )
+    context_window_warning: _PresetObject | None
+    channel_tools: list[_PresetObject] = Field(
+        description=(
+            "Tools granted by channel connections, per provider: provider, "
+            "title, label, supersedes, tools[] (name, title, description, "
+            "requires_approval as the default)."
+        )
+    )
+    channel_tools_failed_plugins: list[str] = Field(
+        description="Plugins whose tools could not be listed; `channel_tools` may miss them."
+    )
+
+
+@mcp.tool(annotations=_READ_ONLY)
 async def get_agent_preset(
     workspace_id: uuid.UUID, preset_slug: str
-) -> AgentPresetWithChannelToolsRead:
-    """Get the full configuration for a saved agent preset by slug.
+) -> AgentPresetDetailResponse:
+    """Get an agent preset's full configuration by slug.
 
-    `channel_tools` lists tools the agent's channel connections grant.
-    `resource_bindings[].tools` lists each bound table's or case's tools, and
-    `skill_resource_bindings[].tools` lists the tools for resources that attached
-    skills declare. Set approvals for any of them in `update_agent_preset`'s
-    `tool_approvals`, keyed by the exact `tools[].name`.
+    Field names match the `update_agent_preset` parameters, so values can be
+    edited and sent back; it ignores the resolved keys (`preset_id`,
+    `preset_version_id`, a binding's `name` and `tools`). `channel_tools` are not selected in `actions`; while
+    connected, actions under a group's `supersedes` namespaces are left out at
+    run time. To change approvals for channel or resource tools, set
+    `tool_approvals` keyed by the tool's `name`. Requires `agent:read`.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -15834,12 +16998,46 @@ async def get_agent_preset(
         async with AgentPresetService.with_session(role=role) as svc:
             preset = await svc.get_preset_by_slug(preset_slug)
             if not preset:
-                raise ToolError(f"Agent preset '{preset_slug}' not found")
+                raise ToolError(
+                    f"Agent preset '{preset_slug}' not found. {_PRESET_NOT_FOUND_HINT}"
+                )
             preset_read = await svc.build_preset_read(preset)
             channel_tools = await svc.list_channel_tools(preset.id)
-        return AgentPresetWithChannelToolsRead(
-            **preset_read.model_dump(),
-            channel_tools=channel_tools.groups,
+        data = preset_read.model_dump(mode="json")
+        return AgentPresetDetailResponse(
+            id=preset_read.id,
+            slug=preset_read.slug,
+            name=preset_read.name,
+            description=preset_read.description,
+            use_in_chat=preset_read.use_in_chat,
+            folder_id=preset_read.folder_id,
+            current_version_id=preset_read.current_version_id,
+            created_at=preset_read.created_at,
+            updated_at=preset_read.updated_at,
+            instructions=preset_read.instructions,
+            inherit_default_model=preset_read.inherit_default_model,
+            model_provider=preset_read.model_provider,
+            model_name=preset_read.model_name,
+            catalog_id=preset_read.catalog_id,
+            base_url=preset_read.base_url,
+            output_type=preset_read.output_type,
+            actions=preset_read.actions,
+            namespaces=preset_read.namespaces,
+            tool_approvals=preset_read.tool_approvals,
+            tool_tunnels=preset_read.tool_tunnels,
+            mcp_integration_ids=preset_read.mcp_integrations,
+            retries=preset_read.retries,
+            reasoning_effort=data["reasoning_effort"],
+            enable_internet_access=preset_read.enable_internet_access,
+            skills=data["skills"],
+            subagents=data["agents"]["subagents"],
+            resource_bindings=data["resource_bindings"],
+            skill_resource_bindings=data["skill_resource_bindings"],
+            tool_policy=data["tool_policy"],
+            context_window_warning=data["context_window_warning"],
+            channel_tools=[
+                group.model_dump(mode="json") for group in channel_tools.groups
+            ],
             channel_tools_failed_plugins=channel_tools.failed_plugins,
         )
     except ToolError:
@@ -15854,22 +17052,20 @@ async def get_agent_preset(
         raise ToolError(f"Failed to get agent preset: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_agent_preset_approver_options(
     workspace_id: uuid.UUID,
-    search: str | None = None,
+    search: Annotated[
+        str | None, Field(description="Matches names, and emails for users.")
+    ] = None,
     limit: int = config.TRACECAT__LIMIT_DEFAULT,
     cursor: str | None = None,
 ) -> MCPPaginatedResponse[AgentPresetApproverRead]:
-    """List the members, groups, and roles of this workspace that can approve.
+    """List the workspace users, groups, and roles that can be made approvers.
 
-    Pass picked entries' `kind` and `id` to `add_agent_preset_approvers`.
-
-    Args:
-        workspace_id: The workspace ID.
-        search: Match names, and emails for people.
-        limit: Maximum number of entries to return.
-        cursor: `next_cursor` from a previous page.
+    Pass chosen entries' `kind` and `id` to `add_agent_preset_approvers`.
+    Requires `agent:update`, `workspace:member:read`, and the RBAC add-ons
+    entitlement.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -15908,7 +17104,7 @@ async def list_agent_preset_approver_options(
         raise ToolError(f"Failed to list agent preset approver options: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_agent_preset_approvers(
     workspace_id: uuid.UUID,
     preset_slug: str,
@@ -15917,13 +17113,8 @@ async def list_agent_preset_approvers(
 ) -> MCPPaginatedResponse[AgentPresetApproverRead]:
     """List who may approve an agent preset's tool calls.
 
-    No approvers means the default rule: anyone who may run the agent decides.
-
-    Args:
-        workspace_id: The workspace ID.
-        preset_slug: The agent preset slug.
-        limit: Maximum number of approvers to return.
-        cursor: `next_cursor` from a previous page.
+    An empty list means the default rule: anyone who may run the agent
+    decides. Requires `agent:read` and the RBAC add-ons entitlement.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -15939,7 +17130,9 @@ async def list_agent_preset_approvers(
         async with AgentPresetService.with_session(role=role) as svc:
             preset = await svc.get_preset_by_slug(preset_slug)
             if not preset:
-                raise ToolError(f"Agent preset '{preset_slug}' not found")
+                raise ToolError(
+                    f"Agent preset '{preset_slug}' not found. {_PRESET_NOT_FOUND_HINT}"
+                )
             approvers_service = AgentPresetApproverService(svc.session, role=role)
             approvers = await approvers_service.list_approvers(preset.id, page)
         return MCPPaginatedResponse(
@@ -15970,18 +17163,21 @@ async def list_agent_preset_approvers(
         raise ToolError(f"Failed to list agent preset approvers: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def add_agent_preset_approvers(
     workspace_id: uuid.UUID,
     preset_slug: str,
-    approvers: list[AgentPresetApproverRef],
+    approvers: Annotated[
+        list[AgentPresetApproverRef],
+        Field(description="`kind` and `id` from `list_agent_preset_approver_options`."),
+    ],
 ) -> list[AgentPresetApproverRead]:
-    """Add who may approve an agent preset's tool calls; applies at once.
+    """Add approvers for an agent preset's tool calls; takes effect at once.
 
-    Each approver is `{kind, id}` from `list_agent_preset_approver_options`,
-    with `kind` one of `user`, `group`, or `role`. Already-listed approvers
-    and repeats are ignored. Once any approver is listed, only listed
-    approvers and workspace admins can decide the agent's tool calls.
+    Once any approver is listed, only listed approvers and workspace admins
+    can decide the agent's tool calls. Already-listed approvers are ignored.
+    Returns the approvers now listed. Requires `agent:update` and the RBAC
+    add-ons entitlement.
     """
     try:
         params = AgentPresetApproversUpdate(approvers=approvers)
@@ -15990,7 +17186,9 @@ async def add_agent_preset_approvers(
         async with AgentPresetService.with_session(role=role) as svc:
             preset = await svc.get_preset_by_slug(preset_slug)
             if not preset:
-                raise ToolError(f"Agent preset '{preset_slug}' not found")
+                raise ToolError(
+                    f"Agent preset '{preset_slug}' not found. {_PRESET_NOT_FOUND_HINT}"
+                )
             approvers_service = AgentPresetApproverService(svc.session, role=role)
             return await approvers_service.add_approvers(preset.id, params.approvers)
     except ToolError:
@@ -16014,17 +17212,20 @@ async def add_agent_preset_approvers(
         raise ToolError(f"Failed to add agent preset approvers: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_DESTRUCTIVE)
 async def remove_agent_preset_approvers(
     workspace_id: uuid.UUID,
     preset_slug: str,
-    approvers: list[AgentPresetApproverRef],
+    approvers: Annotated[
+        list[AgentPresetApproverRef],
+        Field(description="`kind` and `id` from `list_agent_preset_approvers`."),
+    ],
 ) -> str:
-    """Remove approvers from an agent preset; applies at once.
+    """Remove approvers from an agent preset; takes effect at once.
 
-    Each approver is `{kind, id}`. Approvers not listed are ignored. Removing
-    the last approver restores the default rule: anyone who may run the agent
-    decides.
+    Approvers that are not listed are ignored. Removing the last one restores
+    the default rule: anyone who may run the agent decides. Requires
+    `agent:update` and the RBAC add-ons entitlement.
     """
     try:
         params = AgentPresetApproversUpdate(approvers=approvers)
@@ -16033,7 +17234,9 @@ async def remove_agent_preset_approvers(
         async with AgentPresetService.with_session(role=role) as svc:
             preset = await svc.get_preset_by_slug(preset_slug)
             if not preset:
-                raise ToolError(f"Agent preset '{preset_slug}' not found")
+                raise ToolError(
+                    f"Agent preset '{preset_slug}' not found. {_PRESET_NOT_FOUND_HINT}"
+                )
             approvers_service = AgentPresetApproverService(svc.session, role=role)
             await approvers_service.remove_approvers(preset.id, params.approvers)
         return f"Approvers no longer listed on '{preset_slug}'"
@@ -16058,28 +17261,21 @@ async def remove_agent_preset_approvers(
         raise ToolError(f"Failed to remove agent preset approvers: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_EXECUTES)
 async def run_agent_preset(
     workspace_id: uuid.UUID,
     preset_slug: str,
     prompt: str,
-    timeout_seconds: int = 120,
+    timeout_seconds: Annotated[
+        int, Field(description="Seconds to wait for the reply; clamped to 10-300.")
+    ] = 120,
 ) -> str | AgentAwaitingApprovalResponse:
-    """Run an agent preset with a prompt and return text or approval status.
+    """Run an agent preset once with a prompt and wait for its reply.
 
-    Creates an ephemeral session, triggers the agent workflow, and waits
-    for the response. The agent has access to all tools configured on the preset
-    and its skills.
-
-    Args:
-        workspace_id: The workspace ID (from list_workspaces).
-        preset_slug: Slug of the agent preset to run (from list_agent_presets).
-        prompt: The user prompt to send to the agent.
-        timeout_seconds: Max seconds to wait for response (default 120, max 300).
-
-    Returns:
-        Plain text agent response, or a JSON object with
-        ``status="awaiting_approval"`` when a tool call is pending review.
+    Starts a new session on the preset's current version; the agent may call
+    any tool configured on the preset or its skills, with real side effects.
+    Returns the reply text, or `status="awaiting_approval"` with the pending
+    tool calls when one needs a human decision in Tracecat.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -16089,7 +17285,9 @@ async def run_agent_preset(
         async with AgentPresetService.with_session(role=role) as svc:
             preset = await svc.get_preset_by_slug(preset_slug)
             if not preset:
-                raise ToolError(f"Agent preset '{preset_slug}' not found")
+                raise ToolError(
+                    f"Agent preset '{preset_slug}' not found. {_PRESET_NOT_FOUND_HINT}"
+                )
             version = await svc.resolve_agent_preset_version(slug=preset_slug)
 
         # Create ephemeral session and run turn
@@ -16165,23 +17363,97 @@ def _tunnel_tool_error(exc: Exception, action: str) -> ToolError:
     return ToolError(f"Failed to {action}")
 
 
-@mcp.tool()
+class MCPTunnelTarget(BaseModel):
+    host: str
+    ports: list[int]
+
+
+class MCPTunnel(BaseModel):
+    id: uuid.UUID
+    name: str
+    description: str | None
+    provider: TunnelProvider
+    endpoint: str | None
+    client_id: str | None
+    allowed_targets: list[MCPTunnelTarget]
+    enabled: bool
+    has_gateway_key: bool
+    managed: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+class MCPTunnelEnrollment(BaseModel):
+    enroll_code: str
+    enroll_code_expires_at: datetime
+    server: str
+    ca_sha256: str
+    docker_install_command: str | None
+    kubernetes_install_command: str | None
+    linux_install_command: str | None
+
+
+class MCPNativeTunnelCreated(BaseModel):
+    tunnel: MCPTunnel
+    enrollment: MCPTunnelEnrollment
+
+
+class MCPTunnelStatus(BaseModel):
+    managed: bool
+    site_online: bool | None
+    gateway_ready: bool | None
+
+
+def _mcp_tunnel(tunnel: TunnelRead) -> MCPTunnel:
+    return MCPTunnel(
+        id=tunnel.id,
+        name=tunnel.name,
+        description=tunnel.description,
+        provider=tunnel.provider,
+        endpoint=tunnel.endpoint,
+        client_id=tunnel.client_id,
+        allowed_targets=[
+            MCPTunnelTarget(host=target.host, ports=target.ports)
+            for target in tunnel.allowed_targets
+        ],
+        enabled=tunnel.enabled,
+        has_gateway_key=tunnel.has_gateway_key,
+        managed=tunnel.managed,
+        created_at=tunnel.created_at,
+        updated_at=tunnel.updated_at,
+    )
+
+
+def _mcp_tunnel_enrollment(enrollment: NativeTunnelEnrollment) -> MCPTunnelEnrollment:
+    return MCPTunnelEnrollment(
+        enroll_code=enrollment.enroll_code,
+        enroll_code_expires_at=enrollment.enroll_code_expires_at,
+        server=enrollment.server,
+        ca_sha256=enrollment.ca_sha256,
+        docker_install_command=enrollment.docker_install_command,
+        kubernetes_install_command=enrollment.kubernetes_install_command,
+        linux_install_command=enrollment.linux_install_command,
+    )
+
+
+_TUNNEL_ID_FIELD = Field(description="A tunnel `id` from `list_tunnels`.")
+
+
+@mcp.tool(annotations=_READ_ONLY)
 async def list_tunnels(
     workspace_id: uuid.UUID,
     limit: int = config.TRACECAT__LIMIT_DEFAULT,
     cursor: str | None = None,
-) -> MCPPaginatedResponse[TunnelRead]:
-    """List the workspace's network tunnels, oldest first.
+) -> MCPPaginatedResponse[MCPTunnel]:
+    """List the workspace's network tunnels with their full configuration, oldest first.
 
-    A tunnel lets actions and agents reach hosts in a private network. Each
-    has a ``provider`` (``native`` or ``pangolin``), its ``allowed_targets``,
-    and whether it is ``enabled``. Requires the tunnels entitlement, like
-    every tunnel tool.
-
-    Args:
-        workspace_id: The workspace ID.
-        limit: Maximum tunnels per page.
-        cursor: Cursor for the next page.
+    A tunnel lets actions, agents and MCP integrations reach the hosts in
+    `allowed_targets` inside a private network; resources reference it by
+    `name` or `id`. `provider` is `native` (Tracecat's tunnel server; no
+    `endpoint` or `client_id`) or `pangolin`; `managed` means Tracecat set up
+    the Pangolin site. Call `get_tunnel_status` to see whether it is
+    connected. Requires `tunnel:read` and, like every tunnel tool, the
+    tunnels entitlement.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -16196,8 +17468,10 @@ async def list_tunnels(
         )
         async with TunnelsService.with_session(role=role) as svc:
             page = await svc.list_tunnels(page_params)
-        return MCPPaginatedResponse[TunnelRead](
-            items=[TunnelRead.from_database(tunnel) for tunnel in page.items],
+        return MCPPaginatedResponse[MCPTunnel](
+            items=[
+                _mcp_tunnel(TunnelRead.from_database(tunnel)) for tunnel in page.items
+            ],
             next_cursor=page.next_cursor,
             prev_cursor=page.prev_cursor,
             has_more=page.has_more,
@@ -16207,54 +17481,63 @@ async def list_tunnels(
         raise _tunnel_tool_error(e, "list tunnels") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def get_tunnel_status(
-    workspace_id: uuid.UUID, tunnel_id: uuid.UUID
-) -> TunnelStatusRead:
-    """Get whether a tunnel's site is connected.
+    workspace_id: uuid.UUID,
+    tunnel_id: Annotated[uuid.UUID, _TUNNEL_ID_FIELD],
+) -> MCPTunnelStatus:
+    """Check whether a tunnel is connected, e.g. after installing its site agent.
 
-    ``site_online`` is true while the site agent or connector is connected,
+    `site_online` is true while the site agent or connector is connected,
     and null for a Pangolin tunnel whose site Tracecat does not manage.
-    Requires the tunnels entitlement.
-
-    Args:
-        workspace_id: The workspace ID.
-        tunnel_id: The tunnel ID.
+    `gateway_ready` says whether the Tracecat-run gateway has a ready pod;
+    null for native tunnels, gateways run outside Tracecat, or one not
+    created yet. Requires `tunnel:read` and the tunnels entitlement.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         check_scopes(role, "tunnel:read")
         async with TunnelsService.with_session(role=role) as svc:
             tunnel = await svc.get_tunnel(_coerce_uuid_arg(tunnel_id, "tunnel_id"))
-            return await svc.get_tunnel_status(tunnel)
+            status = await svc.get_tunnel_status(tunnel)
+        return MCPTunnelStatus(
+            managed=status.managed,
+            site_online=status.site_online,
+            gateway_ready=status.gateway_ready,
+        )
     except Exception as e:
         raise _tunnel_tool_error(e, "get tunnel status") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ADDITIVE)
 async def create_native_tunnel(
     workspace_id: uuid.UUID,
-    name: str,
-    allowed_targets: list[TunnelTarget],
+    name: Annotated[
+        str,
+        Field(
+            description="Workspace-unique; lowercase letters, digits, `-` and "
+            "`_`, at most 63 characters."
+        ),
+    ],
+    allowed_targets: Annotated[
+        list[TunnelTarget],
+        Field(
+            description="1-100 hosts, no repeats, no loopback or link-local, "
+            'e.g. `[{"host": "splunk.internal", "ports": [8089]}]`.'
+        ),
+    ],
     description: str | None = None,
-) -> NativeTunnelCreated:
-    """Create a native tunnel, served by Tracecat's tunnel server.
+) -> MCPNativeTunnelCreated:
+    """Create a native tunnel (served by Tracecat's tunnel server) and get its one-time site-agent enrollment.
 
-    Needs the tunnels entitlement and the tunnel server enabled on this
-    deployment. Returns the tunnel and a one-time enrollment: a code and the
-    Docker, Kubernetes and Linux commands that install the site agent with it.
-    The Docker and Kubernetes commands are null without a configured agent
-    image, and the Linux command is null until the tunnel server reports its
-    install script. The code is shown only here; call issue_tunnel_enroll_code
-    for a new one.
-
-    Args:
-        workspace_id: The workspace ID.
-        name: Workspace-unique name, lowercase letters, digits, ``-`` and ``_``.
-        allowed_targets: Hosts the tunnel may reach, each an exact hostname
-            or IP address with its TCP ports, e.g.
-            ``[{"host": "splunk.internal", "ports": [8089]}]``.
-        description: Optional description.
+    `enrollment` holds the code, the tunnel server address and CA
+    fingerprint, and Docker, Kubernetes and Linux commands that install the
+    site agent in the private network. The Docker and Kubernetes commands
+    are null without a configured agent image; the Linux command is null
+    until the tunnel server reports its install script. The code is shown
+    only here: give it to the user now, or call `issue_tunnel_enroll_code`
+    for a new one. Then poll `get_tunnel_status`. Requires `tunnel:create`,
+    the tunnels entitlement and the tunnel server enabled on this deployment.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -16263,33 +17546,36 @@ async def create_native_tunnel(
             name=name, description=description, allowed_targets=allowed_targets
         )
         async with TunnelsService.with_session(role=role) as svc:
-            return await svc.create_native_tunnel(params)
+            created = await svc.create_native_tunnel(params)
+        return MCPNativeTunnelCreated(
+            tunnel=_mcp_tunnel(created.tunnel),
+            enrollment=_mcp_tunnel_enrollment(created.enrollment),
+        )
     except Exception as e:
         raise _tunnel_tool_error(e, "create native tunnel") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_DESTRUCTIVE)
 async def issue_tunnel_enroll_code(
-    workspace_id: uuid.UUID, tunnel_id: uuid.UUID
-) -> NativeTunnelEnrollment:
-    """Issue a new enrollment code for a native tunnel's site agent.
+    workspace_id: uuid.UUID,
+    tunnel_id: Annotated[uuid.UUID, _TUNNEL_ID_FIELD],
+) -> MCPTunnelEnrollment:
+    """Issue a new enrollment code for an enabled native tunnel, to reinstall its site agent or move it to another host.
 
-    Use it to install the agent again or move it to another host. Replaces
-    any unused code. The running agent keeps working until a site enrolls
-    with the new code, which revokes the earlier agent's certificate. The
-    code and install commands are shown only here. Requires the tunnels
-    entitlement.
-
-    Args:
-        workspace_id: The workspace ID.
-        tunnel_id: The native tunnel's ID.
+    Every call returns a different code and invalidates any unused earlier
+    one, so do not repeat it once a code has been handed out. The running
+    agent keeps working until a site enrolls with the new code, which
+    revokes the earlier agent's certificate. The code and install commands
+    (null under the same conditions as in `create_native_tunnel`) are shown
+    only here. Requires `tunnel:update` and the tunnels entitlement.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         check_scopes(role, "tunnel:update")
         async with TunnelsService.with_session(role=role) as svc:
             tunnel = await svc.get_tunnel(_coerce_uuid_arg(tunnel_id, "tunnel_id"))
-            return await svc.issue_enroll_code(tunnel)
+            enrollment = await svc.issue_enroll_code(tunnel)
+        return _mcp_tunnel_enrollment(enrollment)
     except Exception as e:
         raise _tunnel_tool_error(e, "issue tunnel enrollment code") from e
 

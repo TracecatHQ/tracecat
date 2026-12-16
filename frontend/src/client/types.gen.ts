@@ -11345,6 +11345,16 @@ export type NotificationRead = {
 export type NotificationResourceType = "case" | "workflow" | "agent_preset"
 
 /**
+ * Which of a user's notifications to list.
+ */
+export type NotificationStatus =
+  | "inbox"
+  | "unread"
+  | "read"
+  | "archived"
+  | "all"
+
+/**
  * Mark items read or unread, or archive or restore them.
  */
 export type NotificationUpdate = {
@@ -24159,6 +24169,22 @@ export type NotificationsListNotificationsData = {
    */
   cursor?: string | null
   limit?: number
+  /**
+   * Only items about this resource
+   */
+  resourceId?: string | null
+  /**
+   * Only items about this kind of resource
+   */
+  resourceType?: NotificationResourceType | null
+  /**
+   * Which items to list; replaces unread_only and archived
+   */
+  status?: NotificationStatus | null
+  /**
+   * Only this notification type
+   */
+  type?: string | null
   unreadOnly?: boolean
   /**
    * Only this workspace

@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import re
 from datetime import datetime, timedelta
-from typing import Any, Literal, TypeVar
+from typing import Annotated, Any, Literal, TypeVar
 
 from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    WithJsonSchema,
     field_validator,
     model_validator,
 )
@@ -258,8 +259,7 @@ class WorkflowActionIndexEntry(BaseModel):
 
 
 class WorkflowActionSummary(WorkflowActionIndexEntry):
-    """Compact per-action row returned by ``list_workflow_actions``."""
-
+    # Compact per-action row returned by ``list_workflow_actions``.
     action: str
     depends_on: list[str] = Field(default_factory=list)
     has_run_if: bool = False
@@ -269,18 +269,20 @@ class WorkflowActionSummary(WorkflowActionIndexEntry):
 
 
 class WorkflowActionListResponse(BaseModel):
-    workflow_id: str
     draft_revision: str
-    entrypoint: DSLEntrypoint
+    # Typed in Python; the MCP output schema declares these as free-form
+    # objects so it does not inline the workflow DSL.
+    entrypoint: Annotated[DSLEntrypoint, WithJsonSchema({"type": "object"})]
     actions: list[WorkflowActionSummary] = Field(default_factory=list)
 
 
 class WorkflowActionDetailResponse(BaseModel):
-    workflow_id: str
     draft_revision: str
     index: int
-    action: ActionStatement
-    layout: LayoutActionPosition | None = None
+    action: Annotated[ActionStatement, WithJsonSchema({"type": "object"})]
+    layout: Annotated[
+        LayoutActionPosition | None, WithJsonSchema({"type": ["object", "null"]})
+    ]
 
 
 class WorkflowEditResponse(BaseModel):
@@ -293,24 +295,15 @@ class WorkflowEditResponse(BaseModel):
 
 
 class WorkflowGraphAction(BaseModel):
-    """Control-flow view of one action returned by ``get_workflow_graph``."""
-
+    # Control-flow view of one action returned by ``get_workflow_graph``.
     ref: str
     depends_on: list[str] = Field(default_factory=list)
     run_if: str | None = None
     join_strategy: Literal["all", "any"] = "all"
-    gated_by: list[str] = Field(
-        default_factory=list,
-        description=(
-            "Upstream ancestor refs with their own `run_if` that must have run "
-            "for this action to run. An `any` join runs when one parent "
-            "succeeds, so it keeps only conditions on every path into it."
-        ),
-    )
+    gated_by: list[str] = Field(default_factory=list)
 
 
 class WorkflowGraphResponse(BaseModel):
-    workflow_id: str
     draft_revision: str
     mermaid: str
     actions: list[WorkflowGraphAction] = Field(default_factory=list)
@@ -421,7 +414,7 @@ class WorkflowActionLockResponse(BaseModel):
 class WorkflowActionRunEntry(BaseModel):
     execution_id: str
     execution_type: str | None = None
-    start_time: Any = None
+    start_time: str | None = Field(default=None)
     run_status: str
     action_status: str | None = None
     lockable: bool = False
