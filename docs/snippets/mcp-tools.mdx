@@ -969,77 +969,75 @@
 </ResponseField>
 
 <ResponseField name="list_skill_tree" type="tool">
-  List skill folders and skills under a path.
+  Browse skill folders and the skills inside them as one flat list.
+
+  Use this to find a skill by location or to get folder paths for the skill folder tools; use `list_skills` for every skill regardless of folder.
 </ResponseField>
 
 <ResponseField name="create_skill_folder" type="tool">
-  Create a skill folder by absolute path.
+  Create a folder for organizing skills.
+
+  An existing folder is returned with `already_existed` true. Put skills in it with `move_skills`.
 </ResponseField>
 
 <ResponseField name="rename_skill_folder" type="tool">
-  Rename a skill folder by absolute path.
+  Rename a skill folder in place.
 
-  The folder keeps its position; its path and every descendant path change.
+  Its path and every descendant folder path change; use `move_skill_folder` to change the parent instead.
 </ResponseField>
 
 <ResponseField name="move_skill_folder" type="tool">
-  Move a skill folder under a new parent path.
-
-  The folder's subfolders and skills move with it.
+  Move a skill folder, with its subfolders and skills, under a new parent.
 </ResponseField>
 
 <ResponseField name="delete_skill_folder" type="tool">
-  Delete a skill folder by absolute path.
+  Delete a skill folder. Skills are never deleted.
 </ResponseField>
 
 <ResponseField name="move_skills" type="tool">
-  Move skills into or out of a folder by skill slug.
+  Move skills into a folder, or back to the workspace root.
 
-  This tool is best-effort and non-atomic. If one skill fails to move, the remaining skill moves still proceed.
+  Not atomic: each skill moves on its own, and failures are listed in `errors` while the others still move. Tracecat-managed skills cannot move.
 </ResponseField>
 
 <ResponseField name="list_skills" type="tool">
-  List workspace skills with IDs, names, and current published versions.
+  List every skill in the workspace, most recently updated first.
 
-  Use this before updating, publishing, or attaching skills to agent presets.
+  Use this to get the `id` that the other skill tools and agent preset `skills` take, and the `slug` that `move_skills` takes. A skill without a `current_version_id` is unpublished and cannot be attached to a preset.
 </ResponseField>
 
 <ResponseField name="get_skill" type="tool">
-  Get skill details and the mutable draft manifest, or read one draft file.
+  Get a skill's draft manifest, or read one draft file. Needs `agent:read`.
 
-  Without `path`, return the draft manifest: paths, SHA-256 digests, sizes, `draft_revision`, declared `resources`, `is_publishable`, and `validation_errors`; it never returns file contents. Call this before updating an existing skill to reconcile after a `draft_revision_conflict` and to see what a complete-tree replacement would delete.
+  Without `path`: every file's path, SHA-256 and size, plus `draft_revision`, declared `resources`, `is_publishable` and `validation_errors`, never file contents. Call it before replacing a draft to see what would be removed, and after a `draft_revision_conflict`.
 
-  With `path`, read that one file from the draft. Small UTF-8 text files are returned inline. Other files return a short-lived download URL whose bytes must be fetched to disk with a plain HTTP GET; never inline downloaded bytes into context.
+  With `path`: small UTF-8 text comes back inline (`kind` `inline`). Anything else is a short-lived `download_url`; GET it to disk and never read the bytes into context. Reading a file needs the remote (HTTP) MCP transport. Use `prepare_skill_download` for the whole draft.
 </ResponseField>
 
 <ResponseField name="prepare_skill_download" type="tool">
-  Prepare direct HTTP downloads of the complete mutable skill draft.
+  Get short-lived download URLs for every file in a skill's draft.
 
-  Pass the response to the local helper, which streams each file's bytes to disk and verifies its SHA-256 digest. Never fetch these URLs into model context. Use `get_skill` without `path` when only file digests are needed, and use `get_skill` with `path` to read one small text file inline.
+  Use it to copy a whole skill to disk: GET each `download_url` straight to a file and check its SHA-256; never read the bytes into context. Use `get_skill` for digests only or to read one small text file. Needs `agent:read` and the remote (HTTP) MCP transport.
 </ResponseField>
 
 <ResponseField name="prepare_skill_upload" type="tool">
-  Prepare direct HTTP uploads for a complete local skill directory.
+  Start creating a skill, or replacing a skill's draft, from local files.
 
-  This is the preferred local-directory upload path. Pass file paths, SHA-256 digests, sizes, and content types only; never inline file contents or base64. Omit `skill_id` and provide `name` to create a skill, or provide `skill_id` and omit `name`/`description` to replace an existing draft.
+  Step 1 of 3, the only way to upload skill files. Pass file metadata only, never contents or base64. Then send each file's raw bytes to its `upload_url` with the returned `method` and `headers` before `expires_at`, and call `complete_skill_upload` with the returned `skill_id`, `base_revision`, and each file's `path` and `upload_id`. Creating twice with one `name` makes two skills. Needs `agent:update`, plus `agent:create` to create, and the remote (HTTP) MCP transport.
 
-  Upload every file to its short-lived URL with the returned method and headers, then call `complete_skill_upload` with the returned `skill_id`, `base_revision`, paths, and upload IDs.
-
-  Declare the skill's tools in its SKILL.md frontmatter `metadata.tools`.
-
-  Declare tables and cases in `metadata.resources` as `{tables: [{name, access}], cases: [{id, access}]}`: tables by name (matched in the workspace that runs the skill), cases by UUID (this workspace only), `access` `read` (default) or `write`, and at most 16 of each. No other keys are accepted.
+  SKILL.md frontmatter: declare the skill's tools in `metadata.tools`, and its tables and cases in `metadata.resources` as `{tables: [{name, access}], cases: [{id, access}]}`: tables by name (matched in the workspace that runs the skill), cases by UUID (this workspace only), `access` `read` (default) or `write`, at most 16 of each, no other keys.
 </ResponseField>
 
 <ResponseField name="complete_skill_upload" type="tool">
-  Attach staged uploads and replace a skill draft with the local file set.
+  Replace a skill's draft with the files uploaded after `prepare_skill_upload`.
 
-  Call this only after every URL returned by `prepare_skill_upload` has received its raw file bytes. Files absent from this complete set are removed. `base_revision` prevents overwriting a concurrent draft edit. This does not publish the draft.
+  Step 3 of 3: call it once every `upload_url` has received its bytes. The draft becomes exactly `files`; draft files not listed are removed. Fails with `draft_revision_conflict` if the draft changed since the prepare call. Does not publish: when `is_publishable` is true call `publish_skill`, otherwise fix `validation_errors` and upload again. `get_skill` returns the resulting manifest. Needs `agent:update` and the remote (HTTP) MCP transport.
 </ResponseField>
 
 <ResponseField name="publish_skill" type="tool">
-  Publish a skill draft into an immutable skill version.
+  Publish a skill's current draft as a new immutable version.
 
-  Only published skills can be attached to agent presets. Presets that already have this skill attached pick up the new version automatically on their next run; no `update_agent_preset` call is needed afterwards.
+  The draft must be publishable (`is_publishable` from `get_skill` or `complete_skill_upload`). Only published skills can be attached to agent presets. Presets that already have this skill attached pick up the new version automatically on their next run; no `update_agent_preset` call is needed afterwards.
 </ResponseField>
 
 <ResponseField name="list_agent_presets" type="tool">

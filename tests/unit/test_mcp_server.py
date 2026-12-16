@@ -90,8 +90,10 @@ from tracecat.agent.skill.schemas import (
     SkillDraftFileRead,
     SkillDraftRead,
     SkillFileEntry,
+    SkillReadMinimal,
     SkillUploadSessionBatchRead,
     SkillUploadSessionRead,
+    SkillVersionRead,
 )
 from tracecat.agent.skill.types import (
     SkillCaseResource,
@@ -192,6 +194,7 @@ from tracecat.tables.schemas import (
     TableSchemaEventsRead,
 )
 from tracecat.tables.service import TablesService
+from tracecat.tags.schemas import TagRead
 from tracecat.triggers.enums import (
     TriggerBindingHealth,
     TriggerErrorCode,
@@ -7603,6 +7606,7 @@ async def test_list_skill_tree_paginates_and_traverses(
 ) -> None:
     workspace_id = uuid.uuid4()
     role = SimpleNamespace(workspace_id=workspace_id)
+    triage_id = uuid.uuid4()
     calls: list[str] = []
 
     async def _resolve(_workspace_id: str) -> tuple[uuid.UUID, SimpleNamespace]:
@@ -7628,6 +7632,7 @@ async def test_list_skill_tree_paginates_and_traverses(
                     _Item(
                         {
                             "type": "skill",
+                            "id": str(triage_id),
                             "name": "Triage",
                             "slug": "triage",
                             "description": "Triage skill",
@@ -7643,6 +7648,7 @@ async def test_list_skill_tree_paginates_and_traverses(
                     _Item(
                         {
                             "type": "skill",
+                            "id": str(uuid.uuid4()),
                             "name": "Investigate",
                             "slug": "investigate",
                             "description": None,
@@ -7685,6 +7691,7 @@ async def test_list_skill_tree_paginates_and_traverses(
     )
     assert second_page["items"][0]["type"] == "skill"
     assert second_page["items"][0]["skill_slug"] == "triage"
+    assert second_page["items"][0]["skill_id"] == str(triage_id)
     assert "slug" not in second_page["items"][0]
 
 
@@ -8484,6 +8491,189 @@ async def test_publish_skill_maps_scope_denied_to_tool_error(
         await _tool(mcp_server.publish_skill)(
             workspace_id=str(workspace_id), skill_id=str(uuid.uuid4())
         )
+
+
+@pytest.mark.anyio
+async def test_list_skills_returns_summaries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = uuid.uuid4()
+    skill_id = uuid.uuid4()
+    folder_id = uuid.uuid4()
+    version_id = uuid.uuid4()
+    tag_id = uuid.uuid4()
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    captured: dict[str, Any] = {}
+
+    async def _resolve(_workspace_id: str) -> tuple[uuid.UUID, SimpleNamespace]:
+        return workspace_id, SimpleNamespace(workspace_id=workspace_id)
+
+    class _SkillService:
+        async def list_skills(self, params):
+            captured["params"] = params
+            return CursorPaginatedResponse(
+                items=[
+                    SkillReadMinimal(
+                        id=skill_id,
+                        workspace_id=workspace_id,
+                        name="triage-skill",
+                        slug="triage-skill",
+                        description="Triage alerts",
+                        current_version_id=version_id,
+                        folder_id=folder_id,
+                        tags=[TagRead(id=tag_id, name="ops", ref="ops", color="#fff")],
+                        created_at=now,
+                        updated_at=now,
+                    )
+                ],
+                next_cursor="next",
+                prev_cursor=None,
+                has_more=True,
+                has_previous=False,
+            )
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.SkillService,
+        "with_session",
+        lambda role: _AsyncContext(_SkillService()),
+    )
+
+    payload = _payload(
+        await _tool(mcp_server.list_skills)(
+            workspace_id=str(workspace_id), limit=1, cursor="start"
+        )
+    )
+
+    assert captured["params"].limit == 1
+    assert captured["params"].cursor == "start"
+    assert payload["next_cursor"] == "next"
+    assert payload["has_more"] is True
+    assert payload["has_previous"] is False
+    assert set(payload["items"][0]) == {
+        "id",
+        "name",
+        "slug",
+        "description",
+        "current_version_id",
+        "folder_id",
+        "tags",
+        "created_at",
+        "updated_at",
+    }
+    assert payload["items"][0]["id"] == str(skill_id)
+    assert payload["items"][0]["current_version_id"] == str(version_id)
+    assert payload["items"][0]["folder_id"] == str(folder_id)
+    assert payload["items"][0]["tags"] == [
+        {"id": str(tag_id), "name": "ops", "ref": "ops", "color": "#fff"}
+    ]
+
+
+@pytest.mark.anyio
+async def test_publish_skill_returns_version_without_internal_ids(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = uuid.uuid4()
+    skill_id = uuid.uuid4()
+    version_id = uuid.uuid4()
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+
+    async def _resolve(_workspace_id: str) -> tuple[uuid.UUID, SimpleNamespace]:
+        return workspace_id, SimpleNamespace(workspace_id=workspace_id)
+
+    class _SkillService:
+        async def publish_skill(self, requested_skill_id: uuid.UUID):
+            assert requested_skill_id == skill_id
+            return SkillVersionRead(
+                id=version_id,
+                skill_id=skill_id,
+                workspace_id=workspace_id,
+                version=3,
+                manifest_sha256="a" * 64,
+                file_count=1,
+                total_size_bytes=42,
+                name="triage-skill",
+                description="Triage alerts",
+                created_at=now,
+                updated_at=now,
+                files=[
+                    SkillFileEntry(
+                        path="SKILL.md",
+                        blob_id=uuid.uuid4(),
+                        sha256="1" * 64,
+                        size_bytes=42,
+                        content_type="text/markdown; charset=utf-8",
+                    )
+                ],
+            )
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.SkillService,
+        "with_session",
+        lambda role: _AsyncContext(_SkillService()),
+    )
+
+    payload = _payload(
+        await _tool(mcp_server.publish_skill)(
+            workspace_id=str(workspace_id), skill_id=skill_id
+        )
+    )
+
+    assert payload["id"] == str(version_id)
+    assert payload["skill_id"] == str(skill_id)
+    assert payload["version"] == 3
+    assert payload["manifest_sha256"] == "a" * 64
+    assert payload["file_count"] == 1
+    assert payload["total_size_bytes"] == 42
+    assert payload["name"] == "triage-skill"
+    assert payload["description"] == "Triage alerts"
+    assert payload["created_at"] == payload["updated_at"]
+    assert "workspace_id" not in payload
+    assert payload["files"] == [
+        {
+            "path": "SKILL.md",
+            "sha256": "1" * 64,
+            "size_bytes": 42,
+            "content_type": "text/markdown; charset=utf-8",
+        }
+    ]
+
+
+_SKILL_TOOL_ANNOTATIONS = {
+    "list_skill_tree": mcp_server._READ_ONLY,
+    "list_skills": mcp_server._READ_ONLY,
+    "get_skill": mcp_server._READ_ONLY,
+    "prepare_skill_download": mcp_server._READ_ONLY,
+    "create_skill_folder": mcp_server._IDEMPOTENT,
+    "rename_skill_folder": mcp_server._IDEMPOTENT,
+    "move_skill_folder": mcp_server._IDEMPOTENT,
+    "move_skills": mcp_server._IDEMPOTENT,
+    "prepare_skill_upload": mcp_server._ADDITIVE,
+    "publish_skill": mcp_server._ADDITIVE,
+    "delete_skill_folder": mcp_server._DESTRUCTIVE,
+    "complete_skill_upload": mcp_server._DESTRUCTIVE,
+}
+
+
+@pytest.mark.anyio
+async def test_skill_tools_are_annotated_and_describe_parameters_in_schema() -> None:
+    tools = {tool.name: tool for tool in await mcp_server.mcp.list_tools()}
+
+    for name, expected in _SKILL_TOOL_ANNOTATIONS.items():
+        tool = tools[name]
+        assert tool.annotations == expected, name
+        assert "Args:" not in (tool.description or ""), name
+
+    properties = tools["get_skill"].parameters["properties"]
+    assert "list_skills" in properties["skill_id"]["description"]
+    assert "description" not in properties["workspace_id"]
+    assert set(tools["move_skills"].parameters["properties"]) == {
+        "workspace_id",
+        "skill_slugs",
+        "destination_path",
+        "dry_run",
+    }
 
 
 @pytest.mark.anyio
@@ -10227,6 +10417,7 @@ async def test_get_skill_returns_mutable_manifest(
     ]
     assert [file["sha256"] for file in payload["files"]] == ["1" * 64, "2" * 64]
     assert [file["size_bytes"] for file in payload["files"]] == [42, 84]
+    assert all("blob_id" not in file for file in payload["files"])
 
 
 @pytest.mark.anyio
@@ -10575,7 +10766,7 @@ async def test_prepare_skill_upload_creates_skill_and_presigned_sessions(
     payload = _payload(result)
     assert captured["create"].name == "triage-skill"
     assert captured["uploads"][1].size_bytes == 0
-    assert payload["workspace_id"] == str(workspace_id)
+    assert "workspace_id" not in payload
     assert payload["skill_id"] == str(skill_id)
     assert payload["base_revision"] == 4
     assert payload["created"] is True
@@ -10833,7 +11024,7 @@ async def test_complete_skill_upload_replaces_the_entire_draft(
                 draft_revision=8,
                 name="triage-skill",
                 description="Triage alerts",
-                files=[],
+                files=existing_files,
                 is_publishable=True,
                 validation_errors=[],
             )
@@ -10870,7 +11061,12 @@ async def test_complete_skill_upload_replaces_the_entire_draft(
     assert isinstance(params.operations[2], SkillDraftAttachUploadedBlobOp)
     assert params.operations[2].path == "scripts/helper.py"
     assert params.operations[2].upload_id == helper_upload_id
+    assert payload["skill_id"] == str(skill_id)
     assert payload["draft_revision"] == 8
+    assert payload["file_count"] == 2
+    assert payload["is_publishable"] is True
+    assert payload["validation_errors"] == []
+    assert "files" not in payload
 
 
 @pytest.mark.anyio

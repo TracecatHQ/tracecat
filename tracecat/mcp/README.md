@@ -615,18 +615,18 @@ secrets, OAuth integrations and variables in the `default` environment.
 - `list_mcp_integrations(workspace_id, search=None)` — lists attachable workspace MCP integrations (filterable by `search`, no truncation cap); needs `integration:read`
 - `list_oauth_providers(workspace_id, search=None, configured_only=False)` — lists workspace OAuth providers and connection status (filterable by `search` and `configured_only`, no truncation cap); needs `integration:read`
 - `list_agent_models(workspace_id, provider=None, search=None)` — returns the workspace's enabled LLM models (`model_provider`, `model_name`, `is_default`, `reasoning_levels`, `default_reasoning_level`, `context_window_warning`, `lifecycle`), `default_model`, `has_org_default`, and `workspace_subset_disabled`; needs `agent:read`
-- `list_skills(workspace_id, limit=20, cursor=None)`
-- `list_skill_tree(workspace_id, path="/", depth=1, include_skills=True, limit=20, cursor=None)`
+- `list_skills(workspace_id, limit=20, cursor=None)` — returns skill summaries (`id`, `name`, `slug`, `description`, `current_version_id`, `folder_id`, `tags`, timestamps)
+- `list_skill_tree(workspace_id, path="/", depth=1, include_skills=True, limit=20, cursor=None)` — skill items carry `skill_id` and `skill_slug`
 - `create_skill_folder(workspace_id, path, parents=False)`
 - `rename_skill_folder(workspace_id, path, new_name)`
 - `move_skill_folder(workspace_id, path, destination_parent_path="/")`
 - `delete_skill_folder(workspace_id, path, recursive=False)`
 - `move_skills(workspace_id, skill_slugs, destination_path="/", dry_run=False)`
-- `get_skill(workspace_id, skill_id, path=None)`
+- `get_skill(workspace_id, skill_id, path=None)` — returns the draft manifest (file `path`, `sha256`, `size_bytes`, `content_type`), or one draft file with `path`; needs `agent:read`
 - `prepare_skill_download(workspace_id, skill_id)`
 - `prepare_skill_upload(workspace_id, files, skill_id=None, name=None, description=None)`
-- `complete_skill_upload(workspace_id, skill_id, base_revision, files)`
-- `publish_skill(workspace_id, skill_id)`
+- `complete_skill_upload(workspace_id, skill_id, base_revision, files)` — returns `skill_id`, `skill_name`, `draft_revision`, `file_count`, `is_publishable`, and `validation_errors`; call `get_skill` for the file manifest; needs `agent:update`
+- `publish_skill(workspace_id, skill_id)` — returns the new immutable version with its file manifest
 - `create_agent_preset(workspace_id, name, slug=None, description=None, instructions=None, inherit_default_model=None, model_name=None, model_provider=None, base_url=None, output_type=None, actions=None, namespaces=None, tool_approvals=None, tool_tunnels=None, mcp_integration_ids=None, retries=None, reasoning_effort=None, enable_internet_access=None, skills=None, subagents=None, resource_bindings=None)`
 - `update_agent_preset(workspace_id, preset_slug, name=None, slug=None, description=None, instructions=None, inherit_default_model=None, model_name=None, model_provider=None, base_url=None, output_type=None, clear_output_type=False, actions=None, namespaces=None, tool_approvals=None, tool_tunnels=None, mcp_integration_ids=None, retries=None, reasoning_effort=None, clear_reasoning_effort=False, enable_internet_access=None, skills=None, subagents=None, resource_bindings=None)`
 - `list_agent_presets(workspace_id, limit=20, cursor=None)`

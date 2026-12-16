@@ -135,7 +135,7 @@ from tracecat.agent.session.view_schemas import (
 from tracecat.agent.skill.folders.service import SkillFolderService
 from tracecat.agent.skill.schemas import (
     SkillCreate,
-    SkillDownloadPreparedResponse,
+    SkillDownloadPreparedFile,
     SkillDraftAttachUploadedBlobOp,
     SkillDraftDeleteFileOp,
     SkillDraftFileRead,
@@ -143,9 +143,8 @@ from tracecat.agent.skill.schemas import (
     SkillDraftPatch,
     SkillDraftRead,
     SkillPath,
-    SkillReadMinimal,
     SkillUploadSessionCreate,
-    SkillVersionRead,
+    SkillValidationErrorDetail,
 )
 from tracecat.agent.skill.service import SkillService
 from tracecat.agent.stream.connector import AgentStream
@@ -1231,6 +1230,7 @@ class SkillTreeSkillItem(BaseModel):
     """Skill item in the skill tree response."""
 
     type: Literal["skill"]
+    skill_id: uuid.UUID
     name: str
     skill_slug: str
     description: str | None = None
@@ -1720,7 +1720,6 @@ class SkillUploadPreparedFile(BaseModel):
 class SkillUploadPreparedResponse(BaseModel):
     """Prepared direct-upload plan for a local skill directory."""
 
-    workspace_id: uuid.UUID
     skill_id: uuid.UUID
     base_revision: int
     created: bool
@@ -14560,25 +14559,26 @@ async def move_agent_presets(
         raise ToolError(f"Failed to move agent presets: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_skill_tree(
     workspace_id: uuid.UUID,
-    path: str = "/",
-    depth: int = 1,
-    include_skills: bool = True,
+    path: Annotated[
+        str, Field(description='Folder to list from; "/" is the workspace root.')
+    ] = "/",
+    depth: Annotated[
+        int,
+        Field(description="Folder levels to traverse: 1 is direct children, 0 all."),
+    ] = 1,
+    include_skills: Annotated[
+        bool, Field(description="False returns folders only.")
+    ] = True,
     limit: int = config.TRACECAT__LIMIT_DEFAULT,
     cursor: str | None = None,
 ) -> SkillTreeResponse:
-    """List skill folders and skills under a path.
+    """Browse skill folders and the skills inside them as one flat list.
 
-    Args:
-        workspace_id: The workspace ID.
-        path: Folder path to list from. Use "/" for the workspace root.
-        depth: Number of folder levels to traverse. Use 1 for direct children
-            only. Use 0 for unlimited depth.
-        include_skills: Whether to include skills alongside folders.
-
-    Returns JSON with the normalized root path and a flat list of items.
+    Use this to find a skill by location or to get folder paths for the skill
+    folder tools; use `list_skills` for every skill regardless of folder.
     """
 
     try:
@@ -14602,6 +14602,7 @@ async def list_skill_tree(
                 return None
             return SkillTreeSkillItem(
                 type="skill",
+                skill_id=payload["id"],
                 skill_slug=payload["slug"],
                 name=payload["name"],
                 description=payload.get("description"),
@@ -14654,20 +14655,20 @@ async def list_skill_tree(
         raise ToolError(f"Failed to list skill tree: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def create_skill_folder(
     workspace_id: uuid.UUID,
-    path: str,
-    parents: bool = False,
+    path: Annotated[
+        str, Field(description='Absolute folder path, e.g. "/security/triage/".')
+    ],
+    parents: Annotated[
+        bool, Field(description="Also create missing parent folders.")
+    ] = False,
 ) -> SkillFolderCreatedResponse:
-    """Create a skill folder by absolute path.
+    """Create a folder for organizing skills.
 
-    Args:
-        workspace_id: The workspace ID.
-        path: Absolute folder path to create, e.g. "/security/triage/".
-        parents: When true, create missing parent folders as needed.
-
-    Returns JSON describing the resulting folder and any created paths.
+    An existing folder is returned with `already_existed` true. Put skills in
+    it with `move_skills`.
     """
 
     try:
@@ -14731,22 +14732,18 @@ async def create_skill_folder(
         raise ToolError(f"Failed to create skill folder: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def rename_skill_folder(
     workspace_id: uuid.UUID,
-    path: str,
-    new_name: str,
+    path: Annotated[
+        str, Field(description='Absolute folder path, e.g. "/security/triage/".')
+    ],
+    new_name: Annotated[str, Field(description='A single name without "/".')],
 ) -> FolderOperationResponse:
-    """Rename a skill folder by absolute path.
+    """Rename a skill folder in place.
 
-    The folder keeps its position; its path and every descendant path change.
-
-    Args:
-        workspace_id: The workspace ID.
-        path: Absolute folder path, e.g. "/security/triage/".
-        new_name: New folder name. Must not contain "/".
-
-    Returns JSON with the folder ID and its new path.
+    Its path and every descendant folder path change; use `move_skill_folder`
+    to change the parent instead.
     """
 
     try:
@@ -14780,24 +14777,17 @@ async def rename_skill_folder(
         raise ToolError(f"Failed to rename skill folder: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def move_skill_folder(
     workspace_id: uuid.UUID,
-    path: str,
-    destination_parent_path: str = "/",
+    path: Annotated[
+        str, Field(description='Absolute folder path, e.g. "/security/triage/".')
+    ],
+    destination_parent_path: Annotated[
+        str, Field(description='Existing folder to move under; "/" is the root.')
+    ] = "/",
 ) -> FolderOperationResponse:
-    """Move a skill folder under a new parent path.
-
-    The folder's subfolders and skills move with it.
-
-    Args:
-        workspace_id: The workspace ID.
-        path: Absolute path of the folder to move, e.g. "/security/triage/".
-        destination_parent_path: Absolute path of the new parent folder, or "/"
-            for the workspace root.
-
-    Returns JSON with the folder ID and its new path.
-    """
+    """Move a skill folder, with its subfolders and skills, under a new parent."""
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -14842,23 +14832,21 @@ async def move_skill_folder(
         raise ToolError(f"Failed to move skill folder: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_DESTRUCTIVE)
 async def delete_skill_folder(
     workspace_id: uuid.UUID,
-    path: str,
-    recursive: bool = False,
+    path: Annotated[
+        str, Field(description='Absolute folder path, e.g. "/security/triage/".')
+    ],
+    recursive: Annotated[
+        bool,
+        Field(
+            description="False requires an empty folder. True also deletes "
+            "subfolders and moves their skills to the workspace root."
+        ),
+    ] = False,
 ) -> FolderDeleteResponse:
-    """Delete a skill folder by absolute path.
-
-    Args:
-        workspace_id: The workspace ID.
-        path: Absolute folder path, e.g. "/security/triage/".
-        recursive: When false, the folder must be empty. When true, subfolders
-            are deleted and their skills move to the workspace root.
-            Skills are never deleted.
-
-    Returns JSON with the deleted folder's ID and path.
-    """
+    """Delete a skill folder. Skills are never deleted."""
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -14893,30 +14881,29 @@ async def delete_skill_folder(
         raise ToolError(f"Failed to delete skill folder: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def move_skills(
     workspace_id: uuid.UUID,
-    skill_slugs: list[str],
-    destination_path: str = "/",
-    dry_run: bool = False,
+    skill_slugs: Annotated[
+        list[str],
+        Field(description="`slug` from `list_skills` or `skill_slug` from the tree."),
+    ],
+    destination_path: Annotated[
+        str, Field(description='Existing folder path; "/" is the workspace root.')
+    ] = "/",
+    dry_run: Annotated[
+        bool, Field(description="Validate and report without moving anything.")
+    ] = False,
 ) -> SkillMoveResponse:
-    """Move skills into or out of a folder by skill slug.
+    """Move skills into a folder, or back to the workspace root.
 
-    This tool is best-effort and non-atomic. If one skill fails to move,
-    the remaining skill moves still proceed.
-
-    Args:
-        workspace_id: The workspace ID.
-        skill_slugs: Skill slugs.
-        destination_path: Destination folder path, or "/" for root.
-        dry_run: When true, validate and report the move without mutating state.
-
-    Returns JSON with moved skills and per-skill errors.
+    Not atomic: each skill moves on its own, and failures are listed in
+    `errors` while the others still move. Tracecat-managed skills cannot move.
     """
 
     try:
         if not skill_slugs:
-            raise ToolError("skill_slugs must not be empty")
+            raise ToolError("skill_slugs must list at least one skill slug")
 
         _, role = await _resolve_workspace_role(workspace_id)
         normalized_destination = _normalize_folder_path_arg(destination_path)
@@ -15026,21 +15013,44 @@ async def move_skills(
         raise ToolError(f"Failed to move skills: {e}") from None
 
 
-@mcp.tool()
+class SkillTagItem(BaseModel):
+    # Tag on a skill.
+    id: uuid.UUID
+    name: str
+    ref: str
+    color: str | None = Field(default=None)
+
+
+class SkillSummary(BaseModel):
+    # Skill list item.
+    id: uuid.UUID
+    name: str
+    slug: str
+    description: str | None = Field(default=None)
+    current_version_id: uuid.UUID | None = Field(default=None)
+    folder_id: uuid.UUID | None = Field(default=None)
+    tags: list[SkillTagItem] = Field(default_factory=list)
+    created_at: datetime
+    updated_at: datetime
+
+
+@mcp.tool(annotations=_READ_ONLY)
 async def list_skills(
     workspace_id: uuid.UUID,
     limit: int = config.TRACECAT__LIMIT_DEFAULT,
     cursor: str | None = None,
-) -> CursorPaginatedResponse[SkillReadMinimal]:
-    """List workspace skills with IDs, names, and current published versions.
+) -> MCPPaginatedResponse[SkillSummary]:
+    """List every skill in the workspace, most recently updated first.
 
-    Use this before updating, publishing, or attaching skills to agent presets.
+    Use this to get the `id` that the other skill tools and agent preset
+    `skills` take, and the `slug` that `move_skills` takes. A skill without a
+    `current_version_id` is unpublished and cannot be attached to a preset.
     """
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         async with SkillService.with_session(role=role) as svc:
-            return await svc.list_skills(
+            page = await svc.list_skills(
                 CursorPaginationParams(
                     limit=_normalize_limit(
                         limit,
@@ -15049,6 +15059,31 @@ async def list_skills(
                     ),
                     cursor=cursor,
                 )
+            )
+            return MCPPaginatedResponse[SkillSummary](
+                items=[
+                    SkillSummary(
+                        id=skill.id,
+                        name=skill.name,
+                        slug=skill.slug,
+                        description=skill.description,
+                        current_version_id=skill.current_version_id,
+                        folder_id=skill.folder_id,
+                        tags=[
+                            SkillTagItem(
+                                id=tag.id, name=tag.name, ref=tag.ref, color=tag.color
+                            )
+                            for tag in skill.tags
+                        ],
+                        created_at=skill.created_at,
+                        updated_at=skill.updated_at,
+                    )
+                    for skill in page.items
+                ],
+                next_cursor=page.next_cursor,
+                prev_cursor=page.prev_cursor,
+                has_more=page.has_more,
+                has_previous=page.has_previous,
             )
     except ToolError:
         raise
@@ -15061,25 +15096,76 @@ async def list_skills(
         raise ToolError(f"Failed to list skills: {e}") from None
 
 
-@mcp.tool()
+class SkillFileItem(BaseModel):
+    # File in a skill draft or published version.
+    path: str
+    sha256: str
+    size_bytes: int
+    content_type: str
+
+
+class SkillDraftResponse(BaseModel):
+    # Mutable draft of a skill: its file manifest and publish readiness.
+    skill_id: uuid.UUID
+    skill_name: str
+    draft_revision: int
+    name: str | None = Field(default=None, description="From SKILL.md frontmatter.")
+    description: str | None = Field(default=None)
+    files: list[SkillFileItem] = Field(default_factory=list)
+    resources: dict[str, Any] | None = Field(
+        default=None, description="SKILL.md `metadata.resources`: tables, cases."
+    )
+    is_publishable: bool
+    validation_errors: list[SkillValidationErrorDetail] = Field(default_factory=list)
+
+
+def _skill_draft_response(draft: SkillDraftRead) -> SkillDraftResponse:
+    return SkillDraftResponse(
+        skill_id=draft.skill_id,
+        skill_name=draft.skill_name,
+        draft_revision=draft.draft_revision,
+        name=draft.name,
+        description=draft.description,
+        files=[
+            SkillFileItem(
+                path=file.path,
+                sha256=file.sha256,
+                size_bytes=file.size_bytes,
+                content_type=file.content_type,
+            )
+            for file in draft.files
+        ],
+        resources=draft.resources.model_dump(mode="json")
+        if draft.resources is not None
+        else None,
+        is_publishable=draft.is_publishable,
+        validation_errors=draft.validation_errors,
+    )
+
+
+@mcp.tool(annotations=_READ_ONLY)
 async def get_skill(
     workspace_id: uuid.UUID,
-    skill_id: uuid.UUID,
-    path: str | None = None,
+    skill_id: Annotated[uuid.UUID, Field(description="`id` from `list_skills`.")],
+    path: Annotated[
+        str | None,
+        Field(
+            description="Draft file to read, e.g. `SKILL.md`; omit for the manifest."
+        ),
+    ] = None,
     ctx: Context | None = None,
-) -> SkillDraftRead | SkillDraftFileRead:
-    """Get skill details and the mutable draft manifest, or read one draft file.
+) -> SkillDraftResponse | SkillDraftFileRead:
+    """Get a skill's draft manifest, or read one draft file. Needs `agent:read`.
 
-    Without `path`, return the draft manifest: paths, SHA-256 digests, sizes,
-    `draft_revision`, declared `resources`, `is_publishable`, and
-    `validation_errors`; it never returns file contents. Call this before updating an existing skill to
-    reconcile after a `draft_revision_conflict` and to see what a complete-tree
-    replacement would delete.
+    Without `path`: every file's path, SHA-256 and size, plus `draft_revision`,
+    declared `resources`, `is_publishable` and `validation_errors`, never file
+    contents. Call it before replacing a draft to see what would be removed,
+    and after a `draft_revision_conflict`.
 
-    With `path`, read that one file from the draft. Small UTF-8 text files are
-    returned inline. Other files return a short-lived download URL whose bytes
-    must be fetched to disk with a plain HTTP GET; never inline downloaded bytes
-    into context.
+    With `path`: small UTF-8 text comes back inline (`kind` `inline`). Anything
+    else is a short-lived `download_url`; GET it to disk and never read the
+    bytes into context. Reading a file needs the remote (HTTP) MCP transport.
+    Use `prepare_skill_download` for the whole draft.
     """
 
     if path is None:
@@ -15089,8 +15175,10 @@ async def get_skill(
             async with SkillService.with_session(role=role) as svc:
                 draft = await svc.get_draft(skill_id)
                 if draft is None:
-                    raise ToolError(f"Skill '{skill_id}' not found")
-                return draft
+                    raise ToolError(
+                        f"Skill '{skill_id}' not found; get IDs from `list_skills`"
+                    )
+                return _skill_draft_response(draft)
         except ScopeDeniedError as e:
             required = ", ".join(e.required_scopes)
             raise ToolError(f"Missing required scope: {required}") from e
@@ -15117,7 +15205,10 @@ async def get_skill(
                 url_expiry_seconds=_mcp_file_transfer_ttl_seconds(),
             )
             if draft_file is None:
-                raise ToolError(f"Draft file '{path}' not found for skill '{skill_id}'")
+                raise ToolError(
+                    f"Draft file '{path}' not found for skill '{skill_id}'; call "
+                    "`get_skill` without `path` to list the draft's files"
+                )
             return draft_file
     except ScopeDeniedError as e:
         required = ", ".join(e.required_scopes)
@@ -15135,18 +15226,26 @@ async def get_skill(
         raise ToolError(f"Failed to get skill draft file: {e}") from None
 
 
-@mcp.tool()
+class SkillDownloadResponse(BaseModel):
+    # Short-lived download plan for every file in a skill draft.
+    skill_id: uuid.UUID
+    skill_name: str
+    draft_revision: int
+    files: list[SkillDownloadPreparedFile]
+
+
+@mcp.tool(annotations=_READ_ONLY)
 async def prepare_skill_download(
     workspace_id: uuid.UUID,
-    skill_id: uuid.UUID,
+    skill_id: Annotated[uuid.UUID, Field(description="`id` from `list_skills`.")],
     ctx: Context | None = None,
-) -> SkillDownloadPreparedResponse:
-    """Prepare direct HTTP downloads of the complete mutable skill draft.
+) -> SkillDownloadResponse:
+    """Get short-lived download URLs for every file in a skill's draft.
 
-    Pass the response to the local helper, which streams each file's bytes to
-    disk and verifies its SHA-256 digest. Never fetch these URLs into model
-    context. Use `get_skill` without `path` when only file digests are needed,
-    and use `get_skill` with `path` to read one small text file inline.
+    Use it to copy a whole skill to disk: GET each `download_url` straight to
+    a file and check its SHA-256; never read the bytes into context. Use
+    `get_skill` for digests only or to read one small text file. Needs
+    `agent:read` and the remote (HTTP) MCP transport.
     """
 
     try:
@@ -15159,8 +15258,15 @@ async def prepare_skill_download(
                 url_expiry_seconds=_mcp_file_transfer_ttl_seconds(),
             )
             if prepared is None:
-                raise ToolError(f"Skill '{skill_id}' not found")
-            return prepared
+                raise ToolError(
+                    f"Skill '{skill_id}' not found; get IDs from `list_skills`"
+                )
+            return SkillDownloadResponse(
+                skill_id=prepared.skill_id,
+                skill_name=prepared.skill_name,
+                draft_revision=prepared.draft_revision,
+                files=prepared.files,
+            )
     except ScopeDeniedError as e:
         required = ", ".join(e.required_scopes)
         raise ToolError(f"Missing required scope: {required}") from e
@@ -15177,33 +15283,48 @@ async def prepare_skill_download(
         raise ToolError(f"Failed to prepare skill download: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ADDITIVE)
 async def prepare_skill_upload(
     workspace_id: uuid.UUID,
-    files: list[SkillUploadFileMetadata],
-    skill_id: uuid.UUID | None = None,
-    name: str | None = None,
-    description: str | None = None,
+    files: Annotated[
+        list[SkillUploadFileMetadata],
+        Field(
+            description="Every file of the skill directory, with paths relative "
+            "to its root; must include a root `SKILL.md`."
+        ),
+    ],
+    skill_id: Annotated[
+        uuid.UUID | None,
+        Field(description="Skill whose draft to replace; omit to create a skill."),
+    ] = None,
+    name: Annotated[
+        str | None,
+        Field(
+            description="Required to create: lowercase letters, digits and "
+            "single hyphens, at most 64 characters. Omit with `skill_id`."
+        ),
+    ] = None,
+    description: Annotated[
+        str | None, Field(description="Create only; omit with `skill_id`.")
+    ] = None,
     ctx: Context | None = None,
 ) -> SkillUploadPreparedResponse:
-    """Prepare direct HTTP uploads for a complete local skill directory.
+    """Start creating a skill, or replacing a skill's draft, from local files.
 
-    This is the preferred local-directory upload path. Pass file paths, SHA-256
-    digests, sizes, and content types only; never inline file contents or
-    base64. Omit `skill_id` and provide `name` to create a skill, or provide
-    `skill_id` and omit `name`/`description` to replace an existing draft.
+    Step 1 of 3, the only way to upload skill files. Pass file metadata only,
+    never contents or base64. Then send each file's raw bytes to its
+    `upload_url` with the returned `method` and `headers` before `expires_at`,
+    and call `complete_skill_upload` with the returned `skill_id`,
+    `base_revision`, and each file's `path` and `upload_id`. Creating twice
+    with one `name` makes two skills. Needs `agent:update`, plus `agent:create`
+    to create, and the remote (HTTP) MCP transport.
 
-    Upload every file to its short-lived URL with the returned method and
-    headers, then call `complete_skill_upload` with the returned `skill_id`,
-    `base_revision`, paths, and upload IDs.
-
-    Declare the skill's tools in its SKILL.md frontmatter `metadata.tools`.
-
-    Declare tables and cases in `metadata.resources` as
+    SKILL.md frontmatter: declare the skill's tools in `metadata.tools`, and
+    its tables and cases in `metadata.resources` as
     `{tables: [{name, access}], cases: [{id, access}]}`: tables by name
     (matched in the workspace that runs the skill), cases by UUID (this
-    workspace only), `access` `read` (default) or `write`, and at most 16 of
-    each. No other keys are accepted.
+    workspace only), `access` `read` (default) or `write`, at most 16 of
+    each, no other keys.
     """
 
     try:
@@ -15211,10 +15332,14 @@ async def prepare_skill_upload(
         normalized_paths = _validate_staged_skill_files(files)
         creating = skill_id is None
         if creating and name is None:
-            raise ToolError("name is required when creating a skill")
+            raise ToolError(
+                "name is required when creating a skill; pass skill_id instead "
+                "to replace an existing skill's draft"
+            )
         if not creating and (name is not None or description is not None):
             raise ToolError(
-                "name and description must be omitted when updating an existing skill"
+                "name and description must be omitted when updating an existing "
+                "skill; they are read from the uploaded SKILL.md frontmatter"
             )
 
         _, role = await _resolve_workspace_role(workspace_id)
@@ -15271,7 +15396,6 @@ async def prepare_skill_upload(
         ]
 
         return SkillUploadPreparedResponse(
-            workspace_id=workspace_id,
             skill_id=prepared.skill_id,
             base_revision=prepared.draft_revision,
             created=prepared.created,
@@ -15293,20 +15417,40 @@ async def prepare_skill_upload(
         raise ToolError(f"Failed to prepare skill upload: {e}") from None
 
 
-@mcp.tool()
+class SkillUploadCompletedResponse(BaseModel):
+    # Draft state after a completed skill upload.
+    skill_id: uuid.UUID
+    skill_name: str
+    draft_revision: int
+    file_count: int
+    is_publishable: bool
+    validation_errors: list[SkillValidationErrorDetail] = Field(default_factory=list)
+
+
+@mcp.tool(annotations=_DESTRUCTIVE)
 async def complete_skill_upload(
     workspace_id: uuid.UUID,
-    skill_id: uuid.UUID,
-    base_revision: int,
-    files: list[SkillUploadedFile],
+    skill_id: Annotated[
+        uuid.UUID, Field(description="`skill_id` from `prepare_skill_upload`.")
+    ],
+    base_revision: Annotated[
+        int, Field(description="`base_revision` from `prepare_skill_upload`.")
+    ],
+    files: Annotated[
+        list[SkillUploadedFile],
+        Field(description="Every file's `path` and `upload_id` from the prepare call."),
+    ],
     ctx: Context | None = None,
-) -> SkillDraftRead:
-    """Attach staged uploads and replace a skill draft with the local file set.
+) -> SkillUploadCompletedResponse:
+    """Replace a skill's draft with the files uploaded after `prepare_skill_upload`.
 
-    Call this only after every URL returned by `prepare_skill_upload` has
-    received its raw file bytes. Files absent from this complete set are
-    removed. `base_revision` prevents overwriting a concurrent draft edit.
-    This does not publish the draft.
+    Step 3 of 3: call it once every `upload_url` has received its bytes. The
+    draft becomes exactly `files`; draft files not listed are removed. Fails
+    with `draft_revision_conflict` if the draft changed since the prepare
+    call. Does not publish: when `is_publishable` is true call `publish_skill`,
+    otherwise fix `validation_errors` and upload again. `get_skill` returns
+    the resulting manifest. Needs `agent:update` and the remote (HTTP) MCP
+    transport.
     """
 
     try:
@@ -15317,10 +15461,14 @@ async def complete_skill_upload(
         async with SkillService.with_session(role=role) as svc:
             draft = await svc.get_draft(skill_id)
             if draft is None:
-                raise ToolError(f"Skill '{skill_id}' not found")
+                raise ToolError(
+                    f"Skill '{skill_id}' not found; get IDs from `list_skills`"
+                )
             if draft.draft_revision != base_revision:
                 raise TracecatValidationError(
-                    "Draft revision conflict",
+                    "Draft revision conflict: the draft changed since "
+                    "`prepare_skill_upload`; review it with `get_skill`, then "
+                    "retry with the current revision as `base_revision`",
                     detail={
                         "code": "draft_revision_conflict",
                         "current_revision": draft.draft_revision,
@@ -15341,12 +15489,20 @@ async def complete_skill_upload(
                 )
                 for file, normalized_path in zip(files, normalized_paths, strict=True)
             )
-            return await svc.patch_draft(
+            updated = await svc.patch_draft(
                 skill_id=skill_id,
                 params=SkillDraftPatch(
                     base_revision=base_revision,
                     operations=operations,
                 ),
+            )
+            return SkillUploadCompletedResponse(
+                skill_id=updated.skill_id,
+                skill_name=updated.skill_name,
+                draft_revision=updated.draft_revision,
+                file_count=len(updated.files),
+                is_publishable=updated.is_publishable,
+                validation_errors=updated.validation_errors,
             )
     except ScopeDeniedError as e:
         required = ", ".join(e.required_scopes)
@@ -15364,22 +15520,60 @@ async def complete_skill_upload(
         raise ToolError(f"Failed to complete skill upload: {e}") from None
 
 
-@mcp.tool()
+class SkillVersionResponse(BaseModel):
+    # Published, immutable skill version.
+    id: uuid.UUID
+    skill_id: uuid.UUID
+    version: int
+    manifest_sha256: str
+    file_count: int
+    total_size_bytes: int
+    name: str
+    description: str | None = Field(default=None)
+    created_at: datetime
+    updated_at: datetime
+    files: list[SkillFileItem] = Field(default_factory=list)
+
+
+@mcp.tool(annotations=_ADDITIVE)
 async def publish_skill(
     workspace_id: uuid.UUID,
-    skill_id: uuid.UUID,
-) -> SkillVersionRead:
-    """Publish a skill draft into an immutable skill version.
+    skill_id: Annotated[uuid.UUID, Field(description="`id` from `list_skills`.")],
+) -> SkillVersionResponse:
+    """Publish a skill's current draft as a new immutable version.
 
-    Only published skills can be attached to agent presets. Presets that
-    already have this skill attached pick up the new version automatically on
-    their next run; no `update_agent_preset` call is needed afterwards.
+    The draft must be publishable (`is_publishable` from `get_skill` or
+    `complete_skill_upload`). Only published skills can be attached to agent
+    presets. Presets that already have this skill attached pick up the new
+    version automatically on their next run; no `update_agent_preset` call is
+    needed afterwards.
     """
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         async with SkillService.with_session(role=role) as svc:
-            return await svc.publish_skill(skill_id)
+            version = await svc.publish_skill(skill_id)
+            return SkillVersionResponse(
+                id=version.id,
+                skill_id=version.skill_id,
+                version=version.version,
+                manifest_sha256=version.manifest_sha256,
+                file_count=version.file_count,
+                total_size_bytes=version.total_size_bytes,
+                name=version.name,
+                description=version.description,
+                created_at=version.created_at,
+                updated_at=version.updated_at,
+                files=[
+                    SkillFileItem(
+                        path=file.path,
+                        sha256=file.sha256,
+                        size_bytes=file.size_bytes,
+                        content_type=file.content_type,
+                    )
+                    for file in version.files
+                ],
+            )
     except ToolError:
         raise
     except ValidationError as e:
