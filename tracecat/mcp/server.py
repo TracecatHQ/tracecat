@@ -11717,6 +11717,9 @@ class TableChangeUser(_TablesResult):
     first_name: str | None = Field(default=None)
     last_name: str | None = Field(default=None)
     role: str
+    is_active: bool
+    is_superuser: bool
+    is_verified: bool
 
 
 class TableRowChange(_TablesResult):
