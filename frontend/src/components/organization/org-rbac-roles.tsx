@@ -1,10 +1,12 @@
 "use client"
 
 import { DotsHorizontalIcon } from "@radix-ui/react-icons"
-import { PlusIcon, SearchIcon, ShieldIcon } from "lucide-react"
+import { PlusIcon, ShieldIcon } from "lucide-react"
+import type { ReactNode } from "react"
 import { type MouseEvent, useMemo, useState } from "react"
 import type { RoleReadWithScopes } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
+import { ListHeaderSearch } from "@/components/list-header-search"
 import {
   RbacListContainer,
   RbacListEmpty,
@@ -33,12 +35,17 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useRbacRoles, useRbacScopes } from "@/lib/hooks"
 import { groupScopesByResource } from "@/lib/rbac"
 
-export function OrgRbacRoles() {
+/** Props for {@link OrgRbacRoles}. */
+export interface OrgRbacRolesProps {
+  /** Control that switches between the tables sharing this page. */
+  viewSwitcher?: ReactNode
+}
+
+export function OrgRbacRoles({ viewSwitcher }: OrgRbacRolesProps) {
   const [selectedRole, setSelectedRole] = useState<RoleReadWithScopes | null>(
     null
   )
@@ -142,24 +149,25 @@ export function OrgRbacRoles() {
           }
         }}
       >
-        <div className="space-y-4">
+        <div className="flex flex-col">
           <RbacListHeader
+            viewSwitcher={viewSwitcher}
             left={
-              <div className="relative">
-                <SearchIcon className="absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  placeholder="Search roles..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="h-9 w-[250px] pl-8"
-                />
-              </div>
+              <ListHeaderSearch
+                placeholder="Search roles..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
             }
             right={
               canCreateRole ? (
                 <DialogTrigger asChild>
-                  <Button size="sm" onClick={() => setIsCreateOpen(true)}>
-                    <PlusIcon className="mr-2 size-4" />
+                  <Button
+                    size="sm"
+                    className="h-7 text-xs"
+                    onClick={() => setIsCreateOpen(true)}
+                  >
+                    <PlusIcon className="mr-1 size-3.5" />
                     Create role
                   </Button>
                 </DialogTrigger>

@@ -22,6 +22,7 @@ import {
 import { CaseViewHeaderPortal } from "@/components/cases/case-view-header-slot"
 import type { FilterOption } from "@/components/filters/filter-multi-select"
 import { ListHeaderSearch } from "@/components/list-header-search"
+import { PageFilterBar, PageToolbar } from "@/components/page-toolbar"
 import { SESSION_STATUS_CONFIG } from "@/components/sessions/sessions-table"
 import UserAvatar from "@/components/user-avatar"
 import {
@@ -122,7 +123,9 @@ interface SessionsHeaderProps {
   onToggleColumn: (column: SessionColumnId) => void
   caseId: string | null
   onClearCaseFilter: () => void
-  /** The view menu, shown before the search field. */
+  /** Muted count of the loaded sessions, first in the toolbar's controls. */
+  count?: ReactNode
+  /** The view menu, portalled into the top bar beside the breadcrumb. */
   viewMenu?: ReactNode
   /** The inline form that names a view, shown under the search row. */
   viewPanel?: ReactNode
@@ -146,6 +149,7 @@ export function SessionsHeader({
   onToggleColumn,
   caseId,
   onClearCaseFilter,
+  count,
   viewMenu,
   viewPanel,
   viewActions,
@@ -273,8 +277,24 @@ export function SessionsHeader({
   const noMode = () => {}
 
   return (
-    <div className="shrink-0 border-b">
-      <header className="flex h-10 items-center gap-3 border-b pl-3 pr-4">
+    <>
+      <PageToolbar
+        actions={
+          <>
+            {count}
+            <ListColumnPicker
+              options={COLUMN_OPTIONS}
+              visibleColumnIds={columns}
+              onToggle={(id) => {
+                const column = SESSION_COLUMN_IDS.find((item) => item === id)
+                if (column) {
+                  onToggleColumn(column)
+                }
+              }}
+            />
+          </>
+        }
+      >
         {viewMenu && <CaseViewHeaderPortal>{viewMenu}</CaseViewHeaderPortal>}
         <ListHeaderSearch
           aria-label="Search sessions"
@@ -282,18 +302,24 @@ export function SessionsHeader({
           value={filters.searchQuery}
           onChange={(e) => onFiltersChange({ searchQuery: e.target.value })}
         />
-        <div className="ml-auto flex shrink-0 items-center gap-2">
-          <ListColumnPicker
-            options={COLUMN_OPTIONS}
-            visibleColumnIds={columns}
-            onToggle={(id) => onToggleColumn(id as SessionColumnId)}
-          />
-        </div>
-      </header>
+      </PageToolbar>
 
       {viewPanel}
 
-      <div className="flex items-start gap-2 py-2 pl-3 pr-4">
+      <PageFilterBar
+        className="flex-nowrap items-start"
+        trailing={
+          <>
+            <ListSortSelect
+              options={SORT_OPTIONS}
+              field={orderBy}
+              direction={sort}
+              onChange={onSortChange}
+            />
+            {viewActions}
+          </>
+        }
+      >
         <fieldset className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
           <legend className="sr-only">Session filters</legend>
           {caseId && (
@@ -391,17 +417,7 @@ export function SessionsHeader({
           )}
           <CaseAddFilterMenu properties={properties} showLabel={!hasChips} />
         </fieldset>
-
-        <div className="flex shrink-0 items-center gap-1.5">
-          <ListSortSelect
-            options={SORT_OPTIONS}
-            field={orderBy}
-            direction={sort}
-            onChange={onSortChange}
-          />
-          {viewActions}
-        </div>
-      </div>
-    </div>
+      </PageFilterBar>
+    </>
   )
 }

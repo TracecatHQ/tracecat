@@ -1,6 +1,7 @@
 "use client"
 
 import { DotsHorizontalIcon, ReloadIcon } from "@radix-ui/react-icons"
+import type { ReactNode } from "react"
 import { useState } from "react"
 import type { RepositoryStatus } from "@/client"
 import {
@@ -22,7 +23,16 @@ import { useAdminRegistryStatus, useAdminRegistrySync } from "@/hooks/use-admin"
 import { getApiErrorDetail } from "@/lib/errors"
 import { getRelativeTime } from "@/lib/event-history"
 
-export function PlatformRegistryReposTable() {
+/** Props for {@link PlatformRegistryReposTable}. */
+export interface PlatformRegistryReposTableProps {
+  /** Sync status and actions shown at the right end of the toolbar. */
+  actions?: ReactNode
+}
+
+/** Platform registry repositories as a full-width table. */
+export function PlatformRegistryReposTable({
+  actions,
+}: PlatformRegistryReposTableProps) {
   const [syncingId, setSyncingId] = useState<string | null>(null)
   const { status, isLoading, refetch } = useAdminRegistryStatus()
   const { syncRepository, syncPending } = useAdminRegistrySync()
@@ -52,7 +62,11 @@ export function PlatformRegistryReposTable() {
   }
 
   if (isLoading) {
-    return <div className="text-muted-foreground">Loading repositories...</div>
+    return (
+      <div className="px-3 py-3 text-sm text-muted-foreground">
+        Loading repositories...
+      </div>
+    )
   }
 
   const repositories = status?.repositories ?? []
@@ -194,14 +208,14 @@ export function PlatformRegistryReposTable() {
           },
         },
       ]}
-      toolbarProps={defaultToolbarProps}
+      toolbarProps={{ ...defaultToolbarProps, actions }}
     />
   )
 }
 
 const defaultToolbarProps: DataTableToolbarProps<RepositoryStatus> = {
   filterProps: {
-    placeholder: "Filter repositories...",
+    placeholder: "Search repositories...",
     column: "name",
   },
 }

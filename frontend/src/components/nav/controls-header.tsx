@@ -115,6 +115,11 @@ const SimpleEditor = dynamic(
 )
 
 import {
+  ScopeBreadcrumb,
+  type ScopeCrumb,
+  useWorkspaceBreadcrumbScope,
+} from "@/components/nav/scope-breadcrumb"
+import {
   AlertDialog,
   AlertDialogAction,
   AlertDialogCancel,
@@ -204,6 +209,8 @@ import { useWorkspaceId } from "@/providers/workspace-id"
 
 interface PageConfig {
   title: string | ReactNode
+  /** The page a string `title` is a subpage of, shown before it. */
+  parent?: ScopeCrumb
   actions?: ReactNode
   /**
    * Browser tab title. Defaults to `title` when it is a string; pages whose
@@ -2409,6 +2416,7 @@ function getPageConfig(
     if (pagePath === "/agents/channels") {
       return {
         title: "Channels",
+        parent: { label: "Agents", href: `${basePath}/agents` },
         documentTitle: formatDocumentTitle("Agents", "Channels"),
         actions: <AgentsActions />,
       }
@@ -2459,6 +2467,10 @@ function getPageConfig(
       return {
         // Tags is a tab of the cases list; the rest are sidebar pages.
         title: pagePath === "/cases/tags" ? "Cases" : caseSettingsPage,
+        parent:
+          pagePath === "/cases/tags"
+            ? undefined
+            : { label: "Cases", href: `${basePath}/cases` },
         documentTitle: formatDocumentTitle("Cases", caseSettingsPage),
         actions: <CasesActions />,
       }
@@ -2591,6 +2603,7 @@ function getPageConfig(
   if (pagePath.startsWith("/service-accounts")) {
     return {
       title: "Service accounts",
+      parent: { label: "Settings" },
       documentTitle: formatDocumentTitle("Workspace", "Service accounts"),
       actions: <ServiceAccountsActions />,
     }
@@ -2599,6 +2612,7 @@ function getPageConfig(
   if (pagePath.startsWith("/mcp")) {
     return {
       title: "MCP access",
+      parent: { label: "Settings" },
       documentTitle: formatDocumentTitle("Workspace", "MCP access"),
       actions: <McpAccessActions />,
     }
@@ -2630,6 +2644,7 @@ function getPageConfig(
   if (pagePath === "/tunnels") {
     return {
       title: "Tunnels",
+      parent: { label: "Settings" },
       documentTitle: formatDocumentTitle("Workspace", "Tunnels"),
       actions: <CreateTunnelButton />,
     }
@@ -2642,9 +2657,17 @@ function getPageConfig(
     }
   }
 
+  if (pagePath.startsWith("/git-sync")) {
+    return {
+      title: "Git sync",
+      documentTitle: formatDocumentTitle("Workspace", "Git sync"),
+    }
+  }
+
   if (pagePath === "/general") {
     return {
       title: "General",
+      parent: { label: "Settings" },
       documentTitle: formatDocumentTitle("Workspace", "General"),
     }
   }
@@ -2652,6 +2675,7 @@ function getPageConfig(
   if (pagePath === "/members") {
     return {
       title: "Members",
+      parent: { label: "Settings" },
       documentTitle: formatDocumentTitle("Workspace", "Members"),
       actions: <MembersActions />,
     }
@@ -2677,6 +2701,7 @@ export function ControlsHeader({ onToggleChat }: ControlsHeaderProps = {}) {
   const pathname = usePathname()
   const searchParams = useSearchParams()
   const workspaceId = useWorkspaceId()
+  const scope = useWorkspaceBreadcrumbScope()
   const pagePath = pathname
     ? pathname.replace(`/workspaces/${workspaceId}`, "") || "/"
     : "/"
@@ -2766,18 +2791,18 @@ export function ControlsHeader({ onToggleChat }: ControlsHeaderProps = {}) {
 
   const titleContent =
     typeof pageConfig.title === "string" ? (
-      <h1 className="text-sm font-semibold text-muted-foreground">
-        {pageConfig.title}
-      </h1>
+      <ScopeBreadcrumb
+        scope={scope}
+        crumbs={[
+          ...(pageConfig.parent ? [pageConfig.parent] : []),
+          { label: pageConfig.title },
+        ]}
+      />
     ) : (
-      pageConfig.title
+      <ScopeBreadcrumb scope={scope}>{pageConfig.title}</ScopeBreadcrumb>
     )
 
   return (
-    // Transparent at every route, cases included: a status-tinted band read as
-    // a colour wash across the top of the app and fought the duration pills
-    // sitting in it. The status already has three homes — the pill in this
-    // header, the Properties rail, and the case list.
     <header className="flex h-10 items-center overflow-hidden border-b px-3">
       {/* Left section: sidebar toggle + title */}
       <div className="flex items-center gap-3 min-w-0">

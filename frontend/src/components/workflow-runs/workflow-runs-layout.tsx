@@ -40,6 +40,7 @@ import type { FilterMode } from "@/components/filters/filter-multi-select"
 import { ListHeaderSearch } from "@/components/list-header-search"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { AlertNotification } from "@/components/notifications"
+import { PageFilterBar, PageToolbar } from "@/components/page-toolbar"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -1596,27 +1597,9 @@ function WorkflowRunsList({
 
   return (
     <div className="flex size-full flex-col">
-      <div className="shrink-0 border-b">
-        <header className="flex h-10 items-center gap-3 border-b pl-3 pr-4">
-          {!fromCaseTask && (
-            <CaseViewHeaderPortal>
-              <SavedViewMenu
-                resource="runs"
-                workspaceId={workspaceId}
-                controls={controls}
-                editor={editor}
-              />
-            </CaseViewHeaderPortal>
-          )}
-          <ListHeaderSearch
-            placeholder={
-              fromCaseTask ? "Search response runs..." : "Search runs..."
-            }
-            value={searchTerm}
-            onChange={(event) => setSearchTerm(event.target.value)}
-          />
-
-          <div className="ml-auto flex shrink-0 items-center gap-2">
+      <PageToolbar
+        actions={
+          <>
             {showPaginationControls && (
               <>
                 <span className="text-xs text-muted-foreground">
@@ -1659,25 +1642,96 @@ function WorkflowRunsList({
               visibleColumnIds={columns}
               onToggle={(id) => toggleColumn(id as RunColumnId)}
             />
-          </div>
-        </header>
-
-        {editor.mode && (
-          <SavedViewEditorPanel
-            key={
-              editor.mode.kind === "create"
-                ? "create"
-                : `${editor.mode.kind}-${editor.mode.view.id}`
-            }
-            resource="runs"
-            workspaceId={workspaceId}
-            controls={controls}
-            editor={editor}
-            mode={editor.mode}
-          />
+          </>
+        }
+      >
+        {!fromCaseTask && (
+          <CaseViewHeaderPortal>
+            <SavedViewMenu
+              resource="runs"
+              workspaceId={workspaceId}
+              controls={controls}
+              editor={editor}
+            />
+          </CaseViewHeaderPortal>
         )}
+        <ListHeaderSearch
+          aria-label={fromCaseTask ? "Search response runs" : "Search runs"}
+          placeholder={
+            fromCaseTask ? "Search response runs..." : "Search runs..."
+          }
+          value={searchTerm}
+          onChange={(event) => setSearchTerm(event.target.value)}
+        />
+      </PageToolbar>
 
-        <div className="flex items-start gap-2 py-2 pl-3 pr-4">
+      {editor.mode && (
+        <SavedViewEditorPanel
+          key={
+            editor.mode.kind === "create"
+              ? "create"
+              : `${editor.mode.kind}-${editor.mode.view.id}`
+          }
+          resource="runs"
+          workspaceId={workspaceId}
+          controls={controls}
+          editor={editor}
+          mode={editor.mode}
+        />
+      )}
+
+      <PageFilterBar
+        className="flex-nowrap items-start"
+        trailing={
+          <>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <div>
+                  <ListSortSelect
+                    options={RUN_SORT_OPTIONS}
+                    field={sortField}
+                    direction={sortDirection}
+                    onChange={(field, direction) => {
+                      setSortField(field)
+                      setSortDirection(direction)
+                    }}
+                  />
+                </div>
+              </TooltipTrigger>
+              <TooltipContent>Sorts the runs on this page</TooltipContent>
+            </Tooltip>
+            {fromCaseTask ? (
+              hasFilters && <ClearFiltersButton onClick={resetFilters} />
+            ) : (
+              <SavedViewActions
+                controls={controls}
+                editor={editor}
+                hasFilters={hasFilters}
+                clearFilters={resetFilters}
+              />
+            )}
+
+            <Select
+              value={`${limit}`}
+              onValueChange={(value) => setLimit(Number(value))}
+              disabled={isLoading}
+            >
+              <SelectTrigger className="h-6 w-auto gap-1.5 rounded-md px-2 text-xs font-medium">
+                <span className="text-muted-foreground">Limit</span>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="end">
+                {LIMIT_OPTIONS.map((option) => (
+                  <SelectItem key={option} value={`${option}`}>
+                    {option}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </>
+        }
+      >
+        <>
           {runs.length > 0 && (
             <button
               type="button"
@@ -1855,55 +1909,8 @@ function WorkflowRunsList({
               </>
             ) : null}
           </fieldset>
-
-          <div className="flex shrink-0 items-center gap-1.5">
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <div>
-                  <ListSortSelect
-                    options={RUN_SORT_OPTIONS}
-                    field={sortField}
-                    direction={sortDirection}
-                    onChange={(field, direction) => {
-                      setSortField(field)
-                      setSortDirection(direction)
-                    }}
-                  />
-                </div>
-              </TooltipTrigger>
-              <TooltipContent>Sorts the runs on this page</TooltipContent>
-            </Tooltip>
-            {fromCaseTask ? (
-              hasFilters && <ClearFiltersButton onClick={resetFilters} />
-            ) : (
-              <SavedViewActions
-                controls={controls}
-                editor={editor}
-                hasFilters={hasFilters}
-                clearFilters={resetFilters}
-              />
-            )}
-
-            <Select
-              value={`${limit}`}
-              onValueChange={(value) => setLimit(Number(value))}
-              disabled={isLoading}
-            >
-              <SelectTrigger className="h-6 w-auto gap-1.5 rounded-md px-2 text-xs font-medium">
-                <span className="text-muted-foreground">Limit</span>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent align="end">
-                {LIMIT_OPTIONS.map((option) => (
-                  <SelectItem key={option} value={`${option}`}>
-                    {option}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-        </div>
-      </div>
+        </>
+      </PageFilterBar>
 
       <div className="min-h-0 flex-1 overflow-auto">
         {isLoading ? (

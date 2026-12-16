@@ -22,7 +22,6 @@ import {
   type LucideIcon,
   MousePointerClickIcon,
   NetworkIcon,
-  PanelLeftCloseIcon,
   Pyramid,
   SendIcon,
   Settings,
@@ -48,6 +47,7 @@ import { LockedFeatureModal } from "@/components/locked-feature-modal"
 import { useSetupTracecat } from "@/components/onboarding/setup-tracecat-dialog"
 import { useSettingsModal } from "@/components/settings/settings-modal-context"
 import { AppMenu } from "@/components/sidebar/app-menu"
+import { AppSidebarResizeHandle } from "@/components/sidebar/app-sidebar-width"
 import {
   ChatSessionsFilterMenu,
   ChatSessionsPanel,
@@ -92,16 +92,6 @@ import { SAVED_VIEW_PARAM, useSavedViews } from "@/hooks/use-saved-views"
 import { formatPendingApprovalCount } from "@/lib/approvals"
 import { cn } from "@/lib/utils"
 import { useWorkspaceId } from "@/providers/workspace-id"
-
-/**
- * Sidebar widths for the workspace `SidebarProvider`: expanded is the icon
- * rail plus the secondary panel; the inset variant adds 1rem to the collapsed
- * width, which leaves exactly the icon rail.
- */
-export const APP_SIDEBAR_STYLE: Record<string, string> = {
-  "--sidebar-width": "16rem",
-  "--sidebar-width-icon": "2rem",
-}
 
 /**
  * Narrows the sidebar to the icon rail while the active section has no panel.
@@ -269,7 +259,6 @@ function SectionPanel({
   /** Replaces the list of the section's pages. */
   children?: React.ReactNode
 }) {
-  const { toggleSidebar } = useSidebar()
   const items = visibleItems(section)
   // A lone group needs no label; the panel title already names it.
   const showHeadings = items.some((item) => item.heading === undefined)
@@ -277,26 +266,11 @@ function SectionPanel({
     : new Set(items.map((item) => item.heading)).size > 1
   return (
     <div className="flex min-w-0 flex-1 flex-col group-data-[collapsible=icon]:hidden">
-      <div className="flex h-10 shrink-0 items-center justify-between pl-3 pr-2">
-        <h2 className="truncate text-sm font-semibold text-sidebar-foreground">
+      <div className="flex h-10 shrink-0 items-center justify-between pl-4 pr-2">
+        <h2 className="truncate text-xs font-medium text-muted-foreground">
           {section.title}
         </h2>
-        <div className="flex items-center">
-          {actions}
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <button
-                type="button"
-                aria-label="Collapse panel"
-                className={cn(RAIL_BUTTON_CLASS, "size-7")}
-                onClick={toggleSidebar}
-              >
-                <PanelLeftCloseIcon />
-              </button>
-            </TooltipTrigger>
-            <TooltipContent side="right">Collapse panel</TooltipContent>
-          </Tooltip>
-        </div>
+        {actions ? <div className="flex items-center">{actions}</div> : null}
       </div>
       {children ?? (
         <SidebarContent>
@@ -308,7 +282,7 @@ function SectionPanel({
                     {item.heading &&
                     showHeadings &&
                     items[index - 1]?.heading !== item.heading ? (
-                      <SidebarGroupLabel className="mt-2">
+                      <SidebarGroupLabel className="mt-2 h-7 text-[11px] font-normal text-muted-foreground">
                         {item.heading}
                       </SidebarGroupLabel>
                     ) : null}
@@ -316,7 +290,10 @@ function SectionPanel({
                       <SidebarMenuButton
                         asChild
                         isActive={item.isActive}
-                        className={item.badgeCount ? "pr-9" : undefined}
+                        className={cn(
+                          "text-xs [&>svg]:size-3.5",
+                          item.badgeCount ? "pr-9" : undefined
+                        )}
                       >
                         <Link href={item.url}>
                           <item.icon />
@@ -349,7 +326,7 @@ function SectionPanel({
                               <SidebarMenuSubButton
                                 asChild
                                 isActive={subItem.isActive}
-                                className="text-[13px]"
+                                className="text-xs"
                               >
                                 <Link href={subItem.url}>
                                   <span>{subItem.title}</span>
@@ -877,7 +854,6 @@ export function AppSidebar({
     <Sidebar
       collapsible="icon"
       variant="inset"
-      className="overflow-hidden"
       data-rail-only={!showPanel}
       {...props}
     >
@@ -936,6 +912,7 @@ export function AppSidebar({
           <SectionPanel section={activeSection} />
         ) : null}
       </div>
+      {showPanel ? <AppSidebarResizeHandle /> : null}
     </Sidebar>
   )
 }

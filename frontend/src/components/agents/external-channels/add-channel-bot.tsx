@@ -118,8 +118,13 @@ export function AddChannelBotMenu({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button type="button" size="sm" disabled={disabled}>
-          <Plus className="mr-2 size-4" />
+        <Button
+          type="button"
+          size="sm"
+          className="h-7 text-xs"
+          disabled={disabled}
+        >
+          <Plus className="mr-1 size-3.5" />
           Add bot
         </Button>
       </DropdownMenuTrigger>

@@ -2,8 +2,6 @@
 
 import {
   AlertTriangleIcon,
-  ArrowDownIcon,
-  ArrowUpIcon,
   BoxIcon,
   Calendar,
   ChevronDownIcon,
@@ -14,7 +12,6 @@ import {
   FolderIcon,
   FolderKanban,
   Leaf,
-  ListIcon,
   MousePointerClickIcon,
   Pencil,
   Sparkles,
@@ -70,6 +67,11 @@ import {
   ROOT_FOLDER_NAME,
 } from "@/components/dashboard/file-tree-command"
 import {
+  FilterResetButton,
+  ListCount,
+  ListViewSelect,
+} from "@/components/dashboard/list-controls"
+import {
   FilterMultiSelect,
   type FilterOption,
 } from "@/components/filters/filter-multi-select"
@@ -83,9 +85,14 @@ import {
 } from "@/components/icons"
 import { JsonViewWithControls } from "@/components/json-viewer"
 import { ListHeaderSearch } from "@/components/list-header-search"
+import {
+  type ListSortFieldOption,
+  ListSortSelect,
+} from "@/components/list-sort-select"
 import { CenteredSpinner, Spinner } from "@/components/loading/spinner"
 import { ManagedResourceStatus } from "@/components/managed/managed-resource-status"
 import { BuiltinReadinessBadge } from "@/components/onboarding/builtin-readiness-badge"
+import { PageFilterBar, PageToolbar } from "@/components/page-toolbar"
 import { RowTimestamps } from "@/components/timestamps"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -130,13 +137,6 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
 import {
   Tooltip,
   TooltipContent,
@@ -1750,14 +1750,14 @@ function AgentCatalogRow({
   const [isContextMenuOpen, setIsContextMenuOpen] = useState(false)
 
   if (item.type === "folder") {
-    const itemCountLabel = item.num_items === 1 ? "item" : "items"
+    const itemCountLabel = item.num_agents === 1 ? "agent" : "agents"
 
     return (
       <ContextMenu onOpenChange={setIsContextMenuOpen}>
         <ContextMenuTrigger asChild>
           <div
             className={cn(
-              "group/item flex items-center gap-2 px-4 py-2 transition-colors hover:bg-muted/50",
+              "group/item flex items-center gap-2 px-3 py-2 transition-colors hover:bg-muted/50",
               isContextMenuOpen && "bg-muted/70"
             )}
           >
@@ -1775,7 +1775,7 @@ function AgentCatalogRow({
                     className="h-5 px-2 text-[10px] font-normal"
                   >
                     <BoxIcon className="mr-1 size-3" />
-                    {item.num_items} {itemCountLabel}
+                    {item.num_agents} {itemCountLabel}
                   </Badge>
                   <RowTimestamps
                     className="ml-1"
@@ -1806,7 +1806,7 @@ function AgentCatalogRow({
       <ContextMenuTrigger asChild>
         <div
           className={cn(
-            "group/item group/row flex items-center gap-2 px-4 py-2 transition-colors hover:bg-muted/50",
+            "group/item group/row flex items-center gap-2 px-3 py-2 transition-colors hover:bg-muted/50",
             isContextMenuOpen && "bg-muted/70"
           )}
         >
@@ -1909,21 +1909,11 @@ function AgentCatalogRow({
 
 // -- Header ------------------------------------------------------------------
 
-const SORT_FIELD_OPTIONS = [
+const SORT_FIELD_OPTIONS: Array<ListSortFieldOption<AgentsSortField>> = [
   { value: "updated_at", label: "Updated", icon: Clock3 },
   { value: "created_at", label: "Created", icon: Calendar },
   { value: "name", label: "Name", icon: Type },
-] as const
-
-const VIEW_ICON: Record<AgentsViewMode, React.ReactNode> = {
-  list: <ListIcon className="size-3.5 text-muted-foreground" />,
-  folders: <FolderIcon className="size-3.5 text-muted-foreground" />,
-}
-
-const VIEW_LABEL: Record<AgentsViewMode, string> = {
-  list: "List",
-  folders: "Folders",
-}
+]
 
 function AgentsCatalogHeader({
   searchQuery,
@@ -1959,92 +1949,42 @@ function AgentsCatalogHeader({
   viewSwitchEnabled?: boolean
   defaultAgentId?: string | null
 }) {
-  const selectedSortLabel =
-    SORT_FIELD_OPTIONS.find((o) => o.value === sortBy.field)?.label ?? "Updated"
+  const hasFilters =
+    searchQuery.trim().length > 0 ||
+    sortBy.field !== DEFAULT_AGENT_SORT.field ||
+    sortBy.direction !== DEFAULT_AGENT_SORT.direction ||
+    filters.mcpSlugs.length > 0 ||
+    filters.workflowIds.length > 0
+
+  const handleReset = () => {
+    onSearchChange("")
+    onSortByChange(DEFAULT_AGENT_SORT)
+    onFiltersChange({ ...filters, mcpSlugs: [], workflowIds: [] })
+  }
 
   return (
-    <div className="shrink-0 border-b">
-      <header className="flex h-10 items-center gap-3 border-b pl-3 pr-4">
+    <div className="shrink-0">
+      <PageToolbar actions={<ListCount count={totalCount} label="agents" />}>
         <ListHeaderSearch
           placeholder="Search agents..."
           value={searchQuery}
           onChange={(e) => onSearchChange(e.target.value)}
         />
-        <div className="ml-auto flex items-center gap-2">
-          <span className="text-xs text-muted-foreground">
-            {totalCount} agents
-          </span>
-        </div>
-      </header>
+      </PageToolbar>
 
-      <div className="flex flex-wrap items-center gap-2 px-4 py-2">
+      <PageFilterBar
+        trailing={
+          defaultAgentId ? (
+            <WorkspaceDefaultAgentBadge
+              presetId={defaultAgentId}
+              organizationEnabled={viewSwitchEnabled}
+            />
+          ) : null
+        }
+      >
         {viewSwitchEnabled ? (
-          <Select
-            value={view}
-            onValueChange={(v) => onViewChange(v as AgentsViewMode)}
-          >
-            <SelectTrigger className="h-6 w-[138px] rounded-md px-2 text-xs font-medium">
-              <div className="flex items-center gap-1.5">
-                {VIEW_ICON[view]}
-                <span>View</span>
-              </div>
-              <SelectValue placeholder={VIEW_LABEL[view]} />
-            </SelectTrigger>
-            <SelectContent align="start">
-              <SelectItem value="list">List</SelectItem>
-              <SelectItem value="folders">Folders</SelectItem>
-            </SelectContent>
-          </Select>
+          <ListViewSelect value={view} onChange={onViewChange} />
         ) : null}
-
-        <div className="inline-flex items-center rounded-md border border-input bg-transparent">
-          <Select
-            value={sortBy.field}
-            onValueChange={(nextField) =>
-              onSortByChange({
-                field: nextField as AgentsSortField,
-                direction: sortBy.direction,
-              })
-            }
-          >
-            <SelectTrigger className="h-6 w-[145px] rounded-r-none border-0 bg-transparent px-2 text-xs font-medium shadow-none focus:ring-0">
-              <span className="text-muted-foreground">Sort by</span>
-              <span className="text-foreground">{selectedSortLabel}</span>
-            </SelectTrigger>
-            <SelectContent align="start">
-              {SORT_FIELD_OPTIONS.map((option) => {
-                const Icon = option.icon
-                return (
-                  <SelectItem key={option.value} value={option.value}>
-                    <span className="flex items-center gap-2">
-                      <Icon className="size-3.5 text-muted-foreground" />
-                      <span>{option.label}</span>
-                    </span>
-                  </SelectItem>
-                )
-              })}
-            </SelectContent>
-          </Select>
-          <button
-            type="button"
-            className="flex h-6 w-7 items-center justify-center border-l border-input text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
-            onClick={() =>
-              onSortByChange({
-                field: sortBy.field,
-                direction: sortBy.direction === "asc" ? "desc" : "asc",
-              })
-            }
-            aria-label={
-              sortBy.direction === "asc" ? "Sort ascending" : "Sort descending"
-            }
-          >
-            {sortBy.direction === "asc" ? (
-              <ArrowUpIcon className="size-3.5" />
-            ) : (
-              <ArrowDownIcon className="size-3.5" />
-            )}
-          </button>
-        </div>
         <FilterMultiSelect
           placeholder="MCP servers"
           icon={Sparkles}
@@ -2071,13 +2011,13 @@ function AgentsCatalogHeader({
             emptyMessage={workflowEmptyMessage}
           />
         ) : null}
-        {defaultAgentId ? (
-          <WorkspaceDefaultAgentBadge
-            presetId={defaultAgentId}
-            organizationEnabled={viewSwitchEnabled}
-          />
-        ) : null}
-      </div>
+        <ListSortSelect
+          value={sortBy}
+          onChange={onSortByChange}
+          options={SORT_FIELD_OPTIONS}
+        />
+        {hasFilters ? <FilterResetButton onReset={handleReset} /> : null}
+      </PageFilterBar>
     </div>
   )
 }

@@ -22,9 +22,9 @@ import { SetupTracecatDialog } from "@/components/onboarding/setup-tracecat-dial
 import { SettingsModal } from "@/components/settings/settings-modal"
 import {
   APP_SIDEBAR_RAIL_ONLY_CLASS,
-  APP_SIDEBAR_STYLE,
   AppSidebar,
 } from "@/components/sidebar/app-sidebar"
+import { useAppSidebarStyle } from "@/components/sidebar/app-sidebar-width"
 import { Button } from "@/components/ui/button"
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
 import { useAuth, useAuthActions } from "@/hooks/use-auth"
@@ -281,6 +281,7 @@ function WorkspaceChildrenContent({
 }) {
   const params = useParams<{ workflowId?: string }>()
   const router = useRouter()
+  const appSidebarStyle = useAppSidebarStyle()
   const canReadWorkspace = useScopeCheck("workspace:read")
   const canViewAgents = useScopeCheck("agent:read")
   const ossSetupEnabled = useBuiltinContentPackEnabled()
@@ -352,7 +353,7 @@ function WorkspaceChildrenContent({
 
   return (
     <SidebarProvider
-      style={APP_SIDEBAR_STYLE}
+      style={appSidebarStyle}
       className={APP_SIDEBAR_RAIL_ONLY_CLASS}
     >
       <OrganizationBrandingStyle />

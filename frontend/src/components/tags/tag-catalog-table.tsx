@@ -447,7 +447,7 @@ function EditTagDialogContent({
 
 const defaultToolbarProps: DataTableToolbarProps<TagItem> = {
   filterProps: {
-    placeholder: "Filter tags by name...",
+    placeholder: "Search tags...",
     column: "name",
   },
 }

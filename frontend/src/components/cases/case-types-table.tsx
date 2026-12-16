@@ -4,6 +4,11 @@ import { DotsHorizontalIcon } from "@radix-ui/react-icons"
 import { CopyIcon, CopyPlusIcon, PencilIcon, Trash2Icon } from "lucide-react"
 import type { CaseTypeReadMinimal } from "@/client"
 import { CaseTypeIcon } from "@/components/cases/case-type-badge"
+import {
+  DataTable,
+  DataTableColumnHeader,
+  type DataTableToolbarProps,
+} from "@/components/data-table"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -11,13 +16,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area"
 import { shortTimeAgo } from "@/lib/utils"
-
-const HEADER_HEIGHT = 32
-const GRID_TEMPLATE_COLUMNS =
-  "minmax(160px, 1fr) 180px minmax(200px, 2fr) 80px 80px 96px 36px"
-const MIN_WIDTH = 880
 
 interface CaseTypesTableProps {
   caseTypes: CaseTypeReadMinimal[]
@@ -26,7 +25,14 @@ interface CaseTypesTableProps {
   onDelete: (caseType: CaseTypeReadMinimal) => void
 }
 
-/** Flat case types table with a header row, laid out like the cases column view. */
+const defaultToolbarProps: DataTableToolbarProps<CaseTypeReadMinimal> = {
+  filterProps: {
+    placeholder: "Search case types...",
+    column: "name",
+  },
+}
+
+/** Case types table. A row opens its case type for editing. */
 export function CaseTypesTable({
   caseTypes,
   onEdit,
@@ -34,111 +40,178 @@ export function CaseTypesTable({
   onDelete,
 }: CaseTypesTableProps) {
   return (
-    <ScrollArea className="h-full" role="grid" aria-label="Case types">
-      <div style={{ minWidth: MIN_WIDTH }}>
-        <div
-          role="row"
-          className="sticky top-0 z-10 grid items-center border-b bg-background pl-3 pr-3 text-xs font-medium text-muted-foreground"
-          style={{
-            gridTemplateColumns: GRID_TEMPLATE_COLUMNS,
-            height: HEADER_HEIGHT,
-          }}
-        >
-          <div role="columnheader" className="truncate pr-3">
-            Name
-          </div>
-          <div role="columnheader" className="truncate pr-3">
-            Reference
-          </div>
-          <div role="columnheader" className="truncate pr-3">
-            Description
-          </div>
-          <div role="columnheader" className="truncate pr-3">
-            Version
-          </div>
-          <div role="columnheader" className="truncate pr-3">
-            Cases
-          </div>
-          <div role="columnheader" className="truncate pr-3">
-            Updated
-          </div>
-          <div role="columnheader" aria-label="Actions" />
-        </div>
-        {caseTypes.map((caseType) => (
-          <div
-            key={caseType.ref}
-            role="row"
-            className="grid w-full items-center border-b border-border/50 pl-3 pr-3 hover:bg-muted/50"
-            style={{ gridTemplateColumns: GRID_TEMPLATE_COLUMNS }}
-          >
+    <DataTable
+      data={caseTypes}
+      getRowId={(caseType) => caseType.ref}
+      onClickRow={(row) => () => onEdit(row.original)}
+      toolbarProps={defaultToolbarProps}
+      columns={[
+        {
+          accessorKey: "name",
+          header: ({ column }) => (
+            <DataTableColumnHeader
+              className="text-xs"
+              column={column}
+              title="Name"
+            />
+          ),
+          cell: ({ row }) => (
             <button
               type="button"
-              onClick={() => onEdit(caseType)}
-              className="col-[1/-2] grid items-center bg-transparent py-1.5 text-left text-xs"
-              style={{ gridTemplateColumns: "subgrid" }}
+              className="flex min-w-0 items-center gap-1.5 rounded-sm text-left text-xs font-medium text-foreground/80 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+              onClick={(event) => {
+                event.stopPropagation()
+                onEdit(row.original)
+              }}
             >
-              <span className="flex min-w-0 items-center gap-1.5 pr-3">
-                <CaseTypeIcon caseType={caseType} />
-                <span className="truncate">{caseType.name}</span>
-              </span>
-              <span className="truncate pr-3 font-mono text-muted-foreground">
-                {caseType.ref}
-              </span>
-              <span className="truncate pr-3 text-muted-foreground">
-                {caseType.description}
-              </span>
-              <span className="truncate pr-3 text-muted-foreground">
-                v{caseType.version}
-              </span>
-              <span className="truncate pr-3 text-muted-foreground">
-                {caseType.case_count ?? 0}
-              </span>
-              <span className="truncate pr-3 text-muted-foreground">
-                {caseType.updated_at
-                  ? shortTimeAgo(new Date(caseType.updated_at))
-                  : null}
-              </span>
+              <CaseTypeIcon caseType={row.original} />
+              <span className="truncate">{row.original.name}</span>
             </button>
-            <div role="gridcell" className="flex justify-end">
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    className="size-6 p-0"
-                    aria-label={`Actions for ${caseType.name}`}
-                  >
-                    <DotsHorizontalIcon className="size-4" />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  <DropdownMenuItem
-                    onClick={() => navigator.clipboard.writeText(caseType.ref)}
-                  >
-                    <CopyIcon className="mr-2 size-3" />
-                    Copy reference
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => onEdit(caseType)}>
-                    <PencilIcon className="mr-2 size-3" />
-                    Edit case type
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => onDuplicate(caseType)}>
-                    <CopyPlusIcon className="mr-2 size-3" />
-                    Duplicate case type
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    className="text-rose-500 focus:text-rose-600"
-                    onClick={() => onDelete(caseType)}
-                  >
-                    <Trash2Icon className="mr-2 size-3" />
-                    Delete case type
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
+          ),
+          enableSorting: true,
+          enableHiding: false,
+        },
+        {
+          accessorKey: "ref",
+          header: ({ column }) => (
+            <DataTableColumnHeader
+              className="text-xs"
+              column={column}
+              title="Reference"
+            />
+          ),
+          cell: ({ row }) => (
+            <div className="font-mono text-xs text-muted-foreground">
+              {row.original.ref}
             </div>
-          </div>
-        ))}
-      </div>
-      <ScrollBar orientation="horizontal" />
-    </ScrollArea>
+          ),
+          enableSorting: true,
+          enableHiding: false,
+        },
+        {
+          accessorKey: "description",
+          header: ({ column }) => (
+            <DataTableColumnHeader
+              className="text-xs"
+              column={column}
+              title="Description"
+            />
+          ),
+          cell: ({ row }) => (
+            <div className="max-w-[420px] truncate text-xs text-muted-foreground">
+              {row.original.description}
+            </div>
+          ),
+          enableSorting: false,
+          enableHiding: false,
+        },
+        {
+          accessorKey: "version",
+          header: ({ column }) => (
+            <DataTableColumnHeader
+              className="text-xs"
+              column={column}
+              title="Version"
+            />
+          ),
+          cell: ({ row }) => (
+            <div className="text-xs text-muted-foreground">
+              v{row.original.version}
+            </div>
+          ),
+          enableSorting: true,
+          enableHiding: false,
+        },
+        {
+          id: "case_count",
+          accessorFn: (caseType) => caseType.case_count ?? 0,
+          header: ({ column }) => (
+            <DataTableColumnHeader
+              className="text-xs"
+              column={column}
+              title="Cases"
+            />
+          ),
+          cell: ({ row }) => (
+            <div className="text-xs tabular-nums text-muted-foreground">
+              {row.original.case_count ?? 0}
+            </div>
+          ),
+          enableSorting: true,
+          enableHiding: false,
+        },
+        {
+          accessorKey: "updated_at",
+          header: ({ column }) => (
+            <DataTableColumnHeader
+              className="text-xs"
+              column={column}
+              title="Updated"
+            />
+          ),
+          cell: ({ row }) => (
+            <div className="text-xs text-muted-foreground">
+              {row.original.updated_at
+                ? shortTimeAgo(new Date(row.original.updated_at))
+                : null}
+            </div>
+          ),
+          enableSorting: true,
+          enableHiding: false,
+        },
+        {
+          id: "actions",
+          enableHiding: false,
+          cell: ({ row }) => {
+            const caseType = row.original
+            return (
+              // Menu items are portalled but still bubble to the row in React.
+              <div
+                className="flex justify-end"
+                onClick={(event) => event.stopPropagation()}
+                onKeyDown={(event) => event.stopPropagation()}
+              >
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      className="size-8 p-0"
+                      aria-label={`Actions for ${caseType.name}`}
+                    >
+                      <DotsHorizontalIcon className="size-4" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuItem
+                      onClick={() =>
+                        navigator.clipboard.writeText(caseType.ref)
+                      }
+                    >
+                      <CopyIcon className="mr-2 size-3" />
+                      Copy reference
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => onEdit(caseType)}>
+                      <PencilIcon className="mr-2 size-3" />
+                      Edit case type
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => onDuplicate(caseType)}>
+                      <CopyPlusIcon className="mr-2 size-3" />
+                      Duplicate case type
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      className="text-rose-500 focus:text-rose-600"
+                      onClick={() => onDelete(caseType)}
+                    >
+                      <Trash2Icon className="mr-2 size-3" />
+                      Delete case type
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </div>
+            )
+          },
+        },
+      ]}
+    />
   )
 }

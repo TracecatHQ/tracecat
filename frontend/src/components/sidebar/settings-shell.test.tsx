@@ -28,8 +28,10 @@ jest.mock("@/components/ui/sidebar", () => ({
   SidebarProvider: ({ children }: { children: ReactNode }) => children,
   SidebarInset: ({ children }: { children: ReactNode }) => children,
 }))
+jest.mock("@/components/sidebar/app-sidebar-width", () => ({
+  useAppSidebarStyle: () => ({}),
+}))
 jest.mock("@/components/sidebar/app-sidebar", () => ({
-  APP_SIDEBAR_STYLE: {},
   APP_SIDEBAR_RAIL_ONLY_CLASS: "",
   AppSidebar: () => {
     const workspaceId = jest
@@ -56,6 +58,10 @@ beforeEach(() => {
   landingWorkspaceId = "workspace-2"
   useLandingWorkspace.mockClear()
 })
+
+jest.mock("@/components/sidebar/settings-header", () => ({
+  SettingsHeader: () => null,
+}))
 
 describe("SettingsShell", () => {
   it("shows the app sidebar of the last-viewed workspace", () => {

@@ -1,9 +1,11 @@
 "use client"
 
 import { DotsHorizontalIcon } from "@radix-ui/react-icons"
-import { KeyIcon, PlusIcon, SearchIcon } from "lucide-react"
+import { KeyIcon, PlusIcon } from "lucide-react"
+import type { ReactNode } from "react"
 import { useMemo, useState } from "react"
 import type { ScopeRead, ScopeSource } from "@/client"
+import { ListHeaderSearch } from "@/components/list-header-search"
 import {
   RbacDetailRow,
   RbacListContainer,
@@ -58,7 +60,13 @@ const SCOPE_SOURCE_COLORS: Record<ScopeSource, string> = {
   custom: "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-300",
 }
 
-export function OrgRbacScopes() {
+/** Props for {@link OrgRbacScopes}. */
+export interface OrgRbacScopesProps {
+  /** Control that switches between the tables sharing this page. */
+  viewSwitcher?: ReactNode
+}
+
+export function OrgRbacScopes({ viewSwitcher }: OrgRbacScopesProps) {
   const [selectedScope, setSelectedScope] = useState<ScopeRead | null>(null)
   const [expandedScopeId, setExpandedScopeId] = useState<string | null>(null)
   const [isCreateOpen, setIsCreateOpen] = useState(false)
@@ -118,26 +126,26 @@ export function OrgRbacScopes() {
           }
         }}
       >
-        <div className="space-y-4">
+        <div className="flex flex-col">
           <RbacListHeader
+            viewSwitcher={viewSwitcher}
             left={
-              <div className="flex items-center gap-3">
-                <div className="relative">
-                  <SearchIcon className="absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-                  <Input
-                    placeholder="Search scopes..."
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    className="h-9 w-[200px] pl-8"
-                  />
-                </div>
+              <>
+                <ListHeaderSearch
+                  placeholder="Search scopes..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                />
                 <Select
                   value={sourceFilter}
                   onValueChange={(v) =>
                     setSourceFilter(v as ScopeSource | "all")
                   }
                 >
-                  <SelectTrigger className="h-9 w-[130px]">
+                  <SelectTrigger
+                    aria-label="Source"
+                    className="h-6 w-auto shrink-0 gap-1.5 rounded-md px-2 text-xs font-medium shadow-none"
+                  >
                     <SelectValue placeholder="Filter by source" />
                   </SelectTrigger>
                   <SelectContent>
@@ -146,12 +154,12 @@ export function OrgRbacScopes() {
                     <SelectItem value="custom">Custom</SelectItem>
                   </SelectContent>
                 </Select>
-              </div>
+              </>
             }
             right={
               <DialogTrigger asChild>
-                <Button size="sm">
-                  <PlusIcon className="mr-2 size-4" />
+                <Button size="sm" className="h-7 text-xs">
+                  <PlusIcon className="mr-1 size-3.5" />
                   Create scope
                 </Button>
               </DialogTrigger>

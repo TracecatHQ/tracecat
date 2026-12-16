@@ -22,9 +22,11 @@ import type {
 } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import { CopyButton } from "@/components/copy-button"
+import { DataTable, DataTableColumnHeader } from "@/components/data-table"
 import { EntitlementRequiredEmptyState } from "@/components/entitlement-required-empty-state"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { AlertNotification } from "@/components/notifications"
+import { TablePage } from "@/components/page-toolbar"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -248,7 +250,7 @@ export function WorkspaceTunnels() {
   let body: React.ReactNode
   if (!hasEntitlementData) {
     body = (
-      <div className="flex h-full p-6">
+      <div className="flex flex-1 p-6">
         <EntitlementRequiredEmptyState
           title="Unable to check plan access"
           description="Reload the page to try again."
@@ -265,7 +267,7 @@ export function WorkspaceTunnels() {
     )
   } else if (!tunnelsEnabled) {
     body = (
-      <div className="flex h-full p-6">
+      <div className="flex flex-1 p-6">
         <EntitlementRequiredEmptyState
           title="Upgrade required"
           description="Tunnels are unavailable on your current plan."
@@ -298,13 +300,13 @@ export function WorkspaceTunnels() {
     )
   } else if (isLoading) {
     body = (
-      <div className="flex h-full items-center justify-center">
+      <div className="flex flex-1 items-center justify-center">
         <CenteredSpinner />
       </div>
     )
   } else if (tunnels.length === 0 && tunnelsAvailable === false) {
     body = (
-      <div className="flex h-full p-6">
+      <div className="flex flex-1 p-6">
         <Empty>
           <EmptyHeader>
             <EmptyMedia variant="icon">
@@ -318,7 +320,7 @@ export function WorkspaceTunnels() {
     )
   } else if (tunnels.length === 0) {
     body = (
-      <div className="flex h-full p-6">
+      <div className="flex flex-1 p-6">
         <Empty>
           <EmptyHeader>
             <EmptyMedia variant="icon">
@@ -335,110 +337,194 @@ export function WorkspaceTunnels() {
     )
   } else {
     body = (
-      <div className="divide-y">
-        {tunnels.map((tunnel) => (
-          <div
-            key={tunnel.id}
-            className="group/item flex items-center gap-2 px-4 py-2 transition-colors hover:bg-muted/50"
-          >
-            <NetworkIcon className="size-4 shrink-0 text-muted-foreground" />
-            <div className="flex min-w-0 flex-1 items-center gap-2">
-              <div className="flex w-[340px] min-w-0 shrink-0 items-baseline gap-2 text-xs">
-                <span className="truncate">{tunnel.name}</span>
-                {tunnel.description ? (
-                  <span className="min-w-0 truncate text-muted-foreground">
-                    {tunnel.description}
-                  </span>
-                ) : null}
+      <DataTable
+        tableId="workspace-tunnels"
+        data={tunnels}
+        getRowId={(tunnel) => tunnel.id}
+        emptyMessage="No matching tunnels."
+        toolbarProps={{
+          filterProps: { placeholder: "Search tunnels...", column: "name" },
+        }}
+        columns={[
+          {
+            accessorKey: "name",
+            header: ({ column }) => (
+              <DataTableColumnHeader
+                className="text-xs"
+                column={column}
+                title="Name"
+              />
+            ),
+            cell: ({ row }) => (
+              <div className="flex items-center gap-2 text-xs text-foreground/80">
+                <NetworkIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                <span className="truncate">{row.original.name}</span>
               </div>
-              <span
-                className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground"
-                title={formatTargets(tunnel.allowed_targets)}
-              >
-                {formatTargets(tunnel.allowed_targets)}
-              </span>
-            </div>
-            <div className="shrink-0">
-              <TunnelStatusCell workspaceId={workspaceId} tunnel={tunnel} />
-            </div>
-            <Switch
-              aria-label={`Enable ${tunnel.name}`}
-              checked={tunnel.enabled}
-              disabled={canUpdate !== true}
-              onCheckedChange={async (enabled) => {
-                try {
-                  await updateTunnel({
-                    tunnelId: tunnel.id,
-                    requestBody: { enabled },
-                  })
-                } catch (err) {
-                  toast({
-                    title: "Failed to update tunnel",
-                    description: getApiErrorDetail(err),
-                    variant: "destructive",
-                  })
-                }
-              }}
-            />
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="size-7"
-                  aria-label={`Actions for ${tunnel.name}`}
+            ),
+            enableSorting: true,
+            enableHiding: false,
+          },
+          {
+            accessorKey: "description",
+            header: ({ column }) => (
+              <DataTableColumnHeader
+                className="text-xs"
+                column={column}
+                title="Description"
+              />
+            ),
+            cell: ({ row }) => (
+              <div className="max-w-[320px] truncate text-xs text-muted-foreground">
+                {row.original.description || "-"}
+              </div>
+            ),
+            enableSorting: false,
+            enableHiding: false,
+          },
+          {
+            id: "targets",
+            accessorFn: (tunnel) => formatTargets(tunnel.allowed_targets),
+            header: ({ column }) => (
+              <DataTableColumnHeader
+                className="text-xs"
+                column={column}
+                title="Allowed targets"
+              />
+            ),
+            cell: ({ row }) => {
+              const targets = formatTargets(row.original.allowed_targets)
+              return (
+                <div
+                  className="max-w-[420px] truncate font-mono text-xs text-muted-foreground"
+                  title={targets}
                 >
-                  <MoreHorizontal className="size-4" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                {tunnel.provider === "native" ? (
-                  <DropdownMenuItem
-                    disabled={canUpdate !== true || issueEnrollCodePending}
-                    onSelect={async () => {
-                      try {
-                        setEnrollment(await issueEnrollCode(tunnel.id))
-                      } catch (err) {
-                        toast({
-                          title: "Failed to issue an enrollment code",
-                          description: getApiErrorDetail(err),
-                          variant: "destructive",
-                        })
-                      }
-                    }}
-                  >
-                    <ServerIcon className="mr-2 size-4" />
-                    Install site agent
-                  </DropdownMenuItem>
-                ) : (
-                  <DropdownMenuItem
-                    disabled={canUpdate !== true}
-                    onSelect={() => setRotateTarget(tunnel)}
-                  >
-                    <KeyRoundIcon className="mr-2 size-4" />
-                    Rotate gateway key
-                  </DropdownMenuItem>
-                )}
-                <DropdownMenuItem
-                  disabled={canDelete !== true}
-                  className="text-destructive"
-                  onSelect={() => setDeleteTarget(tunnel)}
-                >
-                  <Trash2Icon className="mr-2 size-4" />
-                  Delete
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-        ))}
-      </div>
+                  {targets}
+                </div>
+              )
+            },
+            enableSorting: false,
+            enableHiding: false,
+          },
+          {
+            id: "status",
+            header: ({ column }) => (
+              <DataTableColumnHeader
+                className="text-xs"
+                column={column}
+                title="Status"
+              />
+            ),
+            cell: ({ row }) => (
+              <TunnelStatusCell
+                workspaceId={workspaceId}
+                tunnel={row.original}
+              />
+            ),
+            enableSorting: false,
+            enableHiding: false,
+          },
+          {
+            id: "enabled",
+            header: ({ column }) => (
+              <DataTableColumnHeader
+                className="text-xs"
+                column={column}
+                title="Enabled"
+              />
+            ),
+            cell: ({ row }) => {
+              const tunnel = row.original
+              return (
+                <Switch
+                  aria-label={`Enable ${tunnel.name}`}
+                  checked={tunnel.enabled}
+                  disabled={canUpdate !== true}
+                  onCheckedChange={async (enabled) => {
+                    try {
+                      await updateTunnel({
+                        tunnelId: tunnel.id,
+                        requestBody: { enabled },
+                      })
+                    } catch (err) {
+                      toast({
+                        title: "Failed to update tunnel",
+                        description: getApiErrorDetail(err),
+                        variant: "destructive",
+                      })
+                    }
+                  }}
+                />
+              )
+            },
+            enableSorting: false,
+            enableHiding: false,
+          },
+          {
+            id: "actions",
+            enableHiding: false,
+            cell: ({ row }) => {
+              const tunnel = row.original
+              return (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      className="size-8 p-0"
+                      aria-label={`Actions for ${tunnel.name}`}
+                    >
+                      <MoreHorizontal className="size-4" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    {tunnel.provider === "native" ? (
+                      <DropdownMenuItem
+                        disabled={canUpdate !== true || issueEnrollCodePending}
+                        onSelect={async () => {
+                          try {
+                            setEnrollment(await issueEnrollCode(tunnel.id))
+                          } catch (err) {
+                            toast({
+                              title: "Failed to issue an enrollment code",
+                              description: getApiErrorDetail(err),
+                              variant: "destructive",
+                            })
+                          }
+                        }}
+                      >
+                        <ServerIcon className="mr-2 size-4" />
+                        Install site agent
+                      </DropdownMenuItem>
+                    ) : (
+                      <DropdownMenuItem
+                        disabled={canUpdate !== true}
+                        onSelect={() => setRotateTarget(tunnel)}
+                      >
+                        <KeyRoundIcon className="mr-2 size-4" />
+                        Rotate gateway key
+                      </DropdownMenuItem>
+                    )}
+                    <DropdownMenuItem
+                      disabled={canDelete !== true}
+                      className="text-destructive"
+                      onSelect={() => setDeleteTarget(tunnel)}
+                    >
+                      <Trash2Icon className="mr-2 size-4" />
+                      Delete
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )
+            },
+          },
+        ]}
+      />
     )
   }
 
   if (tunnelsAvailable === false && tunnels.length > 0) {
     body = (
       <>
-        <div className="p-4">
+        <div className="border-b p-3">
           <AlertNotification
             level="warning"
             message={`Tunnels are not set up. ${unavailableReason ?? ""}`}
@@ -451,7 +537,9 @@ export function WorkspaceTunnels() {
 
   return (
     <div className="flex size-full flex-col overflow-hidden">
-      <div className="min-h-0 flex-1 overflow-auto">{body}</div>
+      <div className="min-h-0 flex-1">
+        <TablePage>{body}</TablePage>
+      </div>
 
       <SiteAgentInstallDialog
         enrollment={enrollment}

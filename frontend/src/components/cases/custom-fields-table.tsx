@@ -314,7 +314,7 @@ export function CustomFieldsTable({
 
 const defaultToolbarProps: DataTableToolbarProps<CaseFieldReadMinimal> = {
   filterProps: {
-    placeholder: "Filter fields by name...",
+    placeholder: "Search fields...",
     column: "display_name",
   },
 }

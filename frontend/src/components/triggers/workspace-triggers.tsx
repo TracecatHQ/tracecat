@@ -23,6 +23,7 @@ import type {
   TriggerStatus,
 } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
+import { FilterResetButton } from "@/components/dashboard/list-controls"
 import {
   ExtensionBannersSlot,
   findExtensionTargetType,
@@ -35,6 +36,7 @@ import {
 } from "@/components/filters/filter-multi-select"
 import { ListHeaderSearch } from "@/components/list-header-search"
 import { CenteredSpinner } from "@/components/loading/spinner"
+import { PageFilterBar, PageToolbar } from "@/components/page-toolbar"
 import {
   FormsLockedNote,
   FormTriggerRows,
@@ -435,8 +437,8 @@ export function WorkspaceTriggers() {
             <FormsLockedNote locked={forms.locked} />
           </div>
         ) : null}
-        <div className="flex items-center gap-2 px-4 py-2 text-xs text-muted-foreground">
-          <span className="w-4 shrink-0" />
+        <div className="flex h-9 items-center gap-3 pl-3 pr-4 text-xs text-muted-foreground">
+          <span className="w-7 shrink-0" />
           <SortableHead
             label="Name"
             column="name"
@@ -582,7 +584,7 @@ export function WorkspaceTriggers() {
         </div>
       ) : (
         <>
-          <div className="flex h-10 shrink-0 items-center gap-2 border-b pl-2.5 pr-4">
+          <PageToolbar>
             <ListHeaderSearch
               placeholder="Search triggers..."
               // The API's limit; a longer search would only be refused.
@@ -591,6 +593,8 @@ export function WorkspaceTriggers() {
               value={searchInput}
               onChange={(event) => setSearchInput(event.target.value)}
             />
+          </PageToolbar>
+          <PageFilterBar>
             <FilterMultiSelect
               placeholder="Status"
               icon={CircleDotIcon}
@@ -616,7 +620,8 @@ export function WorkspaceTriggers() {
               allowExclude={false}
               emptyMessage="No workflows or agents."
             />
-          </div>
+            {filtered ? <FilterResetButton onReset={clearFilters} /> : null}
+          </PageFilterBar>
           <div className="min-h-0 flex-1 overflow-auto">{body}</div>
         </>
       )}
@@ -786,9 +791,11 @@ function TriggerRow({
   return (
     <Link
       href={href}
-      className="flex items-center gap-2 px-4 py-2 text-xs transition-colors hover:bg-muted/50"
+      className="flex items-center gap-3 py-1 pl-3 pr-4 text-xs transition-colors hover:bg-muted/50"
     >
-      <Icon className="size-4 shrink-0 text-muted-foreground" />
+      <span className="flex size-7 shrink-0 items-center justify-center">
+        <Icon className="size-4 text-muted-foreground" />
+      </span>
       <span className="w-[220px] shrink-0 truncate">{trigger.name}</span>
       {kindColumn ? (
         <span className="w-[120px] shrink-0 truncate text-muted-foreground">

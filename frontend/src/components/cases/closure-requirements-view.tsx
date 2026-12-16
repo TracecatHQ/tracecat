@@ -1,24 +1,20 @@
 "use client"
 
-import { ArrowUpRight, ShieldCheck } from "lucide-react"
+import { ShieldCheck } from "lucide-react"
 import {
   type CaseDropdownDefinitionRead,
   type CaseFieldReadMinimal,
   caseDropdownsUpdateDropdownDefinition,
   casesUpdateField,
 } from "@/client"
+import {
+  CaseSettingsEmptyState,
+  CaseSettingsEntitlementState,
+} from "@/components/cases/case-settings-page"
 import { DataTable, DataTableColumnHeader } from "@/components/data-table"
-import { EntitlementRequiredEmptyState } from "@/components/entitlement-required-empty-state"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { AlertNotification } from "@/components/notifications"
-import { Button } from "@/components/ui/button"
-import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from "@/components/ui/empty"
+import { TablePage } from "@/components/page-toolbar"
 import { Switch } from "@/components/ui/switch"
 import { toast } from "@/components/ui/use-toast"
 import { useEntitlements } from "@/hooks/use-entitlements"
@@ -156,29 +152,7 @@ export function ClosureRequirementsView() {
 
   if (!caseAddonsEnabled) {
     return (
-      <div className="size-full overflow-auto">
-        <div className="container flex h-full max-w-[1000px] items-center justify-center py-8">
-          <EntitlementRequiredEmptyState
-            title="Enterprise only"
-            description="Closure requirements are only available on enterprise plans."
-          >
-            <Button
-              variant="link"
-              asChild
-              className="text-muted-foreground"
-              size="sm"
-            >
-              <a
-                href="https://tracecat.com"
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                Learn more <ArrowUpRight className="size-4" />
-              </a>
-            </Button>
-          </EntitlementRequiredEmptyState>
-        </div>
-      </div>
+      <CaseSettingsEntitlementState description="Closure requirements are only available on enterprise plans." />
     )
   }
 
@@ -238,22 +212,11 @@ export function ClosureRequirementsView() {
 
   if (rows.length === 0) {
     return (
-      <div className="size-full overflow-auto">
-        <div className="container flex h-full max-w-[1000px] flex-col space-y-8 py-8">
-          <Empty className="h-full">
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <ShieldCheck className="size-6" />
-              </EmptyMedia>
-              <EmptyTitle>No fields or dropdowns defined yet</EmptyTitle>
-              <EmptyDescription>
-                Create custom fields or dropdowns first, then configure which
-                ones are required before a case can be closed or resolved.
-              </EmptyDescription>
-            </EmptyHeader>
-          </Empty>
-        </div>
-      </div>
+      <CaseSettingsEmptyState
+        icon={<ShieldCheck className="size-6" />}
+        title="No fields or dropdowns defined yet"
+        description="Create custom fields or dropdowns first, then choose which ones are required before a case can be closed or resolved."
+      />
     )
   }
 
@@ -281,76 +244,72 @@ export function ClosureRequirementsView() {
   }
 
   return (
-    <div className="size-full overflow-auto">
-      <div className="container flex h-full max-w-[1000px] flex-col space-y-8 py-8">
-        <div className="space-y-4">
-          <DataTable
-            data={rows}
-            toolbarProps={{
-              filterProps: {
-                column: "name",
-                placeholder: "Filter by name...",
-              },
-            }}
-            columns={[
-              {
-                accessorKey: "name",
-                header: ({ column }) => (
-                  <DataTableColumnHeader
-                    className="text-xs"
-                    column={column}
-                    title="Name"
-                  />
-                ),
-                cell: ({ row }) => (
-                  <div className="text-xs text-foreground/80">
-                    {row.getValue<string>("name")}
-                  </div>
-                ),
-                enableSorting: true,
-                enableHiding: false,
-              },
-              {
-                accessorKey: "type",
-                header: ({ column }) => (
-                  <DataTableColumnHeader
-                    className="text-xs"
-                    column={column}
-                    title="Type"
-                  />
-                ),
-                cell: ({ row }) => (
-                  <div className="text-xs text-muted-foreground">
-                    {row.getValue<string>("type")}
-                  </div>
-                ),
-                enableSorting: true,
-                enableHiding: false,
-              },
-              {
-                accessorKey: "required_on_closure",
-                header: ({ column }) => (
-                  <DataTableColumnHeader
-                    className="text-xs"
-                    column={column}
-                    title="Required"
-                  />
-                ),
-                cell: ({ row }) => (
-                  <Switch
-                    checked={row.getValue<boolean>("required_on_closure")}
-                    onCheckedChange={(checked) =>
-                      handleToggle(row.original, checked)
-                    }
-                  />
-                ),
-                enableSorting: false,
-                enableHiding: false,
-              },
-            ]}
-          />
-        </div>
-      </div>
-    </div>
+    <TablePage>
+      <DataTable
+        data={rows}
+        toolbarProps={{
+          filterProps: {
+            column: "name",
+            placeholder: "Search requirements...",
+          },
+        }}
+        columns={[
+          {
+            accessorKey: "name",
+            header: ({ column }) => (
+              <DataTableColumnHeader
+                className="text-xs"
+                column={column}
+                title="Name"
+              />
+            ),
+            cell: ({ row }) => (
+              <div className="text-xs text-foreground/80">
+                {row.getValue<string>("name")}
+              </div>
+            ),
+            enableSorting: true,
+            enableHiding: false,
+          },
+          {
+            accessorKey: "type",
+            header: ({ column }) => (
+              <DataTableColumnHeader
+                className="text-xs"
+                column={column}
+                title="Type"
+              />
+            ),
+            cell: ({ row }) => (
+              <div className="text-xs text-muted-foreground">
+                {row.getValue<string>("type")}
+              </div>
+            ),
+            enableSorting: true,
+            enableHiding: false,
+          },
+          {
+            accessorKey: "required_on_closure",
+            header: ({ column }) => (
+              <DataTableColumnHeader
+                className="text-xs"
+                column={column}
+                title="Required"
+              />
+            ),
+            cell: ({ row }) => (
+              <Switch
+                checked={row.getValue<boolean>("required_on_closure")}
+                onCheckedChange={(checked) =>
+                  handleToggle(row.original, checked)
+                }
+              />
+            ),
+            enableSorting: false,
+            enableHiding: false,
+          },
+        ]}
+      />
+    </TablePage>
   )
 }

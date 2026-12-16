@@ -1,10 +1,12 @@
 "use client"
 
 import {
+  BlocksIcon,
+  CircleDashedIcon,
   ExternalLinkIcon,
   MousePointerClickIcon,
+  PlugIcon,
   PyramidIcon,
-  SearchIcon,
   TableIcon,
   UnlinkIcon,
   WorkflowIcon,
@@ -17,6 +19,12 @@ import type {
   SyncResourceType,
 } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
+import {
+  FilterResetButton,
+  IconFilterSelect,
+  type IconFilterSelectOption,
+} from "@/components/dashboard/list-controls"
+import { ListHeaderSearch } from "@/components/list-header-search"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { DetachDialog } from "@/components/managed/detach-dialog"
 import { AlertNotification } from "@/components/notifications"
@@ -32,6 +40,7 @@ import {
   contentPackCounts,
   pluralize,
 } from "@/components/onboarding/setup-tracecat-model"
+import { PageFilterBar, PageToolbar } from "@/components/page-toolbar"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -41,13 +50,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
 import { useBuiltinContentPackEnabled } from "@/hooks/use-builtin-content-pack-enabled"
 import {
   useContentPack,
@@ -61,9 +63,11 @@ import { cn } from "@/lib/utils"
 type Kind = "skills" | "agents" | "workflows"
 type StatusFilter = "all" | "active" | "inactive"
 
-function isStatusFilter(value: string): value is StatusFilter {
-  return value === "all" || value === "active" || value === "inactive"
-}
+const STATUS_OPTIONS: ReadonlyArray<IconFilterSelectOption<StatusFilter>> = [
+  { value: "all", label: "All" },
+  { value: "active", label: "Active or ready" },
+  { value: "inactive", label: "Inactive or not ready" },
+]
 
 /** Full-page catalog of built-in content-pack agents and skills for a workspace. */
 export function BuiltinResourcesPage({ workspaceId }: { workspaceId: string }) {
@@ -201,50 +205,59 @@ function ResourcesView({
         }
       : undefined
 
+  const hasFilters =
+    query.trim().length > 0 ||
+    kind !== null ||
+    status !== "all" ||
+    vendor !== "all"
+
   return (
     <div className="flex size-full flex-col overflow-hidden">
-      <div className="flex items-center gap-2 border-b px-4 py-2">
-        <h1 className="flex-1 text-sm font-semibold">Library</h1>
-        {canConnectTools && (
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => setup.open("tools")}
-          >
-            Connect tools
-          </Button>
-        )}
-        {ossSetupEnabled && (
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => setDetachedOpen(true)}
-          >
-            <UnlinkIcon className="mr-1.5 size-3.5" />
-            Detached copies
-            {detachedCopies.length > 0 && (
-              <span className="ml-1.5 rounded bg-muted px-1 text-[11px] text-muted-foreground">
-                {detachedCopies.length}
-              </span>
+      <PageToolbar
+        actions={
+          <>
+            <span className="whitespace-nowrap text-xs text-muted-foreground">
+              {pluralize(total, "resource")} · built in
+            </span>
+            {ossSetupEnabled && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-7 bg-background text-xs"
+                onClick={() => setDetachedOpen(true)}
+              >
+                <UnlinkIcon className="mr-1 size-3.5" />
+                Detached copies
+                {detachedCopies.length > 0 && (
+                  <span className="ml-1.5 rounded bg-muted px-1 text-[11px] text-muted-foreground">
+                    {detachedCopies.length}
+                  </span>
+                )}
+              </Button>
             )}
-          </Button>
-        )}
-      </div>
-      <div className="flex items-center gap-2 border-b px-4 py-2">
-        <SearchIcon className="size-3.5 text-muted-foreground" />
-        <input
+            {canConnectTools && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-7 bg-background text-xs"
+                onClick={() => setup.open("tools")}
+              >
+                <PlugIcon className="mr-1 size-3.5" />
+                Connect tools
+              </Button>
+            )}
+          </>
+        }
+      >
+        <ListHeaderSearch
           aria-label="Search library"
-          className="flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
           placeholder="Search library..."
           value={query}
           onChange={(event) => setQuery(event.target.value)}
         />
-        <span className="text-xs text-muted-foreground">
-          {pluralize(total, "resource")} · built in
-        </span>
-      </div>
-      <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2">
-        <div className="flex rounded-md border text-xs">
+      </PageToolbar>
+      <PageFilterBar>
+        <div className="flex h-6 items-stretch rounded-md border border-input text-xs font-medium">
           <KindTab
             active={kind === "skills"}
             label="Skills"
@@ -266,40 +279,43 @@ function ResourcesView({
             />
           )}
         </div>
-        <Select
+        <IconFilterSelect
+          label="Status"
+          icon={CircleDashedIcon}
           value={status}
-          onValueChange={(value) => {
-            if (isStatusFilter(value)) setStatus(value)
-          }}
-        >
-          <SelectTrigger className="h-8 w-44 text-xs">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All statuses</SelectItem>
-            <SelectItem value="active">Active or ready</SelectItem>
-            <SelectItem value="inactive">Inactive or not ready</SelectItem>
-          </SelectContent>
-        </Select>
-        <Select value={vendor} onValueChange={setVendor}>
-          <SelectTrigger className="h-8 w-44 text-xs">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All integrations</SelectItem>
-            {bundle.connections.map((connection) => (
-              <SelectItem key={connection.id} value={connection.id}>
-                {connection.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
+          options={STATUS_OPTIONS}
+          onChange={setStatus}
+        />
+        <IconFilterSelect
+          label="Integration"
+          icon={BlocksIcon}
+          value={vendor}
+          options={[
+            { value: "all", label: "All" },
+            ...bundle.connections.map((connection) => ({
+              value: connection.id,
+              label: connection.name,
+            })),
+          ]}
+          onChange={setVendor}
+          className="max-w-[260px]"
+        />
+        {hasFilters ? (
+          <FilterResetButton
+            onReset={() => {
+              setQuery("")
+              setKind(null)
+              setStatus("all")
+              setVendor("all")
+            }}
+          />
+        ) : null}
+      </PageFilterBar>
       {ossSetupEnabled &&
         !hasManagedTarget &&
         !bundle.install.installed &&
         canInstallResources && (
-          <div className="flex items-center gap-3 border-b px-4 py-2.5">
+          <div className="flex items-center gap-3 border-b py-2 pl-3 pr-4">
             <p className="flex-1 text-xs">
               Built-in resources aren&apos;t installed in this workspace yet.
               {installErrorDetail && (
@@ -310,6 +326,7 @@ function ResourcesView({
             </p>
             <Button
               size="sm"
+              className="h-7 text-xs"
               disabled={installPending}
               onClick={() => void installContentPack()}
             >
@@ -522,11 +539,12 @@ function KindTab({
       type="button"
       onClick={onClick}
       className={cn(
-        "px-2.5 py-1 first:rounded-l-md last:rounded-r-md",
+        "flex items-center gap-1 px-2 first:rounded-l-md last:rounded-r-md",
         active ? "bg-muted text-foreground" : "text-muted-foreground"
       )}
     >
-      {label} <span className="text-muted-foreground">{detail}</span>
+      {label}
+      <span className="font-normal text-muted-foreground">{detail}</span>
     </button>
   )
 }

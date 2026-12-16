@@ -22,7 +22,7 @@ import {
 import { WorkspaceChannelsTable } from "@/components/agents/external-channels/workspace-channels-table"
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import { CenteredSpinner } from "@/components/loading/spinner"
-import { SettingsPage } from "@/components/settings/settings-layout"
+import { PageToolbar, TablePage } from "@/components/page-toolbar"
 import {
   useAllWorkspaceChannelRoutes,
   useChannelBotInstallResult,
@@ -103,40 +103,6 @@ export function WorkspaceChannelsView({
       ? shownBots.find((bot) => bot.id === sheet.botId)
       : undefined
 
-  let table = null
-  if (enabled && botsError) {
-    table = (
-      <p className="text-sm text-destructive">
-        {getApiErrorDetail(botsError) ?? "Failed to load the workspace's bots."}
-      </p>
-    )
-  } else if (enabled && bots && shownBots.length === 0) {
-    table = (
-      <NoChannelBots
-        platform={platform}
-        canUpdateAgent={canUpdateAgent}
-        disabled={busy}
-        onChoose={(kind) => setSheet({ kind })}
-      />
-    )
-  } else if (enabled && bots) {
-    table = (
-      <WorkspaceChannelsTable
-        workspaceId={workspaceId}
-        bots={shownBots}
-        rows={rows}
-        chatAgents={chatPresets ?? []}
-        agentName={agentName}
-        routesLoading={routesLoading}
-        routesError={routesError}
-        routesLoaded={routesPage !== undefined}
-        listingFailures={listingFailures}
-        managingBotId={managed?.id ?? null}
-        onManage={(botId) => setSheet({ kind: "manage", botId })}
-      />
-    )
-  }
-
   let side = null
   if (managed) {
     side = (
@@ -165,42 +131,105 @@ export function WorkspaceChannelsView({
     )
   }
 
+  // "Add bot" has no slot in the top bar, so it sits in the page toolbar.
+  const toolbarActions =
+    entitled && canUpdateAgent ? (
+      <AddChannelBotMenu
+        platform={platform}
+        disabled={busy}
+        onChoose={(kind) => setSheet({ kind })}
+      />
+    ) : null
+  const showsTable = enabled && !botsError && shownBots.length > 0
+
+  let table = null
+  if (enabled && botsError) {
+    table = (
+      <p className="text-sm text-destructive">
+        {getApiErrorDetail(botsError) ?? "Failed to load the workspace's bots."}
+      </p>
+    )
+  } else if (enabled && bots && shownBots.length === 0) {
+    table = (
+      <>
+        <p className="text-xs text-muted-foreground">
+          Bots installed in this workspace and the agent that answers in each
+          channel.
+        </p>
+        <NoChannelBots
+          platform={platform}
+          canUpdateAgent={canUpdateAgent}
+          disabled={busy}
+          onChoose={(kind) => setSheet({ kind })}
+        />
+      </>
+    )
+  } else if (showsTable) {
+    table = (
+      <WorkspaceChannelsTable
+        workspaceId={workspaceId}
+        bots={shownBots}
+        rows={rows}
+        chatAgents={chatPresets ?? []}
+        agentName={agentName}
+        routesLoading={routesLoading}
+        routesError={routesError}
+        routesLoaded={routesPage !== undefined}
+        listingFailures={listingFailures}
+        managingBotId={managed?.id ?? null}
+        onManage={(botId) => setSheet({ kind: "manage", botId })}
+        actions={toolbarActions}
+      />
+    )
+  }
+
+  const notices = (
+    <>
+      {installFailure === "slack_workspace_claimed" ? (
+        <ChannelBotNotice title="Another Tracecat workspace has that Slack workspace">
+          Ask its admin to disconnect it, or choose a different Slack workspace
+          when you try again.
+        </ChannelBotNotice>
+      ) : null}
+      {slackPlatformError ? (
+        <p className="text-sm text-destructive">
+          {getApiErrorDetail(slackPlatformError) ??
+            "Failed to load Tracecat for Slack."}
+        </p>
+      ) : null}
+      {entitled ? null : (
+        <p className="text-sm text-muted-foreground">
+          Tracecat for Slack is not available in this workspace.
+        </p>
+      )}
+    </>
+  )
+  const hasNotices =
+    installFailure === "slack_workspace_claimed" ||
+    Boolean(slackPlatformError) ||
+    !entitled
+
   return (
     <div className="flex size-full">
       <div className="min-w-0 flex-1">
-        <SettingsPage
-          title="Channels"
-          description="Bots installed in this workspace and the agent that answers in each channel."
-          width="wide"
-          actions={
-            entitled && canUpdateAgent ? (
-              <AddChannelBotMenu
-                platform={platform}
-                disabled={busy}
-                onChoose={(kind) => setSheet({ kind })}
-              />
-            ) : null
-          }
-        >
-          {installFailure === "slack_workspace_claimed" ? (
-            <ChannelBotNotice title="Another Tracecat workspace has that Slack workspace">
-              Ask its admin to disconnect it, or choose a different Slack
-              workspace when you try again.
-            </ChannelBotNotice>
-          ) : null}
-          {table}
-          {slackPlatformError ? (
-            <p className="text-sm text-destructive">
-              {getApiErrorDetail(slackPlatformError) ??
-                "Failed to load Tracecat for Slack."}
-            </p>
-          ) : null}
-          {entitled ? null : (
-            <p className="text-sm text-muted-foreground">
-              Tracecat for Slack is not available in this workspace.
-            </p>
+        <TablePage>
+          {showsTable ? (
+            <>
+              {table}
+              {hasNotices ? (
+                <div className="space-y-3 px-3 py-2">{notices}</div>
+              ) : null}
+            </>
+          ) : (
+            <>
+              {toolbarActions ? <PageToolbar actions={toolbarActions} /> : null}
+              <div className="space-y-3 px-3 py-3">
+                {notices}
+                {table}
+              </div>
+            </>
           )}
-        </SettingsPage>
+        </TablePage>
       </div>
       {side}
     </div>

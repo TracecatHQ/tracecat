@@ -10,6 +10,7 @@ import {
   SquarePlusIcon,
   UsersIcon,
 } from "lucide-react"
+import type { ReactNode } from "react"
 import { useMemo, useState } from "react"
 import type {
   GroupReadWithMembers,
@@ -17,6 +18,7 @@ import type {
   OrgMemberRead,
 } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
+import { ListHeaderSearch } from "@/components/list-header-search"
 import { AbbreviatedBadgeList } from "@/components/organization/abbreviated-badge-list"
 import {
   RbacListContainer,
@@ -120,7 +122,13 @@ function isGroupSection(value: string): value is GroupSection {
 /**
  * Organization groups list with inline member and role management.
  */
-export function OrgRbacGroups() {
+/** Props for {@link OrgRbacGroups}. */
+export interface OrgRbacGroupsProps {
+  /** Control that switches between the tables sharing this page. */
+  viewSwitcher?: ReactNode
+}
+
+export function OrgRbacGroups({ viewSwitcher }: OrgRbacGroupsProps) {
   const [selectedGroup, setSelectedGroup] =
     useState<GroupReadWithMembers | null>(null)
   const [expandedGroupId, setExpandedGroupId] = useState<string | null>(null)
@@ -273,24 +281,25 @@ export function OrgRbacGroups() {
           }
         }}
       >
-        <div className="space-y-4">
+        <div className="flex flex-col">
           <RbacListHeader
+            viewSwitcher={viewSwitcher}
             left={
-              <div className="relative">
-                <SearchIcon className="absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  placeholder="Search groups..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="h-9 w-[250px] pl-8"
-                />
-              </div>
+              <ListHeaderSearch
+                placeholder="Search groups..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
             }
             right={
               canCreateGroup ? (
                 <DialogTrigger asChild>
-                  <Button size="sm" onClick={() => setIsCreateOpen(true)}>
-                    <PlusIcon className="mr-2 size-4" />
+                  <Button
+                    size="sm"
+                    className="h-7 text-xs"
+                    onClick={() => setIsCreateOpen(true)}
+                  >
+                    <PlusIcon className="mr-1 size-3.5" />
                     Create group
                   </Button>
                 </DialogTrigger>

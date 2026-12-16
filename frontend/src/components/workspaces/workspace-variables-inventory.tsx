@@ -1,16 +1,18 @@
 "use client"
 
-import { BracketsIcon, ChevronRight } from "lucide-react"
+import { BracketsIcon, ChevronRight, Layers2Icon } from "lucide-react"
 import { useMemo, useState } from "react"
 import { stringify } from "yaml"
 import type { VariableReadMinimal } from "@/client"
 import {
-  CatalogHeader,
-  type CatalogHeaderSelectFilter,
-} from "@/components/catalog/catalog-header"
+  FilterResetButton,
+  IconFilterSelect,
+} from "@/components/dashboard/list-controls"
+import { ListHeaderSearch } from "@/components/list-header-search"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { ManagedResourceStatus } from "@/components/managed/managed-resource-status"
 import { AlertNotification } from "@/components/notifications"
+import { PageFilterBar, PageToolbar } from "@/components/page-toolbar"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -63,6 +65,7 @@ function stringifyVariableValue(value: unknown): string {
   }
 }
 
+/** Workspace variables grouped by name, with their environments. */
 export function WorkspaceVariablesInventory() {
   const workspaceId = useWorkspaceId()
   const { variables, variablesIsLoading, variablesError } =
@@ -111,22 +114,12 @@ export function WorkspaceVariablesInventory() {
     )
   }, [allVariables, environmentFilter, searchQuery])
 
-  const selectFilters: CatalogHeaderSelectFilter[] = [
-    {
-      key: "environment",
-      value: environmentFilter,
-      onValueChange: setEnvironmentFilter,
-      placeholder: "Environment",
-      allValue: "all",
-      widthClassName: "w-[190px]",
-      options: [
-        { value: "all", label: "All environments" },
-        ...availableEnvironments.map((environment) => ({
-          value: environment,
-          label: environment,
-        })),
-      ],
-    },
+  const environmentOptions = [
+    { value: "all", label: "All" },
+    ...availableEnvironments.map((environment) => ({
+      value: environment,
+      label: environment,
+    })),
   ]
 
   if (variablesIsLoading) {
@@ -152,14 +145,37 @@ export function WorkspaceVariablesInventory() {
         setSelectedVariable={setSelectedVariable}
       >
         <div className="flex h-full min-h-0 flex-col">
-          <CatalogHeader
-            searchQuery={searchQuery}
-            onSearchChange={setSearchQuery}
-            searchPlaceholder="Search variables..."
-            selectFilters={selectFilters}
-            displayCount={filteredGroups.length}
-            countLabel="variables"
-          />
+          <PageToolbar
+            actions={
+              <span className="text-xs text-muted-foreground">
+                {filteredGroups.length} variables
+              </span>
+            }
+          >
+            <ListHeaderSearch
+              placeholder="Search variables..."
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+            />
+          </PageToolbar>
+          <PageFilterBar>
+            <IconFilterSelect
+              label="Environment"
+              icon={Layers2Icon}
+              value={environmentFilter}
+              options={environmentOptions}
+              onChange={setEnvironmentFilter}
+              showLabelWhenValue="all"
+            />
+            {hasActiveFilters ? (
+              <FilterResetButton
+                onReset={() => {
+                  setSearchQuery("")
+                  setEnvironmentFilter("all")
+                }}
+              />
+            ) : null}
+          </PageFilterBar>
 
           <div className="min-h-0 flex-1 overflow-auto">
             {filteredGroups.length === 0 ? (

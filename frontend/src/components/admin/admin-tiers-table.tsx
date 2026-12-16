@@ -7,9 +7,11 @@ import {
   DotsHorizontalIcon,
 } from "@radix-ui/react-icons"
 import { AlertTriangleIcon } from "lucide-react"
-import { useMemo, useState } from "react"
+import { type ReactNode, useMemo, useState } from "react"
 import type { TierRead } from "@/client"
 import { AdminTierEditDialog } from "@/components/admin/admin-tier-edit-dialog"
+import { ListHeaderSearch } from "@/components/list-header-search"
+import { PageToolbar } from "@/components/page-toolbar"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import {
   AlertDialog,
@@ -31,7 +33,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { Input } from "@/components/ui/input"
 import {
   Popover,
   PopoverContent,
@@ -87,6 +88,10 @@ export interface AdminTiersTableProps {
   orgsUnavailable?: boolean
   selectedTierId?: string | null
   onSelectTierOrgs?: (tierId: string) => void
+  /** Create actions shown at the right end of the toolbar. */
+  actions?: ReactNode
+  /** Page-level notice shown in a band under the toolbar. */
+  notice?: ReactNode
 }
 
 /** Table listing platform tiers with concurrency limits, org counts, and feature counts. */
@@ -96,6 +101,8 @@ export function AdminTiersTable({
   orgsUnavailable = false,
   selectedTierId,
   onSelectTierOrgs,
+  actions,
+  notice,
 }: AdminTiersTableProps) {
   const [filterText, setFilterText] = useState("")
   const [sortState, setSortState] = useState<TierSortState>(null)
@@ -209,33 +216,36 @@ export function AdminTiersTable({
   }
 
   return (
-    <div className="space-y-4">
-      {showConcurrencyOffBanner ? (
-        <Alert variant="warning">
-          <AlertTriangleIcon className="size-4" />
-          <AlertTitle>
-            Concurrency limits are off for this deployment
-          </AlertTitle>
-          <AlertDescription>
-            Concurrency and per-run values below are saved but not enforced
-            until the{" "}
-            <code className="rounded bg-amber-100/80 px-1 py-0.5 font-mono text-xs text-amber-900 dark:bg-amber-950/60 dark:text-amber-200">
-              workflow-concurrency-limits
-            </code>{" "}
-            flag is on. API rate limits remain enforced.
-          </AlertDescription>
-        </Alert>
-      ) : null}
-
-      <div className="flex items-center justify-between gap-2">
-        <Input
-          placeholder="Filter tiers..."
+    <div className="flex flex-col">
+      <PageToolbar actions={actions}>
+        <ListHeaderSearch
+          placeholder="Search tiers..."
           aria-label="Filter tiers"
           value={filterText}
           onChange={(event) => setFilterText(event.target.value)}
-          className="h-8 w-[220px] text-xs focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
         />
-      </div>
+      </PageToolbar>
+      {notice || showConcurrencyOffBanner ? (
+        <div className="flex flex-col gap-2 border-b p-3">
+          {notice}
+          {showConcurrencyOffBanner ? (
+            <Alert variant="warning">
+              <AlertTriangleIcon className="size-4" />
+              <AlertTitle>
+                Concurrency limits are off for this deployment
+              </AlertTitle>
+              <AlertDescription>
+                Concurrency and per-run values below are saved but not enforced
+                until the{" "}
+                <code className="rounded bg-amber-100/80 px-1 py-0.5 font-mono text-xs text-amber-900 dark:bg-amber-950/60 dark:text-amber-200">
+                  workflow-concurrency-limits
+                </code>{" "}
+                flag is on. API rate limits remain enforced.
+              </AlertDescription>
+            </Alert>
+          ) : null}
+        </div>
+      ) : null}
 
       <AlertDialog
         onOpenChange={(isOpen) => {
@@ -244,7 +254,7 @@ export function AdminTiersTable({
           }
         }}
       >
-        <div className="w-full overflow-hidden rounded-md border border-border">
+        <div className="w-full overflow-hidden border-b">
           <Table>
             <TableHeader>
               <TableRow className="hover:bg-transparent">

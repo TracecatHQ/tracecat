@@ -3,6 +3,7 @@
 import { DotsHorizontalIcon } from "@radix-ui/react-icons"
 import { ChevronRightIcon } from "lucide-react"
 import type { ReactNode } from "react"
+import { PageToolbar } from "@/components/page-toolbar"
 import { Button } from "@/components/ui/button"
 import {
   Collapsible,
@@ -130,35 +131,43 @@ export function RbacListContainer({
   className,
 }: RbacListContainerProps) {
   return (
-    <div
-      className={cn(
-        "rounded-md border border-border/60 bg-background",
-        className
-      )}
-    >
+    <div className={cn("border-b border-border/50 bg-background", className)}>
       {children}
     </div>
   )
 }
 
 interface RbacListHeaderProps {
+  /** A `ListHeaderSearch`, optionally followed by `h-6` filters. */
   left?: ReactNode
+  /** Create actions, shown last. */
   right?: ReactNode
+  /** Control that switches between the tables sharing this page. */
+  viewSwitcher?: ReactNode
   className?: string
 }
 
+/** Toolbar band of an RBAC table: search left, view and create actions right. */
 export function RbacListHeader({
   left,
   right,
+  viewSwitcher,
   className,
 }: RbacListHeaderProps) {
   return (
-    <div
-      className={cn("flex items-center justify-between gap-4 pb-4", className)}
+    <PageToolbar
+      className={className}
+      actions={
+        viewSwitcher || right ? (
+          <>
+            {viewSwitcher}
+            {right}
+          </>
+        ) : null
+      }
     >
-      {left && <div className="flex items-center gap-3">{left}</div>}
-      {right && <div className="flex items-center gap-2">{right}</div>}
-    </div>
+      {left}
+    </PageToolbar>
   )
 }
 

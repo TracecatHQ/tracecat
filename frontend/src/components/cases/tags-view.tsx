@@ -2,20 +2,16 @@
 
 import { TagIcon } from "lucide-react"
 import type { TagUpdate } from "@/client"
+import { CaseSettingsEmptyState } from "@/components/cases/case-settings-page"
 import { TagsTable } from "@/components/cases/tags-table"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { AlertNotification } from "@/components/notifications"
-import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from "@/components/ui/empty"
+import { TablePage } from "@/components/page-toolbar"
 import { useWorkspaceDetails } from "@/hooks/use-workspace"
 import { useCaseTagCatalog } from "@/lib/hooks"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
+/** Case tags configuration page. */
 export function TagsView() {
   const workspaceId = useWorkspaceId()
   const { workspace, workspaceLoading, workspaceError } = useWorkspaceDetails()
@@ -68,33 +64,25 @@ export function TagsView() {
     )
   }
 
+  if (!caseTags || caseTags.length === 0) {
+    return (
+      <CaseSettingsEmptyState
+        icon={<TagIcon className="size-6" />}
+        title="No tags defined yet"
+        description="Tags label cases so they are easy to filter. Create your first one from the top bar."
+      />
+    )
+  }
+
   return (
-    <div className="size-full overflow-auto">
-      <div className="container flex h-full max-w-[1000px] flex-col space-y-8 py-8">
-        {!caseTags || caseTags.length === 0 ? (
-          <Empty className="h-full">
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <TagIcon className="size-6" />
-              </EmptyMedia>
-              <EmptyTitle>No tags defined yet</EmptyTitle>
-              <EmptyDescription>
-                Add your first tag using the button in the header
-              </EmptyDescription>
-            </EmptyHeader>
-          </Empty>
-        ) : (
-          <div className="space-y-4">
-            <TagsTable
-              tags={caseTags}
-              onDeleteTag={handleDeleteTag}
-              onUpdateTag={handleUpdateTag}
-              isDeleting={deleteCaseTagIsPending}
-              isUpdating={updateCaseTagIsPending}
-            />
-          </div>
-        )}
-      </div>
-    </div>
+    <TablePage>
+      <TagsTable
+        tags={caseTags}
+        onDeleteTag={handleDeleteTag}
+        onUpdateTag={handleUpdateTag}
+        isDeleting={deleteCaseTagIsPending}
+        isUpdating={updateCaseTagIsPending}
+      />
+    </TablePage>
   )
 }

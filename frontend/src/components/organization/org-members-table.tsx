@@ -4,7 +4,7 @@ import { DialogTrigger } from "@radix-ui/react-dialog"
 import { DotsHorizontalIcon, PlusIcon } from "@radix-ui/react-icons"
 import type { ColumnDef } from "@tanstack/react-table"
 import { FolderIcon, GlobeIcon, MinusIcon } from "lucide-react"
-import { useMemo, useRef, useState } from "react"
+import { type ReactNode, useMemo, useRef, useState } from "react"
 import {
   type GroupRoleAssignmentReadWithDetails,
   invitationsGetInvitationToken,
@@ -80,7 +80,14 @@ import {
 } from "@/lib/rbac"
 import { toast } from "../ui/use-toast"
 
-export function OrgMembersTable() {
+/** Props for {@link OrgMembersTable}. */
+export interface OrgMembersTableProps {
+  /** Control that switches between the tables sharing this page. */
+  viewSwitcher?: ReactNode
+}
+
+/** Organization members as a full-width table with search and invite. */
+export function OrgMembersTable({ viewSwitcher }: OrgMembersTableProps) {
   const [selectedMember, setSelectedMember] = useState<OrgMemberRead | null>(
     null
   )
@@ -160,11 +167,16 @@ export function OrgMembersTable() {
   const toolbarProps: DataTableToolbarProps<OrgMemberRead> = {
     ...defaultToolbarProps,
     fields: filterFields,
-    actions: <InviteMemberDialogButton />,
+    actions: (
+      <>
+        {viewSwitcher}
+        <InviteMemberDialogButton />
+      </>
+    ),
   }
 
   return (
-    <div className="space-y-4">
+    <div>
       <ChangeMemberEmailDialog
         member={isChangeEmailOpen ? selectedMember : null}
         open={isChangeEmailOpen}
@@ -1060,7 +1072,7 @@ export function ManageUserRolesDialog({
 
 const defaultToolbarProps: DataTableToolbarProps<OrgMemberRead> = {
   filterProps: {
-    placeholder: "Filter by email...",
+    placeholder: "Search members...",
     column: "email",
   },
 }

@@ -126,37 +126,45 @@ export function OrgRegistryVersionsTable({
   )
 
   return (
-    <div className="space-y-4">
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead className="w-[200px]">Commit</TableHead>
-            <TableHead>Message</TableHead>
-            <TableHead className="w-[110px]">Status</TableHead>
-            <TableHead className="w-[130px]">Synced</TableHead>
-            <TableHead className="w-10">
-              <span className="sr-only">Actions</span>
-            </TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {pageRows.map((row, index) => (
-            <Fragment key={row.id}>
-              {index === firstOtherIndex && (
-                <TableRow className="hover:bg-transparent">
-                  <TableCell
-                    colSpan={COLUMN_COUNT}
-                    className="bg-muted/40 py-1.5 text-xs text-muted-foreground"
-                  >
-                    Other synced versions
-                  </TableCell>
-                </TableRow>
-              )}
-              <VersionTableRow row={row.original} {...rowProps} />
-            </Fragment>
-          ))}
-        </TableBody>
-      </Table>
+    <div className="flex flex-col gap-3 pb-3">
+      <div className="border-b border-border/50">
+        <Table>
+          <TableHeader>
+            <TableRow className="h-9 hover:bg-transparent">
+              <TableHead className="h-9 px-3 text-xs w-[200px]">
+                Commit
+              </TableHead>
+              <TableHead className="h-9 px-3 text-xs">Message</TableHead>
+              <TableHead className="h-9 px-3 text-xs w-[110px]">
+                Status
+              </TableHead>
+              <TableHead className="h-9 px-3 text-xs w-[130px]">
+                Synced
+              </TableHead>
+              <TableHead className="h-9 px-3 text-xs w-10">
+                <span className="sr-only">Actions</span>
+              </TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {pageRows.map((row, index) => (
+              <Fragment key={row.id}>
+                {index === firstOtherIndex && (
+                  <TableRow className="hover:bg-transparent">
+                    <TableCell
+                      colSpan={COLUMN_COUNT}
+                      className="bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground"
+                    >
+                      Other synced versions
+                    </TableCell>
+                  </TableRow>
+                )}
+                <VersionTableRow row={row.original} {...rowProps} />
+              </Fragment>
+            ))}
+          </TableBody>
+        </Table>
+      </div>
       <DataTablePagination table={table} />
     </div>
   )
@@ -192,7 +200,7 @@ function VersionTableRow({
 
   return (
     <TableRow>
-      <TableCell className="align-top">
+      <TableCell className="px-3 align-top">
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="font-mono text-xs">{label}</span>
           {row.isHead && row.showCommitDetails && (
@@ -218,7 +226,7 @@ function VersionTableRow({
           )}
         </div>
       </TableCell>
-      <TableCell className="align-top">
+      <TableCell className="px-3 align-top">
         {commit && row.showCommitDetails ? (
           <div className="space-y-0.5">
             <p className="line-clamp-1 text-sm">
@@ -233,13 +241,13 @@ function VersionTableRow({
           <span className="text-muted-foreground">—</span>
         )}
       </TableCell>
-      <TableCell className="align-top">
+      <TableCell className="px-3 align-top">
         <VersionStatus row={row} />
       </TableCell>
-      <TableCell className="align-top text-sm text-muted-foreground">
+      <TableCell className="px-3 align-top text-sm text-muted-foreground">
         {version ? getRelativeTime(new Date(version.created_at)) : "—"}
       </TableCell>
-      <TableCell className="text-right align-top">
+      <TableCell className="px-3 text-right align-top">
         {hasMenu && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>

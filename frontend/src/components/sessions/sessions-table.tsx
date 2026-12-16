@@ -569,7 +569,7 @@ export function SessionsTable({
     <div className="flex h-full flex-col overflow-x-auto">
       <div
         style={style}
-        className="grid shrink-0 items-center gap-2 border-b py-1.5 pl-4 pr-3"
+        className="grid h-9 shrink-0 items-center gap-2 border-b pl-4 pr-3"
       >
         <span>
           <span className="sr-only">Status</span>

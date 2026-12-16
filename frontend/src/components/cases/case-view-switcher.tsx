@@ -44,6 +44,7 @@ import {
   CommandInput,
   CommandItem,
   CommandList,
+  CommandSeparator,
 } from "@/components/ui/command"
 import {
   ContextMenu,
@@ -339,29 +340,23 @@ export function CaseViewMenu({
                   {views.shared.map(renderItem)}
                 </CommandGroup>
               )}
+              <CommandSeparator />
+              <CommandGroup>
+                <CommandItem
+                  value="new view"
+                  disabled={controls.saveBlockedReason !== null}
+                  onSelect={() => openEditor({ kind: "create" })}
+                  className="flex items-center gap-2 text-xs"
+                >
+                  <LayersPlusIcon className="size-3.5 shrink-0" />
+                  {controls.saveBlockedReason ??
+                    "New view from current filters"}
+                </CommandItem>
+              </CommandGroup>
             </CommandList>
           </Command>
         </PopoverContent>
       </Popover>
-
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <span className="flex">
-            <button
-              type="button"
-              aria-label="New view"
-              disabled={controls.saveBlockedReason !== null}
-              onClick={() => editor.open({ kind: "create" })}
-              className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
-            >
-              <LayersPlusIcon className="size-3.5" />
-            </button>
-          </span>
-        </TooltipTrigger>
-        <TooltipContent side="bottom">
-          {controls.saveBlockedReason ?? "New view from the current filters"}
-        </TooltipContent>
-      </Tooltip>
 
       {active.isError && (
         <AlertTriangleIcon

@@ -1,6 +1,6 @@
 "use client"
 
-import { KeyRound, Link2, Lock, Sparkles, Unlink2 } from "lucide-react"
+import { KeyRound, Link2 } from "lucide-react"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { useCallback, useEffect, useMemo, useState } from "react"
 import {
@@ -13,21 +13,25 @@ import type {
 } from "@/client/types.gen"
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import {
-  CatalogHeader,
-  type CatalogHeaderPillOption,
-} from "@/components/catalog/catalog-header"
+  FilterResetButton,
+  IconFilterSelect,
+} from "@/components/dashboard/list-controls"
 import {
   getMcpProviderIconId,
   ProviderIcon,
   SecretIcon,
 } from "@/components/icons"
+import { MCPIntegrationDialog } from "@/components/integrations/mcp-integration-dialog"
 import {
+  CREATE_MCP_SERVER_PARAM,
   FULL_MCP_CATALOG_QUERY,
   McpServersCatalog,
 } from "@/components/integrations/mcp-servers-catalog"
 import { OAuthProvidersList } from "@/components/integrations/oauth-providers-list"
+import { ListHeaderSearch } from "@/components/list-header-search"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { AlertNotification } from "@/components/notifications"
+import { PageFilterBar, PageToolbar } from "@/components/page-toolbar"
 import { Badge } from "@/components/ui/badge"
 import { isCodeEditorPanelEscape } from "@/components/ui/dialog"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -60,7 +64,7 @@ import {
   vendorMatchesSearch,
   vendorSecretTypes,
 } from "@/lib/integration-vendors"
-import { useQuery } from "@/lib/query"
+import { useQuery, useQueryClient } from "@/lib/query"
 import { cn } from "@/lib/utils"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
@@ -75,18 +79,26 @@ const AUTH_KIND_LABELS: Record<IntegrationAuthKind, string> = {
   mcp: "MCP",
 }
 
-const AUTH_KIND_FILTERS: Array<CatalogHeaderPillOption<IntegrationAuthKind>> = [
-  { value: "api", label: "API", icon: KeyRound },
-  { value: "oauth", label: "OAuth", icon: Lock },
-  { value: "mcp", label: "MCP", icon: Sparkles },
+type AuthFilter = IntegrationAuthKind | "all"
+
+const AUTH_FILTER_OPTIONS: Array<{ value: AuthFilter; label: string }> = [
+  { value: "all", label: "All" },
+  ...INTEGRATION_AUTH_KINDS.map((kind) => ({
+    value: kind,
+    label: AUTH_KIND_LABELS[kind],
+  })),
 ]
 
 type ConnectionFilter = "all" | "connected" | "not_connected"
 
-function parseConnectionFilter(value: string): ConnectionFilter {
-  if (value === "connected" || value === "not_connected") return value
-  return "all"
-}
+const CONNECTION_FILTER_OPTIONS: Array<{
+  value: ConnectionFilter
+  label: string
+}> = [
+  { value: "all", label: "All" },
+  { value: "connected", label: "Connected" },
+  { value: "not_connected", label: "Not connected" },
+]
 
 function parseAuthKind(value: string | null | undefined) {
   return INTEGRATION_AUTH_KINDS.find((kind) => kind === value) ?? null
@@ -109,7 +121,8 @@ function apiAuthLabel(vendor: IntegrationVendor): string {
 /**
  * Integrations grouped by vendor: built-in credentials, OAuth providers and
  * MCP servers in one list, each vendor opening a drawer with a tab per auth
- * kind. The open vendor and tab live in the URL.
+ * kind. The open vendor and tab live in the URL. A custom MCP server is
+ * created in a dialog (`?createMcpServer`), not in the drawer.
  */
 export function IntegrationsCatalog() {
   const workspaceId = useWorkspaceId()
@@ -121,10 +134,10 @@ export function IntegrationsCatalog() {
 
   const [searchQuery, setSearchQuery] = useState("")
   // `?tab=mcp` without a vendor (the old MCP servers page) filters the list.
-  const [authFilters, setAuthFilters] = useState<IntegrationAuthKind[]>(() => {
+  const [authFilter, setAuthFilter] = useState<AuthFilter>(() => {
     const kind = parseAuthKind(searchParams?.get(INTEGRATION_TAB_PARAM))
     const hasVendor = searchParams?.has(INTEGRATION_VENDOR_PARAM) === true
-    return kind && !hasVendor ? [kind] : []
+    return kind && !hasVendor ? kind : "all"
   })
   const [connectionFilter, setConnectionFilter] =
     useState<ConnectionFilter>("all")
@@ -197,26 +210,42 @@ export function IntegrationsCatalog() {
         if (query && !vendorMatchesSearch(vendor, query)) return false
         const kinds = visibleAuthKinds(vendor, canReadIntegrations === true)
         if (kinds.length === 0) return false
-        if (
-          authFilters.length > 0 &&
-          !authFilters.some((kind) => kinds.includes(kind))
-        ) {
-          return false
-        }
+        if (authFilter !== "all" && !kinds.includes(authFilter)) return false
         if (connectionFilter === "all") return true
         return isVendorConnected(vendor) === (connectionFilter === "connected")
       })
       .sort(
         (a, b) => Number(isVendorConnected(b)) - Number(isVendorConnected(a))
       )
-  }, [authFilters, canReadIntegrations, connectionFilter, searchQuery, vendors])
+  }, [authFilter, canReadIntegrations, connectionFilter, searchQuery, vendors])
 
   const vendorParam = searchParams?.get(INTEGRATION_VENDOR_PARAM) ?? null
   const tabParam = parseAuthKind(searchParams?.get(INTEGRATION_TAB_PARAM))
   const connectParam = searchParams?.get("connect") ?? null
-  const mcpDeepLink =
-    searchParams?.has("createMcpServer") === true ||
-    searchParams?.has("mcp_verify_error") === true
+  const mcpDeepLink = searchParams?.has("mcp_verify_error") === true
+
+  // `?createMcpServer` opens the custom MCP server dialog over the list, with
+  // no drawer behind it, then leaves the URL.
+  const canCreateIntegrations = useScopeCheck("integration:create")
+  const queryClient = useQueryClient()
+  const createMcpSignal = searchParams?.get(CREATE_MCP_SERVER_PARAM) ?? null
+  const [createMcpOpen, setCreateMcpOpen] = useState(false)
+  useEffect(() => {
+    if (!createMcpSignal || !pathname) return
+    if (canCreateIntegrations === undefined) return
+    if (canCreateIntegrations) setCreateMcpOpen(true)
+    const params = new URLSearchParams(searchParams?.toString() ?? "")
+    params.delete(CREATE_MCP_SERVER_PARAM)
+    // The "Add integration" menu also names the Custom drawer; the dialog
+    // replaces it.
+    if (params.get(INTEGRATION_VENDOR_PARAM) === CUSTOM_VENDOR_ID) {
+      params.delete(INTEGRATION_VENDOR_PARAM)
+      params.delete(INTEGRATION_TAB_PARAM)
+    }
+    const next = params.toString()
+    router.replace(next ? `${pathname}?${next}` : pathname, { scroll: false })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canCreateIntegrations, createMcpSignal, pathname, router])
 
   // Deep links name a provider or an MCP action, not a vendor. The drawer
   // that handles one strips it from the URL, so remember which drawer it
@@ -243,7 +272,11 @@ export function IntegrationsCatalog() {
     )
   }, [deepLinkTab, deepLinkVendorId, vendorParam])
 
-  const openVendorId = vendorParam ?? deepLinkVendorId
+  // A create link opens the dialog, never the Custom drawer behind it.
+  const openVendorId =
+    createMcpSignal && vendorParam === CUSTOM_VENDOR_ID
+      ? null
+      : (vendorParam ?? deepLinkVendorId)
   const openVendor = vendors.find(
     (vendor) =>
       vendor.id === openVendorId &&
@@ -290,39 +323,56 @@ export function IntegrationsCatalog() {
     return <AlertNotification level="error" message={providersError.message} />
   }
 
+  const hasActiveFilters =
+    searchQuery.trim().length > 0 ||
+    authFilter !== "all" ||
+    connectionFilter !== "all"
+
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <CatalogHeader
-        searchQuery={searchQuery}
-        onSearchChange={setSearchQuery}
-        searchPlaceholder="Search integrations..."
-        pillFilters={AUTH_KIND_FILTERS}
-        activePillFilters={authFilters}
-        onPillFilterToggle={(kind) =>
-          setAuthFilters((previous) =>
-            previous.includes(kind)
-              ? previous.filter((value) => value !== kind)
-              : [...previous, kind]
-          )
+      <PageToolbar
+        actions={
+          <span className="text-xs text-muted-foreground">
+            {filteredVendors.length} integrations
+          </span>
         }
-        selectFilters={[
-          {
-            key: "connection",
-            value: connectionFilter,
-            onValueChange: (value) =>
-              setConnectionFilter(parseConnectionFilter(value)),
-            placeholder: "Connection",
-            allValue: "all",
-            options: [
-              { value: "all", label: "All connections" },
-              { value: "connected", label: "Connected", icon: Link2 },
-              { value: "not_connected", label: "Not connected", icon: Unlink2 },
-            ],
-          },
-        ]}
-        displayCount={filteredVendors.length}
-        countLabel="integrations"
-      />
+      >
+        <ListHeaderSearch
+          placeholder="Search integrations..."
+          value={searchQuery}
+          onChange={(event) => setSearchQuery(event.target.value)}
+        />
+      </PageToolbar>
+      <PageFilterBar>
+        {/* Without `integration:read` every vendor is API-only. */}
+        {canReadIntegrations ? (
+          <IconFilterSelect
+            label="Auth"
+            icon={KeyRound}
+            value={authFilter}
+            options={AUTH_FILTER_OPTIONS}
+            onChange={setAuthFilter}
+            showLabelWhenValue="all"
+          />
+        ) : null}
+        <IconFilterSelect
+          label="Connection"
+          icon={Link2}
+          value={connectionFilter}
+          options={CONNECTION_FILTER_OPTIONS}
+          onChange={setConnectionFilter}
+          showLabelWhenValue="all"
+        />
+        {hasActiveFilters ? (
+          <FilterResetButton
+            onReset={() => {
+              setSearchQuery("")
+              setAuthFilter("all")
+              setConnectionFilter("all")
+            }}
+          />
+        ) : null}
+      </PageFilterBar>
       <ScrollArea className="min-h-0 flex-1">
         <ul className="w-full pb-10" aria-label="Integrations">
           {filteredVendors.map((vendor) => (
@@ -349,6 +399,23 @@ export function IntegrationsCatalog() {
         }}
         onClose={() => setDrawer(null, null)}
       />
+      {createMcpOpen ? (
+        <MCPIntegrationDialog
+          open
+          onOpenChange={(next) => {
+            setCreateMcpOpen(next)
+            if (!next) {
+              queryClient.invalidateQueries({
+                queryKey: ["mcp-catalog", workspaceId],
+              })
+              queryClient.invalidateQueries({
+                queryKey: ["mcp-integrations", workspaceId],
+              })
+            }
+          }}
+          hideTrigger
+        />
+      ) : null}
     </div>
   )
 }

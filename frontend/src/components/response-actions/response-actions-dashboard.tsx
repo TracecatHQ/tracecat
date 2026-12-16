@@ -15,7 +15,7 @@ import {
   XIcon,
 } from "lucide-react"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
-import { useState } from "react"
+import { type ReactNode, useState } from "react"
 import type {
   ApiError,
   DefendTactic,
@@ -25,9 +25,12 @@ import type {
 } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import {
-  CatalogHeader,
-  type CatalogHeaderSelectFilter,
-} from "@/components/catalog/catalog-header"
+  CaseAddFilterMenu,
+  type CaseFilterProperty,
+  CaseMultiFilterChip,
+} from "@/components/cases/case-filter-chips"
+import type { FilterOption } from "@/components/filters/filter-multi-select"
+import { ListHeaderSearch } from "@/components/list-header-search"
 import {
   type ListSortFieldOption,
   ListSortSelect,
@@ -35,6 +38,7 @@ import {
 } from "@/components/list-sort-select"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { AlertNotification } from "@/components/notifications"
+import { PageFilterBar, PageToolbar } from "@/components/page-toolbar"
 import {
   DEFEND_TACTIC_ICONS,
   DEFEND_TACTICS,
@@ -59,6 +63,7 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty"
 import { toast } from "@/components/ui/use-toast"
+import { ClearFiltersButton } from "@/components/views/saved-view-switcher"
 import { useDebounce } from "@/hooks/use-debounce"
 import {
   RESPONSE_ACTION_EDIT_PARAM,
@@ -67,6 +72,30 @@ import {
   useResponseActions,
 } from "@/hooks/use-response-actions"
 import { useWorkspaceId } from "@/providers/workspace-id"
+
+const FILTER_ICON_CLASS = "size-3.5 text-muted-foreground"
+
+const KIND_OPTIONS: FilterOption<string>[] = [
+  { value: "workflow", label: "Workflows", icon: WorkflowIcon },
+  { value: "action", label: "Actions", icon: SquareFunctionIcon },
+  { value: "agent", label: "Agents", icon: MousePointerClickIcon },
+]
+const TACTIC_OPTIONS: FilterOption<string>[] = DEFEND_TACTICS.map((tactic) => ({
+  value: tactic,
+  label: tactic,
+  icon: DEFEND_TACTIC_ICONS[tactic],
+}))
+const REVERTIBLE_OPTIONS: FilterOption<string>[] = [
+  { value: "true", label: "Revertible", icon: CheckIcon },
+  { value: "false", label: "Not revertible", icon: XIcon },
+]
+
+/** The API takes one value per filter, so a picker keeps the newest choice. */
+function newestChoice(next: string[], current: string): string {
+  return next.find((value) => value !== current) ?? "all"
+}
+
+function noMode() {}
 
 type KindFilter = "all" | ResponseActionKind
 type TacticFilter = "all" | DefendTactic
@@ -161,63 +190,65 @@ export function ResponseActionsDashboard() {
   })
   const { deleteResponseAction } = useResponseActionMutations(workspaceId)
 
-  const selectFilters: CatalogHeaderSelectFilter[] = [
+  const kindValue = kindFilter === "all" ? [] : [kindFilter]
+  const tacticValue = tacticFilter === "all" ? [] : [tacticFilter]
+  const revertibleValue = revertibleFilter === "all" ? [] : [revertibleFilter]
+  function setKind(next: string[]) {
+    const value = newestChoice(next, kindFilter)
+    if (isKindFilter(value)) {
+      setKindFilter(value)
+    }
+  }
+  function setTactic(next: string[]) {
+    const value = newestChoice(next, tacticFilter)
+    if (isTacticFilter(value)) {
+      setTacticFilter(value)
+    }
+  }
+  function setRevertible(next: string[]) {
+    const value = newestChoice(next, revertibleFilter)
+    if (isRevertibleFilter(value)) {
+      setRevertibleFilter(value)
+    }
+  }
+  function clearFilters() {
+    setSearchQuery("")
+    setKindFilter("all")
+    setTacticFilter("all")
+    setRevertibleFilter("all")
+  }
+
+  const filterProperties: CaseFilterProperty[] = [
     {
+      kind: "multi",
       key: "kind",
-      value: kindFilter,
-      onValueChange: (value) => {
-        if (isKindFilter(value)) {
-          setKindFilter(value)
-        }
-      },
-      placeholder: "Type",
-      allValue: "all",
-      options: [
-        { value: "all", label: "All types", icon: ShapesIcon },
-        { value: "workflow", label: "Workflows", icon: WorkflowIcon },
-        { value: "action", label: "Actions", icon: SquareFunctionIcon },
-        { value: "agent", label: "Agents", icon: MousePointerClickIcon },
-      ],
-      widthClassName: "w-[150px]",
+      label: "Type",
+      icon: <ShapesIcon className={FILTER_ICON_CLASS} />,
+      options: KIND_OPTIONS,
+      value: kindValue,
+      onChange: setKind,
     },
     {
+      kind: "multi",
       key: "defend-tactic",
-      value: tacticFilter,
-      onValueChange: (value) => {
-        if (isTacticFilter(value)) {
-          setTacticFilter(value)
-        }
-      },
-      placeholder: "D3FEND tactic",
-      allValue: "all",
-      options: [
-        { value: "all", label: "All tactics", icon: ShieldIcon },
-        ...DEFEND_TACTICS.map((tactic) => ({
-          value: tactic,
-          label: tactic,
-          icon: DEFEND_TACTIC_ICONS[tactic],
-        })),
-      ],
-      widthClassName: "w-[150px]",
+      label: "D3FEND tactic",
+      icon: <ShieldIcon className={FILTER_ICON_CLASS} />,
+      options: TACTIC_OPTIONS,
+      value: tacticValue,
+      onChange: setTactic,
     },
     {
+      kind: "multi",
       key: "revertible",
-      value: revertibleFilter,
-      onValueChange: (value) => {
-        if (isRevertibleFilter(value)) {
-          setRevertibleFilter(value)
-        }
-      },
-      placeholder: "Revertible",
-      allValue: "all",
-      options: [
-        { value: "all", label: "All", icon: Undo2Icon },
-        { value: "true", label: "Revertible", icon: CheckIcon },
-        { value: "false", label: "Not revertible", icon: XIcon },
-      ],
-      widthClassName: "w-[150px]",
+      label: "Revertible",
+      icon: <Undo2Icon className={FILTER_ICON_CLASS} />,
+      options: REVERTIBLE_OPTIONS,
+      value: revertibleValue,
+      onChange: setRevertible,
     },
   ]
+  const hasFilterChips =
+    kindValue.length > 0 || tacticValue.length > 0 || revertibleValue.length > 0
 
   function confirmDelete(responseAction: ResponseActionRead) {
     deleteResponseAction.mutate(responseAction.id, {
@@ -243,79 +274,137 @@ export function ResponseActionsDashboard() {
     })
   }
 
-  if (isLoading) {
-    return <CenteredSpinner />
-  }
-  if (error) {
-    return <AlertNotification level="error" message={error.message} />
-  }
-
   const hasFilters =
-    debouncedSearch.trim() !== "" ||
-    kindFilter !== "all" ||
-    tacticFilter !== "all" ||
-    revertibleFilter !== "all"
+    searchQuery.trim() !== "" || debouncedSearch.trim() !== "" || hasFilterChips
 
-  let countLabel = "response actions"
+  let countLabel = `${responseActions.length} response actions`
   if (hasNextPage) {
-    countLabel = "loaded"
+    countLabel = `Showing ${responseActions.length}`
   } else if (responseActions.length === 1) {
-    countLabel = "response action"
+    countLabel = "1 response action"
+  }
+
+  let content: ReactNode
+  if (isLoading) {
+    content = <CenteredSpinner />
+  } else if (error) {
+    content = <AlertNotification level="error" message={error.message} />
+  } else if (responseActions.length === 0) {
+    content = (
+      <div className="flex min-h-0 flex-1 p-6">
+        <Empty>
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <ListChecksIcon className="size-5 text-muted-foreground/60" />
+            </EmptyMedia>
+            <EmptyTitle>
+              {hasFilters
+                ? "No response actions found"
+                : "No response actions yet"}
+            </EmptyTitle>
+            <EmptyDescription>
+              {hasFilters
+                ? "No response actions match your criteria."
+                : "Add workflows or actions here to run them from case tasks and comment commands."}
+            </EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      </div>
+    )
+  } else {
+    content = (
+      <ResponseActionsTable
+        responseActions={responseActions}
+        workspaceId={workspaceId}
+        canManage={canManage}
+        sort={sort}
+        onSortChange={setSort}
+        onDelete={setPendingDelete}
+        onEdit={(responseAction) => setEditingId(responseAction.id)}
+        hasNextPage={hasNextPage}
+        isFetchingNextPage={isFetchingNextPage}
+        onLoadMore={() => void fetchNextPage()}
+      />
+    )
   }
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <CatalogHeader
-        searchQuery={searchQuery}
-        onSearchChange={setSearchQuery}
-        searchPlaceholder="Search response actions..."
-        selectFilters={selectFilters}
-        displayCount={responseActions.length}
-        countLabel={countLabel}
+      <PageToolbar
         actions={
-          <ListSortSelect
-            value={sort}
-            onChange={setSort}
-            options={RESPONSE_ACTION_SORT_OPTIONS}
-          />
+          !isLoading && !error && responseActions.length > 0 ? (
+            <span className="text-xs text-muted-foreground">{countLabel}</span>
+          ) : null
         }
-      />
-      {responseActions.length === 0 ? (
-        <div className="flex min-h-0 flex-1 p-6">
-          <Empty>
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <ListChecksIcon className="size-5 text-muted-foreground/60" />
-              </EmptyMedia>
-              <EmptyTitle>
-                {hasFilters
-                  ? "No response actions found"
-                  : "No response actions yet"}
-              </EmptyTitle>
-              <EmptyDescription>
-                {hasFilters
-                  ? "No response actions match your criteria."
-                  : "Add workflows or actions here to run them from case tasks and comment commands."}
-              </EmptyDescription>
-            </EmptyHeader>
-          </Empty>
-        </div>
-      ) : (
-        <div className="flex min-h-0 flex-1 flex-col">
-          <ResponseActionsTable
-            responseActions={responseActions}
-            workspaceId={workspaceId}
-            canManage={canManage}
-            sort={sort}
-            onSortChange={setSort}
-            onDelete={setPendingDelete}
-            onEdit={(responseAction) => setEditingId(responseAction.id)}
-            hasNextPage={hasNextPage}
-            isFetchingNextPage={isFetchingNextPage}
-            onLoadMore={() => void fetchNextPage()}
+      >
+        <ListHeaderSearch
+          aria-label="Search response actions"
+          placeholder="Search response actions..."
+          value={searchQuery}
+          onChange={(event) => setSearchQuery(event.target.value)}
+        />
+      </PageToolbar>
+      <PageFilterBar
+        className="flex-nowrap items-start"
+        trailing={
+          <>
+            <ListSortSelect
+              value={sort}
+              onChange={setSort}
+              options={RESPONSE_ACTION_SORT_OPTIONS}
+            />
+            {hasFilters && <ClearFiltersButton onClick={clearFilters} />}
+          </>
+        }
+      >
+        <fieldset className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+          <legend className="sr-only">Response action filters</legend>
+          {kindValue.length > 0 && (
+            <CaseMultiFilterChip
+              label="Type"
+              icon={<ShapesIcon className={FILTER_ICON_CLASS} />}
+              noun="types"
+              options={KIND_OPTIONS}
+              value={kindValue}
+              onChange={setKind}
+              mode="include"
+              onModeChange={noMode}
+              allowExclude={false}
+            />
+          )}
+          {tacticValue.length > 0 && (
+            <CaseMultiFilterChip
+              label="D3FEND tactic"
+              icon={<ShieldIcon className={FILTER_ICON_CLASS} />}
+              noun="tactics"
+              options={TACTIC_OPTIONS}
+              value={tacticValue}
+              onChange={setTactic}
+              mode="include"
+              onModeChange={noMode}
+              allowExclude={false}
+            />
+          )}
+          {revertibleValue.length > 0 && (
+            <CaseMultiFilterChip
+              label="Revertible"
+              icon={<Undo2Icon className={FILTER_ICON_CLASS} />}
+              noun="options"
+              options={REVERTIBLE_OPTIONS}
+              value={revertibleValue}
+              onChange={setRevertible}
+              mode="include"
+              onModeChange={noMode}
+              allowExclude={false}
+            />
+          )}
+          <CaseAddFilterMenu
+            properties={filterProperties}
+            showLabel={!hasFilterChips}
           />
-        </div>
-      )}
+        </fieldset>
+      </PageFilterBar>
+      <div className="flex min-h-0 flex-1 flex-col">{content}</div>
 
       <ResponseActionEditorDrawer
         responseAction={editing}

@@ -47,7 +47,8 @@ import { useMutation, useQuery, useQueryClient } from "@/lib/query"
 import { cn } from "@/lib/utils"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
-const CREATE_MCP_SERVER_PARAM = "createMcpServer"
+/** Query parameter that opens the custom MCP server dialog on Integrations. */
+export const CREATE_MCP_SERVER_PARAM = "createMcpServer"
 const MCP_VERIFY_ERROR_PARAM = "mcp_verify_error"
 const CUSTOM_CATEGORY = "Custom"
 type McpStatusTone = "neutral" | "info" | "success" | "warning" | "danger"
@@ -222,8 +223,9 @@ export interface McpServersCatalogProps {
 export const FULL_MCP_CATALOG_QUERY = { search: "", category: "All" } as const
 
 /**
- * MCP servers as cards with connect, configure and disconnect actions. Also
- * handles the `createMcpServer` and `mcp_verify_error` query parameters.
+ * MCP servers as cards with connect, configure and disconnect actions; a
+ * workspace server is edited in `MCPIntegrationDialog`. Also handles the
+ * `mcp_verify_error` query parameter.
  */
 export function McpServersCatalog({
   slugs,
@@ -240,7 +242,6 @@ export function McpServersCatalog({
 
   const searchQuery = FULL_MCP_CATALOG_QUERY.search
   const activeCategory: string = FULL_MCP_CATALOG_QUERY.category
-  const [createOpen, setCreateOpen] = useState(false)
   const [configEntry, setConfigEntry] = useState<PlatformMCPCatalogRead | null>(
     null
   )
@@ -251,7 +252,6 @@ export function McpServersCatalog({
   const pathname = usePathname()
   const router = useRouter()
   const searchParams = useSearchParams()
-  const createSignal = searchParams?.get(CREATE_MCP_SERVER_PARAM) ?? null
   const queryClient = useQueryClient()
   const catalogQueryKey = [
     "mcp-catalog",
@@ -383,23 +383,6 @@ export function McpServersCatalog({
       })
     },
   })
-
-  useEffect(() => {
-    if (!createSignal || !pathname) {
-      return
-    }
-    if (canCreate === undefined) {
-      return
-    }
-    if (canCreate === true) {
-      setCreateOpen(true)
-    }
-    const params = new URLSearchParams(searchParams?.toString() ?? "")
-    params.delete(CREATE_MCP_SERVER_PARAM)
-    const next = params.toString()
-    router.replace(next ? `${pathname}?${next}` : pathname, { scroll: false })
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canCreate, createSignal, pathname, router])
 
   // Surface a connection verification failure carried back from the MCP
   // OAuth callback redirect, then strip the param from the URL.
@@ -628,20 +611,6 @@ export function McpServersCatalog({
           </div>
         )}
       </div>
-
-      {createOpen ? (
-        <MCPIntegrationDialog
-          open
-          onOpenChange={(next) => {
-            setCreateOpen(next)
-            if (!next) {
-              queryClient.invalidateQueries({ queryKey: catalogQueryKey })
-              queryClient.invalidateQueries({ queryKey: workspaceMcpQueryKey })
-            }
-          }}
-          hideTrigger
-        />
-      ) : null}
 
       {configEntry ? (
         <MCPIntegrationDialog

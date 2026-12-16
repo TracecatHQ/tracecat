@@ -319,7 +319,7 @@ export function ResourceTableHeader() {
   return (
     <div
       role="row"
-      className="sticky top-0 z-10 grid h-8 items-center gap-x-3 border-b bg-background pl-4 pr-3 text-xs font-medium text-muted-foreground"
+      className="sticky top-0 z-10 grid h-9 items-center gap-x-3 border-b bg-background px-3 text-xs font-medium text-muted-foreground"
       style={{ gridTemplateColumns: RESOURCE_GRID_COLUMNS }}
     >
       <div role="columnheader">Type</div>
@@ -381,7 +381,7 @@ function RowShell({
   return (
     <div
       role="row"
-      className="group/row grid min-h-11 items-center gap-x-3 border-b py-2 pl-4 pr-3"
+      className="group/row grid min-h-11 items-center gap-x-3 border-b px-3 py-2 hover:bg-muted/50"
       style={{ gridTemplateColumns: RESOURCE_GRID_COLUMNS }}
     >
       <div role="cell" className="flex min-w-0 items-center gap-2">

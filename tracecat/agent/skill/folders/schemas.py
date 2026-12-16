@@ -39,6 +39,9 @@ class SkillFolderDelete(BaseModel):
 class SkillFolderDirectoryItem(SkillFolderRead):
     type: Literal["folder"]
     num_items: int
+    """Direct children: subfolders plus skills."""
+    num_skills: int
+    """Skills anywhere under the folder, at any depth."""
 
 
 class SkillDirectoryItem(BaseModel):

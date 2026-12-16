@@ -603,6 +603,7 @@ class SkillFolderService(BaseWorkspaceService):
         folder_paths = {folder.path for folder in folders}
         skill_counts_by_folder_id: dict[uuid.UUID, int] = {}
         child_folder_counts_by_path: dict[str, int] = {}
+        subtree_counts_by_path: dict[str, int] = {}
 
         if folder_ids:
             skill_folder_result = await self.session.execute(
@@ -639,6 +640,31 @@ class SkillFolderService(BaseWorkspaceService):
                         child_folder_counts_by_path.get(parent_path, 0) + 1
                     )
 
+            subtree_result = await self.session.execute(
+                select(SkillFolder.path, func.count(Skill.id))
+                .join(Skill, Skill.folder_id == SkillFolder.id)
+                .where(
+                    SkillFolder.workspace_id == self.workspace_id,
+                    Skill.workspace_id == self.workspace_id,
+                    Skill.deleted_at.is_(None),
+                    Skill.archived_at.is_(None),
+                    sa.or_(
+                        *(
+                            SkillFolder.path.startswith(folder_path, autoescape=True)
+                            for folder_path in folder_paths
+                        )
+                    ),
+                )
+                .group_by(SkillFolder.path)
+            )
+            for descendant_path, count in subtree_result.tuples().all():
+                # Credit every listed folder that contains this one.
+                for folder_path in folder_paths:
+                    if descendant_path.startswith(folder_path):
+                        subtree_counts_by_path[folder_path] = (
+                            subtree_counts_by_path.get(folder_path, 0) + count
+                        )
+
         items_by_id: dict[uuid.UUID, DirectoryItem] = {}
         for f in folders:
             num_items = child_folder_counts_by_path.get(
@@ -647,6 +673,7 @@ class SkillFolderService(BaseWorkspaceService):
             items_by_id[f.id] = SkillFolderDirectoryItem(
                 type="folder",
                 num_items=num_items,
+                num_skills=subtree_counts_by_path.get(f.path, 0),
                 id=f.id,
                 name=f.name,
                 path=f.path,

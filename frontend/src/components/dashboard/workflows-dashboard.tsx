@@ -630,7 +630,8 @@ function FolderMetadataBadges({ item }: { item: FolderDirectoryItem }) {
     <div className="flex shrink-0 items-center gap-1">
       <Badge variant="secondary" className="h-5 px-2 text-[10px] font-normal">
         <WorkflowIcon className="mr-1 size-3" />
-        {item.num_items} {item.num_items === 1 ? "item" : "items"}
+        {item.num_workflows}{" "}
+        {item.num_workflows === 1 ? "workflow" : "workflows"}
       </Badge>
     </div>
   )

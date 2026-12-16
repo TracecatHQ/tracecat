@@ -6,6 +6,7 @@ import { Trash2Icon } from "lucide-react"
 import { useState } from "react"
 import { DataTableViewOptions } from "@/components/data-table"
 import { DataTableFacetedFilter } from "@/components/data-table/faceted-filter"
+import { ListHeaderSearch } from "@/components/list-header-search"
 import { Spinner } from "@/components/loading/spinner"
 import {
   AlertDialog,
@@ -19,7 +20,6 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
 
 export interface DataTableToolbarProps<TData> {
   filterProps?: DataTableToolbarFilterProps
@@ -58,22 +58,25 @@ export function DataTableToolbar<TData>({
   const isFiltered = table.getState().columnFilters.length > 0
   const hasSelection = Object.keys(table.getState().rowSelection).length > 0
   const [isDeleting, setIsDeleting] = useState(false)
+  const rawSearchValue = filterProps
+    ? table.getColumn(filterProps.column)?.getFilterValue()
+    : undefined
+  const searchValue = typeof rawSearchValue === "string" ? rawSearchValue : ""
   return (
-    <div className="flex items-center justify-between">
-      <div className="flex flex-1 items-center space-x-2">
-        {filterProps && (
-          <Input
-            placeholder={filterProps.placeholder ?? "Filter..."}
-            value={
-              table.getColumn(filterProps.column)?.getFilterValue() as string
-            }
+    <header className="flex h-10 shrink-0 items-center gap-3 border-b pl-3 pr-4">
+      <div className="flex min-w-0 flex-1 items-center gap-2">
+        {filterProps ? (
+          <ListHeaderSearch
+            placeholder={filterProps.placeholder ?? "Search..."}
+            value={searchValue}
             onChange={(event) =>
               table
                 .getColumn(filterProps.column)
                 ?.setFilterValue(event.target.value)
             }
-            className="h-8 w-[150px] text-xs lg:w-[250px]"
           />
+        ) : (
+          <div className="flex-1" />
         )}
         {fields?.map((field) => (
           <DataTableFacetedFilter
@@ -87,10 +90,10 @@ export function DataTableToolbar<TData>({
           <Button
             variant="ghost"
             onClick={() => table.resetColumnFilters()}
-            className="h-8 px-2 text-xs text-foreground/80 lg:px-3"
+            className="h-6 px-2 text-xs text-muted-foreground"
           >
             Reset
-            <Cross2Icon className="ml-2 size-4" />
+            <Cross2Icon className="ml-1.5 size-3" />
           </Button>
         )}
         {hasSelection && onDeleteRows && (
@@ -99,11 +102,11 @@ export function DataTableToolbar<TData>({
               <Button
                 variant="ghost"
                 size="sm"
-                className="h-8 px-2 text-foreground/70 lg:px-3"
+                className="h-6 px-2 text-xs text-muted-foreground"
               >
                 <span className="flex items-center">
-                  <Trash2Icon className="size-4" />
-                  <span className="ml-2">Delete</span>
+                  <Trash2Icon className="size-3.5" />
+                  <span className="ml-1.5">Delete</span>
                 </span>
               </Button>
             </AlertDialogTrigger>
@@ -147,10 +150,10 @@ export function DataTableToolbar<TData>({
           </AlertDialog>
         )}
       </div>
-      <div className="flex items-center gap-2">
-        {actions}
+      <div className="ml-auto flex shrink-0 items-center gap-2">
         <DataTableViewOptions table={table} />
+        {actions}
       </div>
-    </div>
+    </header>
   )
 }

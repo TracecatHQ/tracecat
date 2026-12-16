@@ -3,24 +3,27 @@
 import {
   AlertTriangleIcon,
   ChevronRight,
+  KeyRoundIcon,
+  Layers2Icon,
   Link2,
   SquareAsterisk,
-  Unlink2,
 } from "lucide-react"
 import { useMemo, useState } from "react"
 import type { SecretDefinition } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import {
-  CatalogHeader,
-  type CatalogHeaderSelectFilter,
-} from "@/components/catalog/catalog-header"
+  FilterResetButton,
+  IconFilterSelect,
+} from "@/components/dashboard/list-controls"
 import { SecretIcon } from "@/components/icons"
+import { ListHeaderSearch } from "@/components/list-header-search"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { ManagedResourceStatus } from "@/components/managed/managed-resource-status"
 import { AlertNotification } from "@/components/notifications"
 import { useSetupTracecat } from "@/components/onboarding/setup-tracecat-dialog"
 import { builtinSecretGap } from "@/components/onboarding/setup-tracecat-model"
 import { providerForSource } from "@/components/organization/secret-store-providers"
+import { PageFilterBar, PageToolbar } from "@/components/page-toolbar"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -82,11 +85,20 @@ const SECRET_TYPE_OPTIONS: Array<{
   value: CredentialSecretTypeFilter
   label: string
 }> = [
-  { value: "all", label: "All types" },
+  { value: "all", label: "All" },
   ...Object.entries(workspaceSecretTypeLabels).map(([value, label]) => ({
     value: value as CredentialSecretTypeFilter,
     label,
   })),
+]
+
+const CONNECTION_OPTIONS: Array<{
+  value: CredentialConnectionFilter
+  label: string
+}> = [
+  { value: "all", label: "All" },
+  { value: "connected", label: "Connected" },
+  { value: "not_connected", label: "Not connected" },
 ]
 
 /** Props for {@link WorkspaceCredentialsInventory}. */
@@ -219,55 +231,18 @@ export function WorkspaceCredentialsInventory({
     secretTypeFilter,
   ])
 
-  const allSelectFilters: CatalogHeaderSelectFilter[] = [
-    {
-      key: "connection",
-      value: connectionFilter,
-      onValueChange: (value) =>
-        setConnectionFilter(value as CredentialConnectionFilter),
-      placeholder: "Connection",
-      allValue: "all",
-      options: [
-        { value: "all", label: "All connections" },
-        { value: "connected", label: "Connected", icon: Link2 },
-        {
-          value: "not_connected",
-          label: "Not connected",
-          icon: Unlink2,
-        },
-      ],
-    },
-    {
-      key: "environment",
-      value: environmentFilter,
-      onValueChange: setEnvironmentFilter,
-      placeholder: "Environment",
-      allValue: "all",
-      widthClassName: "w-[190px]",
-      options: [
-        { value: "all", label: "All environments" },
-        ...availableEnvironments.map((environment) => ({
-          value: environment,
-          label: environment,
-        })),
-      ],
-    },
-    {
-      key: "secret-type",
-      value: secretTypeFilter,
-      onValueChange: (value) =>
-        setSecretTypeFilter(value as CredentialSecretTypeFilter),
-      placeholder: "Secret type",
-      allValue: "all",
-      widthClassName: "w-[170px]",
-      options: SECRET_TYPE_OPTIONS,
-    },
+  const environmentOptions = [
+    { value: "all", label: "All" },
+    ...availableEnvironments.map((environment) => ({
+      value: environment,
+      label: environment,
+    })),
   ]
-  // Every user-created credential is connected, so that filter says nothing.
-  const selectFilters =
-    scope === "custom"
-      ? allSelectFilters.filter((filter) => filter.key !== "connection")
-      : allSelectFilters
+  const hasActiveFilters =
+    searchQuery.trim().length > 0 ||
+    connectionFilter !== "all" ||
+    environmentFilter !== "all" ||
+    secretTypeFilter !== "all"
 
   let emptyMessage = "No credentials found matching your criteria."
   if (scope === "custom" && allSecrets.length === 0) {
@@ -309,8 +284,66 @@ export function WorkspaceCredentialsInventory({
           setSelectedSecret={setSelectedSecret}
         >
           <div className="flex h-full min-h-0 flex-col">
+            {embedded ? null : (
+              <>
+                <PageToolbar
+                  actions={
+                    <span className="text-xs text-muted-foreground">
+                      {filteredGroups.length} credentials
+                    </span>
+                  }
+                >
+                  <ListHeaderSearch
+                    placeholder="Search credentials..."
+                    value={searchQuery}
+                    onChange={(event) => setSearchQuery(event.target.value)}
+                  />
+                </PageToolbar>
+                <PageFilterBar>
+                  {/* Every user-created credential is connected, so that
+                      filter says nothing there. */}
+                  {scope === "custom" ? null : (
+                    <IconFilterSelect
+                      label="Connection"
+                      icon={Link2}
+                      value={connectionFilter}
+                      options={CONNECTION_OPTIONS}
+                      onChange={setConnectionFilter}
+                      showLabelWhenValue="all"
+                    />
+                  )}
+                  <IconFilterSelect
+                    label="Environment"
+                    icon={Layers2Icon}
+                    value={environmentFilter}
+                    options={environmentOptions}
+                    onChange={setEnvironmentFilter}
+                    showLabelWhenValue="all"
+                  />
+                  <IconFilterSelect
+                    label="Type"
+                    icon={KeyRoundIcon}
+                    value={secretTypeFilter}
+                    options={SECRET_TYPE_OPTIONS}
+                    onChange={setSecretTypeFilter}
+                    showLabelWhenValue="all"
+                  />
+                  {hasActiveFilters ? (
+                    <FilterResetButton
+                      onReset={() => {
+                        setSearchQuery("")
+                        setConnectionFilter("all")
+                        setEnvironmentFilter("all")
+                        setSecretTypeFilter("all")
+                      }}
+                    />
+                  ) : null}
+                </PageFilterBar>
+              </>
+            )}
+
             {corruptedSecrets.length > 0 ? (
-              <Alert className="mx-6 mb-4 mt-6">
+              <Alert className="mx-3 my-3 w-auto shrink-0">
                 <AlertTriangleIcon className="size-4 !text-amber-600" />
                 <AlertTitle>Some secrets could not be decrypted</AlertTitle>
                 <AlertDescription>
@@ -322,17 +355,6 @@ export function WorkspaceCredentialsInventory({
                 </AlertDescription>
               </Alert>
             ) : null}
-
-            {embedded ? null : (
-              <CatalogHeader
-                searchQuery={searchQuery}
-                onSearchChange={setSearchQuery}
-                searchPlaceholder="Search credentials..."
-                selectFilters={selectFilters}
-                displayCount={filteredGroups.length}
-                countLabel="credentials"
-              />
-            )}
 
             <ScrollArea className="flex-1 min-h-0 [&>[data-radix-scroll-area-viewport]]:[scrollbar-width:none] [&>[data-radix-scroll-area-viewport]::-webkit-scrollbar]:hidden [&>[data-orientation=vertical]]:!hidden [&>[data-orientation=horizontal]]:!hidden">
               <div className="w-full pb-10">

@@ -80,7 +80,7 @@ const SELECTION_LABELS: Record<CaseDurationAnchorSelection, string> = {
 
 const defaultToolbarProps: DataTableToolbarProps<CaseDurationDefinitionRead> = {
   filterProps: {
-    placeholder: "Filter durations...",
+    placeholder: "Search durations...",
     column: "name",
   },
 }
@@ -333,7 +333,7 @@ export function CaseDurationsTable({
             },
             {
               id: "start_anchor",
-              header: () => <span className="text-xs font-semibold">From</span>,
+              header: () => <span className="text-xs">From</span>,
               cell: ({ row }) => (
                 <AnchorCell
                   anchor={row.original.start_anchor}
@@ -349,7 +349,7 @@ export function CaseDurationsTable({
             },
             {
               id: "end_anchor",
-              header: () => <span className="text-xs font-semibold">To</span>,
+              header: () => <span className="text-xs">To</span>,
               cell: ({ row }) => (
                 <AnchorCell
                   anchor={row.original.end_anchor}

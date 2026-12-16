@@ -202,134 +202,134 @@ export function AdminUsersTable() {
     }
   }
 
-  return (
-    <div className="space-y-4">
-      <div className="flex justify-end">
-        <Dialog
-          open={isCreateDialogOpen}
-          onOpenChange={(isOpen) => {
-            setIsCreateDialogOpen(isOpen)
-            if (!isOpen) {
-              createUserForm.reset()
-            }
-          }}
-        >
-          <DialogTrigger asChild>
-            <Button size="sm">
-              <PlusIcon className="mr-2 size-4" />
-              Create user
-            </Button>
-          </DialogTrigger>
-          <DialogContent size="md">
-            <DialogHeader>
-              <DialogTitle>Create user</DialogTitle>
-              <DialogDescription>
-                Create a platform user without adding them to an organization.
-              </DialogDescription>
-            </DialogHeader>
-            <Form {...createUserForm}>
-              <form
-                onSubmit={createUserForm.handleSubmit(handleCreateUser)}
-                className="flex min-h-0 flex-1 flex-col"
-              >
-                <DialogBody>
-                  <FormField
-                    control={createUserForm.control}
-                    name="email"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>Email</FormLabel>
-                        <FormControl>
-                          <Input
-                            placeholder="user@example.com"
-                            type="email"
-                            {...field}
-                          />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                  <FormField
-                    control={createUserForm.control}
-                    name="password"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>Password</FormLabel>
-                        <FormControl>
-                          <Input
-                            type="password"
-                            placeholder="••••••••••••••••"
-                            {...field}
-                          />
-                        </FormControl>
-                        <FormDescription>
-                          Minimum 12 characters. This is the initial password.
-                        </FormDescription>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <FormField
-                      control={createUserForm.control}
-                      name="firstName"
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel>First name</FormLabel>
-                          <FormControl>
-                            <Input placeholder="Jane" {...field} />
-                          </FormControl>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                    <FormField
-                      control={createUserForm.control}
-                      name="lastName"
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel>Last name</FormLabel>
-                          <FormControl>
-                            <Input placeholder="Doe" {...field} />
-                          </FormControl>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                  </div>
-                  <FormField
-                    control={createUserForm.control}
-                    name="isSuperuser"
-                    render={({ field }) => (
-                      <FormItem className="flex flex-row items-start space-x-3 space-y-0 rounded-md border p-4">
-                        <FormControl>
-                          <Checkbox
-                            checked={field.value}
-                            onCheckedChange={field.onChange}
-                          />
-                        </FormControl>
-                        <div className="space-y-1 leading-none">
-                          <FormLabel>Grant superuser access</FormLabel>
-                          <FormDescription>
-                            Superusers can access all platform admin functions.
-                          </FormDescription>
-                        </div>
-                      </FormItem>
-                    )}
-                  />
-                </DialogBody>
-                <DialogFooter>
-                  <Button size="sm" type="submit" disabled={createPending}>
-                    {createPending ? "Creating..." : "Create user"}
-                  </Button>
-                </DialogFooter>
-              </form>
-            </Form>
-          </DialogContent>
-        </Dialog>
-      </div>
+  const createUserDialog = (
+    <Dialog
+      open={isCreateDialogOpen}
+      onOpenChange={(isOpen) => {
+        setIsCreateDialogOpen(isOpen)
+        if (!isOpen) {
+          createUserForm.reset()
+        }
+      }}
+    >
+      <DialogTrigger asChild>
+        <Button size="sm" className="h-7 text-xs">
+          <PlusIcon className="mr-1 size-3.5" />
+          Create user
+        </Button>
+      </DialogTrigger>
+      <DialogContent size="md">
+        <DialogHeader>
+          <DialogTitle>Create user</DialogTitle>
+          <DialogDescription>
+            Create a platform user without adding them to an organization.
+          </DialogDescription>
+        </DialogHeader>
+        <Form {...createUserForm}>
+          <form
+            onSubmit={createUserForm.handleSubmit(handleCreateUser)}
+            className="flex min-h-0 flex-1 flex-col"
+          >
+            <DialogBody>
+              <FormField
+                control={createUserForm.control}
+                name="email"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Email</FormLabel>
+                    <FormControl>
+                      <Input
+                        placeholder="user@example.com"
+                        type="email"
+                        {...field}
+                      />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={createUserForm.control}
+                name="password"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Password</FormLabel>
+                    <FormControl>
+                      <Input
+                        type="password"
+                        placeholder="••••••••••••••••"
+                        {...field}
+                      />
+                    </FormControl>
+                    <FormDescription>
+                      Minimum 12 characters. This is the initial password.
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <div className="grid gap-4 sm:grid-cols-2">
+                <FormField
+                  control={createUserForm.control}
+                  name="firstName"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>First name</FormLabel>
+                      <FormControl>
+                        <Input placeholder="Jane" {...field} />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={createUserForm.control}
+                  name="lastName"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Last name</FormLabel>
+                      <FormControl>
+                        <Input placeholder="Doe" {...field} />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              </div>
+              <FormField
+                control={createUserForm.control}
+                name="isSuperuser"
+                render={({ field }) => (
+                  <FormItem className="flex flex-row items-start space-x-3 space-y-0 rounded-md border p-4">
+                    <FormControl>
+                      <Checkbox
+                        checked={field.value}
+                        onCheckedChange={field.onChange}
+                      />
+                    </FormControl>
+                    <div className="space-y-1 leading-none">
+                      <FormLabel>Grant superuser access</FormLabel>
+                      <FormDescription>
+                        Superusers can access all platform admin functions.
+                      </FormDescription>
+                    </div>
+                  </FormItem>
+                )}
+              />
+            </DialogBody>
+            <DialogFooter>
+              <Button size="sm" type="submit" disabled={createPending}>
+                {createPending ? "Creating..." : "Create user"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </Form>
+      </DialogContent>
+    </Dialog>
+  )
 
+  return (
+    <div>
       <AlertDialog
         onOpenChange={(isOpen) => {
           if (!isOpen) {
@@ -565,7 +565,7 @@ export function AdminUsersTable() {
               },
             },
           ]}
-          toolbarProps={defaultToolbarProps}
+          toolbarProps={{ ...defaultToolbarProps, actions: createUserDialog }}
         />
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -648,7 +648,7 @@ export function AdminUsersTable() {
 
 const defaultToolbarProps: DataTableToolbarProps<AdminUserRead> = {
   filterProps: {
-    placeholder: "Filter users by email...",
+    placeholder: "Search users...",
     column: "email",
   },
 }

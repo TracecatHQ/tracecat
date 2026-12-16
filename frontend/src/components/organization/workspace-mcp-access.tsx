@@ -1,8 +1,10 @@
 "use client"
 
+import { Cross2Icon } from "@radix-ui/react-icons"
 import { format, formatDistanceToNow } from "date-fns"
 import {
   ChevronRightIcon,
+  CircleDotIcon,
   CircleXIcon,
   GlobeIcon,
   KeyRoundIcon,
@@ -24,8 +26,10 @@ import type {
 } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import { CopyButton } from "@/components/copy-button"
+import { IconFilterSelect } from "@/components/dashboard/list-controls"
 import { ListHeaderSearch } from "@/components/list-header-search"
 import { AlertNotification } from "@/components/notifications"
+import { PageFilterBar, PageToolbar } from "@/components/page-toolbar"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -93,7 +97,7 @@ const STATUS_FILTERS: { value: AccessStatusFilter; label: string }[] = [
 ]
 
 const CREDENTIAL_FILTERS: { value: CredentialFilter; label: string }[] = [
-  { value: "all", label: "All auth" },
+  { value: "all", label: "All" },
   { value: "mcp_token", label: "API tokens" },
   { value: "oauth_client", label: "OAuth" },
 ]
@@ -418,33 +422,6 @@ function CountBadge({
       {children}
       {count.toString()}
     </Badge>
-  )
-}
-
-function FilterChip({
-  label,
-  selected,
-  onClick,
-}: {
-  label: string
-  selected: boolean
-  onClick: () => void
-}) {
-  return (
-    <button
-      type="button"
-      aria-pressed={selected}
-      onClick={onClick}
-      className={cn(
-        "flex h-6 items-center rounded-md border border-input bg-transparent px-2 text-xs font-medium transition-colors",
-        "hover:bg-muted/50",
-        selected
-          ? "border-primary/50 bg-primary/5 text-foreground"
-          : "text-muted-foreground hover:text-foreground"
-      )}
-    >
-      {label}
-    </button>
   )
 }
 
@@ -904,42 +881,36 @@ export function WorkspaceMcpAccess() {
   return (
     <div className="flex size-full flex-col">
       <div className="shrink-0">
-        <header className="flex h-10 items-center gap-3 border-b pl-3 pr-4">
+        <PageToolbar
+          actions={
+            <span className="text-xs text-muted-foreground">
+              {filteredUsers.length}{" "}
+              {filteredUsers.length === 1 ? "user" : "users"}
+            </span>
+          }
+        >
           <ListHeaderSearch
             placeholder="Search users, MCP clients, IP addresses..."
             value={searchQuery}
             onChange={(event) => setSearchQuery(event.target.value)}
           />
+        </PageToolbar>
 
-          <div className="ml-auto flex items-center gap-3">
-            <span className="text-xs text-muted-foreground">
-              {filteredUsers.length}{" "}
-              {filteredUsers.length === 1 ? "user" : "users"}
-            </span>
-          </div>
-        </header>
-
-        <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2">
-          {STATUS_FILTERS.map((filterOption) => (
-            <FilterChip
-              key={filterOption.value}
-              label={filterOption.label}
-              selected={statusFilter === filterOption.value}
-              onClick={() => setStatusFilter(filterOption.value)}
-            />
-          ))}
-
-          <div className="mx-1 h-4 w-px bg-border" />
-
-          {CREDENTIAL_FILTERS.map((filterOption) => (
-            <FilterChip
-              key={filterOption.value}
-              label={filterOption.label}
-              selected={credentialFilter === filterOption.value}
-              onClick={() => setCredentialFilter(filterOption.value)}
-            />
-          ))}
-
+        <PageFilterBar>
+          <IconFilterSelect
+            label="Status"
+            icon={CircleDotIcon}
+            value={statusFilter}
+            options={STATUS_FILTERS}
+            onChange={setStatusFilter}
+          />
+          <IconFilterSelect
+            label="Auth"
+            icon={KeyRoundIcon}
+            value={credentialFilter}
+            options={CREDENTIAL_FILTERS}
+            onChange={setCredentialFilter}
+          />
           {hasActiveFilters ? (
             <button
               type="button"
@@ -950,9 +921,19 @@ export function WorkspaceMcpAccess() {
               }}
               className="flex h-6 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
             >
+              <Cross2Icon className="size-3" />
               Reset
             </button>
           ) : null}
+        </PageFilterBar>
+        <div className="flex h-9 items-center gap-3 border-b px-3 text-xs font-medium text-muted-foreground">
+          <div className="w-7 shrink-0" />
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            <span className="min-w-0 flex-1">User</span>
+            <span className="w-[90px] shrink-0">Status</span>
+            <span className="w-[150px] shrink-0">Credentials</span>
+            <span className="w-[200px] shrink-0">Last connected</span>
+          </div>
         </div>
       </div>
 

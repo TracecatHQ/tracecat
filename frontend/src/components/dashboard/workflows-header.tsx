@@ -1,14 +1,9 @@
 "use client"
 
-import { Cross2Icon } from "@radix-ui/react-icons"
 import {
-  ArrowDownIcon,
-  ArrowUpIcon,
   CalendarClockIcon,
   CalendarIcon,
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
   Clock3,
   FlagTriangleRight,
   FolderIcon,
@@ -18,13 +13,28 @@ import {
   TypeIcon,
   WebhookIcon,
 } from "lucide-react"
-import { type ComponentType, type ReactNode, useMemo, useState } from "react"
+import { useMemo, useState } from "react"
 import type { CaseEventType, TagRead } from "@/client"
 import {
   CASE_EVENT_SUGGESTIONS,
   getCaseEventLabel,
 } from "@/components/builder/panel/case-event-suggestions"
+import {
+  FilterResetButton,
+  IconFilterSelect,
+  type IconFilterSelectOption,
+  ListCount,
+  ListLimitSelect,
+  ListPagination,
+} from "@/components/dashboard/list-controls"
 import { ListHeaderSearch } from "@/components/list-header-search"
+import {
+  type ListSortDirection,
+  type ListSortFieldOption,
+  ListSortSelect,
+  type ListSortValue,
+} from "@/components/list-sort-select"
+import { PageFilterBar, PageToolbar } from "@/components/page-toolbar"
 import { CheckIndicator } from "@/components/ui/check-indicator"
 import {
   Command,
@@ -39,13 +49,6 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
 import { cn } from "@/lib/utils"
 
 export type WorkflowsViewMode = "list" | "folders"
@@ -54,12 +57,9 @@ export type WorkflowsSortField =
   | "created_at"
   | "name"
   | "version"
-export type WorkflowsSortDirection = "asc" | "desc"
+export type WorkflowsSortDirection = ListSortDirection
 
-export interface WorkflowsSortValue {
-  field: WorkflowsSortField
-  direction: WorkflowsSortDirection
-}
+export type WorkflowsSortValue = ListSortValue<WorkflowsSortField>
 
 export type WorkflowWebhookFilterValue = "all" | "enabled" | "disabled"
 export type WorkflowScheduleFilterValue =
@@ -77,26 +77,20 @@ export const DEFAULT_WORKFLOW_SORT: WorkflowsSortValue = {
   direction: "desc",
 }
 
-const SORT_FIELD_OPTIONS: Array<{
-  value: WorkflowsSortField
-  label: string
-  icon: ComponentType<{ className?: string }>
-}> = [
+const SORT_FIELD_OPTIONS: Array<ListSortFieldOption<WorkflowsSortField>> = [
   { value: "updated_at", label: "Updated", icon: Clock3 },
   { value: "created_at", label: "Created", icon: CalendarIcon },
   { value: "name", label: "Name", icon: TypeIcon },
   { value: "version", label: "Version", icon: HistoryIcon },
 ]
 
-const LIMIT_OPTIONS = [10, 20, 50]
-
-type FilterSelectOption<TValue extends string> = {
-  value: TValue
-  label: string
-}
+const VIEW_OPTIONS: Array<IconFilterSelectOption<WorkflowsViewMode>> = [
+  { value: "list", label: "List" },
+  { value: "folders", label: "Folders" },
+]
 
 const WEBHOOK_FILTER_OPTIONS: Array<
-  FilterSelectOption<WorkflowWebhookFilterValue>
+  IconFilterSelectOption<WorkflowWebhookFilterValue>
 > = [
   { value: "all", label: "All" },
   { value: "enabled", label: "Enabled" },
@@ -104,7 +98,7 @@ const WEBHOOK_FILTER_OPTIONS: Array<
 ]
 
 const SCHEDULE_FILTER_OPTIONS: Array<
-  FilterSelectOption<WorkflowScheduleFilterValue>
+  IconFilterSelectOption<WorkflowScheduleFilterValue>
 > = [
   { value: "all", label: "All" },
   { value: "never", label: "Never" },
@@ -115,7 +109,9 @@ const SCHEDULE_FILTER_OPTIONS: Array<
   { value: "more_than_week", label: "More than a week" },
 ]
 
-const CASE_TRIGGER_FILTER_OPTIONS: Array<FilterSelectOption<CaseEventType>> = [
+const CASE_TRIGGER_FILTER_OPTIONS: Array<
+  IconFilterSelectOption<CaseEventType>
+> = [
   ...CASE_EVENT_SUGGESTIONS.map(({ value }) => {
     const eventType = value as CaseEventType
     return {
@@ -129,85 +125,6 @@ function isDefaultSort(value: WorkflowsSortValue): boolean {
   return (
     value.field === DEFAULT_WORKFLOW_SORT.field &&
     value.direction === DEFAULT_WORKFLOW_SORT.direction
-  )
-}
-
-interface IconFilterSelectProps<TValue extends string> {
-  label: string
-  icon: ComponentType<{ className?: string }>
-  value: TValue
-  options: ReadonlyArray<FilterSelectOption<TValue>>
-  onChange: (next: TValue) => void
-  showLabelWhenValue?: TValue
-  className?: string
-}
-
-function IconFilterSelect<TValue extends string>({
-  label,
-  icon: Icon,
-  value,
-  options,
-  onChange,
-  showLabelWhenValue,
-  className,
-}: IconFilterSelectProps<TValue>) {
-  const selectedLabel =
-    options.find((option) => option.value === value)?.label ?? options[0]?.label
-  const shouldShowLabel =
-    showLabelWhenValue === undefined || value === showLabelWhenValue
-  const showLabelOptionText =
-    showLabelWhenValue === undefined
-      ? ""
-      : (options.find((option) => option.value === showLabelWhenValue)?.label ??
-        "")
-  const widestContentLength = useMemo(() => {
-    const widestOption = options.reduce(
-      (maxLength, option) => Math.max(maxLength, option.label.length),
-      0
-    )
-    const labeledStateLength =
-      showLabelWhenValue === undefined
-        ? 0
-        : `${label} ${showLabelOptionText}`.trim().length
-    return Math.max(widestOption, labeledStateLength)
-  }, [label, options, showLabelOptionText, showLabelWhenValue])
-  const triggerStyle = useMemo(
-    () => ({
-      width: `calc(${widestContentLength + 1}ch + 2.25rem)`,
-    }),
-    [widestContentLength]
-  )
-
-  return (
-    <Select
-      value={value}
-      onValueChange={(nextValue) => onChange(nextValue as TValue)}
-    >
-      <SelectTrigger
-        className={cn(
-          "h-6 w-auto rounded-md px-2 text-xs font-medium",
-          className
-        )}
-        style={triggerStyle}
-      >
-        <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-muted-foreground">
-          <Icon className="size-3.5 shrink-0" />
-          {shouldShowLabel ? (
-            <div className="whitespace-nowrap">{label}</div>
-          ) : null}
-        </div>
-        <div className="ml-auto min-w-0 truncate whitespace-nowrap text-foreground">
-          {selectedLabel}
-        </div>
-      </SelectTrigger>
-      <SelectContent align="start">
-        {options.map((option) => (
-          <SelectItem key={option.value} value={option.value}>
-            {option.label}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
   )
 }
 
@@ -397,68 +314,6 @@ function CaseTriggerFilterSelect({
   )
 }
 
-interface SortBySelectProps {
-  value: WorkflowsSortValue
-  onChange: (next: WorkflowsSortValue) => void
-}
-
-function SortBySelect({ value, onChange }: SortBySelectProps) {
-  const selectedLabel =
-    SORT_FIELD_OPTIONS.find((option) => option.value === value.field)?.label ??
-    "Updated"
-
-  return (
-    <div className="inline-flex items-center rounded-md border border-input bg-transparent">
-      <Select
-        value={value.field}
-        onValueChange={(nextField) =>
-          onChange({
-            field: nextField as WorkflowsSortField,
-            direction: value.direction,
-          })
-        }
-      >
-        <SelectTrigger className="h-6 w-[145px] rounded-r-none border-0 bg-transparent px-2 text-xs font-medium shadow-none focus:ring-0">
-          <span className="text-muted-foreground">Sort by</span>
-          <span className="text-foreground">{selectedLabel}</span>
-        </SelectTrigger>
-        <SelectContent align="start">
-          {SORT_FIELD_OPTIONS.map((option) => {
-            const Icon = option.icon
-            return (
-              <SelectItem key={option.value} value={option.value}>
-                <span className="flex items-center gap-2">
-                  <Icon className="size-3.5 text-muted-foreground" />
-                  <span>{option.label}</span>
-                </span>
-              </SelectItem>
-            )
-          })}
-        </SelectContent>
-      </Select>
-      <button
-        type="button"
-        className="flex h-6 w-7 items-center justify-center border-l border-input text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
-        onClick={() =>
-          onChange({
-            field: value.field,
-            direction: value.direction === "asc" ? "desc" : "asc",
-          })
-        }
-        aria-label={
-          value.direction === "asc" ? "Sort ascending" : "Sort descending"
-        }
-      >
-        {value.direction === "asc" ? (
-          <ArrowUpIcon className="size-3.5" />
-        ) : (
-          <ArrowDownIcon className="size-3.5" />
-        )}
-      </button>
-    </div>
-  )
-}
-
 interface WorkflowsHeaderProps {
   searchQuery: string
   onSearchChange: (query: string) => void
@@ -487,6 +342,11 @@ interface WorkflowsHeaderProps {
   onNextPage: () => void
   isPaginationLoading?: boolean
 }
+
+/**
+ * The workflows list's bands: search, count and pagination, then the
+ * filter row. The reference for every Workflows-style list page.
+ */
 
 export function WorkflowsHeader({
   searchQuery,
@@ -533,81 +393,45 @@ export function WorkflowsHeader({
     onSortByChange(DEFAULT_WORKFLOW_SORT)
   }
 
-  const viewLabel: Record<WorkflowsViewMode, string> = {
-    list: "List",
-    folders: "Folders",
-  }
-
-  const viewIcon: Record<WorkflowsViewMode, ReactNode> = {
-    list: <ListIcon className="size-3.5 text-muted-foreground" />,
-    folders: <FolderIcon className="size-3.5 text-muted-foreground" />,
-  }
-
   return (
-    <div className="shrink-0 border-b">
-      <header className="flex h-10 items-center gap-3 border-b pl-3 pr-4">
+    <>
+      <PageToolbar
+        actions={
+          <>
+            <ListCount count={totalCount} label={countLabel} />
+            <ListPagination
+              hasPreviousPage={hasPreviousPage}
+              hasNextPage={hasNextPage}
+              onPreviousPage={onPreviousPage}
+              onNextPage={onNextPage}
+              isLoading={isPaginationLoading}
+            />
+          </>
+        }
+      >
         <ListHeaderSearch
           placeholder="Search workflows..."
           value={searchQuery}
           onChange={(e) => onSearchChange(e.target.value)}
         />
+      </PageToolbar>
 
-        <div className="ml-auto flex items-center gap-2">
-          <span className="text-xs text-muted-foreground">
-            {totalCount} {countLabel}
-          </span>
-          <button
-            type="button"
-            className={cn(
-              "inline-flex h-7 items-center gap-1 px-1 text-xs text-muted-foreground transition-colors",
-              hasPreviousPage
-                ? "hover:text-foreground"
-                : "cursor-not-allowed opacity-50"
-            )}
-            onClick={onPreviousPage}
-            disabled={!hasPreviousPage || isPaginationLoading}
-            aria-label="Previous page"
-          >
-            <ChevronLeft className="size-3.5" />
-            <span>Prev</span>
-          </button>
-          <button
-            type="button"
-            className={cn(
-              "inline-flex h-7 items-center gap-1 px-1 text-xs text-muted-foreground transition-colors",
-              hasNextPage
-                ? "hover:text-foreground"
-                : "cursor-not-allowed opacity-50"
-            )}
-            onClick={onNextPage}
-            disabled={!hasNextPage || isPaginationLoading}
-            aria-label="Next page"
-          >
-            <span>Next</span>
-            <ChevronRight className="size-3.5" />
-          </button>
-        </div>
-      </header>
-
-      <div className="flex flex-wrap items-center gap-2 px-4 py-2">
-        <Select
+      <PageFilterBar
+        trailing={
+          <ListLimitSelect
+            value={limit}
+            onChange={onLimitChange}
+            disabled={isPaginationLoading}
+          />
+        }
+      >
+        <IconFilterSelect
+          label="View"
+          icon={view === "list" ? ListIcon : FolderIcon}
           value={view}
-          onValueChange={(nextView) =>
-            onViewChange(nextView as WorkflowsViewMode)
-          }
-        >
-          <SelectTrigger className="h-6 w-[138px] rounded-md px-2 text-xs font-medium">
-            <div className="flex items-center gap-1.5">
-              {viewIcon[view]}
-              <span>View</span>
-            </div>
-            <SelectValue placeholder={viewLabel[view]} />
-          </SelectTrigger>
-          <SelectContent align="start">
-            <SelectItem value="list">List</SelectItem>
-            <SelectItem value="folders">Folders</SelectItem>
-          </SelectContent>
-        </Select>
+          options={VIEW_OPTIONS}
+          onChange={onViewChange}
+        />
 
         <TagFilterSelect
           value={tagFilter}
@@ -641,39 +465,14 @@ export function WorkflowsHeader({
           />
         )}
 
-        <SortBySelect value={sortBy} onChange={onSortByChange} />
+        <ListSortSelect
+          value={sortBy}
+          onChange={onSortByChange}
+          options={SORT_FIELD_OPTIONS}
+        />
 
-        {hasFilters && (
-          <button
-            type="button"
-            onClick={handleReset}
-            className="flex h-6 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-          >
-            Reset
-            <Cross2Icon className="size-3" />
-          </button>
-        )}
-
-        <div className="ml-auto flex items-center">
-          <Select
-            value={`${limit}`}
-            onValueChange={(value) => onLimitChange(Number(value))}
-            disabled={isPaginationLoading}
-          >
-            <SelectTrigger className="h-6 w-auto gap-1.5 rounded-md px-2 text-xs font-medium">
-              <span className="text-muted-foreground">Limit</span>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent align="end">
-              {LIMIT_OPTIONS.map((option) => (
-                <SelectItem key={option} value={`${option}`}>
-                  {option}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-      </div>
-    </div>
+        {hasFilters && <FilterResetButton onReset={handleReset} />}
+      </PageFilterBar>
+    </>
   )
 }

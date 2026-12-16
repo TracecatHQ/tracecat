@@ -14,9 +14,11 @@ import { useRouter } from "next/navigation"
 import { useMemo, useState } from "react"
 import type { FormReadMinimal, WorkflowReadMinimal } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
-import { CatalogHeader } from "@/components/catalog/catalog-header"
+import { ListCount } from "@/components/dashboard/list-controls"
+import { ListHeaderSearch } from "@/components/list-header-search"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { AlertNotification } from "@/components/notifications"
+import { PageToolbar } from "@/components/page-toolbar"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -273,13 +275,20 @@ export function FormsDashboard() {
           onClose={() => setFormToDelete(null)}
         />
       )}
-      <CatalogHeader
-        searchQuery={searchQuery}
-        onSearchChange={setSearchQuery}
-        searchPlaceholder="Search forms..."
-        displayCount={filteredForms.length}
-        countLabel={filteredForms.length === 1 ? "form" : "forms"}
-      />
+      <PageToolbar
+        actions={
+          <ListCount
+            count={filteredForms.length}
+            label={filteredForms.length === 1 ? "form" : "forms"}
+          />
+        }
+      >
+        <ListHeaderSearch
+          placeholder="Search forms..."
+          value={searchQuery}
+          onChange={(event) => setSearchQuery(event.target.value)}
+        />
+      </PageToolbar>
       <div className="min-h-0 flex-1 overflow-auto">
         {filteredForms.length === 0 ? (
           <div className="flex h-full p-6">

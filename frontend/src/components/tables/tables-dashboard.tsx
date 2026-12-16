@@ -17,9 +17,10 @@ import {
 import { useRouter, useSearchParams } from "next/navigation"
 import { useMemo, useState } from "react"
 import type { TableFolderDirectoryItem, TableReadMinimal } from "@/client"
-import { CatalogHeader } from "@/components/catalog/catalog-header"
+import { FilterResetButton } from "@/components/dashboard/list-controls"
 import { SqlTypeBadge } from "@/components/data-type/sql-type-display"
 import { FolderNotEmptyDialog } from "@/components/folder-not-empty-dialog"
+import { ListHeaderSearch } from "@/components/list-header-search"
 import {
   type ListSortFieldOption,
   ListSortSelect,
@@ -28,6 +29,7 @@ import {
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { ManagedResourceStatus } from "@/components/managed/managed-resource-status"
 import { AlertNotification } from "@/components/notifications"
+import { PageFilterBar, PageToolbar } from "@/components/page-toolbar"
 import { TableActions } from "@/components/tables/table-actions"
 import { DeleteTableDialog } from "@/components/tables/table-delete-dialog"
 import {
@@ -254,7 +256,7 @@ function TableFolderRow({
             {folder.name}
           </span>
           <span className="ml-auto text-xs text-muted-foreground">
-            {folder.num_items} {folder.num_items === 1 ? "item" : "items"}
+            {folder.num_tables} {folder.num_tables === 1 ? "table" : "tables"}
           </span>
         </button>
         <DropdownMenu>
@@ -498,6 +500,9 @@ export function TablesDashboard() {
   }
 
   const isEmpty = folderItems.length === 0 && tableItems.length === 0
+  const isDefaultSort =
+    sortBy.field === DEFAULT_TABLES_SORT.field &&
+    sortBy.direction === DEFAULT_TABLES_SORT.direction
 
   return (
     <>
@@ -549,20 +554,34 @@ export function TablesDashboard() {
       ) : null}
 
       <div className="flex h-full min-h-0 flex-col">
-        <CatalogHeader
-          searchQuery={searchQuery}
-          onSearchChange={setSearchQuery}
-          searchPlaceholder="Search tables..."
-          displayCount={tableItems.length}
-          countLabel="tables"
+        <PageToolbar
           actions={
-            <ListSortSelect
-              value={sortBy}
-              onChange={setSortBy}
-              options={TABLES_SORT_OPTIONS}
-            />
+            <span className="text-xs text-muted-foreground">
+              {tableItems.length} tables
+            </span>
           }
-        />
+        >
+          <ListHeaderSearch
+            placeholder="Search tables..."
+            value={searchQuery}
+            onChange={(event) => setSearchQuery(event.target.value)}
+          />
+        </PageToolbar>
+        <PageFilterBar>
+          <ListSortSelect
+            value={sortBy}
+            onChange={setSortBy}
+            options={TABLES_SORT_OPTIONS}
+          />
+          {hasActiveSearch || !isDefaultSort ? (
+            <FilterResetButton
+              onReset={() => {
+                setSearchQuery("")
+                setSortBy(DEFAULT_TABLES_SORT)
+              }}
+            />
+          ) : null}
+        </PageFilterBar>
         {!hasActiveSearch && currentPath !== "/" ? (
           <TableFolderBreadcrumb
             path={currentPath}

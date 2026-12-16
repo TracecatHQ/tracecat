@@ -14,6 +14,14 @@ import type {
   SessionOrderBy,
 } from "@/lib/sessions"
 
+/** Count shown in the toolbar; more pages may exist beyond the loaded rows. */
+function sessionCountLabel(count: number, hasMore: boolean): string {
+  if (hasMore) {
+    return `Showing ${count}`
+  }
+  return count === 1 ? "1 session" : `${count} sessions`
+}
+
 interface SessionsLayoutProps {
   list: UseSessionsResult
   filters: SessionFilters
@@ -137,6 +145,13 @@ export function SessionsLayout({
         onToggleColumn={onToggleColumn}
         caseId={caseId}
         onClearCaseFilter={onClearCaseFilter}
+        count={
+          sessions.length > 0 ? (
+            <span className="text-xs text-muted-foreground">
+              {sessionCountLabel(sessions.length, list.hasMore)}
+            </span>
+          ) : null
+        }
         viewMenu={viewMenu}
         viewPanel={viewPanel}
         viewActions={viewActions}

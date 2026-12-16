@@ -34,6 +34,7 @@ import {
 } from "@/hooks/use-workspace"
 import { getApiErrorDetail } from "@/lib/errors"
 
+/** Full-width table of workspace members. */
 export function WorkspaceMembersTable({
   workspace,
 }: {
@@ -218,7 +219,7 @@ export function WorkspaceMembersTable({
 
 const defaultToolbarProps: DataTableToolbarProps<WorkspaceMember> = {
   filterProps: {
-    placeholder: "Filter users by email...",
+    placeholder: "Search members...",
     column: "email",
   },
 }

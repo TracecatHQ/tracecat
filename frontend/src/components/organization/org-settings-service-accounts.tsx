@@ -100,6 +100,7 @@ export function OrgSettingsServiceAccounts() {
       canCreate={canCreate === true}
       canUpdate={canUpdate === true}
       canDisable={canDisable === true}
+      showCreateAction
       openCreateSignal={searchParams?.get(CREATE_SERVICE_ACCOUNT_PARAM)}
       onCreateSignalConsumed={handleCreateSignalConsumed}
       onCreate={createServiceAccount}

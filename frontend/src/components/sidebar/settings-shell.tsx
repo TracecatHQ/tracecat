@@ -5,9 +5,10 @@ import { useMemo } from "react"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import {
   APP_SIDEBAR_RAIL_ONLY_CLASS,
-  APP_SIDEBAR_STYLE,
   AppSidebar,
 } from "@/components/sidebar/app-sidebar"
+import { useAppSidebarStyle } from "@/components/sidebar/app-sidebar-width"
+import { SettingsHeader } from "@/components/sidebar/settings-header"
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
 import { useLandingWorkspace } from "@/hooks/use-landing-workspace"
 import { useWorkspaceManager } from "@/lib/hooks"
@@ -27,6 +28,7 @@ export function SettingsShell({
   /** Standalone sidebar for a user who belongs to no workspace. */
   fallbackSidebar: ReactNode
 }) {
+  const appSidebarStyle = useAppSidebarStyle()
   const { workspaces, workspacesLoading, getLastWorkspaceId } =
     useWorkspaceManager()
   const lastViewedWorkspaceId = useMemo(() => {
@@ -50,9 +52,8 @@ export function SettingsShell({
   const content = (
     <SidebarInset>
       <div className="flex h-full flex-1 flex-col">
-        <div className="flex-1 overflow-auto">
-          <div className="container py-16">{children}</div>
-        </div>
+        <SettingsHeader />
+        <div className="min-h-0 flex-1">{children}</div>
       </div>
     </SidebarInset>
   )
@@ -68,7 +69,7 @@ export function SettingsShell({
 
   return (
     <SidebarProvider
-      style={APP_SIDEBAR_STYLE}
+      style={appSidebarStyle}
       className={APP_SIDEBAR_RAIL_ONLY_CLASS}
     >
       {/* The sidebar's workspace pages are gated on that workspace's scopes. */}

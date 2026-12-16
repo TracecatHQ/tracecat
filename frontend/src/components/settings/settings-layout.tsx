@@ -7,18 +7,21 @@ export const SETTINGS_ROW_CLASS_NAME =
 
 /** Props for {@link SettingsPage}. */
 export interface SettingsPageProps {
+  /** Names the page for callers; the top bar's breadcrumb displays it. */
   title: string
   description?: ReactNode
-  /** Controls shown at the right of the title, such as a create button. */
+  /** Controls shown at the right of the description, such as a create button. */
   actions?: ReactNode
   /** `wide` is for pages whose main content is a table. */
   width?: "default" | "wide"
   children: ReactNode
 }
 
-/** A settings page: a centered column with a title and stacked sections. */
+/**
+ * A settings page: a centered column of stacked sections. The page title is
+ * not repeated here because the top bar's breadcrumb already shows it.
+ */
 export function SettingsPage({
-  title,
   description,
   actions,
   width = "default",
@@ -28,19 +31,18 @@ export function SettingsPage({
     <div className="size-full overflow-auto">
       <div
         className={cn(
-          "mx-auto flex w-full flex-col gap-10 px-6 py-12",
+          "mx-auto flex w-full flex-col gap-8 px-6 py-8",
           width === "wide" ? "max-w-[1000px]" : "max-w-[720px]"
         )}
       >
-        <div className="flex w-full items-start justify-between gap-4">
-          <div className="min-w-0 space-y-1.5">
-            <h2 className="text-2xl font-medium tracking-tight">{title}</h2>
-            {description ? (
-              <p className="text-sm text-muted-foreground">{description}</p>
-            ) : null}
+        {description || actions ? (
+          <div className="flex w-full items-center justify-between gap-4 px-1">
+            <p className="min-w-0 text-sm text-muted-foreground">
+              {description}
+            </p>
+            {actions ? <div className="shrink-0">{actions}</div> : null}
           </div>
-          {actions ? <div className="shrink-0">{actions}</div> : null}
-        </div>
+        ) : null}
         {children}
       </div>
     </div>

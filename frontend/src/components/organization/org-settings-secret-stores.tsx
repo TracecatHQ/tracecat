@@ -6,13 +6,16 @@ import {
   EllipsisIcon,
   PlusIcon,
   SearchIcon,
+  VaultIcon,
 } from "lucide-react"
 import Link from "next/link"
 import * as React from "react"
 import type { SecretStoreProvider, SecretStoreRead } from "@/client"
 import { ScopeGuard, useScopeCheck } from "@/components/auth/scope-guard"
+import { ListHeaderSearch } from "@/components/list-header-search"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { AlertNotification } from "@/components/notifications"
+import { PageToolbar } from "@/components/page-toolbar"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -45,6 +48,13 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import {
@@ -62,7 +72,7 @@ import {
 } from "./secret-store-providers"
 
 const ROW_GRID =
-  "grid grid-cols-[minmax(0,2.2fr)_minmax(0,1fr)_minmax(0,1.4fr)_minmax(0,0.7fr)_minmax(0,1.2fr)_132px] items-center gap-3 px-4"
+  "grid grid-cols-[minmax(0,2.2fr)_minmax(0,1fr)_minmax(0,1.4fr)_minmax(0,0.7fr)_minmax(0,1.2fr)_132px] items-center gap-3 px-3"
 const USAGE_INLINE_LIMIT = 3
 
 function pluralize(count: number, noun: string): string {
@@ -75,62 +85,106 @@ export function OrgSettingsSecretStores() {
   const [expandedId, setExpandedId] = React.useState<string | null>(null)
   const [createProvider, setCreateProvider] =
     React.useState<SecretStoreProvider | null>(null)
-
-  if (isLoading) {
-    return <CenteredSpinner />
-  }
-  if (error) {
-    return (
-      <AlertNotification
-        level="error"
-        message={`Error loading secret stores: ${error.message}`}
-      />
-    )
-  }
+  const [searchQuery, setSearchQuery] = React.useState("")
 
   const providerKeys = Object.keys(
     SECRET_STORE_PROVIDERS
   ) as SecretStoreProvider[]
+  const query = searchQuery.trim().toLowerCase()
+  const visibleStores = (stores ?? []).filter(
+    (store) => !query || store.name.toLowerCase().includes(query)
+  )
   const groups = providerKeys
     .map((key) => ({
       key,
-      stores: (stores ?? []).filter((store) => store.provider === key),
+      stores: visibleStores.filter((store) => store.provider === key),
     }))
     .filter((group) => group.stores.length > 0)
 
-  return (
-    <div className="space-y-8 pb-8">
-      <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <p className="max-w-xl text-sm text-muted-foreground">
-          Tracecat reads secret values from your secret manager when needed.
-          Values are never stored in Tracecat.
-        </p>
-        <ScopeGuard scope="org:secret:create">
-          <AddStoreMenu
-            providerKeys={providerKeys}
-            onChoose={setCreateProvider}
+  function renderContent() {
+    if (isLoading) {
+      return <CenteredSpinner />
+    }
+    if (error) {
+      return (
+        <div className="p-3">
+          <AlertNotification
+            level="error"
+            message={`Error loading secret stores: ${error.message}`}
           />
-        </ScopeGuard>
-      </div>
-      {groups.length === 0 ? (
-        <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed px-6 py-12 text-center text-sm">
-          <p className="font-medium">No secret stores yet</p>
-          <p className="max-w-md text-muted-foreground">
-            Connect a secret manager so workspaces can reference its secrets.
-            Use Add store to choose a provider.
-          </p>
         </div>
-      ) : (
-        groups.map((group) => (
-          <ProviderSection
-            key={group.key}
-            providerKey={group.key}
-            stores={group.stores}
-            expandedId={expandedId}
-            onExpandedChange={setExpandedId}
-          />
-        ))
-      )}
+      )
+    }
+    if ((stores ?? []).length === 0) {
+      return (
+        <Empty className="flex-1 rounded-none border-0">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <VaultIcon />
+            </EmptyMedia>
+            <EmptyTitle>No secret stores yet</EmptyTitle>
+            <EmptyDescription>
+              Connect a secret manager so workspaces can reference its secrets.
+              Tracecat reads secret values from your secret manager when needed;
+              values are never stored in Tracecat. Use Add store to choose a
+              provider.
+            </EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      )
+    }
+    if (groups.length === 0) {
+      return (
+        <Empty className="flex-1 rounded-none border-0">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <SearchIcon />
+            </EmptyMedia>
+            <EmptyTitle>No matching secret stores</EmptyTitle>
+            <EmptyDescription>
+              Adjust the search query to find a secret store.
+            </EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      )
+    }
+    return groups.map((group) => (
+      <ProviderSection
+        key={group.key}
+        providerKey={group.key}
+        stores={group.stores}
+        expandedId={expandedId}
+        onExpandedChange={setExpandedId}
+      />
+    ))
+  }
+
+  return (
+    <div className="flex min-h-full flex-1 flex-col">
+      <PageToolbar
+        actions={
+          <>
+            {stores ? (
+              <span className="text-xs text-muted-foreground">
+                {pluralize(visibleStores.length, "store")}
+              </span>
+            ) : null}
+            <ScopeGuard scope="org:secret:create" loading={null}>
+              <AddStoreMenu
+                providerKeys={providerKeys}
+                onChoose={setCreateProvider}
+              />
+            </ScopeGuard>
+          </>
+        }
+      >
+        <ListHeaderSearch
+          placeholder="Search secret stores..."
+          value={searchQuery}
+          onChange={(event) => setSearchQuery(event.target.value)}
+        />
+      </PageToolbar>
+      {renderContent()}
       {createProvider && (
         <CreateSecretStoreDialog
           providerKey={createProvider}
@@ -151,8 +205,12 @@ function AddStoreMenu({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button size="sm" variant="outline" className="shrink-0 shadow-none">
-          <PlusIcon className="mr-2 size-4" />
+        <Button
+          size="sm"
+          variant="outline"
+          className="h-7 shrink-0 text-xs shadow-none"
+        >
+          <PlusIcon className="mr-1 size-3.5" />
           Add store
         </Button>
       </DropdownMenuTrigger>
@@ -308,11 +366,11 @@ function ProviderSection({
   return (
     <section
       aria-label={`${provider.label} stores`}
-      className="flex flex-col rounded-lg border"
+      className="flex flex-col border-b"
     >
-      <div className="flex items-center gap-3 border-b px-4 py-3">
-        <provider.Icon className="size-7 shrink-0 rounded-md" />
-        <h3 className="text-sm font-semibold">{provider.label}</h3>
+      <div className="flex h-9 items-center gap-2 border-b bg-muted/40 px-3">
+        <provider.Icon className="size-5 shrink-0 rounded" />
+        <h3 className="text-xs font-medium">{provider.label}</h3>
         <span className="text-xs text-muted-foreground">
           {pluralize(stores.length, "store")}
         </span>
@@ -322,7 +380,7 @@ function ProviderSection({
           <div
             className={cn(
               ROW_GRID,
-              "bg-muted/40 py-2 text-xs text-muted-foreground"
+              "h-9 text-xs font-medium text-muted-foreground"
             )}
           >
             <span>Name</span>

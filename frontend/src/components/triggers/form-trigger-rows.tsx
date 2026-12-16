@@ -145,12 +145,14 @@ function FormTriggerRow({
   return (
     <Link
       href={`/workspaces/${workspaceId}/forms/${form.id}`}
-      className="flex items-center gap-2 px-4 py-2 text-xs transition-colors hover:bg-muted/50"
+      className="flex items-center gap-3 py-1 pl-3 pr-4 text-xs transition-colors hover:bg-muted/50"
       aria-describedby={noteId}
       onFocus={openOnFocus}
       onBlur={() => setNoteOpen(false)}
     >
-      <ClipboardListIcon className="size-4 shrink-0 text-muted-foreground" />
+      <span className="flex size-7 shrink-0 items-center justify-center">
+        <ClipboardListIcon className="size-4 text-muted-foreground" />
+      </span>
       <span className="flex w-[220px] shrink-0 items-center gap-1">
         <span className="truncate">{form.title}</span>
         <Tooltip open={noteOpen} onOpenChange={setNoteOpen}>

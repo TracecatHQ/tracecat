@@ -204,7 +204,7 @@ export function DataTable<TData, TValue>({
 
   return (
     <div>
-      <div className="space-y-4 w-full">
+      <div className="w-full">
         {toolbarProps && (
           <DataTableToolbar
             table={table}

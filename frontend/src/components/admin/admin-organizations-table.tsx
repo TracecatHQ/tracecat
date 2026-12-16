@@ -3,6 +3,7 @@
 import { DotsHorizontalIcon } from "@radix-ui/react-icons"
 import Cookies from "js-cookie"
 import Link from "next/link"
+import type { ReactNode } from "react"
 import { useMemo, useState } from "react"
 import type { tracecat_ee__admin__organizations__schemas__OrgRead as OrgRead } from "@/client"
 import { AdminOrgDeleteDialog } from "@/components/admin/admin-org-delete-dialog"
@@ -32,7 +33,16 @@ import {
 import { useAppInfo } from "@/lib/hooks"
 import { resolveOrgTierAssignments } from "@/lib/tier-limits"
 
-export function AdminOrganizationsTable() {
+/** Props for {@link AdminOrganizationsTable}. */
+export interface AdminOrganizationsTableProps {
+  /** Create actions shown at the right end of the toolbar. */
+  actions?: ReactNode
+}
+
+/** Platform organizations as a full-width table. */
+export function AdminOrganizationsTable({
+  actions,
+}: AdminOrganizationsTableProps) {
   const [editOrgId, setEditOrgId] = useState<string | null>(null)
   const [tierOrgId, setTierOrgId] = useState<string | null>(null)
   const [domainsOrgId, setDomainsOrgId] = useState<string | null>(null)
@@ -87,15 +97,16 @@ export function AdminOrganizationsTable() {
       : []
     return {
       filterProps: {
-        placeholder: "Filter organizations...",
+        placeholder: "Search organizations...",
         column: "name",
       },
       fields:
         tierOptions.length > 0
           ? [{ column: "tier", title: "Tier", options: tierOptions }]
           : undefined,
+      actions,
     }
-  }, [tierDataReady, tiers])
+  }, [actions, tierDataReady, tiers])
 
   return (
     <>

@@ -201,7 +201,7 @@ export function BotGroup({
   return (
     <>
       <TableRow className="bg-muted/40 hover:bg-muted/40" aria-label={title}>
-        <TableCell className="h-11 py-2">
+        <TableCell className="h-11 px-3 py-2">
           <div className="flex items-center gap-2">
             <Chevron
               open={open}
@@ -215,15 +215,15 @@ export function BotGroup({
             {platform ? null : <CustomBadge />}
           </div>
         </TableCell>
-        <TableCell className="py-2 text-muted-foreground">
+        <TableCell className="px-3 py-2 text-muted-foreground">
           <TruncatedText text={summary} className="block">
             {summary}
           </TruncatedText>
         </TableCell>
-        <TableCell className="py-2">
+        <TableCell className="px-3 py-2">
           <ChannelBotStatusDot state={state} updateNeeded={updateNeeded} />
         </TableCell>
-        <TableCell className="py-2 text-right">
+        <TableCell className="px-3 py-2 text-right">
           <ManageButton botId={bot.id} context={context} />
         </TableCell>
       </TableRow>
@@ -241,7 +241,7 @@ export function BotGroup({
             <TableRow>
               <TableCell
                 colSpan={span}
-                className="py-2 pl-8 text-muted-foreground"
+                className="py-2 pl-9 pr-3 text-muted-foreground"
               >
                 {note}
               </TableCell>
@@ -249,7 +249,7 @@ export function BotGroup({
           ) : null}
           {platform && context.canUpdate ? (
             <TableRow className="hover:bg-transparent">
-              <TableCell colSpan={span} className="py-1 pl-8">
+              <TableCell colSpan={span} className="py-1 pl-9 pr-3">
                 <Button
                   type="button"
                   size="sm"
@@ -287,7 +287,7 @@ export function AgentGroup({
   return (
     <>
       <TableRow className="bg-muted/40 hover:bg-muted/40">
-        <TableCell colSpan={columnSpan("agent")} className="h-11 py-2">
+        <TableCell colSpan={columnSpan("agent")} className="h-11 px-3 py-2">
           <div className="flex items-center gap-2">
             <Chevron
               open={open}
@@ -354,14 +354,15 @@ export function ChannelRow({
         <TableCell
           key={column}
           className={cn(
+            "px-3",
             column === "agent" ? "py-1.5" : "py-2",
-            column === "channel" && groupBy !== "none" && "pl-8"
+            column === "channel" && groupBy !== "none" && "pl-9"
           )}
         >
           {cells[column]}
         </TableCell>
       ))}
-      <TableCell className="py-1.5 text-right">{action}</TableCell>
+      <TableCell className="px-3 py-1.5 text-right">{action}</TableCell>
     </TableRow>
   )
 }

@@ -230,6 +230,7 @@ describe("SkillsDashboard entitlement split", () => {
           updated_at: "2026-01-01T00:00:00Z",
           type: "folder",
           num_items: 1,
+          num_skills: 1,
         },
         {
           type: "skill",

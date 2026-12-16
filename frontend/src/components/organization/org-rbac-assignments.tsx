@@ -1,15 +1,11 @@
 "use client"
 
 import { DotsHorizontalIcon } from "@radix-ui/react-icons"
-import {
-  FolderIcon,
-  GlobeIcon,
-  PlusIcon,
-  SearchIcon,
-  UsersIcon,
-} from "lucide-react"
+import { FolderIcon, GlobeIcon, PlusIcon, UsersIcon } from "lucide-react"
+import type { ReactNode } from "react"
 import { useMemo, useState } from "react"
 import type { GroupRoleAssignmentReadWithDetails } from "@/client"
+import { ListHeaderSearch } from "@/components/list-header-search"
 import {
   RbacDetailRow,
   RbacListContainer,
@@ -47,7 +43,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import {
   Select,
@@ -65,7 +60,13 @@ import {
 } from "@/lib/hooks"
 import { rolesForAssignmentEdit, rolesForScope } from "@/lib/rbac"
 
-export function OrgRbacAssignments() {
+/** Props for {@link OrgRbacAssignments}. */
+export interface OrgRbacAssignmentsProps {
+  /** Control that switches between the tables sharing this page. */
+  viewSwitcher?: ReactNode
+}
+
+export function OrgRbacAssignments({ viewSwitcher }: OrgRbacAssignmentsProps) {
   const [selectedAssignment, setSelectedAssignment] =
     useState<GroupRoleAssignmentReadWithDetails | null>(null)
   const [expandedAssignmentId, setExpandedAssignmentId] = useState<
@@ -160,23 +161,24 @@ export function OrgRbacAssignments() {
           }
         }}
       >
-        <div className="space-y-4">
+        <div className="flex flex-col">
           <RbacListHeader
+            viewSwitcher={viewSwitcher}
             left={
-              <div className="relative">
-                <SearchIcon className="absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  placeholder="Search assignments..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="h-9 w-[250px] pl-8"
-                />
-              </div>
+              <ListHeaderSearch
+                placeholder="Search assignments..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
             }
             right={
               <DialogTrigger asChild>
-                <Button size="sm" onClick={() => setIsCreateOpen(true)}>
-                  <PlusIcon className="mr-2 size-4" />
+                <Button
+                  size="sm"
+                  className="h-7 text-xs"
+                  onClick={() => setIsCreateOpen(true)}
+                >
+                  <PlusIcon className="mr-1 size-3.5" />
                   Create assignment
                 </Button>
               </DialogTrigger>

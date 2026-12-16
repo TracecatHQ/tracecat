@@ -753,12 +753,12 @@ function SkillCatalogRow({
 }) {
   const [contextMenuOpen, setContextMenuOpen] = useState(false)
   const rowClassName = cn(
-    "group/row grid items-center gap-x-3 border-b border-border/50 px-4 hover:bg-muted/50",
+    "group/row grid items-center gap-x-3 border-b border-border/50 px-3 hover:bg-muted/50",
     contextMenuOpen && "bg-muted/70"
   )
 
   if (item.type === "folder") {
-    const itemCountLabel = item.num_items === 1 ? "item" : "items"
+    const itemCountLabel = item.num_skills === 1 ? "skill" : "skills"
     return (
       <ContextMenu onOpenChange={setContextMenuOpen}>
         <ContextMenuTrigger asChild>
@@ -781,7 +781,7 @@ function SkillCatalogRow({
                 <span className="truncate">{item.name}</span>
               </span>
               <span className="truncate text-muted-foreground">
-                {item.num_items} {itemCountLabel}
+                {item.num_skills} {itemCountLabel}
               </span>
               {organizationEnabled ? <span /> : null}
               <SkillTimestamp value={item.created_at} />
@@ -1146,7 +1146,7 @@ export function SkillsDashboard({ workspaceId }: { workspaceId: string }) {
           <div role="table" aria-label="Skills" style={{ minWidth }}>
             <div
               role="row"
-              className="sticky top-0 z-10 grid h-8 items-center gap-x-3 border-b bg-background px-4 text-xs font-medium text-muted-foreground"
+              className="sticky top-0 z-10 grid h-9 items-center gap-x-3 border-b bg-background px-3 text-xs font-medium text-muted-foreground"
               style={{ gridTemplateColumns }}
             >
               <div role="columnheader">Name</div>

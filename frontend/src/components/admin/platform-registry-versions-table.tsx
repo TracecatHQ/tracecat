@@ -153,27 +153,39 @@ export function PlatformRegistryVersionsTable() {
   ).length
 
   if (isLoading) {
-    return <div className="text-muted-foreground">Loading versions...</div>
+    return (
+      <div className="px-3 py-3 text-sm text-muted-foreground">
+        Loading versions...
+      </div>
+    )
   }
 
-  return (
-    <div className="space-y-3">
-      <div className="flex items-center justify-between gap-3">
-        <div className="text-xs text-muted-foreground">
-          {selectedVersions.length > 0
-            ? `${selectedVersions.length} selected, ${selectedMissingCount} missing artifacts`
-            : "No versions selected"}
-        </div>
+  const toolbarProps: DataTableToolbarProps<RegistryVersionRead> = {
+    ...defaultToolbarProps,
+    actions: (
+      <>
+        {selectedVersions.length > 0 ? (
+          <span className="whitespace-nowrap text-xs text-muted-foreground">
+            {selectedVersions.length} selected, {selectedMissingCount} missing
+            artifacts
+          </span>
+        ) : null}
         <Button
           variant="outline"
           size="sm"
+          className="h-7 text-xs"
           onClick={handleBackfillSelected}
           disabled={selectedVersions.length === 0 || backfillArtifactsPending}
         >
-          <RefreshCwIcon className="mr-1 size-3" />
+          <RefreshCwIcon className="mr-1 size-3.5" />
           {backfillArtifactsPending ? "Starting..." : "Backfill artifacts"}
         </Button>
-      </div>
+      </>
+    ),
+  }
+
+  return (
+    <div>
       <DataTable
         data={versions ?? []}
         getRowId={(version) => version.id}
@@ -403,7 +415,7 @@ export function PlatformRegistryVersionsTable() {
             },
           },
         ]}
-        toolbarProps={defaultToolbarProps}
+        toolbarProps={toolbarProps}
         showSelectedRows
         onSelectionChange={handleSelectionChange}
         clearSelectionTrigger={clearSelectionTrigger}
@@ -439,7 +451,7 @@ export function PlatformRegistryVersionsTable() {
 
 const defaultToolbarProps: DataTableToolbarProps<RegistryVersionRead> = {
   filterProps: {
-    placeholder: "Filter versions...",
+    placeholder: "Search versions...",
     column: "version",
   },
 }

@@ -6,10 +6,7 @@ import { EntitlementRequiredEmptyState } from "@/components/entitlement-required
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { AlertNotification } from "@/components/notifications"
 import { Button } from "@/components/ui/button"
-import {
-  GitSyncHeader,
-  GitSyncView,
-} from "@/components/workspace-sync/git-sync-view"
+import { GitSyncView } from "@/components/workspace-sync/git-sync-view"
 import {
   formatDocumentTitle,
   useDocumentTitle,
@@ -56,7 +53,6 @@ export default function WorkspaceGitSyncPage() {
   if (!hasEntitlementData) {
     return (
       <div className="flex h-full flex-col">
-        <GitSyncHeader />
         <div className="flex flex-1 items-center justify-center">
           <EntitlementRequiredEmptyState
             icon={<AlertTriangleIcon className="size-6" />}
@@ -78,7 +74,6 @@ export default function WorkspaceGitSyncPage() {
   if (!hasEntitlement("git_sync")) {
     return (
       <div className="flex h-full flex-col">
-        <GitSyncHeader />
         <div className="flex flex-1 items-center justify-center">
           <EntitlementRequiredEmptyState
             title="Upgrade required"
@@ -112,7 +107,6 @@ export default function WorkspaceGitSyncPage() {
   ) {
     return (
       <div className="flex h-full flex-col">
-        <GitSyncHeader />
         <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">
           You don&apos;t have permission to sync this workspace.
         </div>

@@ -367,6 +367,7 @@ export function ChatSessionsPanel({
                 <SidebarMenuButton
                   asChild
                   isActive={session.id === activeChatId}
+                  className="text-xs"
                 >
                   <Link href={`${chatPath}/${session.id}`}>
                     <span
@@ -399,7 +400,7 @@ export function ChatSessionsPanel({
                 <SidebarMenuButton
                   disabled={isLoadingMore}
                   onClick={loadMore}
-                  className="text-muted-foreground"
+                  className="text-xs text-muted-foreground"
                 >
                   <span>{isLoadingMore ? "Loading..." : "Show more"}</span>
                 </SidebarMenuButton>

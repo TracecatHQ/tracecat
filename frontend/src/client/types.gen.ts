@@ -758,6 +758,7 @@ export type AgentFolderDirectoryItem = {
   updated_at: string
   type: "folder"
   num_items: number
+  num_agents: number
 }
 
 export type AgentFolderMove = {
@@ -15045,6 +15046,7 @@ export type SkillFolderDirectoryItem = {
   updated_at: string
   type: "folder"
   num_items: number
+  num_skills: number
 }
 
 export type SkillFolderMove = {
@@ -15842,6 +15844,7 @@ export type TableFolderDirectoryItem = {
   updated_at: string
   type: "folder"
   num_items: number
+  num_tables: number
 }
 
 export type TableFolderMove = {

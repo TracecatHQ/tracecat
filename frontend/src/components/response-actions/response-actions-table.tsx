@@ -24,7 +24,7 @@ import {
 import { ScrollBar } from "@/components/ui/scroll-area"
 import { cn } from "@/lib/utils"
 
-const HEADER_HEIGHT = 32
+const HEADER_HEIGHT = 36
 const NAME_MIN_WIDTH = 220
 const TECHNIQUES_MIN_WIDTH = 320
 const ROW_PADDING = 24

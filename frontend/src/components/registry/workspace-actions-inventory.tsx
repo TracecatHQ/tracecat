@@ -11,7 +11,6 @@ import {
   FolderTreeIcon,
   GitCommitHorizontal,
   HistoryIcon,
-  LayoutTemplateIcon,
   ShapesIcon,
   SquareFunctionIcon,
 } from "lucide-react"
@@ -25,10 +24,13 @@ import type {
 import { adminRegistryListRegistryVersions } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import {
-  CatalogHeader,
-  type CatalogHeaderSelectFilter,
-} from "@/components/catalog/catalog-header"
+  FilterResetButton,
+  IconFilterSelect,
+  type IconFilterSelectOption,
+  ListCount,
+} from "@/components/dashboard/list-controls"
 import { getIcon } from "@/components/icons"
+import { ListHeaderSearch } from "@/components/list-header-search"
 import {
   type ListSortDirection,
   type ListSortFieldOption,
@@ -40,6 +42,7 @@ import {
   LockedFeatureModal,
 } from "@/components/locked-feature-modal"
 import { AlertNotification } from "@/components/notifications"
+import { PageFilterBar, PageToolbar } from "@/components/page-toolbar"
 import { actionTypeToLabel } from "@/components/registry/icons"
 import {
   getCustomRegistryRepository,
@@ -86,9 +89,14 @@ type TracecatVersionState =
   | { status: "error" }
 
 const PLATFORM_VERSION_FETCH_LIMIT = 200
+const ACTION_TYPE_OPTIONS: Array<IconFilterSelectOption<ActionTypeFilter>> = [
+  { value: "all", label: "All" },
+  { value: "template", label: actionTypeToLabel.template.label },
+  { value: "udf", label: actionTypeToLabel.udf.label },
+]
 const ACTION_SORT_OPTIONS: Array<ListSortFieldOption<ActionSortField>> = [
   { value: "name", label: "Name", icon: CaseSensitiveIcon },
-  { value: "action", label: "Action name", icon: SquareFunctionIcon },
+  { value: "action", label: "Action", icon: SquareFunctionIcon },
   { value: "namespace", label: "Namespace", icon: FolderTreeIcon },
 ]
 type InventoryRow =
@@ -262,6 +270,7 @@ function RegistryGroupMetadata({ group }: { group: RegistryActionGroup }) {
   )
 }
 
+/** The workspace Actions page: every registry action, grouped by origin. */
 export function WorkspaceActionsInventory() {
   const { user, userIsLoading, userError } = useAuth()
   const canAdministerOrg = useScopeCheck("org:update")
@@ -538,53 +547,23 @@ export function WorkspaceActionsInventory() {
     })
   }, [groupedActions])
 
-  const selectFilters: CatalogHeaderSelectFilter[] = [
-    {
-      key: "namespace",
-      value: namespaceFilter,
-      onValueChange: setNamespaceFilter,
-      placeholder: "Namespace",
-      allValue: "all",
-      options: [
-        { value: "all", label: "All namespaces", icon: FolderTreeIcon },
-        ...namespaceOptions,
-      ],
-      widthClassName: "w-[180px]",
-    },
-    {
-      key: "type",
-      value: typeFilter,
-      onValueChange: (value) => setTypeFilter(value as ActionTypeFilter),
-      placeholder: "Type",
-      allValue: "all",
-      options: [
-        { value: "all", label: "All types", icon: ShapesIcon },
-        {
-          value: "template",
-          label: actionTypeToLabel.template.label,
-          icon: LayoutTemplateIcon,
-        },
-        {
-          value: "udf",
-          label: actionTypeToLabel.udf.label,
-          icon: SquareFunctionIcon,
-        },
-      ],
-      widthClassName: "w-[190px]",
-    },
-    {
-      key: "origin",
-      value: originFilter,
-      onValueChange: setOriginFilter,
-      placeholder: "Origin",
-      allValue: "all",
-      options: [
-        { value: "all", label: "All origins", icon: BoxesIcon },
-        ...originOptions,
-      ],
-      widthClassName: "w-[170px]",
-    },
+  const namespaceSelectOptions = [
+    { value: "all", label: "All" },
+    ...namespaceOptions,
   ]
+  const originSelectOptions = [{ value: "all", label: "All" }, ...originOptions]
+  const hasFilters =
+    searchQuery.trim().length > 0 ||
+    namespaceFilter !== "all" ||
+    typeFilter !== "all" ||
+    originFilter !== "all"
+
+  function resetFilters() {
+    setSearchQuery("")
+    setNamespaceFilter("all")
+    setTypeFilter("all")
+    setOriginFilter("all")
+  }
 
   if (
     userIsLoading ||
@@ -616,24 +595,50 @@ export function WorkspaceActionsInventory() {
         open={lockedFeatureDialogOpen}
         onOpenChange={setLockedFeatureDialogOpen}
       />
-      <CatalogHeader
-        searchQuery={searchQuery}
-        onSearchChange={setSearchQuery}
-        searchPlaceholder="Search actions..."
-        selectFilters={selectFilters}
-        displayCount={filteredActions.length}
-        countLabel="actions"
-        actions={
-          <ListSortSelect
-            value={{ field: sortField, direction: sortDirection }}
-            onChange={(next) => {
-              setSortField(next.field)
-              setSortDirection(next.direction)
-            }}
-            options={ACTION_SORT_OPTIONS}
-          />
-        }
-      />
+      <PageToolbar
+        actions={<ListCount count={filteredActions.length} label="actions" />}
+      >
+        <ListHeaderSearch
+          placeholder="Search actions..."
+          value={searchQuery}
+          onChange={(event) => setSearchQuery(event.target.value)}
+        />
+      </PageToolbar>
+      <PageFilterBar>
+        <IconFilterSelect
+          label="Namespace"
+          icon={FolderTreeIcon}
+          value={namespaceFilter}
+          options={namespaceSelectOptions}
+          onChange={setNamespaceFilter}
+          showLabelWhenValue="all"
+        />
+        <IconFilterSelect
+          label="Type"
+          icon={ShapesIcon}
+          value={typeFilter}
+          options={ACTION_TYPE_OPTIONS}
+          onChange={setTypeFilter}
+          showLabelWhenValue="all"
+        />
+        <IconFilterSelect
+          label="Origin"
+          icon={BoxesIcon}
+          value={originFilter}
+          options={originSelectOptions}
+          onChange={setOriginFilter}
+          showLabelWhenValue="all"
+        />
+        <ListSortSelect
+          value={{ field: sortField, direction: sortDirection }}
+          onChange={(next) => {
+            setSortField(next.field)
+            setSortDirection(next.direction)
+          }}
+          options={ACTION_SORT_OPTIONS}
+        />
+        {hasFilters ? <FilterResetButton onReset={resetFilters} /> : null}
+      </PageFilterBar>
 
       <div
         ref={listRef}
