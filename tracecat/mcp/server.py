@@ -24,6 +24,7 @@ from collections.abc import (
 )
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
+from enum import StrEnum
 from pathlib import PurePosixPath
 from typing import (
     Annotated,
@@ -45,8 +46,10 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    SerializerFunctionWrapHandler,
     ValidationError,
     WithJsonSchema,
+    model_serializer,
 )
 from redis.asyncio import Redis as AsyncRedis
 from slugify import slugify
@@ -286,7 +289,7 @@ from tracecat.exceptions import (
 from tracecat.forms.access import can_read_form_config
 from tracecat.forms.enums import FormStatus
 from tracecat.forms.exceptions import FormError
-from tracecat.forms.schemas import FormConfig, FormRead, FormReadMinimal, FormUpdate
+from tracecat.forms.schemas import FormConfig, FormUpdate
 from tracecat.forms.service import FormsService
 from tracecat.identifiers.workflow import (
     WorkflowExecutionID,
@@ -335,7 +338,6 @@ from tracecat.mcp.schemas import (
     LayoutPosition,
     LayoutViewport,
     MCPPaginatedResponse,
-    MCPTriggerListResponse,
     ValidationResponse,
     WorkflowActionDetailResponse,
     WorkflowActionIndexEntry,
@@ -428,32 +430,27 @@ from tracecat.tiers.schemas import OrganizationLimitsRead
 from tracecat.tiers.service import OrgLimitsService
 from tracecat.triggers.dependencies import TRIGGERS_ENTITLEMENT
 from tracecat.triggers.enums import (
+    EventSourceKind,
+    ProvisioningStatus,
+    SubscriptionStatus,
+    TriggerBindingHealth,
     TriggerKind,
     TriggerStatus,
     TriggerTargetType,
 )
 from tracecat.triggers.exceptions import TriggerError
-from tracecat.triggers.runs.schemas import (
-    TriggerRunOrigin,
-    TriggerRunRead,
-    TriggerStoppedEventRead,
-)
 from tracecat.triggers.runs.service import TriggerRunsService
 from tracecat.triggers.schemas import (
     TRIGGER_SEARCH_MAX_LENGTH,
     BindingTarget,
     EventSourceConfig,
     EventSourceCreate,
-    EventSourceRead,
     EventSourceUpdate,
-    ManagedSnsSettingsRead,
     TriggerBindingCreate,
-    TriggerBindingRead,
     TriggerBindingUpdate,
     TriggerConfig,
     TriggerCreate,
     TriggerOrderBy,
-    TriggerRead,
     TriggerSortDirection,
     TriggerUpdate,
 )
@@ -6632,19 +6629,405 @@ async def get_execution_action_result(
         raise ToolError(f"Failed to get execution action result: {e}") from None
 
 
-@mcp.tool()
+# ---------------------------------------------------------------------------
+# Triggers, forms and workflow tags: result models and parameter types
+# ---------------------------------------------------------------------------
+
+
+# JSON Schema is an open-ended document, so the hook edits it as a plain dict.
+def _lean_triggers_schema(schema: dict[str, Any]) -> None:
+    """Drop the model docstring and the null branch of optional fields."""
+    schema.pop("description", None)
+    for prop in schema.get("properties", {}).values():
+        if "default" in prop and prop["default"] is None:
+            del prop["default"]
+        match prop.get("anyOf"):
+            case [branch, {"type": "null"}]:
+                del prop["anyOf"]
+                prop.update(branch)
+
+
+class _TriggersResult(BaseModel):
+    """Result of a trigger, form or workflow tag tool. Null fields are left out."""
+
+    model_config = ConfigDict(json_schema_extra=_lean_triggers_schema)
+
+    @model_serializer(mode="wrap")
+    def _omit_null_fields(self, handler: SerializerFunctionWrapHandler):  # noqa: ANN202
+        # A return annotation would replace the fields in the output schema.
+        return {key: value for key, value in handler(self).items() if value is not None}
+
+
+def _triggers_result[T: _TriggersResult](model: type[T], value: BaseModel) -> T:
+    """Narrow a backend read model to a tool's result model."""
+    return model.model_validate(value.model_dump(mode="json", exclude_none=True))
+
+
+def _triggers_enum_schema(enum: type[StrEnum]) -> WithJsonSchema:
+    """Declare an enum inline as its values, without its docstring."""
+    return WithJsonSchema({"enum": [member.value for member in enum], "type": "string"})
+
+
+_OnlineStatus = Literal["online", "offline"]
+# A kind's settings differ per kind, so the declared schema stays an open object.
+_TriggersConfig = Annotated[dict[str, Any], WithJsonSchema({"type": "object"})]
+_TriggersLimit = Annotated[
+    int, Field(description=f"Page size, 1-{config.TRACECAT__LIMIT_CURSOR_MAX}.")
+]
+_TriggersCursor = Annotated[
+    str | None, Field(description="`next_cursor` of the previous page.")
+]
+_TriggerIdArg = Annotated[uuid.UUID, Field(description="From `list_triggers`.")]
+_EventSourceIdArg = Annotated[
+    uuid.UUID, Field(description="From `list_event_sources`.")
+]
+_WorkflowTagIdArg = Annotated[
+    uuid.UUID, Field(description="Tag UUID from `list_workflow_tags`.")
+]
+_WorkflowTagRefArg = Annotated[
+    str, Field(description="Tag UUID or ref from `list_workflow_tags`.")
+]
+
+
+class _WebhookApiKeyResult(_TriggersResult):
+    preview: str
+    created_at: datetime
+    last_used_at: datetime | None = Field(default=None)
+    revoked_at: datetime | None = Field(default=None)
+    is_active: bool
+
+
+class _WebhookResult(_TriggersResult):
+    id: uuid.UUID
+    workflow_id: str
+    status: _OnlineStatus
+    url: str
+    secret: str
+    methods: list[str]
+    entrypoint_ref: str | None = Field(default=None)
+    allowlisted_cidrs: list[str]
+    filters: _TriggersConfig
+    include_headers: bool
+    awaitable: bool
+    api_key: _WebhookApiKeyResult | None = Field(default=None)
+
+
+class _CaseTriggerResult(_TriggersResult):
+    id: uuid.UUID
+    workflow_id: str
+    status: _OnlineStatus
+    event_types: list[str]
+    tag_filters: list[str]
+
+
+class _FormSummary(_TriggersResult):
+    id: uuid.UUID
+    workflow_id: str | None = Field(default=None)
+    workflow_title: str | None = Field(default=None)
+    status: _OnlineStatus
+    title: str
+    description: str | None = Field(default=None)
+    submission_count: int | None = Field(default=None)
+    last_submitted_at: datetime | None = Field(default=None)
+
+
+class _FormIssueResult(_TriggersResult):
+    severity: str
+    code: str
+    message: str
+    loc: list[str | int]
+
+
+class _FormCountsResult(_TriggersResult):
+    views: int
+    submissions: int
+
+
+class _FormResult(_TriggersResult):
+    id: uuid.UUID
+    workflow_id: str
+    workflow_title: str
+    workflow_version: int | None = Field(default=None)
+    status: _OnlineStatus
+    url: str
+    config: _TriggersConfig
+    config_version: str
+    issues: list[_FormIssueResult]
+    counts: _FormCountsResult | None = Field(default=None)
+    created_at: datetime
+    updated_at: datetime
+
+
+class _EventSourceSummary(_TriggersResult):
+    id: uuid.UUID
+    kind: Annotated[str, _triggers_enum_schema(EventSourceKind)]
+    name: str
+    status: _OnlineStatus
+    config: _TriggersConfig
+    provisioning_status: Annotated[str, _triggers_enum_schema(ProvisioningStatus)]
+    subscription_status: Annotated[str, _triggers_enum_schema(SubscriptionStatus)]
+
+
+class _EventSourceResult(_EventSourceSummary):
+    provisioning_error: str | None = Field(default=None)
+    subscription_ref: str | None = Field(default=None)
+    endpoint_url: str | None = Field(default=None)
+    created_at: datetime
+    updated_at: datetime
+
+
+class _ManagedSnsSettingsResult(_TriggersResult):
+    enabled: bool
+    allowed_regions: list[str]
+
+
+class _TriggerBindingSummary(_TriggersResult):
+    id: uuid.UUID
+    target_type: Literal["workflow", "agent"]
+    target_id: uuid.UUID
+    target_name: str
+    status: _OnlineStatus
+    health: Annotated[str, _triggers_enum_schema(TriggerBindingHealth)]
+    health_reason: str | None = Field(default=None)
+
+
+class _TriggerBindingResult(_TriggerBindingSummary):
+    trigger_id: uuid.UUID
+    instruction: str | None = Field(default=None)
+    created_at: datetime
+    updated_at: datetime
+
+
+class _TriggerSummary(_TriggersResult):
+    id: uuid.UUID
+    kind: Annotated[str, _triggers_enum_schema(TriggerKind)]
+    name: str
+    status: _OnlineStatus
+    config: _TriggersConfig
+    bindings: list[_TriggerBindingSummary]
+
+
+class _TriggerResult(_TriggersResult):
+    id: uuid.UUID
+    kind: Annotated[str, _triggers_enum_schema(TriggerKind)]
+    name: str
+    status: _OnlineStatus
+    config: _TriggersConfig
+    bindings: list[_TriggerBindingResult]
+    created_at: datetime
+    updated_at: datetime
+
+
+class _TriggerKindCountResult(_TriggersResult):
+    kind: str
+    count: int
+
+
+class _LockedTriggersResult(_TriggerKindCountResult):
+    entitlement: str
+
+
+class _TriggerPage(MCPPaginatedResponse[_TriggerSummary]):
+    locked: list[_LockedTriggersResult] = Field(default_factory=list)
+    counts: list[_TriggerKindCountResult] = Field(default_factory=list)
+
+
+class _TriggerRunResult(_TriggersResult):
+    target_type: Literal["workflow", "agent"]
+    target_name: str | None = Field(default=None)
+    wf_exec_id: str
+    workflow_id: str | None = Field(default=None)
+    session_id: uuid.UUID | None = Field(default=None)
+    agent_preset_id: uuid.UUID | None = Field(default=None)
+    status: WorkflowExecutionStatusLiteral
+    start_time: datetime
+    close_time: datetime | None = Field(default=None)
+
+
+class _TriggerStoppedEventResult(_TriggersResult):
+    attempts: int
+    error: str | None = Field(default=None)
+    created_at: datetime
+
+
+class _TriggerRunOriginResult(_TriggersResult):
+    trigger_id: uuid.UUID
+    name: str | None = Field(default=None)
+    kind: str | None = Field(default=None)
+    deleted: bool
+
+
+class _WorkflowTagResult(_TriggersResult):
+    id: uuid.UUID
+    name: str
+    ref: str
+    color: str | None = Field(default=None)
+
+
+# The declared schemas below name each kind's keys and leave out the backend
+# models' prose and nested definitions; arguments are still validated against
+# the backend models.
+_EVENT_SOURCE_CONFIG_SCHEMA = {
+    "type": "object",
+    "oneOf": [
+        {
+            "properties": {
+                "kind": {"const": "aws_sns"},
+                "topic_arn": {
+                    "type": "string",
+                    "description": "ARN of your SNS topic; no other is accepted.",
+                },
+                "bucket": {
+                    "type": "string",
+                    "description": "S3 bucket name or ARN. Accept only its events;"
+                    " omit to accept every bucket publishing to the topic.",
+                },
+            },
+            "required": ["kind", "topic_arn"],
+        },
+        {
+            "properties": {
+                "kind": {"const": "aws_sns_managed"},
+                "bucket": {
+                    "type": "string",
+                    "description": "S3 bucket name or ARN allowed to publish.",
+                },
+                "aws_account_id": {
+                    "type": "string",
+                    "description": "12-digit account that owns the bucket.",
+                },
+                "region": {"type": "string", "description": "The bucket's region."},
+            },
+            "required": ["kind", "bucket", "aws_account_id", "region"],
+        },
+    ],
+}
+_WORKFLOW_ID_SCHEMA = {"type": "string", "description": "Fixed after create."}
+_TRIGGER_CONFIG_SCHEMA = {
+    "type": "object",
+    "oneOf": [
+        {
+            "properties": {
+                "kind": {"const": "object_storage"},
+                "source_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "From `list_event_sources`.",
+                },
+                "key_prefix": {
+                    "type": "string",
+                    "description": "Only keys starting with this fire. Default"
+                    ' "" matches every key.',
+                },
+            },
+            "required": ["kind", "source_id"],
+        },
+        {
+            "properties": {
+                "kind": {"const": "schedule"},
+                "workflow_id": _WORKFLOW_ID_SCHEMA,
+                "cron": {"type": "string", "description": "Set this or `every`."},
+                "every": {
+                    "type": "string",
+                    "description": 'ISO 8601 interval, e.g. "PT1H".',
+                },
+                "offset": {
+                    "type": "string",
+                    "description": "ISO 8601 delay before the first interval run.",
+                },
+                "start_at": {"type": "string", "format": "date-time"},
+                "end_at": {"type": "string", "format": "date-time"},
+                "timeout": {
+                    "type": "number",
+                    "description": "Seconds a run may take. Default 0: no limit.",
+                },
+                "inputs": {
+                    "type": "object",
+                    "description": "Trigger inputs for each run.",
+                },
+            },
+            "required": ["kind", "workflow_id"],
+        },
+        {
+            "properties": {
+                "kind": {"const": "webhook"},
+                "workflow_id": _WORKFLOW_ID_SCHEMA,
+                "methods": {
+                    "type": "array",
+                    "items": {"enum": ["GET", "POST"]},
+                    "minItems": 1,
+                },
+                "allowlisted_cidrs": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "IPv4/IPv6 addresses or CIDRs allowed to"
+                    " call. Empty allows all.",
+                },
+                "include_headers": {
+                    "type": "boolean",
+                    "description": "Pass request headers to the workflow too.",
+                },
+                "awaitable": {
+                    "type": "boolean",
+                    "description": "Wait mode, on unless set to false.",
+                },
+            },
+            "required": ["kind", "workflow_id"],
+        },
+        {
+            "properties": {
+                "kind": {"const": "case_trigger"},
+                "workflow_id": {
+                    "type": "string",
+                    "description": "Fixed after create. Omit for a case trigger"
+                    " with no workflow of its own.",
+                },
+                "event_types": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Values listed on `update_case_trigger`.",
+                },
+                "tag_filters": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Existing case tag refs; fire only for cases"
+                    " with one of them. Empty matches every case.",
+                },
+            },
+            "required": ["kind"],
+        },
+        {
+            "properties": {
+                "kind": {"const": "table"},
+                "table_id": {"type": "string", "format": "uuid"},
+                "operations": {
+                    "type": "array",
+                    "items": {"enum": ["insert", "update"]},
+                    "minItems": 1,
+                },
+                "filter": {
+                    "type": "object",
+                    "description": "Table-query filter tree over column names,"
+                    " `created_at` and `updated_at`, e.g. "
+                    '{"and": [{"field": "severity", "op": "eq", "value":'
+                    ' "high"}]}. Omit to match every row.',
+                },
+            },
+            "required": ["kind", "table_id", "operations"],
+        },
+    ],
+}
+
+
+@mcp.tool(annotations=_READ_ONLY)
 async def get_webhook(
     workspace_id: uuid.UUID,
     workflow_id: MCPWorkflowUUID,
-) -> WebhookRead:
-    """Get webhook configuration for a workflow.
+) -> _WebhookResult:
+    """Get a workflow's webhook: URL, secret, status, methods, allowlist and API key preview.
 
-    Args:
-        workspace_id: The workspace ID.
-        workflow_id: The workflow ID.
-
-    Returns JSON with the webhook configuration (id, secret, status, methods,
-    url, entrypoint_ref, allowlisted_cidrs, filters, api_key).
+    Every workflow has one webhook. Change it with `update_webhook`; once it is
+    a trigger, `list_triggers` shows it too. Null fields are omitted.
     """
 
     try:
@@ -6658,7 +7041,10 @@ async def get_webhook(
             )
             if webhook is None:
                 raise ToolError(f"Webhook not found for workflow {workflow_id}")
-            return WebhookRead.model_validate(webhook, from_attributes=True)
+            return _triggers_result(
+                _WebhookResult,
+                WebhookRead.model_validate(webhook, from_attributes=True),
+            )
     except ToolError:
         raise
     except ValueError as e:
@@ -6668,27 +7054,31 @@ async def get_webhook(
         raise ToolError(f"Failed to get webhook: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def update_webhook(
     workspace_id: uuid.UUID,
     workflow_id: MCPWorkflowUUID,
-    status: str | None = None,
+    status: _OnlineStatus | None = None,
     methods: list[WebhookMethod] | None = None,
-    entrypoint_ref: str | None = None,
-    allowlisted_cidrs: list[str] | None = None,
+    entrypoint_ref: Annotated[
+        str | None, Field(description="Ref of the action the webhook starts at.")
+    ] = None,
+    allowlisted_cidrs: Annotated[
+        list[str] | None,
+        Field(
+            description="IPv4/IPv6 addresses or CIDRs allowed to call, e.g."
+            ' `["10.0.0.0/8"]`. Empty allows all.'
+        ),
+    ] = None,
+    include_headers: Annotated[
+        bool | None,
+        Field(description="Pass request headers to the workflow too."),
+    ] = None,
 ) -> MCPMessageResponse:
-    """Update webhook configuration for a workflow.
+    """Change a workflow's webhook status, methods, entrypoint, IP allowlist or header passing.
 
-    Args:
-        workspace_id: The workspace ID.
-        workflow_id: The workflow ID.
-        status: Enum string: `"online"` or `"offline"`.
-        methods: List of uppercase HTTP methods, e.g. `["GET","POST"]`.
-        entrypoint_ref: Entrypoint action ref.
-        allowlisted_cidrs: List of IPv4 or IPv6 IP/CIDR strings, e.g.
-            `["10.0.0.0/8","2001:db8::/32"]`.
-
-    Returns a confirmation message.
+    Only the arguments you pass change. Read the result with `get_webhook`.
+    Wait mode is set with `update_trigger` once the webhook is a trigger.
     """
 
     try:
@@ -6703,6 +7093,8 @@ async def update_webhook(
             update_kwargs["entrypoint_ref"] = entrypoint_ref
         if allowlisted_cidrs is not None:
             update_kwargs["allowlisted_cidrs"] = allowlisted_cidrs
+        if include_headers is not None:
+            update_kwargs["include_headers"] = include_headers
 
         update_params = WebhookUpdate(**update_kwargs)
 
@@ -6728,19 +7120,14 @@ async def update_webhook(
         raise ToolError(f"Failed to update webhook: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def get_case_trigger(
     workspace_id: uuid.UUID,
     workflow_id: MCPWorkflowUUID,
-) -> CaseTriggerRead:
-    """Get case trigger configuration for a workflow.
+) -> _CaseTriggerResult:
+    """Get a workflow's case trigger: status, case event types and tag filters.
 
-    Args:
-        workspace_id: The workspace ID.
-        workflow_id: The workflow ID.
-
-    Returns JSON with the case trigger (id, workflow_id, status, event_types,
-    tag_filters).
+    Requires `workflow:read`. Change it with `update_case_trigger`.
     """
 
     try:
@@ -6750,7 +7137,10 @@ async def get_case_trigger(
         check_scopes(role, "workflow:read")
         async with CaseTriggersService.with_session(role=role) as svc:
             case_trigger = await svc.get_case_trigger(workflow_id)
-            return CaseTriggerRead.model_validate(case_trigger, from_attributes=True)
+            return _triggers_result(
+                _CaseTriggerResult,
+                CaseTriggerRead.model_validate(case_trigger, from_attributes=True),
+            )
     except ScopeDeniedError as e:
         required = ", ".join(e.required_scopes)
         raise ToolError(f"Missing required scope: {required}") from e
@@ -6778,43 +7168,38 @@ class _CaseTriggerUpdateArgs(TypedDict):
 # Plain literal so `scripts/generate_mcp_docs.py` can resolve it statically. The
 # live `CaseEventType` values are appended at decoration time, below, rather
 # than interpolated here - that keeps this the single source of the prose.
-_UPDATE_CASE_TRIGGER_DESCRIPTION = """Update an existing case trigger for a workflow.
+_UPDATE_CASE_TRIGGER_DESCRIPTION = """Change a workflow's case trigger: status, event types or tag filters.
 
-Only the arguments you pass change; the rest keep their saved values. A
-status-only call keeps the saved `event_types` and `tag_filters`: `"offline"`
-always works, and `"online"` works when the saved event types are non-empty
-and the workflow is published. Pass an empty list to clear `event_types` or
-`tag_filters`.
+Requires `workflow:update`. Only the arguments you pass change; an empty list
+clears `event_types` or `tag_filters`. `"online"` is refused unless the event
+types (saved or passed) are non-empty and the workflow is published, so publish
+first. Read the result with `get_case_trigger`.
 
 Valid `event_types` values: {_CASE_EVENT_TYPE_VALUES_CSV}.
-
-Args:
-    workspace_id: The workspace ID.
-    workflow_id: The workflow ID.
-    status: Enum string: `"online"` or `"offline"`. `"online"` is rejected
-        unless the trigger's event types (saved or passed) are non-empty and
-        the workflow has a runnable published definition, so publish before
-        enabling. Omit to leave unchanged.
-    event_types: List of case event type strings using underscores. The
-        valid values are listed above. Omit to leave unchanged.
-    tag_filters: List of case tag *refs* (slugs), e.g. `["malware","phishing"]`,
-        not tag names or UUIDs. Refs are OR-matched: the trigger fires when the
-        case carries any listed tag, or for `tag_added`/`tag_removed` when the
-        added or removed tag is listed. An empty list means no tag filtering.
-        Refs that do not exist yet are created automatically. Omit to leave
-        unchanged.
-
-Returns a confirmation message.
 """
 
 
-@mcp.tool(description=_render_prompt_text(_UPDATE_CASE_TRIGGER_DESCRIPTION))
+@mcp.tool(
+    description=_render_prompt_text(_UPDATE_CASE_TRIGGER_DESCRIPTION),
+    annotations=_IDEMPOTENT,
+)
 async def update_case_trigger(
     workspace_id: uuid.UUID,
     workflow_id: MCPWorkflowUUID,
-    status: str | None = None,
-    event_types: list[CaseEventType] | None = None,
-    tag_filters: list[str] | None = None,
+    status: _OnlineStatus | None = None,
+    # The description lists the values once; the schema does not repeat them.
+    event_types: Annotated[
+        list[CaseEventType] | None,
+        WithJsonSchema({"type": "array", "items": {"type": "string"}}),
+    ] = None,
+    tag_filters: Annotated[
+        list[str] | None,
+        Field(
+            description="Case tag refs (slugs), not names or IDs; missing refs"
+            " are created. Fires when the case carries any of them, or for"
+            " `tag_added`/`tag_removed` when that tag is listed."
+        ),
+    ] = None,
 ) -> MCPMessageResponse:
     """Update an existing case trigger for a workflow.
 
@@ -6895,27 +7280,20 @@ async def _forms_service(
         raise ToolError(f"Failed to {action}: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_forms(
     workspace_id: uuid.UUID,
-    limit: int = config.TRACECAT__LIMIT_DEFAULT,
-    cursor: str | None = None,
-) -> MCPPaginatedResponse[FormReadMinimal]:
-    """List the forms of a workspace, newest first.
+    limit: _TriggersLimit = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: _TriggersCursor = None,
+) -> MCPPaginatedResponse[_FormSummary]:
+    """List a workspace's forms, newest first; use `get_form` for a form's config and issues.
 
-    A form turns a workflow's input schema into a page people fill in.
-    Submitting it runs the workflow. Callers who cannot edit forms only see
-    online forms.
-
-    Args:
-        workspace_id: The workspace ID.
-        limit: Maximum number of forms to return.
-        cursor: `next_cursor` from a previous page.
-
-    Returns JSON with `items` (id, workflow_id, workflow_title, status, title,
-    description, submission_count, last_submitted_at) and the cursor fields.
-    `workflow_id` and `workflow_title` are null unless the caller holds
-    `form:update` or `form:submission:read`.
+    A form turns a workflow's input schema into a page people fill in;
+    submitting it runs the workflow. Requires `form:read` and the `forms` plan
+    feature. Callers who cannot edit forms see online forms only.
+    `workflow_id` and `workflow_title` need `form:update` or
+    `form:submission:read`, and `submission_count` needs
+    `form:submission:read`; null fields are omitted.
     """
     async with _forms_service(workspace_id, "list forms", "form:read") as svc:
         limit = _normalize_limit(
@@ -6925,7 +7303,7 @@ async def list_forms(
         )
         forms = await svc.list_forms(PageParams(limit=limit, cursor=cursor))
     return MCPPaginatedResponse(
-        items=forms.items,
+        items=[_triggers_result(_FormSummary, form) for form in forms.items],
         next_cursor=forms.next_cursor,
         prev_cursor=forms.prev_cursor,
         has_more=forms.has_more,
@@ -6933,24 +7311,19 @@ async def list_forms(
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def get_form(
     workspace_id: uuid.UUID,
-    form_id: uuid.UUID,
-) -> FormRead:
-    """Get a form: its status, its config and the issues the config has.
+    form_id: Annotated[uuid.UUID, Field(description="From `list_forms`.")],
+) -> _FormResult:
+    """Get one form: status, URL, full config and the issues its config has.
 
-    `issues` lists what does not resolve against the workflow's published
-    input schema (its draft inputs before the first publish), each with a
-    `loc` path into the config. A form with an error-severity issue cannot be
-    filled in until it is fixed. Find form IDs with `list_forms`.
-
-    Args:
-        workspace_id: The workspace ID.
-        form_id: The form ID.
-
-    Returns JSON with id, workflow_id, workflow_title, workflow_version,
-    status, config, issues, url and counts.
+    Requires `form:read` plus `form:update` or `form:submission:read` (else
+    not found). `issues` lists what does not resolve against the workflow's
+    published input schema (draft inputs before the first publish), each with
+    a `loc` path into the config; an error-severity issue blocks the form
+    until fixed. `counts` needs `form:submission:read`. Null fields are
+    omitted.
     """
     async with _forms_service(workspace_id, "get form", "form:read") as svc:
         form_id = _coerce_uuid_arg(form_id, "form_id")
@@ -6959,38 +7332,43 @@ async def get_form(
         form = await svc.get_form(form_id) if can_read_form_config(svc.role) else None
         if form is None:
             raise ToolError(f"Form {form_id} not found")
-        return await svc.read_form(form)
+        return _triggers_result(_FormResult, await svc.read_form(form))
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def update_form(
     workspace_id: uuid.UUID,
     workflow_id: MCPWorkflowUUID,
-    status: Literal["online", "offline"] | None = None,
-    config: FormConfig | None = None,
-) -> FormRead:
-    """Update the form of a workflow, creating it if the workflow has none.
+    status: Annotated[
+        _OnlineStatus | None,
+        Field(
+            description='`"online"` accepts submissions; needs a published workflow.'
+        ),
+    ] = None,
+    config: Annotated[
+        FormConfig | None,
+        WithJsonSchema(
+            {
+                "type": "object",
+                "description": "The whole config (`title`, `description`,"
+                " `success_message`, `layout`). It replaces the saved one, so"
+                " send back what `get_form` returned with your changes.",
+            }
+        ),
+    ] = None,
+) -> _FormResult:
+    """Set a workflow's form status or config, creating the form if the workflow has none.
 
-    The workflow's input schema (`entrypoint.expects`) supplies each field's
-    name, type, default and whether it is required. `config` only controls
-    presentation. Inputs left out of `layout` are appended in schema order
-    with their default widget. A required input with no default widget,
-    such as `dict` or `list[dict]`, needs a `user` or `file` widget or an
-    autofill. Read the "Form Trigger" section of
-    `tracecat://platform/dsl-reference` for the layout entries, widgets and
-    rules.
-
-    Args:
-        workspace_id: The workspace ID.
-        workflow_id: The workflow the form belongs to.
-        status: `"online"` lets people submit the form and needs a published
-            workflow. `"offline"` stops submissions. Omit to leave unchanged.
-        config: The whole config (`title`, `description`, `success_message`,
-            `layout`). It replaces the stored config, so call `get_form` first
-            and send back what you mean to keep. Omit to leave unchanged.
-
-    Returns the saved form as JSON, in the same shape as `get_form`. A config
-    with errors is rejected with the list of issues and nothing is saved.
+    Requires `form:read` and `form:update`, plus `form:create` when the
+    workflow has no form yet. Omitted arguments keep their saved values. The
+    workflow's input schema (`entrypoint.expects`) supplies each field's name,
+    type, default and whether it is required; `config` only controls
+    presentation, and inputs left out of `layout` are appended with their
+    default widget. A required `dict` or `list[dict]` input needs a `user` or
+    `file` widget or an autofill. Layout entries, widgets and rules: the "Form
+    Trigger" section of `tracecat://platform/dsl-reference`. A config with
+    errors is refused with its issues and nothing is saved. Returns the form
+    as `get_form` does.
     """
     scopes = ("form:read", "form:update")
     async with _forms_service(workspace_id, "update form", *scopes) as svc:
@@ -7001,7 +7379,7 @@ async def update_form(
             status=FormStatus(status) if status else None, config=config
         )
         form = await svc.upsert_form(workflow_id, params)
-        return await svc.read_form(form)
+        return _triggers_result(_FormResult, await svc.read_form(form))
 
 
 @asynccontextmanager
@@ -7047,28 +7425,20 @@ def _trigger_page_limit(limit: int) -> int:
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_event_sources(
     workspace_id: uuid.UUID,
-    limit: int = config.TRACECAT__LIMIT_DEFAULT,
-    cursor: str | None = None,
-) -> MCPPaginatedResponse[EventSourceRead]:
-    """List the event sources of a workspace, newest first.
+    limit: _TriggersLimit = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: _TriggersCursor = None,
+) -> MCPPaginatedResponse[_EventSourceSummary]:
+    """List a workspace's event sources, newest first; use `get_event_source` for the endpoint URL and errors.
 
-    An event source is a configured inbound feed of events. Kind `aws_sns` is a
-    customer-owned SNS topic, pinned by its ARN, that S3 publishes to. Kind
-    `aws_sns_managed` is an SNS topic Tracecat creates and owns for one S3
-    bucket; `config.topic_arn` is its ARN once `provisioning_status` is
-    `ready`. Triggers read a source; one source can feed many triggers.
-
-    Args:
-        workspace_id: The workspace ID.
-        limit: Maximum number of sources to return.
-        cursor: `next_cursor` from a previous page.
-
-    Returns JSON with `items` (id, kind, name, config, status,
-    provisioning_status, provisioning_error, subscription_status,
-    subscription_ref, endpoint_url) and the cursor fields.
+    An event source is an inbound feed of S3 object events that
+    `object_storage` triggers read; one source can feed many triggers. Kind
+    `aws_sns` is your own SNS topic; `aws_sns_managed` is a topic Tracecat
+    creates for one bucket, with `config.topic_arn` set once
+    `provisioning_status` is `ready`. Requires `trigger:read` and the
+    `object_triggers` plan feature.
     """
     async with _triggers_service(
         workspace_id, "list event sources", "trigger:read", event_sources=True
@@ -7077,7 +7447,7 @@ async def list_event_sources(
             PageParams(limit=_trigger_page_limit(limit), cursor=cursor)
         )
     return MCPPaginatedResponse(
-        items=page.items,
+        items=[_triggers_result(_EventSourceSummary, item) for item in page.items],
         next_cursor=page.next_cursor,
         prev_cursor=page.prev_cursor,
         has_more=page.has_more,
@@ -7085,91 +7455,74 @@ async def list_event_sources(
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def get_event_source(
     workspace_id: uuid.UUID,
-    source_id: uuid.UUID,
-) -> EventSourceRead:
-    """Get an event source with its endpoint URL and subscription state.
+    source_id: _EventSourceIdArg,
+) -> _EventSourceResult:
+    """Get one event source with its config, endpoint URL and provisioning and subscription state.
 
-    Args:
-        workspace_id: The workspace ID.
-        source_id: The source ID, from `list_event_sources`.
-
-    Returns the source as JSON. `endpoint_url` (null without `trigger:update`)
-    is the HTTPS URL the feed must
-    deliver to (for `aws_sns`, the SNS subscription endpoint). It never changes.
-    `subscription_ref` is also null without `trigger:update`. For
-    `aws_sns_managed`, `endpoint_url` is always null (Tracecat subscribes its
-    own ingest endpoint to the topic), `provisioning_status` is `pending`,
-    `ready` or `failed`, and `config.topic_arn` is the topic the bucket's S3
-    event notification must point at once it is `ready`. A deleted source is
-    not found while Tracecat tears its topic down.
+    Requires `trigger:read` and the `object_triggers` plan feature;
+    `endpoint_url`, `subscription_ref` and `provisioning_error` also need
+    `trigger:update`. `endpoint_url` is the HTTPS URL an `aws_sns` topic must
+    be subscribed to; it never changes and is absent for `aws_sns_managed`,
+    where Tracecat subscribes itself. For `aws_sns_managed`,
+    `provisioning_status` is `pending`, `ready` or `failed`, and once `ready`
+    the bucket's S3 event notification must point at `config.topic_arn`. Null
+    fields are omitted.
     """
     async with _triggers_service(
         workspace_id, "get event source", "trigger:read", event_sources=True
     ) as svc:
         source = await svc.get_event_source(_coerce_uuid_arg(source_id, "source_id"))
-        return read_event_source(source, svc.role)
+        return _triggers_result(_EventSourceResult, read_event_source(source, svc.role))
 
 
-@mcp.tool()
-async def get_managed_sns_settings(workspace_id: uuid.UUID) -> ManagedSnsSettingsRead:
-    """Whether managed SNS event sources can be created here, and in which regions.
+@mcp.tool(annotations=_READ_ONLY)
+async def get_managed_sns_settings(
+    workspace_id: uuid.UUID,
+) -> _ManagedSnsSettingsResult:
+    """Check whether `aws_sns_managed` event sources can be created here, and in which regions.
 
-    Args:
-        workspace_id: The workspace ID.
-
-    Returns JSON with `enabled` and `allowed_regions`. `create_event_source`
-    refuses `aws_sns_managed` when `enabled` is false or the bucket's region is
-    not in `allowed_regions`.
+    Call before `create_event_source` with that kind: it is refused when
+    `enabled` is false or the bucket's region is not in `allowed_regions`.
+    Requires `trigger:read` and the `object_triggers` plan feature.
     """
     async with _triggers_service(
         workspace_id, "get managed SNS settings", "trigger:read", event_sources=True
     ):
-        return managed_sns_settings()
+        return _triggers_result(_ManagedSnsSettingsResult, managed_sns_settings())
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ADDITIVE)
 async def create_event_source(
     workspace_id: uuid.UUID,
     name: str,
-    config: EventSourceConfig,
-    status: Literal["online", "offline"] = "offline",
-) -> EventSourceRead:
-    """Create an event source and get the endpoint URL to subscribe.
+    config: Annotated[EventSourceConfig, WithJsonSchema(_EVENT_SOURCE_CONFIG_SCHEMA)],
+    status: Annotated[
+        _OnlineStatus, Field(description='`"online"` accepts events.')
+    ] = "offline",
+) -> _EventSourceResult:
+    """Create an event source: the feed of S3 object events that `object_storage` triggers read.
 
-    For `{"kind": "aws_sns", "topic_arn": "arn:aws:sns:..."}`, subscribe the
-    topic to the returned `endpoint_url` (null unless the caller also holds
-    `trigger:update`) over HTTPS with raw message delivery
-    off. The source accepts messages from that topic only. A workspace has at
-    most one source per topic. Add `"bucket": "<name or bucket ARN>"` to accept
-    events for that S3 bucket only; a message with an `ObjectCreated:*` record
-    for any other bucket is refused. The pin checks only the bucket name
-    written in each message and is not an ownership check: the topic policy's
-    `aws:SourceArn` and `aws:SourceAccount` conditions remain the ownership
-    controls.
+    Requires `trigger:create` and the `object_triggers` plan feature. Returns
+    the source as `get_event_source` does.
 
-    For `{"kind": "aws_sns_managed", "bucket": "<name or bucket ARN>",
-    "aws_account_id": "<12 digits>", "region": "<bucket's region>"}`, Tracecat
-    creates an SNS topic in that region that only that bucket in that account
-    can publish to, and subscribes it itself. The source starts with
-    `provisioning_status` `pending`; poll `get_event_source` until it is
-    `ready` or `failed`. On `failed`, callers with `trigger:update` can read
-    `provisioning_error` and send the same config to `update_event_source` to
-    retry. Once `ready`, the bucket's
-    owner points the bucket's S3 event notification (`s3:ObjectCreated:*`) at
-    `config.topic_arn`. Check
-    `get_managed_sns_settings` first: the kind must be enabled and the region
-    allowed. A workspace holds a capped number of managed sources.
+    `aws_sns`: subscribe your topic to the returned `endpoint_url` (needs
+    `trigger:update` to see) over HTTPS with raw message delivery off. One
+    source per topic per workspace. `bucket` refuses messages with an
+    `ObjectCreated:*` record for another bucket; it checks the name in the
+    message only, so the topic policy's `aws:SourceArn` and
+    `aws:SourceAccount` conditions remain the ownership controls.
 
-    Args:
-        workspace_id: The workspace ID.
-        name: A display name.
-        config: The source kind and its settings.
-        status: `"online"` accepts events; `"offline"` (default) does not.
-
-    Returns the new source as JSON, in the same shape as `get_event_source`.
+    `aws_sns_managed`: Tracecat creates a topic in `region` that only that
+    bucket in that account can publish to, and subscribes itself. Check
+    `get_managed_sns_settings` first. The source starts `pending`: poll
+    `get_event_source` until `provisioning_status` is `ready`, then point the
+    bucket's S3 event notification (`s3:ObjectCreated:*`) at
+    `config.topic_arn`. On `failed`, read `provisioning_error` and send the
+    same config to `update_event_source` to retry. Managed sources per
+    workspace are capped.
     """
     async with _triggers_service(
         workspace_id, "create event source", "trigger:create", event_sources=True
@@ -7177,41 +7530,40 @@ async def create_event_source(
         params = EventSourceCreate(
             name=name, config=config, status=TriggerStatus(status)
         )
-        return read_event_source(await svc.create_event_source(params), svc.role)
+        source = await svc.create_event_source(params)
+        return _triggers_result(_EventSourceResult, read_event_source(source, svc.role))
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def update_event_source(
     workspace_id: uuid.UUID,
-    source_id: uuid.UUID,
+    source_id: _EventSourceIdArg,
     name: str | None = None,
-    config: EventSourceConfig | None = None,
-    status: Literal["online", "offline"] | None = None,
-) -> EventSourceRead:
-    """Rename an event source, change its feed, or take it online or offline.
+    config: Annotated[
+        EventSourceConfig | None,
+        WithJsonSchema(
+            {
+                "type": "object",
+                "description": "The whole new config, shaped as in"
+                " `create_event_source`; the kind cannot change. Leave"
+                " `bucket` out of an `aws_sns` config to clear the pin.",
+            }
+        ),
+    ] = None,
+    status: _OnlineStatus | None = None,
+) -> _EventSourceResult:
+    """Rename an event source, replace its config, or take it online or offline.
 
-    Event sources cannot be deleted over MCP: take a source offline here, or
-    delete it through the UI or API once no triggers reference it. Changing
-    where events come from (for `aws_sns`, the topic ARN) resets the
-    subscription to pending; setting or clearing the `bucket` pin does not.
-    Turning a source online, or changing the config of a source that stays or
-    becomes online, also needs `workflow:execute` or `agent:execute` for the
-    targets its online triggers run.
-    The kind cannot change. The endpoint URL never changes. For
-    `aws_sns_managed`, send the whole config with the same `region` (it cannot
-    change); a new `bucket` or `aws_account_id` sets `provisioning_status` back
-    to `pending` while Tracecat updates the topic policy, and the topic ARN
-    stays. Sending the same config to a `failed` source retries provisioning.
-
-    Args:
-        workspace_id: The workspace ID.
-        source_id: The source ID.
-        name: A new display name. Omit to leave unchanged.
-        config: The whole new config. Omit to leave unchanged. Leave `bucket`
-            out (or null) to clear the pin.
-        status: `"online"` or `"offline"`. Omit to leave unchanged.
-
-    Returns the saved source as JSON.
+    Requires `trigger:update` and the `object_triggers` plan feature; turning
+    a source online, or changing the config of one that is or becomes online,
+    also needs `workflow:execute` or `agent:execute` for the targets its
+    online triggers start. Omitted arguments keep their saved values. There
+    is no delete tool: take a source offline instead. Changing an `aws_sns`
+    topic ARN resets the subscription to pending; changing `bucket` does not.
+    For `aws_sns_managed`, `region` cannot change; a new `bucket` or
+    `aws_account_id` sets `provisioning_status` back to `pending`, and
+    sending the same config to a `failed` source retries provisioning.
+    Returns the source as `get_event_source` does.
     """
     async with _triggers_service(
         workspace_id, "update event source", "trigger:update", event_sources=True
@@ -7223,84 +7575,67 @@ async def update_event_source(
             status=TriggerStatus(status) if status else None,
         )
         source = await svc.update_event_source(coerced_source_id, params)
-        return read_event_source(source, svc.role)
+        return _triggers_result(_EventSourceResult, read_event_source(source, svc.role))
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_triggers(
     workspace_id: uuid.UUID,
     kind: Literal["object_storage", "schedule", "webhook", "case_trigger", "table"]
     | None = None,
-    source_id: uuid.UUID | None = None,
-    workflow_id: MCPWorkflowUUID | None = None,
-    agent_preset_id: uuid.UUID | None = None,
-    status: Literal["online", "offline"] | None = None,
-    search: Annotated[str, Field(max_length=TRIGGER_SEARCH_MAX_LENGTH)] | None = None,
-    order_by: TriggerOrderBy = "created_at",
-    sort: TriggerSortDirection | None = None,
-    limit: int = config.TRACECAT__LIMIT_DEFAULT,
-    cursor: str | None = None,
-) -> MCPTriggerListResponse:
-    """List triggers with their config and bindings, newest first by default.
+    source_id: Annotated[
+        uuid.UUID | None, Field(description="Only triggers reading this event source.")
+    ] = None,
+    workflow_id: Annotated[
+        MCPWorkflowUUID | None,
+        Field(description="Only triggers bound to this workflow."),
+    ] = None,
+    agent_preset_id: Annotated[
+        uuid.UUID | None,
+        Field(description="Only triggers bound to this agent preset."),
+    ] = None,
+    status: _OnlineStatus | None = None,
+    search: Annotated[
+        str | None,
+        Field(
+            max_length=TRIGGER_SEARCH_MAX_LENGTH,
+            description="Case-insensitive substring of the name.",
+        ),
+    ] = None,
+    order_by: Annotated[
+        TriggerOrderBy, Field(description="Ties keep newest first.")
+    ] = "created_at",
+    sort: Annotated[
+        TriggerSortDirection | None,
+        Field(description='Default: `"desc"` for `created_at`, else `"asc"`.'),
+    ] = None,
+    limit: _TriggersLimit = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: Annotated[
+        str | None,
+        Field(
+            description="`next_cursor` of the previous page, with the same"
+            " filters and sort."
+        ),
+    ] = None,
+) -> _TriggerPage:
+    """List triggers (rules that start workflows or agents on events) with config and bindings; use `get_trigger` for binding instructions and timestamps.
 
-    A trigger is a rule over events; its bindings start a Workflow or an Agent
-    for each matching event. Kind `object_storage` fires once per object
-    created in its source whose key starts with `config.key_prefix`. Kind
-    `schedule` is a workflow schedule (the same one a workflow's `schedules`
-    holds): it runs its own workflow on `config.cron` or `config.every`, and,
-    with the `trigger_targets` plan feature, its other online bindings too.
-    Kind `webhook` is a workflow's webhook (the one `get_webhook` shows),
-    listed once it has been turned on: it runs its one bound workflow for each
-    request to `config.url`. Kind `case_trigger` is a workflow's case trigger
-    (the one `get_case_trigger` shows), listed once it has been turned on or
-    made a trigger with `create_trigger`, or a case trigger with no workflow
-    of its own (`config.workflow_id` null): it starts its online bindings for
-    each case event in `config.event_types`. Kind `table` fires once for each
-    row of `config.table_id` that is inserted or updated (`config.operations`)
-    and matches `config.filter`. Forms are not listed here, though
-    an online form starts its workflow on each submission: `list_forms` lists
-    them, and they are managed with the form tools only. Each binding carries
-    `health` (`ok` or `cannot_start`) and a plain-language `health_reason`
-    when its target cannot start (for example, an unpublished or invalid
-    workflow definition, or a deleted workflow or agent preset).
+    Requires `trigger:read`; listing schedules also needs `schedule:read`,
+    webhooks and case triggers `workflow:read`, and table triggers
+    `table:read`. Kinds: `object_storage` (objects created in an event
+    source), `schedule`, `webhook` and `case_trigger` (a workflow's own, once
+    turned on or made a trigger with `create_trigger`) and `table` (row
+    inserts and updates). Forms are not listed here: use `list_forms`.
 
-    Args:
-        workspace_id: The workspace ID.
-        kind: Only triggers of this kind.
-        source_id: Only triggers reading this event source.
-        workflow_id: Only triggers bound to this workflow.
-        agent_preset_id: Only triggers bound to this agent preset.
-        status: Only `"online"` or only `"offline"` triggers.
-        search: Only triggers whose name contains this text, ignoring case.
-        order_by: Sort by `"created_at"` (default), `"name"` (ignoring case),
-            `"kind"` or `"status"`. Ties keep newest first.
-        sort: `"asc"` or `"desc"`. Default: `"desc"` for `created_at`,
-            `"asc"` otherwise.
-        limit: Maximum number of triggers to return.
-        cursor: `next_cursor` from a previous page, with the same filters and
-            sort; a cursor from another sort is refused.
-
-    Returns JSON with `items` (id, kind, name, status, config, bindings with
-    target_type, target_id, target_name, health `ok` or `cannot_start`, and
-    health_reason when the target cannot start — e.g. unpublished or invalid
-    workflow definition, or deleted workflow/preset) and the cursor fields. An
-    `object_storage` config holds source_id, source_name and key_prefix. A
-    `schedule` config holds schedule_id, workflow_id, cron or every, offset,
-    start_at, end_at, timeout and inputs. A `webhook` config holds webhook_id,
-    workflow_id, methods, allowlisted_cidrs, include_headers, url (it contains
-    the webhook's secret) and api_key (preview only). A `case_trigger` config
-    holds case_trigger_id, workflow_id (null if it has no workflow of its
-    own), event_types and tag_filters. A `table`
-    config holds table_id, table_name, operations, filter and filter_error
-    (set when the filter no longer fits the table, e.g. after a column it uses
-    was deleted; the trigger then matches no rows). Schedules need
-    `schedule:read`, webhooks and case triggers `workflow:read`, and table
-    triggers `table:read`, to be listed. Triggers of a kind the plan lacks
-    (such as `object_storage` without `object_triggers`, `case_trigger`
-    without `case_addons`, or `table` without `table_triggers`) are
-    not listed but counted in `locked` (kind, entitlement, count). `counts`
-    holds the workspace's listable triggers per kind (kind, count), ignoring
-    every filter.
+    `config` holds the kind's settings as in `create_trigger`, plus
+    `source_name`, `schedule_id`, `webhook_id`, `url` (contains the webhook's
+    secret), `api_key` (preview only), `case_trigger_id`, `table_name` and
+    `filter_error` (set when a table filter no longer fits the table; the
+    trigger then matches no rows). A binding's `health` is `cannot_start`,
+    with a `health_reason`, when its workflow is unpublished or invalid or
+    its target was deleted. `locked` counts matching triggers hidden because
+    the plan lacks their kind's feature; `counts` is the workspace's listable
+    triggers per kind, ignoring filters. Null fields are omitted.
     """
     async with _triggers_service(workspace_id, "list triggers", "trigger:read") as svc:
         page = await svc.list_triggers(
@@ -7314,79 +7649,61 @@ async def list_triggers(
             order_by=order_by,
             sort=sort,
         )
-    return MCPTriggerListResponse(
-        items=page.items,
+    return _TriggerPage(
+        items=[_triggers_result(_TriggerSummary, item) for item in page.items],
         next_cursor=page.next_cursor,
         prev_cursor=page.prev_cursor,
         has_more=page.has_more,
         has_previous=page.has_previous,
-        locked=page.locked,
-        counts=page.counts,
+        locked=[_triggers_result(_LockedTriggersResult, item) for item in page.locked],
+        counts=[
+            _triggers_result(_TriggerKindCountResult, item) for item in page.counts
+        ],
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def get_trigger(
     workspace_id: uuid.UUID,
-    trigger_id: uuid.UUID,
-) -> TriggerRead:
-    """Get a trigger with its config and bindings.
+    trigger_id: _TriggerIdArg,
+) -> _TriggerResult:
+    """Get one trigger with its config and full bindings (IDs, agent instructions, health, timestamps).
 
-    Each binding carries `health` (`ok` or `cannot_start`) and a
-    plain-language `health_reason` when its target cannot start.
-
-    Args:
-        workspace_id: The workspace ID.
-        trigger_id: The trigger ID, from `list_triggers`.
-
-    Returns the trigger as JSON, in the same shape as a `list_triggers` item.
+    Requires `trigger:read` and the kind's read scope, as `list_triggers`
+    does. `config` is described there. A binding's `health` is `ok` or
+    `cannot_start`, the latter with a `health_reason`. Null fields are omitted.
     """
     async with _triggers_service(workspace_id, "get trigger", "trigger:read") as svc:
-        return await svc.get_trigger(_coerce_uuid_arg(trigger_id, "trigger_id"))
+        trigger = await svc.get_trigger(_coerce_uuid_arg(trigger_id, "trigger_id"))
+        return _triggers_result(_TriggerResult, trigger)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_trigger_runs(
     workspace_id: uuid.UUID,
-    trigger_id: uuid.UUID,
-    status: list[WorkflowExecutionStatusLiteral] | None = None,
-    workflow_id: MCPWorkflowUUID | None = None,
+    trigger_id: _TriggerIdArg,
+    status: Annotated[
+        list[WorkflowExecutionStatusLiteral] | None,
+        Field(description="Only runs in any of these states."),
+    ] = None,
+    workflow_id: Annotated[
+        MCPWorkflowUUID | None,
+        Field(description="Only this workflow's runs (so no agent runs)."),
+    ] = None,
     target_type: Literal["workflow", "agent"] | None = None,
-    limit: int = config.TRACECAT__LIMIT_DEFAULT,
-    cursor: str | None = None,
-) -> MCPPaginatedResponse[TriggerRunRead]:
-    """List the root runs a trigger started, open runs first, then by close time.
+    limit: _TriggersLimit = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: _TriggersCursor = None,
+) -> MCPPaginatedResponse[_TriggerRunResult]:
+    """List the workflow runs and agent sessions a trigger started, open runs first, then by close time.
 
-    Child runs of a workflow run carry the link too but are left out.
-
-    Covers runs started since the `TracecatTriggerId` link shipped, by object
-    storage triggers and by webhooks and case triggers listed in the Triggers
-    tab. A schedule trigger lists every run its schedule started, older ones
-    included: runs its schedule action started directly carry Temporal's
-    built-in `TemporalScheduledById`; once it has other targets, every target
-    run (its own workflow's included) is started by a starter workflow and
-    linked by `TracecatTriggerId`. Needs
-    `trigger:read` and the trigger kind's read scope (`schedule:read` for
-    schedules, `workflow:read` for webhooks and case triggers); workflow runs
-    also need `workflow:read` and agent runs `agent:read`; with only one, only
-    that kind is listed. A schedule needs `workflow:read`; its agent runs
-    (from agent targets) are listed too with `agent:read`.
-
-    Args:
-        workspace_id: The workspace ID.
-        trigger_id: The trigger ID, from `list_triggers`.
-        status: Only runs in any of these states, such as `["RUNNING",
-            "FAILED"]`.
-        workflow_id: Only this workflow's runs (so no agent runs).
-        target_type: Only `"workflow"` runs or only `"agent"` runs.
-        limit: Maximum number of runs to return.
-        cursor: `next_cursor` from a previous page.
-
-    Returns JSON with `items` (target_type `workflow` or `agent`,
-    target_name, wf_exec_id, workflow_id for a workflow run, session_id for an
-    agent run, status, start_time, close_time) and the cursor fields. Open a
-    workflow run with `get_workflow_execution`; an agent run is a turn of the
-    session `session_id`.
+    Requires `trigger:read` and the kind's read scope (`schedule:read` for
+    schedules, `workflow:read` for webhooks and case triggers). Workflow runs
+    also need `workflow:read` and agent runs `agent:read`; with only one,
+    only that type is listed. Root runs only: child runs are left out. A
+    schedule lists every run its schedule started; other kinds list runs
+    started since trigger run tracking began. Open a workflow run with
+    `get_workflow_execution` and `wf_exec_id`; an agent run is a turn of
+    session `session_id`. Null fields are omitted.
     """
     async with _triggers_service(
         workspace_id, "list trigger runs", "trigger:read"
@@ -7399,7 +7716,7 @@ async def list_trigger_runs(
             target_type=TriggerTargetType(target_type) if target_type else None,
         )
     return MCPPaginatedResponse(
-        items=page.items,
+        items=[_triggers_result(_TriggerRunResult, item) for item in page.items],
         next_cursor=page.next_cursor,
         prev_cursor=page.prev_cursor,
         has_more=page.has_more,
@@ -7407,31 +7724,23 @@ async def list_trigger_runs(
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_trigger_stopped_events(
     workspace_id: uuid.UUID,
-    trigger_id: uuid.UUID,
-    limit: int = config.TRACECAT__LIMIT_DEFAULT,
-    cursor: str | None = None,
-) -> MCPPaginatedResponse[TriggerStoppedEventRead]:
-    """List events a trigger matched that stopped retrying, newest first.
+    trigger_id: _TriggerIdArg,
+    limit: _TriggersLimit = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: _TriggersCursor = None,
+) -> MCPPaginatedResponse[_TriggerStoppedEventResult]:
+    """List events a trigger matched whose targets never started, newest first, to diagnose missing runs.
 
-    An `object_storage` trigger's event, or a request to a `webhook` trigger
-    with wait mode off, is retried with backoff when a target fails to
-    start, and stops after 8 attempts. Other kinds list none. The
-    event itself is not returned. An event is shared by every trigger on the
-    same source whose key prefix matches it, so an error can name another
-    such trigger's targets. Needs `trigger:read`, `workflow:read` and
-    `agent:read`.
-
-    Args:
-        workspace_id: The workspace ID.
-        trigger_id: The trigger ID, from `list_triggers`.
-        limit: Maximum number of events to return.
-        cursor: `next_cursor` from a previous page.
-
-    Returns JSON with `items` (attempts, error with credentials redacted,
-    created_at) and the cursor fields.
+    Requires `trigger:read`, `workflow:read` and `agent:read`. An
+    `object_storage` event, or a request to a `webhook` trigger with wait
+    mode off, is retried with backoff when a target fails to start and stops
+    after 8 attempts; other kinds list none. Each item has the attempt
+    count, the last error (credentials redacted) and when the event arrived,
+    not the event itself. An event is shared by every trigger on the same
+    source whose key prefix matches, so an error can name another trigger's
+    targets.
     """
     async with _triggers_service(
         workspace_id, "list trigger stopped events", "trigger:read"
@@ -7441,125 +7750,92 @@ async def list_trigger_stopped_events(
             CursorPaginationParams(limit=_trigger_page_limit(limit), cursor=cursor),
         )
     return MCPPaginatedResponse(
-        items=page.items,
+        items=[
+            _triggers_result(_TriggerStoppedEventResult, item) for item in page.items
+        ],
         next_cursor=page.next_cursor,
         has_more=page.has_more,
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def get_trigger_run_origin(
     workspace_id: uuid.UUID,
-    wf_exec_id: str | None = None,
-    session_id: uuid.UUID | None = None,
-) -> TriggerRunOrigin | None:
-    """Get the trigger that started a workflow run or an agent session.
+    wf_exec_id: Annotated[
+        str | None,
+        Field(description="A workflow execution ID. Also needs `workflow:read`."),
+    ] = None,
+    session_id: Annotated[
+        uuid.UUID | None,
+        Field(description="An agent session ID. Also needs `agent:read`."),
+    ] = None,
+) -> _TriggerRunOriginResult | None:
+    """Find which trigger started a workflow run or an agent session; null when none did.
 
-    Needs `trigger:read`, and the trigger kind's read scope to name it
-    (`schedule:read` for schedules, `workflow:read` for webhooks and case
-    triggers). Give exactly one of `wf_exec_id` (also needs `workflow:read`)
-    and `session_id` (also needs `agent:read`). A child run answers with its root run's trigger.
-    A run a schedule started answers with the schedule's trigger while the
-    schedule exists, and needs `schedule:read` (null without it).
-
-    Args:
-        workspace_id: The workspace ID.
-        wf_exec_id: A workflow execution ID.
-        session_id: An agent session ID.
-
-    Returns JSON with trigger_id, name, kind (both null if the trigger was
-    deleted or its kind is not installed), and deleted (true only when the
-    trigger no longer exists in the workspace), or null when no trigger
-    started it.
+    Pass exactly one of `wf_exec_id` and `session_id`. Requires
+    `trigger:read`, and the trigger kind's read scope to name it
+    (`schedule:read` for schedules, without which the answer is null;
+    `workflow:read` for webhooks and case triggers). A child run answers with
+    its root run's trigger. `name` and `kind` are absent when the trigger was
+    deleted or its kind is not installed; `deleted` is true only when the
+    trigger no longer exists.
     """
     async with _triggers_service(
         workspace_id, "get trigger run origin", "trigger:read"
     ) as svc:
-        return await TriggerRunsService(svc.session, svc.role).run_origin(
+        origin = await TriggerRunsService(svc.session, svc.role).run_origin(
             wf_exec_id=wf_exec_id,
             session_id=_coerce_uuid_arg(session_id, "session_id")
             if session_id is not None
             else None,
         )
+        if origin is None:
+            return None
+        return _triggers_result(_TriggerRunOriginResult, origin)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ADDITIVE)
 async def create_trigger(
     workspace_id: uuid.UUID,
     name: str,
-    config: TriggerConfig,
-    status: Literal["online", "offline"] | None = None,
-) -> TriggerRead:
-    """Create a trigger. Add targets with `create_trigger_binding`.
+    config: Annotated[TriggerConfig, WithJsonSchema(_TRIGGER_CONFIG_SCHEMA)],
+    status: Annotated[
+        _OnlineStatus | None,
+        Field(
+            description="Omit for the default: offline, except a webhook or"
+            " case trigger keeps its current status."
+        ),
+    ] = None,
+) -> _TriggerResult:
+    """Create a trigger, a rule over events of one kind; then add the workflows or agents it starts with `create_trigger_binding`.
 
-    For `{"kind": "object_storage", "source_id": ..., "key_prefix": "..."}`,
-    the source must be an event source of this workspace that delivers object
-    events (kind `aws_sns` or `aws_sns_managed`). An empty `key_prefix`
-    matches every key. A
-    workflow that writes under the prefix it watches triggers itself. Needs
-    the `object_triggers` plan feature.
-
-    For `{"kind": "schedule", "workflow_id": ..., "cron": "0 9 * * *"}` (or
-    `"every": "PT1H"` instead of `cron`, plus optional `offset`, `start_at`,
-    `end_at`, `timeout` seconds and `inputs`), this creates the workflow's
-    schedule, bound to that workflow; the workflow must have been saved. It
-    needs `schedule:create`, `schedule:read` and `workflow:execute`. A
-    schedule always starts its workflow. With the `trigger_targets` plan
-    feature, `create_trigger_binding` adds other workflows and agents; each
-    online one starts once per fire. Without it, it refuses one.
-
-    For `{"kind": "webhook", "workflow_id": ...}` (plus optional `methods`,
-    `allowlisted_cidrs`, `include_headers` and `awaitable`), this makes the
-    workflow's existing webhook a trigger, bound to that workflow. Settings
-    you leave out keep the webhook's saved values, and so does its status
-    unless you pass `status`. The webhook URL does not change. It needs
-    `workflow:update` and `workflow:execute`, and fails if the webhook already
-    is a trigger. `awaitable` is wait mode, on by default: the webhook starts
-    its own workflow only and its `/wait` and `/draft` URLs work. With it off
-    (needs the `trigger_targets` plan feature; a managed workflow's webhook
-    keeps it on), each request starts every
-    online target, and `/wait` and `/draft` answer 409; add targets with
-    `create_trigger_binding`. Manage its API key with the workflow's webhook.
-
-    For `{"kind": "case_trigger", "workflow_id": ...}` (plus optional
-    `event_types` and `tag_filters`), this makes the workflow's existing case
-    trigger a trigger, bound to that workflow, the same way: settings you
-    leave out keep their saved values, and its status stays unless you pass
-    `status`. Online needs at least one event type and a published workflow.
-    Tag filters must name existing case tags. It needs `workflow:update`,
-    `workflow:execute` and the `case_addons` plan feature, and fails if the
-    case trigger already is a trigger or the workflow is managed. The
-    workflow stays one of its targets; with the `trigger_targets` plan
-    feature, `create_trigger_binding` adds others. Leave out `workflow_id`
-    to create a case trigger with no workflow of its own, which starts only
-    the targets you bind to it; that needs `workflow:read`, `case_addons` and
-    `trigger_targets`.
-
-    For `{"kind": "table", "table_id": ..., "operations": ["insert", "update"],
-    "filter": ...}`, each inserted or updated row of the table that matches
-    `filter` starts every bound target once, with `{"operation": "insert" |
-    "update", "row": {...}, "previous": {...} | null}` as its input (`previous`
-    holds the pre-write row on updates, and `null` on inserts and on an upsert
-    that updates a row another write inserted at the same moment; an upsert
-    reports the operation it performed). `filter` uses the filter language of table
-    queries over the table's column names (and `created_at`, `updated_at`), for
-    example
-    `{"and": [{"field": "severity", "op": "eq", "value": "high"}]}`; omit it to
-    match every row. The filter is checked against the table's columns; a
-    column it uses keeps working when renamed, and a deleted one makes the
-    trigger match nothing until the filter is replaced. It needs `table:read`
-    and the `table_triggers` plan feature. Add targets with
-    `create_trigger_binding`.
-
-    Args:
-        workspace_id: The workspace ID.
-        name: A display name.
-        config: The trigger kind and its settings.
-        status: `"online"` fires; `"offline"` does not. Omit it for the
-            default: offline, except a webhook or case trigger keeps its
-            current status.
-
-    Returns the new trigger as JSON, in the same shape as `get_trigger`.
+    Requires `trigger:create`. Returns the trigger as `get_trigger` does.
+    - `object_storage`: fires per object created in the event source (kind
+      `aws_sns` or `aws_sns_managed`) under `key_prefix`. A workflow that
+      writes under the prefix it watches triggers itself. Needs the
+      `object_triggers` plan feature.
+    - `schedule`: creates the saved workflow's schedule, which always starts
+      that workflow. Also needs `schedule:create`, `schedule:read` and
+      `workflow:execute`.
+    - `webhook`, `case_trigger`: makes the workflow's existing webhook or
+      case trigger a trigger bound to that workflow; fails if it already is
+      one. Settings and status you leave out keep their saved values, and
+      the webhook URL does not change. Also needs `workflow:update` and
+      `workflow:execute`. With `awaitable` on, a webhook starts its own
+      workflow only and its `/wait` and `/draft` URLs work; off (not for a
+      managed workflow), each request starts every online target and those
+      URLs answer 409. A `case_trigger` needs the `case_addons` plan feature
+      and an unmanaged workflow, and to be online an event type and a
+      published workflow. Without `workflow_id` it starts only the targets
+      you bind and needs `workflow:read` instead.
+    - `table`: each inserted or updated row matching `filter` starts every
+      target with input `{"operation": "insert" | "update", "row": {...},
+      "previous": {...} | null}` (`previous` is the pre-write row on
+      updates). A filter on a deleted column matches nothing until replaced.
+      Also needs `table:read` and the `table_triggers` plan feature.
+    Targets beyond a schedule's, webhook's or case trigger's own workflow,
+    turning `awaitable` off, and a `case_trigger` without `workflow_id` need
+    the `trigger_targets` plan feature.
     """
     async with _triggers_service(
         workspace_id, "create trigger", "trigger:create"
@@ -7572,53 +7848,45 @@ async def create_trigger(
             else TriggerCreate(name=name, config=config)
         )
         trigger = await svc.create_trigger(params)
-        return await svc.get_trigger(trigger.id)
+        return _triggers_result(_TriggerResult, await svc.get_trigger(trigger.id))
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def update_trigger(
     workspace_id: uuid.UUID,
-    trigger_id: uuid.UUID,
+    trigger_id: _TriggerIdArg,
     name: str | None = None,
-    config: TriggerConfig | None = None,
-    status: Literal["online", "offline"] | None = None,
-) -> TriggerRead:
+    config: Annotated[
+        TriggerConfig | None,
+        WithJsonSchema(
+            {
+                "type": "object",
+                "description": "The new config, shaped as in `create_trigger`."
+                " `kind`, `workflow_id` and `table_id` cannot change.",
+            }
+        ),
+    ] = None,
+    status: _OnlineStatus | None = None,
+) -> _TriggerResult:
     """Rename a trigger, replace its config, or take it online or offline.
 
-    There is no delete tool: take a trigger offline instead. Turning a trigger
-    online or changing an online trigger's config also needs `workflow:execute`
-    or `agent:execute` for the targets of its online bindings. A `schedule`
-    trigger's name, config and status are written through its schedule, so
-    any change to one also needs `schedule:update` (which grants
-    `schedule:read`); a config replaces every schedule setting, and its
-    `workflow_id` must stay the same. A `webhook` trigger's name, config and
-    status are written through its webhook (as `update_webhook` does), so
-    any change needs `workflow:update` on top of `trigger:update`; a config
-    sets the methods, allowlisted_cidrs, include_headers and awaitable it
-    names (the rest keep their values), and its `workflow_id` must stay the
-    same. Turning `awaitable` (wait mode) off needs the `trigger_targets` plan
-    feature and is refused for a managed workflow's webhook; turning it back
-    on needs the webhook's own workflow to be its only target, so remove the
-    others first. A
-    `case_trigger` trigger is written through its case trigger (as
-    `update_case_trigger` does) the same way, with `event_types` and
-    `tag_filters`; any change needs `workflow:update` on top of
-    `trigger:update`, and the `case_addons` plan feature. A case trigger with
-    no workflow of its own needs `trigger:update`, `workflow:read` and
-    `case_addons`; putting it online also needs `trigger_targets` and at
-    least one event type (no published workflow). A `table` trigger's
-    config replaces its operations and filter; its `table_id` must stay the
-    same. It needs `table:read` and the `table_triggers` plan feature.
-
-    Args:
-        workspace_id: The workspace ID.
-        trigger_id: The trigger ID.
-        name: A new display name. Omit to leave unchanged.
-        config: The whole new config; the kind cannot change. Omit to leave
-            unchanged.
-        status: `"online"` or `"offline"`. Omit to leave unchanged.
-
-    Returns the saved trigger as JSON.
+    Requires `trigger:update`; omitted arguments keep their saved values.
+    There is no delete tool: take a trigger offline instead. Turning a
+    trigger online, or changing an online trigger's config, also needs
+    `workflow:execute` or `agent:execute` for the targets of its online
+    bindings. Returns the trigger as `get_trigger` does. Per kind:
+    - `schedule`: written through its schedule, so any change also needs
+      `schedule:update`. A config replaces every schedule setting.
+    - `webhook`, `case_trigger`: written through the workflow's webhook or
+      case trigger, so any change also needs `workflow:update`
+      (`case_trigger` also the `case_addons` plan feature). A config sets
+      only the settings it names. Turning `awaitable` off needs the
+      `trigger_targets` plan feature and is refused for a managed workflow;
+      turning it on needs the webhook's own workflow to be its only target.
+      A case trigger with no workflow of its own needs `workflow:read`
+      instead, and to go online `trigger_targets` and an event type.
+    - `table`: a config replaces its operations and filter. Also needs
+      `table:read` and the `table_triggers` plan feature.
     """
     async with _triggers_service(
         workspace_id, "update trigger", "trigger:update"
@@ -7630,50 +7898,59 @@ async def update_trigger(
             status=TriggerStatus(status) if status else None,
         )
         await svc.update_trigger(trigger_id, params)
-        return await svc.get_trigger(trigger_id)
+        return _triggers_result(_TriggerResult, await svc.get_trigger(trigger_id))
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ADDITIVE)
 async def create_trigger_binding(
     workspace_id: uuid.UUID,
-    trigger_id: uuid.UUID,
-    target: BindingTarget,
-    status: Literal["online", "offline"] = "online",
-) -> TriggerBindingRead:
-    """Bind a trigger to a Workflow or an Agent, so each event starts it.
+    trigger_id: _TriggerIdArg,
+    target: Annotated[
+        BindingTarget,
+        WithJsonSchema(
+            {
+                "type": "object",
+                "oneOf": [
+                    {
+                        "properties": {
+                            "type": {"const": "workflow"},
+                            "workflow_id": {"type": "string"},
+                        },
+                        "required": ["type", "workflow_id"],
+                    },
+                    {
+                        "properties": {
+                            "type": {"const": "agent"},
+                            "agent_preset_id": {"type": "string", "format": "uuid"},
+                            "instruction": {
+                                "type": "string",
+                                "maxLength": 20000,
+                                "description": "What the agent should do with"
+                                " each event.",
+                            },
+                        },
+                        "required": ["type", "agent_preset_id", "instruction"],
+                    },
+                ],
+            }
+        ),
+    ],
+    status: _OnlineStatus = "online",
+) -> _TriggerBindingResult:
+    """Bind a trigger to a workflow or an agent preset, so each matching event starts it.
 
-    `{"type": "workflow", "workflow_id": ...}` runs the workflow's published
-    definition with the event as its trigger input. Needs `workflow:execute`.
-    `{"type": "agent", "agent_preset_id": ..., "instruction": "..."}` starts a
-    new session of the preset's current version with the instruction; the
-    event is added to the first message as data. Needs `agent:execute`.
-    A trigger can be bound to the same target only once. A `schedule`
-    trigger always starts its own workflow, and with the `trigger_targets`
-    plan feature also every other online target, once per fire (an agent
-    gets the scheduled time and the schedule's inputs as data); without the
-    feature it takes no other target. A `webhook` trigger always keeps its
-    own workflow; other targets need the `trigger_targets` plan feature and
-    wait mode off (`awaitable` false, set with `update_trigger`). A webhook
-    target gets the request as today's webhook run does; an agent gets the
-    request body only, as data. A `case_trigger` trigger takes other targets
-    with the `trigger_targets` plan feature, and each case event starts every
-    online one once; its own workflow's binding cannot be changed or removed.
-    Its binding also needs `case:read`, since each case event reaches the
-    target. A `table` trigger's binding also needs `table:read`, since each
-    row reaches the target. Binding an unpublished workflow still succeeds
-    and returns `health: "cannot_start"` with a plain-language
-    `health_reason` warning.
-
-    Args:
-        workspace_id: The workspace ID.
-        trigger_id: The trigger ID.
-        target: The workflow or agent to start.
-        status: `"online"` (default) or `"offline"`.
-
-    Returns the new binding as JSON (id, trigger_id, target_type, target_id,
-    target_name, instruction, status, health, health_reason). Binding an
-    unpublished workflow still succeeds and returns `health: "cannot_start"`
-    with a plain-language `health_reason` warning.
+    Requires `trigger:update`, plus `workflow:execute` for a workflow target
+    or `agent:execute` for an agent target, `case:read` on a `case_trigger`
+    trigger and `table:read` on a `table` trigger. A workflow target runs its
+    published definition with the event as trigger input; binding an
+    unpublished workflow succeeds but returns `health: "cannot_start"` with a
+    `health_reason`. An agent target starts a new session of the preset's
+    current version, with the event added to the first message as data (a
+    schedule gives the scheduled time and inputs, a webhook the request
+    body). A trigger takes each target once. A `schedule`, `webhook` or
+    `case_trigger` trigger always keeps its own workflow; other targets need
+    the `trigger_targets` plan feature, and for a webhook wait mode off
+    (`awaitable` false, set with `update_trigger`).
     """
     async with _triggers_service(
         workspace_id, "create trigger binding", "trigger:update"
@@ -7682,39 +7959,30 @@ async def create_trigger_binding(
         binding = await svc.create_binding(
             _coerce_uuid_arg(trigger_id, "trigger_id"), params
         )
-        return await svc.read_binding(binding)
+        return _triggers_result(_TriggerBindingResult, await svc.read_binding(binding))
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def update_trigger_binding(
     workspace_id: uuid.UUID,
-    trigger_id: uuid.UUID,
-    binding_id: uuid.UUID,
-    status: Literal["online", "offline"] | None = None,
-    instruction: str | None = None,
-) -> TriggerBindingRead:
-    """Take a binding online or offline, or change an agent binding's instruction.
+    trigger_id: _TriggerIdArg,
+    binding_id: Annotated[uuid.UUID, Field(description="From `get_trigger`.")],
+    status: _OnlineStatus | None = None,
+    instruction: Annotated[
+        str | None, Field(description="New instruction; agent bindings only.")
+    ] = None,
+) -> _TriggerBindingResult:
+    """Take a trigger binding online or offline, or change an agent binding's instruction.
 
-    There is no delete tool: take a binding offline instead. Turning a binding
-    online or changing its instruction needs `workflow:execute` or
-    `agent:execute` for its target, as creating it does, and `table:read` for
-    a `table` trigger, and `case:read` for a `case_trigger` trigger. The
-    target cannot change; add a new binding for another target. A `schedule`,
-    `webhook` or `case_trigger` trigger's own workflow binding cannot change:
-    take the trigger offline instead. Their other bindings need the
-    `trigger_targets` plan feature to go online or get a new instruction;
-    taking one offline does not.
-
-    Args:
-        workspace_id: The workspace ID.
-        trigger_id: The trigger ID.
-        binding_id: The binding ID, from `get_trigger`.
-        status: `"online"` or `"offline"`. Omit to leave unchanged.
-        instruction: New instruction (agent bindings only). Omit to leave
-            unchanged.
-
-    Returns the saved binding as JSON (including `health` and `health_reason`
-    when the target cannot start).
+    Requires `trigger:update`; omitted arguments keep their saved values.
+    Turning a binding online or changing its instruction also needs
+    `workflow:execute` or `agent:execute` for its target, `table:read` on a
+    `table` trigger and `case:read` on a `case_trigger` trigger. There is no
+    delete tool: take a binding offline instead. The target cannot change;
+    add a new binding. A `schedule`, `webhook` or `case_trigger` trigger's
+    own workflow binding cannot change: take the trigger offline instead.
+    Their other bindings need the `trigger_targets` plan feature to go
+    online or get a new instruction, but not to go offline.
     """
     async with _triggers_service(
         workspace_id, "update trigger binding", "trigger:update"
@@ -7728,26 +7996,27 @@ async def update_trigger_binding(
             _coerce_uuid_arg(binding_id, "binding_id"),
             params,
         )
-        return await svc.read_binding(binding)
+        return _triggers_result(_TriggerBindingResult, await svc.read_binding(binding))
 
 
-@mcp.tool()
+def _workflow_tag_result(tag: object) -> _WorkflowTagResult:
+    return _WorkflowTagResult.model_validate(tag, from_attributes=True)
+
+
+@mcp.tool(annotations=_READ_ONLY)
 async def list_workflow_tags(
     workspace_id: uuid.UUID,
-    limit: int = config.TRACECAT__LIMIT_DEFAULT,
-    cursor: str | None = None,
-) -> MCPPaginatedResponse[TagRead]:
-    """List workflow tag definitions in a workspace.
-
-    Returns a JSON array of tag objects with `id`, `name`, `ref`, and `color`.
-    """
+    limit: _TriggersLimit = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: _TriggersCursor = None,
+) -> MCPPaginatedResponse[_WorkflowTagResult]:
+    """List the workspace's workflow tag definitions; use `list_tags_for_workflow` for one workflow's tags."""
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         async with TagsService.with_session(role=role) as svc:
             tags = await svc.list_tags()
             page = _paginate_items(
-                [_workflow_tag_payload(tag) for tag in tags],
+                [_workflow_tag_result(tag) for tag in tags],
                 tool_name="list_workflow_tags",
                 limit=_normalize_limit(
                     limit,
@@ -7764,27 +8033,27 @@ async def list_workflow_tags(
         raise ToolError(f"Failed to list workflow tags: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ADDITIVE)
 async def create_workflow_tag(
     workspace_id: uuid.UUID,
     name: str,
-    color: str | None = None,
-) -> TagRead:
-    """Create a workflow tag definition.
+    color: Annotated[
+        str | None, Field(description='Hex color such as `"#ff0000"`.')
+    ] = None,
+) -> _WorkflowTagResult:
+    """Create a workflow tag definition; attach it to workflows with `add_workflow_tag`.
 
-    Args:
-        workspace_id: The workspace ID.
-        name: Tag display name.
-        color: Optional hex color string such as `"#ff0000"`.
-
-    Returns JSON with the created tag's `id`, `name`, `ref`, and `color`.
+    Requires `tag:create`.
     """
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         async with TagsService.with_session(role=role) as svc:
             tag = await svc.create_tag(TagCreate(name=name, color=color))
-            return _workflow_tag_payload(tag)
+            return _workflow_tag_result(tag)
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except ValueError as e:
         raise ToolError(str(e)) from e
     except Exception as e:
@@ -7792,22 +8061,18 @@ async def create_workflow_tag(
         raise ToolError(f"Failed to create workflow tag: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def update_workflow_tag(
     workspace_id: uuid.UUID,
-    tag_id: str,
+    tag_id: _WorkflowTagRefArg,
     name: str | None = None,
-    color: str | None = None,
-) -> TagRead:
-    """Update a workflow tag definition.
+    color: Annotated[
+        str | None, Field(description='Hex color such as `"#ff0000"`.')
+    ] = None,
+) -> _WorkflowTagResult:
+    """Rename or recolor a workflow tag definition.
 
-    Args:
-        workspace_id: The workspace ID.
-        tag_id: Tag UUID from `list_workflow_tags`. Tag refs are also accepted.
-        name: Optional new tag name.
-        color: Optional new hex color string such as `"#ff0000"`.
-
-    Returns JSON with the updated tag's `id`, `name`, `ref`, and `color`.
+    Requires `tag:update`. Omitted arguments keep their saved values.
     """
 
     try:
@@ -7818,9 +8083,14 @@ async def update_workflow_tag(
                 tag,
                 _build_tag_update_params(name=name, color=color),
             )
-            return _workflow_tag_payload(updated)
+            return _workflow_tag_result(updated)
     except NoResultFound:
-        raise ToolError(f"Workflow tag {tag_id!r} not found") from None
+        raise ToolError(
+            f"Workflow tag {tag_id!r} not found. Find tags with `list_workflow_tags`."
+        ) from None
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except ValueError as e:
         raise ToolError(str(e)) from e
     except Exception as e:
@@ -7828,17 +8098,14 @@ async def update_workflow_tag(
         raise ToolError(f"Failed to update workflow tag: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_DESTRUCTIVE)
 async def delete_workflow_tag(
-    workspace_id: uuid.UUID, tag_id: str
+    workspace_id: uuid.UUID, tag_id: _WorkflowTagRefArg
 ) -> MCPMessageResponse:
-    """Delete a workflow tag definition.
+    """Delete a workflow tag definition, detaching it from every workflow.
 
-    Args:
-        workspace_id: The workspace ID.
-        tag_id: Tag UUID from `list_workflow_tags`. Tag refs are also accepted.
-
-    Returns a confirmation message.
+    Requires `tag:delete`. Use `remove_workflow_tag` to detach it from one
+    workflow only.
     """
 
     try:
@@ -7850,7 +8117,12 @@ async def delete_workflow_tag(
                 message=f"Workflow tag {tag_id} deleted successfully"
             )
     except NoResultFound:
-        raise ToolError(f"Workflow tag {tag_id!r} not found") from None
+        raise ToolError(
+            f"Workflow tag {tag_id!r} not found. Find tags with `list_workflow_tags`."
+        ) from None
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except ValueError as e:
         raise ToolError(str(e)) from e
     except Exception as e:
@@ -7858,17 +8130,14 @@ async def delete_workflow_tag(
         raise ToolError(f"Failed to delete workflow tag: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_tags_for_workflow(
     workspace_id: uuid.UUID,
     workflow_id: MCPWorkflowUUID,
-    limit: int = config.TRACECAT__LIMIT_DEFAULT,
-    cursor: str | None = None,
-) -> MCPPaginatedResponse[TagRead]:
-    """List tags attached to a workflow.
-
-    Returns a JSON array of tag objects with `id`, `name`, `ref`, and `color`.
-    """
+    limit: _TriggersLimit = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: _TriggersCursor = None,
+) -> MCPPaginatedResponse[_WorkflowTagResult]:
+    """List the tags attached to one workflow; use `list_workflow_tags` for every tag definition."""
 
     try:
         workflow_id = WorkflowUUID.new(workflow_id)
@@ -7876,7 +8145,7 @@ async def list_tags_for_workflow(
         async with WorkflowTagsService.with_session(role=role) as svc:
             tags = await svc.list_tags_for_workflow(workflow_id)
             page = _paginate_items(
-                [_workflow_tag_payload(tag) for tag in tags],
+                [_workflow_tag_result(tag) for tag in tags],
                 tool_name="list_tags_for_workflow",
                 limit=_normalize_limit(
                     limit,
@@ -7894,20 +8163,15 @@ async def list_tags_for_workflow(
         raise ToolError(f"Failed to list workflow tags for workflow: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def add_workflow_tag(
     workspace_id: uuid.UUID,
     workflow_id: MCPWorkflowUUID,
-    tag_id: uuid.UUID,
+    tag_id: _WorkflowTagIdArg,
 ) -> MCPMessageResponse:
-    """Attach an existing workflow tag definition to a workflow.
+    """Attach an existing workflow tag to a workflow; create the tag first with `create_workflow_tag`.
 
-    Args:
-        workspace_id: The workspace ID.
-        workflow_id: Workflow ID.
-        tag_id: Workflow tag UUID from `list_workflow_tags`.
-
-    Returns a confirmation message.
+    Requires `workflow:update`.
     """
 
     try:
@@ -7919,6 +8183,9 @@ async def add_workflow_tag(
             return MCPMessageResponse(
                 message=f"Workflow tag {tag_id} added to workflow {workflow_id}"
             )
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except ValueError as e:
         raise ToolError(str(e)) from e
     except Exception as e:
@@ -7926,20 +8193,15 @@ async def add_workflow_tag(
         raise ToolError(f"Failed to add workflow tag: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_DESTRUCTIVE)
 async def remove_workflow_tag(
     workspace_id: uuid.UUID,
     workflow_id: MCPWorkflowUUID,
-    tag_id: uuid.UUID,
+    tag_id: _WorkflowTagIdArg,
 ) -> MCPMessageResponse:
-    """Remove a workflow tag association from a workflow.
+    """Detach a workflow tag from one workflow; the tag definition stays.
 
-    Args:
-        workspace_id: The workspace ID.
-        workflow_id: Workflow ID.
-        tag_id: Workflow tag UUID from `list_workflow_tags`.
-
-    Returns a confirmation message.
+    Requires `workflow:update`. Re-attach with `add_workflow_tag`.
     """
 
     try:
@@ -7956,6 +8218,9 @@ async def remove_workflow_tag(
         raise ToolError(
             f"Workflow tag {tag_id!r} is not attached to workflow {workflow_id}"
         ) from None
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except ValueError as e:
         raise ToolError(str(e)) from e
     except Exception as e:

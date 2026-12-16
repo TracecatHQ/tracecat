@@ -130,7 +130,7 @@ Needs the `org:read` scope. There is no write tool: the platform sets limits.
 ## Webhook and case trigger tools
 
 - `get_webhook(workspace_id, workflow_id)`
-- `update_webhook(workspace_id, workflow_id, status=None, methods=None, entrypoint_ref=None, allowlisted_cidrs=None)`
+- `update_webhook(workspace_id, workflow_id, status=None, methods=None, entrypoint_ref=None, allowlisted_cidrs=None, include_headers=None)`
 - `get_case_trigger(workspace_id, workflow_id)`
 - `update_case_trigger(workspace_id, workflow_id, status=None, event_types=None, tag_filters=None)`
 
@@ -154,7 +154,8 @@ when it creates the form.
 - `update_form(workspace_id, workflow_id, status=None, config=None)`
 
 `update_form` creates the form if the workflow has none. `config` replaces the
-stored config whole. Submissions are not exposed over MCP.
+stored config whole. Submissions are not exposed over MCP. `list_forms` returns
+summaries; `get_form` adds the config, issues, URL, counts and timestamps.
 
 ## Trigger tools
 
@@ -189,7 +190,11 @@ ignoring every filter. Each binding returned by `list_triggers`, `get_trigger`,
 plain-language `health_reason` when the target cannot start (an unpublished or
 invalid workflow definition, or a deleted workflow or agent preset). Binding an
 unpublished workflow still succeeds and returns `health: "cannot_start"` with
-the warning in `health_reason`.
+the warning in `health_reason`. `list_event_sources` and `list_triggers` return
+summaries: `get_event_source` adds `endpoint_url`, `subscription_ref`,
+`provisioning_error` and timestamps, and `get_trigger` adds each binding's
+`trigger_id`, `instruction` and timestamps and the trigger's own timestamps.
+Results of these tools leave null fields out.
 Scopes: list and get tools need `trigger:read`; `create_event_source` and
 `create_trigger` need `trigger:create`; the update tools and
 `create_trigger_binding` need `trigger:update`. Anything that can make a target run also needs
@@ -200,7 +205,7 @@ instruction, or changing what an online trigger or source matches. Switching
 things off and renaming need only `trigger:update`, except for kinds written
 through their own resource (`schedule`, `webhook`, `case_trigger`), which also
 need that resource's update scope, and `table` triggers, which need
-`table:read` for any change. `endpoint_url` is null
+`table:read` for any change. `endpoint_url` is absent
 for callers without `trigger:update`.
 An `aws_sns` source config may carry `bucket` (a bucket name or ARN, stored as
 the name): the source then refuses events for any other bucket. Leave it out of
@@ -211,7 +216,7 @@ conditions remain the ownership controls.
 An `aws_sns_managed` source config holds `bucket`, `aws_account_id` and
 `region`: Tracecat creates an SNS topic in that region that only that bucket in
 that account can publish to, and subscribes it itself, so `endpoint_url` is
-always null. `provisioning_status` moves from `pending` to `ready` (or
+always absent. `provisioning_status` moves from `pending` to `ready` (or
 `failed`), and `config.topic_arn` is then the topic the bucket's owner points
 the bucket's S3 event notification at. `get_managed_sns_settings` says whether
 the deployment allows the kind and in which regions. The region cannot change;

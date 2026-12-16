@@ -161,6 +161,7 @@ from tracecat.exceptions import (
     TracecatValidationError,
 )
 from tracecat.expressions.common import ExprType
+from tracecat.forms.schemas import FormRead
 from tracecat.integrations.enums import (
     IntegrationStatus,
     MCPAuthType,
@@ -197,11 +198,14 @@ from tracecat.triggers.enums import (
     TriggerErrorCode,
     TriggerTargetType,
 )
+from tracecat.triggers.runs.schemas import TriggerRunOrigin, TriggerRunRead
 from tracecat.triggers.schemas import (
     AwsSnsManagedSourceConfig,
     LockedTriggerCount,
     ObjectStorageTriggerConfigRead,
+    TriggerBindingRead,
     TriggerListResponse,
+    TriggerRead,
 )
 from tracecat.validation.schemas import (
     ValidationDetail,
@@ -11895,6 +11899,37 @@ def _patch_forms(
     return service
 
 
+def _form_read(**overrides: Any) -> FormRead:
+    """A form as the forms service reads it for a builder."""
+    now = datetime.now(UTC)
+    values: dict[str, Any] = {
+        "id": uuid.uuid4(),
+        "workspace_id": uuid.uuid4(),
+        "workflow_id": str(uuid.uuid4()),
+        "workflow_title": "Laptop request",
+        "workflow_version": None,
+        "status": "online",
+        "config": {
+            "title": "Laptop request",
+            "layout": [{"field": "model", "widget": "cards"}],
+        },
+        "config_version": "v1",
+        "issues": [
+            {
+                "severity": "error",
+                "code": "unknown_field",
+                "message": "The workflow has no input named 'model'",
+                "loc": ["layout", 0, "field"],
+            }
+        ],
+        "url": "https://app.example.com/forms/abc",
+        "counts": None,
+        "created_at": now,
+        "updated_at": now,
+    }
+    return FormRead.model_validate(values | overrides)
+
+
 async def _call_form_tool(name: str, **arguments: Any) -> Any:
     return await _tool(getattr(mcp_server, name))(
         workspace_id=str(uuid.uuid4()), **(_FORM_TOOL_ARGUMENTS[name] | arguments)
@@ -11946,14 +11981,23 @@ async def test_form_tools_are_gated(
 async def test_get_form_returns_the_config_only_to_a_builder(
     monkeypatch: pytest.MonkeyPatch, scopes: frozenset[str], found: bool
 ) -> None:
-    form, read = object(), object()
+    form, read = object(), _form_read()
     get_form = AsyncMock(return_value=form)
     read_form = AsyncMock(return_value=read)
     _patch_forms(monkeypatch, scopes=scopes, get_form=get_form, read_form=read_form)
 
     if found:
-        assert await _call_form_tool("get_form") is read
+        result = await _call_form_tool("get_form")
         read_form.assert_awaited_once_with(form)
+        # Everything the form holds but the workspace the caller passed in.
+        assert result.model_dump(mode="json") == read.model_dump(
+            mode="json", exclude={"workspace_id"}, exclude_none=True
+        )
+        assert result.config == {
+            "title": "Laptop request",
+            "layout": [{"field": "model", "widget": "cards"}],
+        }
+        assert result.issues[0].loc == ["layout", 0, "field"]
     else:
         # Same answer as for no form: the caller learns nothing.
         with pytest.raises(ToolError, match="not found"):
@@ -11974,7 +12018,7 @@ async def test_get_form_returns_the_config_only_to_a_builder(
 async def test_update_form_upserts_and_needs_form_create_only_to_create(
     monkeypatch: pytest.MonkeyPatch, exists: bool, scopes: set[str]
 ) -> None:
-    workflow_id, form, read = uuid.uuid4(), object(), object()
+    workflow_id, form, read = uuid.uuid4(), object(), _form_read()
     upsert_form = AsyncMock(return_value=form)
     _patch_forms(
         monkeypatch,
@@ -11993,7 +12037,7 @@ async def test_update_form_upserts_and_needs_form_create_only_to_create(
             await call
         upsert_form.assert_not_awaited()
         return
-    assert await call is read
+    assert (await call).id == read.id
     upsert_form.assert_awaited_once_with(
         workflow_id,
         mcp_server.FormUpdate(status=mcp_server.FormStatus.ONLINE, config=config),
@@ -12136,6 +12180,48 @@ def _patch_triggers(
     monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
     monkeypatch.setattr(mcp_server.TriggersService, "with_session", _with_session)
     return service
+
+
+def _trigger_binding_read(
+    trigger_id: uuid.UUID, **overrides: Any
+) -> TriggerBindingRead:
+    """A workflow binding as the triggers service reads it."""
+    now = datetime.now(UTC)
+    values: dict[str, Any] = {
+        "id": uuid.uuid4(),
+        "trigger_id": trigger_id,
+        "target_type": TriggerTargetType.WORKFLOW,
+        "target_id": uuid.uuid4(),
+        "target_name": "Triage",
+        "instruction": None,
+        "status": "online",
+        "health": TriggerBindingHealth.OK,
+        "health_reason": None,
+        "created_at": now,
+        "updated_at": now,
+    }
+    return TriggerBindingRead.model_validate(values | overrides)
+
+
+def _trigger_read(trigger_id: uuid.UUID | None = None) -> TriggerRead:
+    """An object storage trigger with one binding, as the service reads it."""
+    now = datetime.now(UTC)
+    trigger_id = trigger_id or uuid.uuid4()
+    return TriggerRead(
+        id=trigger_id,
+        kind=mcp_server.TriggerKind.OBJECT_STORAGE,
+        name="Uploads",
+        status=mcp_server.TriggerStatus.ONLINE,
+        config=ObjectStorageTriggerConfigRead(
+            kind=mcp_server.TriggerKind.OBJECT_STORAGE,
+            source_id=uuid.uuid4(),
+            source_name="Bucket",
+            key_prefix="in/",
+        ),
+        bindings=[_trigger_binding_read(trigger_id)],
+        created_at=now,
+        updated_at=now,
+    )
 
 
 async def _call_trigger_tool(tool_name: str, /, **arguments: Any) -> Any:
@@ -12338,7 +12424,7 @@ async def test_event_source_tools_create_update_and_show_a_managed_sns_source(
     assert content["config"]["bucket"] == "uploads-bucket"
     assert content["config"].get("topic_arn") is None
     # Tracecat subscribes its own topic: there is no URL to hand out.
-    assert content["endpoint_url"] is None
+    assert "endpoint_url" not in content
     assert isinstance(saved[-1].config, AwsSnsManagedSourceConfig)
 
     updated = await mcp_server.mcp.call_tool(
@@ -12354,7 +12440,7 @@ async def test_event_source_tools_create_update_and_show_a_managed_sns_source(
     assert content is not None
     assert content["provisioning_status"] == "ready"
     assert content["config"]["topic_arn"] == _MANAGED_TOPIC_ARN
-    assert content["endpoint_url"] is None
+    assert "endpoint_url" not in content
     assert saved[-1].config.aws_account_id == "210987654321"
     assert len(saved) == 2
 
@@ -12428,7 +12514,9 @@ async def test_trigger_tools_leave_the_entitlement_to_the_service(
     result = await _call_trigger_tool("list_triggers", kind="schedule")
 
     assert result.items == []
-    assert result.locked == [hidden]
+    assert [item.model_dump() for item in result.locked] == [
+        {"kind": "object_storage", "count": 2, "entitlement": "object_triggers"}
+    ]
 
     denied = mcp_server.EntitlementRequired("object_triggers")
     _patch_triggers(
@@ -12442,7 +12530,7 @@ async def test_trigger_tools_leave_the_entitlement_to_the_service(
 async def test_create_trigger_accepts_a_schedule_config(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    trigger_id, read = uuid.uuid4(), object()
+    trigger_id, read = uuid.uuid4(), _trigger_read()
     create_trigger = AsyncMock(return_value=SimpleNamespace(id=trigger_id))
     _patch_triggers(
         monkeypatch,
@@ -12465,7 +12553,7 @@ async def test_create_trigger_accepts_a_schedule_config(
         "create_trigger", name="Nightly", config=config, status="online"
     )
 
-    assert result is read
+    assert result.id == read.id
     [call] = create_trigger.await_args_list
     params = call.args[0]
     assert params.name == "Nightly"
@@ -12481,7 +12569,7 @@ async def test_create_trigger_accepts_a_case_trigger_with_no_workflow(
 ) -> None:
     """A case trigger config without ``workflow_id`` reaches the service as a
     case trigger with no workflow of its own; the service checks the plan."""
-    trigger_id, read = uuid.uuid4(), object()
+    trigger_id, read = uuid.uuid4(), _trigger_read()
     create_trigger = AsyncMock(return_value=SimpleNamespace(id=trigger_id))
     _patch_triggers(
         monkeypatch,
@@ -12499,7 +12587,7 @@ async def test_create_trigger_accepts_a_case_trigger_with_no_workflow(
         "create_trigger", name="Case triage", config=config
     )
 
-    assert result is read
+    assert result.id == read.id
     [call] = create_trigger.await_args_list
     params = call.args[0]
     assert params.config.kind is mcp_server.TriggerKind.CASE_TRIGGER
@@ -12512,7 +12600,7 @@ async def test_create_trigger_accepts_a_case_trigger_with_no_workflow(
 async def test_trigger_tools_take_the_webhook_kind(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    trigger_id, read = uuid.uuid4(), object()
+    trigger_id, read = uuid.uuid4(), _trigger_read()
     create_trigger = AsyncMock(return_value=SimpleNamespace(id=trigger_id))
     page = TriggerListResponse(items=[])
     list_triggers = AsyncMock(return_value=page)
@@ -12539,7 +12627,7 @@ async def test_trigger_tools_take_the_webhook_kind(
     result = await _call_trigger_tool("create_trigger", name="Intake", config=config)
     await _call_trigger_tool("list_triggers", kind="webhook")
 
-    assert result is read
+    assert result.id == read.id
     [call] = create_trigger.await_args_list
     params = call.args[0]
     assert params.config.kind is mcp_server.TriggerKind.WEBHOOK
@@ -12557,7 +12645,7 @@ async def test_update_trigger_sets_webhook_wait_mode(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Wait mode travels in the webhook config; the service checks the plan."""
-    trigger_id, read = uuid.uuid4(), object()
+    trigger_id, read = uuid.uuid4(), _trigger_read()
     update_trigger = AsyncMock()
     _patch_triggers(
         monkeypatch,
@@ -12579,7 +12667,7 @@ async def test_update_trigger_sets_webhook_wait_mode(
         "update_trigger", trigger_id=str(trigger_id), config=config
     )
 
-    assert result is read
+    assert result.id == read.id
     [call] = update_trigger.await_args_list
     params = call.args[1]
     assert params.config.awaitable is False
@@ -12590,7 +12678,7 @@ async def test_update_trigger_sets_webhook_wait_mode(
 async def test_trigger_tools_take_the_case_trigger_kind(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    trigger_id, read = uuid.uuid4(), object()
+    trigger_id, read = uuid.uuid4(), _trigger_read()
     create_trigger = AsyncMock(return_value=SimpleNamespace(id=trigger_id))
     list_triggers = AsyncMock(return_value=TriggerListResponse(items=[]))
     _patch_triggers(
@@ -12616,7 +12704,7 @@ async def test_trigger_tools_take_the_case_trigger_kind(
     result = await _call_trigger_tool("create_trigger", name="Closed", config=config)
     await _call_trigger_tool("list_triggers", kind="case_trigger")
 
-    assert result is read
+    assert result.id == read.id
     [call] = create_trigger.await_args_list
     params = call.args[0]
     assert params.config.kind is mcp_server.TriggerKind.CASE_TRIGGER
@@ -12633,7 +12721,7 @@ async def test_trigger_tools_take_the_case_trigger_kind(
 async def test_trigger_tools_take_the_table_kind(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    trigger_id, read = uuid.uuid4(), object()
+    trigger_id, read = uuid.uuid4(), _trigger_read()
     create_trigger = AsyncMock(return_value=SimpleNamespace(id=trigger_id))
     list_triggers = AsyncMock(return_value=TriggerListResponse(items=[]))
     _patch_triggers(
@@ -12659,7 +12747,7 @@ async def test_trigger_tools_take_the_table_kind(
     result = await _call_trigger_tool("create_trigger", name="High", config=config)
     await _call_trigger_tool("list_triggers", kind="table")
 
-    assert result is read
+    assert result.id == read.id
     [call] = create_trigger.await_args_list
     params = call.args[0]
     assert params.config.kind is mcp_server.TriggerKind.TABLE
@@ -12761,7 +12849,7 @@ async def test_list_triggers_caps_search_as_the_route_does() -> None:
 async def test_update_trigger_builds_the_update_and_reads_it_back(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    trigger_id, read = uuid.uuid4(), object()
+    trigger_id, read = uuid.uuid4(), _trigger_read()
     update_trigger = AsyncMock()
     _patch_triggers(
         monkeypatch,
@@ -12773,7 +12861,7 @@ async def test_update_trigger_builds_the_update_and_reads_it_back(
         "update_trigger", trigger_id=str(trigger_id), status="offline"
     )
 
-    assert result is read
+    assert result.id == read.id
     update_trigger.assert_awaited_once_with(
         trigger_id,
         mcp_server.TriggerUpdate(status=mcp_server.TriggerStatus.OFFLINE),
@@ -12843,7 +12931,7 @@ async def test_schedule_targets_use_the_binding_tools(
         }
     ).target
     binding = SimpleNamespace(id=uuid.uuid4())
-    read = SimpleNamespace(id=binding.id)
+    read = _trigger_binding_read(trigger_id, id=binding.id)
     create_binding = AsyncMock(return_value=binding)
     _patch_triggers(
         monkeypatch,
@@ -12855,7 +12943,7 @@ async def test_schedule_targets_use_the_binding_tools(
         "create_trigger_binding", trigger_id=str(trigger_id), target=target
     )
 
-    assert result is read
+    assert result.id == binding.id
     create_binding.assert_awaited_once_with(
         trigger_id,
         mcp_server.TriggerBindingCreate(
@@ -12880,7 +12968,7 @@ async def test_trigger_tools_return_binding_health_and_bind_warning(
     now = datetime.now(UTC)
     trigger_id = uuid.uuid4()
     workflow_id = uuid.uuid4()
-    unhealthy = mcp_server.TriggerBindingRead(
+    unhealthy = TriggerBindingRead(
         id=uuid.uuid4(),
         trigger_id=trigger_id,
         target_type=TriggerTargetType.WORKFLOW,
@@ -12896,7 +12984,7 @@ async def test_trigger_tools_return_binding_health_and_bind_warning(
         created_at=now,
         updated_at=now,
     )
-    trigger = mcp_server.TriggerRead(
+    trigger = TriggerRead(
         id=trigger_id,
         kind=mcp_server.TriggerKind.OBJECT_STORAGE,
         name="Uploads",
@@ -12922,11 +13010,11 @@ async def test_trigger_tools_return_binding_health_and_bind_warning(
     )
 
     listed = await _call_trigger_tool("list_triggers")
-    assert listed.items[0].bindings[0].health is TriggerBindingHealth.CANNOT_START
+    assert listed.items[0].bindings[0].health == "cannot_start"
     assert listed.items[0].bindings[0].health_reason == unhealthy.health_reason
 
     fetched = await _call_trigger_tool("get_trigger", trigger_id=str(trigger_id))
-    assert fetched.bindings[0].health is TriggerBindingHealth.CANNOT_START
+    assert fetched.bindings[0].health == "cannot_start"
 
     target = mcp_server.TriggerBindingCreate.model_validate(
         {"target": {"type": "workflow", "workflow_id": str(workflow_id)}}
@@ -12934,7 +13022,7 @@ async def test_trigger_tools_return_binding_health_and_bind_warning(
     created = await _call_trigger_tool(
         "create_trigger_binding", trigger_id=str(trigger_id), target=target
     )
-    assert created.health is TriggerBindingHealth.CANNOT_START
+    assert created.health == "cannot_start"
     assert created.health_reason == unhealthy.health_reason
 
     updated = await _call_trigger_tool(
@@ -12943,7 +13031,7 @@ async def test_trigger_tools_return_binding_health_and_bind_warning(
         binding_id=str(unhealthy.id),
         status="online",
     )
-    assert updated.health is TriggerBindingHealth.CANNOT_START
+    assert updated.health == "cannot_start"
 
     tools = {tool.name: tool for tool in await mcp_server.mcp.list_tools()}
     for name in ("list_triggers", "get_trigger", "create_trigger_binding"):
@@ -12956,13 +13044,13 @@ async def test_trigger_run_tools_read_through_the_runs_service(
 ) -> None:
     service = _patch_triggers(monkeypatch, session=object())
     trigger_id = uuid.uuid4()
-    run = mcp_server.TriggerRunRead(
+    run = TriggerRunRead(
         target_type=TriggerTargetType.WORKFLOW,
         wf_exec_id="wf_x/exec_y",
         status="COMPLETED",
         start_time=datetime.now(UTC),
     )
-    origin = mcp_server.TriggerRunOrigin(
+    origin = TriggerRunOrigin(
         trigger_id=trigger_id,
         name="Firewall queue",
         kind="event_queue",
@@ -13008,7 +13096,10 @@ async def test_trigger_run_tools_read_through_the_runs_service(
     )
     found = await _call_trigger_tool("get_trigger_run_origin")
 
-    assert (page.items, page.next_cursor, page.has_more) == ([run], "n", True)
+    assert (page.next_cursor, page.has_more) == ("n", True)
+    assert [item.model_dump() for item in page.items] == [
+        run.model_dump(mode="json", exclude_none=True) | {"start_time": run.start_time}
+    ]
     [call] = runs.list_runs.await_args_list
     assert call.args[0] == trigger_id
     assert (call.args[1].limit, call.args[1].cursor) == (5, "c")
@@ -13018,10 +13109,171 @@ async def test_trigger_run_tools_read_through_the_runs_service(
         "target_type": mcp_server.TriggerTargetType.WORKFLOW,
     }
     assert stopped.items == []
-    assert found is origin
+    assert found.model_dump() == {
+        "trigger_id": trigger_id,
+        "name": "Firewall queue",
+        "kind": "event_queue",
+        "deleted": False,
+    }
     runs.run_origin.assert_awaited_once_with(wf_exec_id="wf_x/exec_y", session_id=None)
     # Same session and role as the trigger tools' checks.
     assert built == [(service.session, service.role)] * 3
+
+
+_TRIGGER_DOMAIN_ANNOTATIONS: dict[str, str] = {
+    "get_webhook": "_READ_ONLY",
+    "update_webhook": "_IDEMPOTENT",
+    "get_case_trigger": "_READ_ONLY",
+    "update_case_trigger": "_IDEMPOTENT",
+    "list_forms": "_READ_ONLY",
+    "get_form": "_READ_ONLY",
+    "update_form": "_IDEMPOTENT",
+    "list_event_sources": "_READ_ONLY",
+    "get_event_source": "_READ_ONLY",
+    "get_managed_sns_settings": "_READ_ONLY",
+    "create_event_source": "_ADDITIVE",
+    "update_event_source": "_IDEMPOTENT",
+    "list_triggers": "_READ_ONLY",
+    "get_trigger": "_READ_ONLY",
+    "list_trigger_runs": "_READ_ONLY",
+    "list_trigger_stopped_events": "_READ_ONLY",
+    "get_trigger_run_origin": "_READ_ONLY",
+    "create_trigger": "_ADDITIVE",
+    "update_trigger": "_IDEMPOTENT",
+    "create_trigger_binding": "_ADDITIVE",
+    "update_trigger_binding": "_IDEMPOTENT",
+    "list_workflow_tags": "_READ_ONLY",
+    "create_workflow_tag": "_ADDITIVE",
+    "update_workflow_tag": "_IDEMPOTENT",
+    "delete_workflow_tag": "_DESTRUCTIVE",
+    "list_tags_for_workflow": "_READ_ONLY",
+    "add_workflow_tag": "_IDEMPOTENT",
+    "remove_workflow_tag": "_DESTRUCTIVE",
+}
+
+
+@pytest.mark.anyio
+async def test_trigger_domain_tools_are_annotated_and_lean() -> None:
+    tools = {tool.name: tool for tool in await mcp_server.mcp.list_tools()}
+
+    for name, preset in _TRIGGER_DOMAIN_ANNOTATIONS.items():
+        tool = tools[name]
+        assert tool.annotations == getattr(mcp_server, preset), name
+        # Parameters are described in the schema, not in an `Args:` block.
+        assert "Args:" not in (tool.description or ""), name
+        assert tool.output_schema is not None, name
+        # Backend read models (and their nested definitions) stay out.
+        assert len(json.dumps(tool.output_schema)) < 2000, name
+
+
+@pytest.mark.anyio
+async def test_trigger_config_schemas_name_every_backend_field() -> None:
+    """The hand-written config schemas offer what the backend models accept."""
+    from pydantic import TypeAdapter
+
+    from tracecat.triggers.schemas import (
+        BindingTarget,
+        EventSourceConfig,
+        TriggerConfig,
+    )
+
+    def backend(model: Any, key: str) -> dict[str, tuple[set[str], set[str]]]:
+        defs = TypeAdapter(model).json_schema()["$defs"]
+        return {
+            schema["properties"][key]["const"]: (
+                set(schema["properties"]),
+                set(schema.get("required", [])),
+            )
+            for schema in defs.values()
+            if "const" in schema.get("properties", {}).get(key, {})
+        }
+
+    def declared(schema: dict[str, Any], key: str) -> dict[str, Any]:
+        return {
+            branch["properties"][key]["const"]: (
+                set(branch["properties"]),
+                set(branch["required"]),
+            )
+            for branch in schema["oneOf"]
+        }
+
+    tools = {tool.name: tool for tool in await mcp_server.mcp.list_tools()}
+
+    def parameter(tool_name: str, name: str) -> dict[str, Any]:
+        return tools[tool_name].parameters["properties"][name]
+
+    assert declared(parameter("create_trigger", "config"), "kind") == backend(
+        TriggerConfig, "kind"
+    )
+    assert declared(parameter("create_event_source", "config"), "kind") == backend(
+        EventSourceConfig, "kind"
+    )
+    assert declared(parameter("create_trigger_binding", "target"), "type") == backend(
+        BindingTarget, "type"
+    )
+
+
+@pytest.mark.anyio
+async def test_trigger_lists_are_summaries_and_get_has_the_rest(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    trigger = _trigger_read()
+    binding = trigger.bindings[0].model_copy(update={"instruction": "Triage it"})
+    trigger = trigger.model_copy(update={"bindings": [binding]})
+    _patch_triggers(
+        monkeypatch,
+        list_triggers=AsyncMock(return_value=TriggerListResponse(items=[trigger])),
+        get_trigger=AsyncMock(return_value=trigger),
+    )
+
+    listed = (await _call_trigger_tool("list_triggers")).model_dump(mode="json")
+    fetched = (
+        await _call_trigger_tool("get_trigger", trigger_id=str(trigger.id))
+    ).model_dump(mode="json")
+
+    # get_trigger returns everything the service read, nulls left out.
+    assert fetched == trigger.model_dump(mode="json", exclude_none=True)
+    [summary] = listed["items"]
+    assert summary["config"] == fetched["config"]
+    assert summary["config"]["source_name"] == "Bucket"
+    assert set(fetched) - set(summary) == {"created_at", "updated_at"}
+    assert set(fetched["bindings"][0]) - set(summary["bindings"][0]) == {
+        "trigger_id",
+        "instruction",
+        "created_at",
+        "updated_at",
+    }
+    assert summary["bindings"][0]["target_id"] == str(binding.target_id)
+
+
+@pytest.mark.anyio
+async def test_update_webhook_sets_include_headers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    role = SimpleNamespace(workspace_id=uuid.uuid4())
+
+    async def _resolve(_workspace_id: Any) -> tuple[uuid.UUID, SimpleNamespace]:
+        return role.workspace_id, role
+
+    @contextlib.asynccontextmanager
+    async def _session() -> AsyncIterator[object]:
+        yield object()
+
+    update_webhook = AsyncMock()
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(mcp_server, "get_async_session_context_manager", _session)
+    monkeypatch.setattr(mcp_server.webhook_service, "update_webhook", update_webhook)
+
+    await _tool(mcp_server.update_webhook)(
+        workspace_id=str(role.workspace_id),
+        workflow_id=str(uuid.uuid4()),
+        include_headers=True,
+    )
+
+    [call] = update_webhook.await_args_list
+    params = call.kwargs["params"]
+    # Only the argument passed is set, so nothing else is overwritten.
+    assert params.model_dump(exclude_unset=True) == {"include_headers": True}
 
 
 @pytest.mark.anyio
