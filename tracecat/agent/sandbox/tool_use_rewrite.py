@@ -8,14 +8,20 @@ rewriters to ``/v1/messages`` responses on their way back into the sandbox.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import orjson
 
 from tracecat.agent.common.tool_inputs import READ_TOOL_NAME, sanitize_read_tool_input
-from tracecat.agent.sandbox.sse import SSEFrameBuffer, sse_data
+from tracecat.agent.sandbox.sse import SSEFrameBuffer, may_carry, sse_data
 
 MESSAGES_PATH = "/v1/messages"
+# The event types the rewriter acts on while no Read block is held. Any other
+# frame, such as a text delta, is forwarded without parsing its JSON.
+_OBSERVED_EVENT = re.compile(
+    rb'"(?:content_block_start|content_block_stop|error|message_stop)"'
+)
 
 
 def _sanitize_tool_use_block(block: dict[str, Any]) -> dict[str, Any] | None:
@@ -130,6 +136,8 @@ class ToolUseStreamRewriter:
 
     def _handle_event(self, event: bytes) -> bytes:
         self.event_count += 1
+        if not self._pending and not may_carry(event, _OBSERVED_EVENT):
+            return event
         payload = sse_data(event)
         if payload is None:
             # Comments and pings carry no block index; forward them as-is.

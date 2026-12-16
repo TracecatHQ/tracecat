@@ -52,6 +52,17 @@ class SSEFrameBuffer:
         return pending
 
 
+def may_carry(frame: bytes, pattern: re.Pattern[bytes]) -> bool:
+    """Whether ``frame``'s JSON may hold a string that ``pattern`` matches.
+
+    A JSON string holds no raw line break, so it stays whole in the frame's
+    bytes even when the data spans several ``data:`` lines; only a ``\\u``
+    escape spells the same string with other bytes, so a frame with one always
+    may carry it. A frame this rejects parses to nothing ``pattern`` finds.
+    """
+    return b"\\u" in frame or pattern.search(frame) is not None
+
+
 def sse_data(event: bytes) -> dict[str, Any] | None:
     """Parse the JSON ``data:`` payload of one SSE frame, if it has one."""
     data_lines = [

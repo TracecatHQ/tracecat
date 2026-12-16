@@ -17,7 +17,7 @@ from tracecat.agent.metrics import (
 )
 from tracecat.agent.preset.types import AgentPresetVersionRef
 from tracecat.agent.sandbox.shim_entrypoint import LLM_MAX_BODY_SIZE
-from tracecat.agent.sandbox.sse import SSEFrameBuffer, sse_data
+from tracecat.agent.sandbox.sse import SSEFrameBuffer, may_carry, sse_data
 from tracecat.agent.sandbox.tool_use_rewrite import MESSAGES_PATH
 from tracecat.agent.tokens import LLMTokenClaims, verify_llm_token
 from tracecat.agent.usage.parsers import (
@@ -130,7 +130,7 @@ class LLMUsageMeter:
         return _USAGE_PARSERS[self._route_path](self._usage)
 
     def _observe_frame(self, frame: bytes) -> None:
-        if not _METERED_FRAME.search(frame):
+        if not may_carry(frame, _METERED_FRAME):
             return
         if (payload := sse_data(frame)) is not None:
             self._observe_event(payload)
