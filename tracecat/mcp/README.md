@@ -612,8 +612,8 @@ secrets, OAuth integrations and variables in the `default` environment.
 
 ## Integration and agent tools
 
-- `list_mcp_integrations(workspace_id, search=None)` — lists attachable workspace MCP integrations (filterable by `search`, no truncation cap)
-- `list_oauth_providers(workspace_id, search=None, configured_only=False)` — lists workspace OAuth providers and connection status (filterable by `search` and `configured_only`, no truncation cap)
+- `list_mcp_integrations(workspace_id, search=None)` — lists attachable workspace MCP integrations (filterable by `search`, no truncation cap); needs `integration:read`
+- `list_oauth_providers(workspace_id, search=None, configured_only=False)` — lists workspace OAuth providers and connection status (filterable by `search` and `configured_only`, no truncation cap); needs `integration:read`
 - `list_agent_models(workspace_id, provider=None, search=None)` — returns the workspace's enabled LLM models (`model_provider`, `model_name`, `is_default`, `reasoning_levels`, `default_reasoning_level`, `context_window_warning`, `lifecycle`), `default_model`, `has_org_default`, and `workspace_subset_disabled`; needs `agent:read`
 - `list_skills(workspace_id, limit=20, cursor=None)`
 - `list_skill_tree(workspace_id, path="/", depth=1, include_skills=True, limit=20, cursor=None)`

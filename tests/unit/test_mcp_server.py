@@ -8820,7 +8820,13 @@ async def test_list_mcp_integrations_and_oauth_providers(
 ) -> None:
     workspace_id = uuid.uuid4()
     current_user_id = uuid.uuid4()
-    role = SimpleNamespace(workspace_id=workspace_id, user_id=current_user_id)
+    role = Role(
+        type="user",
+        user_id=current_user_id,
+        service_id="tracecat-mcp",
+        workspace_id=workspace_id,
+        scopes=frozenset({"integration:read"}),
+    )
     # An authorization_code integration connected by another workspace member.
     # Public MCP must report workspace-level status, not the caller's own row.
     other_user_integration = SimpleNamespace(
@@ -8856,7 +8862,7 @@ async def test_list_mcp_integrations_and_oauth_providers(
         grant_type=OAuthGrantType.CLIENT_CREDENTIALS,
     )
 
-    async def _resolve(_workspace_id: str) -> tuple[uuid.UUID, SimpleNamespace]:
+    async def _resolve(_workspace_id: str) -> tuple[uuid.UUID, Role]:
         return workspace_id, role
 
     class _SlackProvider:
@@ -8921,6 +8927,31 @@ async def test_list_mcp_integrations_and_oauth_providers(
         )
     )
     assert [p["provider_id"] for p in oauth_searched] == ["custom-crm"]
+
+
+@pytest.mark.anyio
+async def test_integration_listing_tools_require_integration_read_scope(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = uuid.uuid4()
+    role = Role(
+        type="user",
+        user_id=uuid.uuid4(),
+        service_id="tracecat-mcp",
+        workspace_id=workspace_id,
+        scopes=frozenset(),
+    )
+
+    async def _resolve(_workspace_id: Any) -> tuple[uuid.UUID, Role]:
+        return workspace_id, role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+
+    with pytest.raises(ToolError, match="Missing required scope: integration:read"):
+        await _tool(mcp_server.list_mcp_integrations)(workspace_id=str(workspace_id))
+
+    with pytest.raises(ToolError, match="Missing required scope: integration:read"):
+        await _tool(mcp_server.list_oauth_providers)(workspace_id=str(workspace_id))
 
 
 @pytest.mark.parametrize("reauth_first", [False, True])

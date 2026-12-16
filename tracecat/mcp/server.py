@@ -13528,10 +13528,14 @@ async def list_mcp_integrations(
         ),
     ] = None,
 ) -> list[IntegrationMCPItem]:
-    """List workspace MCP integrations attachable to agent presets via `mcp_integration_ids`."""
+    """List workspace MCP integrations attachable to agent presets via `mcp_integration_ids`.
+
+    Requires `integration:read`.
+    """
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "integration:read")
         items = await _list_mcp_integrations(role)
         if search is not None:
             search_norm = search.strip().lower()
@@ -13549,6 +13553,9 @@ async def list_mcp_integrations(
         return items
     except ToolError:
         raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except ValueError as e:
         raise ToolError(str(e)) from e
     except Exception as e:
@@ -13578,10 +13585,14 @@ async def list_oauth_providers(
         ),
     ] = False,
 ) -> list[OAuthProviderInventoryItem]:
-    """List workspace OAuth providers and their connection status."""
+    """List workspace OAuth providers and their connection status.
+
+    Requires `integration:read`.
+    """
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "integration:read")
         items = await _list_oauth_providers(role)
         if configured_only:
             items = [
@@ -13605,6 +13616,9 @@ async def list_oauth_providers(
         return items
     except ToolError:
         raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except ValueError as e:
         raise ToolError(str(e)) from e
     except Exception as e:
