@@ -4185,7 +4185,36 @@ async def test_list_secrets_metadata_returns_keys_not_values(monkeypatch):
     )
     payload = _payload(result)
     assert payload["items"][0]["keys"] == ["API_KEY"]
+    assert payload["items"][0]["type"] == "custom"
+    assert payload["items"][0]["tags"] == {"team": "soc"}
+    assert "super-secret-value" not in json.dumps(payload)
     assert payload["has_more"] is False
+
+
+@pytest.mark.anyio
+async def test_get_secret_metadata_missing_secret_names_the_next_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def _resolve(_workspace_id: Any) -> tuple[uuid.UUID, Any]:
+        return uuid.uuid4(), SimpleNamespace(scopes=frozenset({"secret:read"}))
+
+    secret_service = SimpleNamespace(
+        read_secret_by_name=AsyncMock(side_effect=TracecatNotFoundError("missing"))
+    )
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.SecretsService,
+        "with_session",
+        lambda role: _AsyncContext(secret_service),
+    )
+
+    with pytest.raises(
+        ToolError,
+        match="'slack' not found in environment 'prod'.*list_secrets_metadata",
+    ):
+        await _tool(mcp_server.get_secret_metadata)(
+            workspace_id=str(uuid.uuid4()), secret_name="slack", environment="prod"
+        )
 
 
 @pytest.mark.anyio
@@ -8899,6 +8928,8 @@ async def test_list_mcp_integrations_and_oauth_providers(
     assert len(mcp_items) == 1
     assert mcp_items[0]["id"] == str(mcp_integration_id)
     assert mcp_items[0]["slug"] == "github-mcp"
+    assert mcp_items[0]["auth_type"] == MCPAuthType.NONE.value
+    assert mcp_items[0]["timeout"] == 30
 
     mcp_filtered = _payload(
         await _tool(mcp_server.list_mcp_integrations)(
@@ -8913,6 +8944,8 @@ async def test_list_mcp_integrations_and_oauth_providers(
     assert [p["provider_id"] for p in oauth_items] == ["slack", "custom-crm"]
     assert oauth_items[0]["integration_status"] == "connected"
     assert oauth_items[1]["integration_status"] == "not_configured"
+    assert oauth_items[0]["grant_type"] == "authorization_code"
+    assert oauth_items[1]["grant_type"] == "client_credentials"
 
     oauth_configured = _payload(
         await _tool(mcp_server.list_oauth_providers)(
@@ -13284,6 +13317,7 @@ async def test_create_variable_returns_created_variable(monkeypatch):
     assert payload["keys"] == ["index", "url"]
     assert payload["values"]["index"] == "main"
     assert payload["environment"] == "default"
+    assert payload["tags"] is None
     assert len(calls["create"]) == 1
     assert calls["create"][0].description == "Splunk config"
 
@@ -13538,12 +13572,135 @@ async def test_get_variable_audits_the_read(
     )
 
     assert payload["keys"] == ["url"]
+    assert payload["values"] == {"url": "https://splunk.example.com"}
+    assert "tags" in payload
     create_event.assert_awaited_once_with(
         resource_type="workspace_variable",
         action="read",
         resource_id=variable.id,
         data={"variable_name": "splunk", "key_names": ["url"]},
     )
+
+
+@pytest.mark.anyio
+async def test_get_variable_reports_missing_variable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def _resolve(_workspace_id: Any) -> tuple[uuid.UUID, Any]:
+        return uuid.uuid4(), SimpleNamespace(scopes=frozenset({"variable:read"}))
+
+    service = SimpleNamespace(
+        read_variable_by_name=AsyncMock(side_effect=TracecatNotFoundError("missing"))
+    )
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.VariablesService,
+        "with_session",
+        lambda role: _AsyncContext(service),
+    )
+
+    with pytest.raises(
+        ToolError, match="'missing' not found in environment 'default'.*list_variables"
+    ):
+        await _tool(mcp_server.get_variable)(
+            workspace_id=str(uuid.uuid4()), variable_name="missing"
+        )
+
+
+@pytest.mark.anyio
+async def test_update_variable_returns_tags(monkeypatch: pytest.MonkeyPatch) -> None:
+    _patch_variables_service(
+        monkeypatch,
+        scopes=frozenset({"variable:update"}),
+        existing=_variable_stub(),
+    )
+
+    payload = _payload(
+        await _tool(mcp_server.update_variable)(
+            workspace_id=str(uuid.uuid4()),
+            variable_name="splunk",
+            tags={"team": "soc"},
+        )
+    )
+
+    assert payload["tags"] == {"team": "soc"}
+
+
+_CONFIGURATION_TOOL_ANNOTATIONS = {
+    "list_variables": "_READ_ONLY",
+    "get_variable": "_READ_ONLY",
+    "create_variable": "_ADDITIVE",
+    "update_variable": "_IDEMPOTENT",
+    "delete_variable": "_DESTRUCTIVE",
+    "list_secrets_metadata": "_READ_ONLY",
+    "get_secret_metadata": "_READ_ONLY",
+    "list_mcp_integrations": "_READ_ONLY",
+    "list_oauth_providers": "_READ_ONLY",
+    "get_content_pack_status": "_READ_ONLY",
+    "install_content_pack": "_IDEMPOTENT",
+    "test_content_pack_connection": "_EXECUTES",
+    "list_tunnels": "_READ_ONLY",
+    "get_tunnel_status": "_READ_ONLY",
+    "create_native_tunnel": "_ADDITIVE",
+    "issue_tunnel_enroll_code": "_DESTRUCTIVE",
+}
+
+
+@pytest.mark.anyio
+async def test_configuration_tools_annotations_and_lean_schemas() -> None:
+    tools = {
+        tool.name: tool.to_mcp_tool() for tool in await mcp_server.mcp.list_tools()
+    }
+
+    for name, preset in _CONFIGURATION_TOOL_ANNOTATIONS.items():
+        tool = tools[name]
+        assert tool.annotations == getattr(mcp_server, preset), name
+        assert "Args:" not in (tool.description or ""), name
+        size = (
+            len(tool.description or "")
+            + len(json.dumps(tool.input_schema))
+            + len(json.dumps(tool.output_schema))
+        )
+        # get_content_pack_status names the keys of its free-form lists.
+        assert size <= (4000 if name == "get_content_pack_status" else 3500), name
+
+    def _output_props(name: str) -> dict[str, Any]:
+        schema = tools[name].output_schema
+        assert schema is not None, name
+        return schema["properties"]
+
+    # Echoes of the caller's own arguments are not declared in the results.
+    tunnel_item = _output_props("list_tunnels")["items"]["items"]
+    assert "workspace_id" not in tunnel_item["properties"]
+    assert set(tunnel_item["properties"]) >= {
+        "id",
+        "name",
+        "provider",
+        "endpoint",
+        "client_id",
+        "allowed_targets",
+        "enabled",
+        "has_gateway_key",
+        "managed",
+    }
+    for name in ("get_tunnel_status", "issue_tunnel_enroll_code"):
+        assert "tunnel_id" not in _output_props(name), name
+    assert "connection_id" not in _output_props("test_content_pack_connection")
+    assert set(_output_props("install_content_pack")) == {
+        "version",
+        "install",
+    }
+    assert set(_output_props("get_content_pack_status")) == {
+        "version",
+        "categories",
+        "connections",
+        "skills",
+        "agents",
+        "workflows",
+        "tables",
+        "model",
+        "install",
+    }
 
 
 def test_workflow_artifact_redis_uses_resolved_url(
@@ -14896,6 +15053,49 @@ async def test_get_content_pack_status_returns_agents(
         "tc-identity-agent",
     }
     assert not any(agent["ready"] for agent in payload["agents"])
+    # The free-form lists still carry every field of the backend status.
+    expected = _content_pack_status().model_dump(mode="json")
+    assert payload == expected
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("fixture_content_pack_dir")
+async def test_install_content_pack_returns_install_status(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    role = _content_pack_role(
+        {
+            "agent:create",
+            "agent:update",
+            "table:create",
+            "table:update",
+            "workflow:create",
+            "workflow:update",
+            "schedule:create",
+            "schedule:update",
+        }
+    )
+    service = _ContentPackService()
+
+    async def _resolve(_workspace_id: Any) -> tuple[uuid.UUID, Role]:
+        return cast(uuid.UUID, role.workspace_id), role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.ContentPackService,
+        "with_session",
+        lambda role: _AsyncContext(service),
+    )
+
+    payload = _payload(
+        await _tool(mcp_server.install_content_pack)(
+            workspace_id=str(role.workspace_id)
+        )
+    )
+
+    assert service.installed
+    status = _content_pack_status().model_dump(mode="json")
+    assert payload == {"version": status["version"], "install": status["install"]}
 
 
 @pytest.mark.anyio
@@ -15229,9 +15429,16 @@ async def test_test_content_pack_connection_enforces_scopes_and_forwards_to_serv
             persist=False,
         )
     )
-    assert result_payload["connection_id"] == "okta"
+    assert set(result_payload) == {
+        "outcome",
+        "definitive_auth_failure",
+        "http_status",
+        "message",
+        "tested_at",
+    }
     assert result_payload["outcome"] == "ok"
     assert result_payload["http_status"] == 200
+    assert result_payload["message"] == "Connected to Okta (HTTP 200)."
     assert len(recorded) == 1
     assert recorded[0][0] == "okta"
     assert recorded[0][1] == ConnectionTestRequest(auth_id="api_token", persist=False)
@@ -16081,6 +16288,11 @@ async def test_list_tunnels_returns_a_page(monkeypatch: pytest.MonkeyPatch) -> N
 
     assert [item.id for item in page.items] == [tunnel.id]
     assert page.items[0].provider == "native"
+    item = page.items[0].model_dump(mode="json")
+    expected = TunnelRead.from_database(tunnel).model_dump(mode="json")
+    assert expected.pop("workspace_id") == str(workspace_id)
+    assert item == expected
+    assert page.next_cursor == "next"
     assert page.has_more is True
     assert service.list_tunnels.await_args.args[0].limit == 5
 
@@ -16130,7 +16342,14 @@ async def test_create_native_tunnel_returns_the_enrollment(
         allowed_targets=[{"host": "Splunk.Internal.", "ports": [8089]}],
     )
 
-    assert result == created
+    assert result.tunnel.id == tunnel.id
+    assert result.tunnel.allowed_targets[0].model_dump() == {
+        "host": "splunk.internal",
+        "ports": [8089],
+    }
+    expected_enrollment = created.enrollment.model_dump()
+    assert expected_enrollment.pop("tunnel_id") == tunnel.id
+    assert result.enrollment.model_dump() == expected_enrollment
     params = service.create_native_tunnel.await_args.args[0]
     assert params.name == "onprem-splunk"
     assert params.allowed_targets[0].host == "splunk.internal"
@@ -16181,8 +16400,14 @@ async def test_issue_tunnel_enroll_code_and_status(
         workspace_id=workspace_id, tunnel_id=tunnel.id
     )
 
-    assert issued == enrollment
-    assert read == status
+    expected_enrollment = enrollment.model_dump()
+    assert expected_enrollment.pop("tunnel_id") == tunnel.id
+    assert issued.model_dump() == expected_enrollment
+    assert read.model_dump() == {
+        "managed": True,
+        "site_online": True,
+        "gateway_ready": None,
+    }
     service.issue_enroll_code.assert_awaited_once_with(tunnel)
     service.get_tunnel_status.assert_awaited_once_with(tunnel)
 

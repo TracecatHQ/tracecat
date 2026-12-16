@@ -67,10 +67,9 @@ from tracecat_ee.tunnels.gateways import TunnelGatewayUnavailableError
 from tracecat_ee.tunnels.pangolin import PangolinError
 from tracecat_ee.tunnels.schemas import (
     NativeTunnelCreate,
-    NativeTunnelCreated,
     NativeTunnelEnrollment,
+    TunnelProvider,
     TunnelRead,
-    TunnelStatusRead,
     TunnelTarget,
 )
 from tracecat_ee.tunnels.service import TunnelsService
@@ -248,9 +247,12 @@ from tracecat.change_sets.schemas import OverrideListRead, OverrideRecord
 from tracecat.change_sets.types import OverrideExportCutOff, OverrideFilters
 from tracecat.chat.schemas import BasicChatRequest
 from tracecat.content_pack.schemas import (
-    ConnectionTestRead,
+    CategoryRead,
+    ConnectionTestOutcome,
     ConnectionTestRequest,
     ContentPackRead,
+    InstallStatusRead,
+    ModelStatusRead,
 )
 from tracecat.content_pack.service import (
     ContentPackDisabledError,
@@ -294,7 +296,11 @@ from tracecat.identifiers.workflow import (
     WorkflowUUID,
     exec_id_to_parts,
 )
-from tracecat.integrations.enums import IntegrationStatus, OAuthGrantType
+from tracecat.integrations.enums import (
+    IntegrationStatus,
+    MCPAuthType,
+    OAuthGrantType,
+)
 from tracecat.integrations.providers import all_providers
 from tracecat.integrations.service import IntegrationService
 from tracecat.logger import logger
@@ -399,6 +405,7 @@ from tracecat.response_actions.schemas import (
 )
 from tracecat.response_actions.service import ResponseActionsService
 from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
+from tracecat.secrets.enums import SecretType
 from tracecat.secrets.service import SecretsService, secret_key_names
 from tracecat.storage import blob
 from tracecat.storage.object import (
@@ -773,7 +780,7 @@ async def _list_mcp_integrations(role: Role) -> list[IntegrationMCPItem]:
             slug=integration.slug,
             description=integration.description,
             server_type=integration.server_type,
-            auth_type=integration.auth_type.value,
+            auth_type=integration.auth_type,
             oauth_integration_id=integration.oauth_integration_id,
             tunnel_id=integration.tunnel_id,
             timeout=integration.timeout,
@@ -815,13 +822,13 @@ async def _list_oauth_providers(role: Role) -> list[OAuthProviderInventoryItem]:
                     provider_id=provider_impl.id,
                     name=metadata.name,
                     description=metadata.description,
-                    grant_type=provider_impl.grant_type.value,
+                    grant_type=provider_impl.grant_type,
                     enabled=metadata.enabled,
                     requires_config=metadata.requires_config,
                     integration_status=(
-                        integration.status.value
+                        integration.status
                         if integration
-                        else IntegrationStatus.NOT_CONFIGURED.value
+                        else IntegrationStatus.NOT_CONFIGURED
                     ),
                 )
             )
@@ -835,13 +842,13 @@ async def _list_oauth_providers(role: Role) -> list[OAuthProviderInventoryItem]:
                     provider_id=custom_provider.provider_id,
                     name=custom_provider.name,
                     description=custom_provider.description or "Custom OAuth provider",
-                    grant_type=custom_provider.grant_type.value,
+                    grant_type=custom_provider.grant_type,
                     enabled=True,
                     requires_config=True,
                     integration_status=(
-                        integration.status.value
+                        integration.status
                         if integration
-                        else IntegrationStatus.NOT_CONFIGURED.value
+                        else IntegrationStatus.NOT_CONFIGURED
                     ),
                 )
             )
@@ -1590,6 +1597,7 @@ class VariableResponse(VariableSummaryResponse):
     """Workspace variable response including values."""
 
     values: dict[str, Any]
+    tags: dict[str, str] | None = Field(default=None)
 
 
 class SecretMetadataResponse(BaseModel):
@@ -1597,7 +1605,7 @@ class SecretMetadataResponse(BaseModel):
 
     id: uuid.UUID
     name: str
-    type: str
+    type: SecretType
     environment: str
     keys: list[str]
     tags: dict[str, str] | None = None
@@ -1647,7 +1655,7 @@ class IntegrationMCPItem(BaseModel):
     slug: str
     description: str | None = Field(default=None)
     server_type: str
-    auth_type: str
+    auth_type: MCPAuthType
     oauth_integration_id: uuid.UUID | None = Field(default=None)
     tunnel_id: uuid.UUID | None = Field(default=None)
     timeout: float | None = Field(default=None)
@@ -1659,10 +1667,10 @@ class OAuthProviderInventoryItem(BaseModel):
     provider_id: str
     name: str
     description: str | None = Field(default=None)
-    grant_type: str
+    grant_type: OAuthGrantType
     enabled: bool
     requires_config: bool
-    integration_status: str
+    integration_status: IntegrationStatus
 
 
 class AgentPresetWithChannelToolsRead(AgentPresetRead):
@@ -13093,14 +13101,19 @@ async def drop_column_index(
         raise ToolError(f"Failed to drop column index: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_variables(
     workspace_id: uuid.UUID,
     environment: str = DEFAULT_SECRETS_ENVIRONMENT,
     limit: int = config.TRACECAT__LIMIT_DEFAULT,
     cursor: str | None = None,
 ) -> MCPPaginatedResponse[VariableSummaryResponse]:
-    """List workspace variables."""
+    """List one environment's workspace variables with their key names only.
+
+    Variables hold non-secret configuration that workflows read as
+    `${{ VARS.<name>.<key> }}`. Call `get_variable` for the values. Requires
+    `variable:read`.
+    """
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -13138,22 +13151,81 @@ async def list_variables(
         raise ToolError(f"Failed to list variables: {e}") from None
 
 
-@mcp.tool()
-async def get_content_pack_status(workspace_id: uuid.UUID) -> ContentPackRead:
-    """Get the built-in SOC content pack's status for a workspace.
+# The per-resource lists carry the full `ContentPackRead` entries as free-form
+# objects: declaring their nested backend types costs about 6,000 characters of
+# output schema, so the fields a caller acts on are named in the field
+# descriptions instead. (A comment, not a docstring, to stay out of the schema.)
+class MCPContentPackStatus(BaseModel):
+    version: str
+    categories: list[CategoryRead]
+    connections: list[dict[str, Any]] = Field(
+        description="Per vendor: `id`, `name`, `category`, `status` "
+        "(`connected`|`incomplete`|`not_connected`), `auth` alternatives "
+        "(`id`, `kind` `secret`|`oauth`, `secret`, `keys`, `provider_id`, "
+        "`satisfied`, `missing_keys`), `settings_variable`, `settings` "
+        "(`key`, `required`, `is_set`), `unlocks_skills`, `unlocks_workflows`, "
+        "`last_test`."
+    )
+    skills: list[dict[str, Any]] = Field(
+        description="`slug`, `category`, `connection`, `tools`, `active`."
+    )
+    agents: list[dict[str, Any]] = Field(
+        description="`slug`, `installed`, `ready`, `needs_model`, "
+        "`missing_slots`, `slots` (`category`, `required`, `active_skills`, "
+        "`connections` that can fill it)."
+    )
+    workflows: list[dict[str, Any]] = Field(
+        description="`alias`, `installed`, `active`, `ready`, `online`, "
+        "`requires`, `missing_connections`, `writes_tables`, `schedules` "
+        "(`id`, `status`, `cron`, `every_seconds`)."
+    )
+    tables: list[dict[str, Any]] = Field(
+        description="`name`, `columns`, `filled_by` (workflows)."
+    )
+    model: ModelStatusRead
+    install: InstallStatusRead
 
-    Returns every connection (with separate configured status and advisory
-    `last_test` result), skill, agent, workflow (with schedule state and
-    readiness), and table in the content pack, whether the default model is
-    usable, and install status including deployed version and managed-rollout
-    ownership. Refused unless the built-in content pack is enabled
-    (single-tenant with the `builtin-content-pack` feature flag).
+
+class MCPContentPackInstallResult(BaseModel):
+    version: str
+    install: InstallStatusRead
+
+
+def _content_pack_status(status: ContentPackRead) -> MCPContentPackStatus:
+    def dump(items: Sequence[BaseModel]) -> list[dict[str, Any]]:
+        return [item.model_dump(mode="json") for item in items]
+
+    return MCPContentPackStatus(
+        version=status.version,
+        categories=status.categories,
+        connections=dump(status.connections),
+        skills=dump(status.skills),
+        agents=dump(status.agents),
+        workflows=dump(status.workflows),
+        tables=dump(status.tables),
+        model=status.model,
+        install=status.install,
+    )
+
+
+@mcp.tool(annotations=_READ_ONLY)
+async def get_content_pack_status(workspace_id: uuid.UUID) -> MCPContentPackStatus:
+    """Get the built-in SOC content pack's status: what is connected, installed and ready.
+
+    Use it to find which vendor connections still need credentials (in the
+    `default` environment; `status` is separate from the advisory
+    `last_test`), which built-in agents and workflows are ready, and the IDs
+    of installed resources (`install.*_ids`, keyed by slug, alias or name).
+    `install.installed_version` is the lowest deployed pack version and
+    `has_managed_target` marks a workspace owned by managed rollouts.
+    Requires `agent:read`; refused unless the built-in content pack is
+    enabled (single-tenant with the `builtin-content-pack` feature flag).
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         check_scopes(role, "agent:read")
         async with ContentPackService.with_session(role=role) as svc:
-            return await svc.get_status()
+            return _content_pack_status(await svc.get_status())
     except ScopeDeniedError as e:
         required = ", ".join(e.required_scopes)
         raise ToolError(f"Missing required scope: {required}") from e
@@ -13164,20 +13236,24 @@ async def get_content_pack_status(workspace_id: uuid.UUID) -> ContentPackRead:
         raise ToolError(f"Failed to get content pack status: {e}") from None
 
 
-@mcp.tool()
-async def install_content_pack(workspace_id: uuid.UUID) -> ContentPackRead:
-    """Install or upgrade the built-in SOC content pack as Tracecat-managed resources.
+@mcp.tool(annotations=_IDEMPOTENT)
+async def install_content_pack(
+    workspace_id: uuid.UUID,
+) -> MCPContentPackInstallResult:
+    """Install or upgrade the built-in SOC content pack and return the installed resource IDs.
 
-    Single-tenant (OSS) deployments with the `builtin-content-pack` feature
-    flag only; refuses workspaces owned by managed rollouts. Installs built-in skills, agents, workflows (with paused default
-    schedules), and tables atomically as managed resources, upgrades pack-owned
-    rows when a newer pack version ships (while preserving customer-added skill
-    bindings and user-enabled schedules), and blocks with zero writes on name
-    collisions with non-pack resources. Those deployments also apply the pack
-    on API startup. Built-in agents inherit the workspace/organization
-    default model at run time. Needs ``agent:create``, ``agent:update``,
-    ``table:create``, ``table:update``, ``workflow:create``, ``workflow:update``,
-    ``schedule:create``, and ``schedule:update``.
+    Creates the built-in skills, agents, workflows (default schedules start
+    paused) and tables atomically as Tracecat-managed resources. Running it
+    again upgrades pack-owned rows to a newer pack version and keeps
+    customer-added skill bindings and user-enabled schedules. A name collision
+    with a non-pack resource fails with nothing written. Built-in agents use
+    the workspace or organization default model at run time. Single-tenant
+    deployments with the `builtin-content-pack` feature flag only (they also
+    apply the pack on API startup); refuses workspaces owned by managed
+    rollouts. Call `get_content_pack_status` afterwards for what is ready.
+    Requires `agent:create`, `agent:update`, `table:create`,
+    `table:update`, `workflow:create`, `workflow:update`, `schedule:create`
+    and `schedule:update`.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -13193,7 +13269,10 @@ async def install_content_pack(workspace_id: uuid.UUID) -> ContentPackRead:
             "schedule:update",
         )
         async with ContentPackService.with_session(role=role) as svc:
-            return await svc.install()
+            status = await svc.install()
+        return MCPContentPackInstallResult(
+            version=status.version, install=status.install
+        )
     except ScopeDeniedError as e:
         required = ", ".join(e.required_scopes)
         raise ToolError(f"Missing required scope: {required}") from e
@@ -13209,30 +13288,57 @@ async def install_content_pack(workspace_id: uuid.UUID) -> ContentPackRead:
         raise ToolError(f"Failed to install content pack: {e}") from None
 
 
-@mcp.tool()
+class MCPConnectionTestResult(BaseModel):
+    outcome: ConnectionTestOutcome
+    definitive_auth_failure: bool
+    http_status: int | None
+    message: str
+    tested_at: datetime
+
+
+@mcp.tool(annotations=_EXECUTES)
 async def test_content_pack_connection(
     workspace_id: uuid.UUID,
-    connection_id: str,
-    auth_id: str | None = None,
-    persist: bool = True,
-) -> ConnectionTestRead:
-    """Run one advisory read-only connection test for a built-in vendor.
+    connection_id: Annotated[
+        str,
+        Field(description="A `connections[].id` from `get_content_pack_status`."),
+    ],
+    auth_id: Annotated[
+        str | None,
+        Field(
+            description="The connection's `auth[].id` to test; omit to let "
+            "Tracecat pick a complete one."
+        ),
+    ] = None,
+    persist: Annotated[
+        bool,
+        Field(description="Record the result as the connection's `last_test`."),
+    ] = True,
+) -> MCPConnectionTestResult:
+    """Check that a content pack connection's saved credentials work against the vendor.
 
-    Executes one cheap read-only (or OAuth2 token-exchange) probe against the
-    vendor using the workspace's saved default-environment credentials and
-    settings. Tests are strictly advisory and never change whether a connection
-    is configured or whether built-in skills, agents, or workflows are ready.
-    When `persist` is true (default), records the result as `last_test` on
-    the workspace; set `persist=False` for a non-persisted check. Credential
-    values are never returned. Refused unless the built-in content pack is
-    enabled (single-tenant with the `builtin-content-pack` feature flag).
+    Sends one cheap read-only request (or an OAuth2 token exchange) to the
+    vendor using the credentials and settings saved in the `default`
+    environment. The result is advisory: it never changes a connection's
+    `status` or whether skills, agents or workflows are ready. `outcome`
+    `not_configured` means nothing usable is saved yet;
+    `definitive_auth_failure` means the vendor rejected the credentials
+    rather than failing for another reason. Requires `secret:update` and
+    `variable:update`; refused unless the built-in content pack is enabled.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         check_scopes(role, "secret:update", "variable:update")
         request = ConnectionTestRequest(auth_id=auth_id, persist=persist)
         async with ContentPackService.with_session(role=role) as svc:
-            return await svc.test_connection(connection_id, request)
+            result = await svc.test_connection(connection_id, request)
+        return MCPConnectionTestResult(
+            outcome=result.outcome,
+            definitive_auth_failure=result.definitive_auth_failure,
+            http_status=result.http_status,
+            message=result.message,
+            tested_at=result.tested_at,
+        )
     except ScopeDeniedError as e:
         required = ", ".join(e.required_scopes)
         raise ToolError(f"Missing required scope: {required}") from e
@@ -13261,16 +13367,20 @@ def _variable_response(
         environment=variable.environment,
         keys=sorted(variable.values.keys()),
         values=variable.values if include_values else {},
+        tags=variable.tags,
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def get_variable(
     workspace_id: uuid.UUID,
     variable_name: str,
     environment: str = DEFAULT_SECRETS_ENVIRONMENT,
 ) -> VariableResponse:
-    """Get a workspace variable."""
+    """Get a workspace variable with its values and tags, by name.
+
+    Requires `variable:read`; the read is audited.
+    """
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -13283,6 +13393,11 @@ async def get_variable(
     except ScopeDeniedError as e:
         required = ", ".join(e.required_scopes)
         raise ToolError(f"Missing required scope: {required}") from e
+    except TracecatNotFoundError:
+        raise ToolError(
+            f"Variable {variable_name!r} not found in environment {environment!r}; "
+            "call list_variables for the names that exist"
+        ) from None
     except ValueError as e:
         raise ToolError(str(e)) from e
     except Exception as e:
@@ -13290,30 +13405,29 @@ async def get_variable(
         raise ToolError(f"Failed to get variable: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ADDITIVE)
 async def create_variable(
     workspace_id: uuid.UUID,
-    name: str,
-    values: dict[str, Any],
+    name: Annotated[
+        str,
+        Field(
+            description="Lowercase letters, digits and underscores; workflows read it as "
+            "`${{ VARS.<name>.<key> }}`."
+        ),
+    ],
+    values: Annotated[
+        dict[str, Any],
+        Field(description="At least one key; values may be any JSON."),
+    ],
     description: str | None = None,
     environment: str = DEFAULT_SECRETS_ENVIRONMENT,
     tags: dict[str, str] | None = None,
 ) -> VariableResponse:
-    """Create a workspace variable.
+    """Create a workspace variable for non-secret configuration.
 
-    Variable values are not encrypted. Do not put credentials or other
-    sensitive values in variables; use workspace secrets instead.
-
-    Args:
-        workspace_id: The workspace ID.
-        name: Variable name, referenced in workflows as `${{ VARS.<name>.<key> }}`.
-        values: Key/value pairs for the variable. Must contain at least one key.
-        description: Optional description.
-        environment: Variable environment.
-        tags: Optional string tags.
-
-    Returns the created variable. `values` is empty unless the caller has
-    `variable:read`.
+    Values are stored unencrypted, so never put credentials in a variable;
+    those belong in workspace secrets. Requires `variable:create`. The
+    returned `values` is empty unless the caller also has `variable:read`.
     """
 
     try:
@@ -13337,7 +13451,8 @@ async def create_variable(
         raise ToolError(f"Missing required scope: {required}") from e
     except IntegrityError:
         raise ToolError(
-            f"Variable {name!r} already exists in environment {environment!r}"
+            f"Variable {name!r} already exists in environment {environment!r}; "
+            "use update_variable to change it"
         ) from None
     except ValueError as e:
         raise ToolError(str(e)) from e
@@ -13346,33 +13461,31 @@ async def create_variable(
         raise ToolError(f"Failed to create variable: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def update_variable(
     workspace_id: uuid.UUID,
-    variable_name: str,
-    environment: str = DEFAULT_SECRETS_ENVIRONMENT,
+    variable_name: Annotated[str, Field(description="Current name.")],
+    environment: Annotated[
+        str, Field(description="Environment the variable is in now.")
+    ] = DEFAULT_SECRETS_ENVIRONMENT,
     new_name: str | None = None,
     description: str | None = None,
-    values: dict[str, Any] | None = None,
-    tags: dict[str, str] | None = None,
-    new_environment: str | None = None,
+    values: Annotated[
+        dict[str, Any] | None,
+        Field(description="Replaces every key; needs at least one."),
+    ] = None,
+    tags: Annotated[
+        dict[str, str] | None, Field(description="Replaces all tags.")
+    ] = None,
+    new_environment: Annotated[
+        str | None, Field(description="Moves the variable to this environment.")
+    ] = None,
 ) -> VariableResponse:
-    """Update a workspace variable.
+    """Update a workspace variable; omitted fields stay unchanged.
 
-    Omitted fields are left unchanged. `values` replaces the full key set, so
-    call `get_variable` first and send every key you want to keep.
-
-    Args:
-        workspace_id: The workspace ID.
-        variable_name: Current variable name.
-        environment: Current variable environment.
-        new_name: Optional new name.
-        description: Optional new description.
-        values: Optional replacement key/value pairs. Must contain at least one key.
-        tags: Optional replacement string tags.
-        new_environment: Optional new environment.
-
-    Returns the updated variable, including its values.
+    `values` replaces the whole key set, so call `get_variable` first and
+    send every key you want to keep. Renaming breaks workflows that still
+    reference `${{ VARS.<old name>... }}`. Requires `variable:update`.
     """
 
     try:
@@ -13389,7 +13502,10 @@ async def update_variable(
             **{key: value for key, value in updates.items() if value is not None}
         )
         if not params.model_fields_set:
-            raise ToolError("No fields to update")
+            raise ToolError(
+                "No fields to update; pass at least one of new_name, description, "
+                "values, tags or new_environment"
+            )
         async with VariablesService.with_session(role=role) as svc:
             variable = await svc.get_variable_by_name(
                 variable_name, environment=environment
@@ -13404,11 +13520,13 @@ async def update_variable(
         raise ToolError(f"Missing required scope: {required}") from e
     except TracecatNotFoundError:
         raise ToolError(
-            f"Variable {variable_name!r} not found in environment {environment!r}"
+            f"Variable {variable_name!r} not found in environment {environment!r}; "
+            "call list_variables for the names that exist"
         ) from None
     except IntegrityError:
         raise ToolError(
-            "A variable with that name already exists in the target environment"
+            "A variable with that name already exists in the target environment; "
+            "choose another new_name or new_environment"
         ) from None
     except ValueError as e:
         raise ToolError(str(e)) from e
@@ -13417,23 +13535,16 @@ async def update_variable(
         raise ToolError(f"Failed to update variable: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_DESTRUCTIVE)
 async def delete_variable(
     workspace_id: uuid.UUID,
     variable_name: str,
     environment: str = DEFAULT_SECRETS_ENVIRONMENT,
 ) -> MCPMessageResponse:
-    """Delete a workspace variable.
+    """Permanently delete a workspace variable from one environment.
 
-    Workflows that still reference `${{ VARS.<name>... }}` will fail to
-    resolve it after deletion.
-
-    Args:
-        workspace_id: The workspace ID.
-        variable_name: Variable name.
-        environment: Variable environment.
-
-    Returns a confirmation message.
+    Workflows that still reference `${{ VARS.<name>... }}` fail to resolve it
+    afterwards. Requires `variable:delete`.
     """
 
     try:
@@ -13452,7 +13563,8 @@ async def delete_variable(
         raise ToolError(f"Missing required scope: {required}") from e
     except TracecatNotFoundError:
         raise ToolError(
-            f"Variable {variable_name!r} not found in environment {environment!r}"
+            f"Variable {variable_name!r} not found in environment {environment!r}; "
+            "call list_variables for the names that exist"
         ) from None
     except ValueError as e:
         raise ToolError(str(e)) from e
@@ -13461,14 +13573,19 @@ async def delete_variable(
         raise ToolError(f"Failed to delete variable: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_secrets_metadata(
     workspace_id: uuid.UUID,
     environment: str = DEFAULT_SECRETS_ENVIRONMENT,
     limit: int = config.TRACECAT__LIMIT_DEFAULT,
     cursor: str | None = None,
 ) -> MCPPaginatedResponse[SecretMetadataResponse]:
-    """List secret metadata without secret values."""
+    """List one environment's workspace secrets: names, types, key names and tags, never values.
+
+    Use it to check that the secret an action needs exists with the expected
+    keys (workflows read them as `${{ SECRETS.<name>.<KEY> }}`). Secret
+    values cannot be read or written through MCP. Requires `secret:read`.
+    """
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -13514,13 +13631,16 @@ async def list_secrets_metadata(
         raise ToolError(f"Failed to list secrets metadata: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def get_secret_metadata(
     workspace_id: uuid.UUID,
     secret_name: str,
     environment: str = DEFAULT_SECRETS_ENVIRONMENT,
 ) -> SecretMetadataResponse:
-    """Get secret metadata by name without secret values."""
+    """Get one workspace secret's type, key names and tags by name, never its values.
+
+    Requires `secret:read`; the read is audited.
+    """
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -13530,7 +13650,11 @@ async def get_secret_metadata(
                     secret_name, environment=environment
                 )
             except TracecatNotFoundError:
-                raise ToolError(f"Secret {secret_name!r} not found") from None
+                raise ToolError(
+                    f"Secret {secret_name!r} not found in environment "
+                    f"{environment!r}; call list_secrets_metadata for the names "
+                    "that exist"
+                ) from None
             return SecretMetadataResponse(
                 id=secret.id,
                 name=secret.name,
@@ -13551,21 +13675,21 @@ async def get_secret_metadata(
         raise ToolError(f"Failed to get secret metadata: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_mcp_integrations(
     workspace_id: uuid.UUID,
     search: Annotated[
         str | None,
         Field(
-            description=(
-                "Optional case-insensitive substring filter matched against "
-                "`name`, `slug`, and `description`."
-            )
+            description="Case-insensitive substring of `name`, `slug` or `description`."
         ),
     ] = None,
 ) -> list[IntegrationMCPItem]:
-    """List workspace MCP integrations attachable to agent presets via `mcp_integration_ids`.
+    """List the workspace's external MCP server integrations, all in one response.
 
+    Pass an `id` in `mcp_integration_ids` of `create_agent_preset` or
+    `update_agent_preset` to give an agent that server's tools. `timeout` is
+    in seconds; `tunnel_id` is the tunnel the server is reached through.
     Requires `integration:read`.
     """
 
@@ -13599,31 +13723,28 @@ async def list_mcp_integrations(
         raise ToolError(f"Failed to list MCP integrations: {e}") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_oauth_providers(
     workspace_id: uuid.UUID,
     search: Annotated[
         str | None,
         Field(
-            description=(
-                "Optional case-insensitive substring filter matched against "
-                "`provider_id`, `name`, and `description`."
-            )
+            description="Case-insensitive substring of `provider_id`, `name` or "
+            "`description`."
         ),
     ] = None,
     configured_only: Annotated[
         bool,
-        Field(
-            description=(
-                "When true, return only providers whose `integration_status` is "
-                "not `not_configured`."
-            )
-        ),
+        Field(description="Leave out providers that are `not_configured`."),
     ] = False,
 ) -> list[OAuthProviderInventoryItem]:
-    """List workspace OAuth providers and their connection status.
+    """List every OAuth provider (built-in and custom) with its workspace connection status, in one response.
 
-    Requires `integration:read`.
+    Use it to check that the OAuth integration an action needs is
+    `connected` before running it. `integration_status` is workspace-wide:
+    the most advanced state any member reached, per provider and grant type.
+    `configured` has client credentials but no token yet; `reauth_required`
+    needs a user to reconnect in the UI. Requires `integration:read`.
     """
 
     try:
@@ -13634,7 +13755,7 @@ async def list_oauth_providers(
             items = [
                 item
                 for item in items
-                if item.integration_status != IntegrationStatus.NOT_CONFIGURED.value
+                if item.integration_status is not IntegrationStatus.NOT_CONFIGURED
             ]
         if search is not None:
             search_norm = search.strip().lower()
@@ -15839,23 +15960,97 @@ def _tunnel_tool_error(exc: Exception, action: str) -> ToolError:
     return ToolError(f"Failed to {action}")
 
 
-@mcp.tool()
+class MCPTunnelTarget(BaseModel):
+    host: str
+    ports: list[int]
+
+
+class MCPTunnel(BaseModel):
+    id: uuid.UUID
+    name: str
+    description: str | None
+    provider: TunnelProvider
+    endpoint: str | None
+    client_id: str | None
+    allowed_targets: list[MCPTunnelTarget]
+    enabled: bool
+    has_gateway_key: bool
+    managed: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+class MCPTunnelEnrollment(BaseModel):
+    enroll_code: str
+    enroll_code_expires_at: datetime
+    server: str
+    ca_sha256: str
+    docker_install_command: str | None
+    kubernetes_install_command: str | None
+    linux_install_command: str | None
+
+
+class MCPNativeTunnelCreated(BaseModel):
+    tunnel: MCPTunnel
+    enrollment: MCPTunnelEnrollment
+
+
+class MCPTunnelStatus(BaseModel):
+    managed: bool
+    site_online: bool | None
+    gateway_ready: bool | None
+
+
+def _mcp_tunnel(tunnel: TunnelRead) -> MCPTunnel:
+    return MCPTunnel(
+        id=tunnel.id,
+        name=tunnel.name,
+        description=tunnel.description,
+        provider=tunnel.provider,
+        endpoint=tunnel.endpoint,
+        client_id=tunnel.client_id,
+        allowed_targets=[
+            MCPTunnelTarget(host=target.host, ports=target.ports)
+            for target in tunnel.allowed_targets
+        ],
+        enabled=tunnel.enabled,
+        has_gateway_key=tunnel.has_gateway_key,
+        managed=tunnel.managed,
+        created_at=tunnel.created_at,
+        updated_at=tunnel.updated_at,
+    )
+
+
+def _mcp_tunnel_enrollment(enrollment: NativeTunnelEnrollment) -> MCPTunnelEnrollment:
+    return MCPTunnelEnrollment(
+        enroll_code=enrollment.enroll_code,
+        enroll_code_expires_at=enrollment.enroll_code_expires_at,
+        server=enrollment.server,
+        ca_sha256=enrollment.ca_sha256,
+        docker_install_command=enrollment.docker_install_command,
+        kubernetes_install_command=enrollment.kubernetes_install_command,
+        linux_install_command=enrollment.linux_install_command,
+    )
+
+
+_TUNNEL_ID_FIELD = Field(description="A tunnel `id` from `list_tunnels`.")
+
+
+@mcp.tool(annotations=_READ_ONLY)
 async def list_tunnels(
     workspace_id: uuid.UUID,
     limit: int = config.TRACECAT__LIMIT_DEFAULT,
     cursor: str | None = None,
-) -> MCPPaginatedResponse[TunnelRead]:
-    """List the workspace's network tunnels, oldest first.
+) -> MCPPaginatedResponse[MCPTunnel]:
+    """List the workspace's network tunnels with their full configuration, oldest first.
 
-    A tunnel lets actions and agents reach hosts in a private network. Each
-    has a ``provider`` (``native`` or ``pangolin``), its ``allowed_targets``,
-    and whether it is ``enabled``. Requires the tunnels entitlement, like
-    every tunnel tool.
-
-    Args:
-        workspace_id: The workspace ID.
-        limit: Maximum tunnels per page.
-        cursor: Cursor for the next page.
+    A tunnel lets actions, agents and MCP integrations reach the hosts in
+    `allowed_targets` inside a private network; resources reference it by
+    `name` or `id`. `provider` is `native` (Tracecat's tunnel server; no
+    `endpoint` or `client_id`) or `pangolin`; `managed` means Tracecat set up
+    the Pangolin site. Call `get_tunnel_status` to see whether it is
+    connected. Requires `tunnel:read` and, like every tunnel tool, the
+    tunnels entitlement.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -15870,8 +16065,10 @@ async def list_tunnels(
         )
         async with TunnelsService.with_session(role=role) as svc:
             page = await svc.list_tunnels(page_params)
-        return MCPPaginatedResponse[TunnelRead](
-            items=[TunnelRead.from_database(tunnel) for tunnel in page.items],
+        return MCPPaginatedResponse[MCPTunnel](
+            items=[
+                _mcp_tunnel(TunnelRead.from_database(tunnel)) for tunnel in page.items
+            ],
             next_cursor=page.next_cursor,
             prev_cursor=page.prev_cursor,
             has_more=page.has_more,
@@ -15881,54 +16078,63 @@ async def list_tunnels(
         raise _tunnel_tool_error(e, "list tunnels") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def get_tunnel_status(
-    workspace_id: uuid.UUID, tunnel_id: uuid.UUID
-) -> TunnelStatusRead:
-    """Get whether a tunnel's site is connected.
+    workspace_id: uuid.UUID,
+    tunnel_id: Annotated[uuid.UUID, _TUNNEL_ID_FIELD],
+) -> MCPTunnelStatus:
+    """Check whether a tunnel is connected, e.g. after installing its site agent.
 
-    ``site_online`` is true while the site agent or connector is connected,
+    `site_online` is true while the site agent or connector is connected,
     and null for a Pangolin tunnel whose site Tracecat does not manage.
-    Requires the tunnels entitlement.
-
-    Args:
-        workspace_id: The workspace ID.
-        tunnel_id: The tunnel ID.
+    `gateway_ready` says whether the Tracecat-run gateway has a ready pod;
+    null for native tunnels, gateways run outside Tracecat, or one not
+    created yet. Requires `tunnel:read` and the tunnels entitlement.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         check_scopes(role, "tunnel:read")
         async with TunnelsService.with_session(role=role) as svc:
             tunnel = await svc.get_tunnel(_coerce_uuid_arg(tunnel_id, "tunnel_id"))
-            return await svc.get_tunnel_status(tunnel)
+            status = await svc.get_tunnel_status(tunnel)
+        return MCPTunnelStatus(
+            managed=status.managed,
+            site_online=status.site_online,
+            gateway_ready=status.gateway_ready,
+        )
     except Exception as e:
         raise _tunnel_tool_error(e, "get tunnel status") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ADDITIVE)
 async def create_native_tunnel(
     workspace_id: uuid.UUID,
-    name: str,
-    allowed_targets: list[TunnelTarget],
+    name: Annotated[
+        str,
+        Field(
+            description="Workspace-unique; lowercase letters, digits, `-` and "
+            "`_`, at most 63 characters."
+        ),
+    ],
+    allowed_targets: Annotated[
+        list[TunnelTarget],
+        Field(
+            description="1-100 hosts, no repeats, no loopback or link-local, "
+            'e.g. `[{"host": "splunk.internal", "ports": [8089]}]`.'
+        ),
+    ],
     description: str | None = None,
-) -> NativeTunnelCreated:
-    """Create a native tunnel, served by Tracecat's tunnel server.
+) -> MCPNativeTunnelCreated:
+    """Create a native tunnel (served by Tracecat's tunnel server) and get its one-time site-agent enrollment.
 
-    Needs the tunnels entitlement and the tunnel server enabled on this
-    deployment. Returns the tunnel and a one-time enrollment: a code and the
-    Docker, Kubernetes and Linux commands that install the site agent with it.
-    The Docker and Kubernetes commands are null without a configured agent
-    image, and the Linux command is null until the tunnel server reports its
-    install script. The code is shown only here; call issue_tunnel_enroll_code
-    for a new one.
-
-    Args:
-        workspace_id: The workspace ID.
-        name: Workspace-unique name, lowercase letters, digits, ``-`` and ``_``.
-        allowed_targets: Hosts the tunnel may reach, each an exact hostname
-            or IP address with its TCP ports, e.g.
-            ``[{"host": "splunk.internal", "ports": [8089]}]``.
-        description: Optional description.
+    `enrollment` holds the code, the tunnel server address and CA
+    fingerprint, and Docker, Kubernetes and Linux commands that install the
+    site agent in the private network. The Docker and Kubernetes commands
+    are null without a configured agent image; the Linux command is null
+    until the tunnel server reports its install script. The code is shown
+    only here: give it to the user now, or call `issue_tunnel_enroll_code`
+    for a new one. Then poll `get_tunnel_status`. Requires `tunnel:create`,
+    the tunnels entitlement and the tunnel server enabled on this deployment.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -15937,33 +16143,36 @@ async def create_native_tunnel(
             name=name, description=description, allowed_targets=allowed_targets
         )
         async with TunnelsService.with_session(role=role) as svc:
-            return await svc.create_native_tunnel(params)
+            created = await svc.create_native_tunnel(params)
+        return MCPNativeTunnelCreated(
+            tunnel=_mcp_tunnel(created.tunnel),
+            enrollment=_mcp_tunnel_enrollment(created.enrollment),
+        )
     except Exception as e:
         raise _tunnel_tool_error(e, "create native tunnel") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_DESTRUCTIVE)
 async def issue_tunnel_enroll_code(
-    workspace_id: uuid.UUID, tunnel_id: uuid.UUID
-) -> NativeTunnelEnrollment:
-    """Issue a new enrollment code for a native tunnel's site agent.
+    workspace_id: uuid.UUID,
+    tunnel_id: Annotated[uuid.UUID, _TUNNEL_ID_FIELD],
+) -> MCPTunnelEnrollment:
+    """Issue a new enrollment code for an enabled native tunnel, to reinstall its site agent or move it to another host.
 
-    Use it to install the agent again or move it to another host. Replaces
-    any unused code. The running agent keeps working until a site enrolls
-    with the new code, which revokes the earlier agent's certificate. The
-    code and install commands are shown only here. Requires the tunnels
-    entitlement.
-
-    Args:
-        workspace_id: The workspace ID.
-        tunnel_id: The native tunnel's ID.
+    Every call returns a different code and invalidates any unused earlier
+    one, so do not repeat it once a code has been handed out. The running
+    agent keeps working until a site enrolls with the new code, which
+    revokes the earlier agent's certificate. The code and install commands
+    (null under the same conditions as in `create_native_tunnel`) are shown
+    only here. Requires `tunnel:update` and the tunnels entitlement.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         check_scopes(role, "tunnel:update")
         async with TunnelsService.with_session(role=role) as svc:
             tunnel = await svc.get_tunnel(_coerce_uuid_arg(tunnel_id, "tunnel_id"))
-            return await svc.issue_enroll_code(tunnel)
+            enrollment = await svc.issue_enroll_code(tunnel)
+        return _mcp_tunnel_enrollment(enrollment)
     except Exception as e:
         raise _tunnel_tool_error(e, "issue tunnel enrollment code") from e
 
