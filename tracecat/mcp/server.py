@@ -40,6 +40,7 @@ import yaml
 from fastmcp import Context, FastMCP
 from fastmcp.exceptions import ToolError
 from google.protobuf.json_format import MessageToDict
+from mcp.types import ToolAnnotations
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -2869,6 +2870,41 @@ mcp = FastMCP(
     auth=auth,
     instructions=_MCP_INSTRUCTIONS_RENDERED,
     on_duplicate="error",
+)
+
+# ---------------------------------------------------------------------------
+# Tool annotation presets — every `@mcp.tool()` passes exactly one of these
+# ---------------------------------------------------------------------------
+
+# Reads only; never changes Tracecat or external state.
+_READ_ONLY = ToolAnnotations(read_only_hint=True, open_world_hint=False)
+# Creates or appends; calling twice creates two things.
+_ADDITIVE = ToolAnnotations(
+    read_only_hint=False,
+    destructive_hint=False,
+    idempotent_hint=False,
+    open_world_hint=False,
+)
+# Sets state to the given values; repeating the call changes nothing more.
+_IDEMPOTENT = ToolAnnotations(
+    read_only_hint=False,
+    destructive_hint=False,
+    idempotent_hint=True,
+    open_world_hint=False,
+)
+# Deletes, overwrites or revokes something that cannot be trivially restored.
+_DESTRUCTIVE = ToolAnnotations(
+    read_only_hint=False,
+    destructive_hint=True,
+    idempotent_hint=True,
+    open_world_hint=False,
+)
+# Runs workflows, agents or actions that can reach external systems.
+_EXECUTES = ToolAnnotations(
+    read_only_hint=False,
+    destructive_hint=True,
+    idempotent_hint=False,
+    open_world_hint=True,
 )
 
 # ---------------------------------------------------------------------------
