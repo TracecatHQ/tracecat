@@ -15,7 +15,7 @@ from typing import Any, cast
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from tracecat_registry import RegistrySecret
+from tracecat_registry._internal.models import RegistrySecret
 
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES

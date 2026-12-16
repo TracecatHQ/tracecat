@@ -32,11 +32,16 @@ from tracecat.cases.triggers.dispatcher import CaseTriggerDispatcher
 from tracecat.dsl.init_activities import resolve_run_limits_activity
 from tracecat.dsl.interceptor import RuntimeErrorAttributionInterceptor
 from tracecat.dsl.worker import get_activities as get_dsl_worker_activities
+from tracecat.notifications import dispatcher as notification_dispatcher
+from tracecat.notifications.activities import enqueue_notification_activity
+from tracecat.notifications.dispatcher import NotificationDispatcher
 from tracecat.search import indexing_schedule
 from tracecat.search.indexing_workflow import SearchIndexDispatcher
 from tracecat.tables import row_change_partitions
 from tracecat.triggers import dispatcher as trigger_event_dispatcher
+from tracecat.triggers import receipt_retention
 from tracecat.triggers.dispatcher import TriggerEventDispatcher
+from tracecat.triggers.receipt_retention import TriggerEmissionReceiptRetentionWorkflow
 
 
 @pytest.fixture(autouse=True)
@@ -68,6 +73,8 @@ def test_dsl_worker_registers_preset_version_resolution_activity() -> None:
     names = _activity_names(get_dsl_worker_activities())
     assert _activity_name(resolve_agent_preset_version_ref_activity) in names
     assert _activity_name(resolve_run_limits_activity) in names
+    # Workflow code queues notifications through this activity.
+    assert _activity_name(enqueue_notification_activity) in names
     # Semantic-search indexing runs on the background worker instead.
     assert not {"discover_search_collections", "index_search_collection"} & names
 
@@ -87,8 +94,10 @@ async def test_background_worker_runs_search_and_trigger_dispatchers_on_backgrou
             "search",
             "case_triggers",
             "trigger_events",
+            "notifications",
             "partitions",
             "usage_partitions",
+            "receipt_retention",
         }:
             shutdown_event.set()
 
@@ -104,6 +113,10 @@ async def test_background_worker_runs_search_and_trigger_dispatchers_on_backgrou
         "ensure_trigger_event_dispatcher",
         event_dispatcher,
     )
+    notifications = AsyncMock(side_effect=lambda *_: _started("notifications"))
+    monkeypatch.setattr(
+        notification_dispatcher, "ensure_notification_dispatcher", notifications
+    )
     # Partition maintenance is a plain task, not a Temporal workflow.
     partitions = AsyncMock(side_effect=lambda *_: _started("partitions"))
     monkeypatch.setattr(row_change_partitions, "run_partition_maintenance", partitions)
@@ -116,6 +129,19 @@ async def test_background_worker_runs_search_and_trigger_dispatchers_on_backgrou
     )
     monkeypatch.setattr(
         usage_partitions, "run_partition_maintenance", usage_partition_maintenance
+    )
+    receipt_retention_schedule = AsyncMock(
+        side_effect=lambda *_: _started("receipt_retention")
+    )
+    monkeypatch.setattr(
+        receipt_retention.config,
+        "TRACECAT__TRIGGER_EMISSION_RECEIPT_RETENTION_ENABLED",
+        True,
+    )
+    monkeypatch.setattr(
+        receipt_retention,
+        "ensure_trigger_receipt_retention_schedule",
+        receipt_retention_schedule,
     )
     captured: dict[str, object] = {}
 
@@ -148,12 +174,20 @@ async def test_background_worker_runs_search_and_trigger_dispatchers_on_backgrou
     event_dispatcher.assert_awaited_once()
     assert event_dispatcher.await_args is not None
     assert event_dispatcher.await_args.args[1] == "test-bg-queue"
+    notifications.assert_awaited_once()
+    assert notifications.await_args is not None
+    assert notifications.await_args.args[1] == "test-bg-queue"
     partitions.assert_awaited_once()
     usage_partition_maintenance.assert_awaited_once()
+    receipt_retention_schedule.assert_awaited_once()
+    assert receipt_retention_schedule.await_args is not None
+    assert receipt_retention_schedule.await_args.args[1] == "test-bg-queue"
     workflows = cast(Sequence[type], captured["workflows"])
     assert SearchIndexDispatcher in workflows
     assert CaseTriggerDispatcher in workflows
     assert TriggerEventDispatcher in workflows
+    assert TriggerEmissionReceiptRetentionWorkflow in workflows
+    assert NotificationDispatcher in workflows
     assert {
         "discover_search_collections",
         "index_search_collection",
@@ -161,6 +195,9 @@ async def test_background_worker_runs_search_and_trigger_dispatchers_on_backgrou
         "dispatch_case_trigger_outbox_batch",
         "wait_for_trigger_events",
         "dispatch_trigger_event_batch",
+        "prune_trigger_emission_receipts_activity",
+        "wait_for_notification_outbox",
+        "dispatch_notification_outbox_batch",
     } <= _activity_names(cast(Sequence[object], captured["activities"]))
 
 

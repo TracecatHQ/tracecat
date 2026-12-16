@@ -37,6 +37,7 @@ from tracecat.db.models import (
     Workflow,
     Workspace,
 )
+from tracecat.redis import rate_limit as redis_rate_limit
 from tracecat.tiers.exceptions import DefaultTierNotConfiguredError
 from tracecat.triggers.dispatch import _matching_targets
 from tracecat.triggers.dispatch_types import WorkflowTarget
@@ -1775,14 +1776,16 @@ async def test_rate_cap_counts_per_source(monkeypatch: pytest.MonkeyPatch) -> No
     async def _get() -> _FakeRedisClient:
         return fake
 
-    monkeypatch.setattr(rate_limit, "get_redis_client", _get)
+    monkeypatch.setattr(redis_rate_limit, "get_redis_client", _get)
     monkeypatch.setattr(config, "TRACECAT__TRIGGERS_INGEST_RATE_LIMIT_PER_MINUTE", 2)
     source_a, source_b = uuid.uuid4(), uuid.uuid4()
 
     assert await rate_limit.check_source_rate(source_a) is None
     assert await rate_limit.check_source_rate(source_a) is None
     retry_after = await rate_limit.check_source_rate(source_a)
-    assert retry_after is not None and 1 <= retry_after <= rate_limit.WINDOW_SECONDS
+    assert (
+        retry_after is not None and 1 <= retry_after <= redis_rate_limit.WINDOW_SECONDS
+    )
     assert await rate_limit.check_source_rate(source_b) is None
 
 
@@ -1794,7 +1797,7 @@ async def test_confirmation_cap_is_separate_from_notifications(
     async def _get() -> _FakeRedisClient:
         return fake
 
-    monkeypatch.setattr(rate_limit, "get_redis_client", _get)
+    monkeypatch.setattr(redis_rate_limit, "get_redis_client", _get)
     source_id = uuid.uuid4()
 
     for _ in range(sns_rate_limit.CONFIRMATIONS_PER_MINUTE):
@@ -1809,7 +1812,7 @@ async def test_rate_cap_fails_open_without_redis(
     async def _get() -> _FakeRedisClient:
         return _FakeRedisClient(None)
 
-    monkeypatch.setattr(rate_limit, "get_redis_client", _get)
+    monkeypatch.setattr(redis_rate_limit, "get_redis_client", _get)
 
     assert await rate_limit.check_source_rate(uuid.uuid4()) is None
 

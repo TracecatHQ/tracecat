@@ -277,3 +277,27 @@ export function getApiErrorCode(error: unknown): string | null {
   }
   return null
 }
+
+/**
+ * Extract a structured `field` name from an API error's detail payload, when
+ * the backend returns `{ "field": "...", ... }` for field-targeted errors.
+ */
+export function getApiErrorField(error: unknown): string | null {
+  if (!(error instanceof Error) || !("body" in error)) {
+    return null
+  }
+  const { body } = error
+  if (typeof body !== "object" || body === null || !("detail" in body)) {
+    return null
+  }
+  const { detail } = body
+  if (
+    typeof detail === "object" &&
+    detail !== null &&
+    "field" in detail &&
+    typeof detail.field === "string"
+  ) {
+    return detail.field
+  }
+  return null
+}

@@ -5339,7 +5339,9 @@ async def test_llm_socket_proxy_records_against_the_gateway_token(
     )
 
     executor = SandboxedAgentExecutor(input=executor_input)
-    await executor._create_llm_socket_proxy(tmp_path / "llm.sock")
+    await executor._create_llm_socket_proxy(
+        tmp_path / "llm.sock", executor._build_runtime_init_payload()
+    )
 
     recorder = captured["usage_recorder"]
     if not valid_token:

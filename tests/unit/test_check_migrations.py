@@ -287,6 +287,7 @@ def test_real_audited_rewrites_are_exact_whole_line_pairs() -> None:
         "e2018a1b2c3d",
         "e4fd31674ae9",
         "cf7e138f8f96",
+        "d47282d4c0a0",
     }
     for rewrites in AUDITED_REWRITES.values():
         assert all(old.endswith(b"\n") and new.endswith(b"\n") for old, new in rewrites)

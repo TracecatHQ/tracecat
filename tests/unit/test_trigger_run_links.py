@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -30,22 +30,27 @@ from tracecat.db.models import (
     AgentPreset,
     AgentSession,
     EventOutbox,
+    Trigger,
     Workflow,
     Workspace,
 )
 from tracecat.dsl.common import DSLEntrypoint, DSLInput
-from tracecat.dsl.schemas import ActionStatement
-from tracecat.exceptions import ScopeDeniedError
+from tracecat.dsl.schemas import ActionStatement, TriggerInputs
+from tracecat.exceptions import EntitlementRequired, ScopeDeniedError
 from tracecat.identifiers.schedules import ScheduleUUID
 from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.pagination import CursorPaginationParams, PaginationError
+from tracecat.tiers.enums import Entitlement
+from tracecat.triggers.dispatch_types import PublishedWorkflow, Target
 from tracecat.triggers.enums import (
     EventSourceKind,
     TriggerErrorCode,
     TriggerKind,
+    TriggerStatus,
     TriggerTargetType,
 )
 from tracecat.triggers.exceptions import TriggerError
+from tracecat.triggers.extensions import load_trigger_extensions
 from tracecat.triggers.runs import service as runs_service
 from tracecat.triggers.runs.service import (
     DSL_WORKFLOW_TYPE,
@@ -70,6 +75,7 @@ from tracecat.workflow.executions.correlation import (
 from tracecat.workflow.executions.enums import (
     TEMPORAL_SCHEDULED_BY_ID,
     TemporalSearchAttr,
+    TriggerType,
 )
 from tracecat.workflow.executions.schemas import WorkflowExecutionRelationFilter
 from tracecat.workflow.executions.service import (
@@ -1153,10 +1159,11 @@ async def test_a_run_and_a_session_lead_back_to_their_trigger(
     origin = await service.run_origin(wf_exec_id="wf/exec")
 
     assert origin is not None
-    assert (origin.trigger_id, origin.name, origin.kind) == (
+    assert (origin.trigger_id, origin.name, origin.kind, origin.deleted) == (
         trigger_id,
         "Uploads",
         TriggerKind.OBJECT_STORAGE,
+        False,
     )
 
     turn = _execution(
@@ -1200,7 +1207,12 @@ async def test_a_run_without_the_attribute_or_a_deleted_trigger(
     )
     origin = await service.run_origin(wf_exec_id="wf/exec")
     assert origin is not None
-    assert (origin.trigger_id, origin.name) == (gone, None)
+    assert (origin.trigger_id, origin.name, origin.kind, origin.deleted) == (
+        gone,
+        None,
+        None,
+        True,
+    )
 
 
 async def test_origin_by_run_id_answers_only_for_workflow_runs(
@@ -1228,5 +1240,222 @@ async def test_origin_needs_the_run_kind_read_scope(
     role = _role(svc_workspace, frozenset({"trigger:read", "agent:read"}))
     with pytest.raises(ScopeDeniedError):
         await TriggerRunsService(session, role).run_origin(wf_exec_id="wf/exec")
+    with pytest.raises(ScopeDeniedError):
+        await TriggerRunsService(
+            session, _role(svc_workspace, frozenset({"workflow:read"}))
+        ).run_origin(wf_exec_id="wf/exec")
     with pytest.raises(ValueError):
         await TriggerRunsService(session, role).run_origin()
+
+
+class _FakeExtensionOutboxHandler:
+    def __init__(
+        self,
+        kind: str,
+        *,
+        entitlement: Entitlement | None = None,
+        read_scope: str | None = None,
+    ) -> None:
+        self._kind = kind
+        self._entitlement = entitlement
+        self._read_scope = read_scope
+
+    @property
+    def kind(self) -> str:
+        return self._kind
+
+    @property
+    def entitlement(self) -> Entitlement | None:
+        return self._entitlement
+
+    @property
+    def read_scope(self) -> str | None:
+        return self._read_scope
+
+    @property
+    def trigger_type(self) -> TriggerType:
+        return TriggerType.WEBHOOK
+
+    @property
+    def agent_event_notice(self) -> str | None:
+        return None
+
+    async def match_outbox_rows(
+        self, session: AsyncSession, row_ids: Sequence[int]
+    ) -> dict[int, list[Target]]:
+        del session, row_ids
+        return {}
+
+    def workflow_payload(
+        self, payload: Mapping[str, object], published: PublishedWorkflow
+    ) -> TriggerInputs | None:
+        del published
+        return payload
+
+    def agent_event(self, payload: Mapping[str, object]) -> Mapping[str, object]:
+        return payload
+
+
+class _FakeTriggerExtension:
+    def __init__(self, handlers: Sequence[_FakeExtensionOutboxHandler]) -> None:
+        self._handlers = tuple(handlers)
+
+    def handlers(self) -> Sequence[_FakeExtensionOutboxHandler]:
+        return self._handlers
+
+    def target_dispatchers(self) -> Sequence[Any]:
+        return ()
+
+
+def _install_extension(
+    monkeypatch: pytest.MonkeyPatch,
+    *handlers: _FakeExtensionOutboxHandler,
+) -> None:
+    entry = Mock()
+    entry.name = "event_queue_ext"
+    entry.load.return_value = lambda: _FakeTriggerExtension(handlers)
+    monkeypatch.setattr(
+        "tracecat.triggers.extensions.entry_points",
+        lambda *, group: [entry] if group == "tracecat.trigger_handlers" else [],
+    )
+    load_trigger_extensions.cache_clear()
+
+
+async def test_origin_resolves_event_queue_extension_trigger_with_access_checks(
+    session: AsyncSession,
+    svc_role: Role,
+    svc_workspace: Workspace,
+    executions: FakeExecutions,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    eq_trigger = Trigger(
+        workspace_id=svc_workspace.id,
+        kind="event_queue",
+        name="Firewall traffic queue",
+        status=TriggerStatus.ONLINE.value,
+    )
+    session.add(eq_trigger)
+    await session.commit()
+    executions.execution = _execution(
+        "wf/eq-run",
+        attrs=[TemporalSearchAttr.TRIGGER_ID.create_pair(str(eq_trigger.id))],
+    )
+
+    try:
+        _install_extension(
+            monkeypatch,
+            _FakeExtensionOutboxHandler(
+                "event_queue", entitlement=Entitlement.TRIGGER_TARGETS
+            ),
+        )
+        # Entitled caller resolves the live event queue's name and kind.
+        origin = await TriggerRunsService(session, svc_role).run_origin(
+            wf_exec_id="wf/eq-run"
+        )
+        assert origin is not None
+        assert (origin.trigger_id, origin.name, origin.kind, origin.deleted) == (
+            eq_trigger.id,
+            "Firewall traffic queue",
+            "event_queue",
+            False,
+        )
+
+        # Unentitled organization is refused, matching built-in kinds.
+        monkeypatch.setattr(
+            TriggersService,
+            "has_entitlement",
+            AsyncMock(return_value=False),
+        )
+        with pytest.raises(EntitlementRequired):
+            await TriggerRunsService(session, svc_role).run_origin(
+                wf_exec_id="wf/eq-run"
+            )
+
+        # Optional extension read_scope is enforced when declared.
+        monkeypatch.setattr(
+            TriggersService,
+            "has_entitlement",
+            AsyncMock(return_value=True),
+        )
+        _install_extension(
+            monkeypatch,
+            _FakeExtensionOutboxHandler(
+                "event_queue",
+                entitlement=Entitlement.TRIGGER_TARGETS,
+                read_scope="event_queue:read",
+            ),
+        )
+        limited_role = _role(
+            svc_workspace, frozenset({"trigger:read", "workflow:read"})
+        )
+        with pytest.raises(ScopeDeniedError):
+            await TriggerRunsService(session, limited_role).run_origin(
+                wf_exec_id="wf/eq-run"
+            )
+        scoped_role = _role(
+            svc_workspace,
+            frozenset({"trigger:read", "workflow:read", "event_queue:read"}),
+        )
+        scoped_origin = await TriggerRunsService(session, scoped_role).run_origin(
+            wf_exec_id="wf/eq-run"
+        )
+        assert scoped_origin is not None
+        assert scoped_origin.name == "Firewall traffic queue"
+
+        # Another workspace never resolves this workspace's event queue.
+        other = Workspace(name="other", organization_id=svc_workspace.organization_id)
+        session.add(other)
+        await session.commit()
+        other_origin = await TriggerRunsService(
+            session, _role(other, ADMIN_SCOPES)
+        ).run_origin(wf_exec_id="wf/eq-run")
+        assert other_origin is not None
+        assert (
+            other_origin.trigger_id,
+            other_origin.name,
+            other_origin.kind,
+            other_origin.deleted,
+        ) == (eq_trigger.id, None, None, True)
+    finally:
+        load_trigger_extensions.cache_clear()
+
+
+async def test_origin_with_uninstalled_kind_is_not_marked_deleted(
+    session: AsyncSession,
+    svc_role: Role,
+    svc_workspace: Workspace,
+    executions: FakeExecutions,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A live row of an uninstalled kind hides its name without claiming deleted."""
+    unknown = Trigger(
+        workspace_id=svc_workspace.id,
+        kind="event_queue",
+        name="Uninstalled queue",
+        status=TriggerStatus.ONLINE.value,
+    )
+    session.add(unknown)
+    await session.commit()
+    executions.execution = _execution(
+        "wf/eq-uninstalled",
+        attrs=[TemporalSearchAttr.TRIGGER_ID.create_pair(str(unknown.id))],
+    )
+    monkeypatch.setattr(
+        "tracecat.triggers.extensions.entry_points",
+        lambda *, group: [],
+    )
+    load_trigger_extensions.cache_clear()
+    try:
+        origin = await TriggerRunsService(session, svc_role).run_origin(
+            wf_exec_id="wf/eq-uninstalled"
+        )
+    finally:
+        load_trigger_extensions.cache_clear()
+
+    assert origin is not None
+    assert (origin.trigger_id, origin.name, origin.kind, origin.deleted) == (
+        unknown.id,
+        None,
+        None,
+        False,
+    )

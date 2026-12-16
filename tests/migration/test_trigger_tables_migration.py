@@ -31,7 +31,6 @@ from sqlalchemy.pool import NullPool
 
 from tests.database import TEST_DB_CONFIG
 from tracecat.db.models import (
-    AgentPreset,
     Base,
     ObjectStorageTrigger,
     Organization,
@@ -379,19 +378,16 @@ def test_children_stay_in_their_parents_workspace(engine: Engine) -> None:
     ws, other_ws = _workspaces(engine)
     source, trigger = _source(ws), _trigger(ws)
     preset_id = uuid.uuid4()
-    _add(
-        engine,
-        source,
-        trigger,
-        AgentPreset(
-            id=preset_id,
-            workspace_id=other_ws,
-            name="p",
-            slug=f"p-{preset_id.hex}",
-            model_name="m",
-            model_provider="p",
-        ),
-    )
+    _add(engine, source, trigger)
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO agent_preset"
+                " (id, workspace_id, name, slug, model_name, model_provider, retries)"
+                " VALUES (:id, :ws, 'p', :slug, 'm', 'p', 3)"
+            ),
+            {"id": preset_id, "ws": other_ws, "slug": f"p-{preset_id.hex}"},
+        )
 
     foreign_trigger = _trigger(other_ws)
     _add(engine, foreign_trigger)

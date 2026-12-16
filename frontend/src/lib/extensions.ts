@@ -130,6 +130,8 @@ export interface TriggerKindExtension {
   deleteDescription?: string
   /** Optional link target for trigger rows (defaults to the trigger detail route). */
   getHref?: (workspaceId: string, trigger: TriggerRead) => string
+  /** Optional link target for run-origin references ("Started by" labels and session source badges). */
+  getOriginHref?: (workspaceId: string, triggerId: string) => string | null
 }
 
 /** Props passed to an extension binding target picker inside `AddTargetDialog`. */
@@ -192,6 +194,8 @@ export interface WorkspaceTriggersViewExtension {
   placement: "workspace-triggers"
   label: string
   icon?: LucideIcon
+  /** Optional plan entitlement required to show this view. */
+  entitlement?: EntitlementKey | null
   /** Return false to hide this view for a workspace. Defaults to true. */
   isVisible?: (context: WorkspaceExtensionContext) => boolean
   Component: ComponentType<WorkspaceExtensionContext>

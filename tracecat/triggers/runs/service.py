@@ -35,8 +35,7 @@ from tracecat.identifiers.workflow import (
 )
 from tracecat.pagination import CursorPaginationParams
 from tracecat.service import BaseWorkspaceService
-from tracecat.triggers.enums import TriggerErrorCode, TriggerTargetType
-from tracecat.triggers.exceptions import TriggerError
+from tracecat.triggers.enums import TriggerTargetType
 from tracecat.triggers.handlers import HandlerContext, get_handler
 from tracecat.triggers.handlers.base import (
     STOPPED_ERROR_MAX_LENGTH as STOPPED_ERROR_MAX_LENGTH,
@@ -357,15 +356,25 @@ class TriggerRunsService(BaseWorkspaceService):
         exists, for a caller with ``schedule:read``. A session answers with
         the trigger of any of its turns.
 
+        Built-in trigger kinds and installed trigger extension kinds both
+        resolve with their kind's entitlement and read scope checks. A row
+        whose kind is not installed returns without a name and with
+        ``deleted=False``; only a missing row sets ``deleted=True``.
+
         Raises:
-            ScopeDeniedError: Without ``workflow:read`` (a run) or
-                ``agent:read`` (a session), or the trigger's read scopes.
+            EntitlementRequired: If the organization lacks the trigger kind's
+                feature.
+            ScopeDeniedError: Without ``trigger:read``, ``workflow:read`` (a
+                run) or ``agent:read`` (a session), or the trigger kind's read
+                scope.
             ValueError: Unless exactly one of the two is given.
         """
         if (wf_exec_id is None) == (session_id is None):
             raise ValueError("Give exactly one of wf_exec_id and session_id")
         check_scopes(
-            self.role, "workflow:read" if wf_exec_id is not None else "agent:read"
+            self.role,
+            "trigger:read",
+            "workflow:read" if wf_exec_id is not None else "agent:read",
         )
         raw: str | None = None
         if wf_exec_id is not None:
@@ -417,16 +426,8 @@ class TriggerRunsService(BaseWorkspaceService):
             trigger_id = uuid.UUID(raw)
         except ValueError:
             return None
-        try:
-            trigger = await TriggersService(self.session, self.role).get_trigger(
-                trigger_id
-            )
-        except TriggerError as e:
-            if e.code != TriggerErrorCode.NOT_FOUND:
-                raise
-            return TriggerRunOrigin(trigger_id=trigger_id)
-        return TriggerRunOrigin(
-            trigger_id=trigger_id, name=trigger.name, kind=trigger.kind
+        return await TriggersService(self.session, self.role).get_trigger_origin(
+            trigger_id
         )
 
     async def _schedule_trigger_id(self, temporal_schedule_id: str) -> uuid.UUID | None:

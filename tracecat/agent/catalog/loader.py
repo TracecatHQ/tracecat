@@ -1,27 +1,16 @@
 """Load platform catalog on startup."""
 
 import logging
-from typing import Any, cast
-
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from tracecat.agent.catalog.bundled import (
+    iter_platform_catalog_entries,
     read_platform_catalog_document,
 )
+from tracecat.agent.catalog.match_service import AgentCatalogMatchService
 from tracecat.agent.catalog.service import AgentCatalogService, PlatformCatalogEntry
 from tracecat.db.engine import get_async_session_bypass_rls_context_manager
 
 logger = logging.getLogger(__name__)
-
-
-class RawPlatformCatalogEntry(BaseModel):
-    """Model row from bundled platform_catalog.json (trust boundary)."""
-
-    model_config = ConfigDict(extra="ignore", protected_namespaces=())
-
-    model_provider: str = Field(min_length=1)
-    model_name: str = Field(min_length=1)
-    metadata: dict[str, Any] = Field(default_factory=dict)
 
 
 def get_platform_catalog_models() -> list[PlatformCatalogEntry]:
@@ -32,25 +21,14 @@ def get_platform_catalog_models() -> list[PlatformCatalogEntry]:
     bundled file is missing or invalid so API startup stays resilient to
     packaging issues.
     """
-    raw_models = read_platform_catalog_document().get("models", [])
-    if not isinstance(raw_models, list):
-        return []
-    models = cast(list[Any], raw_models)
-
-    valid_models: list[PlatformCatalogEntry] = []
-    for model in models:
-        try:
-            raw = RawPlatformCatalogEntry.model_validate(model)
-        except ValidationError:
-            continue
-        valid_models.append(
-            PlatformCatalogEntry(
-                model_provider=raw.model_provider,
-                model_name=raw.model_name,
-                metadata=raw.metadata,
-            )
+    return [
+        PlatformCatalogEntry(
+            model_provider=entry.model_provider,
+            model_name=entry.model_name,
+            metadata=entry.metadata,
         )
-    return valid_models
+        for entry in iter_platform_catalog_entries(read_platform_catalog_document())
+    ]
 
 
 async def load_platform_catalog_on_startup() -> None:
@@ -68,6 +46,13 @@ async def load_platform_catalog_on_startup() -> None:
             upserted = await service.upsert_platform_catalog(
                 get_platform_catalog_models()
             )
-            logger.info(f"Platform catalog loaded: {upserted} models upserted")
+            match_service = AgentCatalogMatchService(session=session)
+            synced = await match_service.sync_auto_matched_org_rows()
+            if synced:
+                await session.commit()
+            logger.info(
+                f"Platform catalog loaded: {upserted} models upserted, "
+                f"{synced} org model matches synced"
+            )
     except Exception as e:
         logger.error(f"Unexpected error loading platform catalog: {e}")

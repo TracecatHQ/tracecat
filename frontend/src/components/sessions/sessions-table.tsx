@@ -17,7 +17,10 @@ import Link from "next/link"
 import { useState } from "react"
 import type { AgentSessionStatusGroup, SessionChannelThread } from "@/client"
 import { SlackChannelBadge } from "@/components/agents/agent-slack-badges"
-import { getTriggerKindIcon } from "@/components/triggers/trigger-kind-icons"
+import {
+  getTriggerKindIcon,
+  getTriggerOriginHref,
+} from "@/components/triggers/trigger-kind-icons"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -322,29 +325,41 @@ function SourceCell({ session }: { session: SessionListItem }) {
   if (trigger) {
     const TriggerIcon = getTriggerKindIcon(trigger.kind)
     if (trigger.id && trigger.name) {
+      const href = getTriggerOriginHref(workspaceId, trigger.id, trigger.kind)
+      const content = (
+        <>
+          <TriggerIcon className="size-3 shrink-0" />
+          <span className="shrink-0">Trigger</span>
+          <span className="shrink-0 text-muted-foreground" aria-hidden="true">
+            ·
+          </span>
+          <span className="truncate">{trigger.name}</span>
+        </>
+      )
       return (
         <TooltipProvider>
           <Tooltip>
             <TooltipTrigger asChild>
-              <Link
-                href={`/workspaces/${workspaceId}/triggers/${trigger.id}`}
-                onClick={(e) => e.stopPropagation()}
-                onKeyDown={(e) => e.stopPropagation()}
-                className={cn(
-                  badgeVariants({ variant: "secondary" }),
-                  "h-5 w-fit min-w-0 max-w-full gap-1 px-1.5 py-0 text-[10px] font-normal hover:bg-muted-foreground/20"
-                )}
-              >
-                <TriggerIcon className="size-3 shrink-0" />
-                <span className="shrink-0">Trigger</span>
-                <span
-                  className="shrink-0 text-muted-foreground"
-                  aria-hidden="true"
+              {href ? (
+                <Link
+                  href={href}
+                  onClick={(e) => e.stopPropagation()}
+                  onKeyDown={(e) => e.stopPropagation()}
+                  className={cn(
+                    badgeVariants({ variant: "secondary" }),
+                    "h-5 w-fit min-w-0 max-w-full gap-1 px-1.5 py-0 text-[10px] font-normal hover:bg-muted-foreground/20"
+                  )}
                 >
-                  ·
-                </span>
-                <span className="truncate">{trigger.name}</span>
-              </Link>
+                  {content}
+                </Link>
+              ) : (
+                <Badge
+                  variant="secondary"
+                  className="h-5 w-fit min-w-0 max-w-full gap-1 px-1.5 py-0 text-[10px] font-normal"
+                >
+                  {content}
+                </Badge>
+              )}
             </TooltipTrigger>
             <TooltipContent>Trigger · {trigger.name}</TooltipContent>
           </Tooltip>

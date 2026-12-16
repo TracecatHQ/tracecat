@@ -61,6 +61,7 @@ import {
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useAgentPresets } from "@/hooks/use-agent-presets"
 import { useDebounce } from "@/hooks/use-debounce"
+import { useEntitlements } from "@/hooks/use-entitlements"
 import {
   type TriggerListFilters,
   type TriggerOrderBy,
@@ -250,7 +251,12 @@ export function WorkspaceTriggers() {
   const pathname = usePathname()
   const searchParams = useSearchParams()
   const canCreate = useScopeCheck("trigger:create")
-  const extraViews = getWorkspaceTriggersViews({ workspaceId })
+  const { hasEntitlement } = useEntitlements()
+  // `hasEntitlement` is false while loading or on error, so gated views stay
+  // hidden until the plan is known, and `?kind=` for one falls back to All.
+  const extraViews = getWorkspaceTriggersViews({ workspaceId }).filter(
+    (view) => !view.entitlement || hasEntitlement(view.entitlement)
+  )
   const kindParam = searchParams?.get("kind") ?? null
   const activeExtraView =
     kindParam !== null

@@ -36,3 +36,24 @@ export function getTriggerKindIcon(
   }
   return ZapIcon
 }
+
+/**
+ * Link target for a trigger origin ("Started by" labels and session source
+ * badges), or null when the kind has no trigger detail route.
+ */
+export function getTriggerOriginHref(
+  workspaceId: string,
+  triggerId: string,
+  kind: TriggerKind | string | null | undefined
+): string | null {
+  if (!kind) {
+    return null
+  }
+  if (Object.prototype.hasOwnProperty.call(TRIGGER_KIND_ICONS, kind)) {
+    return `/workspaces/${workspaceId}/triggers/${triggerId}`
+  }
+  return (
+    findExtensionTriggerKind(kind)?.getOriginHref?.(workspaceId, triggerId) ??
+    null
+  )
+}

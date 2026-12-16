@@ -1,3 +1,4 @@
+import asyncio
 import json
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -25,19 +26,34 @@ from litellm.proxy._types import ProxyException, UserAPIKeyAuth
 from litellm.proxy.common_request_processing import ProxyBaseLLMRequestProcessing
 from litellm.proxy.utils import ProxyLogging
 from litellm.router import Router
+from litellm.types.utils import CallTypesLiteral
 from openai import AsyncOpenAI
 from starlette.requests import Request
 
+from tracecat.agent.catalog.enums import ReasoningLevel
+from tracecat.agent.catalog.server_facts import (
+    compute_stored_auto_match,
+    decode_ollama_facts,
+    resolve_catalog_row_facts,
+)
+from tracecat.agent.catalog.types import CatalogModelFacts
 from tracecat.agent.diagnostics import MAX_LLM_ERROR_BODY_BYTES
+from tracecat.agent.exceptions import (
+    FederatedCredentialRouteError,
+    ProviderTokenExchangeError,
+)
+from tracecat.agent.federation.schemas import FederatedCredentialsResponse
 from tracecat.agent.gateway import (
     TracecatCallbackHandler,
     _filter_allowed_model_settings,
+    _get_gateway_model_facts,
     _inject_provider_credentials,
     _resolve_bedrock_runtime_credentials,
     get_provider_credentials,
     user_api_key_auth,
 )
 from tracecat.agent.gateway_providers import GATEWAY_PROVIDER_SPECS
+from tracecat.agent.gateway_reasoning import send_reasoning_level_as_provider_parameter
 from tracecat.agent.sandbox.llm_proxy import _http_error_classification
 from tracecat.agent.tokens import LLMRouteClaim, verify_llm_token
 from tracecat.agent.usage.types import LLMUsageClaim
@@ -982,9 +998,16 @@ async def test_pre_call_hook_routes_custom_provider_models_through_hosted_vllm(
             "CUSTOM_MODEL_PROVIDER_BASE_URL": "https://provider.example.invalid/v1",
         }
 
+    async def mock_load_facts(**_: object) -> list[CatalogModelFacts]:
+        return [CatalogModelFacts()]
+
     monkeypatch.setattr(
         "tracecat.agent.gateway.get_provider_credentials",
         mock_get_provider_credentials,
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.gateway.load_selected_model_facts",
+        mock_load_facts,
     )
 
     result = await TracecatCallbackHandler().async_pre_call_hook(
@@ -1042,6 +1065,284 @@ async def test_pre_call_hook_does_not_inject_reasoning_effort_without_model_sett
     )
 
     assert "reasoning_effort" not in result
+
+
+async def _pre_call_reasoning(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    provider: str,
+    model: str,
+    data: dict[str, Any],
+    call_type: CallTypesLiteral = "anthropic_messages",
+    model_settings: dict[str, Any] | None = None,
+    facts: CatalogModelFacts | None = None,
+) -> dict[str, Any]:
+    async def credentials(**_: object) -> dict[str, str]:
+        return {
+            "OPENAI_API_KEY": "test-key",
+            "GEMINI_API_KEY": "test-key",
+            "MISTRAL_API_KEY": "test-key",
+            "AWS_ACCESS_KEY_ID": "test-key",
+            "AWS_SECRET_ACCESS_KEY": "test-secret",
+            "AWS_MODEL_ID": model,
+        }
+
+    async def load_facts(**_: object) -> list[CatalogModelFacts]:
+        return [facts or CatalogModelFacts()]
+
+    monkeypatch.setattr("tracecat.agent.gateway.get_provider_credentials", credentials)
+    monkeypatch.setattr("tracecat.agent.gateway.load_selected_model_facts", load_facts)
+    return await TracecatCallbackHandler().async_pre_call_hook(
+        user_api_key_dict=UserAPIKeyAuth(
+            api_key="llm-token",
+            metadata={
+                "workspace_id": "00000000-0000-0000-0000-000000000001",
+                "organization_id": "00000000-0000-0000-0000-000000000002",
+                "model": model,
+                "provider": provider,
+                "model_settings": model_settings or {},
+                "use_workspace_credentials": True,
+            },
+        ),
+        cache=cast(DualCache, object()),
+        data=data,
+        call_type=call_type,
+    )
+
+
+_CLAUDE_LEVELS = CatalogModelFacts(
+    reasoning_levels=(
+        ReasoningLevel.OFF,
+        ReasoningLevel.LOW,
+        ReasoningLevel.MEDIUM,
+        ReasoningLevel.HIGH,
+    )
+)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("provider", "model", "call_type", "facts", "expected"),
+    [
+        ("gemini", "gemini-2.5-flash", "anthropic_messages", None, {"reasoning_effort": "low"}),
+        ("bedrock", "us.anthropic.claude-sonnet-4-6", "anthropic_messages", _CLAUDE_LEVELS, {"thinking": {"type": "adaptive"}, "output_config": {"effort": "low"}}),
+        # Chat completions keep the fields as sent.
+        ("gemini", "gemini-2.5-flash", "completion", None, {"thinking": {"type": "adaptive"}}),
+    ],
+)  # fmt: skip
+async def test_pre_call_hook_sends_thinking_level_as_reasoning_effort(
+    monkeypatch: pytest.MonkeyPatch,
+    provider: str,
+    model: str,
+    call_type: CallTypesLiteral,
+    facts: CatalogModelFacts | None,
+    expected: dict[str, object],
+) -> None:
+    result = await _pre_call_reasoning(
+        monkeypatch,
+        provider=provider,
+        model=model,
+        call_type=call_type,
+        facts=facts,
+        data={
+            "model": model,
+            "thinking": {"type": "adaptive"},
+            "output_config": {"effort": "low", "format": {"type": "text"}},
+        },
+    )
+
+    reasoning = {
+        key: result[key]
+        for key in ("reasoning_effort", "thinking", "output_config")
+        if key in result
+    }
+    assert reasoning == expected
+
+
+@pytest.mark.anyio
+async def test_pre_call_hook_preset_reasoning_wins_over_workflow_model_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    result = await _pre_call_reasoning(
+        monkeypatch,
+        provider="openai",
+        model="gpt-5.4",
+        # Workflow model_settings tries to override the preset's resolved 'off'.
+        model_settings={"reasoning_effort": "high", "temperature": 0.2},
+        data={
+            "model": "gpt-5.4",
+            "reasoning_effort": "off",
+            "thinking": {"type": "disabled"},
+        },
+    )
+    assert result["reasoning_effort"] == "none"
+    assert result["temperature"] == 0.2
+
+
+@pytest.mark.parametrize(
+    ("provider", "data", "expected"),
+    [
+        pytest.param("mistral", {"model": "mistral/mistral-medium-2508", "thinking": {"type": "adaptive"}, "output_config": {"effort": "high"}},
+                     {"model": "mistral/mistral-medium-2508", "reasoning_effort": "high", "allowed_openai_params": ["reasoning_effort"]}, id="mistral-allows-reasoning-effort"),
+        pytest.param("anthropic", {"model": "anthropic/claude-opus-4-5", "thinking": {"type": "adaptive"}, "output_config": {"effort": "off"}, "max_tokens": 32000},
+                     {"model": "anthropic/claude-opus-4-5", "thinking": {"type": "disabled"}, "max_tokens": 32000}, id="malformed-adaptive-off-disables-thinking"),
+        pytest.param("gemini", {"model": "gemini/synthetic", "output_config": {"effort": "low"}}, {"model": "gemini/synthetic"}, id="effort-without-thinking-dropped"),
+        pytest.param("bedrock", {"model": "bedrock/amazon.nova-2-lite-v1:0", "thinking": {"type": "enabled", "budget_tokens": 1024}},
+                     {"model": "bedrock/amazon.nova-2-lite-v1:0"}, id="non-claude-bedrock-thinking-dropped"),
+        # Bedrock Claude without catalog levels cannot be known to think.
+        pytest.param("bedrock", {"model": "bedrock/anthropic.claude-3-5-haiku-20241022-v1:0", "thinking": {"type": "adaptive"}, "output_config": {"effort": "high"}},
+                     {"model": "bedrock/anthropic.claude-3-5-haiku-20241022-v1:0"}, id="bedrock-claude-unknown-levels"),
+        pytest.param("anthropic", {"model": "claude-haiku-4-5", "thinking": {"type": "enabled", "budget_tokens": 4096}, "output_config": {"effort": "high"}, "max_tokens": 2048},
+                     {"model": "claude-haiku-4-5", "thinking": {"type": "enabled", "budget_tokens": 2047}, "max_tokens": 2048}, id="budget-lowered-to-max-tokens"),
+        pytest.param("anthropic", {"model": "claude-haiku-4-5", "thinking": {"type": "enabled", "budget_tokens": 4096}, "output_config": {"effort": "high"}, "max_tokens": 1024},
+                     {"model": "claude-haiku-4-5", "thinking": {"type": "disabled"}, "max_tokens": 1024}, id="no-budget-fits"),
+    ],
+)  # fmt: skip
+def test_send_reasoning_level_as_provider_parameter(
+    provider: str, data: dict[str, Any], expected: dict[str, Any]
+) -> None:
+    send_reasoning_level_as_provider_parameter(data, provider)
+
+    assert data == expected
+
+
+def test_azure_custom_deployment_allows_reasoning_effort() -> None:
+    data: dict[str, Any] = {
+        "model": "azure/my-custom-deployment",
+        "thinking": {"type": "adaptive"},
+        "output_config": {"effort": "high"},
+    }
+    send_reasoning_level_as_provider_parameter(
+        data, "azure_openai", target_model="gpt-5.4"
+    )
+    assert data == {
+        "model": "azure/my-custom-deployment",
+        "reasoning_effort": "high",
+        "allowed_openai_params": ["reasoning_effort"],
+    }
+
+
+@pytest.mark.anyio
+async def test_pre_call_hook_strips_client_allowed_openai_params(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    result = await _pre_call_reasoning(
+        monkeypatch,
+        provider="mistral",
+        model="mistral-medium-2508",
+        data={
+            "model": "mistral/mistral-medium-2508",
+            "thinking": {"type": "adaptive"},
+            "output_config": {"effort": "high"},
+            "allowed_openai_params": ["smuggled_param"],
+        },
+    )
+    assert result["reasoning_effort"] == "high"
+    assert result["allowed_openai_params"] == ["reasoning_effort"]
+
+
+_APP_PROFILE_ARN = (
+    "arn:aws:bedrock:us-east-1:111111111111:application-inference-profile/abc"
+)
+
+
+@pytest.mark.parametrize(
+    ("model_id", "metadata", "expected_thinking", "expected_output_config"),
+    [
+        (
+            "us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0",
+            {},
+            {"type": "enabled", "budget_tokens": 4096},
+            None,
+        ),
+        (
+            _APP_PROFILE_ARN,
+            {
+                "inference_profile_id": _APP_PROFILE_ARN,
+                "foundation_model_id": "anthropic.claude-sonnet-4-6",
+            },
+            {"type": "adaptive"},
+            {"effort": "high"},
+        ),
+    ],
+)
+def test_bedrock_claude_with_matched_catalog_facts_keeps_thinking(
+    model_id: str,
+    metadata: dict[str, Any],
+    expected_thinking: dict[str, Any],
+    expected_output_config: dict[str, str] | None,
+) -> None:
+    # A profile ARN names no model; the foundation model ID carries it.
+    model_name = "" if metadata else model_id
+    assignment = compute_stored_auto_match("bedrock", model_name, metadata)
+    facts = resolve_catalog_row_facts(
+        metadata,
+        organization_id=uuid.UUID("00000000-0000-0000-0000-000000000001"),
+        model_provider="bedrock",
+        matched_model_id=assignment.matched_model_id,
+        match_source=assignment.match_source,
+    )
+    data: dict[str, Any] = {
+        "model": f"bedrock/{model_id}",
+        "thinking": {"type": "adaptive"},
+        "reasoning_effort": "high",
+        "max_tokens": 32000,
+    }
+    send_reasoning_level_as_provider_parameter(data, "bedrock", model_facts=facts)
+
+    assert data["thinking"] == expected_thinking
+    assert data.get("output_config") == expected_output_config
+
+
+@pytest.mark.parametrize(
+    ("capabilities", "think"),
+    [(["completion"], None), (["completion", "thinking"], True)],
+)
+def test_ollama_think_follows_reported_capabilities(
+    capabilities: list[str], think: bool | None
+) -> None:
+    facts = decode_ollama_facts(
+        {"capabilities": capabilities, "model_info": {"llama.context_length": 32_768}}
+    )
+    data: dict[str, Any] = {"model": "ollama/synthetic:8b", "reasoning_effort": "high"}
+    send_reasoning_level_as_provider_parameter(data, "ollama", model_facts=facts)
+
+    assert data.get("think") is think
+    assert "reasoning_effort" not in data
+
+
+@pytest.mark.anyio
+async def test_get_gateway_model_facts_loads_without_catalog_id_and_raises_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    broken_catalog_id = uuid.uuid4()
+    platform_facts = CatalogModelFacts(reasoning_levels=(ReasoningLevel.OFF,))
+
+    async def fake_load(
+        *, organization_id: uuid.UUID, selections: list[Any]
+    ) -> list[CatalogModelFacts]:
+        [selection] = selections
+        if selection.catalog_id == broken_catalog_id:
+            raise RuntimeError("database connection lost")
+        assert selection.model_name == "gpt-4o"
+        return [platform_facts]
+
+    monkeypatch.setattr("tracecat.agent.gateway.load_selected_model_facts", fake_load)
+
+    loaded = await _get_gateway_model_facts(
+        organization_id=uuid.uuid4(),
+        catalog_id=None,
+        provider="openai",
+        model="openai/gpt-4o",
+    )
+    assert loaded == platform_facts
+    with pytest.raises(RuntimeError, match="database connection lost"):
+        await _get_gateway_model_facts(
+            organization_id=uuid.uuid4(),
+            catalog_id=broken_catalog_id,
+            provider="bedrock",
+            model="us.anthropic.claude-sonnet-4-6",
+        )
 
 
 @pytest.mark.anyio
@@ -1353,3 +1654,361 @@ async def test_throttling_callback_uses_safe_message_without_provider_response(
     assert classification.owner is RuntimeErrorOwner.USER
     assert classification.retry_disposition is RetryDisposition.RETRYABLE
     assert b"synthetic-sensitive-detail" not in wire_body
+
+
+def _federation_hook_auth(base_url: str | None) -> UserAPIKeyAuth:
+    return UserAPIKeyAuth(
+        api_key="llm-token",
+        metadata={
+            "workspace_id": "00000000-0000-0000-0000-000000000001",
+            "organization_id": "00000000-0000-0000-0000-000000000002",
+            "model": "gpt-5",
+            "provider": "openai",
+            "base_url": base_url,
+            "use_workspace_credentials": False,
+        },
+    )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("base_url", "allowed"),
+    [
+        ("https://attacker.example.invalid/v1", False),
+        ("https://api.openai.com/v1", True),
+    ],
+)
+async def test_pre_call_hook_pins_federated_tokens_to_official_host(
+    monkeypatch: pytest.MonkeyPatch, base_url: str, allowed: bool
+) -> None:
+    async def mock_get_provider_credentials(**_: object) -> dict[str, str]:
+        return {
+            "OPENAI_IDENTITY_PROVIDER_ID": "idp_1",
+            "OPENAI_SERVICE_ACCOUNT_ID": "sa_1",
+            "OPENAI_API_KEY": "exchanged",
+        }
+
+    monkeypatch.setattr(
+        "tracecat.agent.gateway.get_provider_credentials",
+        mock_get_provider_credentials,
+    )
+    call = TracecatCallbackHandler().async_pre_call_hook(
+        user_api_key_dict=_federation_hook_auth(base_url),
+        cache=cast(DualCache, object()),
+        data={"model": "gpt-5"},
+        call_type="completion",
+    )
+
+    if allowed:
+        assert (await call)["api_base"] == base_url
+        return
+    with pytest.raises(ProxyException) as exc_info:
+        await call
+    assert exc_info.value.type == "config_error"
+
+
+_OPENAI_FEDERATED = {
+    "OPENAI_IDENTITY_PROVIDER_ID": "idp_1",
+    "OPENAI_SERVICE_ACCOUNT_ID": "sa_1",
+}
+
+
+def _patch_federated_exchange(
+    monkeypatch: pytest.MonkeyPatch,
+    fetch: Callable[..., Awaitable[FederatedCredentialsResponse]],
+) -> None:
+    @asynccontextmanager
+    async def _session() -> AsyncIterator[object]:
+        yield object()
+
+    async def _catalog_credentials(
+        session: object,
+        *,
+        role: object,
+        catalog_id: uuid.UUID,
+    ) -> dict[str, str]:
+        del session, role, catalog_id
+        return dict(_OPENAI_FEDERATED)
+
+    monkeypatch.setattr(
+        "tracecat.agent.gateway.get_async_session_context_manager", _session
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.gateway.get_catalog_credentials", _catalog_credentials
+    )
+    monkeypatch.setattr("tracecat.agent.gateway.fetch_federated_credentials", fetch)
+
+
+def _patch_federated_exchange_error(
+    monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    async def fetch(**_: object) -> FederatedCredentialsResponse:
+        raise error
+
+    _patch_federated_exchange(monkeypatch, fetch)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("retryable", "error_type", "code", "disposition"),
+    [
+        (
+            True,
+            "tracecat_llm_provider_unavailable",
+            "503",
+            RetryDisposition.RETRYABLE,
+        ),
+        (
+            False,
+            "tracecat_llm_provider_auth_failed",
+            "401",
+            RetryDisposition.NON_RETRYABLE,
+        ),
+    ],
+)
+async def test_token_exchange_failures_map_by_retryability(
+    monkeypatch: pytest.MonkeyPatch,
+    retryable: bool,
+    error_type: str,
+    code: str,
+    disposition: RetryDisposition,
+) -> None:
+    _patch_federated_exchange_error(
+        monkeypatch,
+        ProviderTokenExchangeError("OpenAI", "boom", retryable=retryable),
+    )
+
+    with pytest.raises(ProxyException) as exc_info:
+        await get_provider_credentials(
+            workspace_id=uuid.uuid4(),
+            organization_id=uuid.uuid4(),
+            provider="openai",
+            catalog_id=uuid.uuid4(),
+        )
+
+    assert (exc_info.value.type, exc_info.value.code) == (error_type, code)
+    classification = _http_error_classification(
+        int(exc_info.value.code),
+        route_is_direct=False,
+        body=json.dumps({"error": exc_info.value.to_dict()}).encode(),
+    )
+    assert classification.retry_disposition is disposition
+
+
+@pytest.mark.anyio
+async def test_federated_catalog_credentials_are_exchanged_by_the_api(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    catalog_id = uuid.uuid4()
+    calls: list[dict[str, Any]] = []
+
+    async def fetch(**kwargs: Any) -> FederatedCredentialsResponse:
+        calls.append(kwargs)
+        return FederatedCredentialsResponse(
+            credentials={"OPENAI_API_KEY": "exchanged"}, expires_in=600
+        )
+
+    _patch_federated_exchange(monkeypatch, fetch)
+
+    creds = await get_provider_credentials(
+        workspace_id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        provider="openai",
+        catalog_id=catalog_id,
+    )
+
+    assert creds == {**_OPENAI_FEDERATED, "OPENAI_API_KEY": "exchanged"}
+    [call] = calls
+    assert (call["provider"], call["catalog_id"]) == ("openai", catalog_id)
+    assert call["role"].service_id == "tracecat-llm-gateway"
+
+
+@pytest.mark.anyio
+async def test_federated_credential_route_failure_is_platform_owned(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch_federated_exchange_error(
+        monkeypatch, FederatedCredentialRouteError("Tracecat API unreachable")
+    )
+
+    with pytest.raises(ProxyException) as exc_info:
+        await get_provider_credentials(
+            workspace_id=uuid.uuid4(),
+            organization_id=uuid.uuid4(),
+            provider="openai",
+            catalog_id=uuid.uuid4(),
+        )
+
+    assert exc_info.value.type == "tracecat_llm_deployment_unavailable"
+    classification = _http_error_classification(
+        int(exc_info.value.code),
+        route_is_direct=False,
+        body=json.dumps({"error": exc_info.value.to_dict()}).encode(),
+    )
+    assert classification.owner is RuntimeErrorOwner.PLATFORM
+
+
+async def _run_concurrent_misses(
+    monkeypatch: pytest.MonkeyPatch,
+    fetch: Callable[..., Awaitable[FederatedCredentialsResponse]],
+    *,
+    started: asyncio.Event,
+    release: asyncio.Event,
+    return_exceptions: bool = False,
+) -> tuple[uuid.UUID, uuid.UUID, uuid.UUID, list[Any]]:
+    workspace_id = uuid.uuid4()
+    organization_id = uuid.uuid4()
+    catalog_id = uuid.uuid4()
+    _patch_federated_exchange(monkeypatch, fetch)
+    task_one = asyncio.create_task(
+        get_provider_credentials(
+            workspace_id=workspace_id,
+            organization_id=organization_id,
+            provider="openai",
+            catalog_id=catalog_id,
+        )
+    )
+    await started.wait()
+    task_two = asyncio.create_task(
+        get_provider_credentials(
+            workspace_id=workspace_id,
+            organization_id=organization_id,
+            provider="openai",
+            catalog_id=catalog_id,
+        )
+    )
+    await asyncio.sleep(0)
+    release.set()
+    results = list(
+        await asyncio.gather(task_one, task_two, return_exceptions=return_exceptions)
+    )
+    return workspace_id, organization_id, catalog_id, results
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("token_value", "expires_in"),
+    [("exchanged-once", 600), ("ephemeral", 0)],
+)
+async def test_concurrent_federated_cache_miss_coalesces_exchange(
+    monkeypatch: pytest.MonkeyPatch,
+    token_value: str,
+    expires_in: int,
+) -> None:
+    """Concurrent callers on a cold cache share one exchange (cached or ephemeral)."""
+    exchange_calls = 0
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def _fetch(**_: object) -> FederatedCredentialsResponse:
+        nonlocal exchange_calls
+        exchange_calls += 1
+        started.set()
+        await release.wait()
+        return FederatedCredentialsResponse(
+            credentials={"OPENAI_API_KEY": token_value}, expires_in=expires_in
+        )
+
+    _, _, _, results = await _run_concurrent_misses(
+        monkeypatch, _fetch, started=started, release=release
+    )
+    assert results == [{**_OPENAI_FEDERATED, "OPENAI_API_KEY": token_value}] * 2
+    assert exchange_calls == 1
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("expires_in", "configured_ttl", "expected_cached_ttl"),
+    [
+        (60, 60, 50),
+        (60, 300, 50),
+        (3600, 60, 60),
+        (8, 60, None),
+        (0, 60, None),
+    ],
+)
+async def test_federated_cache_ttl_is_bounded_by_token_expires_in(
+    monkeypatch: pytest.MonkeyPatch,
+    expires_in: int,
+    configured_ttl: int,
+    expected_cached_ttl: int | None,
+) -> None:
+    """Federated credentials never outlive the provider token minus a safety margin."""
+    recorded_ttls: list[float | None] = []
+
+    class _RecordingCache:
+        async def get(self, *, key: str) -> None:
+            del key
+            return None
+
+        async def set(
+            self, *, key: str, value: object, ttl: float | None = None
+        ) -> None:
+            del key, value
+            recorded_ttls.append(ttl)
+
+    async def _fetch(**_: object) -> FederatedCredentialsResponse:
+        return FederatedCredentialsResponse(
+            credentials={"OPENAI_API_KEY": "exchanged"}, expires_in=expires_in
+        )
+
+    _patch_federated_exchange(monkeypatch, _fetch)
+    monkeypatch.setattr("tracecat.agent.gateway._credential_cache", _RecordingCache())
+    monkeypatch.setattr(
+        "tracecat.agent.gateway.app_config.TRACECAT__LLM_GATEWAY_CREDENTIAL_CACHE_TTL_SECONDS",
+        configured_ttl,
+    )
+
+    creds = await get_provider_credentials(
+        workspace_id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        provider="openai",
+        catalog_id=uuid.uuid4(),
+    )
+
+    assert creds == {**_OPENAI_FEDERATED, "OPENAI_API_KEY": "exchanged"}
+    if expected_cached_ttl is None:
+        assert recorded_ttls == []
+    else:
+        assert len(recorded_ttls) == 1
+        assert recorded_ttls[0] is not None
+        assert 0 < recorded_ttls[0] <= expected_cached_ttl
+
+
+@pytest.mark.anyio
+async def test_concurrent_cold_cache_failure_shares_one_exchange_and_recovers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Concurrent callers share a failing exchange and a later call retries fresh."""
+    exchange_calls = 0
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def _fetch(**_: object) -> FederatedCredentialsResponse:
+        nonlocal exchange_calls
+        exchange_calls += 1
+        if exchange_calls == 1:
+            started.set()
+            await release.wait()
+            raise ProviderTokenExchangeError(
+                "OpenAI", "upstream timeout", retryable=True
+            )
+        return FederatedCredentialsResponse(
+            credentials={"OPENAI_API_KEY": "recovered"}, expires_in=600
+        )
+
+    workspace_id, organization_id, catalog_id, results = await _run_concurrent_misses(
+        monkeypatch, _fetch, started=started, release=release, return_exceptions=True
+    )
+    assert all(isinstance(r, ProxyException) and r.code == "503" for r in results)
+    assert exchange_calls == 1
+
+    # Failure must not be remembered once the in-flight task finishes.
+    recovered = await get_provider_credentials(
+        workspace_id=workspace_id,
+        organization_id=organization_id,
+        provider="openai",
+        catalog_id=catalog_id,
+    )
+    assert recovered == {**_OPENAI_FEDERATED, "OPENAI_API_KEY": "recovered"}
+    assert exchange_calls == 2

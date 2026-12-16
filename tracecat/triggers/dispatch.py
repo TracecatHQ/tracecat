@@ -25,9 +25,10 @@ when the lease runs out.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import time
 import uuid
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Collection, Sequence
 from dataclasses import dataclass, field
 from datetime import timedelta
 
@@ -63,6 +64,7 @@ from tracecat.triggers.dispatch_types import (
     BatchResult,
     BindingOutcome,
     BindingOutcomeStatus,
+    ClaimedBatch,
     ClaimedRow,
     ExtensionTarget,
     PublishedWorkflow,
@@ -101,7 +103,13 @@ RETRY_MAX_DELAY = timedelta(hours=1)
 MAX_ATTEMPTS = 8
 """Attempts before a row stops retrying; about two hours of backoff in all."""
 MAX_CONCURRENT_STARTS = 16
-"""Starts in flight per batch. Each agent start holds a connection while it runs."""
+"""Starts in flight per batch."""
+MAX_CONCURRENT_AGENT_STARTS = 16
+"""Agent starts in flight across every batch that shares one limit.
+
+Each agent start holds a database connection while it runs, so this bounds
+the connections agent starts take however many batches run at once.
+"""
 START_TIMEOUT_SECONDS = 30.0
 """A start still unanswered after this fails the row; the retry is safe."""
 BATCH_START_DEADLINE_SECONDS = 300.0
@@ -661,19 +669,60 @@ async def _matching_targets(
 class TriggerOutboxDispatcher:
     """Dispatch batches of trigger outbox rows. One instance per batch run."""
 
-    def __init__(self, heartbeat: Callable[[], None] | None = None) -> None:
+    def __init__(
+        self,
+        heartbeat: Callable[[], None] | None = None,
+        *,
+        agent_slots: asyncio.Semaphore | None = None,
+    ) -> None:
+        """Set up one batch run.
+
+        Args:
+            heartbeat: Called before every start, to show the batch is alive.
+            agent_slots: The agent start limit, shared by batches that run at
+                once. Defaults to one of ``MAX_CONCURRENT_AGENT_STARTS`` for
+                this batch alone.
+        """
         self._heartbeat = heartbeat or (lambda: None)
+        self._agent_slots = agent_slots or asyncio.Semaphore(
+            MAX_CONCURRENT_AGENT_STARTS
+        )
         self._org_entitled: dict[tuple[uuid.UUID, Entitlement], bool] = {}
         self._start_deadline = 0.0
 
     async def dispatch_batch(self, limit: int = BATCH_SIZE) -> BatchResult:
         """Pick, claim, start and finish one batch."""
+        return await self.run(await self.claim(limit))
+
+    async def claim(
+        self, limit: int = BATCH_SIZE, *, skip: Collection[int] = ()
+    ) -> ClaimedBatch:
+        """Pick the next ready rows and take their lease. Commits.
+
+        Only this step needs to run one at a time: once it commits, the rows
+        are no longer ready, so the next claim picks other rows while this
+        batch's starts run.
+
+        Args:
+            limit: The most rows to claim.
+            skip: Rows that batches still in flight hold. A batch can outlast
+                its lease, and its rows must not be claimed again under it.
+                The pick is widened by this many rows, so the batch still
+                fills with other ready rows.
+        """
         async with get_async_session_bypass_rls_context_manager() as session:
-            row_ids = await pick_ready_rows(session, limit)
+            picked = await pick_ready_rows(session, limit + len(skip))
+            row_ids = [row_id for row_id in picked if row_id not in skip][:limit]
             rows = await claim_rows(session, row_ids)
-            context = await self._load_context(session, rows) if rows else None
-        if not rows or context is None:
-            return BatchResult(len(row_ids), 0, 0, 0, 0)
+        return ClaimedBatch(picked=len(row_ids), rows=tuple(rows))
+
+    async def run(self, batch: ClaimedBatch) -> BatchResult:
+        """Start a claimed batch's targets, then finish its rows."""
+        rows = batch.rows
+        if not rows:
+            return BatchResult(batch.picked, 0, 0, 0, 0)
+        async with get_async_session_bypass_rls_context_manager() as session:
+            context = await self._load_context(session, rows)
 
         self._start_deadline = time.monotonic() + BATCH_START_DEADLINE_SECONDS
         slots = asyncio.Semaphore(MAX_CONCURRENT_STARTS)
@@ -696,7 +745,7 @@ class TriggerOutboxDispatcher:
         _ROWS.add(summary.stopped, {"outcome": "stopped"})
         _ROWS.add(deferred, {"outcome": "deferred"})
         return BatchResult(
-            picked=len(row_ids),
+            picked=batch.picked,
             claimed=len(rows),
             delivered=delivered,
             retrying=failed - summary.stopped,
@@ -983,7 +1032,14 @@ class TriggerOutboxDispatcher:
         context: BatchContext,
         slots: asyncio.Semaphore,
     ) -> StartAttempt:
-        async with slots:
+        # The agent limit is taken before the start's timeout begins, so
+        # waiting for it never times a start out.
+        agent_slot = (
+            self._agent_slots
+            if isinstance(target, AgentTarget)
+            else contextlib.nullcontext()
+        )
+        async with slots, agent_slot:
             if time.monotonic() >= self._start_deadline:
                 raise StartDeferred
             self._heartbeat()

@@ -84,7 +84,7 @@ const EXECUTION_FIELDS = {
   tool_approvals: {},
   mcp_integrations: [],
   retries: 3,
-  enable_thinking: false,
+  reasoning_effort: "off" as const,
   enable_internet_access: false,
 }
 
@@ -98,6 +98,7 @@ const VERSION_READ: AgentPresetVersionRead = {
   restore_skills: [],
   created_at: "2026-07-01T00:00:00Z",
   updated_at: "2026-07-01T00:00:00Z",
+  enable_thinking: false,
 }
 
 const VERSIONS_MINIMAL = [

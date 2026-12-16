@@ -12,6 +12,7 @@ from litellm.exceptions import (
     APIConnectionError,
     AuthenticationError,
     BadGatewayError,
+    ContextWindowExceededError,
     InternalServerError,
     MidStreamFallbackError,
     PermissionDeniedError,
@@ -131,6 +132,41 @@ async def test_router_unavailability_is_not_provider_throttling_or_auth(
     assert classification.kind is RuntimeErrorKind.AGENT_LLM_GATEWAY_UNAVAILABLE
     assert classification.owner is RuntimeErrorOwner.PLATFORM
     assert classification.retry_disposition is RetryDisposition.RETRYABLE
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("endpoint", ["anthropic", "openai"])
+async def test_context_window_overflow_is_typed_and_keeps_overflow_phrases(
+    endpoint: Literal["anthropic", "openai"],
+    gateway_callbacks: ProxyLogging,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    error = ContextWindowExceededError(
+        message="synthetic-sensitive prompt is too long: 210000 tokens > 200000",
+        model="synthetic-model",
+        llm_provider="anthropic",
+    )
+    failure = await _gateway_failure(
+        error,
+        endpoint=endpoint,
+        proxy_logging=gateway_callbacks,
+        monkeypatch=monkeypatch,
+    )
+
+    assert failure.status_code == 400
+    body = bytes(failure.body)
+    assert b"synthetic-sensitive" not in body
+    error_body = orjson.loads(body)["error"]
+    assert error_body["type"] == "tracecat_llm_context_window_exceeded"
+    # Claude Code and Pi recognize overflow by these phrases.
+    message = str(error_body["message"]).lower()
+    assert "prompt is too long" in message
+    assert "context window" in message
+    classification = _http_error_classification(
+        400, route_is_direct=False, body=body, max_input_tokens=200_000
+    )
+    assert classification.kind is RuntimeErrorKind.AGENT_LLM_CONTEXT_WINDOW_EXCEEDED
+    assert classification.owner is RuntimeErrorOwner.USER
 
 
 @pytest.mark.anyio

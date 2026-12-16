@@ -70,11 +70,16 @@ jest.mock("@/providers/scopes", () => ({
   }),
 }))
 
+let mockEntitlements: { loading: boolean; granted: boolean } = {
+  loading: false,
+  granted: true,
+}
+
 jest.mock("@/hooks/use-entitlements", () => ({
   useEntitlements: () => ({
-    hasEntitlement: () => true,
-    hasEntitlementData: true,
-    isLoading: false,
+    hasEntitlement: () => !mockEntitlements.loading && mockEntitlements.granted,
+    hasEntitlementData: !mockEntitlements.loading,
+    isLoading: mockEntitlements.loading,
   }),
 }))
 
@@ -159,6 +164,7 @@ beforeEach(() => {
     "agent:read",
     "agent:execute",
   ])
+  mockEntitlements = { loading: false, granted: true }
   mockSearchParams = new URLSearchParams()
   mockTriggersListTriggers.mockResolvedValue({
     items: [],
@@ -685,4 +691,58 @@ describe("Triggers UI extension slot integration", () => {
       expect(arg?.kind).toBeUndefined()
     }
   })
+  it.each([
+    { name: "entitled", loading: false, granted: true, shown: true },
+    { name: "not entitled", loading: false, granted: false, shown: false },
+    {
+      name: "entitlements loading",
+      loading: true,
+      granted: true,
+      shown: false,
+    },
+  ])(
+    "gates entitlement-scoped extra views in WorkspaceTriggers when $name",
+    async ({ loading, granted, shown }) => {
+      mockEntitlements = { loading, granted }
+      mockExtensions.extraViews = [
+        {
+          id: "gated-view",
+          placement: "workspace-triggers",
+          label: "Gated view",
+          entitlement: "trigger_targets",
+          Component: () => <div>Gated view body</div>,
+        },
+        {
+          id: "open-view",
+          placement: "workspace-triggers",
+          label: "Open view",
+          Component: () => <div>Open view body</div>,
+        },
+      ]
+      // A deep link to the gated view.
+      mockSearchParams = new URLSearchParams("kind=gated-view")
+
+      renderWithClient(<WorkspaceTriggers />)
+
+      expect(
+        await screen.findByRole("tab", { name: "Open view" })
+      ).toBeInTheDocument()
+      if (shown) {
+        expect(
+          screen.getByRole("tab", { name: "Gated view" })
+        ).toBeInTheDocument()
+        expect(screen.getByText("Gated view body")).toBeInTheDocument()
+      } else {
+        expect(
+          screen.queryByRole("tab", { name: "Gated view" })
+        ).not.toBeInTheDocument()
+        expect(screen.queryByText("Gated view body")).not.toBeInTheDocument()
+        // The deep link falls back to All, like an unknown kind.
+        expect(screen.getByRole("tab", { name: /^All/ })).toHaveAttribute(
+          "aria-selected",
+          "true"
+        )
+      }
+    }
+  )
 })

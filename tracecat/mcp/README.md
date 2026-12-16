@@ -255,7 +255,12 @@ lists an `object_storage` trigger's events (or a `webhook` trigger's requests,
 with wait mode off) that hit the attempt cap, with the
 redacted error and never the event; it also needs `workflow:read` and `agent:read`. `get_trigger_run_origin` goes the other
 way, from a run (`workflow:read`) or an agent session (`agent:read`) to its
-trigger.
+trigger: it resolves both built-in trigger kinds and installed trigger
+extension kinds (with their entitlement and read-scope checks), returning
+`trigger_id`, `name`, `kind`, and `deleted`. A null `name`/`kind` does not by
+itself mean the trigger was deleted (an existing row of an uninstalled kind
+returns `name: null`, `kind: null`, `deleted: false`); consumers should check
+`deleted: true` to confirm deletion.
 
 An event source is an inbound feed (kind `aws_sns`: a customer SNS topic; kind
 `aws_sns_managed`: an SNS topic Tracecat owns for one S3 bucket). A
@@ -400,7 +405,7 @@ Case views are an enterprise feature: these tools, and `search_cases(view_id=...
 
 ### Agent sessions and saved views
 
-- `search_agent_sessions(workspace_id, limit=..., cursor=None, search=None, status=None, entity_type=None, created_by=None, agent_preset_id=None, created_after=None, created_before=None, updated_after=None, updated_before=None, case_id=None, order_by=None, sort=None)` searches the sessions shown on the Sessions page. `status` takes `approval_required`, `running`, `error`, and `completed`. For trigger-started `agent_preset` sessions when the caller has `trigger:read`, each item includes `trigger` (`id`, `name`, and `kind` are populated only when the caller can read the trigger in this workspace, and are null otherwise)
+- `search_agent_sessions(workspace_id, limit=..., cursor=None, search=None, status=None, entity_type=None, created_by=None, agent_preset_id=None, created_after=None, created_before=None, updated_after=None, updated_before=None, case_id=None, order_by=None, sort=None)` searches the sessions shown on the Sessions page. `status` takes `approval_required`, `running`, `error`, and `completed`. For trigger-started `agent_preset` sessions when the caller has `trigger:read`, each item includes `trigger` (`id`, `name`, and `kind`, for both built-in and installed trigger extension kinds, are populated only when the caller can read the trigger in this workspace, and are null otherwise)
 
 Saved session and run views are an enterprise feature and need the custom views entitlement. The built-in `approval_required` session view needs no entitlement.
 
@@ -462,6 +467,36 @@ Response actions are the workflows, registry actions and agents that case tasks 
 - `create_case_task(..., response_action_id=None)` and `update_case_task(..., response_action_id=None)` attach a response action by ref or ID, and `create_case_comment(..., response_action_id=None)` runs one; `run_case_task` runs a response action that runs a registry action or an agent as a one-step workflow run; the result of an agent's run, read with `get_workflow_execution`, holds the `session_id` of the session it ran in
 
 There is no tool to remove a response action; use the Response actions page.
+
+## Notification tools
+
+The inbox and preferences belong to you across the organization's
+workspaces; pass `org_id` only if you belong to several organizations.
+
+- `list_notifications(org_id=None, workspace_id=None, unread_only=False, archived=False, limit=20, cursor=None)`
+- `get_unread_notification_count(org_id=None, workspace_id=None)`
+- `update_notifications(notification_ids, read=None, archived=None, org_id=None)`
+- `mark_all_notifications_read(workspace_id=None, org_id=None)`
+- `get_notification_preferences(org_id=None)`
+- `set_notification_preference(type_key, enabled, org_id=None)`
+- `send_notification(workspace_id, title, body=None, link=None, user_ids=None, to_workspace=False)`
+
+`send_notification` needs `workspace:read`, and `to_workspace=true` also needs
+the `notification:broadcast` scope. Links must be Tracecat page paths under
+`/workspaces/` or `/organization/`. There is no tool to delete a
+notification; archive it instead.
+
+## Subscription tools
+
+Subscriptions record who follows a case, workflow or agent preset. Each tool
+needs the resource type's read scope (`case:read`, `workflow:read` or
+`agent:read`).
+
+- `get_subscription(workspace_id, resource_type, resource_id)`
+- `set_subscription(workspace_id, resource_type, resource_id, state)`
+- `list_subscribers(workspace_id, resource_type, resource_id, limit=20, cursor=None)`
+
+There is no tool to delete a subscription; set `state` to `muted` instead.
 
 ## Case tag tools
 
@@ -615,7 +650,7 @@ secrets, OAuth integrations and variables in the `default` environment.
 ## Integration and agent tools
 
 - `list_integrations(workspace_id)`
-- `get_agent_preset_authoring_context(workspace_id)`
+- `get_agent_preset_authoring_context(workspace_id)` — includes `enabled_models` (with each catalog row's `reasoning_levels` and `default_reasoning_level`, matching `get_workflow_authoring_context`) as well as integrations and `output_type` guidance
 - `list_skills(workspace_id, limit=20, cursor=None)`
 - `list_skill_tree(workspace_id, path="/", depth=1, include_skills=True, limit=20, cursor=None)`
 - `create_skill_folder(workspace_id, path, parents=False)`
@@ -628,8 +663,8 @@ secrets, OAuth integrations and variables in the `default` environment.
 - `prepare_skill_upload(workspace_id, files, skill_id=None, name=None, description=None)`
 - `complete_skill_upload(workspace_id, skill_id, base_revision, files)`
 - `publish_skill(workspace_id, skill_id)`
-- `create_agent_preset(workspace_id, name, slug=None, description=None, instructions=None, inherit_default_model=None, model_name=None, model_provider=None, base_url=None, output_type=None, actions=None, namespaces=None, tool_approvals=None, tool_tunnels=None, mcp_integration_ids=None, retries=None, enable_thinking=None, enable_internet_access=None, skills=None, subagents=None, resource_bindings=None)`
-- `update_agent_preset(workspace_id, preset_slug, name=None, slug=None, description=None, instructions=None, inherit_default_model=None, model_name=None, model_provider=None, base_url=None, output_type=None, clear_output_type=False, actions=None, namespaces=None, tool_approvals=None, tool_tunnels=None, mcp_integration_ids=None, retries=None, enable_thinking=None, enable_internet_access=None, skills=None, subagents=None, resource_bindings=None)`
+- `create_agent_preset(workspace_id, name, slug=None, description=None, instructions=None, inherit_default_model=None, model_name=None, model_provider=None, base_url=None, output_type=None, actions=None, namespaces=None, tool_approvals=None, tool_tunnels=None, mcp_integration_ids=None, retries=None, reasoning_effort=None, enable_thinking=None, enable_internet_access=None, skills=None, subagents=None, resource_bindings=None)`
+- `update_agent_preset(workspace_id, preset_slug, name=None, slug=None, description=None, instructions=None, inherit_default_model=None, model_name=None, model_provider=None, base_url=None, output_type=None, clear_output_type=False, actions=None, namespaces=None, tool_approvals=None, tool_tunnels=None, mcp_integration_ids=None, retries=None, reasoning_effort=None, clear_reasoning_effort=False, enable_thinking=None, enable_internet_access=None, skills=None, subagents=None, resource_bindings=None)`
 - `list_agent_presets(workspace_id, limit=20, cursor=None)`
 - `get_agent_preset(workspace_id, preset_slug)`
 - `list_agent_preset_approver_options(workspace_id, search=None, limit=20, cursor=None)`
@@ -671,3 +706,17 @@ has its `action` and that action's registry `requires_approval` default.
 `tool_approvals` uses the first rule found: the exact `tools[].name`, then the
 tool's older names after a resource rename (`tools[].rule_names`, in order),
 then the action, then the registry default.
+
+### Agent catalog model matching
+
+Org-scoped catalog rows (both custom providers and cloud providers such as
+Bedrock, Vertex AI, and Azure) are auto-matched on a best-effort basis against
+Tracecat's bundled catalog (`user override -> exact cloud entry -> origin lab ->
+reference hosts -> unmatched`, never auto-picking an arbitrary reseller). Admins
+can override any row to a specific bundled entry or clear it to record no
+estimated price; overrides are stored as stable keys separately from
+`model_metadata` and persist across refreshes and snapshot updates.
+
+- `get_agent_catalog_model_match(catalog_id, org_id=None, query=None, limit=20)` returns the row's active match (`matched_entry`, `match_state`) and ranked modality-matched bundled candidates with estimated per-token rates; needs `agent:read`
+- `set_agent_catalog_model_match(catalog_id, match_id, org_id=None)` saves a persistent override for the row, setting its estimated per-token and long-context rates, reasoning levels, capability flags, and fallback limits (server-reported limits still win on custom rows); needs `agent:update`
+- `clear_agent_catalog_model_match(catalog_id, org_id=None)` overrides the row to unmatched / no price (`matched_model_id=None`, `match_source="user"`), stopping estimated pricing for future runs while leaving past ledger rows unchanged; needs `agent:update`

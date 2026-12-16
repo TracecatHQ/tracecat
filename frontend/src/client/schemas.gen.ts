@@ -1514,6 +1514,27 @@ export const $AgentCatalogRead = {
       ],
       title: "Model Metadata",
     },
+    matched_model_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Matched Model Id",
+    },
+    match_source: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CatalogMatchSource",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
     lifecycle: {
       anyOf: [
         {
@@ -1527,6 +1548,61 @@ export const $AgentCatalogRead = {
         "Deprecation of a platform model; ``None`` while it is current.",
       readOnly: true,
     },
+    reasoning_levels: {
+      anyOf: [
+        {
+          items: {
+            $ref: "#/components/schemas/ReasoningLevel",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Reasoning Levels",
+      description:
+        "Reasoning efforts the model accepts; ``None`` when unknown.",
+      readOnly: true,
+    },
+    default_reasoning_level: {
+      $ref: "#/components/schemas/ReasoningLevel",
+      description:
+        "Default reasoning effort when a preset leaves it unset (medium, rounded to supported; off for non-reasoning).",
+      readOnly: true,
+    },
+    context_window_warning: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ModelContextWindowWarning",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Advisory warning when the model's context window is below the recommended minimum.",
+      readOnly: true,
+    },
+    matched_entry: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ModelMatchCandidateRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Effective active bundled match (user override or stored auto match) for an org row.",
+      readOnly: true,
+    },
+    match_state: {
+      $ref: "#/components/schemas/CatalogMatchState",
+      description:
+        "Derived match state (``auto``, ``user``, ``cleared``, ``unavailable``, ``unmatched``).",
+      readOnly: true,
+    },
   },
   type: "object",
   required: [
@@ -1537,6 +1613,11 @@ export const $AgentCatalogRead = {
     "model_name",
     "model_metadata",
     "lifecycle",
+    "reasoning_levels",
+    "default_reasoning_level",
+    "context_window_warning",
+    "matched_entry",
+    "match_state",
   ],
   title: "AgentCatalogRead",
   description: "Single catalog model entry.",
@@ -3486,10 +3567,15 @@ export const $AgentPresetCreate = {
       title: "Retries",
       default: 3,
     },
-    enable_thinking: {
-      type: "boolean",
-      title: "Enable Thinking",
-      default: true,
+    reasoning_effort: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ReasoningLevel",
+        },
+        {
+          type: "null",
+        },
+      ],
     },
     enable_internet_access: {
       type: "boolean",
@@ -3854,10 +3940,15 @@ export const $AgentPresetRead = {
       title: "Retries",
       default: 3,
     },
-    enable_thinking: {
-      type: "boolean",
-      title: "Enable Thinking",
-      default: true,
+    reasoning_effort: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ReasoningLevel",
+        },
+        {
+          type: "null",
+        },
+      ],
     },
     enable_internet_access: {
       type: "boolean",
@@ -3948,6 +4039,18 @@ export const $AgentPresetRead = {
       title: "Skill Resource Bindings",
       description: "Tables and cases the attached skills declare; read-only.",
     },
+    context_window_warning: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ModelContextWindowWarning",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Advisory warning when the selected model's context window is below the recommended minimum for agents.",
+    },
     created_at: {
       type: "string",
       format: "date-time",
@@ -3958,9 +4061,25 @@ export const $AgentPresetRead = {
       format: "date-time",
       title: "Updated At",
     },
+    enable_thinking: {
+      type: "boolean",
+      title: "Enable Thinking",
+      description:
+        "Deprecated: API readers written before ``reasoning_effort`` read this.",
+      deprecated: true,
+      readOnly: true,
+    },
   },
   type: "object",
-  required: ["id", "workspace_id", "name", "slug", "created_at", "updated_at"],
+  required: [
+    "id",
+    "workspace_id",
+    "name",
+    "slug",
+    "created_at",
+    "updated_at",
+    "enable_thinking",
+  ],
   title: "AgentPresetRead",
   description: "API model for reading agent presets.",
 } as const
@@ -4784,16 +4903,15 @@ export const $AgentPresetUpdate = {
       ],
       title: "Retries",
     },
-    enable_thinking: {
+    reasoning_effort: {
       anyOf: [
         {
-          type: "boolean",
+          $ref: "#/components/schemas/ReasoningLevel",
         },
         {
           type: "null",
         },
       ],
-      title: "Enable Thinking",
     },
     enable_internet_access: {
       anyOf: [
@@ -4834,6 +4952,20 @@ export const $AgentPresetUpdate = {
         },
       ],
       title: "Resource Bindings",
+    },
+    enable_thinking: {
+      anyOf: [
+        {
+          type: "boolean",
+          const: true,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Enable Thinking",
+      description:
+        "Deprecated: use reasoning_effort. True turns a preset at off on.",
     },
   },
   type: "object",
@@ -5300,10 +5432,15 @@ export const $AgentPresetVersionRead = {
       title: "Retries",
       default: 3,
     },
-    enable_thinking: {
-      type: "boolean",
-      title: "Enable Thinking",
-      default: true,
+    reasoning_effort: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ReasoningLevel",
+        },
+        {
+          type: "null",
+        },
+      ],
     },
     enable_internet_access: {
       type: "boolean",
@@ -5371,6 +5508,18 @@ export const $AgentPresetVersionRead = {
       title: "Skill Resource Bindings",
       description: "Tables and cases the attached skills declare; read-only.",
     },
+    context_window_warning: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ModelContextWindowWarning",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Advisory warning when the selected model's context window is below the recommended minimum for agents.",
+    },
     created_at: {
       type: "string",
       format: "date-time",
@@ -5380,6 +5529,14 @@ export const $AgentPresetVersionRead = {
       type: "string",
       format: "date-time",
       title: "Updated At",
+    },
+    enable_thinking: {
+      type: "boolean",
+      title: "Enable Thinking",
+      description:
+        "Deprecated: API readers written before ``reasoning_effort`` read this.",
+      deprecated: true,
+      readOnly: true,
     },
   },
   type: "object",
@@ -5391,6 +5548,7 @@ export const $AgentPresetVersionRead = {
     "restore_skills",
     "created_at",
     "updated_at",
+    "enable_thinking",
   ],
   title: "AgentPresetVersionRead",
   description: "Full response model for an immutable preset version.",
@@ -18815,6 +18973,94 @@ export const $CatalogMappingSelection = {
     "User-selected target catalog row for one source catalog reference.",
 } as const
 
+export const $CatalogMatchSource = {
+  type: "string",
+  enum: ["auto", "user"],
+  title: "CatalogMatchSource",
+  description:
+    "Stored provenance of an org-scoped catalog row's bundled model match.",
+} as const
+
+export const $CatalogMatchState = {
+  type: "string",
+  enum: ["auto", "user", "cleared", "unavailable", "unmatched"],
+  title: "CatalogMatchState",
+  description:
+    "Derived API/display state of an org-scoped catalog row's bundled match.",
+} as const
+
+export const $CatalogModelMatchRead = {
+  properties: {
+    catalog_id: {
+      type: "string",
+      format: "uuid",
+      title: "Catalog Id",
+    },
+    model_provider: {
+      type: "string",
+      title: "Model Provider",
+    },
+    model_name: {
+      type: "string",
+      title: "Model Name",
+    },
+    matched_model_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Matched Model Id",
+    },
+    match_state: {
+      $ref: "#/components/schemas/CatalogMatchState",
+      default: "unmatched",
+    },
+    matched_entry: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ModelMatchCandidateRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    suggestions: {
+      items: {
+        $ref: "#/components/schemas/ModelMatchCandidateRead",
+      },
+      type: "array",
+      title: "Suggestions",
+    },
+  },
+  type: "object",
+  required: ["catalog_id", "model_provider", "model_name"],
+  title: "CatalogModelMatchRead",
+  description:
+    "Active bundled match (override or automatic) and ranked override options for one org row.",
+} as const
+
+export const $CatalogModelMatchUpdate = {
+  properties: {
+    match_id: {
+      type: "string",
+      maxLength: 255,
+      minLength: 1,
+      title: "Match Id",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  required: ["match_id"],
+  title: "CatalogModelMatchUpdate",
+  description:
+    "Set a persistent bundled model match override on an org-scoped catalog row.",
+} as const
+
 export const $CategoryRead = {
   properties: {
     id: {
@@ -22980,6 +23226,69 @@ export const $CursorPaginatedResponse_MCPPersonalAccessTokenRead_ = {
   title: "CursorPaginatedResponse[MCPPersonalAccessTokenRead]",
 } as const
 
+export const $CursorPaginatedResponse_NotificationRead_ = {
+  properties: {
+    items: {
+      items: {
+        $ref: "#/components/schemas/NotificationRead",
+      },
+      type: "array",
+      title: "Items",
+    },
+    next_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Next Cursor",
+      description: "Cursor for next page",
+    },
+    prev_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prev Cursor",
+      description: "Cursor for previous page",
+    },
+    has_more: {
+      type: "boolean",
+      title: "Has More",
+      description: "Whether more items exist",
+      default: false,
+    },
+    has_previous: {
+      type: "boolean",
+      title: "Has Previous",
+      description: "Whether previous items exist",
+      default: false,
+    },
+    total_estimate: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Total Estimate",
+      description: "Estimated total count from table statistics",
+    },
+  },
+  type: "object",
+  required: ["items"],
+  title: "CursorPaginatedResponse[NotificationRead]",
+} as const
+
 export const $CursorPaginatedResponse_ServiceAccountApiKeyRead_ = {
   properties: {
     items: {
@@ -23356,6 +23665,69 @@ export const $CursorPaginatedResponse_SkillVersionReadMinimal_ = {
   type: "object",
   required: ["items"],
   title: "CursorPaginatedResponse[SkillVersionReadMinimal]",
+} as const
+
+export const $CursorPaginatedResponse_SubscriberRead_ = {
+  properties: {
+    items: {
+      items: {
+        $ref: "#/components/schemas/SubscriberRead",
+      },
+      type: "array",
+      title: "Items",
+    },
+    next_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Next Cursor",
+      description: "Cursor for next page",
+    },
+    prev_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prev Cursor",
+      description: "Cursor for previous page",
+    },
+    has_more: {
+      type: "boolean",
+      title: "Has More",
+      description: "Whether more items exist",
+      default: false,
+    },
+    has_previous: {
+      type: "boolean",
+      title: "Has Previous",
+      description: "Whether previous items exist",
+      default: false,
+    },
+    total_estimate: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Total Estimate",
+      description: "Estimated total count from table statistics",
+    },
+  },
+  type: "object",
+  required: ["items"],
+  title: "CursorPaginatedResponse[SubscriberRead]",
 } as const
 
 export const $CursorPaginatedResponse_TableFolderRead_ = {
@@ -30843,6 +31215,11 @@ export const $JsonPatchValue = {
 
 export const $JsonValue = {} as const
 
+export const $JwksPasteFormat = {
+  type: "string",
+  enum: ["document", "keys_array"],
+} as const
+
 export const $LayoutActionPosition = {
   properties: {
     ref: {
@@ -34249,6 +34626,65 @@ export const $MessageAuthor = {
   description: "The Tracecat user who sent a message.",
 } as const
 
+export const $MessageCreate = {
+  properties: {
+    title: {
+      type: "string",
+      maxLength: 255,
+      minLength: 1,
+      title: "Title",
+    },
+    body: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 2000,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Body",
+    },
+    link: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 2048,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Link",
+      description:
+        "A Tracecat page path under /workspaces/ or /organization/, such as /workspaces/{id}/cases/{id}.",
+    },
+    user_ids: {
+      items: {
+        type: "string",
+        format: "uuid",
+      },
+      type: "array",
+      maxItems: 1000,
+      title: "User Ids",
+    },
+    to_workspace: {
+      type: "boolean",
+      title: "To Workspace",
+      description: "Send to every member of the workspace.",
+      default: false,
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  required: ["title"],
+  title: "MessageCreate",
+  description: `Send a message to named users, or to every member of the workspace.
+
+Sending to the whole workspace needs the \`\`notification:broadcast\`\` scope.`,
+} as const
+
 export const $MessageKind = {
   type: "string",
   enum: [
@@ -34317,6 +34753,20 @@ export const $MessageOrigin = {
   type: "object",
   required: ["kind"],
   title: "MessageOrigin",
+} as const
+
+export const $MessageQueued = {
+  properties: {
+    status: {
+      type: "string",
+      const: "queued",
+      title: "Status",
+      default: "queued",
+    },
+  },
+  type: "object",
+  title: "MessageQueued",
+  description: "The message is queued; recipients receive it shortly.",
 } as const
 
 export const $MfaPolicyRead = {
@@ -34469,6 +34919,28 @@ export const $ModelConfig = {
   title: "ModelConfig",
 } as const
 
+export const $ModelContextWindowWarning = {
+  properties: {
+    max_input_tokens: {
+      type: "integer",
+      title: "Max Input Tokens",
+    },
+    recommended_min_tokens: {
+      type: "integer",
+      title: "Recommended Min Tokens",
+    },
+    message: {
+      type: "string",
+      title: "Message",
+    },
+  },
+  type: "object",
+  required: ["max_input_tokens", "recommended_min_tokens", "message"],
+  title: "ModelContextWindowWarning",
+  description:
+    "Advisory warning when a model's context window is below the recommended minimum.",
+} as const
+
 export const $ModelCredentialCreate = {
   properties: {
     provider: {
@@ -34484,6 +34956,18 @@ export const $ModelCredentialCreate = {
       type: "object",
       title: "Credentials",
       description: "Provider-specific credentials (e.g., api_key)",
+    },
+    auth_method: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ProviderAuthMethod",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Authentication method to save; defaults to the stored method, or api_key when none is stored",
     },
   },
   type: "object",
@@ -34501,6 +34985,18 @@ export const $ModelCredentialUpdate = {
       type: "object",
       title: "Credentials",
       description: "Provider-specific credentials to update",
+    },
+    auth_method: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ProviderAuthMethod",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Authentication method to save; defaults to the stored method",
     },
   },
   type: "object",
@@ -34553,6 +35049,160 @@ export const $ModelLifecycleRead = {
 export const $ModelLifecycleStatus = {
   type: "string",
   enum: ["deprecated", "retired"],
+} as const
+
+export const $ModelMatchCandidateRead = {
+  properties: {
+    match_id: {
+      type: "string",
+      title: "Match Id",
+    },
+    base_model: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Base Model",
+    },
+    provider_slug: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Provider Slug",
+    },
+    provider_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Provider Name",
+    },
+    provider_model_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Provider Model Id",
+    },
+    name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Name",
+    },
+    score: {
+      anyOf: [
+        {
+          type: "number",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Score",
+    },
+    input_cost_per_token: {
+      anyOf: [
+        {
+          type: "number",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Input Cost Per Token",
+    },
+    output_cost_per_token: {
+      anyOf: [
+        {
+          type: "number",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Output Cost Per Token",
+    },
+    output_cost_per_reasoning_token: {
+      anyOf: [
+        {
+          type: "number",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Output Cost Per Reasoning Token",
+    },
+    has_long_context_pricing: {
+      type: "boolean",
+      title: "Has Long Context Pricing",
+      default: false,
+    },
+    max_input_tokens: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Max Input Tokens",
+    },
+    max_output_tokens: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Max Output Tokens",
+    },
+    reasoning_levels: {
+      anyOf: [
+        {
+          items: {
+            $ref: "#/components/schemas/ReasoningLevel",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Reasoning Levels",
+    },
+  },
+  type: "object",
+  required: ["match_id"],
+  title: "ModelMatchCandidateRead",
+  description:
+    "One bundled model entry (confirmed match or ranked suggestion) for a custom row.",
 } as const
 
 export const $ModelSecretConfig = {
@@ -34688,6 +35338,58 @@ export const $ModelUsage = {
 
 Keys match the TypeScript SDK's \`\`ModelUsage\`\` shape (camelCase), since
 the value is passed through verbatim from the CLI's \`\`modelUsage\`\` field.`,
+} as const
+
+export const $MySubscriptionRead = {
+  properties: {
+    resource_type: {
+      $ref: "#/components/schemas/NotificationResourceType",
+    },
+    resource_id: {
+      type: "string",
+      format: "uuid",
+      title: "Resource Id",
+    },
+    state: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/SubscriptionState",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Null when the user has neither subscribed nor muted.",
+    },
+    reason: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/SubscriptionReason",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Why the subscription exists, when it does.",
+    },
+  },
+  type: "object",
+  required: ["resource_type", "resource_id"],
+  title: "MySubscriptionRead",
+  description: "The requesting user's subscription to one resource.",
+} as const
+
+export const $MySubscriptionUpdate = {
+  properties: {
+    state: {
+      $ref: "#/components/schemas/SubscriptionState",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  required: ["state"],
+  title: "MySubscriptionUpdate",
+  description: "Subscribe to, or mute, a resource.",
 } as const
 
 export const $NativeTunnelCreate = {
@@ -34851,6 +35553,256 @@ export const $NotClause_Output = {
   required: ["not"],
   title: "NotClause",
   description: "The negation of one filter.",
+} as const
+
+export const $NotificationBulkRead = {
+  properties: {
+    read: {
+      type: "boolean",
+      const: true,
+      title: "Read",
+      default: true,
+    },
+    workspace_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Workspace Id",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  title: "NotificationBulkRead",
+  description: "Mark every unread item read, optionally in one workspace only.",
+} as const
+
+export const $NotificationBulkReadResult = {
+  properties: {
+    updated: {
+      type: "integer",
+      title: "Updated",
+    },
+  },
+  type: "object",
+  required: ["updated"],
+  title: "NotificationBulkReadResult",
+  description: "How many items changed.",
+} as const
+
+export const $NotificationPreferenceRead = {
+  properties: {
+    type: {
+      type: "string",
+      title: "Type",
+    },
+    enabled: {
+      type: "boolean",
+      title: "Enabled",
+    },
+    default_enabled: {
+      type: "boolean",
+      title: "Default Enabled",
+    },
+  },
+  type: "object",
+  required: ["type", "enabled", "default_enabled"],
+  title: "NotificationPreferenceRead",
+  description: "Whether the requesting user receives one notification type.",
+} as const
+
+export const $NotificationPreferenceUpdate = {
+  properties: {
+    enabled: {
+      type: "boolean",
+      title: "Enabled",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  required: ["enabled"],
+  title: "NotificationPreferenceUpdate",
+  description: "Turn one notification type on or off.",
+} as const
+
+export const $NotificationRead = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    workspace_id: {
+      type: "string",
+      format: "uuid",
+      title: "Workspace Id",
+    },
+    type: {
+      type: "string",
+      title: "Type",
+    },
+    resource_type: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/NotificationResourceType",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    resource_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Resource Id",
+    },
+    actor_type: {
+      $ref: "#/components/schemas/ChangeActorType",
+    },
+    actor_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Actor Id",
+    },
+    actor_via: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeVia",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    actor_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Actor Name",
+      description: "The sender's name when it was sent.",
+    },
+    title: {
+      type: "string",
+      title: "Title",
+    },
+    body: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Body",
+    },
+    link: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Link",
+    },
+    read_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Read At",
+    },
+    archived_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Archived At",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+    },
+  },
+  type: "object",
+  required: ["id", "workspace_id", "type", "actor_type", "title", "created_at"],
+  title: "NotificationRead",
+  description: "One item in the requesting user's inbox.",
+} as const
+
+export const $NotificationResourceType = {
+  type: "string",
+  enum: ["case", "workflow", "agent_preset"],
+  title: "NotificationResourceType",
+  description: "A kind of resource that users can subscribe to.",
+} as const
+
+export const $NotificationUpdate = {
+  properties: {
+    read: {
+      anyOf: [
+        {
+          type: "boolean",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Read",
+    },
+    archived: {
+      anyOf: [
+        {
+          type: "boolean",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Archived",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  title: "NotificationUpdate",
+  description: "Mark items read or unread, or archive or restore them.",
 } as const
 
 export const $OAuth2AuthorizeResponse = {
@@ -38110,6 +39062,11 @@ export const $PriorityChangedEventRead = {
   description: "Event for when a case priority is changed.",
 } as const
 
+export const $ProviderAuthMethod = {
+  type: "string",
+  enum: ["api_key", "workload_identity"],
+} as const
+
 export const $ProviderCredentialConfig = {
   properties: {
     provider: {
@@ -38139,6 +39096,55 @@ export const $ProviderCredentialConfig = {
   required: ["provider", "label", "fields"],
   title: "ProviderCredentialConfig",
   description: "Model for provider credential configuration.",
+} as const
+
+export const $ProviderCredentialConfigRead = {
+  properties: {
+    provider: {
+      type: "string",
+      maxLength: 100,
+      minLength: 1,
+      title: "Provider",
+      description: "The provider name",
+    },
+    label: {
+      type: "string",
+      maxLength: 200,
+      minLength: 1,
+      title: "Label",
+      description: "Human-readable label for the provider",
+    },
+    fields: {
+      items: {
+        $ref: "#/components/schemas/ProviderCredentialField",
+      },
+      type: "array",
+      title: "Fields",
+      description: "Required credential fields",
+    },
+    supports_workload_identity: {
+      type: "boolean",
+      title: "Supports Workload Identity",
+      description: "Whether the provider accepts workload identity federation",
+      default: false,
+    },
+    auth_method: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ProviderAuthMethod",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Stored authentication method; None when not configured",
+    },
+  },
+  type: "object",
+  required: ["provider", "label", "fields"],
+  title: "ProviderCredentialConfigRead",
+  description:
+    "Provider credential configuration with the organization's stored method.",
 } as const
 
 export const $ProviderCredentialField = {
@@ -38188,6 +39194,17 @@ export const $ProviderCredentialField = {
       ],
       title: "Default",
       description: "Default value pre-filled when no credential is stored yet",
+    },
+    auth_method: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ProviderAuthMethod",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Authentication method this field belongs to; None for both",
     },
   },
   type: "object",
@@ -38933,6 +39950,14 @@ export const $RateLimitInfo = {
   title: "RateLimitInfo",
 } as const
 
+export const $ReasoningLevel = {
+  type: "string",
+  enum: ["off", "minimal", "low", "medium", "high", "xhigh", "max"],
+  title: "ReasoningLevel",
+  description:
+    "Reasoning effort a model accepts; member order (none to most) ranks levels.",
+} as const
+
 export const $ReasoningUIPart = {
   properties: {
     type: {
@@ -39057,6 +40082,11 @@ export const $RegistryActionOptions = {
         },
       ],
       title: "Required Entitlements",
+    },
+    requires_network: {
+      type: "boolean",
+      title: "Requires Network",
+      default: true,
     },
   },
   type: "object",
@@ -43113,6 +44143,7 @@ export const $RuntimeErrorKind = {
     "agent.llm.gateway_auth_failed",
     "agent.llm.provider_auth_failed",
     "agent.llm.budget_exceeded",
+    "agent.llm.context_window_exceeded",
     "agent.llm.rate_limited",
     "agent.llm.read_timeout",
     "agent.llm.stream_interrupted",
@@ -49442,6 +50473,42 @@ export const $SubCasesRemovedEventRead = {
   description: "Event for when sub-cases are removed from this case.",
 } as const
 
+export const $SubscriberRead = {
+  properties: {
+    user_id: {
+      type: "string",
+      format: "uuid",
+      title: "User Id",
+    },
+    reason: {
+      $ref: "#/components/schemas/SubscriptionReason",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+    },
+  },
+  type: "object",
+  required: ["user_id", "reason", "created_at"],
+  title: "SubscriberRead",
+  description: "A user subscribed to a resource.",
+} as const
+
+export const $SubscriptionReason = {
+  type: "string",
+  enum: ["creator", "assignee", "commenter", "owner", "manual"],
+  title: "SubscriptionReason",
+  description: "Why a subscription row exists.",
+} as const
+
+export const $SubscriptionState = {
+  type: "string",
+  enum: ["subscribed", "muted"],
+  title: "SubscriptionState",
+  description: "Whether a user follows a resource or has muted it.",
+} as const
+
 export const $SubscriptionStatus = {
   type: "string",
   enum: ["pending", "confirmed"],
@@ -54361,7 +55428,8 @@ export const $TriggerRunOrigin = {
         },
       ],
       title: "Name",
-      description: "Null if the trigger was deleted since",
+      description:
+        "Null if the trigger was deleted or its kind is not installed",
     },
     kind: {
       anyOf: [
@@ -54369,9 +55437,20 @@ export const $TriggerRunOrigin = {
           $ref: "#/components/schemas/TriggerKind",
         },
         {
+          type: "string",
+        },
+        {
           type: "null",
         },
       ],
+      title: "Kind",
+    },
+    deleted: {
+      type: "boolean",
+      title: "Deleted",
+      description:
+        "True only when no trigger row exists for this ID in the workspace",
+      default: false,
     },
   },
   type: "object",
@@ -54690,9 +55769,13 @@ export const $TriggerSummary = {
           $ref: "#/components/schemas/TriggerKind",
         },
         {
+          type: "string",
+        },
+        {
           type: "null",
         },
       ],
+      title: "Kind",
       description:
         "Trigger kind, or None if the trigger cannot be read in this workspace",
     },
@@ -55473,6 +56556,19 @@ export const $UIMessage = {
   title: "UIMessage",
   description: `Pydantic model for AI SDK UI Messages, used for validation between
 frontend and backend.`,
+} as const
+
+export const $UnreadCount = {
+  properties: {
+    count: {
+      type: "integer",
+      title: "Count",
+    },
+  },
+  type: "object",
+  required: ["count"],
+  title: "UnreadCount",
+  description: "Unread, unarchived items in the requesting user's inbox.",
 } as const
 
 export const $UnreadableTemporalPayload = {
@@ -62340,6 +63436,56 @@ export const $WorkflowUpdatedActivity = {
   title: "WorkflowUpdatedActivity",
 } as const
 
+export const $WorkloadIdentitySetupRead = {
+  properties: {
+    issuer_url: {
+      type: "string",
+      title: "Issuer Url",
+    },
+    subject: {
+      type: "string",
+      title: "Subject",
+    },
+    audience: {
+      type: "string",
+      title: "Audience",
+    },
+    jwks_keys: {
+      items: {
+        additionalProperties: {
+          type: "string",
+        },
+        type: "object",
+      },
+      type: "array",
+      title: "Jwks Keys",
+      description: "Public signing keys, without the JWKS wrapper",
+    },
+    jwks_paste_format: {
+      $ref: "#/components/schemas/JwksPasteFormat",
+      description:
+        "Whether inline JWKS paste expects a JWKS document or bare keys array",
+    },
+    registration_hint: {
+      type: "string",
+      title: "Registration Hint",
+      description:
+        "Provider-specific console instructions for registering this issuer",
+    },
+  },
+  type: "object",
+  required: [
+    "issuer_url",
+    "subject",
+    "audience",
+    "jwks_keys",
+    "jwks_paste_format",
+    "registration_hint",
+  ],
+  title: "WorkloadIdentitySetupRead",
+  description: "Values a provider needs to trust Tracecat-issued assertions.",
+} as const
+
 export const $WorkspaceAgentModelAccessRead = {
   properties: {
     inherit_all: {
@@ -62448,6 +63594,27 @@ export const $WorkspaceAgentModelCandidate = {
       ],
       title: "Model Metadata",
     },
+    matched_model_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Matched Model Id",
+    },
+    match_source: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CatalogMatchSource",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
     custom_provider_name: {
       anyOf: [
         {
@@ -62472,6 +63639,61 @@ export const $WorkspaceAgentModelCandidate = {
         "Deprecation of a platform model; ``None`` while it is current.",
       readOnly: true,
     },
+    reasoning_levels: {
+      anyOf: [
+        {
+          items: {
+            $ref: "#/components/schemas/ReasoningLevel",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Reasoning Levels",
+      description:
+        "Reasoning efforts the model accepts; ``None`` when unknown.",
+      readOnly: true,
+    },
+    default_reasoning_level: {
+      $ref: "#/components/schemas/ReasoningLevel",
+      description:
+        "Default reasoning effort when a preset leaves it unset (medium, rounded to supported; off for non-reasoning).",
+      readOnly: true,
+    },
+    context_window_warning: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ModelContextWindowWarning",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Advisory warning when the model's context window is below the recommended minimum.",
+      readOnly: true,
+    },
+    matched_entry: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ModelMatchCandidateRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Effective active bundled match (user override or stored auto match) for an org row.",
+      readOnly: true,
+    },
+    match_state: {
+      $ref: "#/components/schemas/CatalogMatchState",
+      description:
+        "Derived match state (``auto``, ``user``, ``cleared``, ``unavailable``, ``unmatched``).",
+      readOnly: true,
+    },
   },
   type: "object",
   required: [
@@ -62482,6 +63704,11 @@ export const $WorkspaceAgentModelCandidate = {
     "model_name",
     "model_metadata",
     "lifecycle",
+    "reasoning_levels",
+    "default_reasoning_level",
+    "context_window_warning",
+    "matched_entry",
+    "match_state",
   ],
   title: "WorkspaceAgentModelCandidate",
   description:
@@ -62583,6 +63810,27 @@ export const $WorkspaceAgentModelRead = {
       ],
       title: "Model Metadata",
     },
+    matched_model_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Matched Model Id",
+    },
+    match_source: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CatalogMatchSource",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
     custom_provider_name: {
       anyOf: [
         {
@@ -62618,6 +63866,61 @@ export const $WorkspaceAgentModelRead = {
         "Deprecation of a platform model; ``None`` while it is current.",
       readOnly: true,
     },
+    reasoning_levels: {
+      anyOf: [
+        {
+          items: {
+            $ref: "#/components/schemas/ReasoningLevel",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Reasoning Levels",
+      description:
+        "Reasoning efforts the model accepts; ``None`` when unknown.",
+      readOnly: true,
+    },
+    default_reasoning_level: {
+      $ref: "#/components/schemas/ReasoningLevel",
+      description:
+        "Default reasoning effort when a preset leaves it unset (medium, rounded to supported; off for non-reasoning).",
+      readOnly: true,
+    },
+    context_window_warning: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ModelContextWindowWarning",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Advisory warning when the model's context window is below the recommended minimum.",
+      readOnly: true,
+    },
+    matched_entry: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ModelMatchCandidateRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Effective active bundled match (user override or stored auto match) for an org row.",
+      readOnly: true,
+    },
+    match_state: {
+      $ref: "#/components/schemas/CatalogMatchState",
+      description:
+        "Derived match state (``auto``, ``user``, ``cleared``, ``unavailable``, ``unmatched``).",
+      readOnly: true,
+    },
   },
   type: "object",
   required: [
@@ -62628,6 +63931,11 @@ export const $WorkspaceAgentModelRead = {
     "model_name",
     "model_metadata",
     "lifecycle",
+    "reasoning_levels",
+    "default_reasoning_level",
+    "context_window_warning",
+    "matched_entry",
+    "match_state",
   ],
   title: "WorkspaceAgentModelRead",
   description:

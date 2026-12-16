@@ -158,7 +158,7 @@ variable "tracecat_ui_image" {
 
 variable "tracecat_image_tag" {
   type    = string
-  default = "1.5.2"
+  default = "1.6.0"
 }
 
 variable "tracecat_migrations_image" {
@@ -536,6 +536,14 @@ variable "saml_allow_unsolicited" {
 variable "smtp_password_arn" {
   type        = string
   description = "The ARN of the optional secret containing the SMTP password"
+  default     = null
+}
+
+# LLM workload identity federation (API service only)
+
+variable "workload_identity_keyring_arn" {
+  type        = string
+  description = "The ARN of the optional API-only secret containing the JSON keyring for workload identity signing keys"
   default     = null
 }
 

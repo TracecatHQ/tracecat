@@ -55,11 +55,13 @@ class AgentRuntimeFailure:
 
 def invalid_agent_configuration(
     error: BaseException | None = None,
+    *,
+    message: str = "Agent configuration is invalid",
 ) -> RuntimeErrorClassification:
     """Classify deterministic caller-owned agent configuration failures."""
     return RuntimeErrorClassification.user(
         kind=RuntimeErrorKind.AGENT_CONFIGURATION_INVALID,
-        message="Agent configuration is invalid",
+        message=message,
         retry_disposition=RetryDisposition.NON_RETRYABLE,
         cause=error,
     )
@@ -524,6 +526,41 @@ def agent_llm_budget_exceeded() -> RuntimeErrorClassification:
     return RuntimeErrorClassification.user(
         kind=RuntimeErrorKind.AGENT_LLM_BUDGET_EXCEEDED,
         message="LLM budget exhausted; check the configured budget or billing limits",
+        retry_disposition=RetryDisposition.NON_RETRYABLE,
+    )
+
+
+def agent_llm_context_window_exceeded(
+    *,
+    max_input_tokens: int | None,
+    first_call: bool = False,
+) -> RuntimeErrorClassification:
+    """Classify a request whose prompt exceeds the model's context window.
+
+    The conversation, not the provider, decides the size, so a retry fails the
+    same way. When the overflow happens on the first call of a session, the
+    fixed prompt (instructions and tools) already exceeds the model's window, so
+    starting a new session would fail the same way.
+
+    Model aliases are omitted from ``classification.message`` because the proxy
+    logs that message verbatim and customer-configured deployment or model
+    names must not appear in application logs.
+    """
+    limit = f" of {max_input_tokens:,} tokens" if max_input_tokens is not None else ""
+    if first_call:
+        message = (
+            f"The model's context window{limit} is too small for this agent's "
+            "instructions and tools; choose a model with a larger window or reduce "
+            "instructions and tools"
+        )
+    else:
+        message = (
+            f"The prompt exceeds the model's context window{limit}; "
+            "start a new session or reduce the input"
+        )
+    return RuntimeErrorClassification.user(
+        kind=RuntimeErrorKind.AGENT_LLM_CONTEXT_WINDOW_EXCEEDED,
+        message=message,
         retry_disposition=RetryDisposition.NON_RETRYABLE,
     )
 

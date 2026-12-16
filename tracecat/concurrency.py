@@ -447,3 +447,26 @@ async def map_bounded[T, R](
             raise RuntimeError("map_bounded completed with an unset result slot")
         output.append(value)
     return output
+
+
+class KeyedSingleFlight[K, V]:
+    """Coalesce concurrent async calls for the same key into one shared task."""
+
+    def __init__(self) -> None:
+        self._inflight: dict[K, asyncio.Task[V]] = {}
+
+    def _release(self, key: K, task: asyncio.Task[V]) -> None:
+        if self._inflight.get(key) is task:
+            self._inflight.pop(key, None)
+        if not task.cancelled():
+            # Consume unhandled exceptions if all shielded callers cancelled.
+            task.exception()
+
+    async def run(self, key: K, factory: Callable[[], Coroutine[Any, Any, V]]) -> V:
+        """Run ``factory()`` once per key across concurrent callers."""
+        task = self._inflight.get(key)
+        if task is None or task.done():
+            task = asyncio.create_task(factory())
+            self._inflight[key] = task
+            task.add_done_callback(lambda done, k=key: self._release(k, done))
+        return await asyncio.shield(task)

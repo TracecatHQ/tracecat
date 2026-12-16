@@ -7,8 +7,24 @@ from collections.abc import Mapping
 from datetime import datetime
 from typing import TYPE_CHECKING, Annotated, Any, Literal, cast
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    TypeAdapter,
+    ValidationError,
+    computed_field,
+    model_validator,
+)
 
+from tracecat.agent.catalog.enums import (
+    ReasoningLevel,
+)
+from tracecat.agent.catalog.types import ModelContextWindowWarning
+from tracecat.agent.common.types import (
+    read_enable_thinking_as_reasoning_effort,
+)
 from tracecat.agent.resources.enums import ResourceAccess
 from tracecat.agent.resources.types import ResourceBinding
 from tracecat.agent.subagents import AgentSubagentsConfig, has_manual_tool_approvals
@@ -21,6 +37,8 @@ from tracecat.tags.schemas import TagRead
 if TYPE_CHECKING:
     from tracecat.agent.preset.types import EffectivePresetTools
     from tracecat.db.models import AgentPreset
+
+_LEGACY_BOOL_ADAPTER = TypeAdapter(bool)
 
 
 type AgentPresetCapability = Literal["approvals", "subagents", "internet_access"]
@@ -195,7 +213,7 @@ class AgentPresetExecutionConfig(Schema):
     mcp_integrations: list[str] | None = Field(default=None)
     agents: AgentSubagentsConfig = Field(default_factory=AgentSubagentsConfig)
     retries: int = Field(default=3, ge=0)
-    enable_thinking: bool = Field(default=True)
+    reasoning_effort: ReasoningLevel | None = Field(default=None)
     enable_internet_access: bool = Field(default=False)
 
     @model_validator(mode="after")
@@ -216,6 +234,12 @@ class AgentPresetExecutionConfig(Schema):
             self.model_provider = None
         return self
 
+    @computed_field(json_schema_extra={"deprecated": True})
+    @property
+    def enable_thinking(self) -> bool:
+        """Deprecated: API readers written before ``reasoning_effort`` read this."""
+        return self.reasoning_effort != ReasoningLevel.OFF
+
 
 class AgentPresetExecutionConfigWrite(Schema):
     """Write-time execution validation for mutable preset fields."""
@@ -234,7 +258,7 @@ class AgentPresetExecutionConfigWrite(Schema):
     mcp_integrations: list[str] | None = Field(default=None)
     agents: AgentSubagentsConfig = Field(default_factory=AgentSubagentsConfig)
     retries: int = Field(default=3, ge=0)
-    enable_thinking: bool = Field(default=True)
+    reasoning_effort: ReasoningLevel | None = Field(default=None)
     enable_internet_access: bool = Field(default=False)
 
     @model_validator(mode="after")
@@ -267,6 +291,12 @@ class AgentPresetExecutionConfigWrite(Schema):
                 f"{INHERITED_MODEL_SENTINEL!r} is reserved for inherited default models"
             )
         return self
+
+    @model_validator(mode="before")
+    @classmethod
+    def read_enable_thinking(cls, data: object) -> object:
+        """Accept the deprecated ``enable_thinking`` flag from older callers."""
+        return read_enable_thinking_as_reasoning_effort(data)
 
 
 class AgentPresetBase(AgentPresetExecutionConfigWrite):
@@ -314,7 +344,7 @@ class AgentPresetUpdate(BaseModel):
     mcp_integrations: list[str] | None = Field(default=None)
     agents: AgentSubagentsConfig | None = Field(default=None)
     retries: int | None = Field(default=None, ge=0)
-    enable_thinking: bool | None = Field(default=None)
+    reasoning_effort: ReasoningLevel | None = Field(default=None)
     enable_internet_access: bool | None = Field(default=None)
     skills: list[AgentPresetSkillBindingBase] | None = Field(default=None)
     resource_bindings: list[ResourceBinding] | None = Field(
@@ -322,13 +352,34 @@ class AgentPresetUpdate(BaseModel):
     )
     """Replaces the preset's bound tables and cases; omit to keep them."""
 
+    enable_thinking: Literal[True] | None = Field(
+        default=None,
+        description="Deprecated: use reasoning_effort. True turns a preset at off on.",
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def read_enable_thinking(cls, data: object) -> object:
+        """Accept the deprecated ``enable_thinking`` flag from older callers."""
+        if not isinstance(data, dict) or "enable_thinking" not in data:
+            return data
+        cleaned = {k: v for k, v in data.items() if k != "enable_thinking"}
+        if "reasoning_effort" in data or data["enable_thinking"] is None:
+            return cleaned
+        try:
+            flag = _LEGACY_BOOL_ADAPTER.validate_python(data["enable_thinking"])
+        except ValidationError:
+            return data
+        if not flag:
+            return {**cleaned, "reasoning_effort": ReasoningLevel.OFF}
+        return {**cleaned, "enable_thinking": True}
+
     @model_validator(mode="after")
     def reject_null_required_fields(self) -> AgentPresetUpdate:
         non_nullable = {
             "use_in_chat": self.use_in_chat,
             "inherit_default_model": self.inherit_default_model,
             "retries": self.retries,
-            "enable_thinking": self.enable_thinking,
             "enable_internet_access": self.enable_internet_access,
         }
         for field_name, value in non_nullable.items():
@@ -634,6 +685,13 @@ class AgentPresetRead(AgentPresetExecutionConfig):
         default_factory=list,
         description="Tables and cases the attached skills declare; read-only.",
     )
+    context_window_warning: ModelContextWindowWarning | None = Field(
+        default=None,
+        description=(
+            "Advisory warning when the selected model's context window is "
+            "below the recommended minimum for agents."
+        ),
+    )
     created_at: datetime
     updated_at: datetime
 
@@ -679,6 +737,13 @@ class AgentPresetVersionRead(AgentPresetExecutionConfig):
     skill_resource_bindings: list[AgentPresetSkillResourceBindingRead] = Field(
         default_factory=list,
         description="Tables and cases the attached skills declare; read-only.",
+    )
+    context_window_warning: ModelContextWindowWarning | None = Field(
+        default=None,
+        description=(
+            "Advisory warning when the selected model's context window is "
+            "below the recommended minimum for agents."
+        ),
     )
     created_at: datetime
     updated_at: datetime

@@ -7,8 +7,12 @@ import {
   buildSkillCommandItemValue,
   canOfferWorkspaceDefaultModel,
   canSubmitAgentPresetForm,
+  effectiveDefaultReasoningLevel,
+  getActiveReasoningLevels,
   getAgentPresetErrorMessage,
   isInheritedDefaultModelReady,
+  REASONING_LEVELS,
+  selectableReasoningLevels,
 } from "@/lib/agent-presets"
 
 describe("getAgentPresetErrorMessage", () => {
@@ -86,7 +90,7 @@ const BACKEND_EXECUTION_FIELDS = [
   "mcp_integrations",
   "agents",
   "retries",
-  "enable_thinking",
+  "reasoning_effort",
   "enable_internet_access",
 ]
 
@@ -200,6 +204,7 @@ describe("canSubmitAgentPresetForm", () => {
         tool_approvals: { "core.http_request": true },
         mcp_integrations: ["mcp-1"],
         retries: 2,
+        enable_thinking: true,
         enable_internet_access: true,
         created_at: "2026-03-13T12:00:00Z",
         updated_at: "2026-03-13T12:00:00Z",
@@ -299,6 +304,7 @@ describe("isInheritedDefaultModelReady", () => {
     sourceName: "OpenAI",
     sourceType: "catalog",
     lifecycle: null,
+    reasoningLevels: null,
   }
 
   it("waits for model options to load", () => {
@@ -333,5 +339,64 @@ describe("isInheritedDefaultModelReady", () => {
         defaultModelOption,
       })
     ).toBe(true)
+  })
+})
+
+describe("selectableReasoningLevels", () => {
+  it("offers every level when the model's levels are unknown", () => {
+    expect(selectableReasoningLevels(null, "low")).toEqual([
+      ...REASONING_LEVELS,
+    ])
+  })
+
+  it("offers the model's levels in order", () => {
+    expect(selectableReasoningLevels(["high", "off", "low"], "low")).toEqual([
+      "off",
+      "low",
+      "high",
+    ])
+  })
+
+  it("offers only the model's levels for a model-default preset", () => {
+    expect(selectableReasoningLevels(["low", "high"], null)).toEqual([
+      "low",
+      "high",
+    ])
+  })
+
+  it("keeps a saved level the model does not support", () => {
+    expect(selectableReasoningLevels(["low", "high"], "max")).toEqual([
+      "low",
+      "high",
+      "max",
+    ])
+  })
+
+  it("uses the inherited default model's reasoning levels when Workspace default is selected", () => {
+    const levels = getActiveReasoningLevels({
+      inheritDefaultModel: true,
+      defaultModelOption: { reasoningLevels: ["off"] },
+      selectedModel: null,
+    })
+    expect(levels).toEqual(["off"])
+    expect(selectableReasoningLevels(levels, null)).toEqual(["off"])
+
+    expect(
+      getActiveReasoningLevels({
+        inheritDefaultModel: false,
+        defaultModelOption: { reasoningLevels: ["off"] },
+        selectedModel: { reasoningLevels: ["low", "high"] },
+      })
+    ).toEqual(["low", "high"])
+  })
+
+  it("resolves effective default reasoning to medium, rounded to supported levels, or off for non-reasoning", () => {
+    expect(effectiveDefaultReasoningLevel(null)).toBe("medium")
+    expect(
+      effectiveDefaultReasoningLevel(["off", "low", "medium", "high", "max"])
+    ).toBe("medium")
+    expect(effectiveDefaultReasoningLevel(["low", "high"])).toBe("low")
+    expect(effectiveDefaultReasoningLevel(["off", "high"])).toBe("high")
+    expect(effectiveDefaultReasoningLevel(["off"])).toBe("off")
   })
 })

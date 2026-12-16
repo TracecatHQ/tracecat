@@ -221,6 +221,14 @@
             "pages": [
               "automations/core-actions/form-actions/forms"
             ]
+          },
+          {
+            "group": "Notification",
+            "icon": "bell",
+            "expanded": true,
+            "pages": [
+              "automations/core-actions/notification-actions/notifications"
+            ]
           }
         ]
       },

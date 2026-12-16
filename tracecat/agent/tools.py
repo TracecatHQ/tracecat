@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from tracecat_registry import RegistrySecretType
+from tracecat_registry._internal.models import RegistrySecretType
 
 from tracecat.agent.common.exceptions import (
     AgentToolLimitExceededError,

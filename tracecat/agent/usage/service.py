@@ -2,15 +2,14 @@
 
 import asyncio
 import uuid
-from collections.abc import Mapping
 from decimal import Decimal
-from typing import Any
 
 from sqlalchemy import Insert, and_, func, insert, or_, select, text
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 
+from tracecat.agent.catalog.server_facts import resolve_catalog_row_facts
 from tracecat.agent.metrics import record_usage_record_failure
-from tracecat.agent.usage.parsers import finite_number
+from tracecat.agent.usage.pricing import cost_at_catalog_rates
 from tracecat.agent.usage.types import LLMCallTarget, LLMUsage, LLMUsageAttribution
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
@@ -36,34 +35,10 @@ _TOTAL_COLUMNS = (
     "cost_usd",
 )
 
-
-def _rate(metadata: Mapping[str, Any], key: str) -> Decimal | None:
-    number = finite_number(metadata.get(key))
-    return Decimal(str(number)) if number is not None and number >= 0 else None
-
-
-def cost_at_catalog_rates(
-    usage: LLMUsage, model_metadata: Mapping[str, Any]
-) -> Decimal | None:
-    """Price ``usage`` at a catalog row's per-token list rates.
-
-    None without both input and output rates. A missing cache rate falls back
-    to the input rate.
-    """
-    input_rate = _rate(model_metadata, "input_cost_per_token")
-    output_rate = _rate(model_metadata, "output_cost_per_token")
-    if input_rate is None or output_rate is None:
-        return None
-    cache_read_rate = _rate(model_metadata, "cache_read_input_token_cost")
-    cache_write_rate = _rate(model_metadata, "cache_creation_input_token_cost")
-    return (
-        usage.input_tokens * input_rate
-        + usage.output_tokens * output_rate
-        + usage.cache_read_tokens
-        * (input_rate if cache_read_rate is None else cache_read_rate)
-        + usage.cache_write_tokens
-        * (input_rate if cache_write_rate is None else cache_write_rate)
-    )
+__all__ = [
+    "AgentUsageService",
+    "record_llm_usage",
+]
 
 
 def _add_to_session_usage(ledger_insert: Insert) -> Insert:
@@ -163,19 +138,47 @@ class AgentUsageService(BaseWorkspaceService):
     async def _catalog_cost(
         self, catalog_id: uuid.UUID | None, usage: LLMUsage
     ) -> Decimal | None:
-        """Price ``usage`` at a visible catalog row's list rates."""
+        """Price ``usage`` at a visible catalog row's resolved list rates."""
         if catalog_id is None:
             return None
-        metadata = await self.session.scalar(
-            select(AgentCatalog.model_metadata).where(
-                AgentCatalog.id == catalog_id,
-                or_(
-                    AgentCatalog.organization_id == self.organization_id,
-                    AgentCatalog.organization_id.is_(None),
-                ),
+        row = (
+            await self.session.execute(
+                select(
+                    AgentCatalog.organization_id,
+                    AgentCatalog.model_provider,
+                    AgentCatalog.model_metadata,
+                    AgentCatalog.matched_model_id,
+                    AgentCatalog.match_source,
+                ).where(
+                    AgentCatalog.id == catalog_id,
+                    or_(
+                        AgentCatalog.organization_id == self.organization_id,
+                        AgentCatalog.organization_id.is_(None),
+                    ),
+                )
             )
+        ).one_or_none()
+        if row is None:
+            return None
+        (
+            organization_id,
+            model_provider,
+            metadata,
+            matched_model_id,
+            match_source,
+        ) = row
+        facts = resolve_catalog_row_facts(
+            metadata,
+            organization_id=organization_id,
+            model_provider=model_provider,
+            matched_model_id=matched_model_id,
+            match_source=match_source,
         )
-        return None if metadata is None else cost_at_catalog_rates(usage, metadata)
+        return (
+            None
+            if not facts.price_rates
+            else cost_at_catalog_rates(usage, facts.price_rates)
+        )
 
 
 async def record_llm_usage(

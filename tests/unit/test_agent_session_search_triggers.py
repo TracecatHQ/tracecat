@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 from sqlalchemy import event
@@ -26,9 +27,13 @@ from tracecat.db.models import (
     Workflow,
     Workspace,
 )
+from tracecat.dsl.schemas import TriggerInputs
 from tracecat.identifiers.workflow import WorkflowUUID, generate_exec_id
 from tracecat.tiers.enums import Entitlement
+from tracecat.triggers.dispatch_types import PublishedWorkflow, Target
 from tracecat.triggers.enums import TriggerKind, TriggerStatus
+from tracecat.triggers.extensions import load_trigger_extensions
+from tracecat.workflow.executions.enums import TriggerType
 
 pytestmark = [pytest.mark.usefixtures("db"), pytest.mark.anyio]
 
@@ -76,13 +81,13 @@ async def _make_trigger(
     workspace_id: uuid.UUID,
     *,
     name: str,
-    kind: TriggerKind,
+    kind: TriggerKind | str,
     status: TriggerStatus = TriggerStatus.ONLINE,
 ) -> Trigger:
     trigger = Trigger(
         workspace_id=workspace_id,
         name=name,
-        kind=kind.value,
+        kind=kind.value if isinstance(kind, TriggerKind) else kind,
         status=status.value,
     )
     session.add(trigger)
@@ -532,3 +537,151 @@ async def test_list_items_preserves_trigger_after_workflow_continuation(
         id=schedule.id, name="hourly-triage", kind=TriggerKind.SCHEDULE
     )
     assert by_id[continued_test_chat.id].trigger is None
+
+
+class _FakeEqHandler:
+    def __init__(
+        self,
+        *,
+        entitlement: Entitlement | None = Entitlement.TRIGGER_TARGETS,
+        read_scope: str | None = None,
+    ) -> None:
+        self._entitlement = entitlement
+        self._read_scope = read_scope
+
+    @property
+    def kind(self) -> str:
+        return "event_queue"
+
+    @property
+    def entitlement(self) -> Entitlement | None:
+        return self._entitlement
+
+    @property
+    def read_scope(self) -> str | None:
+        return self._read_scope
+
+    @property
+    def trigger_type(self) -> TriggerType:
+        return TriggerType.WEBHOOK
+
+    @property
+    def agent_event_notice(self) -> str | None:
+        return None
+
+    async def match_outbox_rows(
+        self, session: AsyncSession, row_ids: Sequence[int]
+    ) -> dict[int, list[Target]]:
+        del session, row_ids
+        return {}
+
+    def workflow_payload(
+        self, payload: Mapping[str, object], published: PublishedWorkflow
+    ) -> TriggerInputs | None:
+        del published
+        return payload
+
+    def agent_event(self, payload: Mapping[str, object]) -> Mapping[str, object]:
+        return payload
+
+
+class _FakeEqExtension:
+    def __init__(self, handler: _FakeEqHandler) -> None:
+        self._handler = handler
+
+    def handlers(self) -> Sequence[_FakeEqHandler]:
+        return (self._handler,)
+
+    def target_dispatchers(self) -> Sequence[Any]:
+        return ()
+
+
+async def test_list_items_resolves_extension_event_queue_trigger(
+    session: AsyncSession, svc_role: Role, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace_id = svc_role.workspace_id
+    assert workspace_id is not None
+    preset = await _make_preset(session, workspace_id)
+    eq_trigger = await _make_trigger(
+        session, workspace_id, name="firewall-queue", kind="event_queue"
+    )
+    eq_session = await _make_session(
+        session,
+        workspace_id,
+        title="Queued alert",
+        entity_id=preset.id,
+        agent_preset_id=preset.id,
+        trigger_chain=[eq_trigger.id],
+    )
+    await session.commit()
+
+    def _register(handler: _FakeEqHandler | None) -> None:
+        if handler is None:
+            entries: list[Any] = []
+        else:
+            entry = Mock()
+            entry.name = "event_queue_ext"
+            entry.load.return_value = lambda: _FakeEqExtension(handler)
+            entries = [entry]
+        monkeypatch.setattr(
+            "tracecat.triggers.extensions.entry_points",
+            lambda *, group: entries if group == "tracecat.trigger_handlers" else [],
+        )
+        load_trigger_extensions.cache_clear()
+
+    role = _role_with_scopes(svc_role, ADMIN_SCOPES)
+    try:
+        # Uninstalled extension fails closed to an unnamed TriggerSummary.
+        _register(None)
+        uninstalled = await AgentSessionSearchService(session, role).list_items(
+            limit=20
+        )
+        assert {i.id: i for i in uninstalled.items}[
+            eq_session.id
+        ].trigger == TriggerSummary()
+
+        # Installed + entitled resolves id, name, and kind.
+        _register(_FakeEqHandler(entitlement=Entitlement.TRIGGER_TARGETS))
+        monkeypatch.setattr(
+            "tracecat.agent.session.search.is_org_entitled",
+            lambda _s, _org, _ent: _async_bool(True),
+        )
+        entitled = await AgentSessionSearchService(session, role).list_items(limit=20)
+        assert {i.id: i for i in entitled.items}[eq_session.id].trigger == (
+            TriggerSummary(id=eq_trigger.id, name="firewall-queue", kind="event_queue")
+        )
+
+        # Unentitled org hides id, name, and kind.
+        monkeypatch.setattr(
+            "tracecat.agent.session.search.is_org_entitled",
+            lambda _s, _org, _ent: _async_bool(False),
+        )
+        unentitled = await AgentSessionSearchService(session, role).list_items(limit=20)
+        assert {i.id: i for i in unentitled.items}[
+            eq_session.id
+        ].trigger == TriggerSummary()
+
+        # Optional extension read_scope is enforced when declared.
+        _register(
+            _FakeEqHandler(
+                entitlement=Entitlement.TRIGGER_TARGETS,
+                read_scope="event_queue:read",
+            )
+        )
+        monkeypatch.setattr(
+            "tracecat.agent.session.search.is_org_entitled",
+            lambda _s, _org, _ent: _async_bool(True),
+        )
+        limited = await AgentSessionSearchService(
+            session,
+            _role_with_scopes(svc_role, frozenset({"trigger:read", "agent:read"})),
+        ).list_items(limit=20)
+        assert {i.id: i for i in limited.items}[
+            eq_session.id
+        ].trigger == TriggerSummary()
+    finally:
+        load_trigger_extensions.cache_clear()
+
+
+async def _async_bool(value: bool) -> bool:
+    return value

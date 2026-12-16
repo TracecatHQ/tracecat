@@ -69,6 +69,23 @@ class OutboxHandler(Protocol):
 
 
 @runtime_checkable
+class _ScopedOutboxHandler(Protocol):
+    """Optional ``read_scope`` declared by an extension ``OutboxHandler``."""
+
+    @property
+    def read_scope(self) -> str | None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class ExtensionKindReadAccess:
+    """Read access requirements for an installed extension trigger kind."""
+
+    kind: str
+    entitlement: Entitlement | None
+    read_scope: str | None
+
+
+@runtime_checkable
 class TargetDispatcher(Protocol):
     """Starts bindings of one extension target type.
 
@@ -170,6 +187,14 @@ def _load_entry_point(
     for handler in extension.handlers():
         if not isinstance(handler, OutboxHandler):
             raise TypeError(f"Trigger extension {entry.name}: invalid handler")
+        if (
+            isinstance(handler, _ScopedOutboxHandler)
+            and handler.read_scope is not None
+            and not isinstance(handler.read_scope, str)
+        ):
+            raise TypeError(
+                f"Trigger extension {entry.name}: invalid handler read_scope"
+            )
         _check_name(
             entry.name,
             "kind",
@@ -236,3 +261,18 @@ def execute_scope_for(target_type: str) -> str | None:
             ),
         )
     return dispatcher.execute_scope
+
+
+def extension_kind_read_access(kind: str) -> ExtensionKindReadAccess | None:
+    """Return read access requirements for an installed extension kind, or None."""
+    handler = load_trigger_extensions().handlers.get(kind)
+    if handler is None:
+        return None
+    read_scope = (
+        handler.read_scope if isinstance(handler, _ScopedOutboxHandler) else None
+    )
+    return ExtensionKindReadAccess(
+        kind=handler.kind,
+        entitlement=handler.entitlement,
+        read_scope=read_scope,
+    )

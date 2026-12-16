@@ -14,6 +14,8 @@ from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 from botocore.tokens import FrozenAuthToken
 
+from tracecat.agent.catalog.types import BEDROCK_FOUNDATION_MODEL_METADATA_KEY
+
 if TYPE_CHECKING:
     from types_boto3_bedrock.client import BedrockClient
 
@@ -29,7 +31,6 @@ BedrockSubscriptionStatus = Literal[
 
 BEDROCK_DISCOVERY_SOURCE = "bedrock"
 BEDROCK_SUBSCRIPTION_METADATA_KEY = "bedrock_subscription"
-BEDROCK_FOUNDATION_MODEL_METADATA_KEY = "foundation_model_id"
 _DEFAULT_AWS_REGION = "us-east-1"
 _DEFAULT_AWS_ROLE_SESSION_NAME = "tracecat-session"
 _FOUNDATION_MODEL_ARN_MARKER = ":foundation-model/"

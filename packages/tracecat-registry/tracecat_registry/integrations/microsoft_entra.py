@@ -3,8 +3,7 @@ from typing_extensions import Doc
 
 import httpx
 
-from tracecat_registry import registry, secrets
-from tracecat_registry._internal.models import RegistryOAuthSecret
+from tracecat_registry import RegistryOAuthSecret, registry, secrets
 
 microsoft_entra_oauth_secret = RegistryOAuthSecret(
     provider_id="microsoft_entra",

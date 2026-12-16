@@ -291,6 +291,15 @@ class TestOrgRoleScopes:
     def test_admin_has_billing_read(self):
         assert "org:billing:read" in ORG_ADMIN_SCOPES
 
+    def test_org_admins_hold_every_workspace_admin_scope(self):
+        """Org admins can grant the workspace-admin role, so they hold its scopes.
+
+        Granting a role needs every scope in it, and ``notification:broadcast``
+        is a workspace-admin scope: leaving it out of the org sets would stop
+        org admins from inviting or assigning workspace admins.
+        """
+        assert ADMIN_SCOPES <= ORG_ADMIN_SCOPES <= ORG_OWNER_SCOPES
+
     def test_member_has_minimal_scopes(self):
         assert ORG_MEMBER_SCOPES == frozenset(
             {

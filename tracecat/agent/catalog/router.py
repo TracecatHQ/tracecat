@@ -9,11 +9,18 @@ from tracecat.agent.access.schemas import (
     WorkspaceAgentModelAccessUpdate,
 )
 from tracecat.agent.access.service import AgentModelAccessService
+from tracecat.agent.catalog.cloud_resolution import (
+    load_cloud_model_probe,
+    probe_cloud_customer_model_id,
+)
+from tracecat.agent.catalog.match_service import AgentCatalogMatchService
 from tracecat.agent.catalog.schemas import (
     AgentCatalogCreate,
     AgentCatalogListResponse,
     AgentCatalogRead,
     AgentCatalogUpdate,
+    CatalogModelMatchRead,
+    CatalogModelMatchUpdate,
     WorkspaceAgentModelListResponse,
 )
 from tracecat.agent.catalog.service import AgentCatalogService
@@ -113,6 +120,17 @@ async def create_catalog_entry(
     catalog_service = AgentCatalogService(session=session)
     access_service = AgentModelAccessService(session=session, role=role)
     metadata = params.model_dump(exclude={"model_provider", "model_name"})
+    probe = await load_cloud_model_probe(
+        session,
+        role=role,
+        model_provider=params.model_provider,
+        metadata=metadata,
+    )
+    if probe is not None:
+        # Release the read transaction before making the outbound cloud probe.
+        await session.rollback()
+        if resolved := await probe_cloud_customer_model_id(probe):
+            metadata[resolved[0]] = resolved[1]
     try:
         row = await catalog_service.create_catalog_entry(
             org_id=role.organization_id,
@@ -158,8 +176,25 @@ async def update_catalog_entry(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(e),
         ) from e
+    existing_metadata = dict(row.model_metadata or {})
     metadata = params.model_dump(exclude={"model_provider"}, exclude_unset=True)
+    probe = await load_cloud_model_probe(
+        session,
+        role=role,
+        model_provider=params.model_provider,
+        metadata=metadata,
+        existing_metadata=existing_metadata,
+    )
     try:
+        if probe is not None:
+            # Release the read transaction before probing, then reload the row.
+            await session.rollback()
+            if resolved := await probe_cloud_customer_model_id(probe):
+                metadata[resolved[0]] = resolved[1]
+            row = await service.get_catalog_entry(
+                org_id=role.organization_id,
+                catalog_id=catalog_id,
+            )
         updated = await service.update_catalog_entry(
             row,
             org_id=role.organization_id,
@@ -210,6 +245,109 @@ async def delete_catalog_entry(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(e),
         ) from e
+
+
+@router.get(
+    "/organization/agent-catalog/{catalog_id}/model-match",
+    tags=["agent-catalog"],
+    response_model=CatalogModelMatchRead,
+)
+@require_scope("agent:read")
+async def get_catalog_model_match(
+    catalog_id: UUID,
+    role: OrgUserRole,
+    session: AsyncDBSession,
+    query: str | None = Query(None, max_length=200),
+    limit: int = Query(20, ge=1, le=100),
+) -> CatalogModelMatchRead:
+    """Return an org-scoped catalog row's active bundled match and ranked override options."""
+    assert role.organization_id is not None  # OrgUserRole guarantees this
+    service = AgentCatalogMatchService(session=session)
+    try:
+        return await service.get_catalog_model_match(
+            org_id=role.organization_id,
+            catalog_id=catalog_id,
+            query=query,
+            limit=limit,
+        )
+    except TracecatNotFoundError as e:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(e),
+        ) from e
+    except TracecatValidationError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(e),
+        ) from e
+
+
+@router.put(
+    "/organization/agent-catalog/{catalog_id}/model-match",
+    tags=["agent-catalog"],
+    response_model=AgentCatalogRead,
+)
+@require_scope("agent:update")
+async def set_catalog_model_match(
+    catalog_id: UUID,
+    role: OrgUserRole,
+    session: AsyncDBSession,
+    params: CatalogModelMatchUpdate = Body(...),
+) -> AgentCatalogRead:
+    """Set a persistent bundled model match override on an org-scoped catalog row."""
+    assert role.organization_id is not None  # OrgUserRole guarantees this
+    service = AgentCatalogMatchService(session=session)
+    try:
+        updated = await service.set_catalog_model_match(
+            org_id=role.organization_id,
+            catalog_id=catalog_id,
+            match_id=params.match_id,
+        )
+        await session.commit()
+    except TracecatNotFoundError as e:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(e),
+        ) from e
+    except TracecatValidationError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(e),
+        ) from e
+    return AgentCatalogRead.model_validate(updated)
+
+
+@router.delete(
+    "/organization/agent-catalog/{catalog_id}/model-match",
+    tags=["agent-catalog"],
+    response_model=AgentCatalogRead,
+)
+@require_scope("agent:update")
+async def clear_catalog_model_match(
+    catalog_id: UUID,
+    role: OrgUserRole,
+    session: AsyncDBSession,
+) -> AgentCatalogRead:
+    """Override an org-scoped catalog row to unmatched / no price."""
+    assert role.organization_id is not None  # OrgUserRole guarantees this
+    service = AgentCatalogMatchService(session=session)
+    try:
+        updated = await service.clear_catalog_model_match(
+            org_id=role.organization_id,
+            catalog_id=catalog_id,
+        )
+        await session.commit()
+    except TracecatNotFoundError as e:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(e),
+        ) from e
+    except TracecatValidationError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(e),
+        ) from e
+    return AgentCatalogRead.model_validate(updated)
 
 
 @router.get(

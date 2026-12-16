@@ -82,6 +82,7 @@ from tracecat.agent.access.service import AgentModelAccessService
 from tracecat.agent.authoring_context import (
     ActionContextResponse,
     ActionDiscoveryResponse,
+    EnabledModelInfo,
     build_enabled_models,
     build_example_from_schema,
     build_secret_hints,
@@ -95,6 +96,9 @@ from tracecat.agent.authoring_context import (
 from tracecat.agent.authoring_context import (
     WorkflowAuthoringContextResponse as SharedWorkflowAuthoringContextResponse,
 )
+from tracecat.agent.catalog.enums import ReasoningLevel
+from tracecat.agent.catalog.match_service import AgentCatalogMatchService
+from tracecat.agent.catalog.schemas import AgentCatalogRead, CatalogModelMatchRead
 from tracecat.agent.common.stream_types import StreamEventType, UnifiedStreamEvent
 from tracecat.agent.folders.service import AgentFolderService
 from tracecat.agent.peers.constants import (
@@ -259,6 +263,7 @@ from tracecat.content_pack.service import (
     ContentPackDisabledError,
     ContentPackService,
 )
+from tracecat.contexts import ctx_role
 from tracecat.db.engine import get_async_session_context_manager
 from tracecat.db.models import (
     Action,
@@ -356,6 +361,28 @@ from tracecat.mcp.schemas import (
     WorkflowYamlPayload,
 )
 from tracecat.mcp.workflow_graph import build_workflow_graph
+from tracecat.notifications.enums import NotificationResourceType, SubscriptionState
+from tracecat.notifications.schemas import (
+    MessageCreate,
+    NotificationPreferenceRead,
+    NotificationRead,
+    NotificationUpdate,
+    UnreadCount,
+)
+from tracecat.notifications.service import (
+    MessageRateLimitError,
+    NotificationInboxService,
+    NotificationPreferencesService,
+    NotificationSendService,
+)
+from tracecat.notifications.subscriptions.schemas import (
+    MySubscriptionRead,
+    SubscriberRead,
+)
+from tracecat.notifications.subscriptions.service import (
+    NotificationSubscriptionService,
+)
+from tracecat.notifications.types import ResourceRef
 from tracecat.pagination import (
     CursorPaginatedResponse,
     CursorPaginationParams,
@@ -572,6 +599,20 @@ type MCPWorkflowUUID = Annotated[
 ]
 
 
+_PRESET_REASONING_EFFORT_DESCRIPTION = (
+    "Reasoning effort agent runs request, from off to max. A level the model "
+    "does not support runs as the nearest lower supported level. Omit it on "
+    "create to default to medium (rounded to the nearest supported level; off "
+    "for non-reasoning models)."
+)
+_PRESET_ENABLE_THINKING_DESCRIPTION = (
+    "Deprecated: use reasoning_effort. true sets high, false sets off; "
+    "reasoning_effort wins when both are given."
+)
+_PRESET_UPDATE_ENABLE_THINKING_DESCRIPTION = (
+    "Deprecated: use reasoning_effort. true keeps a level above off and turns "
+    "off into high; false sets off. reasoning_effort wins when both are given."
+)
 _PRESET_USE_IN_CHAT_DESCRIPTION = (
     "Make this preset selectable in workspace chat. Only set this when the user "
     "explicitly asks to enable or disable the preset in chat; otherwise omit it."
@@ -1725,8 +1766,9 @@ class IntegrationsInventoryResponse(BaseModel):
 class AgentPresetAuthoringContextResponse(BaseModel):
     """Agent preset authoring context."""
 
-    default_model: str | None = None
+    default_model: str | None = Field(default=None)
     models: list[dict[str, Any]] = Field(default_factory=list)
+    enabled_models: list[EnabledModelInfo] = Field(default_factory=list)
     provider_status_org: dict[str, bool] = Field(default_factory=dict)
     provider_status_workspace: dict[str, bool] = Field(default_factory=dict)
     agent_credentials: dict[str, Any] = Field(default_factory=dict)
@@ -1735,7 +1777,7 @@ class AgentPresetAuthoringContextResponse(BaseModel):
     integrations: IntegrationsInventoryResponse
     output_type_context: dict[str, Any]
     notes: list[str] = Field(default_factory=list)
-    truncation: MCPTruncationSummary | None = None
+    truncation: MCPTruncationSummary | None = Field(default=None)
 
 
 class AgentPresetWithChannelToolsRead(AgentPresetRead):
@@ -7648,8 +7690,10 @@ async def get_trigger_run_origin(
         wf_exec_id: A workflow execution ID.
         session_id: An agent session ID.
 
-    Returns JSON with trigger_id, name and kind (both null if the trigger was
-    deleted since), or null when no trigger started it.
+    Returns JSON with trigger_id, name, kind (both null if the trigger was
+    deleted or its kind is not installed), and deleted (true only when the
+    trigger no longer exists in the workspace), or null when no trigger
+    started it.
     """
     async with _triggers_service(
         workspace_id, "get trigger run origin", "trigger:read"
@@ -11266,6 +11310,324 @@ async def remove_case_tag(
         raise ToolError(f"Failed to remove case tag: {e}") from None
 
 
+def _notification_tool_error(action: str, exc: Exception) -> ToolError:
+    """Map a notification or subscription service error to a ToolError.
+
+    Unexpected errors are logged; only a generic message reaches the client.
+    """
+    match exc:
+        case ToolError():
+            return exc
+        case ScopeDeniedError():
+            return ToolError(f"Missing required scope: {', '.join(exc.missing_scopes)}")
+        case (
+            TracecatNotFoundError()
+            | TracecatAuthorizationError()
+            | TracecatValidationError()
+            | MessageRateLimitError()
+            | ValidationError()
+        ):
+            return ToolError(str(exc))
+        case _:
+            logger.error(
+                f"Failed to {action}", error_type=type(exc).__name__, error=str(exc)
+            )
+            return ToolError(f"Failed to {action}")
+
+
+@mcp.tool()
+async def get_subscription(
+    workspace_id: uuid.UUID,
+    resource_type: NotificationResourceType,
+    resource_id: uuid.UUID,
+) -> MySubscriptionRead:
+    """Get your subscription to a case, workflow or agent preset.
+
+    `state` is `subscribed`, `muted`, or null when you have neither followed
+    nor muted the resource. Needs the resource type's read scope.
+
+    Args:
+        workspace_id: The workspace ID.
+        resource_type: `case`, `workflow` or `agent_preset`.
+        resource_id: The resource's ID.
+    """
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        resource = ResourceRef(
+            resource_type=resource_type,
+            resource_id=_coerce_uuid_arg(resource_id, "resource_id"),
+        )
+        async with NotificationSubscriptionService.with_session(role=role) as svc:
+            return await svc.get_mine(resource)
+    except Exception as e:
+        raise _notification_tool_error("get subscription", e) from None
+
+
+@mcp.tool()
+async def set_subscription(
+    workspace_id: uuid.UUID,
+    resource_type: NotificationResourceType,
+    resource_id: uuid.UUID,
+    state: SubscriptionState,
+) -> MySubscriptionRead:
+    """Subscribe to, or mute, a case, workflow or agent preset as yourself.
+
+    `subscribed` follows the resource. `muted` stops notifications sent to its
+    subscribers and keeps automatic subscriptions from turning back on. Either
+    can be changed again later. Needs the resource type's read scope.
+
+    Args:
+        workspace_id: The workspace ID.
+        resource_type: `case`, `workflow` or `agent_preset`.
+        resource_id: The resource's ID.
+        state: `subscribed` or `muted`.
+    """
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        resource = ResourceRef(
+            resource_type=resource_type,
+            resource_id=_coerce_uuid_arg(resource_id, "resource_id"),
+        )
+        async with NotificationSubscriptionService.with_session(role=role) as svc:
+            return await svc.set_mine(resource, state)
+    except Exception as e:
+        raise _notification_tool_error("set subscription", e) from None
+
+
+@mcp.tool()
+async def list_subscribers(
+    workspace_id: uuid.UUID,
+    resource_type: NotificationResourceType,
+    resource_id: uuid.UUID,
+    limit: int = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: str | None = None,
+) -> MCPPaginatedResponse[SubscriberRead]:
+    """List the users subscribed to a case, workflow or agent preset.
+
+    Returns `user_id`, `reason` and `created_at` per subscriber, oldest first.
+    Muted users are not listed. Needs the resource type's read scope.
+
+    Args:
+        workspace_id: The workspace ID.
+        resource_type: `case`, `workflow` or `agent_preset`.
+        resource_id: The resource's ID.
+        limit: Maximum subscribers per page.
+        cursor: Continuation cursor from a previous page.
+    """
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        resource = ResourceRef(
+            resource_type=resource_type,
+            resource_id=_coerce_uuid_arg(resource_id, "resource_id"),
+        )
+        async with NotificationSubscriptionService.with_session(role=role) as svc:
+            page = await svc.list_subscribers(
+                resource, _view_page_params(limit, cursor)
+            )
+        return MCPPaginatedResponse(
+            items=page.items,
+            next_cursor=page.next_cursor,
+            prev_cursor=page.prev_cursor,
+            has_more=page.has_more,
+            has_previous=page.has_previous,
+        )
+    except Exception as e:
+        raise _notification_tool_error("list subscribers", e) from None
+
+
+@mcp.tool()
+async def list_notifications(
+    org_id: uuid.UUID | None = None,
+    workspace_id: uuid.UUID | None = None,
+    unread_only: bool = False,
+    archived: bool = False,
+    limit: int = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: str | None = None,
+) -> MCPPaginatedResponse[NotificationRead]:
+    """List your notifications across the organization's workspaces, newest first.
+
+    Args:
+        org_id: The organization. Needed only if you belong to several.
+        workspace_id: Only notifications from this workspace.
+        unread_only: Only notifications you have not read.
+        archived: List archived notifications instead of the inbox.
+        limit: Maximum notifications per page.
+        cursor: Continuation cursor from a previous page.
+    """
+    try:
+        role = await _resolve_org_role(org_id)
+        async with NotificationInboxService.with_session(role=role) as svc:
+            page = await svc.list_notifications(
+                _view_page_params(limit, cursor),
+                workspace_id=workspace_id,
+                unread_only=unread_only,
+                archived=archived,
+            )
+        return MCPPaginatedResponse(
+            items=page.items,
+            next_cursor=page.next_cursor,
+            prev_cursor=page.prev_cursor,
+            has_more=page.has_more,
+            has_previous=page.has_previous,
+        )
+    except Exception as e:
+        raise _notification_tool_error("list notifications", e) from None
+
+
+@mcp.tool()
+async def get_unread_notification_count(
+    org_id: uuid.UUID | None = None,
+    workspace_id: uuid.UUID | None = None,
+) -> UnreadCount:
+    """Count your unread notifications.
+
+    Args:
+        org_id: The organization. Needed only if you belong to several.
+        workspace_id: Only count notifications from this workspace.
+    """
+    try:
+        role = await _resolve_org_role(org_id)
+        async with NotificationInboxService.with_session(role=role) as svc:
+            return UnreadCount(count=await svc.unread_count(workspace_id=workspace_id))
+    except Exception as e:
+        raise _notification_tool_error("count notifications", e) from None
+
+
+@mcp.tool()
+async def update_notifications(
+    notification_ids: list[uuid.UUID],
+    read: bool | None = None,
+    archived: bool | None = None,
+    org_id: uuid.UUID | None = None,
+) -> MCPMessageResponse:
+    """Mark notifications read or unread, or archive or restore them.
+
+    Every listed notification gets the given `read` and `archived` values,
+    all or none. Archiving can be undone with `archived=false`.
+
+    Args:
+        notification_ids: The notifications to change.
+        read: Mark read (true) or unread (false).
+        archived: Archive (true) or restore (false).
+        org_id: The organization. Needed only if you belong to several.
+    """
+    try:
+        role = await _resolve_org_role(org_id)
+        params = NotificationUpdate(read=read, archived=archived)
+        ids = [
+            _coerce_uuid_arg(notification_id, "notification_ids")
+            for notification_id in notification_ids
+        ]
+        if not ids:
+            raise ToolError("notification_ids is empty")
+        async with NotificationInboxService.with_session(role=role) as svc:
+            updated = await svc.update_notifications(ids, params)
+        return MCPMessageResponse(message=f"Updated {len(updated)} notifications")
+    except Exception as e:
+        raise _notification_tool_error("update notifications", e) from None
+
+
+@mcp.tool()
+async def mark_all_notifications_read(
+    workspace_id: uuid.UUID | None = None,
+    org_id: uuid.UUID | None = None,
+) -> MCPMessageResponse:
+    """Mark every unread notification in your inbox read.
+
+    Args:
+        workspace_id: Only notifications from this workspace.
+        org_id: The organization. Needed only if you belong to several.
+    """
+    try:
+        role = await _resolve_org_role(org_id)
+        async with NotificationInboxService.with_session(role=role) as svc:
+            count = await svc.mark_all_read(workspace_id=workspace_id)
+        return MCPMessageResponse(message=f"Marked {count} notifications read")
+    except Exception as e:
+        raise _notification_tool_error("mark notifications read", e) from None
+
+
+@mcp.tool()
+async def get_notification_preferences(
+    org_id: uuid.UUID | None = None,
+) -> list[NotificationPreferenceRead]:
+    """List every notification type and whether you receive it.
+
+    Args:
+        org_id: The organization. Needed only if you belong to several.
+    """
+    try:
+        role = await _resolve_org_role(org_id)
+        async with NotificationPreferencesService.with_session(role=role) as svc:
+            return await svc.list_preferences()
+    except Exception as e:
+        raise _notification_tool_error("get notification preferences", e) from None
+
+
+@mcp.tool()
+async def set_notification_preference(
+    type_key: str,
+    enabled: bool,
+    org_id: uuid.UUID | None = None,
+) -> NotificationPreferenceRead:
+    """Turn one notification type on or off for yourself.
+
+    Args:
+        type_key: The notification type, such as `message`. See
+            `get_notification_preferences`.
+        enabled: Whether to receive it.
+        org_id: The organization. Needed only if you belong to several.
+    """
+    try:
+        role = await _resolve_org_role(org_id)
+        async with NotificationPreferencesService.with_session(role=role) as svc:
+            return await svc.set_preference(type_key, enabled)
+    except Exception as e:
+        raise _notification_tool_error("set notification preference", e) from None
+
+
+@mcp.tool()
+async def send_notification(
+    workspace_id: uuid.UUID,
+    title: str,
+    body: str | None = None,
+    link: str | None = None,
+    user_ids: list[uuid.UUID] | None = None,
+    to_workspace: bool = False,
+) -> MCPMessageResponse:
+    """Send an in-app notification to workspace members.
+
+    Set either `user_ids` or `to_workspace`. Sending to every member needs the
+    `notification:broadcast` scope; any message needs `workspace:read`. Each
+    sender may send 30 messages per minute in a workspace.
+
+    Args:
+        workspace_id: The workspace ID.
+        title: Short title shown in the inbox, up to 255 characters.
+        body: Optional longer text, up to 2,000 characters.
+        link: Optional Tracecat page path under `/workspaces/` or
+            `/organization/`, such as
+            `/workspaces/{workspace_id}/cases/{case_id}`. Links to other sites
+            are rejected.
+        user_ids: IDs of the workspace members to notify.
+        to_workspace: Notify every member of the workspace instead.
+    """
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        params = MessageCreate(
+            title=title,
+            body=body,
+            link=link,
+            user_ids=user_ids or [],
+            to_workspace=to_workspace,
+        )
+        async with NotificationSendService.with_session(role=role) as svc:
+            await svc.send_message(params)
+        return MCPMessageResponse(message="Notification queued")
+    except Exception as e:
+        raise _notification_tool_error("send notification", e) from None
+
+
 @mcp.tool()
 async def list_case_fields(
     workspace_id: uuid.UUID,
@@ -13934,6 +14296,7 @@ async def _build_agent_preset_authoring_context(
         variables = []
 
     workspace_inventory = await load_secret_inventory(role)
+    enabled_models = await build_enabled_models(role=role)
     models_by_provider: dict[str, list[str]] = defaultdict(list)
     for model_name, model in sorted(models.items(), key=lambda item: item[0]):
         models_by_provider[model.provider].append(model_name)
@@ -13972,6 +14335,7 @@ async def _build_agent_preset_authoring_context(
                 model.model_dump(mode="json")
                 for _, model in sorted(models.items(), key=lambda item: item[0])
             ],
+            "enabled_models": enabled_models,
             "agent_credentials.providers": agent_credentials["providers"],
             "workspace_variables": [
                 {
@@ -14005,6 +14369,7 @@ async def _build_agent_preset_authoring_context(
     return AgentPresetAuthoringContextResponse(
         default_model=default_model,
         models=truncated_sections["models"],
+        enabled_models=truncated_sections["enabled_models"],
         provider_status_org=provider_status_org,
         provider_status_workspace=provider_status_workspace,
         agent_credentials={
@@ -14106,7 +14471,14 @@ async def create_agent_preset(
     ] = None,
     mcp_integration_ids: list[str] | None = None,
     retries: int | None = None,
-    enable_thinking: bool | None = None,
+    reasoning_effort: Annotated[
+        ReasoningLevel | None,
+        Field(description=_PRESET_REASONING_EFFORT_DESCRIPTION),
+    ] = None,
+    enable_thinking: Annotated[
+        bool | None,
+        Field(description=_PRESET_ENABLE_THINKING_DESCRIPTION),
+    ] = None,
     enable_internet_access: bool | None = None,
     skills: list[AgentPresetSkillBindingBase] | None = None,
     subagents: list[AttachedSubagentRef] | None = None,
@@ -14186,6 +14558,7 @@ async def create_agent_preset(
             "tool_tunnels": tool_tunnels,
             "mcp_integrations": mcp_integration_ids,
             "retries": retries,
+            "reasoning_effort": reasoning_effort,
             "enable_thinking": enable_thinking,
             "enable_internet_access": enable_internet_access,
             "skills": skills,
@@ -14258,7 +14631,15 @@ async def update_agent_preset(
     ] = None,
     mcp_integration_ids: list[str] | None = None,
     retries: int | None = None,
-    enable_thinking: bool | None = None,
+    reasoning_effort: Annotated[
+        ReasoningLevel | None,
+        Field(description=_PRESET_REASONING_EFFORT_DESCRIPTION),
+    ] = None,
+    clear_reasoning_effort: bool = False,
+    enable_thinking: Annotated[
+        bool | None,
+        Field(description=_PRESET_UPDATE_ENABLE_THINKING_DESCRIPTION),
+    ] = None,
     enable_internet_access: bool | None = None,
     skills: list[AgentPresetSkillBindingBase] | None = None,
     subagents: list[AttachedSubagentRef] | None = None,
@@ -14299,6 +14680,10 @@ async def update_agent_preset(
     Set `clear_output_type=true` to remove an existing `output_type` (agent
     returns plain text). Omitting `output_type` leaves it unchanged.
 
+    Set `clear_reasoning_effort=true` to reset to the default (medium, rounded
+    to the nearest supported level; off for non-reasoning models). Omitting
+    `reasoning_effort` leaves it unchanged.
+
     Set `use_in_chat` only when the user explicitly asks to enable or disable
     the preset in chat. Omit it to leave chat availability unchanged.
     """
@@ -14320,6 +14705,7 @@ async def update_agent_preset(
             "tool_tunnels": tool_tunnels,
             "mcp_integrations": mcp_integration_ids,
             "retries": retries,
+            "reasoning_effort": reasoning_effort,
             "enable_thinking": enable_thinking,
             "enable_internet_access": enable_internet_access,
             "skills": skills,
@@ -14341,6 +14727,16 @@ async def update_agent_preset(
             raise ToolError("Pass either output_type or clear_output_type, not both")
         if clear_output_type:
             update_data["output_type"] = None
+        if clear_reasoning_effort and reasoning_effort is not None:
+            raise ToolError(
+                "Pass either reasoning_effort or clear_reasoning_effort, not both"
+            )
+        if clear_reasoning_effort and enable_thinking is not None:
+            raise ToolError(
+                "Pass either enable_thinking or clear_reasoning_effort, not both"
+            )
+        if clear_reasoning_effort:
+            update_data["reasoning_effort"] = None
         if inherit_default_model is True:
             if (
                 model_name is not None
@@ -16102,6 +16498,156 @@ async def run_agent_preset(
     except Exception as e:
         logger.error("Failed to run agent preset", error=str(e))
         raise ToolError(f"Failed to run agent preset: {e}") from None
+
+
+# ---------------------------------------------------------------------------
+# Agent catalog model matching
+# ---------------------------------------------------------------------------
+
+
+def _catalog_match_tool_error(exc: Exception, action: str) -> ToolError:
+    """Map an agent catalog model-match failure to a clear MCP tool error."""
+    match exc:
+        case ToolError():
+            return exc
+        case ScopeDeniedError():
+            return ToolError(
+                f"Missing required scope: {', '.join(exc.required_scopes)}"
+            )
+        case TracecatNotFoundError() | TracecatValidationError() | ValueError():
+            return ToolError(str(exc))
+    logger.error(f"Failed to {action}", error=str(exc))
+    return ToolError(f"Failed to {action}")
+
+
+@mcp.tool()
+async def get_agent_catalog_model_match(
+    catalog_id: uuid.UUID,
+    org_id: uuid.UUID | None = None,
+    query: str | None = None,
+    limit: int = 20,
+) -> CatalogModelMatchRead:
+    """Inspect an org catalog row's active match (override or auto) and override options.
+
+    Custom-provider and cloud catalog rows are auto-matched on a best-effort
+    basis (exact cloud entry -> origin lab -> reference host); this tool returns
+    the active match, its ``match_state`` (``auto``, ``user``, ``cleared``,
+    ``unavailable``, or ``unmatched``), and ranked bundled candidates with
+    estimated per-token rates so an admin can override the choice via
+    ``set_agent_catalog_model_match``. Requires ``agent:read``.
+
+    Args:
+        catalog_id: Catalog entry ID.
+        org_id: Organization ID. Required when the connection covers more than
+            one organization; may be omitted for single-org connections.
+        query: Optional search string to filter across bundled provider models
+            of the same modality (matches provider name, model name, and base model ID).
+        limit: Maximum number of ranked candidates to return (1-100, default 20).
+    """
+    try:
+        if not 1 <= limit <= 100:
+            raise ToolError("limit must be between 1 and 100")
+        role = await _resolve_org_role(org_id)
+        resolved_org_id = _role_organization_id(role)
+        check_scopes(role, "agent:read")
+        resolved_catalog_id = _coerce_uuid_arg(catalog_id, "catalog_id")
+        token = ctx_role.set(role)
+        try:
+            async with get_async_session_context_manager() as session:
+                service = AgentCatalogMatchService(session=session)
+                return await service.get_catalog_model_match(
+                    org_id=resolved_org_id,
+                    catalog_id=resolved_catalog_id,
+                    query=query,
+                    limit=limit,
+                )
+        finally:
+            ctx_role.reset(token)
+    except Exception as e:
+        raise _catalog_match_tool_error(e, "get agent catalog model match") from e
+
+
+@mcp.tool()
+async def set_agent_catalog_model_match(
+    catalog_id: uuid.UUID,
+    match_id: str,
+    org_id: uuid.UUID | None = None,
+) -> AgentCatalogRead:
+    """Set a persistent bundled model match override on an org catalog row (custom or cloud).
+
+    Overrides the row's automatic match with the chosen bundled entry's
+    estimated per-token and long-context tier rates, reasoning levels,
+    capability flags, and fallback context/output limits (server-reported limits
+    still win on custom rows). Stored as a stable key that persists across
+    catalog refreshes and snapshot updates. Requires ``agent:update``.
+
+    Args:
+        catalog_id: Catalog entry ID.
+        match_id: Bundled match ID returned by ``get_agent_catalog_model_match``,
+            either a provider-specific entry (e.g. ``anthropic:claude-sonnet-4-6``
+            or ``openrouter:meta-llama/llama-3.3-70b-instruct``) or a canonical
+            ``lab/model`` base model ID when no priced provider entry exists.
+        org_id: Organization ID. Required when the connection covers more than
+            one organization; may be omitted for single-org connections.
+    """
+    try:
+        role = await _resolve_org_role(org_id)
+        resolved_org_id = _role_organization_id(role)
+        check_scopes(role, "agent:update")
+        resolved_catalog_id = _coerce_uuid_arg(catalog_id, "catalog_id")
+        token = ctx_role.set(role)
+        try:
+            async with get_async_session_context_manager() as session:
+                service = AgentCatalogMatchService(session=session)
+                updated = await service.set_catalog_model_match(
+                    org_id=resolved_org_id,
+                    catalog_id=resolved_catalog_id,
+                    match_id=match_id,
+                )
+                await session.commit()
+                return AgentCatalogRead.model_validate(updated)
+        finally:
+            ctx_role.reset(token)
+    except Exception as e:
+        raise _catalog_match_tool_error(e, "set agent catalog model match") from e
+
+
+@mcp.tool()
+async def clear_agent_catalog_model_match(
+    catalog_id: uuid.UUID,
+    org_id: uuid.UUID | None = None,
+) -> AgentCatalogRead:
+    """Override an org catalog row (custom or cloud) to unmatched / no price.
+
+    Clears any active auto-match or user override so future usage records no
+    estimated cost (past ledger rows are unchanged) and inherited fallback facts
+    are not applied. Persists across refreshes; reversible via
+    ``set_agent_catalog_model_match``. Requires ``agent:update``.
+
+    Args:
+        catalog_id: Catalog entry ID.
+        org_id: Organization ID. Required when the connection covers more than
+            one organization; may be omitted for single-org connections.
+    """
+    try:
+        role = await _resolve_org_role(org_id)
+        resolved_org_id = _role_organization_id(role)
+        check_scopes(role, "agent:update")
+        resolved_catalog_id = _coerce_uuid_arg(catalog_id, "catalog_id")
+        token = ctx_role.set(role)
+        try:
+            async with get_async_session_context_manager() as session:
+                service = AgentCatalogMatchService(session=session)
+                updated = await service.clear_catalog_model_match(
+                    org_id=resolved_org_id,
+                    catalog_id=resolved_catalog_id,
+                )
+                await session.commit()
+                return AgentCatalogRead.model_validate(updated)
+        finally:
+            ctx_role.reset(token)
+    except Exception as e:
+        raise _catalog_match_tool_error(e, "clear agent catalog model match") from e
 
 
 # ---------------------------------------------------------------------------

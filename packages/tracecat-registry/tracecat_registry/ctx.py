@@ -107,6 +107,7 @@ cases = _SyncClientProxy(lambda: get_context().cases)
 agents = _SyncClientProxy(lambda: get_context().agents)
 deduplicate = _SyncClientProxy(lambda: get_context().deduplicate)
 forms = _SyncClientProxy(lambda: get_context().forms)
+notifications = _SyncClientProxy(lambda: get_context().notifications)
 tables = _SyncClientProxy(lambda: get_context().tables)
 variables = _SyncClientProxy(lambda: get_context().variables)
 workflows = _SyncClientProxy(lambda: get_context().workflows)
@@ -123,6 +124,7 @@ __all__ = [
     "cases",
     "deduplicate",
     "forms",
+    "notifications",
     "tables",
     "variables",
     "workflows",

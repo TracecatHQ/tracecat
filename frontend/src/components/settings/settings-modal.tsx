@@ -1,6 +1,7 @@
 "use client"
 
 import {
+  BellIcon,
   Cpu,
   Link2,
   LogOut,
@@ -11,6 +12,7 @@ import {
 import { useEffect, useMemo, useState } from "react"
 import { AppearanceSettings } from "@/components/settings/appearance-settings"
 import { LinkedAccountsSettings } from "@/components/settings/linked-accounts-settings"
+import { NotificationSettings } from "@/components/settings/notification-settings"
 import { ProfileSettings } from "@/components/settings/profile-settings"
 import { SecuritySettings } from "@/components/settings/security-settings"
 import {
@@ -170,6 +172,7 @@ function SettingsModalContent() {
     activeSection === "profile" ||
     activeSection === "appearance" ||
     activeSection === "security" ||
+    activeSection === "notifications" ||
     activeSection === "linked-accounts"
   const canDisplaySection = isAccountSection || canAdministerWorkspace
   const displayedSection =
@@ -187,6 +190,9 @@ function SettingsModalContent() {
     }
     if (displayedSection === "security") {
       return <SecuritySettings />
+    }
+    if (displayedSection === "notifications") {
+      return <NotificationSettings />
     }
     if (displayedSection === "linked-accounts") {
       return <LinkedAccountsSettings />
@@ -236,6 +242,13 @@ function SettingsModalContent() {
                 icon={ShieldCheck}
                 label="Security"
                 section="security"
+                activeSection={displayedSection}
+                onSelect={setActiveSection}
+              />
+              <NavItem
+                icon={BellIcon}
+                label="Notifications"
+                section="notifications"
                 activeSection={displayedSection}
                 onSelect={setActiveSection}
               />

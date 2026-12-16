@@ -5,8 +5,7 @@ from typing import Annotated, Any
 import httpx
 from typing_extensions import Doc
 
-from tracecat_registry import registry, secrets
-from tracecat_registry._internal.models import RegistryOAuthSecret
+from tracecat_registry import RegistryOAuthSecret, registry, secrets
 
 servicenow_oauth_secret = RegistryOAuthSecret(
     provider_id="servicenow",

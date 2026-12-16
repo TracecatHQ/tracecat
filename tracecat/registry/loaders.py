@@ -6,7 +6,7 @@ from collections.abc import Callable
 from typing import Any, Literal, NoReturn
 
 from pydantic import BaseModel, TypeAdapter
-from tracecat_registry import RegistrySecretTypeValidator
+from tracecat_registry._internal.models import RegistrySecretTypeValidator
 
 from tracecat import config
 from tracecat.db.models import RegistryAction

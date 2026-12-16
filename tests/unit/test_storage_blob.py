@@ -1041,6 +1041,50 @@ uvloop.run(main())
         assert "X-Amz-Algorithm=AWS4-HMAC-SHA256" in parsed.query
 
     @pytest.mark.anyio
+    async def test_presigned_custom_endpoint_url_uses_sigv4_path_style(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Custom S3-compatible endpoints must presign with SigV4 and path-style URLs."""
+        monkeypatch.setattr(
+            blob_module.config,
+            "TRACECAT__BLOB_STORAGE_ENDPOINT",
+            "http://storage.internal:9000",
+        )
+        monkeypatch.setattr(
+            blob_module.config, "TRACECAT__BLOB_STORAGE_PRESIGNED_URL_ENDPOINT", None
+        )
+        monkeypatch.delenv("AWS_DEFAULT_REGION", raising=False)
+        monkeypatch.delenv("AWS_REGION", raising=False)
+        monkeypatch.setenv("AWS_ACCESS_KEY_ID", "testing")
+        monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "testing")
+        monkeypatch.delenv("AWS_SESSION_TOKEN", raising=False)
+        monkeypatch.delenv("AWS_PROFILE", raising=False)
+
+        await blob_module.close_storage_client_cache()
+        try:
+            download_url = await generate_presigned_download_url(
+                key="attachments/preview.png",
+                bucket="example-bucket",
+                expiry=60,
+                force_download=False,
+                override_content_type="image/png",
+            )
+            upload_url = await generate_presigned_upload_url(
+                key="attachments/preview.png",
+                bucket="example-bucket",
+                expiry=60,
+            )
+        finally:
+            await blob_module.close_storage_client_cache()
+
+        for url in (download_url, upload_url):
+            parsed = urlparse(url)
+            assert parsed.netloc == "storage.internal:9000"
+            assert parsed.path == "/example-bucket/attachments/preview.png"
+            assert "X-Amz-Algorithm=AWS4-HMAC-SHA256" in parsed.query
+            assert "AWSAccessKeyId=" not in parsed.query
+
+    @pytest.mark.anyio
     async def test_presigned_upload_checksum_rejects_changed_bytes(
         self,
         minio_bucket: str,

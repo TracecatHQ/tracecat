@@ -28,7 +28,7 @@ from enum import StrEnum
 from functools import cached_property
 from itertools import combinations
 from pathlib import Path
-from typing import Any, Literal, Self, cast
+from typing import Any, Literal, cast
 from xml.etree.ElementTree import ParseError
 
 import defusedxml.ElementTree as defused_element_tree
@@ -39,7 +39,13 @@ from pydantic import BaseModel, ConfigDict, Field
 
 # Light runtime modules only: the generator never imports the DB engine.
 from tracecat.agent.catalog.bundled import parse_retired_models
+from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.catalog.lifecycle import LIFECYCLE_METADATA_KEY
+from tracecat.agent.catalog.snapshot import (
+    ModelFacts,
+    catalog_metadata_from_facts,
+    max_input_tokens,
+)
 from tracecat.agent.catalog.types import (
     ModelKey,
     ModelLifecycle,
@@ -53,18 +59,6 @@ from tracecat.agent.catalog.types import (
 type TomlTable = dict[str, Any]
 # A provider model by its models.dev provider directory and model ID.
 type ProviderModelId = tuple[str, str]
-
-
-class ReasoningLevel(StrEnum):
-    """Reasoning effort a model accepts; member order (none to most) ranks levels."""
-
-    OFF = "off"
-    MINIMAL = "minimal"
-    LOW = "low"
-    MEDIUM = "medium"
-    HIGH = "high"
-    XHIGH = "xhigh"
-    MAX = "max"
 
 
 class _ModelsDevFields(BaseModel):
@@ -229,55 +223,23 @@ def reasoning_levels(reasoning: ReasoningSupport) -> list[ReasoningLevel] | None
     return [level for level in ReasoningLevel if level in levels]
 
 
-def default_reasoning_level(reasoning: ReasoningSupport) -> ReasoningLevel | None:
-    if not reasoning.supported:
-        return None
-    match reasoning.default:
-        case ReasoningDefault(type="effort", value=str(effort)) if effort != "default":
-            return _effort_level(effort)
-        case _:
-            return None
-
-
-class ModelFacts(BaseModel):
-    """What the catalog keeps about a model; every field is present, null when unstated."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    name: str | None
-    # models.dev's model type, such as chat, embedding or image.
-    type: str
-    context_window: int | None
-    input_limit: int | None
-    output_limit: int | None
-    input_modalities: tuple[str, ...]
-    output_modalities: tuple[str, ...]
-    supports_tools: bool
-    supports_tool_choice: bool
-    supports_structured_output: bool
-    supports_reasoning: bool
-    reasoning_levels: tuple[ReasoningLevel, ...] | None
-    default_reasoning_level: ReasoningLevel | None
-
-    @classmethod
-    def from_model(cls, model: ModelsDevModel) -> Self:
-        reasoning = model.capabilities.reasoning
-        levels = reasoning_levels(reasoning)
-        return cls(
-            name=model.name,
-            type=model.type,
-            context_window=model.limit.context,
-            input_limit=model.limit.input,
-            output_limit=model.limit.output,
-            input_modalities=model.modalities.input,
-            output_modalities=model.modalities.output,
-            supports_tools=model.capabilities.tools.supported,
-            supports_tool_choice=model.supports_tool_choice(),
-            supports_structured_output=model.capabilities.structured_output,
-            supports_reasoning=reasoning.supported,
-            reasoning_levels=None if levels is None else tuple(levels),
-            default_reasoning_level=default_reasoning_level(reasoning),
-        )
+def _model_facts_from_model(model: ModelsDevModel) -> ModelFacts:
+    reasoning = model.capabilities.reasoning
+    levels = reasoning_levels(reasoning)
+    return ModelFacts(
+        name=model.name,
+        type=model.type,
+        context_window=model.limit.context,
+        input_limit=model.limit.input,
+        output_limit=model.limit.output,
+        input_modalities=model.modalities.input,
+        output_modalities=model.modalities.output,
+        supports_tools=model.capabilities.tools.supported,
+        supports_tool_choice=model.supports_tool_choice(),
+        supports_structured_output=model.capabilities.structured_output,
+        supports_reasoning=reasoning.supported,
+        reasoning_levels=None if levels is None else tuple(levels),
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -358,6 +320,8 @@ def _provider_model(
             raise ValueError(f"{path} names unknown base model {base_model!r}")
         table = merge_tables(lab_table, table)
         _omit(table, omit)
+    elif (inferred_base := f"{provider}/{model_name}") in lab_tables:
+        base_model = inferred_base
     if (patch := patches.get((provider, model_name))) is not None:
         table = merge_tables(table, patch)
     return ProviderModelRow(
@@ -1249,7 +1213,7 @@ def build_matching_data(
                     base_model=provider_model.base_model,
                     price=price,
                     price_unsupported=unsupported,
-                    facts=ModelFacts.from_model(provider_model.model),
+                    facts=_model_facts_from_model(provider_model.model),
                 )
             )
         providers[provider] = MatchingProvider(
@@ -1261,7 +1225,7 @@ def build_matching_data(
         )
     matching = MatchingData(
         base_models={
-            base_model: ModelFacts.from_model(model)
+            base_model: _model_facts_from_model(model)
             for base_model, model in snapshot.base_models.items()
         },
         providers=providers,
@@ -1580,22 +1544,6 @@ def is_agent_model(model: ModelsDevModel) -> bool:
     )
 
 
-def max_input_tokens(facts: ModelFacts) -> int | None:
-    """The input cap, lowered so a stated input cap leaves room for a full answer.
-
-    Only a separate input cap is lowered: models.dev gives some models an
-    output cap equal to the whole context, which shares the window instead.
-    """
-    context, input_limit, output = (
-        facts.context_window,
-        facts.input_limit,
-        facts.output_limit,
-    )
-    if input_limit is None or context is None or output is None or output >= context:
-        return input_limit or context
-    return min(input_limit, context - output)
-
-
 def catalog_metadata(
     model_provider: str,
     facts: ModelFacts,
@@ -1603,31 +1551,18 @@ def catalog_metadata(
     release_date: str | None,
 ) -> dict[str, object]:
     """A row's display name, release date, and LiteLLM-keyed facts and rates."""
-    metadata: dict[str, object] = {
-        "max_input_tokens": max_input_tokens(facts),
-        "max_output_tokens": facts.output_limit,
-        "max_tokens": facts.output_limit,
-        "provider": model_provider,
-        "supports_function_calling": facts.supports_tools,
-        "supports_pdf_input": "application/pdf" in facts.input_modalities,
-        "supports_reasoning": facts.supports_reasoning,
-        "supports_response_schema": facts.supports_structured_output,
-        "supports_tool_choice": facts.supports_tool_choice,
-        "supports_vision": any(
-            modality == "image" or modality.startswith("image/")
-            for modality in facts.input_modalities
-        ),
-    }
+    metadata = catalog_metadata_from_facts(
+        facts,
+        prices=prices.flat_rates() if prices is not None else None,
+    )
+    metadata.setdefault("max_input_tokens", max_input_tokens(facts))
+    metadata.setdefault("max_output_tokens", facts.output_limit)
+    metadata.setdefault("max_tokens", facts.output_limit)
+    metadata["provider"] = model_provider
     if facts.name is not None:
         metadata["display_name"] = facts.name
     if release_date is not None:
         metadata["release_date"] = release_date
-    if facts.reasoning_levels is not None:
-        metadata["reasoning_levels"] = [level.value for level in facts.reasoning_levels]
-    if facts.default_reasoning_level is not None:
-        metadata["default_reasoning_level"] = facts.default_reasoning_level.value
-    if prices is not None:
-        metadata |= prices.flat_rates()
     return metadata
 
 
@@ -1647,8 +1582,8 @@ def _row_problems(
     key: ModelKey, facts: ModelFacts, prices: TextPrices | None
 ) -> list[str]:
     """The checks a listed models.dev row fails; aliases copy these rows."""
+    del key
     levels = facts.reasoning_levels or ()
-    default = facts.default_reasoning_level
     tiers = prices.long_context_tiers if prices else {}
     checks = {
         "Rows without input and output prices": prices is None,
@@ -1665,12 +1600,6 @@ def _row_problems(
         < MIN_AGENT_CONTEXT_WINDOW_TOKENS,
         "Output caps above the context window": (facts.output_limit or 0)
         > (facts.context_window or facts.input_limit or 0),
-        # models.dev omits Claude defaults; the overrides state the level Claude Code runs.
-        "Reasoning Claude rows need a default level": key.model_provider == "anthropic"
-        and bool(set(levels) - {ReasoningLevel.OFF})
-        and default is None,
-        "Default levels the row does not accept": default is not None
-        and default not in levels,
         "Reasoning rows without a level above off": facts.supports_reasoning
         and tuple(levels) == (ReasoningLevel.OFF,),
     }
@@ -1757,7 +1686,7 @@ def build_platform_catalog(
         except UnsupportedPriceError as error:
             problems[f"Unsupported prices ({error})"].add(key)
             continue
-        facts = ModelFacts.from_model(model)
+        facts = _model_facts_from_model(model)
         for problem in _row_problems(key, facts, prices):
             problems[problem].add(key)
         models_dev_rows[key] = _with_lifecycle(

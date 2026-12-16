@@ -1,12 +1,13 @@
-"""Agent payloads from newer workers decode here with the same thinking choice.
+"""Agent payloads from older workers decode here with the same thinking choice.
 
-A newer app version replaces ``enable_thinking`` with ``reasoning_effort`` in
-the agent configs it writes to Temporal. While both versions share task queues,
-this version must decode those payloads through the production converter:
-``"off"`` disables thinking, and any other level, or null, enables it. An
-explicit ``enable_thinking`` wins, and payloads in today's shape decode
-unchanged. Constructing a config directly, as in ``AgentConfig(**payload)``,
-must map the keys the same way.
+Older app versions write a boolean ``enable_thinking`` into the agent configs
+they put on Temporal. While both versions share task queues, this version must
+decode those payloads through the production converter: ``true`` runs as
+``high`` and ``false`` as ``off``. An explicit ``reasoning_effort`` wins, and
+payloads in today's shape decode unchanged. A null or missing level stays unset
+on agent configs and defaults to ``medium`` on ``SandboxAgentConfig``.
+Constructing a config directly, as in ``AgentConfig(**payload)``, must map the
+keys the same way.
 """
 
 import json
@@ -19,6 +20,8 @@ from pydantic import BaseModel
 from tracecat_ee.agent.schemas import AgentActionArgs
 
 from tracecat.agent.backends.schemas import AgentWorkflowArgs
+from tracecat.agent.catalog.enums import ReasoningLevel
+from tracecat.agent.catalog.reasoning import DEFAULT_REASONING_EFFORT
 from tracecat.agent.common.types import SandboxAgentConfig, SandboxSubagentConfig
 from tracecat.agent.executor.activity import AgentExecutorInput
 from tracecat.agent.preset.resolver import (
@@ -35,22 +38,25 @@ from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
 from tracecat.dsl._converter import PydanticORJSONPayloadConverter
 
-# (keys written into each serialized agent config, expected enable_thinking)
-CONFIG_CASES: list[tuple[dict[str, Any], bool]] = [
-    ({"reasoning_effort": None}, True),
-    ({"reasoning_effort": "off"}, False),
-    ({"reasoning_effort": "high"}, True),
-    ({"enable_thinking": True, "reasoning_effort": "off"}, True),
-    ({"enable_thinking": False, "reasoning_effort": "high"}, False),
-    ({"enable_thinking": False}, False),
+# (keys written into each serialized agent config, expected reasoning effort)
+CONFIG_CASES: list[tuple[dict[str, Any], ReasoningLevel | None]] = [
+    # No level runs the model's default.
+    ({}, None),
+    ({"enable_thinking": True}, ReasoningLevel.HIGH),
+    ({"enable_thinking": False}, ReasoningLevel.OFF),
+    ({"enable_thinking": False, "reasoning_effort": "high"}, ReasoningLevel.HIGH),
+    ({"enable_thinking": True, "reasoning_effort": "off"}, ReasoningLevel.OFF),
+    ({"reasoning_effort": "max"}, ReasoningLevel.MAX),
+    ({"reasoning_effort": None}, None),
 ]
 CONFIG_CASE_IDS = [
     "default",
-    "off",
-    "high",
-    "explicit-on-wins",
+    "legacy-on",
+    "legacy-off",
+    "explicit-level-wins",
     "explicit-off-wins",
     "current-shape",
+    "null-level",
 ]
 
 
@@ -129,48 +135,55 @@ def _action_args() -> AgentActionArgs:
 
 
 type ConfigPaths = Callable[[dict[str, Any]], list[dict[str, Any]]]
-type ThinkingChoices = Callable[[Any], list[bool]]
+type ThinkingChoices = Callable[[Any], list[ReasoningLevel]]
 
-# (payload built by today's writer, its serialized configs, decoded thinking choices)
-PAYLOAD_CASES: list[tuple[Callable[[], BaseModel], ConfigPaths, ThinkingChoices]] = [
+# (payload built by today's writer, its serialized configs, decoded thinking choices, sandbox flags)
+PAYLOAD_CASES: list[
+    tuple[Callable[[], BaseModel], ConfigPaths, ThinkingChoices, tuple[bool, ...]]
+] = [
     # Durable agent workflow input.
     (
         _workflow_args,
         lambda data: [data["agent_args"]["config"]],
-        lambda args: [args.agent_args.config.enable_thinking],
+        lambda args: [args.agent_args.config.reasoning_effort],
+        (False,),
     ),
-    # run_agent_activity input: root config and each subagent's sandbox config.
+    # run_agent_activity input: root config (AgentConfig) and each subagent's SandboxAgentConfig.
     (
         _executor_input,
         lambda data: [data["config"], data["subagents"][0]["config"]],
         lambda args: [
-            args.config.enable_thinking,
-            args.subagents[0].config.enable_thinking,
+            args.config.reasoning_effort,
+            args.subagents[0].config.reasoning_effort,
         ],
+        (False, True),
     ),
     # resolve_agent_preset_config_activity result.
     (
         lambda: agent_config_to_payload(_agent_config()),
         lambda data: [data],
-        lambda payload: [payload.enable_thinking],
+        lambda payload: [payload.reasoning_effort],
+        (False,),
     ),
     # resolve_agents_config_activity result.
     (
         _resolved_subagents,
         lambda data: [data["subagents"][0]["config"]],
-        lambda result: [result.subagents[0].config.enable_thinking],
+        lambda result: [result.subagents[0].config.reasoning_effort],
+        (False,),
     ),
     # build_agent_args_activity result.
     (
         _action_args,
         lambda data: [data],
-        lambda args: [args.enable_thinking],
+        lambda args: [args.reasoning_effort],
+        (False,),
     ),
 ]
 
 
 @pytest.mark.parametrize(
-    ("build", "config_paths", "thinking_choices"),
+    ("build", "config_paths", "thinking_choices", "is_sandbox_config"),
     PAYLOAD_CASES,
     ids=[
         "workflow-args",
@@ -185,8 +198,9 @@ def test_payload_keeps_thinking_choice(
     build: Callable[[], BaseModel],
     config_paths: ConfigPaths,
     thinking_choices: ThinkingChoices,
+    is_sandbox_config: tuple[bool, ...],
     config_keys: dict[str, Any],
-    expected: bool,
+    expected: ReasoningLevel | None,
 ) -> None:
     obj = build()
     converter = PydanticORJSONPayloadConverter()
@@ -194,14 +208,18 @@ def test_payload_keeps_thinking_choice(
     assert payload is not None
     data = json.loads(payload.data)
     for config in config_paths(data):
-        # The converter omits unset fields, so action args may lack the flag.
-        config.pop("enable_thinking", None)
+        # The converter omits unset fields, so action args may lack the level.
+        config.pop("reasoning_effort", None)
         config.update(config_keys)
     payload.data = json.dumps(data).encode()
 
     decoded = converter.from_payload(payload, type(obj))
 
-    assert thinking_choices(decoded) == [expected] * len(config_paths(data))
+    expected_choices = [
+        DEFAULT_REASONING_EFFORT if is_sandbox and expected is None else expected
+        for is_sandbox in is_sandbox_config
+    ]
+    assert thinking_choices(decoded) == expected_choices
 
 
 # (config type, its required constructor arguments)
@@ -233,9 +251,14 @@ def test_constructor_keeps_thinking_choice(
     config_type: Callable[..., Any],
     required: dict[str, Any],
     config_keys: dict[str, Any],
-    expected: bool,
+    expected: ReasoningLevel | None,
 ) -> None:
     """Pydantic dataclass constructors validate ``ArgsKwargs``, not a dict."""
     config = config_type(**required, **config_keys)
 
-    assert config.enable_thinking is expected
+    expected_level = (
+        DEFAULT_REASONING_EFFORT
+        if config_type is SandboxAgentConfig and expected is None
+        else expected
+    )
+    assert config.reasoning_effort == expected_level

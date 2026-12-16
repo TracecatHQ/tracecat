@@ -467,10 +467,32 @@ export type AgentCatalogRead = {
   model_metadata: {
     [key: string]: unknown
   } | null
+  matched_model_id?: string | null
+  match_source?: CatalogMatchSource | null
   /**
    * Deprecation of a platform model; ``None`` while it is current.
    */
   readonly lifecycle: ModelLifecycleRead | null
+  /**
+   * Reasoning efforts the model accepts; ``None`` when unknown.
+   */
+  readonly reasoning_levels: Array<ReasoningLevel> | null
+  /**
+   * Default reasoning effort when a preset leaves it unset (medium, rounded to supported; off for non-reasoning).
+   */
+  readonly default_reasoning_level: ReasoningLevel
+  /**
+   * Advisory warning when the model's context window is below the recommended minimum.
+   */
+  readonly context_window_warning: ModelContextWindowWarning | null
+  /**
+   * Effective active bundled match (user override or stored auto match) for an org row.
+   */
+  readonly matched_entry: ModelMatchCandidateRead | null
+  /**
+   * Derived match state (``auto``, ``user``, ``cleared``, ``unavailable``, ``unmatched``).
+   */
+  readonly match_state: CatalogMatchState
 }
 
 /**
@@ -1078,7 +1100,7 @@ export type AgentPresetCreate = {
   mcp_integrations?: Array<string> | null
   agents?: AgentSubagentsConfig_Input
   retries?: number
-  enable_thinking?: boolean
+  reasoning_effort?: ReasoningLevel | null
   enable_internet_access?: boolean
   description?: string | null
   use_in_chat?: boolean
@@ -1137,7 +1159,7 @@ export type AgentPresetRead = {
   mcp_integrations?: Array<string> | null
   agents?: AgentSubagentsConfig_Output
   retries?: number
-  enable_thinking?: boolean
+  reasoning_effort?: ReasoningLevel | null
   enable_internet_access?: boolean
   tool_policy?: AgentPresetToolPolicyRead
   id: string
@@ -1154,8 +1176,17 @@ export type AgentPresetRead = {
    * Tables and cases the attached skills declare; read-only.
    */
   skill_resource_bindings?: Array<AgentPresetSkillResourceBindingRead>
+  /**
+   * Advisory warning when the selected model's context window is below the recommended minimum for agents.
+   */
+  context_window_warning?: ModelContextWindowWarning | null
   created_at: string
   updated_at: string
+  /**
+   * Deprecated: API readers written before ``reasoning_effort`` read this.
+   * @deprecated
+   */
+  readonly enable_thinking: boolean
 }
 
 /**
@@ -1363,10 +1394,14 @@ export type AgentPresetUpdate = {
   mcp_integrations?: Array<string> | null
   agents?: AgentSubagentsConfig_Input | null
   retries?: number | null
-  enable_thinking?: boolean | null
+  reasoning_effort?: ReasoningLevel | null
   enable_internet_access?: boolean | null
   skills?: Array<AgentPresetSkillBindingBase> | null
   resource_bindings?: Array<ResourceBinding> | null
+  /**
+   * Deprecated: use reasoning_effort. True turns a preset at off on.
+   */
+  enable_thinking?: true | null
 }
 
 /**
@@ -1438,7 +1473,7 @@ export type AgentPresetVersionRead = {
   mcp_integrations?: Array<string> | null
   agents?: AgentSubagentsConfig_Output
   retries?: number
-  enable_thinking?: boolean
+  reasoning_effort?: ReasoningLevel | null
   enable_internet_access?: boolean
   tool_policy?: AgentPresetToolPolicyRead
   id: string
@@ -1454,8 +1489,17 @@ export type AgentPresetVersionRead = {
    * Tables and cases the attached skills declare; read-only.
    */
   skill_resource_bindings?: Array<AgentPresetSkillResourceBindingRead>
+  /**
+   * Advisory warning when the selected model's context window is below the recommended minimum for agents.
+   */
+  context_window_warning?: ModelContextWindowWarning | null
   created_at: string
   updated_at: string
+  /**
+   * Deprecated: API readers written before ``reasoning_effort`` read this.
+   * @deprecated
+   */
+  readonly enable_thinking: boolean
 }
 
 /**
@@ -5432,6 +5476,41 @@ export type CatalogMappingSelection = {
   target_catalog_id: string
 }
 
+/**
+ * Stored provenance of an org-scoped catalog row's bundled model match.
+ */
+export type CatalogMatchSource = "auto" | "user"
+
+/**
+ * Derived API/display state of an org-scoped catalog row's bundled match.
+ */
+export type CatalogMatchState =
+  | "auto"
+  | "user"
+  | "cleared"
+  | "unavailable"
+  | "unmatched"
+
+/**
+ * Active bundled match (override or automatic) and ranked override options for one org row.
+ */
+export type CatalogModelMatchRead = {
+  catalog_id: string
+  model_provider: string
+  model_name: string
+  matched_model_id?: string | null
+  match_state?: CatalogMatchState
+  matched_entry?: ModelMatchCandidateRead | null
+  suggestions?: Array<ModelMatchCandidateRead>
+}
+
+/**
+ * Set a persistent bundled model match override on an org-scoped catalog row.
+ */
+export type CatalogModelMatchUpdate = {
+  match_id: string
+}
+
 export type CategoryRead = {
   id: string
   name: string
@@ -7034,6 +7113,30 @@ export type CursorPaginatedResponse_MCPPersonalAccessTokenRead_ = {
   total_estimate?: number | null
 }
 
+export type CursorPaginatedResponse_NotificationRead_ = {
+  items: Array<NotificationRead>
+  /**
+   * Cursor for next page
+   */
+  next_cursor?: string | null
+  /**
+   * Cursor for previous page
+   */
+  prev_cursor?: string | null
+  /**
+   * Whether more items exist
+   */
+  has_more?: boolean
+  /**
+   * Whether previous items exist
+   */
+  has_previous?: boolean
+  /**
+   * Estimated total count from table statistics
+   */
+  total_estimate?: number | null
+}
+
 export type CursorPaginatedResponse_ServiceAccountApiKeyRead_ = {
   items: Array<ServiceAccountApiKeyRead>
   /**
@@ -7156,6 +7259,30 @@ export type CursorPaginatedResponse_SkillTagRead_ = {
 
 export type CursorPaginatedResponse_SkillVersionReadMinimal_ = {
   items: Array<SkillVersionReadMinimal>
+  /**
+   * Cursor for next page
+   */
+  next_cursor?: string | null
+  /**
+   * Cursor for previous page
+   */
+  prev_cursor?: string | null
+  /**
+   * Whether more items exist
+   */
+  has_more?: boolean
+  /**
+   * Whether previous items exist
+   */
+  has_previous?: boolean
+  /**
+   * Estimated total count from table statistics
+   */
+  total_estimate?: number | null
+}
+
+export type CursorPaginatedResponse_SubscriberRead_ = {
+  items: Array<SubscriberRead>
   /**
    * Cursor for next page
    */
@@ -9840,6 +9967,8 @@ export type JsonPatchValue =
 
 export type JsonValue = unknown
 
+export type JwksPasteFormat = "document" | "keys_array"
+
 export type LayoutActionPosition = {
   ref: string
   x?: number | null
@@ -10833,6 +10962,25 @@ export type MessageAuthor = {
 }
 
 /**
+ * Send a message to named users, or to every member of the workspace.
+ *
+ * Sending to the whole workspace needs the ``notification:broadcast`` scope.
+ */
+export type MessageCreate = {
+  title: string
+  body?: string | null
+  /**
+   * A Tracecat page path under /workspaces/ or /organization/, such as /workspaces/{id}/cases/{id}.
+   */
+  link?: string | null
+  user_ids?: Array<string>
+  /**
+   * Send to every member of the workspace.
+   */
+  to_workspace?: boolean
+}
+
+/**
  * The type/kind of message stored in the chat.
  */
 export type MessageKind =
@@ -10876,6 +11024,13 @@ export type kind4 =
   | "observer-activity"
 
 export type subkind = "scheduled-trigger" | "peer-send-message"
+
+/**
+ * The message is queued; recipients receive it shortly.
+ */
+export type MessageQueued = {
+  status?: "queued"
+}
 
 export type MfaPolicyRead = {
   mfa_required: boolean
@@ -10927,6 +11082,15 @@ export type ModelConfig = {
 }
 
 /**
+ * Advisory warning when a model's context window is below the recommended minimum.
+ */
+export type ModelContextWindowWarning = {
+  max_input_tokens: number
+  recommended_min_tokens: number
+  message: string
+}
+
+/**
  * Model for creating model credentials.
  */
 export type ModelCredentialCreate = {
@@ -10937,6 +11101,10 @@ export type ModelCredentialCreate = {
   credentials: {
     [key: string]: string
   }
+  /**
+   * Authentication method to save; defaults to the stored method, or api_key when none is stored
+   */
+  auth_method?: ProviderAuthMethod | null
 }
 
 /**
@@ -10949,6 +11117,10 @@ export type ModelCredentialUpdate = {
   credentials: {
     [key: string]: string
   }
+  /**
+   * Authentication method to save; defaults to the stored method
+   */
+  auth_method?: ProviderAuthMethod | null
 }
 
 /**
@@ -10965,6 +11137,26 @@ export type ModelLifecycleRead = {
 }
 
 export type ModelLifecycleStatus = "deprecated" | "retired"
+
+/**
+ * One bundled model entry (confirmed match or ranked suggestion) for a custom row.
+ */
+export type ModelMatchCandidateRead = {
+  match_id: string
+  base_model?: string | null
+  provider_slug?: string | null
+  provider_name?: string | null
+  provider_model_id?: string | null
+  name?: string | null
+  score?: number | null
+  input_cost_per_token?: number | null
+  output_cost_per_token?: number | null
+  output_cost_per_reasoning_token?: number | null
+  has_long_context_pricing?: boolean
+  max_input_tokens?: number | null
+  max_output_tokens?: number | null
+  reasoning_levels?: Array<ReasoningLevel> | null
+}
 
 export type ModelSecretConfig = {
   required?: Array<string>
@@ -11006,6 +11198,29 @@ export type ModelUsage = {
   maxOutputTokens: number
   canonicalModel?: string
   provider?: string
+}
+
+/**
+ * The requesting user's subscription to one resource.
+ */
+export type MySubscriptionRead = {
+  resource_type: NotificationResourceType
+  resource_id: string
+  /**
+   * Null when the user has neither subscribed nor muted.
+   */
+  state?: SubscriptionState | null
+  /**
+   * Why the subscription exists, when it does.
+   */
+  reason?: SubscriptionReason | null
+}
+
+/**
+ * Subscribe to, or mute, a resource.
+ */
+export type MySubscriptionUpdate = {
+  state: SubscriptionState
 }
 
 /**
@@ -11068,6 +11283,74 @@ export type NotClause_Input = {
  */
 export type NotClause_Output = {
   not: Filter_Output
+}
+
+/**
+ * Mark every unread item read, optionally in one workspace only.
+ */
+export type NotificationBulkRead = {
+  read?: true
+  workspace_id?: string | null
+}
+
+/**
+ * How many items changed.
+ */
+export type NotificationBulkReadResult = {
+  updated: number
+}
+
+/**
+ * Whether the requesting user receives one notification type.
+ */
+export type NotificationPreferenceRead = {
+  type: string
+  enabled: boolean
+  default_enabled: boolean
+}
+
+/**
+ * Turn one notification type on or off.
+ */
+export type NotificationPreferenceUpdate = {
+  enabled: boolean
+}
+
+/**
+ * One item in the requesting user's inbox.
+ */
+export type NotificationRead = {
+  id: string
+  workspace_id: string
+  type: string
+  resource_type?: NotificationResourceType | null
+  resource_id?: string | null
+  actor_type: ChangeActorType
+  actor_id?: string | null
+  actor_via?: ChangeVia | null
+  /**
+   * The sender's name when it was sent.
+   */
+  actor_name?: string | null
+  title: string
+  body?: string | null
+  link?: string | null
+  read_at?: string | null
+  archived_at?: string | null
+  created_at: string
+}
+
+/**
+ * A kind of resource that users can subscribe to.
+ */
+export type NotificationResourceType = "case" | "workflow" | "agent_preset"
+
+/**
+ * Mark items read or unread, or archive or restore them.
+ */
+export type NotificationUpdate = {
+  read?: boolean | null
+  archived?: boolean | null
 }
 
 export type OAuth2AuthorizeResponse = {
@@ -12039,6 +12322,8 @@ export type PriorityChangedEventRead = {
   is_override?: boolean
 }
 
+export type ProviderAuthMethod = "api_key" | "workload_identity"
+
 /**
  * Model for provider credential configuration.
  */
@@ -12055,6 +12340,32 @@ export type ProviderCredentialConfig = {
    * Required credential fields
    */
   fields: Array<ProviderCredentialField>
+}
+
+/**
+ * Provider credential configuration with the organization's stored method.
+ */
+export type ProviderCredentialConfigRead = {
+  /**
+   * The provider name
+   */
+  provider: string
+  /**
+   * Human-readable label for the provider
+   */
+  label: string
+  /**
+   * Required credential fields
+   */
+  fields: Array<ProviderCredentialField>
+  /**
+   * Whether the provider accepts workload identity federation
+   */
+  supports_workload_identity?: boolean
+  /**
+   * Stored authentication method; None when not configured
+   */
+  auth_method?: ProviderAuthMethod | null
 }
 
 /**
@@ -12085,6 +12396,10 @@ export type ProviderCredentialField = {
    * Default value pre-filled when no credential is stored yet
    */
   default?: string | null
+  /**
+   * Authentication method this field belongs to; None for both
+   */
+  auth_method?: ProviderAuthMethod | null
 }
 
 /**
@@ -12301,6 +12616,18 @@ export type RateLimitInfo = {
 export type status8 = "allowed" | "allowed_warning" | "rejected"
 
 /**
+ * Reasoning effort a model accepts; member order (none to most) ranks levels.
+ */
+export type ReasoningLevel =
+  | "off"
+  | "minimal"
+  | "low"
+  | "medium"
+  | "high"
+  | "xhigh"
+  | "max"
+
+/**
  * A reasoning part of a message.
  */
 export type ReasoningUIPart = {
@@ -12349,6 +12676,7 @@ export type RegistryActionOptions = {
   include_in_schema?: boolean
   requires_approval?: boolean
   required_entitlements?: Array<string> | null
+  requires_network?: boolean
 }
 
 /**
@@ -13712,6 +14040,7 @@ export type RuntimeErrorKind =
   | "agent.llm.gateway_auth_failed"
   | "agent.llm.provider_auth_failed"
   | "agent.llm.budget_exceeded"
+  | "agent.llm.context_window_exceeded"
   | "agent.llm.rate_limited"
   | "agent.llm.read_timeout"
   | "agent.llm.stream_interrupted"
@@ -15583,6 +15912,30 @@ export type SubCasesRemovedEventRead = {
 }
 
 /**
+ * A user subscribed to a resource.
+ */
+export type SubscriberRead = {
+  user_id: string
+  reason: SubscriptionReason
+  created_at: string
+}
+
+/**
+ * Why a subscription row exists.
+ */
+export type SubscriptionReason =
+  | "creator"
+  | "assignee"
+  | "commenter"
+  | "owner"
+  | "manual"
+
+/**
+ * Whether a user follows a resource or has muted it.
+ */
+export type SubscriptionState = "subscribed" | "muted"
+
+/**
  * State of the provider subscription that feeds an event source.
  */
 export type SubscriptionStatus = "pending" | "confirmed"
@@ -17253,10 +17606,14 @@ export type TriggerRead = {
 export type TriggerRunOrigin = {
   trigger_id: string
   /**
-   * Null if the trigger was deleted since
+   * Null if the trigger was deleted or its kind is not installed
    */
   name?: string | null
-  kind?: TriggerKind | null
+  kind?: TriggerKind | string | null
+  /**
+   * True only when no trigger row exists for this ID in the workspace
+   */
+  deleted?: boolean
 }
 
 /**
@@ -17399,7 +17756,7 @@ export type TriggerSummary = {
   /**
    * Trigger kind, or None if the trigger cannot be read in this workspace
    */
-  kind?: TriggerKind | null
+  kind?: TriggerKind | string | null
 }
 
 /**
@@ -17616,6 +17973,13 @@ export type UIMessage = {
 }
 
 export type role = "system" | "user" | "assistant"
+
+/**
+ * Unread, unarchived items in the requesting user's inbox.
+ */
+export type UnreadCount = {
+  count: number
+}
 
 /**
  * Structured placeholder for Temporal payloads that cannot be decoded.
@@ -19616,6 +19980,29 @@ export type WorkflowUpdatedActivity = {
 }
 
 /**
+ * Values a provider needs to trust Tracecat-issued assertions.
+ */
+export type WorkloadIdentitySetupRead = {
+  issuer_url: string
+  subject: string
+  audience: string
+  /**
+   * Public signing keys, without the JWKS wrapper
+   */
+  jwks_keys: Array<{
+    [key: string]: string
+  }>
+  /**
+   * Whether inline JWKS paste expects a JWKS document or bare keys array
+   */
+  jwks_paste_format: JwksPasteFormat
+  /**
+   * Provider-specific console instructions for registering this issuer
+   */
+  registration_hint: string
+}
+
+/**
  * A workspace's model subset and the organization models it can pick from.
  */
 export type WorkspaceAgentModelAccessRead = {
@@ -19653,11 +20040,33 @@ export type WorkspaceAgentModelCandidate = {
   model_metadata: {
     [key: string]: unknown
   } | null
+  matched_model_id?: string | null
+  match_source?: CatalogMatchSource | null
   custom_provider_name?: string | null
   /**
    * Deprecation of a platform model; ``None`` while it is current.
    */
   readonly lifecycle: ModelLifecycleRead | null
+  /**
+   * Reasoning efforts the model accepts; ``None`` when unknown.
+   */
+  readonly reasoning_levels: Array<ReasoningLevel> | null
+  /**
+   * Default reasoning effort when a preset leaves it unset (medium, rounded to supported; off for non-reasoning).
+   */
+  readonly default_reasoning_level: ReasoningLevel
+  /**
+   * Advisory warning when the model's context window is below the recommended minimum.
+   */
+  readonly context_window_warning: ModelContextWindowWarning | null
+  /**
+   * Effective active bundled match (user override or stored auto match) for an org row.
+   */
+  readonly matched_entry: ModelMatchCandidateRead | null
+  /**
+   * Derived match state (``auto``, ``user``, ``cleared``, ``unavailable``, ``unmatched``).
+   */
+  readonly match_state: CatalogMatchState
 }
 
 /**
@@ -19691,12 +20100,34 @@ export type WorkspaceAgentModelRead = {
   model_metadata: {
     [key: string]: unknown
   } | null
+  matched_model_id?: string | null
+  match_source?: CatalogMatchSource | null
   custom_provider_name?: string | null
   custom_provider_base_url?: string | null
   /**
    * Deprecation of a platform model; ``None`` while it is current.
    */
   readonly lifecycle: ModelLifecycleRead | null
+  /**
+   * Reasoning efforts the model accepts; ``None`` when unknown.
+   */
+  readonly reasoning_levels: Array<ReasoningLevel> | null
+  /**
+   * Default reasoning effort when a preset leaves it unset (medium, rounded to supported; off for non-reasoning).
+   */
+  readonly default_reasoning_level: ReasoningLevel
+  /**
+   * Advisory warning when the model's context window is below the recommended minimum.
+   */
+  readonly context_window_warning: ModelContextWindowWarning | null
+  /**
+   * Effective active bundled match (user override or stored auto match) for an org row.
+   */
+  readonly matched_entry: ModelMatchCandidateRead | null
+  /**
+   * Derived match state (``auto``, ``user``, ``cleared``, ``unavailable``, ``unmatched``).
+   */
+  readonly match_state: CatalogMatchState
 }
 
 export type WorkspaceCreate = {
@@ -20748,7 +21179,15 @@ export type AgentGetProviderCredentialConfigData = {
   provider: string
 }
 
-export type AgentGetProviderCredentialConfigResponse = ProviderCredentialConfig
+export type AgentGetProviderCredentialConfigResponse =
+  ProviderCredentialConfigRead
+
+export type AgentGetProviderWorkloadIdentitySetupData = {
+  provider: string
+}
+
+export type AgentGetProviderWorkloadIdentitySetupResponse =
+  WorkloadIdentitySetupRead
 
 export type AgentCreateProviderCredentialsData = {
   requestBody: ModelCredentialCreate
@@ -20854,6 +21293,27 @@ export type DeleteCatalogEntryData = {
 }
 
 export type DeleteCatalogEntryResponse = void
+
+export type GetCatalogModelMatchData = {
+  catalogId: string
+  limit?: number
+  query?: string | null
+}
+
+export type GetCatalogModelMatchResponse = CatalogModelMatchRead
+
+export type SetCatalogModelMatchData = {
+  catalogId: string
+  requestBody: CatalogModelMatchUpdate
+}
+
+export type SetCatalogModelMatchResponse = AgentCatalogRead
+
+export type ClearCatalogModelMatchData = {
+  catalogId: string
+}
+
+export type ClearCatalogModelMatchResponse = AgentCatalogRead
 
 export type AgentChannelBotsListBotsData = {
   agentPresetId?: string | null
@@ -23685,6 +24145,67 @@ export type McpPersonalAccessTokensRevokeMcpPersonalAccessTokenData = {
 
 export type McpPersonalAccessTokensRevokeMcpPersonalAccessTokenResponse = void
 
+export type NotificationsSendMessageData = {
+  requestBody: MessageCreate
+  workspaceId: string
+}
+
+export type NotificationsSendMessageResponse = MessageQueued
+
+export type NotificationsListNotificationsData = {
+  /**
+   * List archived items instead
+   */
+  archived?: boolean
+  /**
+   * Continuation cursor
+   */
+  cursor?: string | null
+  limit?: number
+  unreadOnly?: boolean
+  /**
+   * Only this workspace
+   */
+  workspaceId?: string | null
+}
+
+export type NotificationsListNotificationsResponse =
+  CursorPaginatedResponse_NotificationRead_
+
+export type NotificationsMarkAllNotificationsReadData = {
+  requestBody: NotificationBulkRead
+}
+
+export type NotificationsMarkAllNotificationsReadResponse =
+  NotificationBulkReadResult
+
+export type NotificationsGetUnreadCountData = {
+  /**
+   * Only this workspace
+   */
+  workspaceId?: string | null
+}
+
+export type NotificationsGetUnreadCountResponse = UnreadCount
+
+export type NotificationsUpdateNotificationData = {
+  notificationId: string
+  requestBody: NotificationUpdate
+}
+
+export type NotificationsUpdateNotificationResponse = NotificationRead
+
+export type NotificationsListNotificationPreferencesResponse =
+  Array<NotificationPreferenceRead>
+
+export type NotificationsSetNotificationPreferenceData = {
+  requestBody: NotificationPreferenceUpdate
+  typeKey: string
+}
+
+export type NotificationsSetNotificationPreferenceResponse =
+  NotificationPreferenceRead
+
 export type OrganizationGetOrganizationResponse =
   tracecat__organization__schemas__OrgRead
 
@@ -25043,6 +25564,37 @@ export type SkillTagsDeleteSkillTagData = {
 }
 
 export type SkillTagsDeleteSkillTagResponse = void
+
+export type SubscriptionsListSubscribersData = {
+  /**
+   * Continuation cursor
+   */
+  cursor?: string | null
+  limit?: number
+  resourceId: string
+  resourceType: NotificationResourceType
+  workspaceId: string
+}
+
+export type SubscriptionsListSubscribersResponse =
+  CursorPaginatedResponse_SubscriberRead_
+
+export type SubscriptionsGetMySubscriptionData = {
+  resourceId: string
+  resourceType: NotificationResourceType
+  workspaceId: string
+}
+
+export type SubscriptionsGetMySubscriptionResponse = MySubscriptionRead
+
+export type SubscriptionsSetMySubscriptionData = {
+  requestBody: MySubscriptionUpdate
+  resourceId: string
+  resourceType: NotificationResourceType
+  workspaceId: string
+}
+
+export type SubscriptionsSetMySubscriptionResponse = MySubscriptionRead
 
 export type TableFoldersGetDirectoryData = {
   /**
@@ -27651,7 +28203,22 @@ export type $OpenApiTs = {
         /**
          * Successful Response
          */
-        200: ProviderCredentialConfig
+        200: ProviderCredentialConfigRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/agent/providers/{provider}/workload-identity": {
+    get: {
+      req: AgentGetProviderWorkloadIdentitySetupData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: WorkloadIdentitySetupRead
         /**
          * Validation Error
          */
@@ -27865,6 +28432,47 @@ export type $OpenApiTs = {
          * Successful Response
          */
         204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/organization/agent-catalog/{catalog_id}/model-match": {
+    get: {
+      req: GetCatalogModelMatchData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CatalogModelMatchRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    put: {
+      req: SetCatalogModelMatchData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentCatalogRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      req: ClearCatalogModelMatchData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentCatalogRead
         /**
          * Validation Error
          */
@@ -32568,6 +33176,104 @@ export type $OpenApiTs = {
       }
     }
   }
+  "/workspaces/{workspace_id}/notifications": {
+    post: {
+      req: NotificationsSendMessageData
+      res: {
+        /**
+         * Successful Response
+         */
+        202: MessageQueued
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/notifications": {
+    get: {
+      req: NotificationsListNotificationsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CursorPaginatedResponse_NotificationRead_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    patch: {
+      req: NotificationsMarkAllNotificationsReadData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: NotificationBulkReadResult
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/notifications/unread-count": {
+    get: {
+      req: NotificationsGetUnreadCountData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: UnreadCount
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/notifications/{notification_id}": {
+    patch: {
+      req: NotificationsUpdateNotificationData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: NotificationRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/notification-preferences": {
+    get: {
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Array<NotificationPreferenceRead>
+      }
+    }
+  }
+  "/notification-preferences/{type_key}": {
+    put: {
+      req: NotificationsSetNotificationPreferenceData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: NotificationPreferenceRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
   "/organization": {
     get: {
       res: {
@@ -35264,6 +35970,49 @@ export type $OpenApiTs = {
          * Successful Response
          */
         204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/subscriptions": {
+    get: {
+      req: SubscriptionsListSubscribersData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CursorPaginatedResponse_SubscriberRead_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/subscriptions/{resource_type}/{resource_id}/me": {
+    get: {
+      req: SubscriptionsGetMySubscriptionData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: MySubscriptionRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    put: {
+      req: SubscriptionsSetMySubscriptionData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: MySubscriptionRead
         /**
          * Validation Error
          */

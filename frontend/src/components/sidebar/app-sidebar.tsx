@@ -44,6 +44,7 @@ import { Fragment, useMemo, useState } from "react"
 import { useAgentsChannelsHref } from "@/components/agents/external-channels/agents-channels-href"
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import { LockedFeatureModal } from "@/components/locked-feature-modal"
+import { InboxNavItem } from "@/components/notifications/inbox-nav-item"
 import { useSetupTracecat } from "@/components/onboarding/setup-tracecat-dialog"
 import { useSettingsModal } from "@/components/settings/settings-modal-context"
 import { AppMenu } from "@/components/sidebar/app-menu"
@@ -845,9 +846,13 @@ export function AppSidebar({
     ? [...railSections, settingsSection]
     : railSections
   // The panel follows the route; a locked or loading section has no pages.
-  const activeSection =
-    allSections.find((section) => visibleItems(section).some(isItemActive)) ??
-    allSections.find((section) => !section.isLocked && !section.isPending)
+  // The inbox belongs to no section, so it shows the rail alone.
+  const activeSection = under("/inbox")
+    ? undefined
+    : (allSections.find((section) =>
+        visibleItems(section).some(isItemActive)
+      ) ??
+      allSections.find((section) => !section.isLocked && !section.isPending))
   const showPanel = activeSection !== undefined && hasPanel(activeSection)
 
   return (
@@ -868,6 +873,11 @@ export function AppSidebar({
         >
           <AppMenu workspaceId={workspaceId} />
           <div className="mt-1 flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto no-scrollbar">
+            <InboxNavItem
+              workspaceId={workspaceId}
+              className={RAIL_BUTTON_CLASS}
+              activeClassName={RAIL_BUTTON_ACTIVE_CLASS}
+            />
             {railSections.map((section) => (
               <RailSectionButton
                 key={section.id}

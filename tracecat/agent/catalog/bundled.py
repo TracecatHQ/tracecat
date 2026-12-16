@@ -1,7 +1,7 @@
 """Read the platform catalog file bundled with Tracecat."""
 
 import importlib.resources as resources
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from functools import cache
 from typing import Any, cast
 
@@ -12,6 +12,7 @@ from tracecat.agent.catalog.types import (
     ModelKey,
     ModelLifecycle,
     PlatformCatalogDocument,
+    RawPlatformCatalogEntry,
     RawRetiredModel,
 )
 from tracecat.logger import logger
@@ -32,6 +33,20 @@ def read_platform_catalog_document() -> PlatformCatalogDocument:
         logger.warning("Bundled platform catalog is not a JSON object")
         return {}
     return cast(PlatformCatalogDocument, document)
+
+
+def iter_platform_catalog_entries(
+    document: PlatformCatalogDocument,
+) -> Iterator[RawPlatformCatalogEntry]:
+    """Yield validated active ``models`` entries; malformed entries are skipped."""
+    raw_entries = document.get("models", [])
+    if not isinstance(raw_entries, list):
+        return
+    for raw in raw_entries:
+        try:
+            yield RawPlatformCatalogEntry.model_validate(raw)
+        except ValidationError:
+            continue
 
 
 def parse_retired_models(
