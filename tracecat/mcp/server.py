@@ -89,12 +89,8 @@ from tracecat.agent.authoring_context import (
     secrets_to_requirements,
 )
 from tracecat.agent.catalog.enums import ReasoningLevel
-from tracecat.agent.catalog.match_service import AgentCatalogMatchService
-from tracecat.agent.catalog.schemas import (
-    AgentCatalogRead,
-    CatalogModelMatchRead,
-    WorkspaceAgentModelListResponse,
-)
+from tracecat.agent.catalog.schemas import ModelLifecycleRead
+from tracecat.agent.catalog.types import ModelContextWindowWarning
 from tracecat.agent.common.stream_types import StreamEventType, UnifiedStreamEvent
 from tracecat.agent.folders.service import AgentFolderService
 from tracecat.agent.peers.constants import (
@@ -259,7 +255,6 @@ from tracecat.content_pack.service import (
     ContentPackDisabledError,
     ContentPackService,
 )
-from tracecat.contexts import ctx_role
 from tracecat.db.engine import get_async_session_context_manager
 from tracecat.db.models import (
     Action,
@@ -340,8 +335,6 @@ from tracecat.mcp.schemas import (
     LayoutViewport,
     MCPPaginatedResponse,
     MCPTriggerListResponse,
-    MCPTruncationInfo,
-    MCPTruncationSummary,
     ValidationResponse,
     WorkflowActionDetailResponse,
     WorkflowActionIndexEntry,
@@ -422,7 +415,6 @@ from tracecat.tables.schemas import (
     TableColumnUpdate,
     TableCreate,
     TableRowHistoryRead,
-    TableRowInsert,
     TableRowStateRead,
     TableSchemaEventsRead,
     TableUpdate,
@@ -572,14 +564,6 @@ _PRESET_REASONING_EFFORT_DESCRIPTION = (
     "create to default to medium (rounded to the nearest supported level; off "
     "for non-reasoning models)."
 )
-_PRESET_ENABLE_THINKING_DESCRIPTION = (
-    "Deprecated: use reasoning_effort. true sets high, false sets off; "
-    "reasoning_effort wins when both are given."
-)
-_PRESET_UPDATE_ENABLE_THINKING_DESCRIPTION = (
-    "Deprecated: use reasoning_effort. true keeps a level above off and turns "
-    "off into high; false sets off. reasoning_effort wins when both are given."
-)
 _PRESET_USE_IN_CHAT_DESCRIPTION = (
     "Make this preset selectable in workspace chat. Only set this when the user "
     "explicitly asks to enable or disable the preset in chat; otherwise omit it."
@@ -595,7 +579,7 @@ _PRESET_RESOURCE_BINDINGS_DESCRIPTION = (
     "The agent gets tools pinned to each resource and cannot reach others "
     "through them. Binding needs `table:read` or `case:read`, plus "
     "`table:update` or `case:update` for `write`. Get table IDs from "
-    "`list_tables` and case IDs from `list_cases`."
+    "`list_tables` and case IDs from `search_cases`."
 )
 _PRESET_OUTPUT_TYPE_DESCRIPTION = (
     "Optional output schema: a primitive literal ('str', 'int', 'float', 'bool') "
@@ -777,8 +761,28 @@ def _normalize_folder_path_arg(path: str, *, allow_root: bool = True) -> str:
     return f"/{'/'.join(parts)}/"
 
 
-async def _build_integrations_inventory(role: Role) -> IntegrationsInventoryResponse:
-    """Build integration inventory for workflow and preset authoring."""
+async def _list_mcp_integrations(role: Role) -> list[IntegrationMCPItem]:
+    """List workspace MCP integrations attachable to agent presets."""
+    async with IntegrationService.with_session(role=role) as svc:
+        mcp_integrations = await svc.list_mcp_integrations()
+    return [
+        IntegrationMCPItem(
+            id=integration.id,
+            name=integration.name,
+            slug=integration.slug,
+            description=integration.description,
+            server_type=integration.server_type,
+            auth_type=integration.auth_type.value,
+            oauth_integration_id=integration.oauth_integration_id,
+            tunnel_id=integration.tunnel_id,
+            timeout=integration.timeout,
+        )
+        for integration in mcp_integrations
+    ]
+
+
+async def _list_oauth_providers(role: Role) -> list[OAuthProviderInventoryItem]:
+    """List workspace OAuth providers with deterministic workspace-level status."""
     async with IntegrationService.with_session(role=role) as svc:
         # Report workspace-level integration status (matching the /integrations
         # UI and runtime/validation readiness checks), not per-user rows. An
@@ -800,7 +804,7 @@ async def _build_integrations_inventory(role: Role) -> IntegrationsInventoryResp
                 integration.status, 0
             ) > status_rank.get(current.status, 0):
                 existing[key] = integration
-        mcp_integrations = await svc.list_mcp_integrations()
+
         oauth_providers: list[OAuthProviderInventoryItem] = []
         for provider_impl in all_providers():
             metadata = provider_impl.metadata
@@ -841,28 +845,7 @@ async def _build_integrations_inventory(role: Role) -> IntegrationsInventoryResp
                 )
             )
 
-        return IntegrationsInventoryResponse(
-            mcp_integrations=[
-                IntegrationMCPItem(
-                    id=integration.id,
-                    name=integration.name,
-                    slug=integration.slug,
-                    description=integration.description,
-                    server_type=integration.server_type,
-                    auth_type=integration.auth_type.value,
-                    oauth_integration_id=integration.oauth_integration_id,
-                    tunnel_id=integration.tunnel_id,
-                    timeout=integration.timeout,
-                    attachable_to_agent_preset=True,
-                )
-                for integration in mcp_integrations
-            ],
-            oauth_providers=oauth_providers,
-            notes=[
-                "Only mcp_integrations can be attached directly to agent presets via mcp_integration_ids.",
-                "oauth_providers describe broader workspace integration availability and connection status.",
-            ],
-        )
+        return oauth_providers
 
 
 class ResolvedPresetModel(NamedTuple):
@@ -1634,40 +1617,51 @@ class AgentPresetListItem(BaseModel):
     name: str
 
 
+class MCPAgentModelItem(BaseModel):
+    """Compact workspace-enabled LLM model entry for MCP callers."""
+
+    model_provider: str
+    model_name: str
+    is_default: bool = Field(default=False)
+    reasoning_levels: list[ReasoningLevel] | None = Field(default=None)
+    default_reasoning_level: ReasoningLevel = Field(default=ReasoningLevel.OFF)
+    context_window_warning: ModelContextWindowWarning | None = Field(default=None)
+    lifecycle: ModelLifecycleRead | None = Field(default=None)
+
+
+class MCPAgentModelListResponse(BaseModel):
+    """Enabled LLM models for a workspace."""
+
+    items: list[MCPAgentModelItem] = Field(default_factory=list)
+    default_model: MCPAgentModelItem | None = Field(default=None)
+    has_org_default: bool = Field(default=False)
+    workspace_subset_disabled: bool = Field(default=False)
+
+
 class IntegrationMCPItem(BaseModel):
-    """MCP integration item used by authoring context."""
+    """Workspace MCP integration attachable to agent presets via `mcp_integration_ids`."""
 
     id: uuid.UUID
     name: str
     slug: str
-    description: str | None = None
+    description: str | None = Field(default=None)
     server_type: str
     auth_type: str
-    oauth_integration_id: uuid.UUID | None = None
-    tunnel_id: uuid.UUID | None = None
-    timeout: float | None = None
-    attachable_to_agent_preset: bool = True
+    oauth_integration_id: uuid.UUID | None = Field(default=None)
+    tunnel_id: uuid.UUID | None = Field(default=None)
+    timeout: float | None = Field(default=None)
 
 
 class OAuthProviderInventoryItem(BaseModel):
-    """OAuth provider inventory item."""
+    """Workspace OAuth provider and its connection status."""
 
     provider_id: str
     name: str
-    description: str | None = None
+    description: str | None = Field(default=None)
     grant_type: str
     enabled: bool
     requires_config: bool
     integration_status: str
-
-
-class IntegrationsInventoryResponse(BaseModel):
-    """Workspace integration inventory."""
-
-    mcp_integrations: list[IntegrationMCPItem] = Field(default_factory=list)
-    oauth_providers: list[OAuthProviderInventoryItem] = Field(default_factory=list)
-    notes: list[str] = Field(default_factory=list)
-    truncation: MCPTruncationSummary | None = None
 
 
 class AgentPresetWithChannelToolsRead(AgentPresetRead):
@@ -2754,9 +2748,9 @@ with key `<PROVIDER_ID_UPPER>_USER_TOKEN` for the `authorization_code` grant or 
 validator rejects any other key name.
 - Built-in provider IDs are stable lowercase-with-underscores (`slack`, \
 `google_drive`, `microsoft_sentinel`). Custom providers get a `custom_` prefix.
-- Discover exact provider IDs with `list_integrations`; never derive one from a \
+- Discover exact provider IDs with `list_oauth_providers`; never derive one from a \
 display name.
-- Use the grant `list_integrations` reports as configured. Validation walks \
+- Use the grant `list_oauth_providers` reports as configured. Validation walks \
 both sides of a `||`, so a two-key fallback passes only when the provider has \
 both grants configured:
 
@@ -3605,7 +3599,7 @@ helpers call Tracecat APIs.
 ## Agent preset authoring
 
 1. `list_agent_models` — inspect enabled models, providers, reasoning levels, and default model
-2. `list_integrations` — inspect attachable MCP integrations and provider status
+2. `list_mcp_integrations` / `list_oauth_providers` — inspect attachable MCP servers and OAuth provider status
 3. `list_actions` / `get_action` — choose exact tools and schemas
 4. `list_variables` / `list_secrets_metadata` — inspect workspace variables and secrets if needed
 5. `create_agent_preset` or `update_agent_preset`
@@ -3920,40 +3914,6 @@ async def _list_folder_tree_page[T](
         has_more=has_more,
         has_previous=start > 0,
     )
-
-
-def _truncate_embedded_list[T](
-    items: Sequence[T],
-    *,
-    limit: int,
-) -> tuple[list[T], MCPTruncationInfo]:
-    """Cap an embedded list and return truncation metadata."""
-    normalized_items = list(items)
-    returned = normalized_items[:limit]
-    return returned, MCPTruncationInfo(
-        limit=limit,
-        total=len(normalized_items),
-        returned=len(returned),
-        truncated=len(normalized_items) > limit,
-    )
-
-
-def _truncate_named_sections(
-    sections: dict[str, Sequence[Any]],
-    *,
-    limit: int,
-) -> tuple[dict[str, list[Any]], MCPTruncationSummary]:
-    """Cap multiple embedded collections and summarize truncation."""
-    truncated_sections: dict[str, list[Any]] = {}
-    summary = MCPTruncationSummary()
-    for name, items in sections.items():
-        truncated_items, info = _truncate_embedded_list(items, limit=limit)
-        truncated_sections[name] = truncated_items
-        summary.collections[name] = info
-    return truncated_sections, summary
-
-
-_MCP_EMBEDDED_COLLECTION_LIMIT = min(50, config.TRACECAT__LIMIT_CURSOR_MAX)
 
 
 def _workflow_tag_payload(tag: Any) -> TagRead:
@@ -7973,50 +7933,6 @@ async def remove_workflow_tag(
 
 
 @mcp.tool()
-async def list_cases(
-    workspace_id: uuid.UUID,
-    limit: int = config.TRACECAT__LIMIT_DEFAULT,
-    cursor: str | None = None,
-    order_by: str | None = None,
-    sort: str | None = None,
-) -> CursorPaginatedResponse[CaseReadMinimal]:
-    """List cases in a workspace with default sorting.
-
-    Args:
-        workspace_id: The workspace ID.
-        limit: Maximum items per page.
-        cursor: Cursor for pagination.
-        order_by: Column to order by. One of: created_at, updated_at,
-            priority, severity, status, tasks, assignee, tags. Assignee uses
-            lowercase email; tags uses the first normalized tag alphabetically.
-            Missing assignees and tags sort last in either direction.
-        sort: Sort direction. One of: asc, desc.
-
-    Returns a paginated JSON array of case objects.
-    """
-
-    try:
-        _, role = await _resolve_workspace_role(workspace_id)
-        async with CasesService.with_session(role=role) as svc:
-            result = await svc.list_cases(
-                limit=_normalize_limit(
-                    limit,
-                    default=config.TRACECAT__LIMIT_DEFAULT,
-                    max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
-                ),
-                cursor=cursor,
-                order_by=cast(Any, order_by),
-                sort=cast(Any, sort),
-            )
-            return result
-    except ValueError as e:
-        raise ToolError(str(e)) from e
-    except Exception as e:
-        logger.error("Failed to list cases", error=str(e))
-        raise ToolError(f"Failed to list cases: {e}") from None
-
-
-@mcp.tool()
 async def search_cases(
     workspace_id: uuid.UUID,
     limit: int = config.TRACECAT__LIMIT_DEFAULT,
@@ -9371,16 +9287,23 @@ def _validate_case_batch_ids(case_ids: list[uuid.UUID]) -> None:
 async def list_case_comments(
     workspace_id: uuid.UUID,
     case_id: uuid.UUID,
-) -> list[CaseCommentRead]:
-    """List all comments for a case.
+    threaded: Annotated[
+        bool,
+        Field(
+            description=(
+                "When true, return root comments grouped with nested replies "
+                "(`comment`, `replies`, `reply_count`, `last_activity_at`). "
+                "Defaults to false (flat list)."
+            )
+        ),
+    ] = False,
+) -> list[CaseCommentRead] | list[CaseCommentThreadRead]:
+    """List comments for a case (flat by default, or grouped into threads).
 
     Args:
         workspace_id: The workspace ID.
         case_id: Case UUID.
-
-    Returns a JSON array of comment objects with ``id``, ``content``,
-    ``user``, ``parent_id``, ``created_at``, ``updated_at``, and optional
-    ``workflow`` info.
+        threaded: If true, return threads with nested replies instead of a flat list.
     """
 
     try:
@@ -9391,6 +9314,9 @@ async def list_case_comments(
             if case is None:
                 raise ToolError(f"Case {case_id!r} not found")
             comments_svc = CaseCommentsService(session=svc.session, role=role)
+            if threaded:
+                threads = await comments_svc.list_comment_threads(case)
+                return [_case_comment_thread_payload(t) for t in threads]
             comments = await comments_svc.list_comments(case)
             return [_case_comment_payload(c) for c in comments]
     except ToolError:
@@ -9400,41 +9326,6 @@ async def list_case_comments(
     except Exception as e:
         logger.error("Failed to list case comments", error=str(e))
         raise ToolError(f"Failed to list case comments: {e}") from None
-
-
-@mcp.tool()
-async def list_case_comment_threads(
-    workspace_id: uuid.UUID,
-    case_id: uuid.UUID,
-) -> list[CaseCommentThreadRead]:
-    """List comment threads for a case. Each thread contains the root comment
-    and its replies.
-
-    Args:
-        workspace_id: The workspace ID.
-        case_id: Case UUID.
-
-    Returns a JSON array of thread objects, each with ``comment``,
-    ``replies``, ``reply_count``, and ``last_activity_at``.
-    """
-
-    try:
-        case_id = _coerce_uuid_arg(case_id, "case_id")
-        _, role = await _resolve_workspace_role(workspace_id)
-        async with CasesService.with_session(role=role) as svc:
-            case = await svc.get_case(case_id)
-            if case is None:
-                raise ToolError(f"Case {case_id!r} not found")
-            comments_svc = CaseCommentsService(session=svc.session, role=role)
-            threads = await comments_svc.list_comment_threads(case)
-            return [_case_comment_thread_payload(t) for t in threads]
-    except ToolError:
-        raise
-    except ValueError as e:
-        raise ToolError(str(e)) from e
-    except Exception as e:
-        logger.error("Failed to list case comment threads", error=str(e))
-        raise ToolError(f"Failed to list case comment threads: {e}") from None
 
 
 @mcp.tool()
@@ -12862,41 +12753,13 @@ async def create_column(
 
 
 @mcp.tool()
-async def insert_table_row(
-    workspace_id: uuid.UUID,
-    table_id: uuid.UUID,
-    row: TableRowPayload,
-    upsert: bool = False,
-) -> TableRowResponse:
-    """Insert a table row."""
-
-    try:
-        table_id = _coerce_uuid_arg(table_id, "table_id")
-        row_data = row.model_dump()
-        _, role = await _resolve_workspace_role(workspace_id)
-        async with TablesService.with_session(role=role) as svc:
-            table = await svc.get_table(table_id)
-            inserted_row = await svc.insert_row(
-                table, TableRowInsert(data=row_data, upsert=upsert)
-            )
-            return TableRowResponse.model_validate(inserted_row)
-    except ToolError:
-        raise
-    except ValueError as e:
-        raise ToolError(str(e)) from e
-    except Exception as e:
-        logger.error("Failed to insert table row", error=str(e))
-        raise ToolError(f"Failed to insert table row: {e}") from None
-
-
-@mcp.tool()
-async def insert_rows(
+async def insert_table_rows(
     workspace_id: uuid.UUID,
     table_id: uuid.UUID,
     rows: list[TableRowPayload],
     upsert: bool = False,
 ) -> TableRowsInsertResponse:
-    """Insert multiple table rows.
+    """Insert one or more table rows.
 
     Args:
         workspace_id: The workspace ID.
@@ -12926,40 +12789,13 @@ async def insert_rows(
 
 
 @mcp.tool()
-async def update_table_row(
-    workspace_id: uuid.UUID,
-    table_id: uuid.UUID,
-    row_id: uuid.UUID,
-    row: TableRowPayload,
-) -> TableRowResponse:
-    """Update a table row."""
-
-    try:
-        table_id = _coerce_uuid_arg(table_id, "table_id")
-        row_id = _coerce_uuid_arg(row_id, "row_id")
-        row_data = _table_row_payload_to_dict(row)
-        _, role = await _resolve_workspace_role(workspace_id)
-        async with TablesService.with_session(role=role) as svc:
-            table = await svc.get_table(table_id)
-            updated_row = await svc.update_row(table, row_id, row_data)
-            return TableRowResponse.model_validate(updated_row)
-    except ToolError:
-        raise
-    except ValueError as e:
-        raise ToolError(str(e)) from e
-    except Exception as e:
-        logger.error("Failed to update table row", error=str(e))
-        raise ToolError(f"Failed to update table row: {e}") from None
-
-
-@mcp.tool()
-async def update_rows(
+async def update_table_rows(
     workspace_id: uuid.UUID,
     table_id: uuid.UUID,
     row_ids: list[uuid.UUID],
     row: TableRowPayload,
 ) -> TableRowsUpdateResponse:
-    """Update multiple table rows with the same values.
+    """Update one or more table rows with the same values.
 
     Args:
         workspace_id: The workspace ID.
@@ -13680,33 +13516,100 @@ async def get_secret_metadata(
 
 
 @mcp.tool()
-async def list_integrations(workspace_id: uuid.UUID) -> IntegrationsInventoryResponse:
-    """List workspace integrations useful for workflow and preset authoring."""
+async def list_mcp_integrations(
+    workspace_id: uuid.UUID,
+    search: Annotated[
+        str | None,
+        Field(
+            description=(
+                "Optional case-insensitive substring filter matched against "
+                "`name`, `slug`, and `description`."
+            )
+        ),
+    ] = None,
+) -> list[IntegrationMCPItem]:
+    """List workspace MCP integrations attachable to agent presets via `mcp_integration_ids`."""
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
-        inventory = await _build_integrations_inventory(role)
-        truncated_sections, truncation = _truncate_named_sections(
-            {
-                "mcp_integrations": inventory.mcp_integrations,
-                "oauth_providers": inventory.oauth_providers,
-            },
-            limit=_MCP_EMBEDDED_COLLECTION_LIMIT,
-        )
-        return inventory.model_copy(
-            update={
-                "mcp_integrations": truncated_sections["mcp_integrations"],
-                "oauth_providers": truncated_sections["oauth_providers"],
-                "truncation": truncation,
-            }
-        )
+        items = await _list_mcp_integrations(role)
+        if search is not None:
+            search_norm = search.strip().lower()
+            if search_norm:
+                items = [
+                    item
+                    for item in items
+                    if search_norm in item.name.lower()
+                    or search_norm in item.slug.lower()
+                    or (
+                        item.description is not None
+                        and search_norm in item.description.lower()
+                    )
+                ]
+        return items
     except ToolError:
         raise
     except ValueError as e:
         raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to list integrations", error=str(e))
-        raise ToolError(f"Failed to list integrations: {e}") from None
+        logger.error("Failed to list MCP integrations", error=str(e))
+        raise ToolError(f"Failed to list MCP integrations: {e}") from None
+
+
+@mcp.tool()
+async def list_oauth_providers(
+    workspace_id: uuid.UUID,
+    search: Annotated[
+        str | None,
+        Field(
+            description=(
+                "Optional case-insensitive substring filter matched against "
+                "`provider_id`, `name`, and `description`."
+            )
+        ),
+    ] = None,
+    configured_only: Annotated[
+        bool,
+        Field(
+            description=(
+                "When true, return only providers whose `integration_status` is "
+                "not `not_configured`."
+            )
+        ),
+    ] = False,
+) -> list[OAuthProviderInventoryItem]:
+    """List workspace OAuth providers and their connection status."""
+
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        items = await _list_oauth_providers(role)
+        if configured_only:
+            items = [
+                item
+                for item in items
+                if item.integration_status != IntegrationStatus.NOT_CONFIGURED.value
+            ]
+        if search is not None:
+            search_norm = search.strip().lower()
+            if search_norm:
+                items = [
+                    item
+                    for item in items
+                    if search_norm in item.provider_id.lower()
+                    or search_norm in item.name.lower()
+                    or (
+                        item.description is not None
+                        and search_norm in item.description.lower()
+                    )
+                ]
+        return items
+    except ToolError:
+        raise
+    except ValueError as e:
+        raise ToolError(str(e)) from e
+    except Exception as e:
+        logger.error("Failed to list OAuth providers", error=str(e))
+        raise ToolError(f"Failed to list OAuth providers: {e}") from None
 
 
 @mcp.tool()
@@ -13717,7 +13620,7 @@ async def list_agent_models(
         Field(
             description=(
                 "Optional case-insensitive provider filter (e.g. 'anthropic', "
-                "'openai', 'bedrock', 'google', or a custom provider slug)."
+                "'openai', 'bedrock', 'google')."
             )
         ),
     ] = None,
@@ -13726,23 +13629,21 @@ async def list_agent_models(
         Field(
             description=(
                 "Optional case-insensitive substring filter matched against "
-                "`model_name`, `model_provider`, and `custom_provider_name`."
+                "`model_name` and `model_provider`."
             )
         ),
     ] = None,
-) -> WorkspaceAgentModelListResponse:
+) -> MCPAgentModelListResponse:
     """List LLM models enabled for a workspace, along with its default model.
 
     Returns every model the workspace is allowed to use in agent presets and
-    AI workflow actions, including `id` (catalog ID), `model_name`,
-    `model_provider`, `reasoning_levels`, `default_reasoning_level`,
-    `context_window_warning`, `lifecycle`, `custom_provider_name`, and
-    `custom_provider_base_url`, plus `default_catalog_id`, `has_org_default`,
-    and `workspace_subset_disabled`.
+    AI workflow actions, with `model_provider`, `model_name`, `is_default`,
+    `reasoning_levels`, `default_reasoning_level`, `context_window_warning`,
+    and `lifecycle`, plus `default_model`, `has_org_default`, and
+    `workspace_subset_disabled`.
 
     Pass `model_name` and `model_provider` from an item in `items` to
-    `create_agent_preset` or `update_agent_preset`, or `id` as `catalog_id` in
-    workflow `ai.*` actions. Requires `agent:read`.
+    `create_agent_preset` or `update_agent_preset`. Requires `agent:read`.
     """
 
     try:
@@ -13750,7 +13651,22 @@ async def list_agent_models(
         async with AgentModelAccessService.with_session(role=role) as access_svc:
             result = await access_svc.list_workspace_models(resolved_workspace_id)
 
-        items = result.items
+        default_id = result.default_catalog_id
+        all_items = [
+            MCPAgentModelItem(
+                model_provider=item.model_provider,
+                model_name=item.model_name,
+                is_default=(default_id is not None and item.id == default_id),
+                reasoning_levels=item.reasoning_levels,
+                default_reasoning_level=item.default_reasoning_level,
+                context_window_warning=item.context_window_warning,
+                lifecycle=item.lifecycle,
+            )
+            for item in result.items
+        ]
+        default_model = next((item for item in all_items if item.is_default), None)
+
+        items = all_items
         if provider is not None:
             provider_norm = provider.strip().lower()
             if provider_norm:
@@ -13767,14 +13683,13 @@ async def list_agent_models(
                     for item in items
                     if search_norm in item.model_name.lower()
                     or search_norm in item.model_provider.lower()
-                    or (
-                        item.custom_provider_name is not None
-                        and search_norm in item.custom_provider_name.lower()
-                    )
                 ]
-        if len(items) != len(result.items):
-            result = result.model_copy(update={"items": items})
-        return result
+        return MCPAgentModelListResponse(
+            items=items,
+            default_model=default_model,
+            has_org_default=result.has_org_default,
+            workspace_subset_disabled=result.workspace_subset_disabled,
+        )
     except ToolError:
         raise
     except ScopeDeniedError as e:
@@ -13825,10 +13740,6 @@ async def create_agent_preset(
     reasoning_effort: Annotated[
         ReasoningLevel | None,
         Field(description=_PRESET_REASONING_EFFORT_DESCRIPTION),
-    ] = None,
-    enable_thinking: Annotated[
-        bool | None,
-        Field(description=_PRESET_ENABLE_THINKING_DESCRIPTION),
     ] = None,
     enable_internet_access: bool | None = None,
     skills: list[AgentPresetSkillBindingBase] | None = None,
@@ -13910,7 +13821,6 @@ async def create_agent_preset(
             "mcp_integrations": mcp_integration_ids,
             "retries": retries,
             "reasoning_effort": reasoning_effort,
-            "enable_thinking": enable_thinking,
             "enable_internet_access": enable_internet_access,
             "skills": skills,
             "resource_bindings": resource_bindings,
@@ -13989,10 +13899,6 @@ async def update_agent_preset(
         Field(description=_PRESET_REASONING_EFFORT_DESCRIPTION),
     ] = None,
     clear_reasoning_effort: bool = False,
-    enable_thinking: Annotated[
-        bool | None,
-        Field(description=_PRESET_UPDATE_ENABLE_THINKING_DESCRIPTION),
-    ] = None,
     enable_internet_access: bool | None = None,
     skills: list[AgentPresetSkillBindingBase] | None = None,
     subagents: list[AttachedSubagentRef] | None = None,
@@ -14059,7 +13965,6 @@ async def update_agent_preset(
             "mcp_integrations": mcp_integration_ids,
             "retries": retries,
             "reasoning_effort": reasoning_effort,
-            "enable_thinking": enable_thinking,
             "enable_internet_access": enable_internet_access,
             "skills": skills,
             "resource_bindings": resource_bindings,
@@ -14083,10 +13988,6 @@ async def update_agent_preset(
         if clear_reasoning_effort and reasoning_effort is not None:
             raise ToolError(
                 "Pass either reasoning_effort or clear_reasoning_effort, not both"
-            )
-        if clear_reasoning_effort and enable_thinking is not None:
-            raise ToolError(
-                "Pass either enable_thinking or clear_reasoning_effort, not both"
             )
         if clear_reasoning_effort:
             update_data["reasoning_effort"] = None
@@ -15851,156 +15752,6 @@ async def run_agent_preset(
     except Exception as e:
         logger.error("Failed to run agent preset", error=str(e))
         raise ToolError(f"Failed to run agent preset: {e}") from None
-
-
-# ---------------------------------------------------------------------------
-# Agent catalog model matching
-# ---------------------------------------------------------------------------
-
-
-def _catalog_match_tool_error(exc: Exception, action: str) -> ToolError:
-    """Map an agent catalog model-match failure to a clear MCP tool error."""
-    match exc:
-        case ToolError():
-            return exc
-        case ScopeDeniedError():
-            return ToolError(
-                f"Missing required scope: {', '.join(exc.required_scopes)}"
-            )
-        case TracecatNotFoundError() | TracecatValidationError() | ValueError():
-            return ToolError(str(exc))
-    logger.error(f"Failed to {action}", error=str(exc))
-    return ToolError(f"Failed to {action}")
-
-
-@mcp.tool()
-async def get_agent_catalog_model_match(
-    catalog_id: uuid.UUID,
-    org_id: uuid.UUID | None = None,
-    query: str | None = None,
-    limit: int = 20,
-) -> CatalogModelMatchRead:
-    """Inspect an org catalog row's active match (override or auto) and override options.
-
-    Custom-provider and cloud catalog rows are auto-matched on a best-effort
-    basis (exact cloud entry -> origin lab -> reference host); this tool returns
-    the active match, its ``match_state`` (``auto``, ``user``, ``cleared``,
-    ``unavailable``, or ``unmatched``), and ranked bundled candidates with
-    estimated per-token rates so an admin can override the choice via
-    ``set_agent_catalog_model_match``. Requires ``agent:read``.
-
-    Args:
-        catalog_id: Catalog entry ID.
-        org_id: Organization ID. Required when the connection covers more than
-            one organization; may be omitted for single-org connections.
-        query: Optional search string to filter across bundled provider models
-            of the same modality (matches provider name, model name, and base model ID).
-        limit: Maximum number of ranked candidates to return (1-100, default 20).
-    """
-    try:
-        if not 1 <= limit <= 100:
-            raise ToolError("limit must be between 1 and 100")
-        role = await _resolve_org_role(org_id)
-        resolved_org_id = _role_organization_id(role)
-        check_scopes(role, "agent:read")
-        resolved_catalog_id = _coerce_uuid_arg(catalog_id, "catalog_id")
-        token = ctx_role.set(role)
-        try:
-            async with get_async_session_context_manager() as session:
-                service = AgentCatalogMatchService(session=session)
-                return await service.get_catalog_model_match(
-                    org_id=resolved_org_id,
-                    catalog_id=resolved_catalog_id,
-                    query=query,
-                    limit=limit,
-                )
-        finally:
-            ctx_role.reset(token)
-    except Exception as e:
-        raise _catalog_match_tool_error(e, "get agent catalog model match") from e
-
-
-@mcp.tool()
-async def set_agent_catalog_model_match(
-    catalog_id: uuid.UUID,
-    match_id: str,
-    org_id: uuid.UUID | None = None,
-) -> AgentCatalogRead:
-    """Set a persistent bundled model match override on an org catalog row (custom or cloud).
-
-    Overrides the row's automatic match with the chosen bundled entry's
-    estimated per-token and long-context tier rates, reasoning levels,
-    capability flags, and fallback context/output limits (server-reported limits
-    still win on custom rows). Stored as a stable key that persists across
-    catalog refreshes and snapshot updates. Requires ``agent:update``.
-
-    Args:
-        catalog_id: Catalog entry ID.
-        match_id: Bundled match ID returned by ``get_agent_catalog_model_match``,
-            either a provider-specific entry (e.g. ``anthropic:claude-sonnet-4-6``
-            or ``openrouter:meta-llama/llama-3.3-70b-instruct``) or a canonical
-            ``lab/model`` base model ID when no priced provider entry exists.
-        org_id: Organization ID. Required when the connection covers more than
-            one organization; may be omitted for single-org connections.
-    """
-    try:
-        role = await _resolve_org_role(org_id)
-        resolved_org_id = _role_organization_id(role)
-        check_scopes(role, "agent:update")
-        resolved_catalog_id = _coerce_uuid_arg(catalog_id, "catalog_id")
-        token = ctx_role.set(role)
-        try:
-            async with get_async_session_context_manager() as session:
-                service = AgentCatalogMatchService(session=session)
-                updated = await service.set_catalog_model_match(
-                    org_id=resolved_org_id,
-                    catalog_id=resolved_catalog_id,
-                    match_id=match_id,
-                )
-                await session.commit()
-                return AgentCatalogRead.model_validate(updated)
-        finally:
-            ctx_role.reset(token)
-    except Exception as e:
-        raise _catalog_match_tool_error(e, "set agent catalog model match") from e
-
-
-@mcp.tool()
-async def clear_agent_catalog_model_match(
-    catalog_id: uuid.UUID,
-    org_id: uuid.UUID | None = None,
-) -> AgentCatalogRead:
-    """Override an org catalog row (custom or cloud) to unmatched / no price.
-
-    Clears any active auto-match or user override so future usage records no
-    estimated cost (past ledger rows are unchanged) and inherited fallback facts
-    are not applied. Persists across refreshes; reversible via
-    ``set_agent_catalog_model_match``. Requires ``agent:update``.
-
-    Args:
-        catalog_id: Catalog entry ID.
-        org_id: Organization ID. Required when the connection covers more than
-            one organization; may be omitted for single-org connections.
-    """
-    try:
-        role = await _resolve_org_role(org_id)
-        resolved_org_id = _role_organization_id(role)
-        check_scopes(role, "agent:update")
-        resolved_catalog_id = _coerce_uuid_arg(catalog_id, "catalog_id")
-        token = ctx_role.set(role)
-        try:
-            async with get_async_session_context_manager() as session:
-                service = AgentCatalogMatchService(session=session)
-                updated = await service.clear_catalog_model_match(
-                    org_id=resolved_org_id,
-                    catalog_id=resolved_catalog_id,
-                )
-                await session.commit()
-                return AgentCatalogRead.model_validate(updated)
-        finally:
-            ctx_role.reset(token)
-    except Exception as e:
-        raise _catalog_match_tool_error(e, "clear agent catalog model match") from e
 
 
 # ---------------------------------------------------------------------------

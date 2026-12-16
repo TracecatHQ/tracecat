@@ -8815,7 +8815,7 @@ async def test_run_agent_preset_does_not_expose_preset_version() -> None:
 
 
 @pytest.mark.anyio
-async def test_list_integrations_returns_mcp_and_provider_inventory(
+async def test_list_mcp_integrations_and_oauth_providers(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     workspace_id = uuid.uuid4()
@@ -8887,18 +8887,40 @@ async def test_list_integrations_returns_mcp_and_provider_inventory(
         lambda role: _AsyncContext(_IntegrationService()),
     )
 
-    result = await _tool(mcp_server.list_integrations)(workspace_id=str(workspace_id))
-
-    payload = _payload(result)
-    assert payload["mcp_integrations"][0]["id"] == str(mcp_integration_id)
-    assert payload["mcp_integrations"][0]["attachable_to_agent_preset"] is True
-    assert payload["oauth_providers"][0]["provider_id"] == "slack"
-    assert payload["oauth_providers"][0]["integration_status"] == "connected"
-    assert payload["oauth_providers"][1]["provider_id"] == "custom-crm"
-    assert payload["oauth_providers"][1]["integration_status"] == "not_configured"
-    assert (
-        payload["truncation"]["collections"]["mcp_integrations"]["truncated"] is False
+    mcp_items = _payload(
+        await _tool(mcp_server.list_mcp_integrations)(workspace_id=str(workspace_id))
     )
+    assert len(mcp_items) == 1
+    assert mcp_items[0]["id"] == str(mcp_integration_id)
+    assert mcp_items[0]["slug"] == "github-mcp"
+
+    mcp_filtered = _payload(
+        await _tool(mcp_server.list_mcp_integrations)(
+            workspace_id=str(workspace_id), search="nomatch"
+        )
+    )
+    assert mcp_filtered == []
+
+    oauth_items = _payload(
+        await _tool(mcp_server.list_oauth_providers)(workspace_id=str(workspace_id))
+    )
+    assert [p["provider_id"] for p in oauth_items] == ["slack", "custom-crm"]
+    assert oauth_items[0]["integration_status"] == "connected"
+    assert oauth_items[1]["integration_status"] == "not_configured"
+
+    oauth_configured = _payload(
+        await _tool(mcp_server.list_oauth_providers)(
+            workspace_id=str(workspace_id), configured_only=True
+        )
+    )
+    assert [p["provider_id"] for p in oauth_configured] == ["slack"]
+
+    oauth_searched = _payload(
+        await _tool(mcp_server.list_oauth_providers)(
+            workspace_id=str(workspace_id), search="crm"
+        )
+    )
+    assert [p["provider_id"] for p in oauth_searched] == ["custom-crm"]
 
 
 @pytest.mark.parametrize("reauth_first", [False, True])
@@ -8958,11 +8980,11 @@ async def test_integrations_inventory_ranks_status_deterministically(
         lambda role: _AsyncContext(_IntegrationService()),
     )
 
-    inventory = await mcp_server._build_integrations_inventory(
+    oauth_providers = await mcp_server._list_oauth_providers(
         cast(Any, SimpleNamespace())
     )
 
-    assert inventory.oauth_providers[0].integration_status == expected_status.value
+    assert oauth_providers[0].integration_status == expected_status.value
 
 
 def _sample_workspace_model(
@@ -9033,15 +9055,20 @@ async def test_list_agent_models_returns_workspace_models_and_default(
     payload = _payload(
         await _tool(mcp_server.list_agent_models)(workspace_id=str(workspace_id))
     )
-    assert payload["default_catalog_id"] == str(anthropic_id)
+    assert "default_catalog_id" not in payload
+    assert payload["default_model"]["model_provider"] == "anthropic"
+    assert payload["default_model"]["model_name"] == "claude-sonnet-4-6"
+    assert payload["default_model"]["is_default"] is True
     assert payload["has_org_default"] is True
     assert payload["workspace_subset_disabled"] is False
     assert [item["model_name"] for item in payload["items"]] == [
         "claude-sonnet-4-6",
         "llama-3.3-70b",
     ]
-    assert payload["items"][1]["custom_provider_name"] == "Internal vLLM"
-    assert payload["items"][1]["custom_provider_base_url"] == "https://vllm.internal/v1"
+    assert payload["items"][0]["is_default"] is True
+    assert payload["items"][1]["is_default"] is False
+    assert "id" not in payload["items"][0]
+    assert "model_metadata" not in payload["items"][0]
 
 
 @pytest.mark.anyio
@@ -9091,7 +9118,7 @@ async def test_list_agent_models_filters_by_provider_and_search(
     by_search = _payload(
         await _tool(mcp_server.list_agent_models)(
             workspace_id=str(workspace_id),
-            search="gateway",
+            search="qwen",
         )
     )
     assert [item["model_name"] for item in by_search["items"]] == ["qwen-32b"]
@@ -9125,14 +9152,43 @@ async def test_list_agent_models_propagates_scope_denied(
 
 
 @pytest.mark.anyio
-async def test_removed_authoring_context_tools_not_registered() -> None:
+async def test_removed_and_renamed_mcp_tools() -> None:
     tools = await mcp_server.mcp.list_tools()
-    tool_names = {tool.name for tool in tools}
-    assert "list_agent_models" in tool_names
-    assert "get_action" in tool_names
-    assert "get_agent_preset_authoring_context" not in tool_names
-    assert "get_workflow_authoring_context" not in tool_names
-    assert "get_action_context" not in tool_names
+    by_name = {tool.name: tool for tool in tools}
+    tool_names = set(by_name)
+    for expected in (
+        "list_agent_models",
+        "get_action",
+        "list_mcp_integrations",
+        "list_oauth_providers",
+        "insert_table_rows",
+        "update_table_rows",
+        "search_cases",
+        "list_case_comments",
+    ):
+        assert expected in tool_names
+
+    for removed in (
+        "get_agent_preset_authoring_context",
+        "get_workflow_authoring_context",
+        "get_action_context",
+        "list_integrations",
+        "list_cases",
+        "list_case_comment_threads",
+        "insert_table_row",
+        "insert_rows",
+        "update_table_row",
+        "update_rows",
+        "get_agent_catalog_model_match",
+        "set_agent_catalog_model_match",
+        "clear_agent_catalog_model_match",
+    ):
+        assert removed not in tool_names
+
+    for preset_tool in ("create_agent_preset", "update_agent_preset"):
+        props = by_name[preset_tool].parameters.get("properties", {})
+        assert "enable_thinking" not in props
+        assert "catalog_id" not in props
 
 
 @pytest.mark.anyio
@@ -9333,8 +9389,6 @@ async def test_update_agent_preset_rejects_output_type_with_clear(
     ("field", "value"),
     [
         ("reasoning_effort", "high"),
-        ("enable_thinking", True),
-        ("enable_thinking", False),
     ],
 )
 async def test_update_agent_preset_rejects_a_level_with_clear(
@@ -9445,88 +9499,6 @@ async def test_update_agent_preset_resolves_explicit_model(
     assert params.reasoning_effort == ReasoningLevel.HIGH
     assert payload["model_name"] == "gpt-5-mini"
     assert payload["model_provider"] == "openai"
-
-
-@pytest.mark.anyio
-async def test_create_agent_preset_forwards_legacy_enable_thinking(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    workspace_id = uuid.uuid4()
-    role = SimpleNamespace(workspace_id=workspace_id)
-
-    async def _resolve(_workspace_id: str) -> tuple[uuid.UUID, SimpleNamespace]:
-        return workspace_id, role
-
-    async def _resolve_model(
-        _role: Any, *, model_name: str | None, model_provider: str | None
-    ) -> tuple[str, str, uuid.UUID | None]:
-        return "gpt-5-mini", "openai", None
-
-    class _PresetService(_PresetReadBuilder):
-        async def create_preset(self, params: Any) -> SimpleNamespace:
-            now = datetime.now(UTC)
-            return SimpleNamespace(
-                **params.model_dump(exclude={"skills", "resource_bindings"}),
-                id=uuid.uuid4(),
-                workspace_id=workspace_id,
-                current_version_id=None,
-                created_at=now,
-                updated_at=now,
-            )
-
-    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
-    monkeypatch.setattr(mcp_server, "_resolve_agent_preset_model", _resolve_model)
-    monkeypatch.setattr(
-        mcp_server.AgentPresetService,
-        "with_session",
-        lambda role: _AsyncContext(_PresetService()),
-    )
-
-    result = await _tool(mcp_server.create_agent_preset)(
-        workspace_id=str(workspace_id),
-        name="Triage",
-        slug="triage",
-        enable_thinking=False,
-    )
-
-    payload = _payload(result)
-    assert payload["reasoning_effort"] == ReasoningLevel.OFF.value
-    assert payload["enable_thinking"] is False
-
-
-@pytest.mark.anyio
-async def test_update_agent_preset_forwards_legacy_enable_thinking(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    workspace_id = uuid.uuid4()
-    captured: dict[str, Any] = {}
-
-    async def _resolve(_workspace_id: str) -> tuple[uuid.UUID, SimpleNamespace]:
-        return workspace_id, SimpleNamespace(workspace_id=workspace_id)
-
-    class _PresetService(_PresetReadBuilder):
-        async def get_preset_by_slug(self, preset_slug: str) -> SimpleNamespace:
-            return SimpleNamespace()
-
-        async def update_preset(self, preset: Any, params: Any) -> SimpleNamespace:
-            captured["params"] = params
-            # Ends the call once the params are seen.
-            raise RuntimeError("stop")
-
-    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
-    monkeypatch.setattr(
-        mcp_server.AgentPresetService,
-        "with_session",
-        lambda role: _AsyncContext(_PresetService()),
-    )
-
-    with pytest.raises(ToolError):
-        await _tool(mcp_server.update_agent_preset)(
-            workspace_id=str(workspace_id), preset_slug="triage", enable_thinking=True
-        )
-
-    # The service resolves the legacy flag against the stored level.
-    assert captured["params"].enable_thinking is True
 
 
 @pytest.mark.anyio
@@ -16199,133 +16171,3 @@ async def test_issue_tunnel_enroll_code_reports_missing_tunnel(
             workspace_id=workspace_id, tunnel_id=uuid.uuid4()
         )
     service.issue_enroll_code.assert_not_awaited()
-
-
-@pytest.mark.anyio
-async def test_agent_catalog_model_match_mcp_tools(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from contextlib import asynccontextmanager
-
-    from tracecat.agent.catalog.schemas import (
-        CatalogModelMatchRead,
-        ModelMatchCandidateRead,
-    )
-    from tracecat.exceptions import TracecatValidationError
-
-    org_id = uuid.uuid4()
-    catalog_id = uuid.uuid4()
-    role = Role(
-        type="user",
-        user_id=uuid.uuid4(),
-        service_id="tracecat-mcp",
-        organization_id=org_id,
-        scopes=frozenset({"agent:read", "agent:update"}),
-    )
-    session = SimpleNamespace(commit=AsyncMock())
-
-    @asynccontextmanager
-    async def _fake_session():
-        yield session
-
-    suggestion = CatalogModelMatchRead(
-        catalog_id=catalog_id,
-        model_provider="vllm",
-        model_name="prod-qwen",
-        matched_model_id="openrouter|alibaba/qwen3-32b|qwen/qwen3-32b",
-        match_state="auto",
-        matched_entry=None,
-        suggestions=[
-            ModelMatchCandidateRead(
-                match_id="deepinfra:Qwen/Qwen3-32B",
-                base_model="alibaba/qwen3-32b",
-                provider_slug="deepinfra",
-                provider_name="Deep Infra",
-                provider_model_id="Qwen/Qwen3-32B",
-                name="Qwen3 32B",
-                score=1.0,
-                input_cost_per_token=8e-8,
-                output_cost_per_token=2.8e-7,
-            )
-        ],
-    )
-    now = datetime.now(UTC)
-
-    def catalog_row(matched_model_id: str | None) -> SimpleNamespace:
-        return SimpleNamespace(
-            id=catalog_id,
-            organization_id=org_id,
-            custom_provider_id=None,
-            model_provider="vllm",
-            model_name="prod-qwen",
-            model_metadata={"max_model_len": 65_536},
-            matched_model_id=matched_model_id,
-            match_source="user",
-            last_refreshed_at=now,
-            created_at=now,
-            updated_at=now,
-        )
-
-    updated_manual = catalog_row("deepinfra:Qwen/Qwen3-32B")
-    updated_cleared = catalog_row(None)
-
-    fake_service = SimpleNamespace(
-        get_catalog_model_match=AsyncMock(return_value=suggestion),
-        set_catalog_model_match=AsyncMock(return_value=updated_manual),
-        clear_catalog_model_match=AsyncMock(return_value=updated_cleared),
-    )
-    monkeypatch.setattr(mcp_server, "_resolve_org_role", AsyncMock(return_value=role))
-    monkeypatch.setattr(mcp_server, "get_async_session_context_manager", _fake_session)
-    monkeypatch.setattr(
-        mcp_server, "AgentCatalogMatchService", lambda *, session: fake_service
-    )
-
-    got = await _tool(mcp_server.get_agent_catalog_model_match)(
-        catalog_id=catalog_id, org_id=org_id, query="qwen3", limit=5
-    )
-    assert got.catalog_id == catalog_id
-    assert got.matched_model_id == "openrouter|alibaba/qwen3-32b|qwen/qwen3-32b"
-    assert got.match_state == "auto"
-    assert got.suggestions[0].match_id == "deepinfra:Qwen/Qwen3-32B"
-    fake_service.get_catalog_model_match.assert_awaited_once_with(
-        org_id=org_id, catalog_id=catalog_id, query="qwen3", limit=5
-    )
-
-    set_result = await _tool(mcp_server.set_agent_catalog_model_match)(
-        catalog_id=catalog_id, match_id="deepinfra:Qwen/Qwen3-32B", org_id=org_id
-    )
-    assert set_result.matched_model_id == "deepinfra:Qwen/Qwen3-32B"
-    assert set_result.match_source == "user"
-    assert session.commit.await_count == 1
-
-    cleared_result = await _tool(mcp_server.clear_agent_catalog_model_match)(
-        catalog_id=catalog_id, org_id=org_id
-    )
-    assert cleared_result.matched_model_id is None
-    assert cleared_result.match_source == "user"
-    assert session.commit.await_count == 2
-
-    # Unknown match_id surfaces as ToolError.
-    fake_service.set_catalog_model_match.side_effect = TracecatValidationError(
-        "Unknown bundled model match: 'bad/model'"
-    )
-    with pytest.raises(ToolError, match="Unknown bundled"):
-        await _tool(mcp_server.set_agent_catalog_model_match)(
-            catalog_id=catalog_id, match_id="bad/model", org_id=org_id
-        )
-
-    # Missing agent:update scope is rejected before calling service.
-    read_only_role = Role(
-        type="user",
-        user_id=uuid.uuid4(),
-        service_id="tracecat-mcp",
-        organization_id=org_id,
-        scopes=frozenset({"agent:read"}),
-    )
-    monkeypatch.setattr(
-        mcp_server, "_resolve_org_role", AsyncMock(return_value=read_only_role)
-    )
-    with pytest.raises(ToolError, match="Missing required scope: agent:update"):
-        await _tool(mcp_server.clear_agent_catalog_model_match)(
-            catalog_id=catalog_id, org_id=org_id
-        )

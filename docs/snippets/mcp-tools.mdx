@@ -371,10 +371,6 @@
   Remove a workflow tag association from a workflow.
 </ResponseField>
 
-<ResponseField name="list_cases" type="tool">
-  List cases in a workspace with default sorting.
-</ResponseField>
-
 <ResponseField name="search_cases" type="tool">
   Search cases with filtering and sorting.
 </ResponseField>
@@ -494,11 +490,7 @@
 </ResponseField>
 
 <ResponseField name="list_case_comments" type="tool">
-  List all comments for a case.
-</ResponseField>
-
-<ResponseField name="list_case_comment_threads" type="tool">
-  List comment threads for a case. Each thread contains the root comment and its replies.
+  List comments for a case (flat by default, or grouped into threads).
 </ResponseField>
 
 <ResponseField name="create_case_comment" type="tool">
@@ -814,20 +806,12 @@
   Add a column to an existing table. Migrating a table is never needed to add a field. This alters the schema every workflow and view reads, so tell the user which table and column you are about to change and get their confirmation before calling this tool.
 </ResponseField>
 
-<ResponseField name="insert_table_row" type="tool">
-  Insert a table row.
+<ResponseField name="insert_table_rows" type="tool">
+  Insert one or more table rows.
 </ResponseField>
 
-<ResponseField name="insert_rows" type="tool">
-  Insert multiple table rows.
-</ResponseField>
-
-<ResponseField name="update_table_row" type="tool">
-  Update a table row.
-</ResponseField>
-
-<ResponseField name="update_rows" type="tool">
-  Update multiple table rows with the same values.
+<ResponseField name="update_table_rows" type="tool">
+  Update one or more table rows with the same values.
 </ResponseField>
 
 <ResponseField name="search_table_rows" type="tool">
@@ -902,16 +886,20 @@
   Get secret metadata by name without secret values.
 </ResponseField>
 
-<ResponseField name="list_integrations" type="tool">
-  List workspace integrations useful for workflow and preset authoring.
+<ResponseField name="list_mcp_integrations" type="tool">
+  List workspace MCP integrations attachable to agent presets via `mcp_integration_ids`.
+</ResponseField>
+
+<ResponseField name="list_oauth_providers" type="tool">
+  List workspace OAuth providers and their connection status.
 </ResponseField>
 
 <ResponseField name="list_agent_models" type="tool">
   List LLM models enabled for a workspace, along with its default model.
 
-  Returns every model the workspace is allowed to use in agent presets and AI workflow actions, including `id` (catalog ID), `model_name`, `model_provider`, `reasoning_levels`, `default_reasoning_level`, `context_window_warning`, `lifecycle`, `custom_provider_name`, and `custom_provider_base_url`, plus `default_catalog_id`, `has_org_default`, and `workspace_subset_disabled`.
+  Returns every model the workspace is allowed to use in agent presets and AI workflow actions, with `model_provider`, `model_name`, `is_default`, `reasoning_levels`, `default_reasoning_level`, `context_window_warning`, and `lifecycle`, plus `default_model`, `has_org_default`, and `workspace_subset_disabled`.
 
-  Pass `model_name` and `model_provider` from an item in `items` to `create_agent_preset` or `update_agent_preset`, or `id` as `catalog_id` in workflow `ai.*` actions. Requires `agent:read`.
+  Pass `model_name` and `model_provider` from an item in `items` to `create_agent_preset` or `update_agent_preset`. Requires `agent:read`.
 </ResponseField>
 
 <ResponseField name="create_agent_preset" type="tool">
@@ -1090,24 +1078,6 @@
   Run an agent preset with a prompt and return text or approval status.
 
   Creates an ephemeral session, triggers the agent workflow, and waits for the response. The agent has access to all tools configured on the preset and its skills.
-</ResponseField>
-
-<ResponseField name="get_agent_catalog_model_match" type="tool">
-  Inspect an org catalog row's active match (override or auto) and override options.
-
-  Custom-provider and cloud catalog rows are auto-matched on a best-effort basis (exact cloud entry -> origin lab -> reference host); this tool returns the active match, its ``match_state`` (``auto``, ``user``, ``cleared``, ``unavailable``, or ``unmatched``), and ranked bundled candidates with estimated per-token rates so an admin can override the choice via ``set_agent_catalog_model_match``. Requires ``agent:read``.
-</ResponseField>
-
-<ResponseField name="set_agent_catalog_model_match" type="tool">
-  Set a persistent bundled model match override on an org catalog row (custom or cloud).
-
-  Overrides the row's automatic match with the chosen bundled entry's estimated per-token and long-context tier rates, reasoning levels, capability flags, and fallback context/output limits (server-reported limits still win on custom rows). Stored as a stable key that persists across catalog refreshes and snapshot updates. Requires ``agent:update``.
-</ResponseField>
-
-<ResponseField name="clear_agent_catalog_model_match" type="tool">
-  Override an org catalog row (custom or cloud) to unmatched / no price.
-
-  Clears any active auto-match or user override so future usage records no estimated cost (past ledger rows are unchanged) and inherited fallback facts are not applied. Persists across refreshes; reversible via ``set_agent_catalog_model_match``. Requires ``agent:update``.
 </ResponseField>
 
 <ResponseField name="list_tunnels" type="tool">

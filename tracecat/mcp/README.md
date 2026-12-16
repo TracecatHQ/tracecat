@@ -386,7 +386,7 @@ once the chain reaches the maximum length (10).
 
 Notes:
 
-- `get_case`, `list_cases`, and `search_cases` return `parent` and `num_sub_cases` on every case.
+- `get_case` and `search_cases` return `parent` and `num_sub_cases` on every case.
 - Sub-cases are one level deep. Closing or resolving a parent case also closes or resolves its open sub-cases unless the workspace's `close_sub_cases_with_parent` setting is off.
 
 ## Case view tools
@@ -547,10 +547,8 @@ Notes:
 - `delete_table_folder(workspace_id, path, recursive=False)`
 - `move_tables(workspace_id, table_ids, destination_path="/", dry_run=False)`
 - `create_column(workspace_id, table_id, column)`
-- `insert_table_row(workspace_id, table_id, row_json, upsert=False)`
-- `insert_rows(workspace_id, table_id, rows_json, upsert=False)`
-- `update_table_row(workspace_id, table_id, row_id, row_json)`
-- `update_rows(workspace_id, table_id, row_ids, row_json)`
+- `insert_table_rows(workspace_id, table_id, rows, upsert=False)`
+- `update_table_rows(workspace_id, table_id, row_ids, row)`
 - `search_table_rows(workspace_id, table_id, search_term=None, limit=100, cursor=None)`
 - `lookup_table_rows(workspace_id, table_id, column, value, limit=100, cursor=None)`
 - `list_table_row_history(workspace_id, table_id, row_id, limit=20, cursor=None)`
@@ -614,8 +612,9 @@ secrets, OAuth integrations and variables in the `default` environment.
 
 ## Integration and agent tools
 
-- `list_integrations(workspace_id)`
-- `list_agent_models(workspace_id, provider=None, search=None)` — returns the workspace's enabled LLM models (`id`, `model_name`, `model_provider`, `reasoning_levels`, `default_reasoning_level`, `context_window_warning`, `lifecycle`, `custom_provider_name`, `custom_provider_base_url`), `default_catalog_id`, `has_org_default`, and `workspace_subset_disabled`; needs `agent:read`
+- `list_mcp_integrations(workspace_id, search=None)` — lists attachable workspace MCP integrations (filterable by `search`, no truncation cap)
+- `list_oauth_providers(workspace_id, search=None, configured_only=False)` — lists workspace OAuth providers and connection status (filterable by `search` and `configured_only`, no truncation cap)
+- `list_agent_models(workspace_id, provider=None, search=None)` — returns the workspace's enabled LLM models (`model_provider`, `model_name`, `is_default`, `reasoning_levels`, `default_reasoning_level`, `context_window_warning`, `lifecycle`), `default_model`, `has_org_default`, and `workspace_subset_disabled`; needs `agent:read`
 - `list_skills(workspace_id, limit=20, cursor=None)`
 - `list_skill_tree(workspace_id, path="/", depth=1, include_skills=True, limit=20, cursor=None)`
 - `create_skill_folder(workspace_id, path, parents=False)`
@@ -628,8 +627,8 @@ secrets, OAuth integrations and variables in the `default` environment.
 - `prepare_skill_upload(workspace_id, files, skill_id=None, name=None, description=None)`
 - `complete_skill_upload(workspace_id, skill_id, base_revision, files)`
 - `publish_skill(workspace_id, skill_id)`
-- `create_agent_preset(workspace_id, name, slug=None, description=None, instructions=None, inherit_default_model=None, model_name=None, model_provider=None, base_url=None, output_type=None, actions=None, namespaces=None, tool_approvals=None, tool_tunnels=None, mcp_integration_ids=None, retries=None, reasoning_effort=None, enable_thinking=None, enable_internet_access=None, skills=None, subagents=None, resource_bindings=None)`
-- `update_agent_preset(workspace_id, preset_slug, name=None, slug=None, description=None, instructions=None, inherit_default_model=None, model_name=None, model_provider=None, base_url=None, output_type=None, clear_output_type=False, actions=None, namespaces=None, tool_approvals=None, tool_tunnels=None, mcp_integration_ids=None, retries=None, reasoning_effort=None, clear_reasoning_effort=False, enable_thinking=None, enable_internet_access=None, skills=None, subagents=None, resource_bindings=None)`
+- `create_agent_preset(workspace_id, name, slug=None, description=None, instructions=None, inherit_default_model=None, model_name=None, model_provider=None, base_url=None, output_type=None, actions=None, namespaces=None, tool_approvals=None, tool_tunnels=None, mcp_integration_ids=None, retries=None, reasoning_effort=None, enable_internet_access=None, skills=None, subagents=None, resource_bindings=None)`
+- `update_agent_preset(workspace_id, preset_slug, name=None, slug=None, description=None, instructions=None, inherit_default_model=None, model_name=None, model_provider=None, base_url=None, output_type=None, clear_output_type=False, actions=None, namespaces=None, tool_approvals=None, tool_tunnels=None, mcp_integration_ids=None, retries=None, reasoning_effort=None, clear_reasoning_effort=False, enable_internet_access=None, skills=None, subagents=None, resource_bindings=None)`
 - `list_agent_presets(workspace_id, limit=20, cursor=None)`
 - `get_agent_preset(workspace_id, preset_slug)`
 - `list_agent_preset_approver_options(workspace_id, search=None, limit=20, cursor=None)`
@@ -643,9 +642,6 @@ secrets, OAuth integrations and variables in the `default` environment.
 - `delete_agent_folder(workspace_id, path, recursive=False)`
 - `move_agent_presets(workspace_id, preset_slugs, destination_path="/", dry_run=False)`
 - `run_agent_preset(workspace_id, preset_slug, prompt, preset_version=None, timeout_seconds=120)`
-
-`list_integrations` keeps its object response, caps embedded collections, and
-exposes `truncation.collections`.
 
 `get_agent_preset` also returns `channel_tools`: tools the agent's channel
 connections grant (for example Slack), grouped by provider. They are not
@@ -671,17 +667,3 @@ has its `action` and that action's registry `requires_approval` default.
 `tool_approvals` uses the first rule found: the exact `tools[].name`, then the
 tool's older names after a resource rename (`tools[].rule_names`, in order),
 then the action, then the registry default.
-
-### Agent catalog model matching
-
-Org-scoped catalog rows (both custom providers and cloud providers such as
-Bedrock, Vertex AI, and Azure) are auto-matched on a best-effort basis against
-Tracecat's bundled catalog (`user override -> exact cloud entry -> origin lab ->
-reference hosts -> unmatched`, never auto-picking an arbitrary reseller). Admins
-can override any row to a specific bundled entry or clear it to record no
-estimated price; overrides are stored as stable keys separately from
-`model_metadata` and persist across refreshes and snapshot updates.
-
-- `get_agent_catalog_model_match(catalog_id, org_id=None, query=None, limit=20)` returns the row's active match (`matched_entry`, `match_state`) and ranked modality-matched bundled candidates with estimated per-token rates; needs `agent:read`
-- `set_agent_catalog_model_match(catalog_id, match_id, org_id=None)` saves a persistent override for the row, setting its estimated per-token and long-context rates, reasoning levels, capability flags, and fallback limits (server-reported limits still win on custom rows); needs `agent:update`
-- `clear_agent_catalog_model_match(catalog_id, org_id=None)` overrides the row to unmatched / no price (`matched_model_id=None`, `match_source="user"`), stopping estimated pricing for future runs while leaving past ledger rows unchanged; needs `agent:update`
