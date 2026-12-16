@@ -56,7 +56,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from tracecat_ee.agent.session_views.service import AgentSessionViewsService
 from tracecat_ee.cases.views.schemas import (
     CaseViewCreate,
-    CaseViewListRead,
     CaseViewPinUpdate,
     CaseViewRead,
     CaseViewSort,
@@ -121,7 +120,6 @@ from tracecat.agent.service import AgentManagementService
 from tracecat.agent.session.builtin_views import BuiltinAgentSessionViewsService
 from tracecat.agent.session.schemas import AgentSessionCreate
 from tracecat.agent.session.search import AgentSessionSearchService
-from tracecat.agent.session.search_schemas import AgentSessionSearchItem
 from tracecat.agent.session.service import AgentSessionService
 from tracecat.agent.session.types import (
     AgentSessionEntity,
@@ -224,7 +222,6 @@ from tracecat.cases.schemas import (
     CaseFieldReadMinimal,
     CaseFieldUpdate,
     CaseParentRead,
-    CaseReadMinimal,
     CaseTaskCreate,
     CaseTaskGroupRead,
     CaseTaskUpdate,
@@ -7968,134 +7965,358 @@ async def remove_workflow_tag(
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool()
+class MCPCaseSearchItem(BaseModel):
+    # Nested objects are free-form so they keep every backend field.
+
+    id: uuid.UUID
+    short_id: str
+    summary: str
+    status: str
+    priority: str
+    severity: str
+    verdict: str | None = Field(default=None)
+    created_at: datetime
+    updated_at: datetime
+    assignee: dict[str, Any] | None = Field(default=None)
+    tags: list[dict[str, Any]] = Field(default_factory=list)
+    dropdown_values: list[dict[str, Any]] = Field(default_factory=list)
+    parent: dict[str, Any] | None = Field(default=None)
+    num_sub_cases: int = Field(default=0)
+    num_tasks_completed: int = Field(default=0)
+    num_tasks_total: int = Field(default=0)
+    rows: list[dict[str, Any]] = Field(default_factory=list)
+    durations: list[dict[str, Any]] | None = Field(default=None)
+    field_values: dict[str, Any] | None = Field(default=None)
+    payload: dict[str, Any] | None = Field(default=None)
+    search_match: dict[str, Any] | None = Field(default=None)
+    is_exact_match: bool = Field(default=False)
+    is_outside_filters: bool = Field(default=False)
+
+
+class MCPCaseSearchPage(MCPPaginatedResponse[MCPCaseSearchItem]):
+    total_estimate: int | None = Field(default=None)
+
+
+class MCPSavedView(BaseModel):
+    # `query` holds only the criteria that are set.
+
+    id: str
+    kind: str
+    name: str
+    visibility: str
+    owner_id: uuid.UUID | None = Field(default=None)
+    query: dict[str, Any]
+    order_by: str | None = Field(default=None)
+    sort: str | None = Field(default=None)
+    columns: list[str] | None = Field(default=None)
+    can_edit: bool
+    pinned: bool = Field(default=False)
+    pin_position: int | None = Field(default=None)
+    created_at: datetime | None = Field(default=None)
+    updated_at: datetime | None = Field(default=None)
+
+
+class MCPCaseView(MCPSavedView):
+    layout: str | None = Field(default=None)
+
+
+class MCPCaseViewList(BaseModel):
+    builtins: list[MCPCaseView]
+    saved: MCPPaginatedResponse[MCPCaseView]
+
+
+class MCPSavedViewList(BaseModel):
+    builtins: list[MCPSavedView]
+    saved: MCPPaginatedResponse[MCPSavedView]
+
+
+class MCPAgentSessionItem(BaseModel):
+    # Nested objects are free-form so they keep every backend field.
+
+    id: uuid.UUID
+    type: str
+    title: str
+    preview: str
+    status: str
+    status_group: str
+    unread: bool
+    created_at: datetime
+    updated_at: datetime
+    source_id: uuid.UUID
+    source_type: str
+    workflow: dict[str, Any] | None = Field(default=None)
+    trigger: dict[str, Any] | None = Field(default=None)
+    created_by: dict[str, Any] | None = Field(default=None)
+    metadata: dict[str, Any] | None = Field(default=None)
+    channel_thread: dict[str, Any] | None = Field(default=None)
+
+
+def _mcp_view_payload(
+    view: CaseViewRead | AgentSessionViewRead | WorkflowRunViewRead,
+) -> dict[str, Any]:
+    # The typed query is dumped without nulls: an unset criterion carries nothing.
+    payload = view.model_dump(mode="json", exclude={"query"})
+    payload["query"] = view.query.model_dump(mode="json", exclude_none=True)
+    return payload
+
+
+def _mcp_case_view(view: CaseViewRead) -> MCPCaseView:
+    return MCPCaseView.model_validate(_mcp_view_payload(view))
+
+
+def _mcp_saved_view(view: AgentSessionViewRead | WorkflowRunViewRead) -> MCPSavedView:
+    return MCPSavedView.model_validate(_mcp_view_payload(view))
+
+
+def _search_views_page[S, T](
+    page: CursorPaginatedResponse[S] | Page[S], convert: Callable[[S], T]
+) -> MCPPaginatedResponse[T]:
+    """Give every search and view listing the same page shape."""
+    return MCPPaginatedResponse[T](
+        items=[convert(item) for item in page.items],
+        next_cursor=page.next_cursor,
+        prev_cursor=page.prev_cursor,
+        has_more=page.has_more,
+        has_previous=page.has_previous,
+    )
+
+
+def _search_views_limit(limit: int) -> int:
+    return _normalize_limit(
+        limit,
+        default=config.TRACECAT__LIMIT_DEFAULT,
+        max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
+    )
+
+
+def _parse_case_enum_csv[E: (CaseStatus, CasePriority, CaseSeverity)](
+    value: str | None, enum_cls: type[E], param: str
+) -> list[E] | None:
+    """Parse a comma-separated enum filter, naming the valid values on failure."""
+    if not value:
+        return None
+    parsed: list[E] = []
+    for raw in value.split(","):
+        try:
+            parsed.append(enum_cls(raw.strip()))
+        except ValueError:
+            valid = ", ".join(member.value for member in enum_cls)
+            raise ToolError(
+                f"Invalid {param} {raw.strip()!r}. Pass comma-separated values "
+                f"from: {valid}"
+            ) from None
+    return parsed
+
+
+def _lean_enum(members: Collection[str]) -> WithJsonSchema:
+    """Declare a StrEnum parameter by its values, without the class docstring."""
+    return WithJsonSchema(
+        {"enum": [str(member) for member in members], "type": "string"}
+    )
+
+
+_ViewLimit = Annotated[
+    int,
+    Field(description="Saved views per page; default 20, clamped to 1-200."),
+]
+_ViewCursor = Annotated[
+    str | None, Field(description="`next_cursor` or `prev_cursor` of a prior page.")
+]
+_ViewColumns = Annotated[
+    list[str] | None, Field(description="UI column IDs shown for this view.")
+]
+
+
+@mcp.tool(annotations=_READ_ONLY)
 async def search_cases(
     workspace_id: uuid.UUID,
-    limit: int = config.TRACECAT__LIMIT_DEFAULT,
-    cursor: str | None = None,
-    view_id: str | None = None,
-    search_term: str | None = None,
-    search_mode: Literal["full_text", "literal"] | None = None,
-    search_columns: list[Literal["summary", "description"]] | None = None,
-    short_id: str | None = None,
-    status: str | None = None,
-    priority: str | None = None,
-    severity: str | None = None,
-    order_by: str | None = None,
+    limit: Annotated[
+        int, Field(description="Cases per page; default 20, clamped to 1-200.")
+    ] = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: Annotated[
+        str | None,
+        Field(description="`next_cursor` or `prev_cursor` of a prior page."),
+    ] = None,
+    view_id: Annotated[
+        str | None,
+        Field(
+            description="Run a view from `list_case_views` (UUID or built-in ID "
+            "such as assigned_to_me). The view supplies the criteria: `filters` "
+            "is ANDed with it and other matching arguments are rejected. "
+            "`order_by`/`sort` override the view's saved order."
+        ),
+    ] = None,
+    search_term: Annotated[
+        str | None,
+        Field(description="Text in summary, description, short ID, or case UUID."),
+    ] = None,
+    search_mode: Annotated[
+        Literal["full_text", "literal"] | None,
+        Field(description="full_text words/phrases or literal substring."),
+    ] = None,
+    search_columns: Annotated[
+        list[Literal["summary", "description"]] | None,
+        Field(description="Columns `search_term` reads; default both."),
+    ] = None,
+    short_id: Annotated[
+        str | None, Field(description="Exact short ID, e.g. 42 or CASE-0042.")
+    ] = None,
+    status: Annotated[
+        str | None,
+        Field(
+            description="Comma-separated: new, in_progress, on_hold, resolved, "
+            "closed, unknown, other."
+        ),
+    ] = None,
+    priority: Annotated[
+        str | None,
+        Field(
+            description="Comma-separated: unknown, low, medium, high, critical, other."
+        ),
+    ] = None,
+    severity: Annotated[
+        str | None,
+        Field(
+            description="Comma-separated: unknown, informational, low, medium, "
+            "high, critical, fatal, other."
+        ),
+    ] = None,
+    order_by: Annotated[
+        CaseSearchOrder | None,
+        Field(
+            description="relevance needs a full_text search. assignee sorts by "
+            "lowercase email, tags by the first tag alphabetically; missing "
+            "assignees, tags, and verdicts sort last."
+        ),
+    ] = None,
     sort: Literal["asc", "desc"] | None = None,
-    case_id: uuid.UUID | None = None,
-    filters: dict[str, Any] | None = None,
+    case_id: Annotated[
+        uuid.UUID | None, Field(description="Exact case, ANDed with the rest.")
+    ] = None,
+    filters: Annotated[
+        dict[str, Any] | None,
+        Field(
+            description='AND/OR/NOT tree: {"field", "op", "value"} leaves under '
+            '{"and": [...]}, {"or": [...]}, or {"not": {...}}. Verdict: '
+            'field="verdict" with op="in" or "is_null". Tags: "in" matches any, '
+            'AND of "contains" requires all, "is_null" matches untagged. '
+            "Exclusions omit unset values unless ORed with is_null. Payload: "
+            'field="payload.a.b.0" (dot-separated keys or array indices; keys '
+            "containing dots unsupported), ops eq/ne/is_null only; JSON types "
+            "are preserved and is_null matches a missing path, not JSON null."
+        ),
+    ] = None,
     hierarchy: Literal["all", "top_level"] = "all",
-    parent_id: uuid.UUID | None = None,
-    tags: list[str] | None = None,
-    exclude_tags: list[str] | None = None,
-    dropdown: list[str] | None = None,
-    exclude_dropdown: list[str] | None = None,
-    assignee_id: list[str] | None = None,
-    exclude_assignee_id: list[str] | None = None,
-    start_time: datetime | None = None,
-    end_time: datetime | None = None,
-    created_time_of_day: dict[str, Any] | None = None,
-    updated_after: datetime | None = None,
-    updated_before: datetime | None = None,
-    created_by: list[str] | None = None,
-    created_within: dict[str, Any] | None = None,
-    updated_within: dict[str, Any] | None = None,
-    include_rows: bool = False,
-    field_ids: list[str] | None = None,
-    include_durations: bool = False,
-    duration_definition_ids: list[uuid.UUID] | None = None,
-    include_payload: bool = False,
-    include_count: bool = True,
-    cap_broad_matches: bool = False,
-) -> CursorPaginatedResponse[CaseReadMinimal]:
-    """Search cases with filtering and sorting.
+    parent_id: Annotated[
+        uuid.UUID | None, Field(description="Only sub-cases of this case.")
+    ] = None,
+    tags: Annotated[
+        list[str] | None, Field(description="Tag IDs or refs; matches any.")
+    ] = None,
+    exclude_tags: Annotated[
+        list[str] | None,
+        Field(description="Tag IDs or refs to exclude; untagged cases still match."),
+    ] = None,
+    dropdown: Annotated[
+        list[str] | None,
+        Field(description="`definition_ref:option_ref` selections; matches any."),
+    ] = None,
+    exclude_dropdown: Annotated[
+        list[str] | None,
+        Field(
+            description="`definition_ref:option_ref` selections to exclude; cases "
+            "without the dropdown still match."
+        ),
+    ] = None,
+    assignee_id: Annotated[
+        list[str] | None,
+        Field(description='User UUIDs, "me", or "unassigned".'),
+    ] = None,
+    exclude_assignee_id: Annotated[
+        list[str] | None,
+        Field(
+            description='User UUIDs, "me", or "unassigned". Unassigned cases '
+            'still match unless "unassigned" is listed.'
+        ),
+    ] = None,
+    start_time: Annotated[
+        datetime | None, Field(description="Created at or after.")
+    ] = None,
+    end_time: Annotated[
+        datetime | None, Field(description="Created at or before.")
+    ] = None,
+    created_time_of_day: Annotated[
+        dict[str, Any] | None,
+        Field(
+            description='Daily local creation window [start, end), e.g. {"start": '
+            '"09:00", "end": "17:00", "timezone": "America/New_York"}; start > '
+            "end wraps past midnight."
+        ),
+    ] = None,
+    updated_after: Annotated[
+        datetime | None, Field(description="Updated at or after.")
+    ] = None,
+    updated_before: Annotated[
+        datetime | None, Field(description="Updated at or before.")
+    ] = None,
+    created_by: Annotated[
+        list[str] | None, Field(description='Creator user IDs, or "me".')
+    ] = None,
+    created_within: Annotated[
+        dict[str, Any] | None,
+        Field(
+            description='Created in a window ending now, e.g. {"amount": 30, '
+            '"unit": "day"}; units hour, day, week, month. Replaces '
+            "start_time/end_time."
+        ),
+    ] = None,
+    updated_within: Annotated[
+        dict[str, Any] | None,
+        Field(
+            description="Like `created_within`, on update time. Replaces "
+            "updated_after/updated_before."
+        ),
+    ] = None,
+    include_rows: Annotated[
+        bool, Field(description="Fill `rows` with linked table rows.")
+    ] = False,
+    field_ids: Annotated[
+        list[str] | None,
+        Field(description="Custom field IDs to return in `field_values`."),
+    ] = None,
+    include_durations: Annotated[
+        bool,
+        Field(description="Fill `durations`; needs the case add-ons entitlement."),
+    ] = False,
+    duration_definition_ids: Annotated[
+        list[uuid.UUID] | None,
+        Field(
+            description="Compute only these duration definitions (turns "
+            "`include_durations` on); omit for all."
+        ),
+    ] = None,
+    include_payload: Annotated[
+        bool, Field(description="Fill `payload` with the case's raw payload.")
+    ] = False,
+    include_count: Annotated[
+        bool, Field(description="Return the exact match count in `total_estimate`.")
+    ] = True,
+    cap_broad_matches: Annotated[
+        bool,
+        Field(
+            description="For a full_text search without `order_by` matching over "
+            "10,000 cases, rank only the 10,000 newest: much faster, older "
+            "matches are left out. Pass it again with each cursor and set "
+            "include_count=False, since the count still reads every match."
+        ),
+    ] = False,
+) -> MCPCaseSearchPage:
+    """Search, filter, and sort a workspace's cases; use `get_case` for one
+    case's description, comments, and full fields. Needs `case:read`.
 
-    Args:
-        workspace_id: The workspace ID.
-        limit: Maximum items per page.
-        cursor: Cursor for pagination.
-        view_id: Run a saved case view (UUID from list_case_views) or a
-            built-in assigned_to_me view.
-            The view supplies the matching criteria: ``filters`` is ANDed with
-            it, and other matching arguments are rejected. Paging, result
-            options, and order_by/sort still apply; order_by overrides the
-            view's saved order.
-        search_term: Text to search for in case summary, description, short
-            ID, or case UUID.
-        search_mode: Explicit full_text words/phrases or literal substring; omitted preserves legacy behavior.
-        search_columns: Summary/description fields to search; omitted uses both.
-        short_id: Search by exact case short ID (e.g. ``42`` or
-            ``CASE-0042``).
-        status: Comma-separated case statuses to filter by. Values: new,
-            in_progress, on_hold, resolved, closed, unknown, other.
-        priority: Comma-separated case priorities to filter by. Values:
-            unknown, low, medium, high, critical, other.
-        severity: Comma-separated case severities to filter by. Values:
-            unknown, informational, low, medium, high, critical, fatal, other.
-        order_by: Column to order by. One of: created_at, updated_at,
-            priority, severity, verdict, status, tasks, assignee, tags.
-            Assignee uses lowercase email; tags uses the first normalized tag
-            alphabetically. Missing assignees, tags, and verdicts sort last in
-            either direction.
-        sort: Sort direction. One of: asc, desc.
-        case_id: Exact case UUID, ANDed with all matching conditions.
-        filters: Shared AND/OR/NOT JSON filter tree. Filter verdict with
-            field="verdict" (e.g. op="in", value=["true_positive"], or
-            op="is_null" for cases without a verdict). Tag in matches any tag,
-            AND of contains requires all, NOT in excludes selected tags, and
-            is_null matches untagged cases. Scalar exclusions omit unset values
-            unless ORed with is_null. Payload equality uses
-            field="payload.metadata.product.vendor_name", op="eq", value="Microsoft".
-            Payload paths support only eq/ne/is_null. Use dot-separated literal
-            keys or numeric array indices; keys containing dots are unsupported.
-            Combine with and/or/not; JSON scalar types are preserved. is_null
-            matches missing paths, not explicit JSON null.
-        hierarchy: Return all cases or top-level cases.
-        parent_id: Return sub-cases of this parent UUID.
-        tags: Legacy tag IDs or refs with any-tag semantics.
-        exclude_tags: Exclude cases carrying any of these tag IDs or refs.
-            Untagged cases still match.
-        dropdown: Legacy definition_ref:option_ref selections.
-        exclude_dropdown: Exclude cases matching any of these
-            definition_ref:option_ref selections. Cases without the dropdown
-            still match.
-        assignee_id: User UUIDs, "me", or "unassigned".
-        exclude_assignee_id: Exclude cases assigned to these user UUIDs, "me",
-            or "unassigned". Excluding users keeps unassigned cases unless
-            "unassigned" is also excluded.
-        start_time: Inclusive creation lower bound.
-        end_time: Inclusive creation upper bound.
-        created_time_of_day: Daily local wall-clock time-of-day window on
-            created_at, e.g. {"start": "09:00", "end": "17:00",
-            "timezone": "America/New_York"}. Matches [start, end); when
-            start > end, wraps across midnight.
-        updated_after: Inclusive update lower bound.
-        updated_before: Inclusive update upper bound.
-        created_by: User IDs who created the case, or "me" for you.
-        created_within: Created in a window ending now, e.g.
-            {"amount": 30, "unit": "day"}; units hour, day, week, month.
-            Replaces start_time/end_time.
-        updated_within: Updated in a window ending now. Replaces
-            updated_after/updated_before.
-        include_rows: Include linked table rows.
-        field_ids: Include these custom field values.
-        include_durations: Include durations when entitled.
-        duration_definition_ids: With include_durations, compute only these
-            duration definitions (a returned duration's definition_id).
-            Omit to compute every definition.
-        include_payload: Include payload.
-        include_count: Include exact total_estimate.
-        cap_broad_matches: For a full_text search in relevance order (no
-            order_by) that matches more than 10,000 cases, rank only the
-            10,000 newest matches. Much faster for broad keywords; older
-            matches are left out. Has no effect on literal searches or column
-            orders, which return every match. Pass it again with each cursor.
-            Combine with include_count=False: the exact count still reads
-            every match.
-
-    Returns a paginated JSON array of case objects. Each case includes
-    ``parent`` (set on sub-cases) and ``num_sub_cases``.
+    Each case has `assignee` (full user record), `tags`, `dropdown_values`,
+    `parent` (set on sub-cases), and task counts. `rows`, `durations`,
+    `field_values`, and `payload` are filled only when requested.
     """
 
     try:
@@ -8103,24 +8324,14 @@ async def search_cases(
             parent_id = _coerce_uuid_arg(parent_id, "parent_id")
         _, role = await _resolve_workspace_role(workspace_id)
 
-        parsed_status: list[CaseStatus] | None = None
-        if status:
-            parsed_status = [CaseStatus(s.strip()) for s in status.split(",")]
-        parsed_priority: list[CasePriority] | None = None
-        if priority:
-            parsed_priority = [CasePriority(p.strip()) for p in priority.split(",")]
-        parsed_severity: list[CaseSeverity] | None = None
-        if severity:
-            parsed_severity = [CaseSeverity(s.strip()) for s in severity.split(",")]
+        parsed_status = _parse_case_enum_csv(status, CaseStatus, "status")
+        parsed_priority = _parse_case_enum_csv(priority, CasePriority, "priority")
+        parsed_severity = _parse_case_enum_csv(severity, CaseSeverity, "severity")
 
         check_scopes(role, "case:read")
         request = CaseSearchRequest.model_validate(
             {
-                "limit": _normalize_limit(
-                    limit,
-                    default=config.TRACECAT__LIMIT_DEFAULT,
-                    max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
-                ),
+                "limit": _search_views_limit(limit),
                 "cursor": cursor,
                 "view_id": view_id,
                 "search_term": search_term,
@@ -8160,7 +8371,16 @@ async def search_cases(
             }
         )
         async with CasesService.with_session(role=role) as svc:
-            return await svc.query_cases(request)
+            result = await svc.query_cases(request)
+        page = _search_views_page(
+            result,
+            lambda case: MCPCaseSearchItem.model_validate(case.model_dump(mode="json")),
+        )
+        return MCPCaseSearchPage(
+            **page.model_dump(), total_estimate=result.total_estimate
+        )
+    except ToolError:
+        raise
     except ScopeDeniedError as e:
         raise ToolError(
             f"Missing required scope: {', '.join(e.required_scopes)}"
@@ -8201,82 +8421,75 @@ def _case_view_tool_error(exc: Exception, action: str) -> ToolError:
     return ToolError(f"Failed to {action}")
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_case_views(
     workspace_id: uuid.UUID,
-    limit: int = config.TRACECAT__LIMIT_DEFAULT,
-    cursor: str | None = None,
-    pinned: bool = False,
+    limit: _ViewLimit = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: _ViewCursor = None,
+    pinned: Annotated[
+        bool,
+        Field(
+            description="Only views you pinned, in pin order; saved and built-in "
+            "pins share one order (`pin_position`)."
+        ),
+    ] = False,
     include_builtins: bool = True,
-) -> CaseViewListRead:
-    """List case views you can see, to run with search_cases(view_id=...).
+) -> MCPCaseViewList:
+    """List the case views you can see, to run with `search_cases(view_id=...)`
+    or to find a view ID to update or pin. Needs `case:read` and the case
+    add-ons entitlement.
 
-    Saved views are personal (only you) or shared with the workspace and come
-    back one page at a time in ``saved``. The read-only built-in view,
-    assigned_to_me, is defined by Tracecat and comes back separately in
-    ``builtins``. With ``pinned``, both lists hold only the views you pinned.
-
-    Args:
-        workspace_id: The workspace ID.
-        limit: Maximum saved views per page.
-        cursor: Cursor for the next page of saved views.
-        pinned: Only views you pinned to your sidebar, in pin order. Saved
-            and built-in pins share one order; compare ``pin_position``.
-        include_builtins: Return the built-in views in ``builtins``.
-
-    Returns ``builtins`` and a paginated ``saved`` list. Each view has its
-    ``id``, ``name``, ``visibility``, and the ``query`` it runs.
+    `saved` is one page of personal and workspace-shared views; `builtins`
+    holds the read-only Tracecat-defined views (assigned_to_me), unpaginated.
+    A view's `query` uses the `search_cases` matching arguments.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         check_scopes(role, "case:read")
-        page_params = PageParams(
-            limit=_normalize_limit(
-                limit,
-                default=config.TRACECAT__LIMIT_DEFAULT,
-                max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
-            ),
-            cursor=cursor,
-        )
+        page_params = PageParams(limit=_search_views_limit(limit), cursor=cursor)
         async with CaseViewsService.with_session(role=role) as svc:
             saved = await svc.list_views(page_params, pinned_only=pinned)
             builtins = (
                 await svc.list_builtins(pinned_only=pinned) if include_builtins else []
             )
-            return CaseViewListRead(builtins=builtins, saved=saved)
+        return MCPCaseViewList(
+            builtins=[_mcp_case_view(view) for view in builtins],
+            saved=_search_views_page(saved, _mcp_case_view),
+        )
     except Exception as e:
         raise _case_view_tool_error(e, "list case views") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ADDITIVE)
 async def create_case_view(
     workspace_id: uuid.UUID,
     name: str,
-    query: dict[str, Any] | None = None,
-    visibility: CaseViewVisibility = CaseViewVisibility.PERSONAL,
+    query: Annotated[
+        dict[str, Any] | None,
+        Field(
+            description="Criteria using the `search_cases` matching arguments, "
+            'e.g. {"status": ["new"], "tags": ["phishing"], "created_within": '
+            '{"amount": 30, "unit": "day"}}. Omit to match every case.'
+        ),
+    ] = None,
+    visibility: Annotated[
+        Annotated[CaseViewVisibility, _lean_enum(CaseViewVisibility)],
+        Field(description="workspace shares it with everyone; needs `case:update`."),
+    ] = CaseViewVisibility.PERSONAL,
     order_by: CaseSearchOrder | None = None,
     sort: CaseViewSort | None = None,
-    columns: list[str] | None = None,
-    layout: CaseListLayout | None = None,
-) -> CaseViewRead:
-    """Save a case search as a named view, to run with search_cases(view_id=...).
-
-    Args:
-        workspace_id: The workspace ID.
-        name: The view's name.
-        query: The matching criteria, with the same fields as search_cases,
-            such as {"status": ["new"], "tags": ["phishing"],
-            "created_within": {"amount": 30, "unit": "day"}}. Omit to match
-            every case.
-        visibility: "personal" (only you) or "workspace" (everyone in the
-            workspace). Sharing with the workspace requires case:update.
-        order_by: The saved sort field, such as "created_at" or "priority".
-        sort: The saved sort direction.
-        columns: Column IDs the cases page shows for this view.
-        layout: "minimal" (rows grouped by status) or "columns" (a flat table
-            with column headers). Omit to use each viewer's own layout.
-
-    Returns the saved view, including its ``id``.
+    columns: _ViewColumns = None,
+    layout: Annotated[
+        Annotated[CaseListLayout, _lean_enum(CaseListLayout)] | None,
+        Field(
+            description="minimal groups rows by status, columns is a flat table; "
+            "omit to use each viewer's own layout."
+        ),
+    ] = None,
+) -> MCPCaseView:
+    """Save a case search as a named view, to run later with
+    `search_cases(view_id=...)`. Needs `case:read` and the case add-ons
+    entitlement. Returns the view with its `id`.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -8293,73 +8506,79 @@ async def create_case_view(
             }
         )
         async with CaseViewsService.with_session(role=role) as svc:
-            return await svc.create_view(params)
+            return _mcp_case_view(await svc.create_view(params))
     except Exception as e:
         raise _case_view_tool_error(e, "create case view") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def update_case_view(
     workspace_id: uuid.UUID,
-    view_id: str,
-    changes: dict[str, Any],
-) -> CaseViewRead:
-    """Change, share, or unshare a saved case view you can edit.
-
-    Args:
-        workspace_id: The workspace ID.
-        view_id: The saved view's ID. Built-in views cannot be changed.
-        changes: Only the fields to change: name, visibility ("personal" or
-            "workspace"), query, order_by, sort, columns, and layout
-            ("minimal" or "columns"). query replaces the whole saved query.
-            order_by, sort, columns, and layout accept null to clear them. Sharing with the workspace requires case:update.
-
-    Returns the updated view.
+    view_id: Annotated[
+        str, Field(description="Saved view UUID from `list_case_views`.")
+    ],
+    changes: Annotated[
+        dict[str, Any],
+        Field(
+            description="Only the fields to change: name, visibility (personal "
+            "or workspace), query (replaces the whole saved query), order_by, "
+            "sort, columns, layout (minimal or columns). The last four accept "
+            "null to clear them."
+        ),
+    ],
+) -> MCPCaseView:
+    """Rename, re-query, share, or unshare a saved case view you can edit
+    (`can_edit`); built-in views cannot be changed. Needs `case:read`, plus
+    `case:update` to share with the workspace. Returns the updated view.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         check_scopes(role, "case:read")
         params = CaseViewUpdate.model_validate(changes)
         async with CaseViewsService.with_session(role=role) as svc:
-            return await svc.update_view(view_id, params)
+            return _mcp_case_view(await svc.update_view(view_id, params))
     except Exception as e:
         raise _case_view_tool_error(e, "update case view") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def pin_case_view(
     workspace_id: uuid.UUID,
-    view_id: str,
-    position: int | None = None,
-) -> CaseViewRead:
-    """Pin a case view to your own sidebar.
-
-    Args:
-        workspace_id: The workspace ID.
-        view_id: A saved view's ID or a built-in view ID, such as
-            assigned_to_me.
-        position: Where to place it among your pins, from 0. Omit to add it
-            last; a view that is already pinned keeps its current place.
-
-    Returns the view with its pin position.
+    view_id: Annotated[
+        str,
+        Field(description="Saved view UUID or built-in ID from `list_case_views`."),
+    ],
+    position: Annotated[
+        int | None,
+        Field(
+            description="Place among your pins, from 0. Omit to add it last; an "
+            "already pinned view keeps its place."
+        ),
+    ] = None,
+) -> MCPCaseView:
+    """Pin a saved or built-in case view to your own sidebar, or move an
+    existing pin. Needs `case:read`. Returns the view with its `pin_position`.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         check_scopes(role, "case:read")
         pin = CaseViewPinUpdate.model_validate({"position": position})
         async with CaseViewsService.with_session(role=role) as svc:
-            return await svc.pin_view(view_id, position=pin.position)
+            return _mcp_case_view(await svc.pin_view(view_id, position=pin.position))
     except Exception as e:
         raise _case_view_tool_error(e, "pin case view") from e
 
 
-@mcp.tool()
-async def unpin_case_view(workspace_id: uuid.UUID, view_id: str) -> MCPMessageResponse:
-    """Remove a case view from your own sidebar.
-
-    Args:
-        workspace_id: The workspace ID.
-        view_id: A saved view's ID or a built-in view ID.
+@mcp.tool(annotations=_IDEMPOTENT)
+async def unpin_case_view(
+    workspace_id: uuid.UUID,
+    view_id: Annotated[
+        str,
+        Field(description="Saved view UUID or built-in ID from `list_case_views`."),
+    ],
+) -> MCPMessageResponse:
+    """Remove a case view from your own sidebar; the view itself is kept and
+    can be pinned again with `pin_case_view`. Needs `case:read`.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -8374,13 +8593,6 @@ async def unpin_case_view(workspace_id: uuid.UUID, view_id: str) -> MCPMessageRe
 # ---------------------------------------------------------------------------
 # Agent sessions, and saved views of sessions and workflow runs
 # ---------------------------------------------------------------------------
-
-
-class AgentSessionViewListRead(BaseModel):
-    """Built-in session views, and one page of saved views, kept apart."""
-
-    builtins: list[AgentSessionViewRead]
-    saved: CursorPaginatedResponse[AgentSessionViewRead]
 
 
 def _saved_view_tool_error(exc: Exception, action: str) -> ToolError:
@@ -8411,76 +8623,65 @@ def _saved_view_tool_error(exc: Exception, action: str) -> ToolError:
 
 
 def _view_page_params(limit: int, cursor: str | None) -> PageParams:
-    return PageParams(
-        limit=_normalize_limit(
-            limit,
-            default=config.TRACECAT__LIMIT_DEFAULT,
-            max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
-        ),
-        cursor=cursor,
-    )
+    return PageParams(limit=_search_views_limit(limit), cursor=cursor)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def search_agent_sessions(
     workspace_id: uuid.UUID,
-    limit: int = config.TRACECAT__LIMIT_DEFAULT,
-    cursor: str | None = None,
-    search: str | None = None,
-    status: list[AgentSessionStatusGroup] | None = None,
-    entity_type: AgentSessionEntity | None = None,
-    created_by: uuid.UUID | None = None,
+    limit: Annotated[
+        int, Field(description="Sessions per page; default 20, clamped to 1-200.")
+    ] = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: _ViewCursor = None,
+    search: Annotated[
+        str | None, Field(description="Case-insensitive text in session titles.")
+    ] = None,
+    status: Annotated[
+        list[Annotated[AgentSessionStatusGroup, _lean_enum(AgentSessionStatusGroup)]]
+        | None,
+        Field(description="Matches items' `status_group`."),
+    ] = None,
+    entity_type: Annotated[
+        Annotated[AgentSessionEntity, _lean_enum(AgentSessionEntity)] | None,
+        Field(
+            description="What the session is attached to; copilot is workspace chat."
+        ),
+    ] = None,
+    created_by: Annotated[
+        uuid.UUID | None, Field(description="Creator's user ID.")
+    ] = None,
     agent_preset_id: uuid.UUID | None = None,
     created_after: datetime | None = None,
     created_before: datetime | None = None,
     updated_after: datetime | None = None,
     updated_before: datetime | None = None,
-    case_id: uuid.UUID | None = None,
-    order_by: Literal["created_at", "updated_at"] | None = None,
-    sort: Literal["asc", "desc"] | None = None,
-) -> CursorPaginatedResponse[AgentSessionSearchItem]:
-    """Search the agent sessions shown on the Sessions page.
+    case_id: Annotated[
+        uuid.UUID | None, Field(description="Only sessions attached to this case.")
+    ] = None,
+    order_by: Annotated[
+        Literal["created_at", "updated_at"] | None,
+        Field(description="Default created_at."),
+    ] = None,
+    sort: Annotated[
+        Literal["asc", "desc"] | None, Field(description="Default desc.")
+    ] = None,
+) -> MCPPaginatedResponse[MCPAgentSessionItem]:
+    """Search the workspace's agent sessions as the Sessions page lists them,
+    to find a session ID or sessions waiting on approval. Needs `agent:read`.
+    Time bounds are inclusive.
 
-    Each returned item includes ``status_group`` and, for trigger-started
-    ``agent_preset`` sessions when the caller has ``trigger:read``, ``trigger``
-    (``id``, ``name``, and ``kind`` are set only when the caller can read the
-    trigger in this workspace, and are null otherwise).
-
-    Args:
-        workspace_id: The workspace ID.
-        limit: Maximum items per page.
-        cursor: Cursor for pagination.
-        search: Case-insensitive text to find in session titles.
-        status: Only sessions in one of these statuses: approval_required
-            (waiting on a human approval), running, error, completed.
-        entity_type: Only sessions of this type, such as workflow, case,
-            copilot (workspace chat), external_channel, or agent_preset.
-        created_by: Only sessions created by this user ID.
-        agent_preset_id: Only sessions that run this agent preset.
-        created_after: Only sessions created at or after this time.
-        created_before: Only sessions created at or before this time.
-        updated_after: Only sessions updated at or after this time.
-        updated_before: Only sessions updated at or before this time.
-        case_id: Only sessions of this case.
-        order_by: created_at or updated_at. Defaults to created_at.
-        sort: asc or desc. Defaults to desc.
-
-    Returns a paginated list of sessions, each with its ``status_group`` and,
-    for trigger-started ``agent_preset`` sessions when the caller has
-    ``trigger:read``, ``trigger`` (``id``, ``name``, and ``kind`` are set only
-    when the caller can read the trigger in this workspace, and are null
-    otherwise).
+    `metadata` holds `entity_type`, `entity_id`, `pending_count`, `approvals`
+    (`id`, `tool_name`, `status`), `temporal_status`, and `last_error`.
+    `workflow` is the run behind a workflow session. `trigger` is set on
+    trigger-started agent_preset sessions when you have `trigger:read`; its
+    `id`, `name`, and `kind` are null if you cannot read that trigger.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         check_scopes(role, "agent:read")
         async with get_async_session_context_manager() as session:
-            return await AgentSessionSearchService(session, role).list_items(
-                limit=_normalize_limit(
-                    limit,
-                    default=config.TRACECAT__LIMIT_DEFAULT,
-                    max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
-                ),
+            result = await AgentSessionSearchService(session, role).list_items(
+                limit=_search_views_limit(limit),
                 cursor=cursor,
                 reverse=False,
                 order_by=order_by,
@@ -8496,6 +8697,12 @@ async def search_agent_sessions(
                 created_before=created_before,
                 updated_before=updated_before,
             )
+        return _search_views_page(
+            result,
+            lambda item: MCPAgentSessionItem.model_validate(
+                item.model_dump(mode="json")
+            ),
+        )
     except ScopeDeniedError as e:
         raise ToolError(
             f"Missing required scope: {', '.join(e.required_scopes)}"
@@ -8504,30 +8711,27 @@ async def search_agent_sessions(
         raise ToolError(str(e)) from e
     except Exception as e:
         logger.error("Failed to search agent sessions", error=str(e))
-        raise ToolError("Failed to search agent sessions") from None
+        raise ToolError(
+            "Failed to search agent sessions; retry, or narrow the filters"
+        ) from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_agent_session_views(
     workspace_id: uuid.UUID,
-    limit: int = config.TRACECAT__LIMIT_DEFAULT,
-    cursor: str | None = None,
-    pinned: bool = False,
-) -> AgentSessionViewListRead:
-    """List views of the Sessions page you can see.
+    limit: _ViewLimit = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: _ViewCursor = None,
+    pinned: Annotated[
+        bool, Field(description="Only views you pinned, in pin order.")
+    ] = False,
+) -> MCPSavedViewList:
+    """List the Sessions page views you can see, to find a view ID or the
+    filters a view stands for. Needs `agent:read`.
 
-    The read-only built-in view, approval_required, is defined by Tracecat,
-    needs no entitlement, and comes back in ``builtins``. Saved views are
-    personal (only you) or shared with the workspace and come back one page at
-    a time in ``saved``; they need the custom views entitlement, and ``saved``
-    is empty without it. Pass a view's ``query`` fields to
-    search_agent_sessions to run it.
-
-    Args:
-        workspace_id: The workspace ID.
-        limit: Maximum saved views per page.
-        cursor: Cursor for the next page of saved views.
-        pinned: Only saved views you pinned to your sidebar, in pin order.
+    `builtins` holds the read-only approval_required view and needs no
+    entitlement. `saved` is one page of personal and workspace-shared views;
+    it is empty without the custom views entitlement. To run a view, pass its
+    `query` fields to `search_agent_sessions`.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -8545,40 +8749,38 @@ async def list_agent_session_views(
             saved = CursorPaginatedResponse[AgentSessionViewRead](
                 items=[], next_cursor=None, prev_cursor=None, has_more=False
             )
-        return AgentSessionViewListRead(builtins=builtins, saved=saved)
+        return MCPSavedViewList(
+            builtins=[_mcp_saved_view(view) for view in builtins],
+            saved=_search_views_page(saved, _mcp_saved_view),
+        )
     except Exception as e:
         raise _saved_view_tool_error(e, "list agent session views") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ADDITIVE)
 async def create_agent_session_view(
     workspace_id: uuid.UUID,
     name: str,
-    query: dict[str, Any] | None = None,
-    visibility: ViewVisibility = ViewVisibility.PERSONAL,
+    query: Annotated[
+        dict[str, Any] | None,
+        Field(
+            description="Filters: search, status (list), entity_type, created_by "
+            '(user ID or "me"), agent_preset_id, and `updated`/`created` windows '
+            '({"preset": "1d"|"3d"|"1w"|"1m"} or {"start": ..., "end": ...}), '
+            'e.g. {"status": ["error"], "updated": {"preset": "1w"}}. Omit to '
+            "match every session."
+        ),
+    ] = None,
+    visibility: Annotated[
+        Annotated[ViewVisibility, _lean_enum(ViewVisibility)],
+        Field(description="workspace shares it with everyone; needs `agent:update`."),
+    ] = ViewVisibility.PERSONAL,
     order_by: AgentSessionViewOrder | None = None,
     sort: ViewSort | None = None,
-    columns: list[str] | None = None,
-) -> AgentSessionViewRead:
-    """Save a filtered Sessions list as a named view.
-
-    Needs the custom views entitlement.
-
-    Args:
-        workspace_id: The workspace ID.
-        name: The view's name.
-        query: The filters, such as {"status": ["error"], "entity_type":
-            "workflow", "updated": {"preset": "1w"}}. Fields: search, status,
-            entity_type, created_by (a user ID or "me"), agent_preset_id, and
-            updated / created time windows ({"preset": "1d"|"3d"|"1w"|"1m"} or
-            {"start": ..., "end": ...}). Omit to match every session.
-        visibility: "personal" (only you) or "workspace" (everyone in the
-            workspace). Sharing with the workspace requires agent:update.
-        order_by: "updated_at" or "created_at".
-        sort: "asc" or "desc".
-        columns: Column IDs the Sessions page shows for this view.
-
-    Returns the saved view, including its ``id``.
+    columns: _ViewColumns = None,
+) -> MCPSavedView:
+    """Save a filtered Sessions list as a named view. Needs `agent:read` and
+    the custom views entitlement. Returns the view with its `id`.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -8596,29 +8798,29 @@ async def create_agent_session_view(
             }
         )
         async with AgentSessionViewsService.with_session(role=role) as svc:
-            return await svc.create_view(params)
+            return _mcp_saved_view(await svc.create_view(params))
     except Exception as e:
         raise _saved_view_tool_error(e, "create agent session view") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def update_agent_session_view(
     workspace_id: uuid.UUID,
-    view_id: uuid.UUID,
-    changes: dict[str, Any],
-) -> AgentSessionViewRead:
-    """Change, share, or unshare a saved session view you can edit.
-
-    Needs the custom views entitlement. Built-in views cannot be changed.
-
-    Args:
-        workspace_id: The workspace ID.
-        view_id: The saved view's ID.
-        changes: Only the fields to change: name, visibility ("personal" or
-            "workspace"), query, order_by, sort, and columns. query replaces
-            the whole saved query. Sharing with the workspace requires
-            agent:update.
-
+    view_id: Annotated[
+        uuid.UUID, Field(description="Saved view from `list_agent_session_views`.")
+    ],
+    changes: Annotated[
+        dict[str, Any],
+        Field(
+            description="Only the fields to change: name, visibility (personal "
+            "or workspace), query (replaces the whole saved query), order_by, "
+            "sort, columns. The last three accept null to clear them."
+        ),
+    ],
+) -> MCPSavedView:
+    """Rename, re-query, share, or unshare a saved session view you can edit
+    (`can_edit`); built-in views cannot be changed. Needs `agent:read` and the
+    custom views entitlement, plus `agent:update` to share with the workspace.
     Returns the updated view.
     """
     try:
@@ -8628,7 +8830,7 @@ async def update_agent_session_view(
             AgentSessionViewQuery, AgentSessionViewOrder
         ].model_validate(changes)
         async with AgentSessionViewsService.with_session(role=role) as svc:
-            return await svc.update_view(view_id, params)
+            return _mcp_saved_view(await svc.update_view(view_id, params))
     except Exception as e:
         raise _saved_view_tool_error(e, "update agent session view") from e
 
@@ -8657,72 +8859,54 @@ def _peer_group_tool_error(e: Exception, action: str) -> ToolError:
             return ToolError(f"Failed to {action}")
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_agent_peer_groups(
     workspace_id: uuid.UUID,
-    limit: int = config.TRACECAT__LIMIT_DEFAULT,
-    cursor: str | None = None,
-) -> Page[AgentPeerGroupRead]:
-    """List the workspace's agent peer groups, newest first.
+    limit: Annotated[
+        int, Field(description="Groups per page; default 20, clamped to 1-200.")
+    ] = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: _ViewCursor = None,
+) -> MCPPaginatedResponse[AgentPeerGroupRead]:
+    """List the workspace's agent peer groups, newest first, to find a group
+    ID. Needs `agent:read`.
 
-    A peer group lets its root agent sessions find each other and send each
-    other messages. Each group has loop budgets within a rolling hour:
-    ``max_turns`` caps how many peer messages the group delivers, and
-    ``max_hops`` refuses a reply chain once its hop count reaches it. Hops count
-    replies to peer messages, so an agent that keeps sending without receiving
-    is bounded by ``max_turns`` alone.
-
-    Args:
-        workspace_id: The workspace ID.
-        limit: Maximum groups per page.
-        cursor: Cursor for the next page.
+    A peer group lets its root agent sessions find and message each other.
+    Within a rolling hour, `max_turns` caps the peer messages the group
+    delivers and `max_hops` refuses a reply chain once its hop count reaches
+    it.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         check_scopes(role, "agent:read")
         async with AgentPeerGroupService.with_session(role=role) as svc:
             page = await svc.list_groups(
-                PageParams(
-                    limit=_normalize_limit(
-                        limit,
-                        default=config.TRACECAT__LIMIT_DEFAULT,
-                        max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
-                    ),
-                    cursor=cursor,
-                )
+                PageParams(limit=_search_views_limit(limit), cursor=cursor)
             )
-            return Page(
-                items=[AgentPeerGroupRead.model_validate(g) for g in page.items],
-                next_cursor=page.next_cursor,
-                prev_cursor=page.prev_cursor,
-            )
+            return _search_views_page(page, AgentPeerGroupRead.model_validate)
     except Exception as e:
         raise _peer_group_tool_error(e, "list agent peer groups") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ADDITIVE)
 async def create_agent_peer_group(
     workspace_id: uuid.UUID,
-    name: str,
+    name: Annotated[str, Field(description="Unique in the workspace.")],
     description: str | None = None,
-    max_hops: int = DEFAULT_PEER_MAX_HOPS,
-    max_turns: int = DEFAULT_PEER_MAX_TURNS,
+    max_hops: Annotated[
+        int,
+        Field(
+            description="2-50. A message whose reply-chain hop count reaches "
+            "this within an hour is refused."
+        ),
+    ] = DEFAULT_PEER_MAX_HOPS,
+    max_turns: Annotated[
+        int,
+        Field(description="1-1000. Most peer messages delivered within an hour."),
+    ] = DEFAULT_PEER_MAX_TURNS,
 ) -> AgentPeerGroupRead:
-    """Create an empty agent peer group. Needs ``agent:create``.
-
-    Add sessions with add_agent_peer_group_member; agents in the group then get
-    tools to list their peers and send them messages.
-
-    Args:
-        workspace_id: The workspace ID.
-        name: The group's name, unique in the workspace.
-        description: What the group is for.
-        max_hops: Hop limit for one agent-to-agent message chain within an
-            hour: a message whose hop count reaches it is refused (2-50).
-        max_turns: Most peer messages the group may deliver within an hour
-            (1-1000).
-
-    Returns the group, including its ``id``.
+    """Create an empty agent peer group; then add sessions with
+    `add_agent_peer_group_member` so they can list and message each other.
+    Needs `agent:create`. Returns the group with its `id`.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -8740,60 +8924,44 @@ async def create_agent_peer_group(
         raise _peer_group_tool_error(e, "create agent peer group") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_agent_peer_group_members(
     workspace_id: uuid.UUID,
-    group_id: uuid.UUID,
-    limit: int = config.TRACECAT__LIMIT_DEFAULT,
-    cursor: str | None = None,
-) -> Page[AgentPeerGroupMemberRead]:
-    """List the agent sessions in a peer group, oldest member first.
-
-    Args:
-        workspace_id: The workspace ID.
-        group_id: The peer group's ID.
-        limit: Maximum members per page.
-        cursor: Cursor for the next page.
-
-    Returns a page of members with ``session_id``, ``title`` and ``created_at``.
+    group_id: Annotated[uuid.UUID, Field(description="From `list_agent_peer_groups`.")],
+    limit: Annotated[
+        int, Field(description="Members per page; default 20, clamped to 1-200.")
+    ] = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: _ViewCursor = None,
+) -> MCPPaginatedResponse[AgentPeerGroupMemberRead]:
+    """List the agent sessions in a peer group, oldest member first. Needs
+    `agent:read`.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         check_scopes(role, "agent:read")
         async with AgentPeerGroupService.with_session(role=role) as svc:
-            return await svc.list_members(
+            page = await svc.list_members(
                 group_id,
-                PageParams(
-                    limit=_normalize_limit(
-                        limit,
-                        default=config.TRACECAT__LIMIT_DEFAULT,
-                        max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
-                    ),
-                    cursor=cursor,
-                ),
+                PageParams(limit=_search_views_limit(limit), cursor=cursor),
             )
+        return _search_views_page(page, lambda member: member)
     except Exception as e:
         raise _peer_group_tool_error(e, "list agent peer group members") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def add_agent_peer_group_member(
     workspace_id: uuid.UUID,
-    group_id: uuid.UUID,
-    session_id: uuid.UUID,
+    group_id: Annotated[uuid.UUID, Field(description="From `list_agent_peer_groups`.")],
+    session_id: Annotated[
+        uuid.UUID, Field(description="From `search_agent_sessions`.")
+    ],
 ) -> AgentPeerGroupMemberRead:
-    """Add a root agent session you can act on to a peer group you own.
+    """Add a root agent session you can act on to a peer group you own; its
+    next turn gets the peer messaging tools. Needs `agent:execute`.
 
-    Needs ``agent:execute``. Only the group's owner can add sessions to it. A session is in at most one group, and subagent
-    sessions cannot join. Adding a session to its own group again is a no-op.
-    The session's next turn gets the peer messaging tools.
-
-    Args:
-        workspace_id: The workspace ID.
-        group_id: The peer group's ID.
-        session_id: The agent session's ID.
-
-    Returns the membership.
+    A session is in at most one group and subagent sessions cannot join.
+    Adding a session to its own group again is a no-op.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -8804,25 +8972,19 @@ async def add_agent_peer_group_member(
         raise _peer_group_tool_error(e, "add agent peer group member") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def remove_agent_peer_group_member(
     workspace_id: uuid.UUID,
-    group_id: uuid.UUID,
-    session_id: uuid.UUID,
+    group_id: Annotated[uuid.UUID, Field(description="From `list_agent_peer_groups`.")],
+    session_id: Annotated[
+        uuid.UUID, Field(description="From `list_agent_peer_group_members`.")
+    ],
 ) -> MCPMessageResponse:
-    """Remove an agent session from a peer group.
+    """Remove an agent session from a peer group; the session is kept but can
+    no longer exchange messages with the group. Needs `agent:execute`.
 
-    Needs ``agent:execute``. The group's owner can remove any member, and a
-    session's owner can take their own session out. The session stays; it can no longer message the
-    group, and the group can no longer message it. Add it back with
-    add_agent_peer_group_member.
-
-    Args:
-        workspace_id: The workspace ID.
-        group_id: The peer group's ID.
-        session_id: The agent session's ID.
-
-    Returns a confirmation message.
+    The group's owner can remove any member and a session's owner can take
+    their own session out. Undo with `add_agent_peer_group_member`.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -8836,65 +8998,59 @@ async def remove_agent_peer_group_member(
         raise _peer_group_tool_error(e, "remove agent peer group member") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_workflow_run_views(
     workspace_id: uuid.UUID,
-    limit: int = config.TRACECAT__LIMIT_DEFAULT,
-    cursor: str | None = None,
-    pinned: bool = False,
-) -> CursorPaginatedResponse[WorkflowRunViewRead]:
-    """List saved views of the Runs page you can see.
-
-    Saved views are personal (only you) or shared with the workspace. Needs
-    the custom views entitlement. There are no built-in run views.
-
-    Args:
-        workspace_id: The workspace ID.
-        limit: Maximum views per page.
-        cursor: Cursor for the next page.
-        pinned: Only views you pinned to your sidebar, in pin order.
+    limit: _ViewLimit = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: _ViewCursor = None,
+    pinned: Annotated[
+        bool, Field(description="Only views you pinned, in pin order.")
+    ] = False,
+) -> MCPPaginatedResponse[MCPSavedView]:
+    """List the saved Runs page views you can see (personal and
+    workspace-shared), to find a view ID or the filters a view stands for.
+    Needs `workflow:read` and the custom views entitlement. There are no
+    built-in run views.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         check_scopes(role, "workflow:read")
         async with WorkflowRunViewsService.with_session(role=role) as svc:
-            return await svc.list_views(
+            page = await svc.list_views(
                 _view_page_params(limit, cursor), pinned_only=pinned
             )
+        return _search_views_page(page, _mcp_saved_view)
     except Exception as e:
         raise _saved_view_tool_error(e, "list workflow run views") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ADDITIVE)
 async def create_workflow_run_view(
     workspace_id: uuid.UUID,
     name: str,
-    query: dict[str, Any] | None = None,
-    visibility: ViewVisibility = ViewVisibility.PERSONAL,
+    query: Annotated[
+        dict[str, Any] | None,
+        Field(
+            description="Filters: search, relation (all, root, child), status "
+            "(list), status_mode (include or exclude), trigger (list), user_id "
+            '(user ID or "me"), `start_time`/`close_time` windows ({"start": '
+            '..., "end": ...}), duration_gte_seconds, duration_lte_seconds, '
+            'e.g. {"status": ["FAILED", "TIMED_OUT"], "trigger": ["webhook"]}. '
+            "Omit to match every run."
+        ),
+    ] = None,
+    visibility: Annotated[
+        Annotated[ViewVisibility, _lean_enum(ViewVisibility)],
+        Field(
+            description="workspace shares it with everyone; needs `workflow:update`."
+        ),
+    ] = ViewVisibility.PERSONAL,
     order_by: WorkflowRunViewOrder | None = None,
     sort: ViewSort | None = None,
-    columns: list[str] | None = None,
-) -> WorkflowRunViewRead:
-    """Save a filtered Runs list as a named view.
-
-    Needs the custom views entitlement.
-
-    Args:
-        workspace_id: The workspace ID.
-        name: The view's name.
-        query: The filters, such as {"status": ["FAILED", "TIMED_OUT"],
-            "trigger": ["webhook"]}. Fields: search, relation ("all", "root",
-            "child"), status, status_mode ("include" or "exclude"), trigger,
-            user_id (a user ID or "me"), start_time / close_time windows
-            ({"start": ..., "end": ...}), duration_gte_seconds, and
-            duration_lte_seconds. Omit to match every run.
-        visibility: "personal" (only you) or "workspace" (everyone in the
-            workspace). Sharing with the workspace requires workflow:update.
-        order_by: "start_time" or "close_time".
-        sort: "asc" or "desc".
-        columns: Column IDs the Runs page shows for this view.
-
-    Returns the saved view, including its ``id``.
+    columns: _ViewColumns = None,
+) -> MCPSavedView:
+    """Save a filtered Runs list as a named view. Needs `workflow:read` and
+    the custom views entitlement. Returns the view with its `id`.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -8910,30 +9066,29 @@ async def create_workflow_run_view(
             }
         )
         async with WorkflowRunViewsService.with_session(role=role) as svc:
-            return await svc.create_view(params)
+            return _mcp_saved_view(await svc.create_view(params))
     except Exception as e:
         raise _saved_view_tool_error(e, "create workflow run view") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def update_workflow_run_view(
     workspace_id: uuid.UUID,
-    view_id: uuid.UUID,
-    changes: dict[str, Any],
-) -> WorkflowRunViewRead:
-    """Change, share, or unshare a saved run view you can edit.
-
-    Needs the custom views entitlement.
-
-    Args:
-        workspace_id: The workspace ID.
-        view_id: The saved view's ID.
-        changes: Only the fields to change: name, visibility ("personal" or
-            "workspace"), query, order_by, sort, and columns. query replaces
-            the whole saved query. Sharing with the workspace requires
-            workflow:update.
-
-    Returns the updated view.
+    view_id: Annotated[
+        uuid.UUID, Field(description="Saved view from `list_workflow_run_views`.")
+    ],
+    changes: Annotated[
+        dict[str, Any],
+        Field(
+            description="Only the fields to change: name, visibility (personal "
+            "or workspace), query (replaces the whole saved query), order_by, "
+            "sort, columns. The last three accept null to clear them."
+        ),
+    ],
+) -> MCPSavedView:
+    """Rename, re-query, share, or unshare a saved run view you can edit
+    (`can_edit`). Needs `workflow:read` and the custom views entitlement, plus
+    `workflow:update` to share with the workspace. Returns the updated view.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -8942,7 +9097,7 @@ async def update_workflow_run_view(
             changes
         )
         async with WorkflowRunViewsService.with_session(role=role) as svc:
-            return await svc.update_view(view_id, params)
+            return _mcp_saved_view(await svc.update_view(view_id, params))
     except Exception as e:
         raise _saved_view_tool_error(e, "update workflow run view") from e
 

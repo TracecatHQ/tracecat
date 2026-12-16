@@ -386,14 +386,14 @@ once the chain reaches the maximum length (10).
 
 Notes:
 
-- `get_case` and `search_cases` return `parent` and `num_sub_cases` on every case.
+- `get_case` and `search_cases` return `parent` and `num_sub_cases` on every case. `search_cases` items carry `assignee`, `tags`, `dropdown_values`, `rows`, `durations`, and `parent` as free-form objects with every field of the backend record; an unknown `status`, `priority`, or `severity` value is rejected with the valid values.
 - Sub-cases are one level deep. Closing or resolving a parent case also closes or resolves its open sub-cases unless the workspace's `close_sub_cases_with_parent` setting is off.
 
 ## Case view tools
 
 Case views are an enterprise feature: these tools, and `search_cases(view_id=...)`, need the case add-ons entitlement.
 
-- `list_case_views(workspace_id, limit=..., cursor=None, pinned=False, include_builtins=True)` lists the built-in views separately from a page of saved views
+- `list_case_views(workspace_id, limit=..., cursor=None, pinned=False, include_builtins=True)` lists the built-in views (`builtins`) separately from a page of saved views (`saved`). Each view's `query` holds only the criteria that are set
 - `search_cases(workspace_id, view_id=...)` runs a saved or built-in view. The view supplies the matching criteria: a `filters` tree narrows it further, and any other matching argument (such as `status` or `tags`) is rejected. Paging and result options still apply, and `order_by`/`sort` override the view's saved order
 - `create_case_view(workspace_id, name, query=None, visibility="personal", order_by=None, sort=None, columns=None, layout=None)` saves a case search as a view; `layout` is `"minimal"` (grouped by status) or `"columns"` (a flat table with column headers)
 - `update_case_view(workspace_id, view_id, changes)` renames, re-queries, shares, or unshares a view you can edit
@@ -401,14 +401,14 @@ Case views are an enterprise feature: these tools, and `search_cases(view_id=...
 
 ### Agent sessions and saved views
 
-- `search_agent_sessions(workspace_id, limit=..., cursor=None, search=None, status=None, entity_type=None, created_by=None, agent_preset_id=None, created_after=None, created_before=None, updated_after=None, updated_before=None, case_id=None, order_by=None, sort=None)` searches the sessions shown on the Sessions page. `status` takes `approval_required`, `running`, `error`, and `completed`. For trigger-started `agent_preset` sessions when the caller has `trigger:read`, each item includes `trigger` (`id`, `name`, and `kind`, for both built-in and installed trigger extension kinds, are populated only when the caller can read the trigger in this workspace, and are null otherwise)
+- `search_agent_sessions(workspace_id, limit=..., cursor=None, search=None, status=None, entity_type=None, created_by=None, agent_preset_id=None, created_after=None, created_before=None, updated_after=None, updated_before=None, case_id=None, order_by=None, sort=None)` searches the sessions shown on the Sessions page. `status` takes `approval_required`, `running`, `error`, and `completed`. For trigger-started `agent_preset` sessions when the caller has `trigger:read`, each item includes `trigger` (`id`, `name`, and `kind`, for both built-in and installed trigger extension kinds, are populated only when the caller can read the trigger in this workspace, and are null otherwise). Items keep `source_id`, `source_type`, and free-form `workflow`, `created_by`, `metadata`, and `channel_thread` objects
 
 Saved session and run views are an enterprise feature and need the custom views entitlement. The built-in `approval_required` session view needs no entitlement.
 
 - `list_agent_session_views(workspace_id, limit=..., cursor=None, pinned=False)` lists the built-in session views separately from a page of saved views; `saved` is empty without the entitlement
 - `create_agent_session_view(workspace_id, name, query=None, visibility="personal", order_by=None, sort=None, columns=None)` saves a filtered Sessions list as a view
 - `update_agent_session_view(workspace_id, view_id, changes)` renames, re-queries, shares, or unshares a session view you can edit
-- `list_workflow_run_views(workspace_id, limit=..., cursor=None, pinned=False)` lists saved views of the Runs page
+- `list_workflow_run_views(workspace_id, limit=..., cursor=None, pinned=False)` lists saved views of the Runs page; each view's `query` holds only the filters that are set
 - `create_workflow_run_view(workspace_id, name, query=None, visibility="personal", order_by=None, sort=None, columns=None)` saves a filtered Runs list as a view
 - `update_workflow_run_view(workspace_id, view_id, changes)` renames, re-queries, shares, or unshares a run view you can edit
 
@@ -424,7 +424,7 @@ Notes:
 
 A peer group lets its root agent sessions list each other and send each other messages. Agents in a group get two gateway tools, `internal.peers.list_peers` and `internal.peers.send_message`, on their next turn. A message to an idle peer starts a turn; a message to a busy peer is queued behind its running turn and runs as its sender. With `interrupt` set, it is steered into the running turn instead, but only when that turn can only be the sender's; otherwise it is queued. Each group has loop budgets within a rolling hour: `max_turns` (default 30) limits how many peer messages the group delivers, and `max_hops` (default 6) refuses a message once its reply-chain hop count reaches it. A message's hop count is one more than the highest hop its sender received, so `max_turns` alone bounds an agent that keeps sending without receiving.
 
-- `list_agent_peer_groups(workspace_id, limit=..., cursor=None)` lists the workspace's peer groups, newest first; needs `agent:read`
+- `list_agent_peer_groups(workspace_id, limit=..., cursor=None)` lists the workspace's peer groups, newest first; needs `agent:read`. Peer group pages use the same `items`, `next_cursor`, `prev_cursor`, `has_more`, `has_previous` shape as other lists
 - `create_agent_peer_group(workspace_id, name, description=None, max_hops=6, max_turns=30)` creates an empty group; needs `agent:create`
 - `list_agent_peer_group_members(workspace_id, group_id, limit=..., cursor=None)` lists a group's sessions, oldest member first; needs `agent:read`
 - `add_agent_peer_group_member(workspace_id, group_id, session_id)` adds a root session you can act on to a group you own; needs `agent:execute`. A session is in at most one group

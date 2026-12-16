@@ -4892,27 +4892,63 @@ async def test_search_cases(monkeypatch, order_by):
         return workspace_id, role
 
     monkeypatch.setattr(mcp_server, "_resolve_workspace_role", resolve)
+    from tracecat.cases.dropdowns.schemas import CaseDropdownValueRead
+    from tracecat.cases.schemas import CaseParentRead, CaseReadMinimal
+    from tracecat.cases.tags.schemas import CaseTagRead
+
     case_id = uuid.uuid4()
+    assignee_id = uuid.uuid4()
+    parent_id = uuid.uuid4()
     now = datetime.now(UTC)
 
     search_result = CursorPaginatedResponse(
         items=[
-            {
-                "id": str(case_id),
-                "short_id": "CASE-0042",
-                "created_at": str(now),
-                "updated_at": str(now),
-                "summary": "Phishing alert",
-                "status": "in_progress",
-                "priority": "critical",
-                "severity": "high",
-                "assignee": None,
-                "tags": [],
-                "dropdown_values": [],
-                "num_tasks_completed": 1,
-                "num_tasks_total": 3,
-            }
+            CaseReadMinimal(
+                id=case_id,
+                short_id="CASE-0042",
+                created_at=now,
+                updated_at=now,
+                summary="Phishing alert",
+                status=CaseStatus.IN_PROGRESS,
+                priority=CasePriority.CRITICAL,
+                severity=CaseSeverity.HIGH,
+                assignee=UserRead(
+                    id=assignee_id,
+                    email="analyst@example.com",
+                    role=UserRole.BASIC,
+                    is_superuser=False,
+                    is_verified=True,
+                    settings={"theme": "dark"},
+                ),
+                tags=[
+                    CaseTagRead(
+                        id=uuid.uuid4(), name="Phishing", ref="phishing", color="#f00"
+                    )
+                ],
+                dropdown_values=[
+                    CaseDropdownValueRead(
+                        id=uuid.uuid4(),
+                        definition_id=uuid.uuid4(),
+                        definition_ref="threat_level",
+                        definition_name="Threat level",
+                        option_id=uuid.uuid4(),
+                        option_label="High",
+                        option_ref="high",
+                        option_icon_name="flame",
+                        option_color="#f80",
+                    )
+                ],
+                field_values={"region": "emea"},
+                payload={"source": "synthetic"},
+                num_tasks_completed=1,
+                num_tasks_total=3,
+                parent=CaseParentRead(
+                    id=parent_id, short_id="CASE-0001", summary="Campaign"
+                ),
+                num_sub_cases=2,
+            )
         ],
+        total_estimate=1,
         next_cursor=None,
         prev_cursor=None,
         has_more=False,
@@ -4941,12 +4977,60 @@ async def test_search_cases(monkeypatch, order_by):
     )
     payload = _payload(result)
     assert len(payload["items"]) == 1
-    assert payload["items"][0]["summary"] == "Phishing alert"
+    item = payload["items"][0]
+    assert item["id"] == str(case_id)
+    assert item["summary"] == "Phishing alert"
+    assert (item["status"], item["priority"], item["severity"]) == (
+        "in_progress",
+        "critical",
+        "high",
+    )
+    # Nested records keep every backend field under a loose schema.
+    assert item["assignee"] == {
+        "id": str(assignee_id),
+        "email": "analyst@example.com",
+        "is_active": True,
+        "is_superuser": False,
+        "is_verified": True,
+        "role": "basic",
+        "first_name": None,
+        "last_name": None,
+        "settings": {"theme": "dark"},
+    }
+    assert item["tags"][0]["color"] == "#f00"
+    assert item["tags"][0]["ref"] == "phishing"
+    assert item["dropdown_values"][0]["option_color"] == "#f80"
+    assert item["dropdown_values"][0]["option_icon_name"] == "flame"
+    assert item["dropdown_values"][0]["option_ref"] == "high"
+    assert item["parent"]["id"] == str(parent_id)
+    assert item["num_sub_cases"] == 2
+    assert (item["num_tasks_completed"], item["num_tasks_total"]) == (1, 3)
+    assert item["field_values"] == {"region": "emea"}
+    assert item["payload"] == {"source": "synthetic"}
+    assert payload["total_estimate"] == 1
+    assert set(payload) == {
+        "items",
+        "next_cursor",
+        "prev_cursor",
+        "has_more",
+        "has_previous",
+        "total_estimate",
+    }
     assert captured["search_term"] == "phishing"
     assert captured["order_by"] == order_by
     # Verify enum parsing for comma-separated values
     assert len(captured["status"]) == 2
     assert len(captured["priority"]) == 1
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("resolved_workspace")
+@pytest.mark.parametrize("param", ["status", "priority", "severity"])
+async def test_search_cases_names_valid_enum_values(param: str) -> None:
+    with pytest.raises(ToolError, match=rf"Invalid {param} 'bogus'.*unknown"):
+        await _tool(mcp_server.search_cases)(
+            workspace_id=str(uuid.uuid4()), **{param: "unknown,bogus"}
+        )
 
 
 @pytest.mark.anyio
@@ -5002,7 +5086,7 @@ async def test_search_cases_forwards_canonical_request(
         sort="asc",
     )
     assert "reverse" not in inspect.signature(_tool(mcp_server.search_cases)).parameters
-    assert response is result
+    assert response.items == [] and response.total_estimate is None
     assert query.await_args is not None
     request = query.await_args.args[0]
     assert isinstance(request, CaseSearchRequest)
@@ -5242,7 +5326,23 @@ async def test_create_case_view_validates_and_saves(
         layout="columns",
     )
 
-    assert result == _TOOL_VIEW
+    assert _payload(result) == {
+        "id": _TOOL_VIEW.id,
+        "kind": "custom",
+        "name": "Open phishing",
+        "visibility": "workspace",
+        "owner_id": None,
+        "query": {"hierarchy": "all"},
+        "order_by": None,
+        "sort": None,
+        "columns": None,
+        "layout": None,
+        "can_edit": True,
+        "pinned": False,
+        "pin_position": None,
+        "created_at": None,
+        "updated_at": None,
+    }
     (params,) = create_view.await_args_list[0].args
     assert isinstance(params, CaseViewCreate)
     assert params.visibility == CaseViewVisibility.WORKSPACE
@@ -13931,7 +14031,14 @@ async def test_search_agent_sessions_forwards_filters(
         order_by="updated_at",
     )
 
-    assert result == page
+    empty_page = {
+        "items": [],
+        "next_cursor": None,
+        "prev_cursor": None,
+        "has_more": False,
+        "has_previous": False,
+    }
+    assert _payload(result) == empty_page
     kwargs = list_items.await_args_list[0].kwargs
     assert kwargs["statuses"] == {"approval_required", "error"}
     assert kwargs["search"] == "triage"
@@ -13941,10 +14048,12 @@ async def test_search_agent_sessions_forwards_filters(
     # Filtering by case needs no entitlement
     case_id = uuid.uuid4()
     assert (
-        await _tool(mcp_server.search_agent_sessions)(
-            workspace_id=workspace_id, case_id=case_id
+        _payload(
+            await _tool(mcp_server.search_agent_sessions)(
+                workspace_id=workspace_id, case_id=case_id
+            )
         )
-        == page
+        == empty_page
     )
     assert list_items.await_args_list[1].kwargs["case_id"] == case_id
 
@@ -14007,11 +14116,28 @@ async def test_search_agent_sessions_returns_trigger_summary(
     assert passed_role.workspace_id == workspace_id
     assert passed_role.scopes == expected_scopes
     assert len(result.items) == 1
-    assert result.items[0].trigger == TriggerSummary(
-        id=trigger_id,
-        name="hourly-triage",
-        kind=mcp_server.TriggerKind.SCHEDULE,
-    )
+    assert _payload(result.items[0]) == {
+        "id": str(session_id),
+        "type": "agent_run",
+        "title": "Triage alert 4412",
+        "preview": "Execution completed",
+        "status": "completed",
+        "status_group": "completed",
+        "unread": False,
+        "created_at": now.isoformat().replace("+00:00", "Z"),
+        "updated_at": now.isoformat().replace("+00:00", "Z"),
+        "source_id": str(session_id),
+        "source_type": "agent_session",
+        "workflow": None,
+        "trigger": {
+            "id": str(trigger_id),
+            "name": "hourly-triage",
+            "kind": "schedule",
+        },
+        "created_by": None,
+        "metadata": None,
+        "channel_thread": None,
+    }
 
 
 @pytest.mark.anyio
@@ -14063,7 +14189,24 @@ async def test_list_agent_session_views_keeps_builtins_without_entitlement(
 
     result = await _tool(mcp_server.list_agent_session_views)(workspace_id=workspace_id)
 
-    assert result.builtins == [builtin]
+    assert [_payload(view) for view in result.builtins] == [
+        {
+            "id": "approval_required",
+            "kind": "builtin",
+            "name": "Approval required",
+            "visibility": "workspace",
+            "owner_id": None,
+            "query": {},
+            "order_by": None,
+            "sort": None,
+            "columns": None,
+            "can_edit": False,
+            "pinned": False,
+            "pin_position": None,
+            "created_at": None,
+            "updated_at": None,
+        }
+    ]
     assert result.saved.items == []
 
 
@@ -14163,6 +14306,13 @@ async def test_agent_peer_group_tools_call_the_service(
 
     listed = await _tool(mcp_server.list_agent_peer_groups)(workspace_id=workspace_id)
     assert [item.id for item in listed.items] == [group.id]
+    assert set(_payload(listed)) == {
+        "items",
+        "next_cursor",
+        "prev_cursor",
+        "has_more",
+        "has_previous",
+    }
 
     members = await _tool(mcp_server.list_agent_peer_group_members)(
         workspace_id=workspace_id, group_id=group.id
@@ -14240,6 +14390,69 @@ async def test_agent_peer_group_member_tool_reports_service_refusals(
         )
 
 
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("tool_name", "expected"),
+    [
+        ("search_cases", mcp_server._READ_ONLY),
+        ("list_case_views", mcp_server._READ_ONLY),
+        ("create_case_view", mcp_server._ADDITIVE),
+        ("update_case_view", mcp_server._IDEMPOTENT),
+        ("pin_case_view", mcp_server._IDEMPOTENT),
+        ("unpin_case_view", mcp_server._IDEMPOTENT),
+        ("search_agent_sessions", mcp_server._READ_ONLY),
+        ("list_agent_session_views", mcp_server._READ_ONLY),
+        ("create_agent_session_view", mcp_server._ADDITIVE),
+        ("update_agent_session_view", mcp_server._IDEMPOTENT),
+        ("list_agent_peer_groups", mcp_server._READ_ONLY),
+        ("create_agent_peer_group", mcp_server._ADDITIVE),
+        ("list_agent_peer_group_members", mcp_server._READ_ONLY),
+        ("add_agent_peer_group_member", mcp_server._IDEMPOTENT),
+        ("remove_agent_peer_group_member", mcp_server._IDEMPOTENT),
+        ("list_workflow_run_views", mcp_server._READ_ONLY),
+        ("create_workflow_run_view", mcp_server._ADDITIVE),
+        ("update_workflow_run_view", mcp_server._IDEMPOTENT),
+    ],
+)
+async def test_search_and_view_tools_carry_annotations_and_lean_schemas(
+    tool_name: str, expected: Any
+) -> None:
+    tool = next(
+        tool for tool in await mcp_server.mcp.list_tools() if tool.name == tool_name
+    )
+
+    assert tool.annotations == expected
+    # Parameter help lives in the input schema, not in the description.
+    assert "Args:" not in (tool.description or "")
+    # Output schemas stay loose: no inlined backend models.
+    assert "$defs" not in (tool.output_schema or {})
+    assert len(json.dumps(tool.output_schema)) < 3000
+
+
+@pytest.mark.anyio
+async def test_search_and_view_tools_declare_enum_parameters() -> None:
+    tools = {tool.name: tool for tool in await mcp_server.mcp.list_tools()}
+
+    sessions = tools["search_agent_sessions"].parameters["properties"]
+    assert sessions["status"]["anyOf"][0]["items"]["enum"] == [
+        "approval_required",
+        "running",
+        "error",
+        "completed",
+    ]
+    assert "copilot" in sessions["entity_type"]["anyOf"][0]["enum"]
+    for name in (
+        "create_case_view",
+        "create_agent_session_view",
+        "create_workflow_run_view",
+    ):
+        visibility = tools[name].parameters["properties"]["visibility"]
+        assert visibility["enum"] == ["personal", "workspace"]
+        assert visibility["default"] == "personal"
+    cases = tools["search_cases"].parameters["properties"]
+    assert "tags" in cases["order_by"]["anyOf"][0]["enum"]
+
+
 def test_mcp_server_has_no_delete_peer_group_tool() -> None:
     assert not hasattr(mcp_server, "delete_agent_peer_group")
 
@@ -14269,20 +14482,23 @@ async def test_workflow_run_view_tools(monkeypatch: pytest.MonkeyPatch) -> None:
         frozenset({"workflow:read"}),
     )
 
-    assert (
-        await _tool(mcp_server.list_workflow_run_views)(
-            workspace_id=workspace_id, pinned=True
-        )
-        == page
+    listed = await _tool(mcp_server.list_workflow_run_views)(
+        workspace_id=workspace_id, pinned=True
     )
+    assert [(view.id, view.name, view.can_edit) for view in listed.items] == [
+        (saved.id, "Failed runs", True)
+    ]
+    assert listed.items[0].query == {}
+    assert (listed.next_cursor, listed.has_more) == (None, False)
     assert service.list_views.await_args_list[0].kwargs == {"pinned_only": True}
 
-    await _tool(mcp_server.create_workflow_run_view)(
+    created = await _tool(mcp_server.create_workflow_run_view)(
         workspace_id=workspace_id,
         name="Failed runs",
         query={"status": ["FAILED"], "trigger": ["webhook"]},
         order_by="start_time",
     )
+    assert created.id == saved.id
     (params,) = service.create_view.await_args_list[0].args
     assert params.query.status == ["FAILED"]
     assert params.order_by == "start_time"
