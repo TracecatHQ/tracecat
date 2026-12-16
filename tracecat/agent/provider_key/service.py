@@ -11,7 +11,6 @@ import orjson
 import sqlalchemy as sa
 from cryptography.fernet import InvalidToken
 from pydantic import SecretStr, TypeAdapter, ValidationError
-from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 
 from tracecat.agent.config import PROVIDER_CREDENTIAL_CONFIGS
@@ -38,8 +37,6 @@ from tracecat.agent.provider_key.schemas import (
     AgentProviderKeyRead,
     AgentProviderKeyUpdate,
     AgentProviderKeyWorkloadIdentityRead,
-    AgentProviderKeyWorkspaceFallbackRead,
-    AgentProviderKeyWorkspaceFallbackUpdate,
 )
 from tracecat.agent.schemas import ProviderAuthMethod
 from tracecat.audit.logger import AuditEventDetails, audit_log
@@ -50,7 +47,6 @@ from tracecat.db.models import (
     AgentPreset,
     AgentProviderKey,
     AgentProviderKeyBinding,
-    AgentProviderKeyWorkspaceFallback,
     Workspace,
 )
 from tracecat.db.rls import is_rls_mode_enforce, set_rls_context_from_role
@@ -68,9 +64,6 @@ _BINDING_REFERENCE_CONSTRAINTS = (
     "fk_agent_provider_key_binding_key",
     "fk_agent_provider_key_binding_preset",
     "fk_agent_provider_key_binding_workspace_id_workspace",
-)
-_FALLBACK_WORKSPACE_CONSTRAINT = (
-    "fk_agent_provider_key_workspace_fallback_workspace_id_workspace"
 )
 # Decrypting stored values raises these for bad ciphertext, JSON or shape, and
 # the mismatch error when they disagree with the key's auth method.
@@ -423,6 +416,24 @@ class AgentProviderKeyService(BaseOrgService):
         if found is None:
             raise TracecatNotFoundError(f"Agent preset {preset_id} not found")
 
+    async def _binding_provider(self, params: AgentProviderKeyBindingCreate) -> str:
+        """Return the binding's provider: the key's, or the one given without a key."""
+        if params.key_id is not None:
+            key = await self._get_key(params.key_id)
+            if params.provider is not None and params.provider != key.provider:
+                raise TracecatValidationError(
+                    f"Provider key {key.id} is for {key.provider}, not {params.provider}"
+                )
+            provider = key.provider
+        elif (provider := params.provider) is None:
+            raise TracecatValidationError(
+                "Give a key to bind, or a provider to block the default credentials for."
+            )
+        _validate_key_provider(provider)
+        if provider not in PROVIDER_CREDENTIAL_CONFIGS:
+            raise TracecatValidationError(f"Unknown provider {provider!r}")
+        return provider
+
     @require_scope("agent:update")
     @audit_log(resource_type="agent_provider_key_binding", action="create")
     async def create_binding(
@@ -430,22 +441,21 @@ class AgentProviderKeyService(BaseOrgService):
     ) -> AgentProviderKeyBindingRead:
         """Bind a key to a workspace, or to a live preset in that workspace.
 
-        One key per provider per target.
+        Without a key, block the organization's default credentials for the
+        provider there. One binding per provider per target.
         """
-        key = await self._get_key(params.key_id)
-        _validate_key_provider(key.provider)
+        provider = await self._binding_provider(params)
         await self._require_workspace(params.workspace_id)
         if params.preset_id is not None:
             await self._lock_live_preset(params.preset_id, params.workspace_id)
         binding = AgentProviderKeyBinding(
             organization_id=self.organization_id,
-            key_id=key.id,
-            provider=key.provider,
+            key_id=params.key_id,
+            provider=provider,
             preset_id=params.preset_id,
             workspace_id=params.workspace_id,
         )
         target = "preset" if params.preset_id is not None else "workspace"
-        provider = key.provider
         try:
             async with self.session.begin_nested():
                 self.session.add(binding)
@@ -455,7 +465,7 @@ class AgentProviderKeyService(BaseOrgService):
                 e, _BINDING_PRESET_CONSTRAINT, _BINDING_WORKSPACE_CONSTRAINT
             ):
                 raise ProviderKeyAlreadyBoundError(
-                    f"This {target} already has a {provider} key bound"
+                    f"This {target} already has a {provider} binding"
                 ) from e
             if is_foreign_key_violation(e, *_BINDING_REFERENCE_CONSTRAINTS):
                 raise TracecatNotFoundError(
@@ -512,65 +522,4 @@ class AgentProviderKeyService(BaseOrgService):
                 AgentProviderKeyBinding.organization_id == self.organization_id,
                 AgentProviderKeyBinding.preset_id == preset_id,
             )
-        )
-
-    @require_scope("agent:read")
-    async def get_workspace_fallback(
-        self, workspace_id: UUID
-    ) -> AgentProviderKeyWorkspaceFallbackRead:
-        """Return whether the workspace may use the default provider credentials.
-
-        A workspace without a stored setting is allowed.
-        """
-        await self._require_workspace(workspace_id)
-        allowed = await self.session.scalar(
-            sa.select(
-                AgentProviderKeyWorkspaceFallback.allow_default_provider_credentials
-            ).where(
-                AgentProviderKeyWorkspaceFallback.organization_id
-                == self.organization_id,
-                AgentProviderKeyWorkspaceFallback.workspace_id == workspace_id,
-            )
-        )
-        return AgentProviderKeyWorkspaceFallbackRead(
-            workspace_id=workspace_id,
-            allow_default_provider_credentials=allowed is not False,
-        )
-
-    @require_scope("agent:update")
-    @audit_log(
-        resource_type="agent_provider_key_workspace_fallback",
-        action="update",
-        resource_id_attr="workspace_id",
-    )
-    async def set_workspace_fallback(
-        self, workspace_id: UUID, params: AgentProviderKeyWorkspaceFallbackUpdate
-    ) -> AgentProviderKeyWorkspaceFallbackRead:
-        """Set whether the workspace may use the default provider credentials."""
-        await self._require_workspace(workspace_id)
-        statement = insert(AgentProviderKeyWorkspaceFallback).values(
-            organization_id=self.organization_id,
-            workspace_id=workspace_id,
-            allow_default_provider_credentials=params.allow_default_provider_credentials,
-        )
-        try:
-            async with self.session.begin_nested():
-                await self.session.execute(
-                    statement.on_conflict_do_update(
-                        index_elements=[AgentProviderKeyWorkspaceFallback.workspace_id],
-                        set_={
-                            "allow_default_provider_credentials": params.allow_default_provider_credentials,
-                            "updated_at": sa.func.now(),
-                        },
-                    )
-                )
-        except IntegrityError as e:
-            if is_foreign_key_violation(e, _FALLBACK_WORKSPACE_CONSTRAINT):
-                raise TracecatNotFoundError(
-                    f"Workspace {workspace_id} not found"
-                ) from e
-            raise
-        return AgentProviderKeyWorkspaceFallbackRead(
-            workspace_id=workspace_id,
-            allow_default_provider_credentials=params.allow_default_provider_credentials,
         )

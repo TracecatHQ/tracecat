@@ -73,9 +73,25 @@ class AgentProviderKeyRead(BaseModel):
 
 
 class AgentProviderKeyBindingCreate(BaseModel):
-    """Bind a provider key to a workspace, or to one agent preset in it."""
+    """Bind a provider key to a workspace, or to one agent preset in it.
 
-    key_id: UUID
+    Without a key, the binding blocks the organization's default credentials
+    for ``provider`` there.
+    """
+
+    key_id: UUID | None = Field(
+        default=None,
+        description=(
+            "The key to bind. Omit it, with provider set, to block the"
+            " organization's default credentials for that provider."
+        ),
+    )
+    provider: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=100,
+        description="Required without key_id. With key_id, must be the key's provider.",
+    )
     workspace_id: UUID = Field(
         ..., description="The workspace to bind, or the preset's workspace."
     )
@@ -91,29 +107,13 @@ class AgentProviderKeyBindingRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
-    key_id: UUID
+    key_id: UUID | None = Field(
+        ...,
+        description="None when the binding blocks the organization's default credentials.",
+    )
     provider: str
     preset_id: UUID | None
     workspace_id: UUID = Field(
         ..., description="The bound workspace, or the bound preset's workspace."
     )
     created_at: datetime
-
-
-class AgentProviderKeyWorkspaceFallbackRead(BaseModel):
-    """Whether a workspace may use the organization's default provider credentials."""
-
-    workspace_id: UUID
-    allow_default_provider_credentials: bool = Field(
-        ...,
-        description=(
-            "Whether agents in the workspace may use the organization's default"
-            " provider credentials when no preset or workspace key is bound."
-        ),
-    )
-
-
-class AgentProviderKeyWorkspaceFallbackUpdate(BaseModel):
-    """Set whether a workspace may use the organization's default provider credentials."""
-
-    allow_default_provider_credentials: bool
