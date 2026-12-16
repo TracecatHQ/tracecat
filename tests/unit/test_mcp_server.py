@@ -28,7 +28,7 @@ from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 from mcp.types import CallToolRequestParams
 from pydantic import SecretStr, ValidationError
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, NoResultFound
 from sqlalchemy.ext.asyncio import AsyncSession
 from temporalio.client import WorkflowExecutionStatus
 from tracecat_ee.cases.views.schemas import CaseViewCreate, CaseViewRead, CaseViewUpdate
@@ -102,6 +102,7 @@ from tracecat.agent.stream.events import StreamDelta, StreamEnd
 from tracecat.audit.service import AuditService
 from tracecat.auth.schemas import UserRead, UserRole
 from tracecat.auth.types import Role
+from tracecat.case_types.schemas import CaseTypePreviewRead, CaseTypeRead
 from tracecat.cases.durations.conversion import CHANGE_ANCHORS_UNAVAILABLE
 from tracecat.cases.durations.schemas import (
     CaseDurationCapabilities,
@@ -127,7 +128,7 @@ from tracecat.cases.event_schemas import (
     CaseStateRead,
 )
 from tracecat.cases.replay import CaseStateService
-from tracecat.cases.schemas import CaseFieldRead
+from tracecat.cases.schemas import CaseFieldRead, CaseFieldReadMinimal
 from tracecat.cases.search_schemas import CaseCriteria, CaseQuery, CaseSearchRequest
 from tracecat.change_sets.enums import ChangeActorType, ChangeVia, OverrideKind
 from tracecat.change_sets.overrides import (
@@ -178,9 +179,13 @@ from tracecat.mcp.middleware import (
 )
 from tracecat.mcp.personal_access_tokens.constants import MCP_PAT_PREFIX
 from tracecat.pagination import CursorPaginatedResponse, Page, PageParams
+from tracecat.response_actions.schemas import (
+    ResponseActionCallRead,
+    ResponseActionRead,
+)
 from tracecat.secrets.schemas import SecretCreate, SecretKeyValue
 from tracecat.storage.object import ExternalObject, ObjectRef
-from tracecat.tables.enums import RowChangeOperation, TableSchemaEventType
+from tracecat.tables.enums import RowChangeOperation, SqlType, TableSchemaEventType
 from tracecat.tables.row_history import TableRowHistoryService
 from tracecat.tables.schema_events import TableSchemaEventsService
 from tracecat.tables.schemas import (
@@ -4427,6 +4432,236 @@ async def test_create_case_field_rejects_invalid_kind_pair(monkeypatch):
         )
 
 
+@pytest.mark.anyio
+@pytest.mark.usefixtures("resolved_workspace")
+async def test_case_field_tools_return_definitions_and_keep_empty_options(
+    monkeypatch,
+):
+    updates: list[tuple[str, Any]] = []
+
+    async def _list_field_definitions():
+        return [
+            CaseFieldReadMinimal(
+                id="severity_note",
+                name="severity_note",
+                display_name="Severity note",
+                type=CaseFieldReadType.SELECT,
+                description="",
+                nullable=True,
+                default=None,
+                reserved=False,
+                options=["low", "high"],
+            )
+        ]
+
+    async def _update_field(field_id, params):
+        updates.append((field_id, params))
+
+    monkeypatch.setattr(
+        mcp_server,
+        "CaseFieldsService",
+        SimpleNamespace(
+            with_session=lambda role: _AsyncContext(
+                SimpleNamespace(
+                    list_field_definitions=_list_field_definitions,
+                    update_field=_update_field,
+                )
+            )
+        ),
+    )
+    workspace_id = str(uuid.uuid4())
+
+    listed = _payload(await _tool(mcp_server.list_case_fields)(workspace_id))
+    # Nulls and the `id` alias of `name` are left out
+    assert listed["items"] == [
+        {
+            "name": "severity_note",
+            "display_name": "Severity note",
+            "type": "SELECT",
+            "description": "",
+            "nullable": True,
+            "reserved": False,
+            "options": ["low", "high"],
+            "required_on_closure": False,
+        }
+    ]
+    assert listed["has_more"] is False
+
+    await _tool(mcp_server.update_case_field)(
+        workspace_id=workspace_id, field_id="severity_note", display_name="Note"
+    )
+    assert updates[-1][0] == "severity_note"
+    assert updates[-1][1].model_fields_set == {"display_name"}
+    # An explicit empty list clears the options; omitting it keeps them
+    await _tool(mcp_server.update_case_field)(
+        workspace_id=workspace_id, field_id="severity_note", type="TEXT", options=[]
+    )
+    assert updates[-1][1].model_fields_set == {"type", "options"}
+    assert updates[-1][1].options == []
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("resolved_workspace")
+async def test_case_tag_tools_call_service(monkeypatch):
+    tag = SimpleNamespace(id=uuid.uuid4(), name="Phishing", ref="phishing", color=None)
+    calls: dict[str, Any] = {}
+
+    class _Service:
+        async def list_workspace_tags(self):
+            return [tag]
+
+        async def list_tags_for_case(self, case_id):
+            calls["list_for_case"] = case_id
+            return [tag]
+
+        async def create_tag(self, params):
+            calls["create"] = params
+            return tag
+
+        async def get_tag_by_ref_or_id(self, tag_id):
+            if tag_id == "missing":
+                raise NoResultFound
+            return tag
+
+        async def update_tag(self, found, params):
+            calls["update"] = (found, params)
+            return tag
+
+        async def delete_tag(self, found):
+            calls["delete"] = found
+
+        async def add_case_tag(self, case_id, tag_identifier):
+            calls["add"] = (case_id, tag_identifier)
+            return tag
+
+        async def remove_case_tag(self, case_id, tag_identifier):
+            calls["remove"] = (case_id, tag_identifier)
+
+    monkeypatch.setattr(
+        mcp_server,
+        "CaseTagsService",
+        SimpleNamespace(with_session=lambda role: _AsyncContext(_Service())),
+    )
+    workspace_id = str(uuid.uuid4())
+    case_id = uuid.uuid4()
+    expected = {"id": str(tag.id), "name": "Phishing", "ref": "phishing", "color": None}
+
+    listed = _payload(await _tool(mcp_server.list_case_tags)(workspace_id))
+    assert listed["items"] == [expected]
+    on_case = _payload(
+        await _tool(mcp_server.list_tags_for_case)(workspace_id, case_id)
+    )
+    assert on_case["items"] == [expected]
+    assert calls["list_for_case"] == case_id
+
+    created = await _tool(mcp_server.create_case_tag)(
+        workspace_id=workspace_id, name="Phishing", color="#ff0000"
+    )
+    assert _payload(created) == expected
+    assert (calls["create"].name, calls["create"].color) == ("Phishing", "#ff0000")
+
+    await _tool(mcp_server.update_case_tag)(
+        workspace_id=workspace_id, tag_id="phishing", color="#00ff00"
+    )
+    assert calls["update"][0] is tag
+    assert calls["update"][1].model_fields_set == {"color"}
+
+    added = await _tool(mcp_server.add_case_tag)(
+        workspace_id=workspace_id, case_id=case_id, tag_identifier="Phishing"
+    )
+    assert _payload(added) == expected
+    assert calls["add"] == (case_id, "Phishing")
+
+    removed = await _tool(mcp_server.remove_case_tag)(
+        workspace_id=workspace_id, case_id=case_id, tag_identifier="phishing"
+    )
+    assert calls["remove"] == (case_id, "phishing")
+    assert "removed" in _payload(removed)["message"]
+
+    deleted = await _tool(mcp_server.delete_case_tag)(
+        workspace_id=workspace_id, tag_id="phishing"
+    )
+    assert calls["delete"] is tag
+    assert "deleted" in _payload(deleted)["message"]
+
+    # A tag that does not exist says where to find one, and nothing is written
+    calls.clear()
+    for tool in (mcp_server.update_case_tag, mcp_server.delete_case_tag):
+        with pytest.raises(ToolError, match="list_case_tags"):
+            await _tool(tool)(workspace_id=workspace_id, tag_id="missing")
+    assert calls == {}
+
+
+_CASE_CONFIG_TOOL_ANNOTATIONS = {
+    "list_case_types": "_READ_ONLY",
+    "get_case_type": "_READ_ONLY",
+    "create_case_type": "_ADDITIVE",
+    "update_case_type": "_IDEMPOTENT",
+    "preview_case_type": "_READ_ONLY",
+    "list_response_actions": "_READ_ONLY",
+    "create_response_action": "_ADDITIVE",
+    "update_response_action": "_IDEMPOTENT",
+    "check_response_action_run": "_EXECUTES",
+    "revert_response_action_run": "_EXECUTES",
+    "list_defend_techniques": "_READ_ONLY",
+    "list_case_tags": "_READ_ONLY",
+    "create_case_tag": "_ADDITIVE",
+    "update_case_tag": "_IDEMPOTENT",
+    "delete_case_tag": "_DESTRUCTIVE",
+    "list_tags_for_case": "_READ_ONLY",
+    "add_case_tag": "_IDEMPOTENT",
+    "remove_case_tag": "_DESTRUCTIVE",
+    "list_case_fields": "_READ_ONLY",
+    "create_case_field": "_ADDITIVE",
+    "update_case_field": "_IDEMPOTENT",
+}
+
+
+@pytest.mark.anyio
+async def test_case_config_tools_are_annotated_and_lean():
+    tools = {tool.name: tool for tool in await mcp_server.mcp.list_tools()}
+    for name, preset in _CASE_CONFIG_TOOL_ANNOTATIONS.items():
+        tool = tools[name].to_mcp_tool()
+        assert tool.annotations == getattr(mcp_server, preset), name
+        assert "Args:" not in (tool.description or ""), name
+        output_schema = json.dumps(tool.output_schema)
+        assert "workspace_id" not in output_schema, name
+        # Nested models are inlined once at most, and nulls are left out
+        assert len(output_schema) < 3000, name
+
+    # Finite sets are enums, and the definition is one level of typed tasks
+    field_schema = tools["create_case_field"].to_mcp_tool().input_schema
+    assert field_schema["properties"]["type"]["enum"] == [t.value for t in SqlType]
+    kind_schema = field_schema["properties"]["kind"]["anyOf"][0]
+    assert kind_schema["enum"] == ["LONG_TEXT", "URL"]
+    definition_schema = (
+        tools["create_case_type"].to_mcp_tool().input_schema["properties"]["definition"]
+    )
+    assert set(definition_schema["properties"]) == {
+        "fields",
+        "tables",
+        "task_groups",
+        "tasks",
+    }
+    # Paginated tools share one shape
+    for name in (
+        "list_case_types",
+        "list_response_actions",
+        "list_case_tags",
+        "list_tags_for_case",
+        "list_case_fields",
+    ):
+        page_schema = tools[name].to_mcp_tool().output_schema
+        assert page_schema is not None, name
+        assert set(page_schema["properties"]) == {
+            "items",
+            "next_cursor",
+            "prev_cursor",
+            "has_more",
+            "has_previous",
+        }, name
+
+
 # ---------------------------------------------------------------------------
 # Case dropdown tests
 # ---------------------------------------------------------------------------
@@ -6020,7 +6255,7 @@ async def test_create_case_comment_forwards_response_action(monkeypatch):
 async def test_response_action_tools_call_service(monkeypatch):
     """list, create, and update response action tools delegate to the service."""
     response_action_id = uuid.uuid4()
-    read = mcp_server.ResponseActionRead(
+    read = ResponseActionRead(
         id=response_action_id,
         ref="reshape",
         kind=mcp_server.ResponseActionKind.ACTION,
@@ -6062,6 +6297,27 @@ async def test_response_action_tools_call_service(monkeypatch):
         )
     )
     assert listed["items"][0]["action_name"] == "core.transform.reshape"
+    # Nulls are left out; everything the backend model holds is returned
+    assert set(listed["items"][0]) == {
+        "id",
+        "ref",
+        "kind",
+        "title",
+        "action_name",
+        "available",
+        "args",
+        "classification",
+        "revertible",
+        "task_count",
+        "created_at",
+        "updated_at",
+    }
+    assert set(mcp_server._ResponseAction.model_fields) == set(
+        ResponseActionRead.model_fields
+    )
+    assert set(mcp_server._ResponseActionCall.model_fields) == set(
+        ResponseActionCallRead.model_fields
+    )
     assert calls["list"]["kind"] == mcp_server.ResponseActionKind.ACTION
     assert calls["list"]["search"] == "resh"
     assert calls["list"]["descending"] is True
@@ -6082,6 +6338,8 @@ async def test_response_action_tools_call_service(monkeypatch):
     )
     assert created["id"] == str(response_action_id)
     assert created["ref"] == "reshape"
+    # Create and update return a summary; the list returns it in full
+    assert set(created) == {"id", "ref", "kind", "title", "revertible"}
     assert calls["create"].action_name == "core.transform.reshape"
     assert calls["create"].classification is None
     assert calls["create"].ref is None
@@ -6117,16 +6375,20 @@ async def test_response_action_tools_call_service(monkeypatch):
         "args": {"url": "https://example.com/${{ RUN.result.host_id }}"},
     }
     check = {"action_name": "core.http_request", "args": {"url": "x"}}
+    call_input = mcp_server._ResponseActionCallInput.model_validate
+    classification_input = mcp_server._ResponseActionClassificationInput.model_validate
     await _tool(mcp_server.create_response_action)(
         workspace_id=workspace_id,
         action_name="core.transform.reshape",
-        revert=revert,
-        check=check,
+        revert=call_input(revert),
+        check=call_input(check),
     )
     assert calls["create"].revert.model_dump(exclude_none=True) == revert
     assert calls["create"].check.model_dump(exclude_none=True) == check
     await _tool(mcp_server.update_response_action)(
-        workspace_id=workspace_id, response_action_id="reshape", revert=revert
+        workspace_id=workspace_id,
+        response_action_id="reshape",
+        revert=call_input(revert),
     )
     assert calls["update"][1].model_fields_set == {"revert"}
     assert calls["update"][1].revert.action_name == "core.http_request"
@@ -6142,7 +6404,7 @@ async def test_response_action_tools_call_service(monkeypatch):
         await _tool(mcp_server.update_response_action)(
             workspace_id=workspace_id,
             response_action_id="reshape",
-            revert=revert,
+            revert=call_input(revert),
             remove_revert=True,
         )
 
@@ -6240,7 +6502,7 @@ async def test_response_action_tools_call_service(monkeypatch):
         workspace_id=workspace_id,
         agent="rds-operator",
         prompt="Delete ${{ TRIGGER.db_instance_id }}.",
-        revert=agent_revert,
+        revert=call_input(agent_revert),
     )
     assert (calls["create"].agent, calls["create"].prompt) == (
         "rds-operator",
@@ -6256,7 +6518,7 @@ async def test_response_action_tools_call_service(monkeypatch):
         response_action_id="reshape",
         agent="dba",
         prompt="Drop it.",
-        check=agent_revert | {"prompt": "Confirm it exists."},
+        check=call_input(agent_revert | {"prompt": "Confirm it exists."}),
     )
     assert calls["update"][1].model_fields_set == {"agent", "prompt", "check"}
     assert (calls["update"][1].agent, calls["update"][1].prompt) == ("dba", "Drop it.")
@@ -6284,14 +6546,14 @@ async def test_response_action_tools_call_service(monkeypatch):
     await _tool(mcp_server.create_response_action)(
         workspace_id=workspace_id,
         action_name="core.transform.reshape",
-        classification={"defend": ["D3-NI"]},
+        classification=classification_input({"defend": ["D3-NI"]}),
     )
     assert calls["create"].classification.defend == ["D3-NI"]
 
     await _tool(mcp_server.update_response_action)(
         workspace_id=workspace_id,
         response_action_id=str(response_action_id),
-        classification={"defend": []},
+        classification=classification_input({"defend": []}),
     )
     _, update = calls["update"]
     assert update.model_fields_set == {"classification"}
@@ -6302,7 +6564,7 @@ async def test_response_action_tools_call_service(monkeypatch):
         await _tool(mcp_server.update_response_action)(
             workspace_id=workspace_id,
             response_action_id=str(response_action_id),
-            classification={"defend": ["network isolation"]},
+            classification=classification_input({"defend": ["network isolation"]}),
         )
 
     await _tool(mcp_server.update_response_action)(
@@ -14508,7 +14770,7 @@ async def test_case_type_tools_call_service(monkeypatch):
             "tasks": [{"title": "Check ${{ case.fields.sender_domain }}"}],
         }
     )
-    read = mcp_server.CaseTypeRead.model_validate(
+    read = CaseTypeRead.model_validate(
         {
             "id": str(uuid.uuid4()),
             "ref": "phishing",
@@ -14529,6 +14791,9 @@ async def test_case_type_tools_call_service(monkeypatch):
                 }
             ],
         }
+    )
+    lean_definition = mcp_server._CaseTypeDefinition.model_validate(
+        definition.model_dump(mode="json", exclude_unset=True)
     )
     calls: dict[str, Any] = {}
 
@@ -14551,7 +14816,7 @@ async def test_case_type_tools_call_service(monkeypatch):
 
         async def preview(self, params):
             calls["preview"] = params
-            return mcp_server.CaseTypePreviewRead(
+            return CaseTypePreviewRead(
                 fields=["sender_domain"],
                 tables=[],
                 task_groups=[],
@@ -14570,6 +14835,8 @@ async def test_case_type_tools_call_service(monkeypatch):
         await _tool(mcp_server.list_case_types)(workspace_id=workspace_id, search="ph")
     )
     assert listed["items"][0]["ref"] == "phishing"
+    # A list item is a summary: the definition and icon are on `get_case_type`
+    assert set(listed["items"][0]) == {"id", "ref", "name", "version"}
     assert calls["list"]["search"] == "ph"
 
     got = _payload(
@@ -14578,7 +14845,15 @@ async def test_case_type_tools_call_service(monkeypatch):
         )
     )
     assert calls["get"] == ("phishing", 1)
-    assert [field["id"] for field in got["eligible_fields"]] == ["sender_domain"]
+    assert got["latest_version"] == 1
+    assert got["definition"]["fields"] == ["sender_domain"]
+    assert set(mcp_server._CaseTypeDetail.model_fields) == set(
+        CaseTypeRead.model_fields
+    )
+    assert set(mcp_server._CaseFieldDefinition.model_fields) == set(
+        CaseFieldReadMinimal.model_fields
+    ) - {"id"}
+    assert [field["name"] for field in got["eligible_fields"]] == ["sender_domain"]
     assert got["definition"]["tasks"][0]["title"] == (
         "Check ${{ case.fields.sender_domain }}"
     )
@@ -14587,7 +14862,7 @@ async def test_case_type_tools_call_service(monkeypatch):
         workspace_id=workspace_id,
         ref="phishing",
         name="Phishing",
-        definition=definition.model_dump(mode="json"),
+        definition=lean_definition,
     )
     assert calls["create"].ref == "phishing"
     assert calls["create"].definition == definition
@@ -14602,7 +14877,7 @@ async def test_case_type_tools_call_service(monkeypatch):
 
     preview = _payload(
         await _tool(mcp_server.preview_case_type)(
-            workspace_id=workspace_id, definition=definition.model_dump(mode="json")
+            workspace_id=workspace_id, definition=lean_definition
         )
     )
     assert preview["problems"] == []
@@ -14611,12 +14886,14 @@ async def test_case_type_tools_call_service(monkeypatch):
 
     # An unsafe expression is rejected before the service is reached
     calls.clear()
-    with pytest.raises(Exception):  # noqa: B017
+    with pytest.raises(ToolError, match="tasks.0.title"):
         await _tool(mcp_server.create_case_type)(
             workspace_id=workspace_id,
             ref="bad",
             name="Bad",
-            definition={"tasks": [{"title": "${{ FN.now() }}"}]},
+            definition=mcp_server._CaseTypeDefinition.model_validate(
+                {"tasks": [{"title": "${{ FN.now() }}"}]}
+            ),
         )
     assert "create" not in calls
 

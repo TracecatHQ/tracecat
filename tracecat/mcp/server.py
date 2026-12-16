@@ -162,9 +162,6 @@ from tracecat.case_types.schemas import (
     CaseTypeCreate,
     CaseTypeDefinition,
     CaseTypePreviewCreate,
-    CaseTypePreviewRead,
-    CaseTypeRead,
-    CaseTypeReadMinimal,
     CaseTypeUpdate,
 )
 from tracecat.case_types.service import (
@@ -221,7 +218,6 @@ from tracecat.cases.schemas import (
     CaseCreate,
     CaseFieldCreate,
     CaseFieldRead,
-    CaseFieldReadMinimal,
     CaseFieldUpdate,
     CaseParentRead,
     CaseReadMinimal,
@@ -389,12 +385,10 @@ from tracecat.response_actions.enums import (
 )
 from tracecat.response_actions.revert_runs import start_revert_run
 from tracecat.response_actions.schemas import (
-    DefendCatalogRead,
     ResponseActionCall,
     ResponseActionCheckRunCreate,
     ResponseActionClassification,
     ResponseActionCreate,
-    ResponseActionRead,
     ResponseActionUpdate,
 )
 from tracecat.response_actions.service import ResponseActionsService
@@ -10034,115 +10028,264 @@ def _case_type_tool_error(e: Exception, action: str) -> ToolError:
             return ToolError(f"Failed to {action}: {e}")
 
 
-@mcp.tool()
+def _drop_null_branches(schema: dict[str, Any]) -> None:
+    for name, prop in schema.get("properties", {}).items():
+        branches = prop.get("anyOf")
+        if branches is None or {"type": "null"} not in branches:
+            continue
+        kept = [branch for branch in branches if branch != {"type": "null"}]
+        prop.pop("default", None)
+        if len(kept) == 1:
+            del prop["anyOf"]
+            schema["properties"][name] = prop | kept[0]
+        else:
+            prop["anyOf"] = kept
+
+
+def _is_null(value: object) -> bool:
+    return value is None
+
+
+class _CaseConfigModel(BaseModel):
+    """Lean MCP model for the case configuration tools.
+
+    Optional fields are declared with ``exclude_if=_is_null``: a null is left
+    out of the result, so the schema declares the field without a null branch.
+    """
+
+    model_config = ConfigDict(json_schema_extra=_drop_null_branches)
+
+
+_CasePriorityName = Literal["unknown", "low", "medium", "high", "critical", "other"]
+_CASE_TYPE_TASK_GROUPS_DESCRIPTION = "Each a `title` and `tasks`, shaped as `tasks`."
+
+
+class _CaseTypeTask(_CaseConfigModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str
+    description: str | None = Field(default=None, exclude_if=_is_null)
+    priority: _CasePriorityName = Field(default="unknown")
+    response_action: str | None = Field(default=None, exclude_if=_is_null)
+    args: dict[str, Any] | None = Field(default=None, exclude_if=_is_null)
+
+
+class _CaseTypeDefinition(_CaseConfigModel):
+    """Lean MCP shape of ``CaseTypeDefinition``, which validates it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    fields: list[str] = Field(default_factory=list)
+    tables: list[str] = Field(default_factory=list)
+    task_groups: list[dict[str, Any]] = Field(
+        default_factory=list, description=_CASE_TYPE_TASK_GROUPS_DESCRIPTION
+    )
+    tasks: list[_CaseTypeTask] = Field(default_factory=list)
+
+
+class _CaseFieldDefinition(_CaseConfigModel):
+    name: str
+    display_name: str
+    type: str
+    description: str
+    nullable: bool
+    default: str | None = Field(default=None, exclude_if=_is_null)
+    reserved: bool
+    options: list[str] | None = Field(default=None, exclude_if=_is_null)
+    kind: str | None = Field(default=None, exclude_if=_is_null)
+    required_on_closure: bool = Field(default=False)
+
+
+class _CaseTypeSummary(_CaseConfigModel):
+    id: uuid.UUID | None = Field(default=None, exclude_if=_is_null)
+    ref: str
+    name: str
+    description: str | None = Field(default=None, exclude_if=_is_null)
+    version: int
+    case_count: int | None = Field(default=None, exclude_if=_is_null)
+
+
+class _CaseTypeDetail(_CaseTypeSummary):
+    latest_version: int
+    icon: str | None = Field(default=None, exclude_if=_is_null)
+    icon_color: str | None = Field(default=None, exclude_if=_is_null)
+    created_at: datetime | None = Field(default=None, exclude_if=_is_null)
+    updated_at: datetime | None = Field(default=None, exclude_if=_is_null)
+    definition: _CaseTypeDefinition
+    eligible_fields: list[_CaseFieldDefinition]
+
+
+class _PreviewExpression(_CaseConfigModel):
+    expression: str
+    kind: str
+    name: str
+    resolved: bool
+
+
+class _PreviewText(_CaseConfigModel):
+    raw: str
+    rendered: str
+    expressions: list[_PreviewExpression]
+
+
+class _CaseTypeTaskPreview(_CaseConfigModel):
+    position: int
+    title: _PreviewText
+    description: _PreviewText | None = Field(default=None, exclude_if=_is_null)
+    priority: str
+    response_action: str | None = Field(default=None, exclude_if=_is_null)
+    response_action_id: uuid.UUID | None = Field(default=None, exclude_if=_is_null)
+
+
+class _CaseTypeProblem(_CaseConfigModel):
+    message: str
+    path: list[str | int]
+
+
+class _CaseTypePreview(_CaseConfigModel):
+    fields: list[str]
+    tables: list[str]
+    task_groups: list[dict[str, Any]] = Field(
+        description=_CASE_TYPE_TASK_GROUPS_DESCRIPTION
+    )
+    tasks: list[_CaseTypeTaskPreview]
+    problems: list[_CaseTypeProblem]
+
+
+def _case_type_definition(definition: _CaseTypeDefinition) -> CaseTypeDefinition:
+    return CaseTypeDefinition.model_validate(definition.model_dump(exclude_unset=True))
+
+
+def _case_config_payload[T: BaseModel](model: type[T], source: BaseModel) -> T:
+    """Narrow a backend read model to the lean model a tool declares."""
+    return model.model_validate(source.model_dump(mode="json"))
+
+
+def _case_config_page[T: BaseModel](
+    model: type[T], page: Page[Any]
+) -> MCPPaginatedResponse[T]:
+    return MCPPaginatedResponse[T](
+        items=[_case_config_payload(model, item) for item in page.items],
+        next_cursor=page.next_cursor,
+        prev_cursor=page.prev_cursor,
+        has_more=page.has_more,
+        has_previous=page.has_previous,
+    )
+
+
+def _case_config_page_params(limit: int, cursor: str | None) -> PageParams:
+    return PageParams(
+        limit=_normalize_limit(
+            limit,
+            default=config.TRACECAT__LIMIT_DEFAULT,
+            max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
+        ),
+        cursor=cursor,
+    )
+
+
+_CASE_TYPE_DEFINITION_DESCRIPTION = (
+    "`fields`: custom field names from `list_case_fields`. `tables`: table "
+    "names always shown on the case. `task_groups`: each a `title` and "
+    "`tasks`. `tasks`: ungrouped tasks, after the groups. A task has `title`, "
+    "`description`, `priority`, `response_action` (ref or ID from "
+    "`list_response_actions`) and static `args` for it."
+)
+_CASE_TYPE_ICON_DESCRIPTION = "Lucide icon as `lucide:<icon name>`."
+_CASE_TYPE_ICON_COLOR_DESCRIPTION = "Hex color such as `#ef4444`."
+
+
+@mcp.tool(annotations=_READ_ONLY)
 async def list_case_types(
     workspace_id: uuid.UUID,
-    search: str | None = None,
+    search: Annotated[
+        str | None, Field(description="Text matched against ref and name.")
+    ] = None,
     limit: int = config.TRACECAT__LIMIT_DEFAULT,
     cursor: str | None = None,
-) -> Page[CaseTypeReadMinimal]:
-    """List the workspace's case types by ref.
+) -> MCPPaginatedResponse[_CaseTypeSummary]:
+    """List the workspace's case types; use `get_case_type` for a definition.
 
     A case type sets which custom fields a case has, the tables it always
-    shows, and the tasks it is created with. The built-in ``default`` type
-    (every field, no tasks) is not listed.
-
-    Args:
-        workspace_id: The workspace ID.
-        search: Optional text matched against the type ref and name.
-        limit: Page size.
-        cursor: Cursor from a previous page.
-
-    Returns a page of case types with ``ref``, ``name``, latest ``version``
-    and ``case_count``.
+    shows, and the tasks it is created with. The built-in `default` type
+    (every field, no tasks) is not listed. `version` is the latest. Requires
+    `case:read`.
     """
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         async with CaseTypesService.with_session(role=role) as svc:
-            return await svc.list_case_types(
-                page=PageParams(
-                    limit=_normalize_limit(
-                        limit,
-                        default=config.TRACECAT__LIMIT_DEFAULT,
-                        max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
-                    ),
-                    cursor=cursor,
-                ),
+            page = await svc.list_case_types(
+                page=_case_config_page_params(limit, cursor),
                 search=search,
             )
+            return _case_config_page(_CaseTypeSummary, page)
     except ToolError:
         raise
     except Exception as e:
         raise _case_type_tool_error(e, "list case types") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def get_case_type(
     workspace_id: uuid.UUID,
-    ref: str,
-    version: int | None = None,
-) -> CaseTypeRead:
-    """Get a case type version with the custom fields its cases can set.
+    ref: Annotated[
+        str,
+        Field(
+            description="Ref from `list_case_types`, or `default` for the "
+            "built-in type that allows every field."
+        ),
+    ],
+    version: Annotated[int | None, Field(description="Defaults to the latest.")] = None,
+) -> _CaseTypeDetail:
+    """Get one version of a case type: its definition and the custom fields
+    its cases accept.
 
-    Args:
-        workspace_id: The workspace ID.
-        ref: Case type ref from ``list_case_types``, or ``default`` for the
-            built-in type that allows every field.
-        version: Optional version. Defaults to the latest.
-
-    Returns the type's ``definition`` (``fields``, ``tables``, ``task_groups``,
-    ``tasks``), its ``version`` and ``latest_version``, and ``eligible_fields``:
-    the definitions (id, type, options) of the fields a case of this type
-    accepts in ``create_case`` and ``update_case``.
+    `eligible_fields` are the fields `create_case` and `update_case` accept
+    for a case of this type. Requires `case:read`.
     """
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         async with CaseTypesService.with_session(role=role) as svc:
-            return await svc.get_case_type(ref, version)
+            return _case_config_payload(
+                _CaseTypeDetail, await svc.get_case_type(ref, version)
+            )
     except ToolError:
         raise
     except Exception as e:
         raise _case_type_tool_error(e, "get case type") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ADDITIVE)
 async def create_case_type(
     workspace_id: uuid.UUID,
-    ref: str,
-    name: str,
-    definition: CaseTypeDefinition,
+    ref: Annotated[
+        str,
+        Field(
+            description="Immutable slug such as `phishing`: lowercase "
+            "letters, digits and underscores, starting with a letter."
+        ),
+    ],
+    name: Annotated[str, Field(description="Display name, at most 64 characters.")],
+    definition: Annotated[
+        _CaseTypeDefinition, Field(description=_CASE_TYPE_DEFINITION_DESCRIPTION)
+    ],
     description: str | None = None,
-    icon: str | None = None,
-    icon_color: str | None = None,
-) -> CaseTypeRead:
-    """Create a case type at version 1.
+    icon: Annotated[str | None, Field(description=_CASE_TYPE_ICON_DESCRIPTION)] = None,
+    icon_color: Annotated[
+        str | None, Field(description=_CASE_TYPE_ICON_COLOR_DESCRIPTION)
+    ] = None,
+) -> _CaseTypeSummary:
+    """Create a case type at version 1; check the definition with
+    `preview_case_type` first.
 
-    Titles and descriptions of tasks and task groups may hold
-    ``${{ case.fields.<field> }}``; task descriptions may also hold
-    ``${{ case.tables.<table> }}``, rendered as a Markdown table of the case's
-    linked rows. Nothing else is allowed inside ``${{ }}``. Expressions are
-    rendered from the case's current values on every read. Check a definition
-    with ``preview_case_type`` before saving it.
-
-    Args:
-        workspace_id: The workspace ID.
-        ref: Immutable slug, such as ``phishing``. Lowercase letters, digits
-            and underscores.
-        name: Display name, at most 64 characters.
-        definition: ``fields`` (custom field IDs from ``list_case_fields``),
-            ``tables`` (table names always shown on the case), ``task_groups``
-            (each with ``title`` and ``tasks``) and ungrouped ``tasks``. A task
-            has ``title``, optional ``description``, ``priority``,
-            ``response_action`` (ref from ``list_response_actions``; an ID also works) and static
-            ``args`` for it.
-        description: Optional description of the type.
-        icon: Optional Lucide icon as ``lucide:<icon name>``, such as
-            ``lucide:shield-check``.
-        icon_color: Optional hex color of the icon, such as ``#ef4444``.
-
-    Returns the created case type, as ``get_case_type`` does.
+    Task and task group titles and descriptions may hold
+    `${{ case.fields.<field> }}`; task descriptions may also hold
+    `${{ case.tables.<table> }}`, rendered as a Markdown table of the case's
+    linked rows. Nothing else is allowed inside `${{ }}`, and the field or
+    table must be in the definition. Expressions render from the case's
+    current values on every read. Requires `case:create`.
     """
 
     try:
@@ -10153,44 +10296,42 @@ async def create_case_type(
             description=description,
             icon=icon,
             icon_color=icon_color,
-            definition=definition,
+            definition=_case_type_definition(definition),
         )
         async with CaseTypesService.with_session(role=role) as svc:
-            return await svc.create_case_type(params)
+            return _case_config_payload(
+                _CaseTypeSummary, await svc.create_case_type(params)
+            )
     except ToolError:
         raise
     except Exception as e:
         raise _case_type_tool_error(e, "create case type") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def update_case_type(
     workspace_id: uuid.UUID,
     ref: str,
     name: str | None = None,
     description: str | None = None,
-    definition: CaseTypeDefinition | None = None,
-    icon: str | None = None,
-    icon_color: str | None = None,
-) -> CaseTypeRead:
-    """Update a case type.
+    definition: Annotated[
+        _CaseTypeDefinition | None,
+        Field(
+            description="Replaces the whole definition, in the shape "
+            "`create_case_type` takes."
+        ),
+    ] = None,
+    icon: Annotated[str | None, Field(description=_CASE_TYPE_ICON_DESCRIPTION)] = None,
+    icon_color: Annotated[
+        str | None, Field(description=_CASE_TYPE_ICON_COLOR_DESCRIPTION)
+    ] = None,
+) -> _CaseTypeSummary:
+    """Update a case type; omitted fields keep their value.
 
-    A ``definition`` that differs from the latest version creates a new
-    version, used by cases created from then on. Existing cases keep the
-    version they were created with. ``definition`` replaces the whole
-    definition; read it with ``get_case_type`` first.
-
-    Args:
-        workspace_id: The workspace ID.
-        ref: Case type ref.
-        name: Optional new display name.
-        description: Optional new description.
-        definition: Optional new definition, in the shape ``create_case_type``
-            takes.
-        icon: Optional new Lucide icon as ``lucide:<icon name>``.
-        icon_color: Optional new hex color of the icon.
-
-    Returns the case type at its latest version.
+    A `definition` that differs from the latest version saves a new version,
+    used by cases created from then on; existing cases keep theirs. Read the
+    current definition with `get_case_type` first. Returns the latest
+    `version`. Requires `case:update`.
     """
 
     try:
@@ -10201,46 +10342,56 @@ async def update_case_type(
         if description is not None:
             update_kwargs["description"] = description
         if definition is not None:
-            update_kwargs["definition"] = definition
+            update_kwargs["definition"] = _case_type_definition(definition)
         if icon is not None:
             update_kwargs["icon"] = icon
         if icon_color is not None:
             update_kwargs["icon_color"] = icon_color
         async with CaseTypesService.with_session(role=role) as svc:
-            return await svc.update_case_type(ref, CaseTypeUpdate(**update_kwargs))
+            return _case_config_payload(
+                _CaseTypeSummary,
+                await svc.update_case_type(ref, CaseTypeUpdate(**update_kwargs)),
+            )
     except ToolError:
         raise
     except Exception as e:
         raise _case_type_tool_error(e, "update case type") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def preview_case_type(
     workspace_id: uuid.UUID,
-    ref: str | None = None,
-    version: int | None = None,
-    definition: CaseTypeDefinition | None = None,
-    case_id: uuid.UUID | None = None,
-) -> CaseTypePreviewRead:
-    """Render a case type's task groups and tasks without saving anything.
+    ref: Annotated[
+        str | None, Field(description="A saved case type to render.")
+    ] = None,
+    version: Annotated[
+        int | None,
+        Field(description="Version of the saved type. Defaults to the latest."),
+    ] = None,
+    definition: Annotated[
+        _CaseTypeDefinition | None,
+        Field(
+            description="An unsaved definition to render, in the shape "
+            "`create_case_type` takes."
+        ),
+    ] = None,
+    case_id: Annotated[
+        uuid.UUID | None,
+        Field(
+            description="Case whose field and linked table values fill the "
+            "expressions. Without it each renders as a `{name}` placeholder."
+        ),
+    ] = None,
+) -> _CaseTypePreview:
+    """Render a case type's task groups and tasks without saving anything;
+    use it to test a definition before `create_case_type` or
+    `update_case_type`.
 
-    Give exactly one of ``ref`` (a saved type) or ``definition`` (an unsaved
-    one). Use it to test a definition before ``create_case_type`` or
-    ``update_case_type``.
-
-    Args:
-        workspace_id: The workspace ID.
-        ref: A saved case type to render.
-        version: Optional version of the saved type. Defaults to the latest.
-        definition: An unsaved definition to render.
-        case_id: Optional case whose field and linked table values fill the
-            expressions. Without it each expression renders as a ``{name}``
-            placeholder.
-
-    Returns every title and description as ``raw`` and ``rendered`` text with
-    its ``expressions`` (and whether each resolved), plus ``problems``: the
-    fields, tables and response actions the definition names that do not
-    exist, each with a ``message`` and its ``path`` in the definition. An empty ``problems`` means the definition can be saved.
+    Give exactly one of `ref` or `definition`. Each title and description
+    returns as `raw` and `rendered` text with its `expressions`. `problems`
+    lists the fields, tables and response actions the definition names that
+    do not exist, each with its `path` in the definition; when empty the
+    definition can be saved. Requires `case:read`.
     """
 
     try:
@@ -10248,10 +10399,15 @@ async def preview_case_type(
             case_id = _coerce_uuid_arg(case_id, "case_id")
         _, role = await _resolve_workspace_role(workspace_id)
         params = CaseTypePreviewCreate(
-            ref=ref, version=version, definition=definition, case_id=case_id
+            ref=ref,
+            version=version,
+            definition=_case_type_definition(definition)
+            if definition is not None
+            else None,
+            case_id=case_id,
         )
         async with CaseTypesService.with_session(role=role) as svc:
-            return await svc.preview(params)
+            return _case_config_payload(_CaseTypePreview, await svc.preview(params))
     except ToolError:
         raise
     except Exception as e:
@@ -10263,58 +10419,186 @@ async def preview_case_type(
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool()
+class _DefendTechnique(_CaseConfigModel):
+    id: str
+    name: str | None = Field(default=None, exclude_if=_is_null)
+    tactic: str | None = Field(default=None, exclude_if=_is_null)
+    parent_id: str | None = Field(default=None, exclude_if=_is_null)
+    url: str | None = Field(default=None, exclude_if=_is_null)
+
+
+class _ResponseActionClassification(_CaseConfigModel):
+    defend: list[_DefendTechnique] = Field(default_factory=list)
+
+
+class _ResponseActionCall(_CaseConfigModel):
+    workflow_id: str | None = Field(default=None, exclude_if=_is_null)
+    workflow_alias: str | None = Field(default=None, exclude_if=_is_null)
+    workflow_title: str | None = Field(default=None, exclude_if=_is_null)
+    action_name: str | None = Field(default=None, exclude_if=_is_null)
+    agent: str | None = Field(default=None, exclude_if=_is_null)
+    agent_preset_id: uuid.UUID | None = Field(default=None, exclude_if=_is_null)
+    agent_name: str | None = Field(default=None, exclude_if=_is_null)
+    prompt: str | None = Field(default=None, exclude_if=_is_null)
+    args: dict[str, Any] | None = Field(default=None, exclude_if=_is_null)
+
+
+class _ResponseActionSummary(_CaseConfigModel):
+    id: uuid.UUID
+    ref: str
+    kind: Literal["workflow", "action", "agent"]
+    title: str
+    description: str | None = Field(default=None, exclude_if=_is_null)
+    revertible: bool
+
+
+class _ResponseAction(_ResponseActionSummary):
+    workflow_id: str | None = Field(default=None, exclude_if=_is_null)
+    workflow_alias: str | None = Field(default=None, exclude_if=_is_null)
+    workflow_published: bool | None = Field(default=None, exclude_if=_is_null)
+    action_name: str | None = Field(default=None, exclude_if=_is_null)
+    action_type: str | None = Field(default=None, exclude_if=_is_null)
+    action_group: str | None = Field(default=None, exclude_if=_is_null)
+    available: bool = Field(
+        default=True,
+        description="False when the action left the registry or the agent was deleted.",
+    )
+    agent: str | None = Field(default=None, exclude_if=_is_null)
+    agent_preset_id: uuid.UUID | None = Field(default=None, exclude_if=_is_null)
+    agent_name: str | None = Field(default=None, exclude_if=_is_null)
+    prompt: str | None = Field(default=None, exclude_if=_is_null)
+    args: dict[str, Any] | None = Field(default=None, exclude_if=_is_null)
+    icon: str | None = Field(default=None, exclude_if=_is_null)
+    icon_color: str | None = Field(default=None, exclude_if=_is_null)
+    classification: _ResponseActionClassification
+    revert: _ResponseActionCall | None = Field(default=None, exclude_if=_is_null)
+    check: _ResponseActionCall | None = Field(default=None, exclude_if=_is_null)
+    task_count: int = Field(description="Case tasks that use it.")
+    created_at: datetime
+    updated_at: datetime
+
+
+class _ResponseActionCallInput(_CaseConfigModel):
+    """Lean MCP shape of ``ResponseActionCall``, which validates it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    workflow_id: str | None = Field(default=None, exclude_if=_is_null)
+    action_name: str | None = Field(default=None, exclude_if=_is_null)
+    agent: str | None = Field(default=None, exclude_if=_is_null)
+    prompt: str | None = Field(default=None, exclude_if=_is_null)
+    args: dict[str, Any] | None = Field(default=None, exclude_if=_is_null)
+
+
+class _ResponseActionClassificationInput(_CaseConfigModel):
+    model_config = ConfigDict(extra="forbid")
+
+    defend: list[str] | None = Field(default=None, exclude_if=_is_null)
+
+
+def _response_action_call(
+    call: _ResponseActionCallInput | None,
+) -> ResponseActionCall | None:
+    if call is None:
+        return None
+    return ResponseActionCall.model_validate(call.model_dump(exclude_unset=True))
+
+
+def _response_action_classification(
+    classification: _ResponseActionClassificationInput | None,
+) -> ResponseActionClassification | None:
+    if classification is None:
+        return None
+    return ResponseActionClassification.model_validate(
+        classification.model_dump(exclude_unset=True)
+    )
+
+
+def _response_action_tool_error(e: Exception, action: str) -> ToolError:
+    match e:
+        case ScopeDeniedError():
+            return ToolError(f"Missing required scope: {', '.join(e.required_scopes)}")
+        case (
+            TracecatNotFoundError()
+            | TracecatValidationError()
+            | TracecatConflictError()
+            | PaginationError()
+            | ValueError()
+        ):
+            return ToolError(str(e))
+        case _:
+            logger.error(f"Failed to {action}", error_type=type(e).__name__)
+            return ToolError(f"Failed to {action}: {e}")
+
+
+_RESPONSE_ACTION_ID_DESCRIPTION = "Ref or ID from `list_response_actions`."
+_RESPONSE_ACTION_ARGS_DESCRIPTION = (
+    "An action's arguments, or the base of a workflow's trigger payload."
+)
+_RESPONSE_ACTION_ICON_DESCRIPTION = (
+    "Custom icon, workflows only: `lucide:<icon name>` or `logo:<icon key>` "
+    "such as `logo:tools.slack`."
+)
+_RESPONSE_ACTION_ICON_COLOR_DESCRIPTION = (
+    "Hex color such as `#ef4444`, for a `lucide:` icon."
+)
+_RESPONSE_ACTION_CLASSIFICATION_DESCRIPTION = (
+    'Security framework IDs, one list per framework, such as `{"defend": '
+    '["D3-NI"]}`. Find D3FEND IDs with `list_defend_techniques`.'
+)
+_RESPONSE_ACTION_REF_DESCRIPTION = (
+    "Slug that case types, case tasks and other tools name it by, such as "
+    "`isolate_host`: lowercase letters, digits and underscores, starting "
+    "with a letter."
+)
+_RESPONSE_ACTION_CALL_DESCRIPTION = (
+    "Exactly one of `workflow_id` or `action_name`, plus `args`; or `agent` "
+    "plus `prompt`."
+)
+_RESPONSE_ACTION_AGENT_DESCRIPTION = "Agent preset slug from `list_agent_presets`."
+
+
+@mcp.tool(annotations=_READ_ONLY)
 async def list_response_actions(
     workspace_id: uuid.UUID,
-    search: str | None = None,
+    search: Annotated[
+        str | None,
+        Field(
+            description="Text matched against ref, title, workflow alias and "
+            "action name."
+        ),
+    ] = None,
     kind: Literal["workflow", "action", "agent"] | None = None,
-    defend_technique: str | None = None,
+    defend_technique: Annotated[
+        str | None,
+        Field(
+            description="MITRE D3FEND technique ID such as `D3-NI`; also "
+            "matches the techniques below it in the D3FEND tree."
+        ),
+    ] = None,
     defend_tactic: DefendTactic | None = None,
-    revertible: bool | None = None,
+    revertible: Annotated[
+        bool | None,
+        Field(description="True: only those with a revert. False: only those without."),
+    ] = None,
     sort_by: Literal["name", "created_at", "updated_at"] = "name",
     descending: bool = False,
     limit: int = config.TRACECAT__LIMIT_DEFAULT,
     cursor: str | None = None,
-) -> Page[ResponseActionRead]:
-    """List response actions: the workflows, registry actions and agents that
-    case tasks and comment slash commands may run.
+) -> MCPPaginatedResponse[_ResponseAction]:
+    """List response actions, in full: the workflows, registry actions and
+    agents that case tasks and comment slash commands may run.
 
-    Args:
-        workspace_id: The workspace ID.
-        search: Optional text matched against ref, title, workflow alias and
-            action name.
-        kind: Optional filter: ``workflow``, ``action`` or ``agent``.
-        defend_technique: Optional MITRE D3FEND technique ID such as
-            ``D3-NI``. Also matches the techniques below it in the D3FEND tree.
-        defend_tactic: Optional D3FEND tactic such as ``Isolate`` or ``Evict``.
-        revertible: Optional filter. True lists the response actions that have
-            a revert, false the ones that have none.
-        sort_by: Sort field. Default: name.
-        descending: Sort descending. Default: false.
-        limit: Page size.
-        cursor: Cursor from a previous page.
-
-    Returns a page of response actions with ``id``, ``ref``, ``kind``, ``title``,
-    ``workflow_id``, ``action_name`` or ``agent`` (an agent preset's slug, with
-    its ``prompt``), default ``args``, ``classification`` (``defend``
-    techniques, each with ``id``, ``name``, ``tactic`` and ``url``), ``revert``
-    and ``check`` (each the ``workflow_id`` or ``action_name`` it calls with
-    its ``args``, or the ``agent`` it runs with its ``prompt``, or null),
-    ``revertible`` and ``task_count``.
+    Each has exactly one of `workflow_id`, `action_name` or `agent` (an agent
+    preset's slug, with its `prompt`), and default `args`. `revert` and
+    `check` are what undoes or checks a run, or null. Requires `case:read`.
     """
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         async with ResponseActionsService.with_session(role=role) as svc:
-            return await svc.list_response_actions(
-                page=PageParams(
-                    limit=_normalize_limit(
-                        limit,
-                        default=config.TRACECAT__LIMIT_DEFAULT,
-                        max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
-                    ),
-                    cursor=cursor,
-                ),
+            page = await svc.list_response_actions(
+                page=_case_config_page_params(limit, cursor),
                 search=search,
                 kind=ResponseActionKind(kind) if kind else None,
                 defend_technique=defend_technique.strip().upper()
@@ -10325,96 +10609,87 @@ async def list_response_actions(
                 sort_by=ResponseActionSortBy(sort_by),
                 descending=descending,
             )
+            return _case_config_page(_ResponseAction, page)
     except ToolError:
         raise
-    except (ValueError, PaginationError, TracecatValidationError) as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to list response actions", error_type=type(e).__name__)
-        raise ToolError(f"Failed to list response actions: {e}") from None
+        raise _response_action_tool_error(e, "list response actions") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ADDITIVE)
 async def create_response_action(
     workspace_id: uuid.UUID,
     workflow_id: MCPWorkflowUUID | None = None,
-    action_name: str | None = None,
-    args: dict[str, Any] | None = None,
-    icon: str | None = None,
-    icon_color: str | None = None,
-    title: str | None = None,
-    description: str | None = None,
-    classification: ResponseActionClassification | None = None,
-    ref: str | None = None,
-    revert: ResponseActionCall | None = None,
-    check: ResponseActionCall | None = None,
-    agent: str | None = None,
-    prompt: str | None = None,
-) -> ResponseActionRead:
-    """Add a workflow, registry action or agent to the workspace's response actions.
+    action_name: Annotated[
+        str | None,
+        Field(
+            description="Registry action (UDF or template) such as "
+            "`tools.slack.post_message`."
+        ),
+    ] = None,
+    args: Annotated[
+        dict[str, Any] | None, Field(description=_RESPONSE_ACTION_ARGS_DESCRIPTION)
+    ] = None,
+    icon: Annotated[
+        str | None, Field(description=_RESPONSE_ACTION_ICON_DESCRIPTION)
+    ] = None,
+    icon_color: Annotated[
+        str | None, Field(description=_RESPONSE_ACTION_ICON_COLOR_DESCRIPTION)
+    ] = None,
+    title: Annotated[
+        str | None,
+        Field(description="Defaults to the workflow's or action's title."),
+    ] = None,
+    description: Annotated[
+        str | None,
+        Field(description="Defaults to the workflow's or action's description."),
+    ] = None,
+    classification: Annotated[
+        _ResponseActionClassificationInput | None,
+        Field(description=_RESPONSE_ACTION_CLASSIFICATION_DESCRIPTION),
+    ] = None,
+    ref: Annotated[
+        str | None,
+        Field(
+            description=_RESPONSE_ACTION_REF_DESCRIPTION
+            + " Defaults to one built from the workflow's alias or the title."
+        ),
+    ] = None,
+    revert: Annotated[
+        _ResponseActionCallInput | None,
+        Field(description="What undoes a run. " + _RESPONSE_ACTION_CALL_DESCRIPTION),
+    ] = None,
+    check: Annotated[
+        _ResponseActionCallInput | None,
+        Field(
+            description="What checks a run, before it starts or after it "
+            "finished. " + _RESPONSE_ACTION_CALL_DESCRIPTION
+        ),
+    ] = None,
+    agent: Annotated[
+        str | None, Field(description=_RESPONSE_ACTION_AGENT_DESCRIPTION)
+    ] = None,
+    prompt: Annotated[
+        str | None, Field(description="What the agent is asked to do.")
+    ] = None,
+) -> _ResponseActionSummary:
+    """Add a workflow, registry action or agent to the workspace's response
+    actions, the only things case tasks and comment slash commands can run.
+    Returns a summary; `list_response_actions` returns it in full.
 
-    Only response actions can be attached to case tasks or run from comment
-    slash commands. Provide exactly one of ``workflow_id``, ``action_name``
-    or ``agent``.
+    Give exactly one of `workflow_id`, `action_name` or `agent`. An agent
+    needs a `prompt` and takes no `args`; a run starts a session of the
+    preset, returns `output` (its answer), `session_id`, `duration` and
+    `usage`, and pauses while a tool call waits for approval in the session.
 
-    An agent is an agent preset, which holds its instructions, skills, tools
-    and the tools that need approval. A run of it starts a session of the
-    agent with the ``prompt``, listed in the case's Agent sessions when a case
-    task started it. The run returns what ``ai.preset_agent`` returns in a
-    workflow: the agent's answer is in ``output``, next to ``session_id``,
-    ``duration`` and ``usage``. A tool call that needs approval pauses the run
-    until it is approved or denied in the session.
-
-    Args:
-        workspace_id: The workspace ID.
-        workflow_id: Workflow ID (short or full format) to add.
-        action_name: Registry action name to add, such as
-            ``tools.slack.post_message``. UDFs and templates both work.
-        args: Optional inputs the response action runs with. For an action
-            they are its arguments, and values may use
-            ``${{ TRIGGER.<field> }}`` to read the inputs given at run time.
-            For a workflow they are the base of its trigger payload.
-        icon: Optional custom icon for a workflow: ``lucide:<icon name>`` such
-            as ``lucide:shield-check``, or ``logo:<icon key>`` such as
-            ``logo:tools.slack``. Actions always use their registry icon,
-            and agents the agent icon.
-        icon_color: Optional hex color such as ``#ef4444`` for a ``lucide:`` icon.
-        title: Optional display title. Defaults to the title of the workflow or
-            registry action.
-        description: Optional description. Defaults to the description of the
-            workflow or registry action.
-        classification: Optional security framework IDs the response action
-            maps to, one list per framework, such as ``{"defend": ["D3-NI"]}``
-            for MITRE D3FEND techniques. Find IDs with
-            ``list_defend_techniques``.
-        ref: Optional slug that case types, case tasks and other tools name
-            the response action by, such as ``isolate_host``. Lowercase
-            letters, digits and underscores, starting with a letter. Defaults
-            to one built from the workflow's alias or the title.
-        revert: Optional workflow, registry action or agent that undoes a
-            run of this one: exactly one of ``workflow_id`` or
-            ``action_name`` plus ``args``, or ``agent`` plus ``prompt``. The
-            args or the prompt may read the run being reverted:
-            ``${{ TRIGGER.<field> }}`` is what it was started with and
-            ``${{ RUN.result.<field> }}`` what it returned. For an action
-            they are its arguments; for a workflow its trigger inputs, which
-            default to the reverted run's inputs. A run of an agent returns
-            its answer in ``${{ RUN.result.output }}``.
-        check: Optional workflow, registry action or agent that checks a run
-            of this one, before it starts or after it finished, such as one
-            that looks the target up: exactly one of ``workflow_id`` or
-            ``action_name`` plus ``args``, or ``agent`` plus ``prompt``. The
-            args or the prompt may read the inputs of the run from
-            ``${{ TRIGGER.<field> }}`` and what a finished run returned from
-            ``${{ RUN.result.<field> }}``. ``RUN.result`` is empty in a check
-            before the run, so fall back to the inputs:
-            ``${{ RUN.result.snapshot_id || TRIGGER.snapshot_id }}``.
-        agent: Slug of the agent preset to add, from ``list_agent_presets``.
-            Requires ``prompt`` and takes no ``args``.
-        prompt: What the agent is asked to do. It may read the inputs given
-            at run time, such as ``${{ TRIGGER.host }}``.
-
-    Returns JSON with the created response action.
+    `args` values and `prompt` may read the inputs given at run time as
+    `${{ TRIGGER.<field> }}`. In `revert` and `check`, `TRIGGER` is what the
+    run was started with and `${{ RUN.result.<field> }}` what it returned (an
+    agent's answer is `RUN.result.output`). `RUN.result` is empty in a check
+    before the run, so fall back:
+    `${{ RUN.result.snapshot_id || TRIGGER.snapshot_id }}`. A revert or check
+    workflow without `args` starts with the run's inputs. Requires
+    `workflow:update`.
     """
 
     try:
@@ -10429,102 +10704,100 @@ async def create_response_action(
             icon_color=icon_color,
             title=title,
             description=description,
-            classification=classification,
+            classification=_response_action_classification(classification),
             ref=ref,
-            revert=revert,
-            check=check,
+            revert=_response_action_call(revert),
+            check=_response_action_call(check),
         )
         async with ResponseActionsService.with_session(role=role) as svc:
             response_action = await svc.create_response_action(params)
-            return (await svc.to_read([response_action]))[0]
+            return _case_config_payload(
+                _ResponseActionSummary, (await svc.to_read([response_action]))[0]
+            )
     except ToolError:
         raise
-    except (
-        ValueError,
-        TracecatValidationError,
-        TracecatNotFoundError,
-        TracecatConflictError,
-    ) as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to create response action", error_type=type(e).__name__)
-        raise ToolError(f"Failed to create response action: {e}") from None
+        raise _response_action_tool_error(e, "create response action") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def update_response_action(
     workspace_id: uuid.UUID,
-    response_action_id: uuid.UUID | str,
-    args: dict[str, Any] | None = None,
-    icon: str | None = None,
-    icon_color: str | None = None,
+    response_action_id: Annotated[
+        str, Field(description=_RESPONSE_ACTION_ID_DESCRIPTION)
+    ],
+    args: Annotated[
+        dict[str, Any] | None,
+        Field(description=_RESPONSE_ACTION_ARGS_DESCRIPTION + " `{}` clears them."),
+    ] = None,
+    icon: Annotated[
+        str | None, Field(description=_RESPONSE_ACTION_ICON_DESCRIPTION)
+    ] = None,
+    icon_color: Annotated[
+        str | None, Field(description=_RESPONSE_ACTION_ICON_COLOR_DESCRIPTION)
+    ] = None,
     title: str | None = None,
     description: str | None = None,
-    classification: ResponseActionClassification | None = None,
-    ref: str | None = None,
-    revert: ResponseActionCall | None = None,
-    check: ResponseActionCall | None = None,
-    remove_revert: bool = False,
-    remove_check: bool = False,
-    agent: str | None = None,
-    prompt: str | None = None,
-) -> ResponseActionRead:
-    """Update a response action's ref, title, description, default arguments,
-    agent, prompt, icon, security framework classification, revert or check.
+    classification: Annotated[
+        _ResponseActionClassificationInput | None,
+        Field(
+            description=_RESPONSE_ACTION_CLASSIFICATION_DESCRIPTION
+            + " Each framework given replaces its list; `[]` clears it."
+        ),
+    ] = None,
+    ref: Annotated[
+        str | None, Field(description=_RESPONSE_ACTION_REF_DESCRIPTION)
+    ] = None,
+    revert: Annotated[
+        _ResponseActionCallInput | None,
+        Field(
+            description="Replaces what undoes a run. "
+            + _RESPONSE_ACTION_CALL_DESCRIPTION
+        ),
+    ] = None,
+    check: Annotated[
+        _ResponseActionCallInput | None,
+        Field(
+            description="Replaces what checks a run. "
+            + _RESPONSE_ACTION_CALL_DESCRIPTION
+        ),
+    ] = None,
+    remove_revert: Annotated[
+        bool, Field(description="Not allowed with `revert`.")
+    ] = False,
+    remove_check: Annotated[
+        bool, Field(description="Not allowed with `check`.")
+    ] = False,
+    agent: Annotated[
+        str | None,
+        Field(
+            description=_RESPONSE_ACTION_AGENT_DESCRIPTION
+            + " Only for one that runs an agent."
+        ),
+    ] = None,
+    prompt: Annotated[
+        str | None, Field(description="Only for one that runs an agent.")
+    ] = None,
+) -> _ResponseActionSummary:
+    """Update a response action; omitted fields keep their value. Returns a
+    summary; `list_response_actions` returns it in full.
 
-    Fields left out keep their current value. Changing the ref fails while a
-    case type or case task uses the response action.
-
-    Args:
-        workspace_id: The workspace ID.
-        response_action_id: Ref or ID of the response action, from
-            ``list_response_actions``.
-        args: New inputs: an action's arguments, or the base of a workflow's
-            trigger payload. Pass an empty
-            object to clear them. Omit to keep the current arguments.
-        icon: Custom icon for a workflow: ``lucide:<icon name>`` or
-            ``logo:<icon key>``. Pass an empty string to remove it. Omit to
-            keep the current icon.
-        icon_color: Hex color such as ``#ef4444`` for a ``lucide:`` icon. Pass
-            an empty string to remove it. Omit to keep the current color.
-        title: Display title. Pass an empty string to restore the title of the
-            workflow or registry action. Omit to keep the current title.
-        description: Description. Pass an empty string to restore the default.
-            Omit to keep the current description.
-        classification: Security framework IDs, one list per framework, such
-            as ``{"defend": ["D3-NI"]}`` for MITRE D3FEND techniques. Each
-            framework that is set replaces its current list; pass an empty
-            list to clear it. Omit to keep the current classification.
-        ref: New slug that case types, case tasks and other tools name the
-            response action by. Omit to keep the current ref.
-        revert: Workflow, registry action or agent that undoes a run of this
-            one: exactly one of ``workflow_id`` or ``action_name`` plus
-            ``args``, or ``agent`` plus ``prompt``, that may read
-            ``${{ TRIGGER.<field> }}`` and ``${{ RUN.result.<field> }}``.
-            Replaces the current one as a whole. Omit to keep the current one.
-        check: Workflow, registry action or agent that checks a run of this
-            one, before it starts or after it finished: exactly one of
-            ``workflow_id`` or ``action_name`` plus ``args``, or ``agent``
-            plus ``prompt``, that may read ``${{ TRIGGER.<field> }}`` and
-            ``${{ RUN.result.<field> }}``, which is empty in a check before
-            the run. Replaces the current one as a whole. Omit to keep the
-            current one.
-        remove_revert: True removes the revert. Not allowed with ``revert``.
-        remove_check: True removes the check. Not allowed with
-            ``check``.
-        agent: Slug of another agent preset to run, for a response action
-            that runs an agent. Omit to keep the current agent.
-        prompt: New prompt, for a response action that runs an agent. Omit to
-            keep the current prompt.
-
-    Returns JSON with the updated response action.
+    An empty string clears `title`, `description`, `icon` or `icon_color`
+    (title and description fall back to the workflow's or action's own).
+    Changing `ref` fails while a case type or case task uses the response
+    action. See `create_response_action` for the `TRIGGER` and `RUN.result`
+    expressions `args`, `prompt`, `revert` and `check` may hold. Requires
+    `workflow:update`.
     """
 
     try:
         if (remove_revert and revert is not None) or (
             remove_check and check is not None
         ):
-            raise ToolError("Set a revert or check, or remove it, not both")
+            raise ToolError(
+                "Pass either revert or remove_revert=True, and either check or "
+                "remove_check=True, not both of a pair"
+            )
         _, role = await _resolve_workspace_role(workspace_id)
         async with ResponseActionsService.with_session(role=role) as svc:
             update: dict[str, Any] = {}
@@ -10539,13 +10812,15 @@ async def update_response_action(
             if icon_color is not None:
                 update["icon_color"] = icon_color or None
             if classification is not None:
-                update["classification"] = classification
+                update["classification"] = _response_action_classification(
+                    classification
+                )
             if ref is not None:
                 update["ref"] = ref
             if revert is not None or remove_revert:
-                update["revert"] = revert
+                update["revert"] = _response_action_call(revert)
             if check is not None or remove_check:
-                update["check"] = check
+                update["check"] = _response_action_call(check)
             if agent is not None:
                 update["agent"] = agent
             if prompt is not None:
@@ -10553,58 +10828,54 @@ async def update_response_action(
             response_action = await svc.update_response_action(
                 response_action_id, ResponseActionUpdate(**update)
             )
-            return (await svc.to_read([response_action]))[0]
+            return _case_config_payload(
+                _ResponseActionSummary, (await svc.to_read([response_action]))[0]
+            )
     except ToolError:
         raise
-    except (
-        ValueError,
-        TracecatValidationError,
-        TracecatNotFoundError,
-        TracecatConflictError,
-    ) as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to update response action", error_type=type(e).__name__)
-        raise ToolError(f"Failed to update response action: {e}") from None
+        raise _response_action_tool_error(e, "update response action") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_EXECUTES)
 async def check_response_action_run(
     workspace_id: uuid.UUID,
-    response_action_id: uuid.UUID | str,
-    inputs: dict[str, Any] | None = None,
-    case_task_id: uuid.UUID | None = None,
-    execution_id: str | None = None,
+    response_action_id: Annotated[
+        str,
+        Field(description=_RESPONSE_ACTION_ID_DESCRIPTION + " It must have a `check`."),
+    ],
+    inputs: Annotated[
+        dict[str, Any] | None,
+        Field(
+            description="Inputs the run would start with. Not allowed with "
+            "`execution_id`."
+        ),
+    ] = None,
+    case_task_id: Annotated[
+        uuid.UUID | None,
+        Field(
+            description="Case task the run would be for: its saved inputs "
+            "apply and the check is listed under it. Not allowed with "
+            "`execution_id`."
+        ),
+    ] = None,
+    execution_id: Annotated[
+        str | None,
+        Field(
+            description="Completed run of this response action to check; not "
+            "a revert or check run."
+        ),
+    ] = None,
 ) -> WorkflowRunStartedResponse:
-    """Check a run of a response action by running its check.
+    """Run a response action's `check` workflow, action or agent, before a
+    run or after one finished.
 
-    The check is the workflow, action or agent the response action names as
-    its ``check``, such as a check that the target exists. Its ``args`` or
-    ``prompt`` read the inputs of the run from ``TRIGGER`` and what a finished
-    run returned from ``RUN.result``. Read what the check found from its
-    execution. A check is advisory: a later run is not bound to what it saw.
-
-    Without ``execution_id`` the check runs before a run: ``TRIGGER`` is the
-    inputs the run would start with, ``RUN.result`` is empty, and the run
-    itself is not started. With ``execution_id`` the check runs after that
-    completed run: ``TRIGGER`` is the inputs it started with and
-    ``RUN.result`` is what it returned.
-
-    Args:
-        workspace_id: The workspace ID.
-        response_action_id: Ref or ID of the response action, from
-            ``list_response_actions``. It must have a ``check``.
-        inputs: Inputs the run would start with. Not allowed with
-            ``execution_id``.
-        case_task_id: Optional case task the run would be for. Its saved
-            inputs apply and the check is listed under it. Not allowed with
-            ``execution_id``.
-        execution_id: Optional completed run of this response action to
-            check. A revert or a check cannot be checked. The check is listed
-            under the case task the run was started from.
-
-    Returns JSON with the workflow ID and execution ID of the check run, and
-    ``agent_session_id`` when the check is an agent.
+    Without `execution_id` it checks before a run: `TRIGGER` is the inputs
+    the run would start with, `RUN.result` is empty, and the run itself is not
+    started. With `execution_id` it checks that run: `TRIGGER` is the inputs
+    it started with and `RUN.result` what it returned. Read the finding with
+    `get_workflow_execution`. A check is advisory: a later run is not bound
+    to what it saw. Requires `workflow:execute`.
     """
 
     try:
@@ -10630,41 +10901,30 @@ async def check_response_action_run(
             )
     except ToolError:
         raise
-    except (
-        ValueError,
-        TracecatValidationError,
-        TracecatNotFoundError,
-        TracecatConflictError,
-    ) as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to check response action run", error_type=type(e).__name__)
-        raise ToolError(f"Failed to check response action run: {e}") from None
+        raise _response_action_tool_error(e, "check response action run") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_EXECUTES)
 async def revert_response_action_run(
     workspace_id: uuid.UUID,
-    execution_id: str,
+    execution_id: Annotated[
+        str,
+        Field(
+            description="Run to revert, from `list_workflow_executions` or "
+            "`run_case_task`; not itself a revert or check run."
+        ),
+    ],
 ) -> WorkflowRunStartedResponse:
-    """Revert a completed run of a response action by running its revert.
+    """Undo a completed run of a response action by running its `revert`
+    workflow, action or agent.
 
-    The revert is the workflow, action or agent the response action names as
-    its ``revert``. Its ``args`` or ``prompt`` read the run: ``TRIGGER`` is what the run was
-    started with and ``RUN.result`` is what it returned. A revert workflow
-    without args starts with the run's inputs. A run started from a case task is reverted on that
-    task. A run can be reverted once; a revert that failed can be retried.
-
-    Args:
-        workspace_id: The workspace ID.
-        execution_id: Execution ID of the run to revert, from
-            ``list_workflow_executions`` or ``run_case_task``. Its response
-            action must have a revert (``revertible`` in
-            ``list_response_actions``), and the run must not itself be a
-            revert or a check.
-
-    Returns JSON with the workflow ID and execution ID of the revert run, and
-    ``agent_session_id`` when the revert is an agent.
+    The response action must be `revertible` (see `list_response_actions`).
+    In the revert, `TRIGGER` is what the run was started with and
+    `RUN.result` what it returned; a revert workflow without args starts with
+    the run's inputs. A run started from a case task is reverted on that
+    task. A run can be reverted once; a failed revert can be retried.
+    Requires `workflow:execute`.
     """
 
     try:
@@ -10681,48 +10941,39 @@ async def revert_response_action_run(
             )
     except ToolError:
         raise
-    except (
-        ValueError,
-        TracecatValidationError,
-        TracecatNotFoundError,
-        TracecatConflictError,
-    ) as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error(
-            "Failed to revert response action run", error_type=type(e).__name__
-        )
-        raise ToolError(f"Failed to revert response action run: {e}") from None
+        raise _response_action_tool_error(e, "revert response action run") from e
 
 
-@mcp.tool()
+class _DefendCatalog(_CaseConfigModel):
+    version: str
+    techniques: list[_DefendTechnique]
+
+
+@mcp.tool(annotations=_READ_ONLY)
 async def list_defend_techniques(
     workspace_id: uuid.UUID,
     tactic: DefendTactic | None = None,
-    search: str | None = None,
-) -> DefendCatalogRead:
-    """List MITRE D3FEND techniques for tagging response actions.
+    search: Annotated[
+        str | None,
+        Field(description="Text matched against technique ID and name."),
+    ] = None,
+) -> _DefendCatalog:
+    """List MITRE D3FEND techniques, in matrix order, to classify response
+    actions with.
 
-    Reads the D3FEND catalog bundled with Tracecat, so no network access is
-    needed. Use the IDs with ``create_response_action``,
-    ``update_response_action`` and the ``list_response_actions`` filters.
-
-    Args:
-        workspace_id: The workspace ID.
-        tactic: Optional D3FEND tactic: ``Model``, ``Harden``, ``Detect``,
-            ``Isolate``, ``Deceive``, ``Evict`` or ``Restore``.
-        search: Optional text matched against technique ID and name.
-
-    Returns JSON with the catalog ``version`` and ``techniques`` in D3FEND
-    matrix order, each with ``id``, ``name``, ``tactic``, ``parent_id`` and
-    ``url``.
+    Reads the catalog bundled with Tracecat (no network access). Use the IDs
+    in `create_response_action`, `update_response_action` and the
+    `list_response_actions` filters. Requires `case:read`.
     """
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         if not has_scope(role.scopes or frozenset(), "case:read"):
             raise ToolError("Missing required scope: case:read")
-        return list_defend(tactic=tactic, search=search)
+        return _case_config_payload(
+            _DefendCatalog, list_defend(tactic=tactic, search=search)
+        )
     except ToolError:
         raise
     except ValueError as e:
@@ -10737,16 +10988,44 @@ async def list_defend_techniques(
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool()
+def _case_config_tool_error(e: Exception, action: str) -> ToolError:
+    match e:
+        case ScopeDeniedError():
+            return ToolError(f"Missing required scope: {', '.join(e.required_scopes)}")
+        case (
+            NoResultFound()
+            | TracecatNotFoundError()
+            | TracecatValidationError()
+            | TracecatConflictError()
+            | ValueError()
+        ):
+            return ToolError(str(e))
+        case _:
+            logger.error(f"Failed to {action}", error_type=type(e).__name__)
+            return ToolError(f"Failed to {action}: {e}")
+
+
+def _case_tag_not_found(tag_id: str) -> ToolError:
+    return ToolError(
+        f"Case tag {tag_id!r} not found. Pass an `id` or `ref` from `list_case_tags`."
+    )
+
+
+_CASE_TAG_ID_DESCRIPTION = "Tag `id` or `ref` from `list_case_tags`."
+_CASE_TAG_IDENTIFIER_DESCRIPTION = (
+    "Tag `id`, `ref` or name from `list_case_tags`; a name is matched by its slug."
+)
+_CASE_TAG_COLOR_DESCRIPTION = "Hex color such as `#ff0000`."
+
+
+@mcp.tool(annotations=_READ_ONLY)
 async def list_case_tags(
     workspace_id: uuid.UUID,
     limit: int = config.TRACECAT__LIMIT_DEFAULT,
     cursor: str | None = None,
 ) -> MCPPaginatedResponse[CaseTagRead]:
-    """List case tag definitions in a workspace.
-
-    Returns a JSON array of tag objects with `id`, `name`, `ref`, and `color`.
-    """
+    """List the workspace's case tag definitions; use `list_tags_for_case`
+    for the tags on one case."""
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -10763,58 +11042,40 @@ async def list_case_tags(
                 cursor=cursor,
             )
             return page
-    except ValueError as e:
-        raise ToolError(str(e)) from e
+    except ToolError:
+        raise
     except Exception as e:
-        logger.error("Failed to list case tags", error=str(e))
-        raise ToolError(f"Failed to list case tags: {e}") from None
+        raise _case_config_tool_error(e, "list case tags") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ADDITIVE)
 async def create_case_tag(
     workspace_id: uuid.UUID,
     name: str,
-    color: str | None = None,
+    color: Annotated[str | None, Field(description=_CASE_TAG_COLOR_DESCRIPTION)] = None,
 ) -> CaseTagRead:
-    """Create a case tag definition.
-
-    Args:
-        workspace_id: The workspace ID.
-        name: Tag display name.
-        color: Optional hex color string such as `"#ff0000"`.
-
-    Returns JSON with the created tag's `id`, `name`, `ref`, and `color`.
-    """
+    """Create a case tag definition, to attach to cases with `add_case_tag`."""
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         async with CaseTagsService.with_session(role=role) as svc:
             tag = await svc.create_tag(TagCreate(name=name, color=color))
             return _case_tag_payload(tag)
-    except ValueError as e:
-        raise ToolError(str(e)) from e
+    except ToolError:
+        raise
     except Exception as e:
-        logger.error("Failed to create case tag", error=str(e))
-        raise ToolError(f"Failed to create case tag: {e}") from None
+        raise _case_config_tool_error(e, "create case tag") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def update_case_tag(
     workspace_id: uuid.UUID,
-    tag_id: str,
+    tag_id: Annotated[str, Field(description=_CASE_TAG_ID_DESCRIPTION)],
     name: str | None = None,
-    color: str | None = None,
+    color: Annotated[str | None, Field(description=_CASE_TAG_COLOR_DESCRIPTION)] = None,
 ) -> CaseTagRead:
-    """Update a case tag definition.
-
-    Args:
-        workspace_id: The workspace ID.
-        tag_id: Case tag UUID or ref from `list_case_tags`.
-        name: Optional new tag name.
-        color: Optional new hex color string such as `"#ff0000"`.
-
-    Returns JSON with the updated tag's `id`, `name`, `ref`, and `color`.
-    """
+    """Rename or recolor a case tag definition; omitted fields keep their
+    value."""
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -10825,25 +11086,21 @@ async def update_case_tag(
                 _build_tag_update_params(name=name, color=color),
             )
             return _case_tag_payload(updated)
+    except ToolError:
+        raise
     except NoResultFound:
-        raise ToolError(f"Case tag {tag_id!r} not found") from None
-    except ValueError as e:
-        raise ToolError(str(e)) from e
+        raise _case_tag_not_found(tag_id) from None
     except Exception as e:
-        logger.error("Failed to update case tag", error=str(e))
-        raise ToolError(f"Failed to update case tag: {e}") from None
+        raise _case_config_tool_error(e, "update case tag") from e
 
 
-@mcp.tool()
-async def delete_case_tag(workspace_id: uuid.UUID, tag_id: str) -> MCPMessageResponse:
-    """Delete a case tag definition.
-
-    Args:
-        workspace_id: The workspace ID.
-        tag_id: Case tag UUID or ref from `list_case_tags`.
-
-    Returns a confirmation message.
-    """
+@mcp.tool(annotations=_DESTRUCTIVE)
+async def delete_case_tag(
+    workspace_id: uuid.UUID,
+    tag_id: Annotated[str, Field(description=_CASE_TAG_ID_DESCRIPTION)],
+) -> MCPMessageResponse:
+    """Delete a case tag definition, which also removes it from every case;
+    use `remove_case_tag` to take it off one case."""
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -10851,26 +11108,22 @@ async def delete_case_tag(workspace_id: uuid.UUID, tag_id: str) -> MCPMessageRes
             tag = await svc.get_tag_by_ref_or_id(tag_id)
             await svc.delete_tag(tag)
             return MCPMessageResponse(message=f"Case tag {tag_id} deleted successfully")
+    except ToolError:
+        raise
     except NoResultFound:
-        raise ToolError(f"Case tag {tag_id!r} not found") from None
-    except ValueError as e:
-        raise ToolError(str(e)) from e
+        raise _case_tag_not_found(tag_id) from None
     except Exception as e:
-        logger.error("Failed to delete case tag", error=str(e))
-        raise ToolError(f"Failed to delete case tag: {e}") from None
+        raise _case_config_tool_error(e, "delete case tag") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_tags_for_case(
     workspace_id: uuid.UUID,
     case_id: uuid.UUID,
     limit: int = config.TRACECAT__LIMIT_DEFAULT,
     cursor: str | None = None,
 ) -> MCPPaginatedResponse[CaseTagRead]:
-    """List tags attached to a case.
-
-    Returns a JSON array of tag objects with `id`, `name`, `ref`, and `color`.
-    """
+    """List the tags attached to one case."""
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -10888,31 +11141,21 @@ async def list_tags_for_case(
                 filters={"case_id": case_id},
             )
             return page
-    except ValueError as e:
-        raise ToolError(str(e)) from e
+    except ToolError:
+        raise
     except Exception as e:
-        logger.error("Failed to list case tags for case", error=str(e))
-        raise ToolError(f"Failed to list case tags for case: {e}") from None
+        raise _case_config_tool_error(e, "list case tags for case") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def add_case_tag(
     workspace_id: uuid.UUID,
     case_id: uuid.UUID,
-    tag_identifier: str,
+    tag_identifier: Annotated[str, Field(description=_CASE_TAG_IDENTIFIER_DESCRIPTION)],
 ) -> CaseTagRead:
-    """Attach a case tag to a case.
-
-    Args:
-        workspace_id: The workspace ID.
-        case_id: Case UUID.
-        tag_identifier: Case tag UUID, ref, or free-form name that resolves to an
-            existing tag definition. Resolution order is UUID, then exact ref, then
-            slugified free-form name. Create the tag first with `create_case_tag`
-            if needed.
-
-    Returns JSON for the added tag with `id`, `name`, `ref`, and `color`.
-    """
+    """Attach an existing case tag to a case; create it first with
+    `create_case_tag` if needed. Adding a tag the case already has changes
+    nothing."""
 
     try:
         case_id = _coerce_uuid_arg(case_id, "case_id")
@@ -10920,31 +11163,20 @@ async def add_case_tag(
         async with CaseTagsService.with_session(role=role) as svc:
             tag = await svc.add_case_tag(case_id, tag_identifier)
             return _case_tag_payload(tag)
-    except NoResultFound as e:
-        raise ToolError(str(e)) from e
-    except ValueError as e:
-        raise ToolError(str(e)) from e
+    except ToolError:
+        raise
     except Exception as e:
-        logger.error("Failed to add case tag", error=str(e))
-        raise ToolError(f"Failed to add case tag: {e}") from None
+        raise _case_config_tool_error(e, "add case tag") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_DESTRUCTIVE)
 async def remove_case_tag(
     workspace_id: uuid.UUID,
     case_id: uuid.UUID,
-    tag_identifier: str,
+    tag_identifier: Annotated[str, Field(description=_CASE_TAG_IDENTIFIER_DESCRIPTION)],
 ) -> MCPMessageResponse:
-    """Remove a case tag association from a case.
-
-    Args:
-        workspace_id: The workspace ID.
-        case_id: Case UUID.
-        tag_identifier: Case tag UUID, ref, or free-form name. Resolution order is
-            UUID, then exact ref, then slugified free-form name.
-
-    Returns a confirmation message.
-    """
+    """Take a tag off a case; the tag definition stays. Fails if the case
+    does not have the tag."""
 
     try:
         case_id = _coerce_uuid_arg(case_id, "case_id")
@@ -10954,34 +11186,36 @@ async def remove_case_tag(
             return MCPMessageResponse(
                 message=f"Case tag {tag_identifier} removed from case {case_id}"
             )
-    except (NoResultFound, TracecatNotFoundError) as e:
-        raise ToolError(str(e)) from e
-    except ValueError as e:
-        raise ToolError(str(e)) from e
+    except ToolError:
+        raise
     except Exception as e:
-        logger.error("Failed to remove case tag", error=str(e))
-        raise ToolError(f"Failed to remove case tag: {e}") from None
+        raise _case_config_tool_error(e, "remove case tag") from e
 
 
-@mcp.tool()
+_CASE_FIELD_OPTIONS_DESCRIPTION = (
+    "Allowed values, for `SELECT` and `MULTI_SELECT` only."
+)
+
+
+@mcp.tool(annotations=_READ_ONLY)
 async def list_case_fields(
     workspace_id: uuid.UUID,
     limit: int = config.TRACECAT__LIMIT_DEFAULT,
     cursor: str | None = None,
-) -> MCPPaginatedResponse[CaseFieldReadMinimal]:
-    """List case field definitions in a workspace.
+) -> MCPPaginatedResponse[_CaseFieldDefinition]:
+    """List the workspace's case field definitions, built-in (`reserved`) and
+    custom.
 
-    Returns a JSON array of field objects with `name` (the field name used by
-    `update_case_field` and case `fields`), `id` (alias of `name`),
-    `display_name`, `type`, `description`, `nullable`, `default`, `reserved`,
-    `options`, and optional `kind`.
+    `name` identifies a field in `update_case_field`, in a case's `fields`
+    and in a case type definition.
     """
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         async with CaseFieldsService.with_session(role=role) as svc:
+            fields = await svc.list_field_definitions()
             page = _paginate_items(
-                await svc.list_field_definitions(),
+                [_case_config_payload(_CaseFieldDefinition, field) for field in fields],
                 tool_name="list_case_fields",
                 limit=_normalize_limit(
                     limit,
@@ -10991,41 +11225,40 @@ async def list_case_fields(
                 cursor=cursor,
             )
             return page
-    except ValueError as e:
-        raise ToolError(str(e)) from e
+    except ToolError:
+        raise
     except Exception as e:
-        logger.error("Failed to list case fields", error=str(e))
-        raise ToolError(f"Failed to list case fields: {e}") from None
+        raise _case_config_tool_error(e, "list case fields") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ADDITIVE)
 async def create_case_field(
     workspace_id: uuid.UUID,
-    name: str,
-    type: str,
-    display_name: str | None = None,
-    kind: str | None = None,
-    options: list[str] | None = None,
+    name: Annotated[
+        str,
+        Field(
+            description="Column name and field identifier: letters, digits "
+            "and underscores, not starting with a digit."
+        ),
+    ],
+    type: SqlType,
+    display_name: Annotated[
+        str | None, Field(description="Defaults to `name`.")
+    ] = None,
+    kind: Annotated[
+        CaseFieldKind | None,
+        Field(
+            description="Create-only. `LONG_TEXT` needs type `TEXT`; `URL` "
+            "needs type `JSONB`."
+        ),
+    ] = None,
+    options: Annotated[
+        list[str] | None,
+        Field(description=_CASE_FIELD_OPTIONS_DESCRIPTION + " Required for them."),
+    ] = None,
 ) -> MCPMessageResponse:
-    """Create a case field definition.
-
-    Supports optional create-only `kind`: `LONG_TEXT` requires `type="TEXT"`
-    and `URL` requires `type="JSONB"`.
-
-    Args:
-        workspace_id: The workspace ID.
-        name: Field name / column id. Schema: string matching
-            `^[a-zA-Z_][a-zA-Z0-9_]*$`.
-        display_name: Optional human-readable field name. Defaults to `name`.
-        type: Uppercase SqlType value: TEXT, INTEGER, NUMERIC, DATE, BOOLEAN,
-            TIMESTAMPTZ, JSONB, SELECT, or MULTI_SELECT.
-        kind: Optional semantic kind. Valid values: LONG_TEXT and URL.
-            LONG_TEXT requires type TEXT. URL requires type JSONB.
-        options: Optional list of strings. Required for SELECT and
-            MULTI_SELECT, and invalid for all other field types.
-
-    Returns a confirmation message.
-    """
+    """Create a custom case field for every case in the workspace. Requires
+    `case:create`."""
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -11044,37 +11277,35 @@ async def create_case_field(
             return MCPMessageResponse(message=f"Case field {name} created successfully")
     except ToolError:
         raise
-    except ValueError as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to create case field", error=str(e))
-        raise ToolError(f"Failed to create case field: {e}") from None
+        raise _case_config_tool_error(e, "create case field") from e
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def update_case_field(
     workspace_id: uuid.UUID,
-    field_id: str,
-    name: str | None = None,
+    field_id: Annotated[
+        str, Field(description="Field `name` from `list_case_fields`.")
+    ],
+    name: Annotated[
+        str | None,
+        Field(description="New name; fails while a case type uses the field."),
+    ] = None,
     display_name: str | None = None,
-    type: str | None = None,
-    options: list[str] | None = None,
+    type: SqlType | None = None,
+    options: Annotated[
+        list[str] | None,
+        Field(
+            description=_CASE_FIELD_OPTIONS_DESCRIPTION
+            + " Replaces the current list; `[]` clears it."
+        ),
+    ] = None,
 ) -> MCPMessageResponse:
-    """Update a case field definition.
+    """Rename a custom case field or change its display name, type or
+    options; omitted fields keep their value.
 
-    Args:
-        workspace_id: The workspace ID.
-        field_id: Existing field `name` from `list_case_fields` (not a UUID).
-        name: Optional new field name. Schema: string matching
-            `^[a-zA-Z_][a-zA-Z0-9_]*$`.
-        display_name: Optional new human-readable field name.
-        type: Optional uppercase SqlType value: TEXT, INTEGER, NUMERIC, DATE,
-            BOOLEAN, TIMESTAMPTZ, JSONB, SELECT, or MULTI_SELECT.
-        options: Optional list of strings. For SELECT and MULTI_SELECT fields,
-            sets the available values (e.g. `["low","medium","high"]`); use
-            `[]` to clear them. Invalid for all other field types.
-
-    Returns a confirmation message.
+    Changing `type` converts the column for every case. `kind` cannot
+    be changed. Requires `case:update`.
     """
 
     try:
@@ -11097,11 +11328,8 @@ async def update_case_field(
             )
     except ToolError:
         raise
-    except ValueError as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to update case field", error=str(e))
-        raise ToolError(f"Failed to update case field: {e}") from None
+        raise _case_config_tool_error(e, "update case field") from e
 
 
 # ---------------------------------------------------------------------------
