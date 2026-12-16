@@ -1,7 +1,7 @@
 """add notification subscription
 
 Revision ID: b0d5ec50fda7
-Revises: c4e7a2d91b05
+Revises: d47282d4c0a0
 Create Date: 2026-12-11 00:00:00.000000
 
 Additive only: creates the notification_subscription table. The previous app
@@ -21,7 +21,7 @@ from tracecat.db.tenant_rls import (
 
 # revision identifiers, used by Alembic.
 revision: str = "b0d5ec50fda7"
-down_revision: str | None = "c4e7a2d91b05"
+down_revision: str | None = "d47282d4c0a0"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
