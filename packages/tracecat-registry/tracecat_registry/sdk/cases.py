@@ -75,6 +75,7 @@ class CasesClient:
         tags: list[str] | None | Unset = UNSET,
         fields: dict[str, Any] | None | Unset = UNSET,
         dropdown_values: list[types.CaseDropdownValueInput] | None | Unset = UNSET,
+        create_missing_tags: bool = False,
     ) -> types.CaseRead:
         """Create a new case.
 
@@ -88,6 +89,7 @@ class CasesClient:
             assignee_id: User ID to assign the case to.
             payload: Additional JSON payload.
             tags: List of tag names or IDs to attach.
+            create_missing_tags: Create any tags that don't already exist.
             fields: Custom field values.
             dropdown_values: Dropdown selections to set on the case.
 
@@ -109,6 +111,8 @@ class CasesClient:
             data["payload"] = payload
         if is_set(tags):
             data["tags"] = tags
+        if create_missing_tags:
+            data["create_missing_tags"] = create_missing_tags
         if is_set(fields):
             data["fields"] = fields
         if is_set(dropdown_values):

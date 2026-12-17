@@ -35774,6 +35774,13 @@ export const $NotificationResourceType = {
   description: "A kind of resource that users can subscribe to.",
 } as const
 
+export const $NotificationStatus = {
+  type: "string",
+  enum: ["inbox", "unread", "read", "archived", "all"],
+  title: "NotificationStatus",
+  description: "Which of a user's notifications to list.",
+} as const
+
 export const $NotificationUpdate = {
   properties: {
     read: {

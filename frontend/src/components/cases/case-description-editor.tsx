@@ -90,6 +90,7 @@ export function CaseDescriptionEditor({
       <SimpleEditor
         value={value}
         onChange={handleChange}
+        disableAutoLink
         onShortcutFallback={onBlur}
         showToolbar={isEditorActive}
         preserveToolbarSpace

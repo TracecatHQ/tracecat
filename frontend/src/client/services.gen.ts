@@ -12534,6 +12534,10 @@ export const notificationsSendMessage = (
  * @param data.workspaceId Only this workspace
  * @param data.unreadOnly
  * @param data.archived List archived items instead
+ * @param data.status Which items to list; replaces unread_only and archived
+ * @param data.type Only this notification type
+ * @param data.resourceType Only items about this kind of resource
+ * @param data.resourceId Only items about this resource
  * @param data.limit
  * @param data.cursor Continuation cursor
  * @returns CursorPaginatedResponse_NotificationRead_ Successful Response
@@ -12549,6 +12553,10 @@ export const notificationsListNotifications = (
       workspace_id: data.workspaceId,
       unread_only: data.unreadOnly,
       archived: data.archived,
+      status: data.status,
+      type: data.type,
+      resource_type: data.resourceType,
+      resource_id: data.resourceId,
       limit: data.limit,
       cursor: data.cursor,
     },

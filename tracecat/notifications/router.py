@@ -14,6 +14,10 @@ from tracecat import config
 from tracecat.auth.dependencies import OrgUserRole, WorkspaceActorRouteRole
 from tracecat.db.dependencies import AsyncDBSession
 from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
+from tracecat.notifications.enums import (
+    NotificationResourceType,
+    NotificationStatus,
+)
 from tracecat.notifications.schemas import (
     MessageCreate,
     MessageQueued,
@@ -48,6 +52,16 @@ async def list_notifications(
     workspace_id: uuid.UUID | None = Query(None, description="Only this workspace"),
     unread_only: bool = Query(False),
     archived: bool = Query(False, description="List archived items instead"),
+    status: NotificationStatus | None = Query(
+        None, description="Which items to list; replaces unread_only and archived"
+    ),
+    type: str | None = Query(None, description="Only this notification type"),
+    resource_type: NotificationResourceType | None = Query(
+        None, description="Only items about this kind of resource"
+    ),
+    resource_id: uuid.UUID | None = Query(
+        None, description="Only items about this resource"
+    ),
     limit: int = Query(
         config.TRACECAT__LIMIT_DEFAULT,
         ge=config.TRACECAT__LIMIT_MIN,
@@ -61,6 +75,10 @@ async def list_notifications(
         workspace_id=workspace_id,
         unread_only=unread_only,
         archived=archived,
+        status=status,
+        type_key=type,
+        resource_type=resource_type,
+        resource_id=resource_id,
     )
 
 
