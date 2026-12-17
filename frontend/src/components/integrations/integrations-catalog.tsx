@@ -477,7 +477,7 @@ export function IntegrationsCatalog() {
         {filteredVendors.length > 0 ? (
           <TooltipProvider delayDuration={250}>
             <ul
-              className="grid grid-cols-1 gap-x-6 gap-y-2 p-4 pb-10 md:grid-cols-2 lg:grid-cols-3 lg:px-6"
+              className="grid grid-cols-1 gap-x-8 gap-y-1.5 p-4 pb-10 lg:grid-cols-2 lg:px-6"
               aria-label="Integrations"
             >
               {filteredVendors.map((vendor) => (
@@ -621,13 +621,11 @@ function VendorTile({
       onClick={onOpen}
       aria-label={`Open ${vendor.name}`}
       className={cn(
-        "group flex w-full items-center gap-3.5 rounded-lg px-2.5 py-2.5 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+        "group flex w-full items-center gap-3 rounded-lg px-2.5 py-2.5 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
         selected && "bg-muted/60 ring-1 ring-inset ring-border"
       )}
     >
-      <span className="flex size-14 shrink-0 items-center justify-center rounded-xl border border-border/60 bg-background">
-        <VendorIcon vendor={vendor} className="size-7 rounded-sm" />
-      </span>
+      <VendorIcon vendor={vendor} className="size-10 shrink-0 rounded-lg" />
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="flex min-w-0 items-center gap-1.5">
           <span className="truncate text-sm font-medium text-foreground">
@@ -641,11 +639,6 @@ function VendorTile({
               Custom
             </Badge>
           ) : null}
-        </span>
-        <span className="mt-0.5 truncate text-xs text-muted-foreground">
-          {subtitle}
-        </span>
-        <span className="mt-1.5 flex flex-wrap items-center gap-1">
           {kinds.map((kind) => {
             const kindConnected = isKindConnected(vendor, kind)
             return (
@@ -653,7 +646,7 @@ function VendorTile({
                 key={kind}
                 variant="outline"
                 className={cn(
-                  "h-4 gap-1 px-1.5 text-[10px] font-normal",
+                  "h-4 shrink-0 gap-1 px-1.5 text-[10px] font-normal",
                   kindConnected
                     ? "border-emerald-500/40 text-foreground"
                     : "text-muted-foreground"
@@ -670,16 +663,19 @@ function VendorTile({
             )
           })}
         </span>
+        <span className="mt-0.5 truncate text-xs text-muted-foreground">
+          {subtitle}
+        </span>
       </span>
       <span className="shrink-0 pl-1">
         {connected ? (
           <Tooltip>
             <TooltipTrigger asChild>
               <span
-                className="flex size-9 items-center justify-center text-emerald-600 dark:text-emerald-400"
+                className="flex size-8 items-center justify-center text-emerald-600 dark:text-emerald-400"
                 aria-label="Connected"
               >
-                <Check className="size-5" />
+                <Check className="size-4" />
               </span>
             </TooltipTrigger>
             <TooltipContent side="left">
@@ -688,7 +684,7 @@ function VendorTile({
           </Tooltip>
         ) : (
           <span
-            className="flex size-9 items-center justify-center rounded-lg border border-border/80 bg-background text-muted-foreground transition-colors group-hover:border-foreground/30 group-hover:text-foreground"
+            className="flex size-8 items-center justify-center rounded-md border border-border/80 bg-background text-muted-foreground transition-colors group-hover:border-foreground/30 group-hover:text-foreground"
             aria-hidden="true"
           >
             <Plus className="size-4" />
