@@ -18896,9 +18896,17 @@ def _agent_usage_tool_error(exc: Exception, action: str) -> ToolError:
             return ToolError(
                 f"Missing required scope: {', '.join(exc.required_scopes)}"
             )
+        case ValidationError():
+            return ToolError(
+                "; ".join(
+                    f"{'.'.join(map(str, err['loc']))}: {err['msg']}"
+                    if err["loc"]
+                    else err["msg"]
+                    for err in exc.errors()
+                )
+            )
         case (
-            ValidationError()
-            | TracecatValidationError()
+            TracecatValidationError()
             | TracecatAuthorizationError()
             | TracecatNotFoundError()
             | ValueError()
