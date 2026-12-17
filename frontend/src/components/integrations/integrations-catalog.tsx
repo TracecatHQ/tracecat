@@ -477,7 +477,7 @@ export function IntegrationsCatalog() {
         {filteredVendors.length > 0 ? (
           <TooltipProvider delayDuration={250}>
             <ul
-              className="grid grid-cols-1 gap-x-8 gap-y-1.5 p-4 pb-10 lg:grid-cols-2 lg:px-6"
+              className="grid grid-cols-1 gap-x-10 gap-y-3 p-5 pb-10 lg:grid-cols-2 lg:px-7"
               aria-label="Integrations"
             >
               {filteredVendors.map((vendor) => (
@@ -621,11 +621,13 @@ function VendorTile({
       onClick={onOpen}
       aria-label={`Open ${vendor.name}`}
       className={cn(
-        "group flex w-full items-center gap-3 rounded-lg px-2.5 py-2.5 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+        "group flex w-full items-center gap-3.5 rounded-xl px-3 py-2.5 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
         selected && "bg-muted/60 ring-1 ring-inset ring-border"
       )}
     >
-      <VendorIcon vendor={vendor} className="size-10 shrink-0 rounded-lg" />
+      <span className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-border/60 bg-background">
+        <VendorIcon vendor={vendor} className="size-6 rounded-sm" />
+      </span>
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="flex min-w-0 items-center gap-1.5">
           <span className="truncate text-sm font-medium text-foreground">
@@ -663,11 +665,11 @@ function VendorTile({
             )
           })}
         </span>
-        <span className="mt-0.5 truncate text-xs text-muted-foreground">
+        <span className="mt-1 truncate text-xs text-muted-foreground">
           {subtitle}
         </span>
       </span>
-      <span className="shrink-0 pl-1">
+      <span className="shrink-0 pl-2">
         {connected ? (
           <Tooltip>
             <TooltipTrigger asChild>
@@ -684,7 +686,7 @@ function VendorTile({
           </Tooltip>
         ) : (
           <span
-            className="flex size-8 items-center justify-center rounded-md border border-border/80 bg-background text-muted-foreground transition-colors group-hover:border-foreground/30 group-hover:text-foreground"
+            className="flex size-8 items-center justify-center rounded-lg border border-border/70 bg-background text-muted-foreground transition-colors group-hover:border-foreground/30 group-hover:text-foreground"
             aria-hidden="true"
           >
             <Plus className="size-4" />
