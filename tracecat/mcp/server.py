@@ -2466,11 +2466,14 @@ not MCP tools.
    then `get_workflow_execution`. Use `get_execution_action_result` when a
    result is truncated. To iterate on later steps, use
    `rerun_workflow_execution` (`dry_run=true` first) or `lock_workflow_action`.
+   `validate_expression` checks one expression's syntax without a run.
 4. Ship: `publish_workflow`, then turn on a trigger. Triggers start the
    published version. Per workflow: `update_webhook`, `update_case_trigger`,
    `update_form`, or a `schedules` section in the YAML. Shared or event-driven
    (schedule, table row, object storage, case event; workflow or agent
    targets): `create_trigger`, then `create_trigger_binding`.
+5. Operate: `search_workflow_executions` finds runs across all workflows by
+   status and time. `list_workflow_versions` shows what was published.
 
 Expression rules that fail validation when broken:
 - Values are `${{ ... }}` over `TRIGGER`, `ACTIONS.<ref>.result`,
@@ -2484,11 +2487,13 @@ Expression rules that fail validation when broken:
 
 ## Work cases
 - Find and read: `search_cases` (filters, or a saved `view_id` from
-  `list_case_views`), then `get_case`.
+  `list_case_views`), then `get_case`. To count or summarize, call
+  `aggregate_cases` instead of paging through results.
 - Write: `create_case` and `update_case` set status, priority, severity,
   verdict, assignee, tags, dropdowns, and custom `fields` (names from
-  `list_case_fields`). `update_case` `tags` replaces every tag; use
-  `add_case_tag` / `remove_case_tag` for one. `case_type` (from
+  `list_case_fields`). `update_cases` applies one change to many cases;
+  `assignee_id` is a `user_id` from `list_workspace_members`. `update_case`
+  `tags` replaces every tag; use `add_case_tag` / `remove_case_tag` for one. `case_type` (from
   `list_case_types`) is set on create only.
 - Comments, tasks, attachments, linked table rows, sub-cases, and events have
   their own tools.
@@ -2512,10 +2517,12 @@ Expression rules that fail validation when broken:
   skills), then `run_agent_preset`. Never set `subagents[].preset_version`
   unless the user asks to pin. Skills always run their latest published
   version, so do not call `update_agent_preset` after `publish_skill`.
+  History is read-only: `list_agent_preset_versions`, `list_skill_versions`.
 - Skills: {_SKILL_FILE_WARNING}
 - Tables: `create_table`, `create_column`, `insert_table_rows` (`upsert` needs
   the unique index from `create_column_index`), `update_table_rows`,
-  `lookup_table_rows` (exact match), `search_table_rows` (text), `export_csv`
+  `lookup_table_rows` (exact match), `search_table_rows` (text),
+  `aggregate_table_rows` (counts and sums by group), `export_csv`
   (returns a download URL). Column types are uppercase. Keep table, column,
   and case field names under 63 characters.
 - Template actions: `prepare_template_file_upload`, then
@@ -3014,7 +3021,7 @@ to debug a run, and how to author triggers and agent presets.
 ## Choosing actions
 
 1. Prefer a `tools.<integration>.*` action. Search `list_actions` with one
-   short literal substring (`query="crowdstrike"`), follow `next_cursor` until
+   short literal substring (`search="crowdstrike"`), follow `next_cursor` until
    a fit appears or `has_more` is false, then read `get_action` for the schema
    and required secrets. If several integrations fit, show the user the
    candidates.
@@ -8271,8 +8278,13 @@ class MCPCaseSearchItem(BaseModel):
     rows: list[dict[str, Any]] = Field(default_factory=list)
     durations: list[dict[str, Any]] | None = Field(default=None)
     field_values: dict[str, Any] | None = Field(default=None)
-    payload: dict[str, Any] | None = Field(default=None)
-    search_match: dict[str, Any] | None = Field(default=None)
+    payload: dict[str, Any] | None = Field(
+        default=None, description="Arbitrary JSON stored on the case."
+    )
+    search_match: dict[str, Any] | None = Field(
+        default=None,
+        description="Keyword search only: `score`, `matched_columns`, `excerpts`.",
+    )
     is_exact_match: bool = Field(default=False)
     is_outside_filters: bool = Field(default=False)
 
@@ -9467,7 +9479,9 @@ class MCPCaseDetail(BaseModel):
     severity: str
     verdict: str | None = Field(default=None)
     assignee: MCPCaseUser | None = Field(default=None)
-    payload: dict[str, Any] | None = Field(default=None)
+    payload: dict[str, Any] | None = Field(
+        default=None, description="Arbitrary JSON stored on the case."
+    )
     fields: list[MCPCaseField] = Field(default_factory=list)
     tags: list[MCPCaseTag] = Field(default_factory=list)
     dropdown_values: list[MCPCaseDropdownValue] = Field(default_factory=list)
@@ -10133,8 +10147,11 @@ async def update_cases(
 
 
 class MCPAggregateResult(BaseModel):
-    # Keys are the caller's group and aggregation aliases.
-    groups: list[dict[str, Any]]
+    # Free-form: the keys are whatever the caller grouped and aggregated by.
+    groups: list[dict[str, Any]] = Field(
+        description="One object per group, keyed by each group field or alias "
+        "and each metric alias (default metric: `count`)."
+    )
     truncated: bool = Field(description="More groups exist than `limit` returned.")
 
 
