@@ -4393,11 +4393,12 @@ async def replace_agent_provider_key_binding_key(
             to block the organization's default credentials.
         org_id: Organization ID. Required for multi-organization connections.
     """
-    params = AgentProviderKeyBindingUpdate(key_id=key_id)
     return await _call_provider_key_service(
         org_id,
         "replace provider key binding key",
-        lambda service: service.replace_binding_key(binding_id, params),
+        lambda service: service.replace_binding_key(
+            binding_id, AgentProviderKeyBindingUpdate(key_id=key_id)
+        ),
     )
 
 
