@@ -143,6 +143,7 @@ from tracecat.agent.skill.schemas import (
     SkillValidationErrorDetail,
 )
 from tracecat.agent.skill.service import SkillService
+from tracecat.agent.skill.tags.service import SkillTagsService
 from tracecat.agent.stream.connector import AgentStream
 from tracecat.agent.stream.events import StreamDelta, StreamEnd, StreamError
 from tracecat.agent.subagents import AgentSubagentsConfig, AttachedSubagentRef
@@ -150,6 +151,7 @@ from tracecat.agent.tools import create_tool_from_registry
 from tracecat.audit.logger import AuditEventDetails, audit_log
 from tracecat.auth.types import Role
 from tracecat.authz.controls import check_scopes, has_scope
+from tracecat.authz.service import MembershipService
 from tracecat.build_info import AppVersionRead, get_app_version_info
 from tracecat.case_types.schemas import (
     CaseTypeCreate,
@@ -204,6 +206,7 @@ from tracecat.cases.event_schemas import (
 from tracecat.cases.events import CaseEventsService
 from tracecat.cases.replay import CaseStateService
 from tracecat.cases.schemas import (
+    CaseAggregateRequest,
     CaseBatchResponse,
     CaseCommentCreate,
     CaseCommentRead,
@@ -251,6 +254,7 @@ from tracecat.db.engine import get_async_session_context_manager
 from tracecat.db.models import (
     Action,
     CaseTask,
+    SkillTag,
     TableColumn,
     Workflow,
     WorkflowDefinition,
@@ -271,9 +275,13 @@ from tracecat.exceptions import (
     TracecatAuthorizationError,
     TracecatConflictError,
     TracecatCredentialsNotFoundError,
+    TracecatExpressionError,
     TracecatNotFoundError,
     TracecatValidationError,
 )
+from tracecat.expressions import patterns as expr_patterns
+from tracecat.expressions.functions import FUNCTION_MAPPING
+from tracecat.expressions.parser.core import parser as expr_parser
 from tracecat.forms.access import can_read_form_config
 from tracecat.forms.enums import FormStatus
 from tracecat.forms.exceptions import FormError
@@ -376,6 +384,7 @@ from tracecat.pagination import (
     PageParams,
     PaginationError,
 )
+from tracecat.query.aggregations import AggSpec, GroupBySpec
 from tracecat.redis.auth import create_redis_client
 from tracecat.redis.client import resolve_redis_url
 from tracecat.registry.actions.schemas import TemplateAction
@@ -429,6 +438,7 @@ from tracecat.tables.folders.service import TableFolderService
 from tracecat.tables.row_history import TableRowHistoryService
 from tracecat.tables.schema_events import TableSchemaEventsService
 from tracecat.tables.schemas import (
+    TableAggregateRequest,
     TableColumnCreate,
     TableColumnUpdate,
     TableCreate,
@@ -489,7 +499,12 @@ from tracecat.workflow.case_triggers.schemas import (
 from tracecat.workflow.case_triggers.service import CaseTriggersService
 from tracecat.workflow.events.activity import WorkflowActivityService
 from tracecat.workflow.executions.correlation import build_case_task_correlation_id
-from tracecat.workflow.executions.enums import WorkflowExecutionStatusLiteral
+from tracecat.workflow.executions.enums import (
+    WORKFLOW_RUN_EXCLUDED_WORKFLOW_TYPES,
+    ExecutionType,
+    TriggerType,
+    WorkflowExecutionStatusLiteral,
+)
 from tracecat.workflow.executions.rerun import WorkflowRerunPlan
 from tracecat.workflow.executions.schemas import (
     WorkflowExecutionEventCompact,
@@ -3961,6 +3976,177 @@ async def get_workflow(
         raise ToolError(f"Failed to get workflow: {e}") from None
 
 
+class MCPWorkflowVersionSummary(BaseModel):
+    version: int
+    created_at: datetime
+    is_current: bool = Field(description="The version that triggers run.")
+
+
+class MCPWorkflowVersion(MCPWorkflowVersionSummary):
+    definition: dict[str, Any] | None = Field(
+        default=None,
+        description="Published definition: title, entrypoint, actions, config, returns.",
+    )
+
+
+@mcp.tool(annotations=_READ_ONLY)
+async def list_workflow_versions(
+    workspace_id: uuid.UUID,
+    workflow_id: MCPWorkflowUUID,
+) -> list[MCPWorkflowVersionSummary]:
+    """List a workflow's published versions, newest first, all in one response.
+
+    Each publish adds a version. Read one with `get_workflow_version`;
+    `get_workflow` returns the unpublished draft. Requires `workflow:read`.
+    """
+
+    try:
+        wf_id = WorkflowUUID.new(workflow_id)
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "workflow:read")
+        async with WorkflowsManagementService.with_session(role=role) as svc:
+            workflow = await svc.get_workflow(wf_id)
+            if not workflow:
+                raise ToolError(_workflow_not_found_message(wf_id))
+            defn_service = WorkflowDefinitionsService(svc.session, role=role)
+            definitions = await defn_service.list_workflow_defitinions(
+                workflow_id=wf_id
+            )
+            return [
+                MCPWorkflowVersionSummary(
+                    version=definition.version,
+                    created_at=definition.created_at,
+                    is_current=definition.version == workflow.version,
+                )
+                for definition in sorted(
+                    definitions, key=lambda defn: defn.version, reverse=True
+                )
+            ]
+    except ToolError:
+        raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
+    except ValueError as e:
+        raise ToolError(str(e)) from e
+    except Exception as e:
+        logger.error("Failed to list workflow versions", error=str(e))
+        raise ToolError(f"Failed to list workflow versions: {e}") from None
+
+
+@mcp.tool(annotations=_READ_ONLY)
+async def get_workflow_version(
+    workspace_id: uuid.UUID,
+    workflow_id: MCPWorkflowUUID,
+    version: Annotated[
+        int, Field(ge=1, description="`version` from `list_workflow_versions`.")
+    ],
+) -> MCPWorkflowVersion:
+    """Read one published version of a workflow, to see what ran or compare
+    it with the draft from `get_workflow`. Read-only: it cannot be edited or
+    restored here. Requires `workflow:read`.
+    """
+
+    try:
+        wf_id = WorkflowUUID.new(workflow_id)
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "workflow:read")
+        async with WorkflowsManagementService.with_session(role=role) as svc:
+            workflow = await svc.get_workflow(wf_id)
+            if not workflow:
+                raise ToolError(_workflow_not_found_message(wf_id))
+            defn_service = WorkflowDefinitionsService(svc.session, role=role)
+            definition = await defn_service.get_definition_by_workflow_id(
+                wf_id, version=version, load_relationships=False
+            )
+            if definition is None:
+                raise ToolError(
+                    f"Workflow {wf_id} has no version {version}. Use "
+                    "list_workflow_versions to find versions."
+                )
+            return MCPWorkflowVersion(
+                version=definition.version,
+                created_at=definition.created_at,
+                is_current=definition.version == workflow.version,
+                definition=definition.content,
+            )
+    except ToolError:
+        raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
+    except ValueError as e:
+        raise ToolError(str(e)) from e
+    except Exception as e:
+        logger.error("Failed to get workflow version", error=str(e))
+        raise ToolError(f"Failed to get workflow version: {e}") from None
+
+
+class MCPExpressionError(BaseModel):
+    expression: str
+    message: str
+
+
+class MCPExpressionValidation(BaseModel):
+    is_valid: bool
+    errors: list[MCPExpressionError] = Field(default_factory=list)
+
+
+@mcp.tool(annotations=_READ_ONLY)
+async def validate_expression(
+    workspace_id: uuid.UUID,
+    expression: Annotated[
+        str,
+        Field(
+            description="A bare expression such as `ACTIONS.a.result.x`, or text "
+            "containing one or more `${{ ... }}` templates."
+        ),
+    ],
+) -> MCPExpressionValidation:
+    """Check the syntax of Tracecat expressions before putting them in a
+    workflow, and catch `FN.` calls to functions that do not exist.
+
+    Syntax only: it does not check that the referenced actions, secrets or
+    variables exist; `validate_workflow` does that for a whole draft.
+    Requires `workflow:read`.
+    """
+
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "workflow:read")
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
+
+    templates = [
+        match.group("expr")
+        for match in expr_patterns.TEMPLATE_STRING.finditer(expression)
+    ] or [expression.strip()]
+    errors: list[MCPExpressionError] = []
+    for template in templates:
+        if not template:
+            continue
+        try:
+            tree = expr_parser.parse(template)
+        except TracecatExpressionError as e:
+            # Lark appends every token it would have accepted; drop that list.
+            message = str(e).split("Expected one of", 1)[0].strip()
+            errors.append(MCPExpressionError(expression=template, message=message))
+            continue
+        if tree is None:
+            continue
+        for function in tree.find_data("function"):
+            fn_name = str(function.children[0]).removesuffix(".map")
+            if fn_name not in FUNCTION_MAPPING:
+                errors.append(
+                    MCPExpressionError(
+                        expression=template,
+                        message=f"Unknown function FN.{fn_name}",
+                    )
+                )
+    return MCPExpressionValidation(is_valid=not errors, errors=errors)
+
+
 def _action_index_entries(
     document: WorkflowEditDocument,
 ) -> list[WorkflowActionIndexEntry]:
@@ -4432,6 +4618,10 @@ async def list_workflows(
     search: Annotated[
         str | None, Field(description="Substring of the title or description.")
     ] = None,
+    tags: Annotated[
+        list[str] | None,
+        Field(description="Tag names from `list_workflow_tags`; matches any."),
+    ] = None,
     cursor: Annotated[
         str | None, Field(description="`next_cursor` from a previous call.")
     ] = None,
@@ -4449,6 +4639,7 @@ async def list_workflows(
         async with WorkflowsManagementService.with_session(role=role) as svc:
             page = await svc.list_workflows(
                 CursorPaginationParams(limit=limit, cursor=cursor),
+                tags=tags,
                 status=status,
                 search=search,
             )
@@ -5767,6 +5958,120 @@ async def list_workflow_executions(
     except Exception as e:
         logger.error("Failed to list workflow executions", error=str(e))
         raise ToolError(f"Failed to list workflow executions: {e}") from None
+
+
+class MCPWorkflowRunSummary(MCPExecutionSummary):
+    workflow_id: str | None = Field(
+        default=None, description="Short workflow ID, for `get_workflow`."
+    )
+
+
+@mcp.tool(annotations=_READ_ONLY)
+async def search_workflow_executions(
+    workspace_id: uuid.UUID,
+    workflow_id: Annotated[
+        MCPWorkflowUUID | None, Field(description="Only this workflow's runs.")
+    ] = None,
+    statuses: Annotated[
+        list[WorkflowExecutionStatusLiteral] | None,
+        Field(description="Only runs in any of these states."),
+    ] = None,
+    trigger_types: Annotated[
+        list[TriggerType] | None, Field(description="Only runs started this way.")
+    ] = None,
+    start_time_from: Annotated[
+        datetime | None, Field(description="ISO 8601; started at or after.")
+    ] = None,
+    start_time_to: Annotated[
+        datetime | None, Field(description="ISO 8601; started at or before.")
+    ] = None,
+    close_time_from: datetime | None = None,
+    close_time_to: datetime | None = None,
+    duration_gte_seconds: Annotated[int | None, Field(ge=0)] = None,
+    duration_lte_seconds: Annotated[int | None, Field(ge=0)] = None,
+    include_drafts: Annotated[
+        bool, Field(description="Also return draft (test) runs.")
+    ] = False,
+    limit: Annotated[int, Field(description="1-100.")] = 20,
+    cursor: Annotated[
+        str | None, Field(description="`next_cursor` of the previous page.")
+    ] = None,
+) -> MCPPaginatedResponse[MCPWorkflowRunSummary]:
+    """Search runs across every workflow in the workspace, newest first, e.g.
+    what failed in the last hour. Requires `workflow:read`.
+
+    Use `list_workflow_executions` for one workflow's full history. Pass an
+    item's `id` as `execution_id` to `get_workflow_execution` for the action
+    timeline and errors.
+    """
+
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "workflow:read")
+        if start_time_from and start_time_to and start_time_from > start_time_to:
+            raise ToolError("start_time_from must be before start_time_to")
+        if close_time_from and close_time_to and close_time_from > close_time_to:
+            raise ToolError("close_time_from must be before close_time_to")
+        if (
+            duration_gte_seconds is not None
+            and duration_lte_seconds is not None
+            and duration_gte_seconds > duration_lte_seconds
+        ):
+            raise ToolError("duration_gte_seconds must be <= duration_lte_seconds")
+        limit = _normalize_limit(limit, default=20, max_limit=100)
+
+        exec_service = await WorkflowExecutionsService.connect(role=role)
+        executions = await exec_service.list_executions_paginated(
+            pagination=CursorPaginationParams(limit=limit, cursor=cursor),
+            workflow_id=(
+                WorkflowUUID.new(workflow_id) if workflow_id is not None else None
+            ),
+            trigger_types=(
+                {TriggerType(trigger) for trigger in trigger_types}
+                if trigger_types
+                else None
+            ),
+            statuses=set(statuses) if statuses else None,
+            execution_types=None if include_drafts else {ExecutionType.PUBLISHED},
+            exclude_workflow_types=set(WORKFLOW_RUN_EXCLUDED_WORKFLOW_TYPES),
+            start_time_from=start_time_from,
+            start_time_to=start_time_to,
+            close_time_from=close_time_from,
+            close_time_to=close_time_to,
+            duration_gte_seconds=duration_gte_seconds,
+            duration_lte_seconds=duration_lte_seconds,
+        )
+        items: list[MCPWorkflowRunSummary] = []
+        for execution in executions.items:
+            try:
+                run_workflow_id = exec_id_to_parts(execution.id)[0].short()
+            except ValueError:
+                run_workflow_id = None
+            items.append(
+                MCPWorkflowRunSummary.model_validate(
+                    {
+                        **build_execution_summary(execution).model_dump(mode="json"),
+                        "workflow_id": run_workflow_id,
+                    }
+                )
+            )
+        return MCPPaginatedResponse[MCPWorkflowRunSummary](
+            items=items,
+            next_cursor=executions.next_cursor,
+            prev_cursor=executions.prev_cursor,
+            has_more=executions.has_more,
+            has_previous=executions.has_previous,
+        )
+    except ToolError:
+        raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
+    except ValueError as e:
+        raise ToolError(str(e)) from e
+    except Exception as e:
+        logger.error("Failed to search workflow executions", error=str(e))
+        raise ToolError(f"Failed to search workflow executions: {e}") from None
 
 
 class MCPWorkflowActivityItem(BaseModel):
@@ -9316,6 +9621,11 @@ def _case_tool_error(e: Exception, action: str) -> ToolError:
             return ToolError(f"Failed to {action}: {e}")
 
 
+def _service_tool_error(e: Exception, action: str) -> ToolError:
+    """Turn any service failure into an error the caller can act on."""
+    return _case_tool_error(e, action)
+
+
 def _case_not_found(case_id: uuid.UUID) -> ToolError:
     return ToolError(f"Case {case_id} not found. Pass a case `id` from search_cases.")
 
@@ -9395,6 +9705,46 @@ def _case_event_payload(event: CaseEventRead) -> MCPCaseEvent:
 
 def _case_batch_payload(result: CaseBatchResponse) -> MCPCaseBatchResult:
     return MCPCaseBatchResult.model_validate(result, from_attributes=True)
+
+
+def _case_update_params(
+    *,
+    summary: str | None = None,
+    description: str | None = None,
+    status: str | None = None,
+    priority: str | None = None,
+    severity: str | None = None,
+    verdict: str | None = None,
+    assignee_id: uuid.UUID | None = None,
+    fields: dict[str, Any] | None = None,
+    payload: dict[str, Any] | None = None,
+    dropdown_values: list[MCPCaseDropdownSelection] | None = None,
+) -> CaseUpdate:
+    """Build a case update from the arguments a tool call passed."""
+    # Untyped on purpose: only the arguments passed are forwarded, so
+    # CaseUpdate's unset fields stay unset.
+    update_kwargs: dict[str, Any] = {}
+    if summary is not None:
+        update_kwargs["summary"] = summary
+    if description is not None:
+        update_kwargs["description"] = description
+    if status is not None:
+        update_kwargs["status"] = CaseStatus(status)
+    if priority is not None:
+        update_kwargs["priority"] = CasePriority(priority)
+    if severity is not None:
+        update_kwargs["severity"] = CaseSeverity(severity)
+    if verdict is not None:
+        update_kwargs["verdict"] = None if verdict == "none" else CaseVerdict(verdict)
+    if assignee_id is not None:
+        update_kwargs["assignee_id"] = assignee_id
+    if fields is not None:
+        update_kwargs["fields"] = fields
+    if payload is not None:
+        update_kwargs["payload"] = payload
+    if dropdown_values is not None:
+        update_kwargs["dropdown_values"] = _case_dropdown_inputs(dropdown_values)
+    return CaseUpdate(**update_kwargs)
 
 
 def _validate_case_batch_ids(case_ids: list[uuid.UUID]) -> None:
@@ -9630,33 +9980,18 @@ async def update_case(
             assignee_id = _coerce_uuid_arg(assignee_id, "assignee_id")
         _, role = await _resolve_workspace_role(workspace_id)
 
-        # Untyped on purpose: only the arguments passed are forwarded, so
-        # CaseUpdate's unset fields stay unset.
-        update_kwargs: dict[str, Any] = {}
-        if summary is not None:
-            update_kwargs["summary"] = summary
-        if description is not None:
-            update_kwargs["description"] = description
-        if status is not None:
-            update_kwargs["status"] = CaseStatus(status)
-        if priority is not None:
-            update_kwargs["priority"] = CasePriority(priority)
-        if severity is not None:
-            update_kwargs["severity"] = CaseSeverity(severity)
-        if verdict is not None:
-            update_kwargs["verdict"] = (
-                None if verdict == "none" else CaseVerdict(verdict)
-            )
-        if assignee_id is not None:
-            update_kwargs["assignee_id"] = assignee_id
-        if fields is not None:
-            update_kwargs["fields"] = fields
-        if payload is not None:
-            update_kwargs["payload"] = payload
-        if dropdown_values is not None:
-            update_kwargs["dropdown_values"] = _case_dropdown_inputs(dropdown_values)
-
-        params = CaseUpdate(**update_kwargs)
+        params = _case_update_params(
+            summary=summary,
+            description=description,
+            status=status,
+            priority=priority,
+            severity=severity,
+            verdict=verdict,
+            assignee_id=assignee_id,
+            fields=fields,
+            payload=payload,
+            dropdown_values=dropdown_values,
+        )
 
         async with CasesService.with_session(role=role) as svc:
             case = await svc.get_case(case_id, for_update=True)
@@ -9738,6 +10073,219 @@ async def clear_case_parent(
             return _case_batch_payload(await svc.batch_clear_parent(parsed_ids))
     except Exception as e:
         raise _case_tool_error(e, "clear case parent") from e
+
+
+@mcp.tool(annotations=_IDEMPOTENT)
+async def update_cases(
+    workspace_id: uuid.UUID,
+    case_ids: Annotated[
+        list[uuid.UUID], Field(description="Cases to update (1-1000).")
+    ],
+    status: _CaseStatusArg | None = None,
+    priority: _CasePriorityArg | None = None,
+    severity: _CaseSeverityArg | None = None,
+    verdict: Annotated[
+        _CaseVerdictArg | Literal["none"] | None,
+        Field(description='"none" clears the verdict.'),
+    ] = None,
+    assignee_id: Annotated[
+        uuid.UUID | None, Field(description=_CASE_ASSIGNEE_DESCRIPTION)
+    ] = None,
+    fields: Annotated[
+        dict[str, Any] | None, Field(description=_CASE_FIELDS_DESCRIPTION)
+    ] = None,
+    dropdown_values: Annotated[
+        list[MCPCaseDropdownSelection] | None,
+        Field(description=_CASE_DROPDOWN_VALUES_DESCRIPTION),
+    ] = None,
+) -> MCPCaseBatchResult:
+    """Apply the same change to many cases at once, e.g. close or reassign
+    every case a search returned. Use update_case for one case, its summary,
+    description, payload or tags.
+
+    Needs `case:update`. Only the arguments passed change. Each case succeeds
+    or fails on its own; check `results[].error`. Closing or resolving a
+    parent also closes its open sub-cases unless the workspace turned that
+    off.
+    """
+
+    try:
+        parsed_ids = [_coerce_uuid_arg(case_id, "case_ids") for case_id in case_ids]
+        _validate_case_batch_ids(parsed_ids)
+        if assignee_id is not None:
+            assignee_id = _coerce_uuid_arg(assignee_id, "assignee_id")
+        params = _case_update_params(
+            status=status,
+            priority=priority,
+            severity=severity,
+            verdict=verdict,
+            assignee_id=assignee_id,
+            fields=fields,
+            dropdown_values=dropdown_values,
+        )
+        if not params.model_fields_set:
+            raise ToolError("Pass at least one field to change")
+        _, role = await _resolve_workspace_role(workspace_id)
+        async with CasesService.with_session(role=role) as svc:
+            return _case_batch_payload(await svc.batch_update_cases(parsed_ids, params))
+    except Exception as e:
+        raise _case_tool_error(e, "update cases") from e
+
+
+class MCPAggregateResult(BaseModel):
+    # Keys are the caller's group and aggregation aliases.
+    groups: list[dict[str, Any]]
+    truncated: bool = Field(description="More groups exist than `limit` returned.")
+
+
+_AGG_GROUP_BY_DESCRIPTION = (
+    "Up to 3 fields to split by; [] gives one total. `bucket` (hour, day, "
+    "week, month) is required for date/time fields, with an optional IANA "
+    "`timezone`. `alias` renames the output key."
+)
+_AGG_AGGS_DESCRIPTION = (
+    "Up to 8 metrics; default is a row count. `field` is required except for "
+    "`count`. Output key is `alias`, else `<function>_<field>` or `count`."
+)
+_AGG_FILTERS_DESCRIPTION = (
+    'Rows to include: {"field", "op", "value"} leaves under {"and": [...]}, '
+    '{"or": [...]} or {"not": {...}}. Ops: eq, ne, in, not_in, gt, gte, lt, '
+    "lte, contains, starts_with, is_null (no value)."
+)
+_AGG_ORDER_BY_DESCRIPTION = "Output key (a group or metric alias) to sort groups by."
+_AGG_MIN_COUNT_DESCRIPTION = "Drop groups with fewer rows than this."
+_AGG_LIMIT_DESCRIPTION = f"Groups to return, 1-{config.TRACECAT__LIMIT_AGG_GROUPS_MAX}."
+
+
+def _aggregate_request_payload(
+    *,
+    group_by: list[GroupBySpec],
+    aggs: list[AggSpec] | None,
+    filters: dict[str, Any] | None,
+    min_count: int | None,
+    order_by: str | None,
+    sort: Literal["asc", "desc"] | None,
+    limit: int,
+) -> dict[str, Any]:
+    """Build the body shared by the case and table aggregate requests."""
+    # Untyped on purpose: unset keys are left out so the request models apply
+    # their own defaults and validation.
+    payload: dict[str, Any] = {
+        "group_by": [group.model_dump(exclude_none=True) for group in group_by],
+        "filters": filters,
+        "min_count": min_count,
+        "order_by": order_by,
+        "sort": sort,
+        "limit": limit,
+    }
+    if aggs:
+        payload["aggs"] = [agg.model_dump(exclude_none=True) for agg in aggs]
+    return payload
+
+
+@mcp.tool(annotations=_READ_ONLY)
+async def aggregate_cases(
+    workspace_id: uuid.UUID,
+    group_by: Annotated[
+        list[GroupBySpec], Field(description=_AGG_GROUP_BY_DESCRIPTION)
+    ],
+    aggs: Annotated[
+        list[AggSpec] | None, Field(description=_AGG_AGGS_DESCRIPTION)
+    ] = None,
+    filters: Annotated[
+        dict[str, Any] | None, Field(description=_AGG_FILTERS_DESCRIPTION)
+    ] = None,
+    min_count: Annotated[
+        int | None, Field(description=_AGG_MIN_COUNT_DESCRIPTION)
+    ] = None,
+    order_by: Annotated[
+        str | None, Field(description=_AGG_ORDER_BY_DESCRIPTION)
+    ] = None,
+    sort: Literal["asc", "desc"] | None = None,
+    limit: Annotated[
+        int, Field(description=_AGG_LIMIT_DESCRIPTION)
+    ] = config.TRACECAT__LIMIT_AGG_GROUPS_DEFAULT,
+) -> MCPAggregateResult:
+    """Count and summarize cases by group in one query, e.g. open cases per
+    severity or cases created per day. Use search_cases to read the cases.
+
+    Needs `case:read`. Group and filter fields: `status`, `priority`,
+    `severity`, `verdict`, `assignee_id`, `created_at`, `updated_at`, `tags`
+    (a case counts once per tag), custom fields as `fields.<name>` and
+    dropdowns as `dropdowns.<ref>` (case add-ons). Filters also take
+    `summary`, `description` and `case_number`. Enum values are lowercase.
+    Missing values form a null group. Metrics (sum, mean, median, min, max,
+    count_distinct) take numeric or date fields; sum, mean and median are
+    unavailable when grouping by tags.
+    """
+
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        request = CaseAggregateRequest.model_validate(
+            _aggregate_request_payload(
+                group_by=group_by,
+                aggs=aggs,
+                filters=filters,
+                min_count=min_count,
+                order_by=order_by,
+                sort=sort,
+                limit=limit,
+            )
+        )
+        async with CasesService.with_session(role=role) as svc:
+            result = await svc.aggregate_cases(request)
+        return MCPAggregateResult.model_validate(result.model_dump(mode="json"))
+    except Exception as e:
+        raise _case_tool_error(e, "aggregate cases") from e
+
+
+class MCPWorkspaceMember(BaseModel):
+    user_id: uuid.UUID
+    email: str
+    first_name: str | None = Field(default=None)
+    last_name: str | None = Field(default=None)
+    role_name: str
+    via_group: bool = Field(description="Role comes from a group, not a direct grant.")
+
+
+@mcp.tool(annotations=_READ_ONLY)
+async def list_workspace_members(
+    workspace_id: uuid.UUID,
+    search: Annotated[
+        str | None,
+        Field(description="Case-insensitive substring of the name or email."),
+    ] = None,
+) -> list[MCPWorkspaceMember]:
+    """List the people in a workspace with their role, all in one response.
+
+    Use a member's `user_id` as `assignee_id` on cases and tasks, or to
+    filter cases and runs by person. Requires `workspace:member:read`.
+    """
+
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "workspace:member:read")
+        async with get_async_session_context_manager() as session:
+            members = await MembershipService(
+                session, role=role
+            ).list_workspace_members(workspace_id)
+        needle = search.strip().lower() if search else ""
+        return [
+            MCPWorkspaceMember(
+                user_id=member.user_id,
+                email=member.email,
+                first_name=member.first_name,
+                last_name=member.last_name,
+                role_name=member.role_name,
+                via_group=member.via_group,
+            )
+            for member in members
+            if not needle
+            or needle
+            in f"{member.first_name or ''} {member.last_name or ''} {member.email}".lower()
+        ]
+    except Exception as e:
+        raise _case_tool_error(e, "list workspace members") from e
 
 
 # ---------------------------------------------------------------------------
@@ -13967,6 +14515,60 @@ async def lookup_table_rows(
 
 
 @mcp.tool(annotations=_READ_ONLY)
+async def aggregate_table_rows(
+    workspace_id: uuid.UUID,
+    table_id: uuid.UUID,
+    group_by: Annotated[
+        list[GroupBySpec], Field(description=_AGG_GROUP_BY_DESCRIPTION)
+    ],
+    aggs: Annotated[
+        list[AggSpec] | None, Field(description=_AGG_AGGS_DESCRIPTION)
+    ] = None,
+    filters: Annotated[
+        dict[str, Any] | None, Field(description=_AGG_FILTERS_DESCRIPTION)
+    ] = None,
+    min_count: Annotated[
+        int | None, Field(description=_AGG_MIN_COUNT_DESCRIPTION)
+    ] = None,
+    order_by: Annotated[
+        str | None, Field(description=_AGG_ORDER_BY_DESCRIPTION)
+    ] = None,
+    sort: Literal["asc", "desc"] | None = None,
+    limit: Annotated[
+        int, Field(description=_AGG_LIMIT_DESCRIPTION)
+    ] = config.TRACECAT__LIMIT_AGG_GROUPS_DEFAULT,
+) -> MCPAggregateResult:
+    """Count and summarize a table's rows by group in one query, e.g. rows per
+    status or the sum of a numeric column per day. Requires `table:read`.
+
+    Fields are the table's column names from `get_table`, plus `created_at`
+    and `updated_at`. Missing values form a null group; text group keys use
+    their first 256 characters. sum, mean and median need numeric columns.
+    Use `search_table_rows` or `lookup_table_rows` to read the rows.
+    """
+
+    with _tables_tool_errors("aggregate table rows", not_found_hint=_TABLE_ID_HINT):
+        table_id = _coerce_uuid_arg(table_id, "table_id")
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "table:read")
+        request = TableAggregateRequest.model_validate(
+            _aggregate_request_payload(
+                group_by=group_by,
+                aggs=aggs,
+                filters=filters,
+                min_count=min_count,
+                order_by=order_by,
+                sort=sort,
+                limit=limit,
+            )
+        )
+        async with TablesService.with_session(role=role) as svc:
+            table = await svc.get_table(table_id)
+            result = await svc.aggregate_rows(table.name, request)
+        return MCPAggregateResult.model_validate(result.model_dump(mode="json"))
+
+
+@mcp.tool(annotations=_READ_ONLY)
 async def export_csv(
     workspace_id: uuid.UUID,
     table_id: uuid.UUID,
@@ -16451,6 +17053,230 @@ async def get_skill(
         raise ToolError(f"Failed to get skill draft file: {e}") from None
 
 
+class MCPSkillVersionSummary(BaseModel):
+    id: uuid.UUID
+    version: int
+    name: str
+    description: str | None = Field(default=None)
+    file_count: int
+    total_size_bytes: int
+    manifest_sha256: str
+    created_at: datetime
+
+
+class MCPSkillVersion(MCPSkillVersionSummary):
+    files: list[SkillFileItem] = Field(default_factory=list)
+
+
+@mcp.tool(annotations=_READ_ONLY)
+async def list_skill_versions(
+    workspace_id: uuid.UUID,
+    skill_id: Annotated[uuid.UUID, Field(description="`id` from `list_skills`.")],
+    limit: int = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: str | None = None,
+) -> MCPPaginatedResponse[MCPSkillVersionSummary]:
+    """List a skill's published versions, newest first. Needs `agent:read`.
+
+    Each `publish_skill` adds an immutable version; agent presets pin one.
+    The skill's `current_version_id` from `list_skills` is the live one. Read
+    a version's files with `get_skill_version`.
+    """
+
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "agent:read")
+        async with SkillService.with_session(role=role) as svc:
+            if await svc.get_skill(skill_id) is None:
+                raise ToolError(
+                    f"Skill '{skill_id}' not found; get IDs from `list_skills`"
+                )
+            page = await svc.list_versions(
+                skill_id=skill_id,
+                params=CursorPaginationParams(
+                    limit=_normalize_limit(
+                        limit,
+                        default=config.TRACECAT__LIMIT_DEFAULT,
+                        max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
+                    ),
+                    cursor=cursor,
+                ),
+            )
+        return MCPPaginatedResponse[MCPSkillVersionSummary](
+            items=[
+                MCPSkillVersionSummary.model_validate(item, from_attributes=True)
+                for item in page.items
+            ],
+            next_cursor=page.next_cursor,
+            prev_cursor=page.prev_cursor,
+            has_more=page.has_more,
+            has_previous=page.has_previous,
+        )
+    except Exception as e:
+        raise _service_tool_error(e, "list skill versions") from e
+
+
+@mcp.tool(annotations=_READ_ONLY)
+async def get_skill_version(
+    workspace_id: uuid.UUID,
+    skill_id: Annotated[uuid.UUID, Field(description="`id` from `list_skills`.")],
+    version_id: Annotated[
+        uuid.UUID, Field(description="`id` from `list_skill_versions`.")
+    ],
+    path: Annotated[
+        str | None,
+        Field(description="File to read, e.g. `SKILL.md`; omit for the manifest."),
+    ] = None,
+    ctx: Context | None = None,
+) -> MCPSkillVersion | SkillDraftFileRead:
+    """Get a published skill version's file manifest, or read one of its
+    files. Read-only; use `get_skill` for the editable draft. Needs
+    `agent:read`.
+
+    With `path`: small UTF-8 text comes back inline (`kind` `inline`);
+    anything else is a short-lived `download_url` to GET to disk. Reading a
+    file needs the remote (HTTP) MCP transport.
+    """
+
+    try:
+        if path is not None:
+            _require_remote_mcp_context(ctx, tool_name="get_skill_version")
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "agent:read")
+        async with SkillService.with_session(role=role) as svc:
+            if path is None:
+                version = await svc.get_version_read(
+                    skill_id=skill_id, version_id=version_id
+                )
+                return MCPSkillVersion.model_validate(version.model_dump(mode="json"))
+            version_file = await svc.get_version_file(
+                skill_id=skill_id, version_id=version_id, path=path
+            )
+            if version_file is None:
+                raise ToolError(
+                    f"File '{path}' not found in skill version '{version_id}'; "
+                    "call `get_skill_version` without `path` to list its files"
+                )
+            return version_file
+    except Exception as e:
+        raise _service_tool_error(e, "get skill version") from e
+
+
+_SKILL_TAG_DESCRIPTION = "Tag `id` or `ref` from `list_skill_tags`."
+
+
+async def _resolve_skill_tag(svc: SkillTagsService, tag: str) -> SkillTag:
+    try:
+        tag_id = uuid.UUID(tag)
+    except ValueError:
+        return await svc.get_tag_by_ref(tag)
+    return await svc.get_tag(tag_id)
+
+
+@mcp.tool(annotations=_READ_ONLY)
+async def list_skill_tags(
+    workspace_id: uuid.UUID,
+    limit: int = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: str | None = None,
+) -> MCPPaginatedResponse[SkillTagItem]:
+    """List the workspace's skill tag definitions. `list_skills` shows the
+    tags on each skill. Needs `agent:read` and the agent add-ons entitlement,
+    like every skill tag tool.
+    """
+
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        async with SkillTagsService.with_session(role=role) as svc:
+            page = await svc.list_tags_paginated(
+                CursorPaginationParams(
+                    limit=_normalize_limit(
+                        limit,
+                        default=config.TRACECAT__LIMIT_DEFAULT,
+                        max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
+                    ),
+                    cursor=cursor,
+                )
+            )
+        return MCPPaginatedResponse[SkillTagItem](
+            items=[
+                SkillTagItem(id=tag.id, name=tag.name, ref=tag.ref, color=tag.color)
+                for tag in page.items
+            ],
+            next_cursor=page.next_cursor,
+            prev_cursor=page.prev_cursor,
+            has_more=page.has_more,
+            has_previous=page.has_previous,
+        )
+    except Exception as e:
+        raise _service_tool_error(e, "list skill tags") from e
+
+
+@mcp.tool(annotations=_ADDITIVE)
+async def create_skill_tag(
+    workspace_id: uuid.UUID,
+    name: str,
+    color: Annotated[
+        str | None, Field(description="Hex color such as `#ff0000`.")
+    ] = None,
+) -> SkillTagItem:
+    """Create a skill tag definition, to attach to skills with
+    `add_skill_tag`. Needs `agent:create`.
+    """
+
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        async with SkillTagsService.with_session(role=role) as svc:
+            tag = await svc.create_tag(TagCreate(name=name, color=color))
+            return SkillTagItem(id=tag.id, name=tag.name, ref=tag.ref, color=tag.color)
+    except Exception as e:
+        raise _service_tool_error(e, "create skill tag") from e
+
+
+@mcp.tool(annotations=_IDEMPOTENT)
+async def add_skill_tag(
+    workspace_id: uuid.UUID,
+    skill_id: Annotated[uuid.UUID, Field(description="`id` from `list_skills`.")],
+    tag: Annotated[str, Field(description=_SKILL_TAG_DESCRIPTION)],
+) -> SkillTagItem:
+    """Attach an existing skill tag to a skill; create it first with
+    `create_skill_tag` if needed. Adding a tag the skill already has changes
+    nothing. Needs `agent:update`.
+    """
+
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        async with SkillTagsService.with_session(role=role) as svc:
+            db_tag = await _resolve_skill_tag(svc, tag)
+            await svc.add_skill_tag(skill_id, db_tag.id)
+            return SkillTagItem(
+                id=db_tag.id, name=db_tag.name, ref=db_tag.ref, color=db_tag.color
+            )
+    except Exception as e:
+        raise _service_tool_error(e, "add skill tag") from e
+
+
+@mcp.tool(annotations=_DESTRUCTIVE)
+async def remove_skill_tag(
+    workspace_id: uuid.UUID,
+    skill_id: Annotated[uuid.UUID, Field(description="`id` from `list_skills`.")],
+    tag: Annotated[str, Field(description=_SKILL_TAG_DESCRIPTION)],
+) -> MCPMessageResponse:
+    """Take a tag off a skill; the tag definition stays. Fails if the skill
+    does not have the tag. Needs `agent:update`.
+    """
+
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        async with SkillTagsService.with_session(role=role) as svc:
+            db_tag = await _resolve_skill_tag(svc, tag)
+            link = await svc.get_skill_tag(skill_id, db_tag.id)
+            await svc.remove_skill_tag(link)
+            return MCPMessageResponse(
+                message=f"Skill tag {db_tag.ref} removed from skill {skill_id}"
+            )
+    except Exception as e:
+        raise _service_tool_error(e, "remove skill tag") from e
+
+
 class SkillDownloadResponse(BaseModel):
     # Short-lived download plan for every file in a skill draft.
     skill_id: uuid.UUID
@@ -17052,6 +17878,150 @@ async def get_agent_preset(
         raise ToolError(f"Failed to get agent preset: {e}") from None
 
 
+class MCPAgentPresetVersionSummary(BaseModel):
+    id: uuid.UUID
+    version: int
+    created_at: datetime
+    is_current: bool
+
+
+class MCPAgentPresetVersion(MCPAgentPresetVersionSummary):
+    # Free-form: the typed models cost thousands of schema characters.
+    config: dict[str, Any] = Field(
+        description="The version's settings, keyed like `get_agent_preset`."
+    )
+    diff: dict[str, Any] | None = Field(
+        default=None,
+        description="Set with `compare_to`: `scalar_changes`, `list_changes`, "
+        "`tool_approval_changes`, `tool_tunnel_changes`, `skill_changes`, "
+        "`instructions_changed` and `total_changes`, from `compare_to` to this "
+        "version.",
+    )
+
+
+@mcp.tool(annotations=_READ_ONLY)
+async def list_agent_preset_versions(
+    workspace_id: uuid.UUID,
+    preset_slug: str,
+    limit: int = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: str | None = None,
+) -> MCPPaginatedResponse[MCPAgentPresetVersionSummary]:
+    """List an agent preset's saved versions, newest first.
+
+    Every change to a preset's run settings saves an immutable version. Read
+    or compare versions with `get_agent_preset_version`. Requires
+    `agent:read`.
+    """
+
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "agent:read")
+        async with AgentPresetService.with_session(role=role) as svc:
+            preset = await svc.get_preset_by_slug(preset_slug)
+            if not preset:
+                raise ToolError(
+                    f"Agent preset '{preset_slug}' not found. {_PRESET_NOT_FOUND_HINT}"
+                )
+            page = await svc.list_versions(
+                preset.id,
+                CursorPaginationParams(
+                    limit=_normalize_limit(
+                        limit,
+                        default=config.TRACECAT__LIMIT_DEFAULT,
+                        max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
+                    ),
+                    cursor=cursor,
+                ),
+            )
+            return MCPPaginatedResponse[MCPAgentPresetVersionSummary](
+                items=[
+                    MCPAgentPresetVersionSummary(
+                        id=item.id,
+                        version=item.version,
+                        created_at=item.created_at,
+                        is_current=item.id == preset.current_version_id,
+                    )
+                    for item in page.items
+                ],
+                next_cursor=page.next_cursor,
+                prev_cursor=page.prev_cursor,
+                has_more=page.has_more,
+                has_previous=page.has_previous,
+            )
+    except Exception as e:
+        raise _service_tool_error(e, "list agent preset versions") from e
+
+
+@mcp.tool(annotations=_READ_ONLY)
+async def get_agent_preset_version(
+    workspace_id: uuid.UUID,
+    preset_slug: str,
+    version_id: Annotated[
+        uuid.UUID, Field(description="`id` from `list_agent_preset_versions`.")
+    ],
+    compare_to: Annotated[
+        uuid.UUID | None,
+        Field(description="Another version `id`; also return what changed."),
+    ] = None,
+) -> MCPAgentPresetVersion:
+    """Read one saved version of an agent preset, optionally with a diff
+    against another version. Read-only: `get_agent_preset` and
+    `update_agent_preset` work on the current settings. Requires `agent:read`.
+    """
+
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "agent:read")
+        async with AgentPresetService.with_session(role=role) as svc:
+            preset = await svc.get_preset_by_slug(preset_slug)
+            if not preset:
+                raise ToolError(
+                    f"Agent preset '{preset_slug}' not found. {_PRESET_NOT_FOUND_HINT}"
+                )
+            version = await svc.get_active_version(
+                preset_id=preset.id, version_id=version_id
+            )
+            if version is None:
+                raise ToolError(
+                    f"Agent preset version '{version_id}' not found. Call "
+                    "list_agent_preset_versions for valid IDs."
+                )
+            diff: dict[str, Any] | None = None
+            if compare_to is not None:
+                other = await svc.get_active_version(
+                    preset_id=preset.id, version_id=compare_to
+                )
+                if other is None:
+                    raise ToolError(
+                        f"Agent preset version '{compare_to}' not found. Call "
+                        "list_agent_preset_versions for valid IDs."
+                    )
+                diff = (await svc.compare_versions(other, version)).model_dump(
+                    mode="json"
+                )
+            version_read = await svc.build_version_read(version)
+            return MCPAgentPresetVersion(
+                id=version_read.id,
+                version=version_read.version,
+                created_at=version_read.created_at,
+                is_current=version_read.id == preset.current_version_id,
+                config=version_read.model_dump(
+                    mode="json",
+                    exclude={
+                        "id",
+                        "preset_id",
+                        "workspace_id",
+                        "version",
+                        "created_at",
+                        "updated_at",
+                    },
+                ),
+                diff=diff,
+            )
+    except Exception as e:
+        raise _service_tool_error(e, "get agent preset version") from e
+
+
 @mcp.tool(annotations=_READ_ONLY)
 async def list_agent_preset_approver_options(
     workspace_id: uuid.UUID,
@@ -17448,8 +18418,9 @@ async def list_tunnels(
     """List the workspace's network tunnels with their full configuration, oldest first.
 
     A tunnel lets actions, agents and MCP integrations reach the hosts in
-    `allowed_targets` inside a private network; resources reference it by
-    `name` or `id`. `provider` is `native` (Tracecat's tunnel server; no
+    `allowed_targets` inside a private network. Reference it by `name` in a
+    workflow action's `tunnel` field and in an agent preset's `tool_tunnels`,
+    and by `id` as an MCP integration's `tunnel_id`. `provider` is `native` (Tracecat's tunnel server; no
     `endpoint` or `client_id`) or `pangolin`; `managed` means Tracecat set up
     the Pangolin site. Call `get_tunnel_status` to see whether it is
     connected. Requires `tunnel:read` and, like every tunnel tool, the

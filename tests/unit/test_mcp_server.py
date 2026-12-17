@@ -1568,7 +1568,7 @@ async def test_list_workflows_returns_summaries_and_passes_filters(monkeypatch):
     calls: list[dict[str, Any]] = []
 
     class _WorkflowService:
-        async def list_workflows(self, params, *, status=None, search=None):
+        async def list_workflows(self, params, *, tags=None, status=None, search=None):
             calls.append(
                 {
                     "limit": params.limit,
@@ -19785,6 +19785,741 @@ async def test_list_notifications_includes_unread_count(
         },
         workspace_id,
     ]
+
+
+# ---------------------------------------------------------------------------
+# Aggregation, bulk updates, members, run search, versions and skill tags
+# ---------------------------------------------------------------------------
+
+
+def _scoped_workspace(monkeypatch: pytest.MonkeyPatch, *scopes: str) -> uuid.UUID:
+    workspace_id = uuid.uuid4()
+    role = Role(
+        type="user",
+        service_id="tracecat-mcp",
+        user_id=uuid.uuid4(),
+        workspace_id=workspace_id,
+        organization_id=uuid.uuid4(),
+        scopes=frozenset(scopes),
+    )
+
+    async def resolve(_workspace_id: Any) -> tuple[uuid.UUID, Role]:
+        return workspace_id, role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", resolve)
+    return workspace_id
+
+
+def _service(monkeypatch: pytest.MonkeyPatch, name: str, **methods: Any) -> None:
+    monkeypatch.setattr(
+        mcp_server,
+        name,
+        SimpleNamespace(
+            with_session=lambda role: _AsyncContext(SimpleNamespace(**methods))
+        ),
+    )
+
+
+_EXPANSION_TOOL_ANNOTATIONS = {
+    "update_cases": "_IDEMPOTENT",
+    "aggregate_cases": "_READ_ONLY",
+    "list_workspace_members": "_READ_ONLY",
+    "aggregate_table_rows": "_READ_ONLY",
+    "search_workflow_executions": "_READ_ONLY",
+    "list_workflow_versions": "_READ_ONLY",
+    "get_workflow_version": "_READ_ONLY",
+    "validate_expression": "_READ_ONLY",
+    "list_agent_preset_versions": "_READ_ONLY",
+    "get_agent_preset_version": "_READ_ONLY",
+    "list_skill_versions": "_READ_ONLY",
+    "get_skill_version": "_READ_ONLY",
+    "list_skill_tags": "_READ_ONLY",
+    "create_skill_tag": "_ADDITIVE",
+    "add_skill_tag": "_IDEMPOTENT",
+    "remove_skill_tag": "_DESTRUCTIVE",
+}
+
+
+@pytest.mark.anyio
+async def test_expansion_tools_are_annotated_and_lean() -> None:
+    tools = {tool.name: tool for tool in await mcp_server.mcp.list_tools()}
+    for name, preset in _EXPANSION_TOOL_ANNOTATIONS.items():
+        mcp_tool = tools[name].to_mcp_tool()
+        assert mcp_tool.annotations == getattr(mcp_server, preset), name
+        assert "Args:" not in (mcp_tool.description or ""), name
+        assert "workspace_id" not in json.dumps(mcp_tool.output_schema), name
+        size = (
+            len(mcp_tool.description or "")
+            + len(json.dumps(mcp_tool.input_schema))
+            + len(json.dumps(mcp_tool.output_schema or {}))
+        )
+        assert size < 5000, f"{name} is {size} characters"
+
+    # Both aggregate tools take the same request shape as the services.
+    for name in ("aggregate_cases", "aggregate_table_rows"):
+        properties = tools[name].parameters["properties"]
+        assert {
+            "group_by",
+            "aggs",
+            "filters",
+            "min_count",
+            "order_by",
+            "sort",
+            "limit",
+        } <= set(properties), name
+    assert "tags" in tools["list_workflows"].parameters["properties"]
+
+
+@pytest.mark.anyio
+async def test_update_cases_forwards_only_passed_fields(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tracecat.cases.schemas import CaseBatchItemResult, CaseBatchResponse
+
+    workspace_id = _scoped_workspace(monkeypatch, "case:update")
+    seen: list[Any] = []
+
+    async def _batch_update(case_ids, params):
+        seen.append((case_ids, params))
+        return CaseBatchResponse(
+            results=[
+                CaseBatchItemResult(case_id=case_ids[0], success=True),
+                CaseBatchItemResult(case_id=case_ids[1], success=False, error="gone"),
+            ],
+            succeeded=1,
+            failed=1,
+        )
+
+    _service(monkeypatch, "CasesService", batch_update_cases=_batch_update)
+    first, second, assignee = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+
+    payload = _payload(
+        await _tool(mcp_server.update_cases)(
+            workspace_id=workspace_id,
+            case_ids=[str(first), str(second)],
+            status="closed",
+            verdict="none",
+            assignee_id=str(assignee),
+        )
+    )
+
+    assert payload["succeeded"] == 1
+    assert payload["results"][1] == {
+        "case_id": str(second),
+        "success": False,
+        "error": "gone",
+    }
+    case_ids, params = seen[0]
+    assert case_ids == [first, second]
+    assert params.model_fields_set == {"status", "verdict", "assignee_id"}
+    assert params.status.value == "closed"
+    assert params.verdict is None
+    assert params.assignee_id == assignee
+
+    with pytest.raises(ToolError, match="at least one field"):
+        await _tool(mcp_server.update_cases)(
+            workspace_id=workspace_id, case_ids=[str(first)]
+        )
+    with pytest.raises(ToolError, match="between 1 and 1000"):
+        await _tool(mcp_server.update_cases)(
+            workspace_id=workspace_id, case_ids=[], status="closed"
+        )
+
+
+@pytest.mark.anyio
+async def test_aggregate_cases_builds_the_service_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tracecat.cases.schemas import CaseAggregateResponse
+    from tracecat.query.aggregations import AggSpec, GroupBySpec
+
+    workspace_id = _scoped_workspace(monkeypatch, "case:read")
+    seen: list[Any] = []
+
+    async def _aggregate(request):
+        seen.append(request)
+        return CaseAggregateResponse(
+            groups=[{"severity": "high", "count": 3}], truncated=True
+        )
+
+    _service(monkeypatch, "CasesService", aggregate_cases=_aggregate)
+
+    payload = _payload(
+        await _tool(mcp_server.aggregate_cases)(
+            workspace_id=workspace_id,
+            group_by=[GroupBySpec(field="severity")],
+            filters={"field": "status", "op": "in", "value": ["new"]},
+            order_by="count",
+            sort="desc",
+            limit=5,
+        )
+    )
+
+    assert payload == {"groups": [{"severity": "high", "count": 3}], "truncated": True}
+    request = seen[0]
+    assert [group.field for group in request.group_by] == ["severity"]
+    # Omitted metrics fall back to the service default, a row count.
+    assert [agg.function.value for agg in request.aggs] == ["count"]
+    assert request.filters is not None
+    assert (request.order_by, request.sort.value, request.limit) == ("count", "desc", 5)
+
+    with pytest.raises(ToolError):
+        await _tool(mcp_server.aggregate_cases)(
+            workspace_id=workspace_id,
+            group_by=[GroupBySpec(field="severity")],
+            aggs=[AggSpec.model_validate({"function": "count"})],
+            limit=0,
+        )
+    assert len(seen) == 1
+
+
+@pytest.mark.anyio
+async def test_aggregate_table_rows_resolves_the_table_and_checks_scope(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tracecat.query.aggregations import AggSpec, GroupBySpec
+    from tracecat.tables.schemas import AggregateResponse
+
+    workspace_id = _scoped_workspace(monkeypatch, "table:read")
+    table_id = uuid.uuid4()
+    seen: list[Any] = []
+
+    async def _get_table(requested_id):
+        assert requested_id == table_id
+        return SimpleNamespace(name="alerts")
+
+    async def _aggregate(table_name, request):
+        seen.append((table_name, request))
+        return AggregateResponse(groups=[{"total": 7.5}], truncated=False)
+
+    _service(
+        monkeypatch, "TablesService", get_table=_get_table, aggregate_rows=_aggregate
+    )
+
+    payload = _payload(
+        await _tool(mcp_server.aggregate_table_rows)(
+            workspace_id=workspace_id,
+            table_id=str(table_id),
+            group_by=[],
+            aggs=[
+                AggSpec.model_validate(
+                    {"function": "sum", "field": "score", "alias": "total"}
+                )
+            ],
+        )
+    )
+
+    assert payload == {"groups": [{"total": 7.5}], "truncated": False}
+    table_name, request = seen[0]
+    assert table_name == "alerts"
+    assert request.aggs[0].alias == "total"
+
+    _scoped_workspace(monkeypatch)
+    with pytest.raises(ToolError, match="table:read"):
+        await _tool(mcp_server.aggregate_table_rows)(
+            workspace_id=workspace_id,
+            table_id=str(table_id),
+            group_by=[GroupBySpec(field="status")],
+        )
+
+
+@pytest.mark.anyio
+async def test_list_workspace_members_filters_and_requires_scope(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tracecat.workspaces.schemas import WorkspaceMember
+
+    workspace_id = _scoped_workspace(monkeypatch, "workspace:member:read")
+    members = [
+        WorkspaceMember(
+            user_id=uuid.uuid4(),
+            first_name="Ada",
+            last_name="Example",
+            email="ada@example.com",
+            role_name="Editor",
+            via_group=False,
+        ),
+        WorkspaceMember(
+            user_id=uuid.uuid4(),
+            first_name=None,
+            last_name=None,
+            email="bob@example.com",
+            role_name="Viewer",
+            via_group=True,
+        ),
+    ]
+
+    class _Membership:
+        def __init__(self, session, role=None):
+            pass
+
+        async def list_workspace_members(self, requested_id):
+            assert requested_id == workspace_id
+            return members
+
+    monkeypatch.setattr(mcp_server, "MembershipService", _Membership)
+    monkeypatch.setattr(
+        mcp_server,
+        "get_async_session_context_manager",
+        lambda: _AsyncContext(SimpleNamespace()),
+    )
+
+    everyone = await _tool(mcp_server.list_workspace_members)(workspace_id=workspace_id)
+    assert [member.email for member in everyone] == [
+        "ada@example.com",
+        "bob@example.com",
+    ]
+    assert "workspace_id" not in everyone[0].model_dump()
+    matched = await _tool(mcp_server.list_workspace_members)(
+        workspace_id=workspace_id, search="  EXAMPLE.com "
+    )
+    assert len(matched) == 2
+    matched = await _tool(mcp_server.list_workspace_members)(
+        workspace_id=workspace_id, search="ada ex"
+    )
+    assert [member.user_id for member in matched] == [members[0].user_id]
+
+    _scoped_workspace(monkeypatch)
+    with pytest.raises(ToolError, match="workspace:member:read"):
+        await _tool(mcp_server.list_workspace_members)(workspace_id=workspace_id)
+
+
+@pytest.mark.anyio
+async def test_search_workflow_executions_passes_filters(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tracecat.workflow.executions.enums import ExecutionType, TriggerType
+
+    workspace_id = _scoped_workspace(monkeypatch, "workflow:read")
+    list_page = AsyncMock(
+        return_value=SimpleNamespace(
+            items=[],
+            next_cursor="next",
+            prev_cursor=None,
+            has_more=True,
+            has_previous=False,
+        )
+    )
+    monkeypatch.setattr(
+        mcp_server.WorkflowExecutionsService,
+        "connect",
+        AsyncMock(return_value=SimpleNamespace(list_executions_paginated=list_page)),
+    )
+    since = datetime(2030, 1, 1, tzinfo=UTC)
+
+    page = await _tool(mcp_server.search_workflow_executions)(
+        workspace_id=workspace_id,
+        statuses=["FAILED", "TIMED_OUT"],
+        trigger_types=["webhook"],
+        start_time_from=since,
+        limit=500,
+    )
+
+    assert page.next_cursor == "next"
+    assert list_page.await_args is not None
+    kwargs = list_page.await_args.kwargs
+    assert kwargs["statuses"] == {"FAILED", "TIMED_OUT"}
+    assert kwargs["trigger_types"] == {TriggerType.WEBHOOK}
+    assert kwargs["start_time_from"] == since
+    assert kwargs["workflow_id"] is None
+    assert kwargs["execution_types"] == {ExecutionType.PUBLISHED}
+    assert kwargs["pagination"].limit == 100
+
+    await _tool(mcp_server.search_workflow_executions)(
+        workspace_id=workspace_id, include_drafts=True
+    )
+    assert list_page.await_args is not None
+    assert list_page.await_args.kwargs["execution_types"] is None
+
+    with pytest.raises(ToolError, match="start_time_from must be before"):
+        await _tool(mcp_server.search_workflow_executions)(
+            workspace_id=workspace_id,
+            start_time_from=since,
+            start_time_to=since - timedelta(hours=1),
+        )
+    _scoped_workspace(monkeypatch)
+    with pytest.raises(ToolError, match="workflow:read"):
+        await _tool(mcp_server.search_workflow_executions)(workspace_id=workspace_id)
+
+
+@pytest.mark.anyio
+async def test_workflow_version_tools(monkeypatch: pytest.MonkeyPatch) -> None:
+    workspace_id = _scoped_workspace(monkeypatch, "workflow:read")
+    workflow_id = uuid.uuid4()
+    created = datetime(2030, 1, 1, tzinfo=UTC)
+    definitions = [
+        SimpleNamespace(version=1, created_at=created, content={"title": "v1"}),
+        SimpleNamespace(version=2, created_at=created, content={"title": "v2"}),
+    ]
+
+    async def _get_workflow(_workflow_id):
+        return SimpleNamespace(id=workflow_id, version=2)
+
+    _service(
+        monkeypatch,
+        "WorkflowsManagementService",
+        get_workflow=_get_workflow,
+        session=SimpleNamespace(),
+    )
+
+    class _Definitions:
+        def __init__(self, session, role=None):
+            pass
+
+        async def list_workflow_defitinions(self, workflow_id=None):
+            return definitions
+
+        async def get_definition_by_workflow_id(
+            self, _workflow_id, *, version=None, load_relationships=True
+        ):
+            assert load_relationships is False
+            return next((d for d in definitions if d.version == version), None)
+
+    monkeypatch.setattr(mcp_server, "WorkflowDefinitionsService", _Definitions)
+
+    versions = await _tool(mcp_server.list_workflow_versions)(
+        workspace_id=workspace_id, workflow_id=str(workflow_id)
+    )
+    assert [(v.version, v.is_current) for v in versions] == [(2, True), (1, False)]
+
+    version = await _tool(mcp_server.get_workflow_version)(
+        workspace_id=workspace_id, workflow_id=str(workflow_id), version=1
+    )
+    assert version.definition == {"title": "v1"}
+    assert version.is_current is False
+
+    with pytest.raises(ToolError, match="no version 9"):
+        await _tool(mcp_server.get_workflow_version)(
+            workspace_id=workspace_id, workflow_id=str(workflow_id), version=9
+        )
+
+
+@pytest.mark.anyio
+async def test_list_workflows_forwards_tags(monkeypatch: pytest.MonkeyPatch) -> None:
+    _scoped_workspace(monkeypatch, "workflow:read")
+    list_workflows = AsyncMock(
+        return_value=SimpleNamespace(
+            items=[],
+            next_cursor=None,
+            prev_cursor=None,
+            has_more=False,
+            has_previous=False,
+        )
+    )
+    _service(monkeypatch, "WorkflowsManagementService", list_workflows=list_workflows)
+
+    await _tool(mcp_server.list_workflows)(
+        workspace_id=str(uuid.uuid4()), tags=["phishing"]
+    )
+
+    assert list_workflows.await_args is not None
+    assert list_workflows.await_args.kwargs["tags"] == ["phishing"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("expression", "is_valid", "message"),
+    [
+        ("ACTIONS.fetch.result.items[0]", True, None),
+        ("${{ FN.length(TRIGGER.items) > 0 && VARS.cfg.enabled }}", True, None),
+        (
+            "https://x.example/${{ TRIGGER.id }}/${{ FN.lowercase(TRIGGER.kind) }}",
+            True,
+            None,
+        ),
+        ("${{ ACTIONS.fetch.result + }}", False, "Failed to parse"),
+        (
+            "${{ FN.does_not_exist(TRIGGER.id) }}",
+            False,
+            "Unknown function FN.does_not_exist",
+        ),
+        ("", True, None),
+    ],
+)
+async def test_validate_expression(
+    monkeypatch: pytest.MonkeyPatch,
+    expression: str,
+    is_valid: bool,
+    message: str | None,
+) -> None:
+    workspace_id = _scoped_workspace(monkeypatch, "workflow:read")
+
+    result = await _tool(mcp_server.validate_expression)(
+        workspace_id=workspace_id, expression=expression
+    )
+
+    assert result.is_valid is is_valid
+    if message is None:
+        assert result.errors == []
+    else:
+        assert message in result.errors[0].message
+        # The parser's list of every acceptable token is not passed on.
+        assert "Expected one of" not in result.errors[0].message
+
+
+@pytest.mark.anyio
+async def test_validate_expression_requires_workflow_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = _scoped_workspace(monkeypatch)
+    with pytest.raises(ToolError, match="workflow:read"):
+        await _tool(mcp_server.validate_expression)(
+            workspace_id=workspace_id, expression="TRIGGER.id"
+        )
+
+
+@pytest.mark.anyio
+async def test_agent_preset_version_tools(monkeypatch: pytest.MonkeyPatch) -> None:
+    workspace_id = _scoped_workspace(monkeypatch, "agent:read")
+    created = datetime(2030, 1, 1, tzinfo=UTC)
+    current_id, older_id = uuid.uuid4(), uuid.uuid4()
+    preset = SimpleNamespace(id=uuid.uuid4(), current_version_id=current_id)
+    versions = {
+        current_id: SimpleNamespace(id=current_id, version=2, created_at=created),
+        older_id: SimpleNamespace(id=older_id, version=1, created_at=created),
+    }
+    compared: list[Any] = []
+
+    async def _get_preset_by_slug(slug):
+        return preset if slug == "triage" else None
+
+    async def _list_versions(preset_id, params):
+        assert preset_id == preset.id
+        return SimpleNamespace(
+            items=list(versions.values()),
+            next_cursor=None,
+            prev_cursor=None,
+            has_more=False,
+            has_previous=False,
+        )
+
+    async def _get_active_version(*, preset_id, version_id):
+        return versions.get(version_id)
+
+    async def _build_version_read(version):
+        return SimpleNamespace(
+            id=version.id,
+            version=version.version,
+            created_at=version.created_at,
+            model_dump=lambda **kwargs: {"instructions": "Triage alerts"},
+        )
+
+    async def _compare_versions(base, compare):
+        compared.append((base.id, compare.id))
+        return SimpleNamespace(model_dump=lambda **kwargs: {"total_changes": 1})
+
+    _service(
+        monkeypatch,
+        "AgentPresetService",
+        get_preset_by_slug=_get_preset_by_slug,
+        list_versions=_list_versions,
+        get_active_version=_get_active_version,
+        build_version_read=_build_version_read,
+        compare_versions=_compare_versions,
+    )
+
+    page = await _tool(mcp_server.list_agent_preset_versions)(
+        workspace_id=workspace_id, preset_slug="triage"
+    )
+    assert [(item.version, item.is_current) for item in page.items] == [
+        (2, True),
+        (1, False),
+    ]
+
+    version = await _tool(mcp_server.get_agent_preset_version)(
+        workspace_id=workspace_id,
+        preset_slug="triage",
+        version_id=current_id,
+        compare_to=older_id,
+    )
+    assert version.config == {"instructions": "Triage alerts"}
+    assert version.diff == {"total_changes": 1}
+    # The diff reads from the older version to the one requested.
+    assert compared == [(older_id, current_id)]
+
+    with pytest.raises(ToolError, match="list_agent_preset_versions"):
+        await _tool(mcp_server.get_agent_preset_version)(
+            workspace_id=workspace_id, preset_slug="triage", version_id=uuid.uuid4()
+        )
+    with pytest.raises(ToolError, match="list_agent_presets"):
+        await _tool(mcp_server.list_agent_preset_versions)(
+            workspace_id=workspace_id, preset_slug="missing"
+        )
+
+
+@pytest.mark.anyio
+async def test_skill_version_tools(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tracecat.agent.skill.schemas import (
+        SkillFileEntry,
+        SkillVersionRead,
+        SkillVersionReadMinimal,
+    )
+
+    workspace_id = _scoped_workspace(monkeypatch, "agent:read")
+    skill_id, version_id = uuid.uuid4(), uuid.uuid4()
+    created = datetime(2030, 1, 1, tzinfo=UTC)
+    summary: dict[str, Any] = {
+        "id": version_id,
+        "skill_id": skill_id,
+        "workspace_id": workspace_id,
+        "version": 3,
+        "manifest_sha256": "a" * 64,
+        "file_count": 1,
+        "total_size_bytes": 12,
+        "name": "triage",
+        "description": None,
+        "created_at": created,
+        "updated_at": created,
+    }
+
+    async def _get_skill(requested_id):
+        return SimpleNamespace(id=skill_id) if requested_id == skill_id else None
+
+    async def _list_versions(*, skill_id, params):
+        return SimpleNamespace(
+            items=[SkillVersionReadMinimal(**summary)],
+            next_cursor=None,
+            prev_cursor=None,
+            has_more=False,
+            has_previous=False,
+        )
+
+    async def _get_version_read(*, skill_id, version_id):
+        return SkillVersionRead(
+            **summary,
+            files=[
+                SkillFileEntry(
+                    path="SKILL.md",
+                    blob_id=uuid.uuid4(),
+                    sha256="b" * 64,
+                    size_bytes=12,
+                    content_type="text/markdown",
+                )
+            ],
+        )
+
+    _service(
+        monkeypatch,
+        "SkillService",
+        get_skill=_get_skill,
+        list_versions=_list_versions,
+        get_version_read=_get_version_read,
+    )
+
+    page = await _tool(mcp_server.list_skill_versions)(
+        workspace_id=workspace_id, skill_id=skill_id
+    )
+    assert _payload(page)["items"][0]["version"] == 3
+    assert "workspace_id" not in _payload(page)["items"][0]
+
+    version = await _tool(mcp_server.get_skill_version)(
+        workspace_id=workspace_id, skill_id=skill_id, version_id=version_id
+    )
+    assert _payload(version)["files"] == [
+        {
+            "path": "SKILL.md",
+            "sha256": "b" * 64,
+            "size_bytes": 12,
+            "content_type": "text/markdown",
+        }
+    ]
+
+    with pytest.raises(ToolError, match="list_skills"):
+        await _tool(mcp_server.list_skill_versions)(
+            workspace_id=workspace_id, skill_id=uuid.uuid4()
+        )
+    # Reading a file hands out a download URL, so it needs the remote transport.
+    with pytest.raises(ToolError, match="requires MCP context"):
+        await _tool(mcp_server.get_skill_version)(
+            workspace_id=workspace_id,
+            skill_id=skill_id,
+            version_id=version_id,
+            path="SKILL.md",
+        )
+
+
+@pytest.mark.anyio
+async def test_skill_tag_tools(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tracecat.exceptions import TracecatNotFoundError
+
+    workspace_id = _scoped_workspace(monkeypatch, "agent:read", "agent:update")
+    skill_id = uuid.uuid4()
+    tag = SimpleNamespace(id=uuid.uuid4(), name="Phishing", ref="phishing", color=None)
+    calls: list[Any] = []
+
+    async def _get_tag(tag_id):
+        calls.append(("get_tag", tag_id))
+        return tag
+
+    async def _get_tag_by_ref(ref):
+        if ref != tag.ref:
+            raise TracecatNotFoundError("Skill tag not found")
+        return tag
+
+    async def _add_skill_tag(requested_skill, tag_id):
+        calls.append(("add", requested_skill, tag_id))
+
+    async def _get_skill_tag(requested_skill, tag_id):
+        return ("link", requested_skill, tag_id)
+
+    async def _remove_skill_tag(link):
+        calls.append(("remove", link))
+
+    async def _create_tag(params):
+        calls.append(("create", params.name, params.color))
+        return tag
+
+    async def _list_tags_paginated(params):
+        return SimpleNamespace(
+            items=[tag],
+            next_cursor=None,
+            prev_cursor=None,
+            has_more=False,
+            has_previous=False,
+        )
+
+    _service(
+        monkeypatch,
+        "SkillTagsService",
+        get_tag=_get_tag,
+        get_tag_by_ref=_get_tag_by_ref,
+        add_skill_tag=_add_skill_tag,
+        get_skill_tag=_get_skill_tag,
+        remove_skill_tag=_remove_skill_tag,
+        create_tag=_create_tag,
+        list_tags_paginated=_list_tags_paginated,
+    )
+
+    page = await _tool(mcp_server.list_skill_tags)(workspace_id=workspace_id)
+    assert [item.ref for item in page.items] == ["phishing"]
+    created = await _tool(mcp_server.create_skill_tag)(
+        workspace_id=workspace_id, name="Phishing", color="#ff0000"
+    )
+    assert created.id == tag.id
+
+    added = await _tool(mcp_server.add_skill_tag)(
+        workspace_id=workspace_id, skill_id=skill_id, tag="phishing"
+    )
+    assert added.ref == "phishing"
+    await _tool(mcp_server.add_skill_tag)(
+        workspace_id=workspace_id, skill_id=skill_id, tag=str(tag.id)
+    )
+    removed = await _tool(mcp_server.remove_skill_tag)(
+        workspace_id=workspace_id, skill_id=skill_id, tag="phishing"
+    )
+    assert "phishing" in removed.message
+    assert calls == [
+        ("create", "Phishing", "#ff0000"),
+        ("add", skill_id, tag.id),
+        ("get_tag", tag.id),
+        ("add", skill_id, tag.id),
+        ("remove", ("link", skill_id, tag.id)),
+    ]
+
+    with pytest.raises(ToolError, match="Skill tag not found"):
+        await _tool(mcp_server.add_skill_tag)(
+            workspace_id=workspace_id, skill_id=skill_id, tag="unknown"
+        )
 
 
 _TOOLS_LIST_BUDGET_CHARS = 400_000

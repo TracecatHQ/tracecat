@@ -32,6 +32,11 @@ own embedded collection truncation behavior below.
 - `list_workflow_action_runs(workspace_id, workflow_id, ref, limit=10)`
 - `lock_workflow_action(workspace_id, workflow_id, ref, execution_id)`
 - `list_workflow_executions(workspace_id, workflow_id, limit=20, cursor=None)`
+- `search_workflow_executions(workspace_id, workflow_id=None, statuses=None, trigger_types=None, start_time_from=None, start_time_to=None, close_time_from=None, close_time_to=None, duration_gte_seconds=None, duration_lte_seconds=None, include_drafts=False, limit=20, cursor=None)` searches runs across every workflow in the workspace, newest first (for example, what failed in the last hour). Needs `workflow:read`.
+- `list_workflow_versions(workspace_id, workflow_id)` lists a workflow's published versions (`version`, `created_at`, `is_current`), newest first. Needs `workflow:read`.
+- `get_workflow_version(workspace_id, workflow_id, version)` reads one published version's `definition`. Read-only: versions cannot be restored over MCP.
+- `validate_expression(workspace_id, expression)` checks the syntax of a bare expression or of every `${{ ... }}` template in a string, and flags unknown `FN.` functions. It does not check that referenced actions, secrets or variables exist; `validate_workflow` does.
+- `list_workflows(..., tags=[...])` keeps workflows with any of the tag names from `list_workflow_tags`.
 - `list_workflow_activity(workspace_id, workflow_id, limit=20, cursor=None)`
 - `get_workflow_execution(workspace_id, execution_id, action_refs=None, include_results=True, run_id=None)`
 - `get_execution_action_result(workspace_id, execution_id, action_ref, stream_id=None, max_bytes=65536, offset=0, run_id=None)`
@@ -364,6 +369,9 @@ once the chain reaches the maximum length (10).
 
 ## Case search
 
+- `aggregate_cases(workspace_id, group_by, aggs=None, filters=None, min_count=None, order_by=None, sort=None, limit=100)` counts and summarizes cases by group in one query (up to 3 `group_by` fields with optional time `bucket`, up to 8 `aggs`: `count`, `count_distinct`, `sum`, `mean`, `median`, `min`, `max`). `filters` is the same tree as `search_cases`. Returns `groups` and `truncated`. Needs `case:read`.
+- `update_cases(workspace_id, case_ids, status=None, priority=None, severity=None, verdict=None, assignee_id=None, fields=None, dropdown_values=None)` applies one change to up to 1000 cases and returns a per-case `results` list with `succeeded` and `failed` counts. Use `update_case` for summary, description, payload and tags. Needs `case:update`.
+- `list_workspace_members(workspace_id, search=None)` lists workspace members (`user_id`, `email`, names, `role_name`, `via_group`); use `user_id` as `assignee_id`. Needs `workspace:member:read`.
 - `search_cases(..., search_mode="full_text", cap_broad_matches=True, include_count=False)` ranks only the 10,000 newest matches when a keyword matches more cases than that, in relevance order. Broad keywords then return in milliseconds instead of seconds at large case counts, but older matches are left out. Pass `order_by` (for example `created_at`) to page through every match, and pass the flag again with each cursor. `include_count`'s `total_estimate` stays exact, so it still reads every match.
 - `search_cases(..., include_durations=True, duration_definition_ids=[...])` computes only those duration definitions for each case; omit `duration_definition_ids` to compute every definition. Durations need the case add-ons entitlement: without it, `include_durations=True` returns no durations. Durations are computed from case events on each call, so asking for fewer definitions is cheaper. Each case has one duration per definition, in definition order (oldest first); a duration's `id` and `definition_id` are both its definition's ID.
 
@@ -604,6 +612,7 @@ Notes:
 - `insert_table_rows(workspace_id, table_id, rows, upsert=False)`
 - `update_table_rows(workspace_id, table_id, row_ids, row)`
 - `search_table_rows(workspace_id, table_id, search=None, limit=100, cursor=None)`
+- `aggregate_table_rows(workspace_id, table_id, group_by, aggs=None, filters=None, min_count=None, order_by=None, sort=None, limit=100)` counts and summarizes a table's rows by group, with the same `group_by` and `aggs` shape as `aggregate_cases`. Needs `table:read`.
 - `lookup_table_rows(workspace_id, table_id, column, value, limit=100, cursor=None)`
 - `list_table_row_history(workspace_id, table_id, row_id, limit=20, cursor=None)`
 - `get_table_row_state_at(workspace_id, table_id, row_id, at=None)`
@@ -641,7 +650,7 @@ Notes:
 
 Tunnels are an enterprise feature: these tools need the tunnels entitlement. There is no delete tool.
 
-- `list_tunnels(workspace_id, limit=20, cursor=None)` returns each tunnel's full configuration (no `workspace_id`; credentials are never returned). Needs `tunnel:read`.
+- `list_tunnels(workspace_id, limit=20, cursor=None)` returns each tunnel's full configuration (no `workspace_id`; credentials are never returned). Reference a tunnel by `name` in a workflow action's `tunnel` field and an agent preset's `tool_tunnels`, and by `id` as an MCP integration's `tunnel_id`. Needs `tunnel:read`.
 - `get_tunnel_status(workspace_id, tunnel_id)` reports `managed`, `gateway_ready` and `site_online`: a boolean for native tunnels and managed Pangolin tunnels, null for other Pangolin tunnels. Needs `tunnel:read`.
 - `create_native_tunnel(workspace_id, name, allowed_targets, description=None)` creates a tunnel served by the tunnel server and returns the tunnel and its one-time enrollment: the code, its expiry and the Docker, Kubernetes and Linux install commands. The Docker and Kubernetes commands are null without a configured agent image, and the Linux command is null until the tunnel server reports its install script. Needs `tunnel:create` and the tunnel server enabled.
 - `issue_tunnel_enroll_code(workspace_id, tunnel_id)` replaces a native tunnel's unused code and returns a new enrollment, to reinstall or move the site agent. Every call issues a different code. Needs `tunnel:update`.
@@ -683,10 +692,15 @@ secrets, OAuth integrations and variables in the `default` environment.
 - `prepare_skill_upload(workspace_id, files, skill_id=None, name=None, description=None)`
 - `complete_skill_upload(workspace_id, skill_id, base_revision, files)` — returns `skill_id`, `skill_name`, `draft_revision`, `file_count`, `is_publishable`, and `validation_errors`; call `get_skill` for the file manifest; needs `agent:update`
 - `publish_skill(workspace_id, skill_id)` — returns the new immutable version with its file manifest
+- `list_skill_versions(workspace_id, skill_id, limit=20, cursor=None)` lists a skill's published versions, newest first
+- `get_skill_version(workspace_id, skill_id, version_id, path=None)` returns a published version's file manifest, or one of its files with `path` (remote transport only)
+- `list_skill_tags(workspace_id, limit=20, cursor=None)`, `create_skill_tag(workspace_id, name, color=None)`, `add_skill_tag(workspace_id, skill_id, tag)` and `remove_skill_tag(workspace_id, skill_id, tag)` manage skill tags; `tag` is a tag ID or ref. Removing a tag from a skill keeps the tag definition. They need the agent add-ons entitlement.
 - `create_agent_preset(workspace_id, name, slug=None, description=None, use_in_chat=None, instructions=None, inherit_default_model=None, model_name=None, model_provider=None, base_url=None, output_type=None, actions=None, namespaces=None, tool_approvals=None, tool_tunnels=None, mcp_integration_ids=None, retries=None, reasoning_effort=None, enable_internet_access=None, skills=None, subagents=None, resource_bindings=None)`
 - `update_agent_preset(workspace_id, preset_slug, name=None, slug=None, description=None, use_in_chat=None, instructions=None, inherit_default_model=None, model_name=None, model_provider=None, base_url=None, output_type=None, clear_output_type=False, actions=None, namespaces=None, tool_approvals=None, tool_tunnels=None, mcp_integration_ids=None, retries=None, reasoning_effort=None, clear_reasoning_effort=False, enable_internet_access=None, skills=None, subagents=None, resource_bindings=None)`
 - `list_agent_presets(workspace_id, limit=20, cursor=None)`
 - `get_agent_preset(workspace_id, preset_slug)` returns the full configuration under the names `update_agent_preset` takes (`mcp_integration_ids`, `subagents`, `skills`, ...), plus `tool_policy`, `context_window_warning`, and resolved `resource_bindings`. The write tools ignore the resolved keys it adds (`subagents[].preset_id`, `subagents[].preset_version_id`, `resource_bindings[].name` and `.tools`), so entries can be sent back unchanged. `create_agent_preset` and `update_agent_preset` return only `id`, `slug`, `name`, `current_version_id`, the resolved model, `reasoning_effort`, and the `context_window_warning` message.
+- `list_agent_preset_versions(workspace_id, preset_slug, limit=20, cursor=None)` lists a preset's saved versions (`id`, `version`, `created_at`, `is_current`), newest first
+- `get_agent_preset_version(workspace_id, preset_slug, version_id, compare_to=None)` reads one saved version's `config`, with a `diff` against `compare_to` when given. Read-only: versions cannot be restored over MCP.
 - `list_agent_preset_approver_options(workspace_id, search=None, limit=20, cursor=None)`
 - `list_agent_preset_approvers(workspace_id, preset_slug, limit=20, cursor=None)`
 - `add_agent_preset_approvers(workspace_id, preset_slug, approvers)`

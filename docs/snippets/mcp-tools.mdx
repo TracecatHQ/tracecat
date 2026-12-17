@@ -38,6 +38,22 @@
   `draft_document` holds `metadata`, `definition` (entrypoint, actions, config, returns), `layout`, `schedules`, and `case_trigger`; these are the roots of `edit_workflow` patch paths, and `draft_revision` is its `base_revision`. On large workflows prefer `list_workflow_actions` and `get_workflow_action`, which return the same revision without every action's `args`. `version` is the latest published version, null if never published.
 </ResponseField>
 
+<ResponseField name="list_workflow_versions" type="tool">
+  List a workflow's published versions, newest first, all in one response.
+
+  Each publish adds a version. Read one with `get_workflow_version`; `get_workflow` returns the unpublished draft. Requires `workflow:read`.
+</ResponseField>
+
+<ResponseField name="get_workflow_version" type="tool">
+  Read one published version of a workflow, to see what ran or compare it with the draft from `get_workflow`. Read-only: it cannot be edited or restored here. Requires `workflow:read`.
+</ResponseField>
+
+<ResponseField name="validate_expression" type="tool">
+  Check the syntax of Tracecat expressions before putting them in a workflow, and catch `FN.` calls to functions that do not exist.
+
+  Syntax only: it does not check that the referenced actions, secrets or variables exist; `validate_workflow` does that for a whole draft. Requires `workflow:read`.
+</ResponseField>
+
 <ResponseField name="list_workflow_actions" type="tool">
   List a draft workflow's actions as compact rows without `args`.
 
@@ -186,6 +202,12 @@
   List a workflow's runs, newest first, with status and timing.
 
   Pass an item's `id` as `execution_id` to `get_workflow_execution` for the action timeline, or to the rerun and cancel tools.
+</ResponseField>
+
+<ResponseField name="search_workflow_executions" type="tool">
+  Search runs across every workflow in the workspace, newest first, e.g. what failed in the last hour. Requires `workflow:read`.
+
+  Use `list_workflow_executions` for one workflow's full history. Pass an item's `id` as `execution_id` to `get_workflow_execution` for the action timeline and errors.
 </ResponseField>
 
 <ResponseField name="list_workflow_activity" type="tool">
@@ -512,6 +534,24 @@
   Return sub-cases to the top level by removing them from their parent.
 
   Needs `case:update`. Cases without a parent are left unchanged. Each case succeeds or fails on its own; check `results[].error`.
+</ResponseField>
+
+<ResponseField name="update_cases" type="tool">
+  Apply the same change to many cases at once, e.g. close or reassign every case a search returned. Use update_case for one case, its summary, description, payload or tags.
+
+  Needs `case:update`. Only the arguments passed change. Each case succeeds or fails on its own; check `results[].error`. Closing or resolving a parent also closes its open sub-cases unless the workspace turned that off.
+</ResponseField>
+
+<ResponseField name="aggregate_cases" type="tool">
+  Count and summarize cases by group in one query, e.g. open cases per severity or cases created per day. Use search_cases to read the cases.
+
+  Needs `case:read`. Group and filter fields: `status`, `priority`, `severity`, `verdict`, `assignee_id`, `created_at`, `updated_at`, `tags` (a case counts once per tag), custom fields as `fields.<name>` and dropdowns as `dropdowns.<ref>` (case add-ons). Filters also take `summary`, `description` and `case_number`. Enum values are lowercase. Missing values form a null group. Metrics (sum, mean, median, min, max, count_distinct) take numeric or date fields; sum, mean and median are unavailable when grouping by tags.
+</ResponseField>
+
+<ResponseField name="list_workspace_members" type="tool">
+  List the people in a workspace with their role, all in one response.
+
+  Use a member's `user_id` as `assignee_id` on cases and tasks, or to filter cases and runs by person. Requires `workspace:member:read`.
 </ResponseField>
 
 <ResponseField name="list_case_comments" type="tool">
@@ -946,6 +986,12 @@
   Use `search_table_rows` for a text search or to list all rows. Each row has `id`, `created_at`, `updated_at` and the table's columns.
 </ResponseField>
 
+<ResponseField name="aggregate_table_rows" type="tool">
+  Count and summarize a table's rows by group in one query, e.g. rows per status or the sum of a numeric column per day. Requires `table:read`.
+
+  Fields are the table's column names from `get_table`, plus `created_at` and `updated_at`. Missing values form a null group; text group keys use their first 256 characters. sum, mean and median need numeric columns. Use `search_table_rows` or `lookup_table_rows` to read the rows.
+</ResponseField>
+
 <ResponseField name="export_csv" type="tool">
   Export a whole table as a CSV file behind a short-lived `download_url`.
 
@@ -1136,6 +1182,34 @@
   With `path`: small UTF-8 text comes back inline (`kind` `inline`). Anything else is a short-lived `download_url`; GET it to disk and never read the bytes into context. Reading a file needs the remote (HTTP) MCP transport. Use `prepare_skill_download` for the whole draft.
 </ResponseField>
 
+<ResponseField name="list_skill_versions" type="tool">
+  List a skill's published versions, newest first. Needs `agent:read`.
+
+  Each `publish_skill` adds an immutable version; agent presets pin one. The skill's `current_version_id` from `list_skills` is the live one. Read a version's files with `get_skill_version`.
+</ResponseField>
+
+<ResponseField name="get_skill_version" type="tool">
+  Get a published skill version's file manifest, or read one of its files. Read-only; use `get_skill` for the editable draft. Needs `agent:read`.
+
+  With `path`: small UTF-8 text comes back inline (`kind` `inline`); anything else is a short-lived `download_url` to GET to disk. Reading a file needs the remote (HTTP) MCP transport.
+</ResponseField>
+
+<ResponseField name="list_skill_tags" type="tool">
+  List the workspace's skill tag definitions. `list_skills` shows the tags on each skill. Needs `agent:read` and the agent add-ons entitlement, like every skill tag tool.
+</ResponseField>
+
+<ResponseField name="create_skill_tag" type="tool">
+  Create a skill tag definition, to attach to skills with `add_skill_tag`. Needs `agent:create`.
+</ResponseField>
+
+<ResponseField name="add_skill_tag" type="tool">
+  Attach an existing skill tag to a skill; create it first with `create_skill_tag` if needed. Adding a tag the skill already has changes nothing. Needs `agent:update`.
+</ResponseField>
+
+<ResponseField name="remove_skill_tag" type="tool">
+  Take a tag off a skill; the tag definition stays. Fails if the skill does not have the tag. Needs `agent:update`.
+</ResponseField>
+
 <ResponseField name="prepare_skill_download" type="tool">
   Get short-lived download URLs for every file in a skill's draft.
 
@@ -1174,6 +1248,16 @@
   Field names match the `update_agent_preset` parameters, so values can be edited and sent back; it ignores the resolved keys (`preset_id`, `preset_version_id`, a binding's `name` and `tools`). `channel_tools` are not selected in `actions`; while connected, actions under a group's `supersedes` namespaces are left out at run time. To change approvals for channel or resource tools, set `tool_approvals` keyed by the tool's `name`. Requires `agent:read`.
 </ResponseField>
 
+<ResponseField name="list_agent_preset_versions" type="tool">
+  List an agent preset's saved versions, newest first.
+
+  Every change to a preset's run settings saves an immutable version. Read or compare versions with `get_agent_preset_version`. Requires `agent:read`.
+</ResponseField>
+
+<ResponseField name="get_agent_preset_version" type="tool">
+  Read one saved version of an agent preset, optionally with a diff against another version. Read-only: `get_agent_preset` and `update_agent_preset` work on the current settings. Requires `agent:read`.
+</ResponseField>
+
 <ResponseField name="list_agent_preset_approver_options" type="tool">
   List the workspace users, groups, and roles that can be made approvers.
 
@@ -1207,7 +1291,7 @@
 <ResponseField name="list_tunnels" type="tool">
   List the workspace's network tunnels with their full configuration, oldest first.
 
-  A tunnel lets actions, agents and MCP integrations reach the hosts in `allowed_targets` inside a private network; resources reference it by `name` or `id`. `provider` is `native` (Tracecat's tunnel server; no `endpoint` or `client_id`) or `pangolin`; `managed` means Tracecat set up the Pangolin site. Call `get_tunnel_status` to see whether it is connected. Requires `tunnel:read` and, like every tunnel tool, the tunnels entitlement.
+  A tunnel lets actions, agents and MCP integrations reach the hosts in `allowed_targets` inside a private network. Reference it by `name` in a workflow action's `tunnel` field and in an agent preset's `tool_tunnels`, and by `id` as an MCP integration's `tunnel_id`. `provider` is `native` (Tracecat's tunnel server; no `endpoint` or `client_id`) or `pangolin`; `managed` means Tracecat set up the Pangolin site. Call `get_tunnel_status` to see whether it is connected. Requires `tunnel:read` and, like every tunnel tool, the tunnels entitlement.
 </ResponseField>
 
 <ResponseField name="get_tunnel_status" type="tool">
