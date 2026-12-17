@@ -65,7 +65,7 @@
 <ResponseField name="replace_agent_provider_key_binding_key" type="tool">
   Swap the key a workspace or agent preset uses for one provider.
 
-  The binding keeps its ID, workspace and preset; only its key changes. The new key must be for the binding's provider. Requires the organization-level `agent:update` scope.
+  The binding keeps its ID, workspace and preset; only its key changes. The new key must be for the binding's provider. A null key turns the binding into a block on the organization's default credentials. Requires the organization-level `agent:update` scope.
 </ResponseField>
 
 <ResponseField name="delete_agent_provider_key_binding" type="tool">

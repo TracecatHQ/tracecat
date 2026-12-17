@@ -24,17 +24,11 @@ jest.mock("@/components/organization/org-agent-provider-keys-panel", () => ({
 }))
 
 jest.mock("@/hooks/use-agent-provider-keys", () => ({
-  PROVIDER_KEY_QUERY_KEYS: { fallback: ["fallback"] },
   workspaceModelAccessQueryKey: (id: string) => ["access", id],
   useWorkspaceModelAccess: () => ({
     modelAccess: { inherit_all: true, catalog_ids: [], candidates: [] },
     modelAccessLoading: false,
     modelAccessError: null,
-  }),
-  useAgentProviderKeyWorkspaceFallback: () => ({
-    fallback: { allow_default_provider_credentials: true },
-    fallbackLoading: false,
-    fallbackError: null,
   }),
 }))
 

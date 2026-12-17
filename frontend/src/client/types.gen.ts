@@ -1572,9 +1572,9 @@ export type AgentProviderKeyBindingRead = {
  */
 export type AgentProviderKeyBindingUpdate = {
   /**
-   * The new key. It must be for the binding's provider.
+   * The new key, for the binding's provider. Null blocks the organization's default credentials for that provider instead.
    */
-  key_id: string
+  key_id: string | null
 }
 
 /**

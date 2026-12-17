@@ -486,7 +486,7 @@ class AgentProviderKeyService(BaseOrgService):
     async def replace_binding_key(
         self, binding_id: UUID, params: AgentProviderKeyBindingUpdate
     ) -> AgentProviderKeyBindingRead:
-        """Point a binding at another key for the same provider, in place."""
+        """Point a binding at another key for its provider, or at none to block defaults."""
         binding = await self.session.scalar(
             sa.select(AgentProviderKeyBinding)
             .where(
@@ -497,13 +497,16 @@ class AgentProviderKeyService(BaseOrgService):
         )
         if binding is None:
             raise TracecatNotFoundError(f"Provider key binding {binding_id} not found")
-        key = await self._get_key(params.key_id)
-        if key.provider != binding.provider:
-            raise TracecatValidationError(
-                f"Provider key {key.id} is for {key.provider}, "
-                f"not the binding's {binding.provider}"
-            )
-        binding.key_id = key.id
+        if params.key_id is None:
+            binding.key_id = None
+        else:
+            key = await self._get_key(params.key_id)
+            if key.provider != binding.provider:
+                raise TracecatValidationError(
+                    f"Provider key {key.id} is for {key.provider}, "
+                    f"not the binding's {binding.provider}"
+                )
+            binding.key_id = key.id
         try:
             async with self.session.begin_nested():
                 await self.session.flush()

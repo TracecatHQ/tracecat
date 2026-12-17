@@ -15,12 +15,15 @@ import {
   type AgentCredentialsValues,
 } from "@/components/organization/org-agent-credentials-dialog"
 import {
+  BLOCK_DEFAULT,
   findBinding,
+  type KeyChoice,
   type KeyTarget,
   keyTargetId,
   resolveKey,
   setTargetKey,
   type TargetNames,
+  targetChoice,
   targetName,
 } from "@/components/organization/org-agent-provider-keys"
 import {
@@ -275,7 +278,7 @@ export function DeleteProviderKeyDialog({
           <AlertDialogTitle>Delete {providerKey.name}?</AlertDialogTitle>
           <AlertDialogDescription>
             {keyBindings.length
-              ? `This removes the key and its ${plural(keyBindings.length, "assignment")}. Presets without their own key follow the workspace, and workspaces without a key use the organization's credentials only if they allow default keys.`
+              ? `This removes the key and its ${plural(keyBindings.length, "assignment")}. Presets without their own key follow the workspace, and workspaces without a key use the organization's credentials unless they block them.`
               : "This removes the key. It is not assigned anywhere."}
           </AlertDialogDescription>
         </AlertDialogHeader>
@@ -314,10 +317,10 @@ export function DeleteProviderKeyDialog({
 async function saveTargetKeys(
   bindings: readonly AgentProviderKeyBindingRead[],
   provider: string,
-  changes: readonly { target: KeyTarget; keyId: string | null }[]
+  changes: readonly { target: KeyTarget; choice: KeyChoice }[]
 ): Promise<void> {
-  for (const { target, keyId } of changes) {
-    await setTargetKey(bindings, target, provider, keyId)
+  for (const { target, choice } of changes) {
+    await setTargetKey(bindings, target, provider, choice)
   }
 }
 
@@ -422,7 +425,10 @@ function KeyAssignmentsForm({
 
   function currentKeyLabel(target: KeyTarget): string {
     const binding = findBinding(bindings, target, provider)
-    const key = binding ? keysById.get(binding.key_id) : undefined
+    if (binding && !binding.key_id) {
+      return "Default blocked"
+    }
+    const key = binding?.key_id ? keysById.get(binding.key_id) : undefined
     if (key) {
       return key.name
     }
@@ -437,7 +443,7 @@ function KeyAssignmentsForm({
         provider,
         changes.map(({ target }) => ({
           target,
-          keyId: isPicked(target) ? providerKey.id : null,
+          choice: isPicked(target) ? providerKey.id : null,
         }))
       )
       toast({ title: "Assignments saved" })
@@ -554,7 +560,6 @@ export function WorkspaceProviderKeysDialog({
   bindings,
   keys,
   keysById,
-  allowsDefault,
   defaultConfigured,
 }: {
   open: boolean
@@ -567,7 +572,6 @@ export function WorkspaceProviderKeysDialog({
   /** The provider's named keys. */
   keys: readonly AgentProviderKeyRead[]
   keysById: ReadonlyMap<string, AgentProviderKeyRead>
-  allowsDefault: boolean
   defaultConfigured: boolean
 }) {
   return (
@@ -587,7 +591,6 @@ export function WorkspaceProviderKeysDialog({
             bindings={bindings}
             keys={keys}
             keysById={keysById}
-            allowsDefault={allowsDefault}
             defaultConfigured={defaultConfigured}
             onDone={() => onOpenChange(false)}
           />
@@ -604,7 +607,6 @@ function WorkspaceProviderKeysForm({
   bindings,
   keys,
   keysById,
-  allowsDefault,
   defaultConfigured,
   onDone,
 }: {
@@ -614,7 +616,6 @@ function WorkspaceProviderKeysForm({
   bindings: readonly AgentProviderKeyBindingRead[]
   keys: readonly AgentProviderKeyRead[]
   keysById: ReadonlyMap<string, AgentProviderKeyRead>
-  allowsDefault: boolean
   defaultConfigured: boolean
   onDone: () => void
 }) {
@@ -623,7 +624,7 @@ function WorkspaceProviderKeysForm({
   const { presetsByWorkspace, presetsLoading } =
     usePresetsByWorkspace(workspaceIds)
   const presets = presetsByWorkspace.get(workspace.id) ?? []
-  // Target ID → chosen key ID or NO_KEY, for targets the user changed.
+  // Target ID → chosen key ID, BLOCK_DEFAULT or NO_KEY, for targets the user changed.
   const [picks, setPicks] = useState<Record<string, string>>({})
   const [pending, setPending] = useState(false)
   const usableKeys = keys.filter((key) => !key.is_corrupted)
@@ -640,7 +641,7 @@ function WorkspaceProviderKeysForm({
     })),
   ]
   const savedChoice = (target: KeyTarget) =>
-    findBinding(bindings, target, provider)?.key_id ?? NO_KEY
+    targetChoice(bindings, target, provider) ?? NO_KEY
   const choice = (target: KeyTarget) =>
     picks[keyTargetId(target)] ?? savedChoice(target)
   const changes = targets.filter(
@@ -654,13 +655,13 @@ function WorkspaceProviderKeysForm({
         binding.provider !== provider || binding.workspace_id !== workspace.id
     ),
     ...targets.flatMap((target) => {
-      const keyId = choice(target)
-      return keyId === NO_KEY
+      const picked = choice(target)
+      return picked === NO_KEY
         ? []
         : [
             {
               id: keyTargetId(target),
-              key_id: keyId,
+              key_id: picked === BLOCK_DEFAULT ? null : picked,
               provider,
               preset_id: target.presetId,
               workspace_id: target.workspaceId,
@@ -674,21 +675,19 @@ function WorkspaceProviderKeysForm({
     keysById,
     target: workspaceTarget,
     provider,
-    allowsDefault,
     defaultConfigured,
   })
 
-  let fallbackLabel = "Unset · default keys off"
-  if (allowsDefault) {
-    fallbackLabel = defaultConfigured
-      ? `Use default · ${ORG_CREDENTIALS}`
-      : "Unset · no organization credentials"
-  }
+  const fallbackLabel = defaultConfigured
+    ? `Use default · ${ORG_CREDENTIALS}`
+    : "Unset · no organization credentials"
   let inheritLabel = "Unset · runs fail"
   if (workspaceKey.source === "workspace" && workspaceKey.key) {
     inheritLabel = `Workspace · ${workspaceKey.key.name}`
   } else if (workspaceKey.source === "default") {
     inheritLabel = `Default · ${ORG_CREDENTIALS}`
+  } else if (workspaceKey.source === "blocked") {
+    inheritLabel = "Workspace blocks default · runs fail"
   }
 
   let preview: string
@@ -698,12 +697,22 @@ function WorkspaceProviderKeysForm({
     preview = `Runs use ${workspaceKey.key.name} from the workspace.`
   } else if (workspaceKey.source === "default") {
     preview = `Runs use ${ORG_CREDENTIALS} by default.`
+  } else if (workspaceKey.source === "blocked") {
+    preview =
+      "The workspace blocks the organization's credentials. Runs without a preset key fail."
   } else {
     preview = "Runs without a preset key fail."
   }
-  const missing = allowedModels.length > 0 && workspaceKey.source === "missing"
+  const missing =
+    allowedModels.length > 0 &&
+    (workspaceKey.source === "missing" || workspaceKey.source === "blocked")
 
-  function keySelect(target: KeyTarget, noneLabel: string, label: string) {
+  function keySelect(
+    target: KeyTarget,
+    noneLabel: string,
+    blockLabel: string,
+    label: string
+  ) {
     const id = keyTargetId(target)
     return (
       <Select
@@ -717,6 +726,7 @@ function WorkspaceProviderKeysForm({
         </SelectTrigger>
         <SelectContent>
           <SelectItem value={NO_KEY}>{noneLabel}</SelectItem>
+          <SelectItem value={BLOCK_DEFAULT}>{blockLabel}</SelectItem>
           {usableKeys.map((key) => (
             <SelectItem key={key.id} value={key.id}>
               {key.name}
@@ -734,8 +744,8 @@ function WorkspaceProviderKeysForm({
         bindings,
         provider,
         changes.map((target) => {
-          const keyId = choice(target)
-          return { target, keyId: keyId === NO_KEY ? null : keyId }
+          const picked = choice(target)
+          return { target, choice: picked === NO_KEY ? null : picked }
         })
       )
       toast({ title: "Keys saved" })
@@ -767,7 +777,12 @@ function WorkspaceProviderKeysForm({
         </div>
         <div className="space-y-2">
           <Label>Workspace key</Label>
-          {keySelect(workspaceTarget, fallbackLabel, "Workspace key")}
+          {keySelect(
+            workspaceTarget,
+            fallbackLabel,
+            `Block ${ORG_CREDENTIALS.toLowerCase()}`,
+            "Workspace key"
+          )}
           <p className="text-xs text-muted-foreground">
             {usableKeys.length
               ? `${plural(usableKeys.length, "named key")} available.`
@@ -794,7 +809,12 @@ function WorkspaceProviderKeysForm({
                     className="grid grid-cols-[minmax(0,1fr)_14rem] items-center gap-3 px-3 py-2"
                   >
                     <span className="truncate text-sm">{preset.name}</span>
-                    {keySelect(target, inheritLabel, `Key for ${preset.name}`)}
+                    {keySelect(
+                      target,
+                      inheritLabel,
+                      "Block workspace and default keys",
+                      `Key for ${preset.name}`
+                    )}
                   </div>
                 )
               })}

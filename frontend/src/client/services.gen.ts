@@ -6156,6 +6156,8 @@ export const createAgentProviderKeyBinding = (
 /**
  * Replace Agent Provider Key Binding Key
  * Replace the key a workspace or agent preset uses for the binding's provider.
+ *
+ * A null key blocks the organization's default credentials there instead.
  * @param data The data for the request.
  * @param data.bindingId
  * @param data.requestBody
