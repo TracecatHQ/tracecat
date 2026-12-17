@@ -201,10 +201,16 @@ async def _resolve_with_row(
         )
     # 2. The row's config or the organization's default credentials.
     if bound.blocks_default_credentials:
+        # A preset's block also hides the workspace's key.
+        blocked = (
+            "workspace's and organization's"
+            if bound.bound_to_preset
+            else "organization's default"
+        )
         target = "agent preset" if bound.bound_to_preset else "workspace"
         raise AgentProviderKeyRequiredError(
-            f"This {target} blocks the organization's default {provider} "
-            f"credentials. Ask an organization admin to bind a {provider} key."
+            f"This {target} blocks the {blocked} {provider} credentials. "
+            f"Ask an organization admin to bind a {provider} key."
         )
     return await _load_runtime_credentials(
         ProviderCredentialSource.ORG_DEFAULT,
