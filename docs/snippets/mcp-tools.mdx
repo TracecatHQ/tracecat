@@ -689,7 +689,7 @@
 <ResponseField name="list_response_action_runs" type="tool">
   List runs started from case tasks, newest first.
 
-  These are the runs of response actions across the workspace, with their reverts and checks. Inspect one with ``get_workflow_execution``, revert a completed one with ``revert_response_action_run``.
+  These are the runs of response actions across the workspace, with their reverts and checks. Pass an item's `id` as `execution_id` to `get_workflow_execution`, or revert a completed one with `revert_response_action_run`.
 </ResponseField>
 
 <ResponseField name="list_defend_techniques" type="tool">
