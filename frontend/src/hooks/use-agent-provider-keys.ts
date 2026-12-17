@@ -4,10 +4,8 @@ import {
   type AgentPresetReadMinimal,
   type AgentProviderKeyBindingRead,
   type AgentProviderKeyRead,
-  type AgentProviderKeyWorkspaceFallbackRead,
   type ApiError,
   agentPresetsListAgentPresets,
-  getAgentProviderKeyWorkspaceFallback,
   getWorkspaceModelAccess,
   listAgentProviderKeyBindings,
   listAgentProviderKeys,
@@ -22,7 +20,6 @@ const PAGE_SIZE = 100
 export const PROVIDER_KEY_QUERY_KEYS = {
   keys: ["agent-provider-keys"],
   bindings: ["agent-provider-key-bindings"],
-  fallback: ["agent-provider-key-workspace-fallback"],
 } as const
 
 /** The query key of a workspace's model access, shared with workspace settings. */
@@ -78,29 +75,6 @@ export function useAgentProviderKeyBindings() {
     retry: retryHandler,
   })
   return { bindings: data, bindingsLoading: isLoading, bindingsError: error }
-}
-
-/** Whether a workspace may use the organization's default credentials. */
-export function useAgentProviderKeyWorkspaceFallback(workspaceId?: string) {
-  const { data, isLoading, error } = useQuery<
-    AgentProviderKeyWorkspaceFallbackRead,
-    ApiError
-  >({
-    queryKey: [...PROVIDER_KEY_QUERY_KEYS.fallback, workspaceId],
-    queryFn: async () => {
-      if (!workspaceId) {
-        throw new Error("workspaceId is required")
-      }
-      return await getAgentProviderKeyWorkspaceFallback({ workspaceId })
-    },
-    enabled: Boolean(workspaceId),
-    retry: retryHandler,
-  })
-  return {
-    fallback: data,
-    fallbackLoading: isLoading,
-    fallbackError: error,
-  }
 }
 
 /** A workspace's model subset and the organization models it can use. */

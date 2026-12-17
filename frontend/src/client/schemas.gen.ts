@@ -5759,10 +5759,18 @@ export const $AgentProviderKeyBindingRead = {
 export const $AgentProviderKeyBindingUpdate = {
   properties: {
     key_id: {
-      type: "string",
-      format: "uuid",
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Key Id",
-      description: "The new key. It must be for the binding's provider.",
+      description:
+        "The new key, for the binding's provider. Null blocks the organization's default credentials for that provider instead.",
     },
   },
   type: "object",

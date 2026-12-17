@@ -4377,18 +4377,20 @@ async def create_agent_provider_key_binding(
 @mcp.tool(annotations=_IDEMPOTENT)
 async def replace_agent_provider_key_binding_key(
     binding_id: uuid.UUID,
-    key_id: uuid.UUID,
+    key_id: uuid.UUID | None,
     org_id: uuid.UUID | None = None,
 ) -> AgentProviderKeyBindingRead:
     """Swap the key a workspace or agent preset uses for one provider.
 
     The binding keeps its ID, workspace and preset; only its key changes. The
-    new key must be for the binding's provider. Requires the
+    new key must be for the binding's provider. A null key turns the binding
+    into a block on the organization's default credentials. Requires the
     organization-level `agent:update` scope.
 
     Args:
         binding_id: The binding ID from list_agent_provider_key_bindings.
-        key_id: The new provider key ID, for the binding's provider.
+        key_id: The new provider key ID, for the binding's provider, or null
+            to block the organization's default credentials.
         org_id: Organization ID. Required for multi-organization connections.
     """
     params = AgentProviderKeyBindingUpdate(key_id=key_id)

@@ -104,8 +104,12 @@ class AgentProviderKeyBindingCreate(BaseModel):
 class AgentProviderKeyBindingUpdate(BaseModel):
     """Replace the key a binding uses, keeping its workspace or preset."""
 
-    key_id: UUID = Field(
-        ..., description="The new key. It must be for the binding's provider."
+    key_id: UUID | None = Field(
+        ...,
+        description=(
+            "The new key, for the binding's provider. Null blocks the"
+            " organization's default credentials for that provider instead."
+        ),
     )
 
 
