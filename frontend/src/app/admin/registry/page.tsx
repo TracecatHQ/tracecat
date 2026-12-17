@@ -42,6 +42,7 @@ export default function AdminRegistryPage() {
     <TablePage>
       <PlatformRegistryBreakGlassNotice customRegistryHref="/organization/settings/custom-registry" />
       <HeaderActionsPortal>
+        <PlatformRegistryStatus status={status} isLoading={isLoading} />
         <Button
           variant="outline"
           size="sm"
@@ -55,11 +56,7 @@ export default function AdminRegistryPage() {
           {syncAllPending ? "Syncing..." : "Sync all"}
         </Button>
       </HeaderActionsPortal>
-      <PlatformRegistryReposTable
-        actions={
-          <PlatformRegistryStatus status={status} isLoading={isLoading} />
-        }
-      />
+      <PlatformRegistryReposTable />
       <PlatformRegistryActionConfirmDialog
         open={confirmSyncAllOpen}
         onOpenChange={setConfirmSyncAllOpen}

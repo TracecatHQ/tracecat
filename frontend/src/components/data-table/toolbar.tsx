@@ -125,6 +125,8 @@ export function DataTableToolbar<TData>({
       <PageToolbar
         actions={
           <>
+            {actions}
+            <DataTableViewOptions table={table} />
             <DataTablePageControls
               table={table}
               showSelectedRows={showSelectedRows}
@@ -137,8 +139,6 @@ export function DataTableToolbar<TData>({
                 serverSide={serverSidePagination}
               />
             ) : null}
-            <DataTableViewOptions table={table} />
-            {actions}
           </>
         }
       >
@@ -164,7 +164,7 @@ export function DataTableToolbar<TData>({
                 onClick={() => table.resetColumnFilters()}
                 className="h-6 px-2 text-xs text-muted-foreground"
               >
-                Clear
+                Reset
                 <Cross2Icon className="ml-1.5 size-3" />
               </Button>
             ) : undefined

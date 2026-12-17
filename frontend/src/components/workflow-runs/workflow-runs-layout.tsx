@@ -1639,6 +1639,16 @@ function WorkflowRunsList({
                 </button>
               </>
             )}
+            <ListColumnPicker
+              options={RUN_COLUMN_OPTIONS}
+              visibleColumnIds={columns}
+              onToggle={(id) => {
+                const option = RUN_COLUMN_OPTIONS.find((item) => item.id === id)
+                if (option) {
+                  toggleColumn(option.id)
+                }
+              }}
+            />
             <Select
               value={`${limit}`}
               onValueChange={(value) => setLimit(Number(value))}
@@ -1656,11 +1666,6 @@ function WorkflowRunsList({
                 ))}
               </SelectContent>
             </Select>
-            <ListColumnPicker
-              options={RUN_COLUMN_OPTIONS}
-              visibleColumnIds={columns}
-              onToggle={(id) => toggleColumn(id as RunColumnId)}
-            />
           </>
         }
       >
