@@ -552,8 +552,6 @@ class _PatchProfileAccumulator:
             if value is not None and not isinstance(value, str):
                 raise TracecatValidationError("displayName must be a string")
             if not self.has_explicit_structured:
-                self.first_name = UNSET
-                self.last_name = UNSET
                 self.fallback_name = value
                 self.fallback_field = "displayName"
                 self.fallback_set = True
@@ -608,16 +606,12 @@ class _PatchProfileAccumulator:
             if value is not None and not isinstance(value, str):
                 raise TracecatValidationError("name.formatted must be a string")
             if not self.has_explicit_structured:
-                self.first_name = UNSET
-                self.last_name = UNSET
                 self.fallback_name = value
                 self.fallback_field = "name.formatted"
                 self.fallback_set = True
 
     def to_update(self) -> UserProfileUpdate:
-        if not isinstance(self.first_name, UnsetType) or not isinstance(
-            self.last_name, UnsetType
-        ):
+        if self.has_explicit_structured:
             return UserProfileUpdate(
                 first_name=self.first_name, last_name=self.last_name
             )
@@ -626,6 +620,12 @@ class _PatchProfileAccumulator:
                 self.fallback_name, field_name=self.fallback_field
             )
             return UserProfileUpdate(first_name=first_name, last_name=last_name)
+        if not isinstance(self.first_name, UnsetType) or not isinstance(
+            self.last_name, UnsetType
+        ):
+            return UserProfileUpdate(
+                first_name=self.first_name, last_name=self.last_name
+            )
         return UserProfileUpdate()
 
 

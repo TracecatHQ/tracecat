@@ -2293,3 +2293,23 @@ async def test_patch_user_remove_name_then_replace_display_name_applies_replacem
     await session.refresh(user)
     assert user.first_name == "Grace"
     assert user.last_name == "Hopper"
+
+    partial_after_remove = await client.patch(
+        f"/scim/v2/Users/{resource_id}",
+        json={
+            "Operations": [
+                {"op": "remove", "path": "name"},
+                {"op": "replace", "path": "displayName", "value": "Ignored Fallback"},
+                {"op": "replace", "path": "name.givenName", "value": "Cher"},
+            ]
+        },
+    )
+    assert partial_after_remove.status_code == status.HTTP_200_OK
+    assert partial_after_remove.json()["name"] == {
+        "givenName": "Cher",
+        "familyName": None,
+        "formatted": "Cher",
+    }
+    await session.refresh(user)
+    assert user.first_name == "Cher"
+    assert user.last_name is None
