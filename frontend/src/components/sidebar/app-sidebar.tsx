@@ -308,16 +308,14 @@ function SectionPanel({
                       {startsSubheading ? (
                         <SidebarGroupLabel
                           className={cn(
-                            "h-6 pl-4 text-[11px] font-normal text-muted-foreground/75",
+                            "h-6 text-[11px] font-normal text-muted-foreground/75",
                             startsHeading ? "mt-0.5" : "mt-2"
                           )}
                         >
                           {item.subheading}
                         </SidebarGroupLabel>
                       ) : null}
-                      <SidebarMenuItem
-                        className={item.subheading ? "pl-2" : undefined}
-                      >
+                      <SidebarMenuItem>
                         <SidebarMenuButton
                           asChild
                           isActive={item.isActive}

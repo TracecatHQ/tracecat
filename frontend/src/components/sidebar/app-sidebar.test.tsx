@@ -370,16 +370,17 @@ describe("AppSidebar rail and panel", () => {
 
     renderSidebar()
 
-    for (const heading of [
+    const labels = Array.from(
+      document.querySelectorAll('[data-sidebar="group-label"]')
+    ).map((el) => el.textContent)
+    expect(labels).toEqual([
       "Organization",
       "Access",
-      "Security",
       "General",
-      "Agent",
+      "Security",
       "Custom registry",
-    ]) {
-      expect(screen.getByText(heading)).toBeInTheDocument()
-    }
+      "Agent",
+    ])
     expect(screen.getByRole("link", { name: "Repository" })).toHaveAttribute(
       "href",
       "/organization/settings/custom-registry"
