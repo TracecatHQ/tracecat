@@ -6,6 +6,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field, model_validator
 
 from tracecat.agent.catalog.schemas import WorkspaceAgentModelCandidate
+from tracecat.agent.usage.schemas import UnpricedModelWarning
 
 
 class AgentModelAccessCreate(BaseModel):
@@ -24,6 +25,13 @@ class AgentModelAccessRead(BaseModel):
     organization_id: UUID
     workspace_id: UUID | None
     catalog_id: UUID
+    unpriced_models: list[UnpricedModelWarning] = Field(
+        default_factory=list,
+        description=(
+            "Populated on enable mutations when an active USD budget covers "
+            "unpriced models; empty on list responses."
+        ),
+    )
 
 
 class AgentModelAccessListResponse(BaseModel):
@@ -47,6 +55,13 @@ class WorkspaceAgentModelAccessRead(BaseModel):
             "Models enabled for the organization. Provider URLs are left out: "
             "they can carry credentials, and a candidate may sit outside the "
             "workspace's subset."
+        ),
+    )
+    unpriced_models: list[UnpricedModelWarning] = Field(
+        default_factory=list,
+        description=(
+            "Populated on workspace access update mutations when an active USD "
+            "budget covers unpriced models; empty on read responses."
         ),
     )
 

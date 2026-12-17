@@ -17,6 +17,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from tracecat_registry._internal.exceptions import SecretNotFoundError
 
+from tracecat.agent.common.exceptions import AgentModelUnpricedError
 from tracecat.agent.llm import (
     LLMCompletionError,
     ResolvedCompletionTarget,
@@ -33,6 +34,7 @@ from tracecat.logger import logger
 AUTO_TITLE_SERVICE_ID = "tracecat-api"
 
 AUTO_TITLE_EXPECTED_ERRORS = (
+    AgentModelUnpricedError,
     LLMCompletionError,
     SecretNotFoundError,
     TracecatNotFoundError,

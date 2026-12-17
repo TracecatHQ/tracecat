@@ -24,7 +24,8 @@ from collections.abc import (
     Sequence,
 )
 from contextlib import asynccontextmanager, contextmanager
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from enum import StrEnum
 from pathlib import PurePosixPath
 from typing import (
@@ -157,6 +158,20 @@ from tracecat.agent.stream.connector import AgentStream
 from tracecat.agent.stream.events import StreamDelta, StreamEnd, StreamError
 from tracecat.agent.subagents import AgentSubagentsConfig, AttachedSubagentRef
 from tracecat.agent.tools import create_tool_from_registry
+from tracecat.agent.usage.budget_service import (
+    BUDGET_ACTION_SCOPES,
+    AgentBudgetService,
+    BudgetAction,
+)
+from tracecat.agent.usage.enums import AgentBudgetPeriod, AgentBudgetScope
+from tracecat.agent.usage.reporting import AgentUsageReportingService
+from tracecat.agent.usage.schemas import (
+    AgentBudgetRead,
+    AgentBudgetUpsert,
+    AgentUsageModelBreakdown,
+    AgentUsageScopeBreakdown,
+    AgentUsageTotals,
+)
 from tracecat.audit.logger import AuditEventDetails, audit_log
 from tracecat.auth.types import Role
 from tracecat.authz.controls import check_scopes, has_scope
@@ -18870,6 +18885,379 @@ async def issue_tunnel_enroll_code(
         return _mcp_tunnel_enrollment(enrollment)
     except Exception as e:
         raise _tunnel_tool_error(e, "issue tunnel enrollment code") from e
+
+
+def _agent_usage_tool_error(exc: Exception, action: str) -> ToolError:
+    """Map an agent usage or budget tool failure to a caller-safe ToolError."""
+    match exc:
+        case ToolError():
+            return exc
+        case ScopeDeniedError():
+            return ToolError(
+                f"Missing required scope: {', '.join(exc.required_scopes)}"
+            )
+        case ValidationError():
+            return ToolError(
+                "; ".join(
+                    f"{'.'.join(map(str, err['loc']))}: {err['msg']}"
+                    if err["loc"]
+                    else err["msg"]
+                    for err in exc.errors()
+                )
+            )
+        case (
+            TracecatValidationError()
+            | TracecatAuthorizationError()
+            | TracecatNotFoundError()
+            | ValueError()
+        ):
+            return ToolError(str(exc))
+    logger.error(f"Failed to {action}", error=str(exc))
+    return ToolError(f"Failed to {action}")
+
+
+async def _resolve_agent_budget_role(
+    workspace_id: uuid.UUID | None,
+    org_id: uuid.UUID | None,
+    action: BudgetAction,
+) -> tuple[uuid.UUID | None, Role]:
+    # Same scopes as the REST routes: org routes need the org scope, workspace
+    # routes accept either.
+    org_scope, workspace_scope = BUDGET_ACTION_SCOPES[action]
+    if workspace_id is not None:
+        ws_id, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, org_scope, workspace_scope, require_all=False)
+        return ws_id, role
+    role = await _resolve_org_role(org_id)
+    _role_organization_id(role)
+    check_scopes(role, org_scope)
+    return None, role
+
+
+class MCPAgentBudget(BaseModel):
+    id: uuid.UUID
+    scope_type: str
+    scope_id: uuid.UUID
+    workspace_id: uuid.UUID | None = Field(default=None)
+    period: str
+    author_level: str
+    enabled: bool
+    cap_usd: float | None = Field(default=None)
+    cap_tokens: int | None = Field(default=None)
+    spent_usd: float
+    spent_tokens: int
+    remaining_usd: float | None = Field(default=None)
+    remaining_tokens: int | None = Field(default=None)
+
+
+class MCPAgentUsageTotals(BaseModel):
+    input_tokens: int
+    output_tokens: int
+    cache_read_tokens: int
+    cache_write_tokens: int
+    total_tokens: int
+    cost_usd: float
+    call_count: int
+    unpriced_call_count: int
+
+
+class MCPAgentUsageRow(BaseModel):
+    # `group` is workspace, credential, preset, model, own, or subagents.
+    group: str
+    id: uuid.UUID | None = Field(default=None)
+    name: str | None = Field(default=None)
+    total_tokens: int
+    cost_usd: float
+    call_count: int
+
+
+class MCPAgentUsage(BaseModel):
+    scope: str
+    period: str | None = Field(default=None)
+    period_start: date | None = Field(default=None)
+    observed_at: datetime
+    totals: MCPAgentUsageTotals
+    budgets: list[MCPAgentBudget]
+    breakdown: list[MCPAgentUsageRow]
+
+
+class MCPAgentBudgetSaved(BaseModel):
+    budget: MCPAgentBudget
+    # `provider/model` of enabled catalog models that fail closed under a USD cap.
+    unpriced_models: list[str]
+
+
+def _optional_float(value: Decimal | None) -> float | None:
+    return None if value is None else float(value)
+
+
+def _mcp_agent_budget(budget: AgentBudgetRead) -> MCPAgentBudget:
+    return MCPAgentBudget(
+        id=budget.id,
+        scope_type=budget.scope_type.value,
+        scope_id=budget.scope_id,
+        workspace_id=budget.workspace_id,
+        period=budget.period.value,
+        author_level=budget.author_level.value,
+        enabled=budget.enabled,
+        cap_usd=_optional_float(budget.cap_usd),
+        cap_tokens=budget.cap_tokens,
+        spent_usd=float(budget.spent_usd),
+        spent_tokens=budget.spent_tokens,
+        remaining_usd=_optional_float(budget.remaining_usd),
+        remaining_tokens=budget.remaining_tokens,
+    )
+
+
+def _mcp_usage_totals(totals: AgentUsageTotals) -> MCPAgentUsageTotals:
+    return MCPAgentUsageTotals(
+        input_tokens=totals.input_tokens,
+        output_tokens=totals.output_tokens,
+        cache_read_tokens=totals.cache_read_tokens,
+        cache_write_tokens=totals.cache_write_tokens,
+        total_tokens=totals.total_tokens,
+        cost_usd=float(totals.cost_usd),
+        call_count=totals.call_count,
+        unpriced_call_count=totals.unpriced_call_count,
+    )
+
+
+def _mcp_usage_row(
+    group: str, totals: AgentUsageTotals, id: uuid.UUID | None, name: str | None
+) -> MCPAgentUsageRow:
+    return MCPAgentUsageRow(
+        group=group,
+        id=id,
+        name=name,
+        total_tokens=totals.total_tokens,
+        cost_usd=float(totals.cost_usd),
+        call_count=totals.call_count,
+    )
+
+
+def _mcp_usage_rows(
+    group: str, rows: Sequence[AgentUsageScopeBreakdown]
+) -> list[MCPAgentUsageRow]:
+    return [_mcp_usage_row(group, row.totals, row.scope_id, row.name) for row in rows]
+
+
+def _mcp_model_rows(rows: Sequence[AgentUsageModelBreakdown]) -> list[MCPAgentUsageRow]:
+    return [
+        _mcp_usage_row(
+            "model",
+            row.totals,
+            row.catalog_id,
+            f"{row.model_provider}/{row.model_name}",
+        )
+        for row in rows
+    ]
+
+
+_AgentUsageOrgId = Annotated[
+    uuid.UUID | None,
+    Field(description="Required when the connection spans several organizations."),
+]
+_AgentBudgetScopeType = Literal[
+    "organization", "credential", "workspace", "agent_preset", "session"
+]
+_AgentBudgetPeriodValue = Literal["monthly", "cumulative"]
+
+
+@mcp.tool(annotations=_READ_ONLY)
+async def get_agent_usage(
+    scope: Annotated[
+        Literal["organization", "workspace", "session"],
+        Field(description="`session` needs `workspace_id` and `session_id`."),
+    ],
+    workspace_id: Annotated[
+        uuid.UUID | None, Field(description="For `workspace` and `session`.")
+    ] = None,
+    session_id: Annotated[uuid.UUID | None, Field(description="For `session`.")] = None,
+    period: Annotated[
+        _AgentBudgetPeriodValue,
+        Field(description="UTC month or all time; sessions are always cumulative."),
+    ] = "monthly",
+    month: Annotated[
+        date | None, Field(description="Any date in the UTC month to read.")
+    ] = None,
+    org_id: _AgentUsageOrgId = None,
+) -> MCPAgentUsage:
+    """Read LLM usage totals, active budgets, and per-workspace, key, preset, and
+    model breakdowns. Organization needs `org:settings:read`; workspace and
+    session need `agent:read`.
+    """
+    try:
+        usage_period = AgentBudgetPeriod(period)
+        if scope == "organization":
+            role = await _resolve_org_role(org_id)
+            _role_organization_id(role)
+            check_scopes(role, "org:settings:read")
+            async with AgentUsageReportingService.with_session(role=role) as service:
+                org = await service.get_organization_usage(
+                    period=usage_period, month=month
+                )
+            return MCPAgentUsage(
+                scope=scope,
+                period=org.period.value,
+                period_start=org.period_start,
+                observed_at=org.observed_at,
+                totals=_mcp_usage_totals(org.totals),
+                budgets=[_mcp_agent_budget(b) for b in org.budgets],
+                breakdown=[
+                    *_mcp_usage_rows("workspace", org.by_workspace),
+                    *_mcp_usage_rows("credential", org.by_credential),
+                    *_mcp_usage_rows("preset", org.by_preset),
+                    *_mcp_model_rows(org.by_model),
+                ],
+            )
+        if workspace_id is None:
+            raise ToolError(f"workspace_id is required for scope {scope!r}")
+        ws_id, role = await _resolve_workspace_role(workspace_id)
+        if scope == "workspace":
+            check_scopes(role, "agent:read", "org:settings:read", require_all=False)
+            async with AgentUsageReportingService.with_session(role=role) as service:
+                ws = await service.get_workspace_usage(
+                    ws_id, period=usage_period, month=month
+                )
+            return MCPAgentUsage(
+                scope=scope,
+                period=ws.period.value,
+                period_start=ws.period_start,
+                observed_at=ws.observed_at,
+                totals=_mcp_usage_totals(ws.totals),
+                budgets=[_mcp_agent_budget(b) for b in ws.budgets],
+                breakdown=[
+                    *_mcp_usage_rows("credential", ws.by_credential),
+                    *_mcp_usage_rows("preset", ws.by_preset),
+                    *_mcp_model_rows(ws.by_model),
+                ],
+            )
+        if session_id is None:
+            raise ToolError("session_id is required for scope 'session'")
+        check_scopes(role, "agent:read")
+        async with AgentUsageReportingService.with_session(role=role) as service:
+            sess = await service.get_session_usage(
+                ws_id, _coerce_uuid_arg(session_id, "session_id")
+            )
+        return MCPAgentUsage(
+            scope=scope,
+            observed_at=sess.observed_at,
+            totals=_mcp_usage_totals(sess.totals),
+            budgets=[_mcp_agent_budget(b) for b in sess.budgets],
+            breakdown=[
+                _mcp_usage_row("own", sess.own_totals, sess.session_id, None),
+                _mcp_usage_row("subagents", sess.subagent_totals, None, None),
+                *_mcp_model_rows(sess.by_model),
+            ],
+        )
+    except Exception as e:
+        raise _agent_usage_tool_error(e, "get agent usage") from None
+
+
+@mcp.tool(annotations=_READ_ONLY)
+async def list_agent_budgets(
+    workspace_id: Annotated[
+        uuid.UUID | None,
+        Field(description="This workspace's budgets; omit for the organization."),
+    ] = None,
+    scope_type: Annotated[
+        _AgentBudgetScopeType | None, Field(description="Only this scope.")
+    ] = None,
+    scope_id: Annotated[
+        uuid.UUID | None, Field(description="Only this target.")
+    ] = None,
+    period: Annotated[
+        _AgentBudgetPeriodValue | None, Field(description="Only this period.")
+    ] = None,
+    include_disabled: Annotated[
+        bool, Field(description="Include disabled budgets.")
+    ] = False,
+    limit: Annotated[int, Field(description="Page size, 1-100.")] = 50,
+    cursor: Annotated[
+        str | None, Field(description="`next_cursor` of a prior page.")
+    ] = None,
+    org_id: _AgentUsageOrgId = None,
+) -> MCPPaginatedResponse[MCPAgentBudget]:
+    """List LLM budgets with current-period spend and headroom. Needs `agent:read`
+    with `workspace_id`, else `org:settings:read`.
+    """
+    try:
+        resolved_ws, role = await _resolve_agent_budget_role(
+            workspace_id, org_id, "read"
+        )
+        page_params = PageParams(cursor=cursor, limit=max(1, min(limit, 100)))
+        async with AgentBudgetService.with_session(role=role) as service:
+            page = await service.list_budgets(
+                workspace_id=resolved_ws,
+                scope_type=AgentBudgetScope(scope_type) if scope_type else None,
+                scope_id=_coerce_uuid_arg(scope_id, "scope_id")
+                if scope_id is not None
+                else None,
+                period=AgentBudgetPeriod(period) if period else None,
+                include_disabled=include_disabled,
+                page=page_params,
+            )
+        return MCPPaginatedResponse[MCPAgentBudget](
+            items=[_mcp_agent_budget(b) for b in page.items],
+            next_cursor=page.next_cursor,
+            prev_cursor=page.prev_cursor,
+            has_more=page.has_more,
+            has_previous=page.has_previous,
+        )
+    except Exception as e:
+        raise _agent_usage_tool_error(e, "list agent budgets") from None
+
+
+@mcp.tool(annotations=_IDEMPOTENT)
+async def set_agent_budget(
+    scope_type: Annotated[
+        _AgentBudgetScopeType, Field(description="What the budget caps.")
+    ],
+    scope_id: Annotated[
+        uuid.UUID,
+        Field(
+            description="Organization, provider key, workspace, preset, or root session."
+        ),
+    ],
+    period: Annotated[
+        _AgentBudgetPeriodValue, Field(description="Sessions must be `cumulative`.")
+    ] = "monthly",
+    cap_usd: Annotated[float | None, Field(description="USD cap.")] = None,
+    cap_tokens: Annotated[int | None, Field(description="Token cap.")] = None,
+    enabled: Annotated[bool, Field(description="Enforce the budget.")] = True,
+    workspace_id: Annotated[
+        uuid.UUID | None,
+        Field(description="Workspace-level preset or session budget; omit for org."),
+    ] = None,
+    org_id: _AgentUsageOrgId = None,
+) -> MCPAgentBudgetSaved:
+    """Create or update an LLM budget; the first cap hit applies. Org-level needs
+    `org:settings:update`; workspace-level needs `agent:update` and cannot change
+    org-level rows.
+    """
+    try:
+        resolved_ws, role = await _resolve_agent_budget_role(
+            workspace_id, org_id, "update"
+        )
+        params = AgentBudgetUpsert(
+            scope_type=AgentBudgetScope(scope_type),
+            scope_id=_coerce_uuid_arg(scope_id, "scope_id"),
+            period=AgentBudgetPeriod(period),
+            cap_usd=None if cap_usd is None else Decimal(str(cap_usd)),
+            cap_tokens=cap_tokens,
+            enabled=enabled,
+        )
+        async with AgentBudgetService.with_session(role=role) as service:
+            result = await service.upsert_budget(params, workspace_id=resolved_ws)
+            await service.session.commit()
+        return MCPAgentBudgetSaved(
+            budget=_mcp_agent_budget(result.budget),
+            unpriced_models=[
+                f"{m.model_provider}/{m.model_name}" for m in result.unpriced_models
+            ],
+        )
+    except Exception as e:
+        raise _agent_usage_tool_error(e, "set agent budget") from None
 
 
 # Load optional installed MCP extensions after all built-in tools are registered

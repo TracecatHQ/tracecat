@@ -760,3 +760,21 @@ has its `action` and that action's registry `requires_approval` default.
 `tool_approvals` uses the first rule found: the exact `tools[].name`, then the
 tool's older names after a resource rename (`tools[].rule_names`, in order),
 then the action, then the registry default.
+
+## Agent budget and usage tools
+
+- `get_agent_usage(scope, workspace_id=None, session_id=None, period="monthly", month=None, org_id=None)`
+- `list_agent_budgets(workspace_id=None, scope_type=None, scope_id=None, period=None, include_disabled=False, limit=50, cursor=None, org_id=None)`
+- `set_agent_budget(scope_type, scope_id, period="monthly", cap_usd=None, cap_tokens=None, enabled=True, workspace_id=None, org_id=None)`
+
+`get_agent_usage` reads organization, workspace, or session LLM usage: totals,
+active budgets, and one `breakdown` row per workspace, key, preset, or model
+(sessions add `own` and `subagents` rows). Organization usage needs
+`org:settings:read`; workspace and session usage need `agent:read`. Budgets cap
+USD, tokens, or both, and the first cap hit applies. Omit `workspace_id` on
+`set_agent_budget` for an organization, provider key (`credential`), or
+workspace budget (`org:settings:update`);
+pass it for a workspace-level preset or session budget (`agent:update`), which
+cannot change organization-level rows. Session budgets target a root session
+and are `cumulative`. `set_agent_budget` returns `unpriced_models` that fail
+closed under a USD cap. There is no delete tool.

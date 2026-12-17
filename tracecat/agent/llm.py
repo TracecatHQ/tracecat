@@ -11,6 +11,7 @@ import asyncio
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
@@ -18,15 +19,23 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.agent.catalog.service import AgentCatalogService
 from tracecat.agent.common.config import TRACECAT__LITELLM_BASE_URL
+from tracecat.agent.common.exceptions import AgentBudgetExceededError
 from tracecat.agent.gateway_providers import resolve_gateway_provider_config
 from tracecat.agent.llm_routing import get_litellm_route_model
 from tracecat.agent.provider_key import resolution
 from tracecat.agent.provider_key.types import CredentialChecks
 from tracecat.agent.service import AgentManagementService
 from tracecat.agent.tokens import mint_llm_token
+from tracecat.agent.usage.budget_service import AgentBudgetService
+from tracecat.agent.usage.counters import resolve_session_usage_root
 from tracecat.agent.usage.parsers import usage_from_chat_completions
 from tracecat.agent.usage.service import record_llm_usage
-from tracecat.agent.usage.types import LLMCallTarget, LLMUsage, LLMUsageClaim
+from tracecat.agent.usage.types import (
+    BudgetScopes,
+    LLMCallTarget,
+    LLMUsage,
+    LLMUsageClaim,
+)
 from tracecat.auth.types import Role
 from tracecat.exceptions import (
     TracecatAuthorizationError,
@@ -41,7 +50,7 @@ class LLMCompletionError(RuntimeError):
     """Raised when a lightweight LLM completion request fails."""
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, kw_only=True)
 class ResolvedCompletionTarget:
     """Resolved default model routing and credentials for a lightweight completion.
 
@@ -53,6 +62,7 @@ class ResolvedCompletionTarget:
     model_provider: str
     catalog_id: uuid.UUID | None
     passthrough: bool
+    credential_id: uuid.UUID | None
     base_url: str | None = None
     api_key: str | None = field(default=None, repr=False)
 
@@ -107,12 +117,14 @@ async def resolve_default_model_target(
             passthrough=True,
             base_url=gateway_runtime.base_url,
             api_key=gateway_runtime.api_key,
+            credential_id=resolved.key_id,
         )
     return ResolvedCompletionTarget(
         model_name=model_selection.model_name,
         model_provider=model_selection.model_provider,
         catalog_id=model_selection.catalog_id,
         passthrough=False,
+        credential_id=resolved.key_id,
     )
 
 
@@ -132,8 +144,11 @@ async def complete_with_target(
     theirs first. Passthrough usage is then recorded in a short session of its own.
 
     Raises:
+        AgentModelUnpricedError: If a passthrough model lacks catalog pricing
+            under an active USD budget.
         LLMCompletionError: If the provider request fails, returns an
-            unexpected response, or the model configuration is invalid.
+            unexpected response, exceeds a budget cap, or the model
+            configuration is invalid.
         TracecatAuthorizationError: If ``role`` has no workspace or
             organization ID.
     """
@@ -145,9 +160,23 @@ async def complete_with_target(
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": prompt},
     ]
-    usage_claim = LLMUsageClaim(user_id=role.user_id)
+    # Stamp idempotency key and partition timestamp before the provider call.
+    call_id = uuid.uuid4()
+    call_created_at = datetime.now(UTC)
     try:
         async with asyncio.timeout(timeout_seconds):
+            root_session_id, root_preset_id = await _prepare_completion_budget(
+                role=role,
+                agent_session_id=agent_session_id,
+                catalog_id=target.catalog_id,
+                credential_id=target.credential_id,
+                enforce_direct_budget=target.passthrough,
+            )
+            usage_claim = LLMUsageClaim(
+                user_id=role.user_id,
+                root_session_id=root_session_id,
+                root_preset_id=root_preset_id,
+            )
             if target.passthrough:
                 resp, usage = await _call_passthrough(
                     messages=messages,
@@ -192,6 +221,8 @@ async def complete_with_target(
     except (TracecatValidationError, DisallowedUrlError) as e:
         detail = str(e) or "model configuration failed validation"
         raise LLMCompletionError(f"LLM model configuration is invalid: {detail}") from e
+    except AgentBudgetExceededError as e:
+        raise LLMCompletionError(str(e)) from e
 
     if usage is not None:
         # Managed calls are recorded by the gateway from the minted token.
@@ -206,8 +237,11 @@ async def complete_with_target(
                 model_provider=target.model_provider,
                 model_name=target.model_name,
                 catalog_id=target.catalog_id,
+                credential_id=target.credential_id,
             ),
             usage=usage,
+            call_id=call_id,
+            created_at=call_created_at,
         )
     return resp
 
@@ -229,9 +263,11 @@ async def complete(
     the raw text content. Usage is recorded against ``agent_session_id``.
 
     Raises:
+        AgentModelUnpricedError: If a passthrough model lacks catalog pricing
+            under an active USD budget.
         LLMCompletionError: If the provider request fails, returns an
-            unexpected response, the model configuration is invalid, or the
-            workspace lacks access to the model.
+            unexpected response, exceeds a budget cap, the model configuration
+            is invalid, or the workspace lacks access to the model.
         TracecatNotFoundError: If the default model or credentials are missing.
     """
     target = await resolve_default_model_target(session=session, role=role)
@@ -244,6 +280,39 @@ async def complete(
         max_tokens=max_tokens,
         timeout_seconds=timeout_seconds,
     )
+
+
+async def _prepare_completion_budget(
+    *,
+    role: Role,
+    agent_session_id: uuid.UUID,
+    catalog_id: uuid.UUID | None,
+    credential_id: uuid.UUID | None,
+    enforce_direct_budget: bool,
+) -> tuple[uuid.UUID, uuid.UUID | None]:
+    """Resolve root session/preset attribution and enforce direct hard budgets in one short session."""
+    if role.organization_id is None or role.workspace_id is None:
+        return agent_session_id, None
+    async with AgentBudgetService.with_session(role=role) as service:
+        root_session_id, root_preset_id = await resolve_session_usage_root(
+            service.session,
+            workspace_id=role.workspace_id,
+            session_id=agent_session_id,
+        )
+        if enforce_direct_budget:
+            scopes = BudgetScopes.resolve(
+                organization_id=role.organization_id,
+                workspace_id=role.workspace_id,
+                session_id=agent_session_id,
+                root_session_id=root_session_id,
+                root_preset_id=root_preset_id,
+                credential_id=credential_id,
+            )
+            await service.check_hard_budget_before_call(
+                scopes,
+                catalog_id=catalog_id,
+            )
+    return root_session_id, root_preset_id
 
 
 async def _call_litellm(

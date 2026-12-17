@@ -6,6 +6,8 @@ import asyncio
 import math
 import time
 import uuid
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, TypedDict, cast
 from urllib.parse import parse_qsl, urlencode
 
@@ -45,6 +47,10 @@ from tracecat.agent.catalog.cloud_matching import is_cloud_catalog_provider
 from tracecat.agent.catalog.model_lookup import load_selected_model_facts
 from tracecat.agent.catalog.reasoning import keep_only_output_config_effort
 from tracecat.agent.catalog.types import CatalogModelFacts, ModelSelection
+from tracecat.agent.common.exceptions import (
+    AgentBudgetExceededError,
+    AgentModelUnpricedError,
+)
 from tracecat.agent.diagnostics import parse_bounded_error_body
 from tracecat.agent.exceptions import (
     FederatedCredentialRouteError,
@@ -84,9 +90,15 @@ from tracecat.agent.provider_key import resolution
 from tracecat.agent.provider_key.resolution import provider_credentials_role
 from tracecat.agent.provider_key.types import CredentialChecks
 from tracecat.agent.tokens import verify_llm_token
+from tracecat.agent.usage.budget_service import AgentBudgetService
 from tracecat.agent.usage.parsers import usage_from_chat_completions
 from tracecat.agent.usage.service import record_llm_usage
-from tracecat.agent.usage.types import LLMCallTarget, LLMUsageClaim, LLMUsageRoute
+from tracecat.agent.usage.types import (
+    BudgetScopes,
+    LLMCallTarget,
+    LLMUsageClaim,
+    LLMUsageRoute,
+)
 from tracecat.auth.types import Role
 from tracecat.concurrency import KeyedSingleFlight
 from tracecat.contexts import ctx_role
@@ -218,8 +230,18 @@ _credential_cache: Any = Cache(
     Cache.MEMORY,
     ttl=app_config.TRACECAT__LLM_GATEWAY_CREDENTIAL_CACHE_TTL_SECONDS,
 )
+
+
+@dataclass(frozen=True, slots=True)
+class _CachedProviderCredentials:
+    """Cached resolved provider credential values and optional named key ID."""
+
+    values: dict[str, str]
+    key_id: uuid.UUID | None = None
+
+
 _FEDERATED_CACHE_EXPIRY_MARGIN_SECONDS = 10
-_inflight_credential_fetches: KeyedSingleFlight[str, dict[str, str]] = (
+_inflight_credential_fetches: KeyedSingleFlight[str, _CachedProviderCredentials] = (
     KeyedSingleFlight()
 )
 
@@ -264,6 +286,10 @@ async def _resolve_federated_overlay(
 
 
 _model_facts_cache: Any = Cache(
+    Cache.MEMORY,
+    ttl=app_config.TRACECAT__LLM_GATEWAY_CREDENTIAL_CACHE_TTL_SECONDS,
+)
+_org_has_budget_cache: Any = Cache(
     Cache.MEMORY,
     ttl=app_config.TRACECAT__LLM_GATEWAY_CREDENTIAL_CACHE_TTL_SECONDS,
 )
@@ -490,7 +516,7 @@ async def _load_and_cache_provider_credentials(
     provider: str,
     catalog_id: uuid.UUID | None,
     preset_id: uuid.UUID | None,
-) -> dict[str, str]:
+) -> _CachedProviderCredentials:
     role = provider_credentials_role(
         workspace_id=workspace_id, organization_id=organization_id
     )
@@ -559,25 +585,21 @@ async def _load_and_cache_provider_credentials(
     if provider == "bedrock":
         creds = await _resolve_bedrock_runtime_credentials(creds)
 
+    cached_entry = _CachedProviderCredentials(values=creds, key_id=resolved.key_id)
     if cache_ttl is not None and cache_ttl > 0:
-        await _credential_cache.set(key=cache_key, value=creds, ttl=cache_ttl)
-    return creds
+        await _credential_cache.set(key=cache_key, value=cached_entry, ttl=cache_ttl)
+    return cached_entry
 
 
-async def get_provider_credentials(
+async def _get_cached_provider_credentials(
+    *,
     workspace_id: WorkspaceID,
     organization_id: OrganizationID,
     provider: str,
     catalog_id: uuid.UUID | None = None,
-    use_workspace_credentials: bool = False,
     preset_id: uuid.UUID | None = None,
-) -> dict[str, str]:
-    """Fetch provider credentials, with a process-local TTL cache and single-flight coalescing.
-
-    Credentials resolve as ``provider_key.resolution.resolve_provider_credentials``
-    does; workload identity settings are exchanged for a token through the API.
-    """
-    del use_workspace_credentials  # Kept for old token metadata/callers.
+) -> _CachedProviderCredentials:
+    """Fetch cached provider credentials together with their resolved named key ID."""
     cache_key = _credential_cache_key(
         workspace_id,
         organization_id,
@@ -601,6 +623,30 @@ async def get_provider_credentials(
             preset_id=preset_id,
         ),
     )
+
+
+async def get_provider_credentials(
+    workspace_id: WorkspaceID,
+    organization_id: OrganizationID,
+    provider: str,
+    catalog_id: uuid.UUID | None = None,
+    use_workspace_credentials: bool = False,
+    preset_id: uuid.UUID | None = None,
+) -> dict[str, str]:
+    """Fetch provider credentials, with a process-local TTL cache and single-flight coalescing.
+
+    Credentials resolve as ``provider_key.resolution.resolve_provider_credentials``
+    does; workload identity settings are exchanged for a token through the API.
+    """
+    del use_workspace_credentials  # Kept for old token metadata/callers.
+    resolved = await _get_cached_provider_credentials(
+        workspace_id=workspace_id,
+        organization_id=organization_id,
+        provider=provider,
+        catalog_id=catalog_id,
+        preset_id=preset_id,
+    )
+    return resolved.values
 
 
 async def user_api_key_auth(request: Request, api_key: str | None) -> UserAPIKeyAuth:
@@ -837,6 +883,7 @@ class TracecatCallbackHandler(CustomLogger):
                 "tracecat_llm_provider_subscription_required",
                 "tracecat_llm_provider_role_denied",
                 "budget_exceeded",
+                "model_unpriced",
             }:
                 original_exception.message = _anthropic_error_message(
                     original_exception.type, original_exception.message
@@ -952,11 +999,6 @@ class TracecatCallbackHandler(CustomLogger):
         provider = source.get("provider")
         catalog_id = _metadata_uuid(source, "catalog_id")
         preset_id = _metadata_uuid(source, "preset_id")
-        use_workspace_credentials = (
-            False
-            if catalog_id is not None
-            else _metadata_bool(source.get("use_workspace_credentials"))
-        )
         base_url = source.get("base_url")
         model_settings_source = source.get("model_settings", {})
         if not model or not provider:
@@ -968,14 +1010,25 @@ class TracecatCallbackHandler(CustomLogger):
             )
         data["model"] = model
 
-        creds = await get_provider_credentials(
+        resolved_creds = await _get_cached_provider_credentials(
             workspace_id=workspace_id,
             organization_id=organization_id,
             provider=provider,
             catalog_id=catalog_id,
-            use_workspace_credentials=use_workspace_credentials,
             preset_id=preset_id,
         )
+        creds = resolved_creds.values
+        usage_claim = LLMUsageClaim.model_validate(metadata.get("usage") or {})
+        raw_session_id = metadata.get("session_id")
+        session_uuid = uuid.UUID(raw_session_id) if raw_session_id else None
+        scopes = BudgetScopes.from_source(
+            usage_claim,
+            organization_id=organization_id,
+            workspace_id=workspace_id,
+            session_id=session_uuid,
+            credential_id=resolved_creds.key_id,
+        )
+        await enforce_gateway_budget(scopes, catalog_id=catalog_id)
         _inject_provider_credentials(data, provider, creds)
 
         # Built-in gateway providers resolve api_base from their own
@@ -1074,6 +1127,11 @@ class TracecatCallbackHandler(CustomLogger):
                 agent_preset=selected_route.get("agent_preset")
                 if selected_route
                 else None,
+                credential_id=(
+                    str(scopes.credential_id) if scopes.credential_id else None
+                ),
+                call_id=str(uuid.uuid4()),
+                created_at=datetime.now(UTC).isoformat(),
             ),
         )
 
@@ -1117,6 +1175,8 @@ class TracecatCallbackHandler(CustomLogger):
                     "provider": str(provider),
                     "catalog_id": str() | None as catalog_id,
                     "model_name": str(model_name),
+                    "call_id": str(raw_call_id),
+                    "created_at": str(raw_created_at),
                 } as usage_route,
                 {"metadata": {"usage_object": dict() as usage_object}},
             ):
@@ -1125,6 +1185,7 @@ class TracecatCallbackHandler(CustomLogger):
                 return
         claim = LLMUsageClaim.model_validate(token_metadata["usage"])
         agent_preset = usage_route.get("agent_preset")
+        raw_credential_id = usage_route.get("credential_id")
         # The token verifier and the pre-call hook stringified these UUIDs.
         await record_llm_usage(
             claim.attribution(
@@ -1140,8 +1201,13 @@ class TracecatCallbackHandler(CustomLogger):
                 subagent_preset=AgentPresetVersionRef.model_validate(agent_preset)
                 if agent_preset
                 else None,
+                credential_id=uuid.UUID(raw_credential_id)
+                if isinstance(raw_credential_id, str)
+                else None,
             ),
             usage=usage_from_chat_completions(usage_object),
+            call_id=uuid.UUID(raw_call_id),
+            created_at=datetime.fromisoformat(raw_created_at),
         )
 
     async def async_post_call_response_headers_hook(
@@ -1158,6 +1224,44 @@ class TracecatCallbackHandler(CustomLogger):
 
 
 callback_handler = TracecatCallbackHandler()
+
+
+async def enforce_gateway_budget(
+    scopes: BudgetScopes,
+    *,
+    catalog_id: uuid.UUID | None,
+) -> None:
+    """Reject managed calls when any covering hard budget is exceeded or unpriced."""
+    # Scoped to (organization_id, workspace_id) to match agent_budget RLS visibility.
+    budget_cache_key = f"{scopes.organization_id}:{scopes.workspace_id}"
+    cached_has_budget = await _org_has_budget_cache.get(budget_cache_key)
+    if cached_has_budget is False:
+        return
+    role = provider_credentials_role(
+        workspace_id=scopes.workspace_id,
+        organization_id=scopes.organization_id,
+    )
+    try:
+        async with AgentBudgetService.with_session(role=role) as service:
+            if cached_has_budget is None:
+                has_any = await service.has_enabled_budget(
+                    workspace_id=scopes.workspace_id
+                )
+                await _org_has_budget_cache.set(budget_cache_key, has_any)
+                if not has_any:
+                    return
+            await service.check_hard_budget_before_call(
+                scopes,
+                catalog_id=catalog_id,
+            )
+    except (AgentModelUnpricedError, AgentBudgetExceededError) as exc:
+        raise ProxyException(
+            message=str(exc),
+            type=exc.wire_type,
+            param=None,
+            code=exc.status_code,
+        ) from None
+
 
 # ---------------------------------------------------------------------------
 # Model settings filtering
