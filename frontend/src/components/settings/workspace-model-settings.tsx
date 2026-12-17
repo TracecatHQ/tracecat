@@ -287,7 +287,7 @@ export function WorkspaceModelSettings({
     <Form {...form}>
       <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
         <div className="space-y-1">
-          <h3 className="text-lg font-medium">Enabled AI models</h3>
+          <h3 className="text-sm font-medium">Enabled AI models</h3>
           <p className="text-sm text-muted-foreground">
             Organization settings define the shared enabled catalog. This
             workspace can inherit all of it or use a narrower subset.

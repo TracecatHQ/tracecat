@@ -35,6 +35,7 @@ import {
 import { Input } from "@/components/ui/input"
 import { toast } from "@/components/ui/use-toast"
 import { useAdminTiers } from "@/hooks/use-admin"
+import { useTierLicenseNotice } from "@/hooks/use-tier-license-notice"
 import { getApiErrorDetail } from "@/lib/errors"
 import { withDefaultTierEntitlements } from "@/lib/tier-entitlements"
 
@@ -67,7 +68,10 @@ export function CreateTierDialog() {
     }
   }
 
+  const notifyTierLicense = useTierLicenseNotice()
+
   async function onSubmit(values: CreateTierFormValues) {
+    notifyTierLicense()
     try {
       const limits = serializeTierLimitsFormValue(values.limits)
       await createTier({

@@ -292,7 +292,7 @@ export function OrgSettingsScimConnection({
       )}
 
       {!connectionError && !connection && (
-        <Empty className="gap-4 rounded-lg border py-12">
+        <Empty className="gap-4 py-12">
           <EmptyHeader>
             <EmptyMedia variant="icon">
               <KeyRoundIcon className="size-6" />
@@ -304,6 +304,7 @@ export function OrgSettingsScimConnection({
           </EmptyHeader>
           <EmptyContent>
             <Button
+              variant="outline"
               onClick={() => void handleIssue().catch(() => {})}
               disabled={canManage !== true || issueTokenIsPending}
             >

@@ -35,6 +35,7 @@ import {
 import { Input } from "@/components/ui/input"
 import { toast } from "@/components/ui/use-toast"
 import { useAdminTier } from "@/hooks/use-admin"
+import { useTierLicenseNotice } from "@/hooks/use-tier-license-notice"
 import { getApiErrorDetail } from "@/lib/errors"
 import { withDefaultTierEntitlements } from "@/lib/tier-entitlements"
 import {
@@ -204,7 +205,10 @@ export function AdminTierEditDialog({
     return computeTierChanges(initialSnapshot, currentSnapshot)
   }, [initialSnapshot, watchedValues, hasInvalidLimit, showLegacyWorkflowLimit])
 
+  const notifyTierLicense = useTierLicenseNotice()
+
   async function onSubmit(values: EditTierFormValues) {
+    notifyTierLicense()
     try {
       const limits = serializeTierLimitsFormValue(values.limits)
       let legacyWorkflowsPayload: { max_concurrent_workflows?: number | null } =

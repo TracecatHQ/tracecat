@@ -48,7 +48,7 @@ function ChangePasswordForm() {
   return (
     <form className="space-y-3" onSubmit={onSubmit}>
       <div className="space-y-1">
-        <h3 className="text-lg font-semibold">Password</h3>
+        <h3 className="text-sm font-medium">Password</h3>
         <p className="text-sm text-muted-foreground">
           Changing your password signs you out everywhere except this browser.
         </p>

@@ -137,7 +137,7 @@ export function OrgSettingsScimMappings({
   const header = (
     <div className="flex items-end gap-4">
       <div className="flex-1 space-y-1">
-        <h3 className="text-lg font-medium">Group mappings</h3>
+        <h3 className="text-sm font-medium">Group mappings</h3>
         <p className="text-sm text-muted-foreground">
           Unmapped groups grant no access.
         </p>
@@ -162,7 +162,7 @@ export function OrgSettingsScimMappings({
     return (
       <div className="space-y-4">
         {header}
-        <Empty className="gap-4 rounded-lg border py-12">
+        <Empty className="gap-4 py-12">
           <EmptyHeader>
             <EmptyMedia variant="icon">
               <UsersIcon className="size-6" />
@@ -247,7 +247,7 @@ export function OrgSettingsScimMappings({
       )}
 
       {allGroups.length === 0 ? (
-        <Empty className="gap-4 rounded-lg border py-12">
+        <Empty className="gap-4 py-12">
           <EmptyHeader>
             <EmptyMedia variant="icon">
               <UsersIcon className="size-6" />

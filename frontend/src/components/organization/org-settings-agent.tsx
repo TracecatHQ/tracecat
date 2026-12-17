@@ -2926,9 +2926,7 @@ export function OrgSettingsAgentForm() {
 
       <section className="space-y-4">
         <div className="space-y-1">
-          <h3 className="text-lg font-semibold tracking-tight">
-            Default model
-          </h3>
+          <h3 className="text-sm font-medium">Default model</h3>
           <p className="text-sm text-muted-foreground">
             Choose the organization-wide default from the models enabled for
             this organization.
@@ -3058,9 +3056,7 @@ export function OrgSettingsAgentForm() {
       <section className="space-y-4">
         <div className="flex items-start justify-between gap-4">
           <div className="space-y-1">
-            <h3 className="text-lg font-semibold tracking-tight">
-              Provider connections
-            </h3>
+            <h3 className="text-sm font-medium">Provider connections</h3>
             <p className="text-sm text-muted-foreground">
               Connect a provider, open it, and allow the organization-level
               models your workspaces can draw from.
@@ -3152,9 +3148,7 @@ export function OrgSettingsAgentForm() {
       <section className="space-y-4">
         <div className="flex items-start justify-between gap-4">
           <div className="space-y-1">
-            <h3 className="text-lg font-semibold tracking-tight">
-              Custom sources
-            </h3>
+            <h3 className="text-sm font-medium">Custom sources</h3>
             <p className="text-sm text-muted-foreground">
               Add any other OpenAI-compatible gateway. Ollama, vLLM, LiteLLM,
               and OpenRouter are available as built-in providers above.

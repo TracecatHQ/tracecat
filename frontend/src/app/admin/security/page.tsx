@@ -22,9 +22,7 @@ export default function AdminSecuritySettingsPage() {
           scope="platform"
           description="Require platform admins to verify with a security key or passkey at every sign-in. Admins without a key must register one at their next sign-in."
         />
-        <div className="rounded-md border p-4">
-          <SecuritySettings />
-        </div>
+        <SecuritySettings />
       </SettingsSection>
       <SettingsSection
         title="IP allowlist"

@@ -25,9 +25,6 @@ jest.mock("@/providers/scopes", () => ({
 jest.mock("@/components/branding/branding-style", () => ({
   OrganizationBrandingStyle: () => null,
 }))
-jest.mock("@/components/sidebar/organization-sidebar", () => ({
-  OrganizationSidebar: () => null,
-}))
 jest.mock("@/components/sidebar/settings-shell", () => ({
   SettingsShell: ({ children }: { children: ReactNode }) => children,
 }))

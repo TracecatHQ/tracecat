@@ -266,9 +266,7 @@ export function IPAllowlistSettingsForm({
       <div className="space-y-4">
         <div className="flex items-start justify-between gap-4">
           <div className="space-y-1">
-            <h3 className="text-lg font-semibold tracking-tight">
-              IP allowlists
-            </h3>
+            <h3 className="text-sm font-medium">IP allowlists</h3>
             <p className="text-sm text-muted-foreground">
               Group IP addresses or CIDR ranges by purpose, for example a VPN
               egress or an office network. Up to {MAX_ALLOWLISTS} allowlists
@@ -278,6 +276,7 @@ export function IPAllowlistSettingsForm({
           <Button
             type="button"
             size="sm"
+            variant="outline"
             onClick={openCreate}
             disabled={allowlists.length >= MAX_ALLOWLISTS}
           >
@@ -352,9 +351,7 @@ export function IPAllowlistSettingsForm({
 
       <div className="space-y-3">
         <div>
-          <h3 className="text-lg font-semibold tracking-tight">
-            Validate an IP address
-          </h3>
+          <h3 className="text-sm font-medium">Validate an IP address</h3>
           <p className="text-sm text-muted-foreground">
             Check whether an IP address is admitted by the saved allowlists.
           </p>

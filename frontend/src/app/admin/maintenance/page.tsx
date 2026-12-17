@@ -137,7 +137,7 @@ export default function AdminMaintenancePage() {
         <ItemActions>
           <AlertDialog>
             <AlertDialogTrigger asChild>
-              <Button size="sm" disabled={isRunning}>
+              <Button size="sm" variant="outline" disabled={isRunning}>
                 {isRunning ? (
                   <LoaderCircleIcon className="mr-2 size-4 animate-spin" />
                 ) : null}

@@ -33,6 +33,7 @@ jest.mock("@/components/sidebar/app-sidebar-width", () => ({
 }))
 jest.mock("@/components/sidebar/app-sidebar", () => ({
   APP_SIDEBAR_RAIL_ONLY_CLASS: "",
+  SettingsSidebar: () => <div>Standalone sidebar</div>,
   AppSidebar: () => {
     const workspaceId = jest
       .requireActual<typeof import("@/providers/workspace-id")>(
@@ -44,11 +45,7 @@ jest.mock("@/components/sidebar/app-sidebar", () => ({
 }))
 
 function renderShell() {
-  return render(
-    <SettingsShell fallbackSidebar={<div>Standalone sidebar</div>}>
-      Settings page
-    </SettingsShell>
-  )
+  return render(<SettingsShell>Settings page</SettingsShell>)
 }
 
 beforeEach(() => {

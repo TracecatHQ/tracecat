@@ -80,7 +80,7 @@ export function WorkflowTagsView() {
             </EmptyMedia>
             <EmptyTitle>No tags defined yet</EmptyTitle>
             <EmptyDescription>
-              Add your first tag using the button in the header
+              Create a tag to group and filter workflows.
             </EmptyDescription>
           </EmptyHeader>
         </Empty>

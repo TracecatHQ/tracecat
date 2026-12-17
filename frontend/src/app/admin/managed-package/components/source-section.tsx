@@ -39,7 +39,7 @@ export function SourceSection() {
   return (
     <section className="space-y-4">
       <div className="space-y-1">
-        <h3 className="text-lg font-semibold">Source</h3>
+        <h3 className="text-sm font-medium">Source</h3>
         <p className="text-sm text-muted-foreground">
           The workspace the package is published from, and the Git repository it
           is published to.

@@ -2,7 +2,6 @@
 
 import { DotsHorizontalIcon } from "@radix-ui/react-icons"
 import Cookies from "js-cookie"
-import Link from "next/link"
 import type { ReactNode } from "react"
 import { useMemo, useState } from "react"
 import type { tracecat_ee__admin__organizations__schemas__OrgRead as OrgRead } from "@/client"
@@ -195,12 +194,13 @@ export function AdminOrganizationsTable({
               if (tier) {
                 return (
                   <div className="flex items-center gap-1.5 text-xs">
-                    <Link
-                      href={`/admin/tiers?tier=${encodeURIComponent(tier.id)}`}
-                      className="font-medium hover:underline"
+                    <button
+                      type="button"
+                      className="rounded-sm font-medium hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+                      onClick={() => setTierOrgId(row.original.id)}
                     >
                       {tier.display_name}
-                    </Link>
+                    </button>
                     {overrideCount > 0 ? (
                       <span className="text-muted-foreground">
                         · {overrideCount}{" "}

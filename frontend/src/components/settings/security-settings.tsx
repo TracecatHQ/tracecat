@@ -72,7 +72,7 @@ export function SecuritySettings() {
     <div className="space-y-8">
       <SignInCredentials />
       <div className="space-y-1">
-        <h3 className="text-lg font-semibold">Security keys and passkeys</h3>
+        <h3 className="text-sm font-medium">Security keys and passkeys</h3>
         <p className="text-sm text-muted-foreground">
           Sign in with a hardware security key (such as a YubiKey) or a passkey
           from your browser or password manager. Once added, you&apos;ll need it
@@ -142,6 +142,7 @@ export function SecuritySettings() {
           onChange={(e) => setName(e.target.value)}
         />
         <Button
+          variant="outline"
           onClick={addKey}
           disabled={registering || status?.webauthn_available === false}
         >
@@ -152,7 +153,7 @@ export function SecuritySettings() {
       {hasKeys && (
         <div className="space-y-3">
           <div className="space-y-1">
-            <h3 className="text-lg font-semibold">Recovery codes</h3>
+            <h3 className="text-sm font-medium">Recovery codes</h3>
             <p className="text-sm text-muted-foreground">
               {status?.recovery_codes_remaining ?? 0} unused. Generating new
               codes invalidates the old ones.

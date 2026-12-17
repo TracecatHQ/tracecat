@@ -1,3 +1,5 @@
+"use client"
+
 import { LayoutListIcon, type LucideIcon } from "lucide-react"
 import type { ReactNode } from "react"
 import {
@@ -8,6 +10,7 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty"
+import { useFillRemainingHeight } from "@/hooks/use-fill-remaining-height"
 import { cn } from "@/lib/utils"
 
 /** Props for {@link ListEmptyState}. */
@@ -32,8 +35,17 @@ export function ListEmptyState({
   children,
   className,
 }: ListEmptyStateProps) {
+  const { ref, minHeight } = useFillRemainingHeight<HTMLDivElement>()
   return (
-    <div className={cn("flex h-full min-h-64 p-6", className)}>
+    <div
+      ref={ref}
+      data-fill-page=""
+      style={{ minHeight }}
+      className={cn(
+        "flex h-full min-h-64 w-full flex-1 items-center justify-center p-6",
+        className
+      )}
+    >
       <Empty>
         <EmptyHeader>
           <EmptyMedia variant="icon">

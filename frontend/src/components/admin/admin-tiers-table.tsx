@@ -6,14 +6,13 @@ import {
   CaretSortIcon,
   DotsHorizontalIcon,
 } from "@radix-ui/react-icons"
-import { AlertTriangleIcon } from "lucide-react"
+import { InfoIcon } from "lucide-react"
 import { type ReactNode, useMemo, useState } from "react"
 import type { TierRead } from "@/client"
 import { AdminTierEditDialog } from "@/components/admin/admin-tier-edit-dialog"
 import { ListEmptyState } from "@/components/list-empty-state"
 import { ListHeaderSearch } from "@/components/list-header-search"
-import { PageToolbar } from "@/components/page-toolbar"
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { PageFilterBar, PageToolbar } from "@/components/page-toolbar"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -87,12 +86,8 @@ export interface AdminTiersTableProps {
   orgCountByTierId?: ReadonlyMap<string, number>
   overrideOrgCountByTierId?: ReadonlyMap<string, number>
   orgsUnavailable?: boolean
-  selectedTierId?: string | null
-  onSelectTierOrgs?: (tierId: string) => void
   /** Create actions shown at the right end of the toolbar. */
   actions?: ReactNode
-  /** Page-level notice shown in a band under the toolbar. */
-  notice?: ReactNode
 }
 
 /** Table listing platform tiers with concurrency limits, org counts, and feature counts. */
@@ -100,10 +95,7 @@ export function AdminTiersTable({
   orgCountByTierId,
   overrideOrgCountByTierId,
   orgsUnavailable = false,
-  selectedTierId,
-  onSelectTierOrgs,
   actions,
-  notice,
 }: AdminTiersTableProps) {
   const [filterText, setFilterText] = useState("")
   const [sortState, setSortState] = useState<TierSortState>(null)
@@ -226,26 +218,13 @@ export function AdminTiersTable({
           onChange={(event) => setFilterText(event.target.value)}
         />
       </PageToolbar>
-      {notice || showConcurrencyOffBanner ? (
-        <div className="flex flex-col gap-2 border-b p-3">
-          {notice}
-          {showConcurrencyOffBanner ? (
-            <Alert variant="warning">
-              <AlertTriangleIcon className="size-4" />
-              <AlertTitle>
-                Concurrency limits are off for this deployment
-              </AlertTitle>
-              <AlertDescription>
-                Concurrency and per-run values below are saved but not enforced
-                until the{" "}
-                <code className="rounded bg-amber-100/80 px-1 py-0.5 font-mono text-xs text-amber-900 dark:bg-amber-950/60 dark:text-amber-200">
-                  workflow-concurrency-limits
-                </code>{" "}
-                flag is on. API rate limits remain enforced.
-              </AlertDescription>
-            </Alert>
-          ) : null}
-        </div>
+      {showConcurrencyOffBanner ? (
+        <PageFilterBar>
+          <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+            <InfoIcon className="size-3.5" />
+            Concurrency limits are off. API rate limits remain enforced.
+          </span>
+        </PageFilterBar>
       ) : null}
 
       <AlertDialog
@@ -255,12 +234,11 @@ export function AdminTiersTable({
           }
         }}
       >
-        <div className="w-full overflow-hidden border-b">
+        <div className="w-full overflow-hidden border-b [&_td:first-child]:pl-[18px] [&_td]:px-3 [&_th:first-child]:pl-[18px] [&_th]:h-9 [&_th]:px-3">
           <Table>
             <TableHeader>
               <TableRow className="hover:bg-transparent">
                 <TableHead
-                  rowSpan={2}
                   aria-sort={getAriaSort("display_name", activeSortState)}
                   className="text-xs whitespace-nowrap"
                 >
@@ -272,7 +250,6 @@ export function AdminTiersTable({
                   />
                 </TableHead>
                 <TableHead
-                  rowSpan={2}
                   aria-sort={
                     hasOrgCounts
                       ? getAriaSort("orgs", activeSortState)
@@ -289,40 +266,11 @@ export function AdminTiersTable({
                   />
                 </TableHead>
                 <TableHead
-                  colSpan={3}
-                  className="border-l border-border text-xs whitespace-nowrap"
-                >
-                  Concurrency · work waits
-                </TableHead>
-                <TableHead className="border-l border-border text-xs whitespace-nowrap">
-                  Per run · run fails
-                </TableHead>
-                <TableHead className="border-l border-border text-xs whitespace-nowrap">
-                  API
-                </TableHead>
-                <TableHead
-                  rowSpan={2}
-                  aria-sort={getAriaSort("features", activeSortState)}
-                  className="border-l border-border text-xs whitespace-nowrap"
-                >
-                  <SortableHeaderButton
-                    label="Features"
-                    sortKey="features"
-                    sortState={activeSortState}
-                    onSort={handleToggleSort}
-                  />
-                </TableHead>
-                <TableHead rowSpan={2} className="w-10 text-right">
-                  <span className="sr-only">Actions</span>
-                </TableHead>
-              </TableRow>
-              <TableRow className="hover:bg-transparent">
-                <TableHead
                   aria-sort={getAriaSort(
                     "max_concurrent_actions",
                     activeSortState
                   )}
-                  className="border-l border-border text-xs whitespace-nowrap"
+                  className="text-xs whitespace-nowrap"
                 >
                   <SortableHeaderButton
                     label="Actions"
@@ -364,7 +312,7 @@ export function AdminTiersTable({
                     "max_action_executions_per_workflow",
                     activeSortState
                   )}
-                  className="border-l border-border text-xs whitespace-nowrap"
+                  className="text-xs whitespace-nowrap"
                 >
                   <SortableHeaderButton
                     label="Actions per run"
@@ -375,7 +323,7 @@ export function AdminTiersTable({
                 </TableHead>
                 <TableHead
                   aria-sort={getAriaSort("api_rate_limit", activeSortState)}
-                  className="border-l border-border text-xs whitespace-nowrap"
+                  className="text-xs whitespace-nowrap"
                 >
                   <SortableHeaderButton
                     label="Requests/s"
@@ -383,6 +331,20 @@ export function AdminTiersTable({
                     sortState={activeSortState}
                     onSort={handleToggleSort}
                   />
+                </TableHead>
+                <TableHead
+                  aria-sort={getAriaSort("features", activeSortState)}
+                  className="text-xs whitespace-nowrap"
+                >
+                  <SortableHeaderButton
+                    label="Features"
+                    sortKey="features"
+                    sortState={activeSortState}
+                    onSort={handleToggleSort}
+                  />
+                </TableHead>
+                <TableHead className="w-10 text-right">
+                  <span className="sr-only">Actions</span>
                 </TableHead>
               </TableRow>
             </TableHeader>
@@ -404,13 +366,9 @@ export function AdminTiersTable({
                   const overrideOrgCount = hasOrgCounts
                     ? (overrideOrgCountByTierId?.get(tier.id) ?? 0)
                     : 0
-                  const isSelected = selectedTierId === tier.id
 
                   return (
-                    <TableRow
-                      key={tier.id}
-                      data-state={isSelected ? "selected" : undefined}
-                    >
+                    <TableRow key={tier.id}>
                       <TableCell className="whitespace-nowrap">
                         <div className="flex items-center gap-1.5">
                           <button
@@ -444,24 +402,6 @@ export function AdminTiersTable({
                       <TableCell className="whitespace-nowrap text-xs tabular-nums">
                         {orgCount === null ? (
                           <span className="text-muted-foreground">—</span>
-                        ) : onSelectTierOrgs ? (
-                          <button
-                            type="button"
-                            className="inline-flex items-center gap-1 rounded-sm text-left hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
-                            onClick={() => onSelectTierOrgs(tier.id)}
-                          >
-                            <span className="font-medium text-foreground">
-                              {orgCount}
-                            </span>
-                            {overrideOrgCount > 0 ? (
-                              <span className="text-muted-foreground">
-                                · {overrideOrgCount}{" "}
-                                {overrideOrgCount === 1
-                                  ? "override"
-                                  : "overrides"}
-                              </span>
-                            ) : null}
-                          </button>
                         ) : (
                           <span>
                             {orgCount}
@@ -477,7 +417,7 @@ export function AdminTiersTable({
                           </span>
                         )}
                       </TableCell>
-                      <TableCell className="border-l border-border whitespace-nowrap">
+                      <TableCell className="whitespace-nowrap">
                         <LimitCell value={tier.max_concurrent_actions} />
                       </TableCell>
                       <TableCell className="whitespace-nowrap">
@@ -486,22 +426,22 @@ export function AdminTiersTable({
                       <TableCell className="whitespace-nowrap">
                         <LimitCell value={tier.max_concurrent_agent_turns} />
                       </TableCell>
-                      <TableCell className="border-l border-border whitespace-nowrap">
+                      <TableCell className="whitespace-nowrap">
                         <LimitCell
                           value={tier.max_action_executions_per_workflow}
                         />
                       </TableCell>
-                      <TableCell className="border-l border-border whitespace-nowrap">
+                      <TableCell className="whitespace-nowrap">
                         <LimitCell value={tier.api_rate_limit} />
                       </TableCell>
-                      <TableCell className="border-l border-border whitespace-nowrap">
+                      <TableCell className="whitespace-nowrap">
                         <TierFeaturesPopover tier={tier} />
                       </TableCell>
                       <TableCell className="p-2 text-right">
                         <div className="flex justify-end">
                           <DropdownMenu>
                             <DropdownMenuTrigger asChild>
-                              <Button variant="ghost" className="size-8 p-0">
+                              <Button variant="ghost" className="size-7 p-0">
                                 <span className="sr-only">
                                   Open menu for {tier.display_name}
                                 </span>

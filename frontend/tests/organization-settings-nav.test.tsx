@@ -1,6 +1,5 @@
 import { render, screen } from "@testing-library/react"
-import { OrganizationSidebar } from "@/components/sidebar/organization-sidebar"
-import { SidebarProvider } from "@/components/ui/sidebar"
+import { useOrganizationSettingsNav } from "@/components/sidebar/settings-nav"
 
 let mockScopes: Record<string, boolean> = {}
 let mockEntitlements: Record<string, boolean> = {}
@@ -14,16 +13,28 @@ jest.mock("@/components/auth/scope-guard", () => ({
 }))
 jest.mock("@/hooks/use-entitlements", () => ({
   useEntitlements: () => ({
+    hasEntitlementData: true,
+    isLoading: false,
     hasEntitlement: (key: string) => mockEntitlements[key] ?? false,
   }),
 }))
 
-function renderSidebar() {
-  render(
-    <SidebarProvider>
-      <OrganizationSidebar />
-    </SidebarProvider>
+function OrganizationNav() {
+  const items = useOrganizationSettingsNav().filter((item) => item.visible)
+  return (
+    <ul>
+      {items.map((item) => (
+        <li key={item.url}>
+          <a href={item.url}>{item.title}</a>
+          {item.locked ? <span>Requires upgrade</span> : null}
+        </li>
+      ))}
+    </ul>
   )
+}
+
+function renderSidebar() {
+  render(<OrganizationNav />)
 }
 
 function gitProvidersItem() {
@@ -35,7 +46,7 @@ beforeEach(() => {
   mockEntitlements = { git_sync: true }
 })
 
-describe("OrganizationSidebar", () => {
+describe("organization settings nav", () => {
   it("labels the VCS route as Git providers", () => {
     renderSidebar()
 

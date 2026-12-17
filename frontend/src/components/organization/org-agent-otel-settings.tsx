@@ -308,7 +308,7 @@ export function OrgAgentOtelSettings() {
         )}
       >
         <div className="space-y-1">
-          <h3 className="text-lg font-semibold tracking-tight">Connection</h3>
+          <h3 className="text-sm font-medium">Connection</h3>
           <p className="text-sm text-muted-foreground">
             Every agent run in this organization exports to this collector.
           </p>
@@ -502,9 +502,7 @@ export function OrgAgentOtelSettings() {
         )}
       >
         <div className="space-y-1">
-          <h3 className="text-lg font-semibold tracking-tight">
-            Exported data
-          </h3>
+          <h3 className="text-sm font-medium">Exported data</h3>
           <p className="text-sm text-muted-foreground">
             Prompt and tool content stay out of exported telemetry unless
             enabled here.

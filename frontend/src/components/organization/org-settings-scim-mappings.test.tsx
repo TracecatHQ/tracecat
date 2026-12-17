@@ -8,8 +8,7 @@ import type {
 } from "@/client"
 import { OrgSettingsScim } from "@/components/organization/org-settings-scim"
 import { OrgSettingsScimConnection } from "@/components/organization/org-settings-scim-connection"
-import { OrganizationSidebar } from "@/components/sidebar/organization-sidebar"
-import { SidebarProvider } from "@/components/ui/sidebar"
+import { useOrganizationSettingsNav } from "@/components/sidebar/settings-nav"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import type { TracecatApiError } from "@/lib/errors"
 
@@ -550,23 +549,28 @@ test("unknown plan access shows an error instead of an upgrade denial", () => {
   expect(screen.getByText("Pending")).toBeInTheDocument()
 })
 
-test("a SCIM-only custom role can navigate to SCIM settings", () => {
-  const { rerender } = render(
-    <SidebarProvider>
-      <OrganizationSidebar />
-    </SidebarProvider>
+function OrganizationNavLinks() {
+  const items = useOrganizationSettingsNav().filter((item) => item.visible)
+  return (
+    <nav>
+      {items.map((item) => (
+        <a key={item.url} href={item.url}>
+          {item.title}
+        </a>
+      ))}
+    </nav>
   )
+}
+
+test("a SCIM-only custom role can navigate to SCIM settings", () => {
+  const { rerender } = render(<OrganizationNavLinks />)
   expect(screen.getByRole("link", { name: "SCIM" })).toHaveAttribute(
     "href",
     "/organization/settings/scim"
   )
   expect(screen.queryByRole("link", { name: "Application" })).toBeNull()
   allowedScopes = []
-  rerender(
-    <SidebarProvider>
-      <OrganizationSidebar />
-    </SidebarProvider>
-  )
+  rerender(<OrganizationNavLinks />)
   expect(screen.queryByRole("link", { name: "SCIM" })).toBeNull()
   expect(screen.queryByText("Settings")).toBeNull()
 })

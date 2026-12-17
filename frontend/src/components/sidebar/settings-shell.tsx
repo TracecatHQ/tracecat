@@ -6,6 +6,7 @@ import { CenteredSpinner } from "@/components/loading/spinner"
 import {
   APP_SIDEBAR_RAIL_ONLY_CLASS,
   AppSidebar,
+  SettingsSidebar,
 } from "@/components/sidebar/app-sidebar"
 import { useAppSidebarStyle } from "@/components/sidebar/app-sidebar-width"
 import { SettingsHeader } from "@/components/sidebar/settings-header"
@@ -18,16 +19,9 @@ import { WorkspaceIdProvider } from "@/providers/workspace-id"
 /**
  * Shell for the organization and platform settings routes. It keeps the app
  * sidebar of the last-viewed workspace on screen, so settings are one section
- * of the same navigation. A user with no workspace gets `fallbackSidebar`.
+ * of the same navigation. A user with no workspace gets the same rail with only the Settings panel.
  */
-export function SettingsShell({
-  children,
-  fallbackSidebar,
-}: {
-  children: ReactNode
-  /** Standalone sidebar for a user who belongs to no workspace. */
-  fallbackSidebar: ReactNode
-}) {
+export function SettingsShell({ children }: { children: ReactNode }) {
   const appSidebarStyle = useAppSidebarStyle()
   const { workspaces, workspacesLoading, getLastWorkspaceId } =
     useWorkspaceManager()
@@ -60,8 +54,11 @@ export function SettingsShell({
 
   if (workspaceId === undefined) {
     return (
-      <SidebarProvider>
-        {fallbackSidebar}
+      <SidebarProvider
+        style={appSidebarStyle}
+        className={APP_SIDEBAR_RAIL_ONLY_CLASS}
+      >
+        <SettingsSidebar />
         {content}
       </SidebarProvider>
     )

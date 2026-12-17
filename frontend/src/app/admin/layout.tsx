@@ -3,7 +3,6 @@
 import { Suspense } from "react"
 import { AuthGuard } from "@/components/auth/auth-guard"
 import { CenteredSpinner } from "@/components/loading/spinner"
-import { AdminSidebar } from "@/components/sidebar/admin-sidebar"
 import { usePlatformSettingsNav } from "@/components/sidebar/settings-nav"
 import { SettingsShell } from "@/components/sidebar/settings-shell"
 import {
@@ -24,7 +23,7 @@ export default function AdminLayout({
   return (
     <AuthGuard requireAuth requireSuperuser redirectTo="/workspaces">
       <ScopeProvider>
-        <SettingsShell fallbackSidebar={<AdminSidebar />}>
+        <SettingsShell>
           <Suspense fallback={<CenteredSpinner />}>{children}</Suspense>
         </SettingsShell>
       </ScopeProvider>

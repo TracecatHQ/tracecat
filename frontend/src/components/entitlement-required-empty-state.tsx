@@ -1,3 +1,5 @@
+"use client"
+
 import { ArrowUpRightIcon, LockIcon } from "lucide-react"
 import type { ReactNode } from "react"
 import { Button } from "@/components/ui/button"
@@ -9,6 +11,7 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty"
+import { useFillRemainingHeight } from "@/hooks/use-fill-remaining-height"
 import { cn } from "@/lib/utils"
 
 /** Props for {@link EntitlementRequiredEmptyState}. */
@@ -36,8 +39,12 @@ export function EntitlementRequiredEmptyState({
   className,
   children,
 }: EntitlementRequiredEmptyStateProps) {
+  const { ref, minHeight } = useFillRemainingHeight<HTMLDivElement>()
   return (
     <div
+      ref={ref}
+      data-fill-page=""
+      style={{ minHeight }}
       className={cn(
         "flex h-full min-h-64 w-full flex-1 items-center justify-center p-6",
         className

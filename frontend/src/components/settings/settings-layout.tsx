@@ -31,7 +31,7 @@ export function SettingsPage({
     <div className="size-full overflow-auto">
       <div
         className={cn(
-          "mx-auto flex w-full flex-col gap-8 px-6 py-8",
+          "mx-auto flex w-full flex-col gap-8 px-6 py-8 has-[>[data-fill-page]:only-child]:max-w-none has-[>[data-fill-page]:only-child]:p-0",
           width === "wide" ? "max-w-[1000px]" : "max-w-[720px]"
         )}
       >

@@ -260,10 +260,12 @@ function SectionPanel({
   children?: React.ReactNode
 }) {
   const items = visibleItems(section)
-  // A lone group needs no label; the panel title already names it.
-  const showHeadings = items.some((item) => item.heading === undefined)
-    ? true
-    : new Set(items.map((item) => item.heading)).size > 1
+  // A lone group needs no label when the panel title already names it.
+  // Settings always labels its groups (Workspace, Organization, Platform).
+  const showHeadings =
+    section.id === "settings" ||
+    items.some((item) => item.heading === undefined) ||
+    new Set(items.map((item) => item.heading)).size > 1
   return (
     <div className="flex min-w-0 flex-1 flex-col group-data-[collapsible=icon]:hidden">
       <div className="flex h-12 shrink-0 items-center justify-between pl-4 pr-2">
@@ -921,6 +923,76 @@ export function AppSidebar({
         {activeSection && showPanel && !activeSection.listsChatSessions ? (
           <SectionPanel section={activeSection} />
         ) : null}
+      </div>
+      {showPanel ? <AppSidebarResizeHandle /> : null}
+    </Sidebar>
+  )
+}
+
+/**
+ * The app sidebar for a user who belongs to no workspace: the same icon rail
+ * and Settings panel, listing the organization and platform pages they can
+ * open.
+ */
+export function SettingsSidebar(props: React.ComponentProps<typeof Sidebar>) {
+  const { toggleSidebar } = useSidebar()
+  const organizationSettingsNav = useOrganizationSettingsNav()
+  const platformSettingsNav = usePlatformSettingsNav()
+  const section: NavSection = {
+    id: "settings",
+    title: "Settings",
+    icon: Settings,
+    items: [...organizationSettingsNav, ...platformSettingsNav],
+  }
+  const showPanel = visibleItems(section).length > 0
+  return (
+    <Sidebar
+      collapsible="icon"
+      variant="inset"
+      data-rail-only={!showPanel}
+      {...props}
+    >
+      <div className="flex size-full min-h-0 flex-row">
+        <nav
+          aria-label="Sections"
+          className="flex h-full w-12 shrink-0 flex-col items-center gap-1 py-2"
+        >
+          <Link
+            href="/workspaces"
+            aria-label="Tracecat"
+            className="flex size-8 items-center justify-center rounded-md outline-none transition-colors hover:bg-sidebar-accent focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-sidebar-ring"
+          >
+            <img src="/icon.png" alt="Tracecat" className="size-6" />
+          </Link>
+          <div className="flex-1" />
+          <div className="flex flex-col items-center gap-1">
+            <RailTooltip label="Docs">
+              <Link
+                href={siteConfig.links.docs}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="Docs"
+                className={RAIL_BUTTON_CLASS}
+              >
+                <BookText />
+              </Link>
+            </RailTooltip>
+            {showPanel ? (
+              <RailTooltip label="Settings">
+                <button
+                  type="button"
+                  aria-label="Settings"
+                  className={cn(RAIL_BUTTON_CLASS, RAIL_BUTTON_ACTIVE_CLASS)}
+                  onClick={toggleSidebar}
+                >
+                  <Settings />
+                </button>
+              </RailTooltip>
+            ) : null}
+            <UserRailButton />
+          </div>
+        </nav>
+        {showPanel ? <SectionPanel section={section} /> : null}
       </div>
       {showPanel ? <AppSidebarResizeHandle /> : null}
     </Sidebar>
