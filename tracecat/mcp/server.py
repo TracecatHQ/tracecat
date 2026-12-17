@@ -4089,7 +4089,8 @@ async def create_agent_provider_key_binding(
     """Bind a provider key to a workspace, or to one agent preset in it.
 
     Without `key_id`, the binding blocks the organization's default
-    credentials for `provider` there; agents then need a bound key. A target
+    credentials for `provider` there; agents running catalog models then
+    need a bound key. A target
     holds one binding per provider; delete it to undo either. Requires
     organization-level `agent:update`.
     """

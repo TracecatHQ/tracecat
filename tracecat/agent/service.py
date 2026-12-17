@@ -4,7 +4,6 @@ import asyncio
 import contextlib
 import uuid
 from collections.abc import AsyncIterator, Iterator
-from dataclasses import replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
@@ -57,7 +56,6 @@ from tracecat.agent.gateway_credentials import (
     _refresh_vertex_token as _refresh_vertex_token,
 )
 from tracecat.agent.gateway_credentials import (
-    augment_runtime_provider_credentials,
     catalog_target_credentials,
     get_org_provider_credentials,
     is_cloud_provider,
@@ -65,16 +63,9 @@ from tracecat.agent.gateway_credentials import (
     workspace_credential_secret_name,
 )
 from tracecat.agent.gateway_credentials import (
-    get_catalog_credentials as load_catalog_credentials,
-)
-from tracecat.agent.gateway_credentials import (
     get_workspace_provider_credentials as load_workspace_provider_credentials,
 )
-from tracecat.agent.gateway_credentials import (
-    resolve_azure_ad_token as _resolve_azure_ad_token,
-)
 from tracecat.agent.gateway_providers import (
-    GATEWAY_PROVIDER_SPECS,
     is_builtin_gateway_provider,
     resolve_gateway_provider_config,
 )
@@ -84,6 +75,8 @@ from tracecat.agent.provider.service import (
     check_provider_key,
     discover_openai_compatible_models,
 )
+from tracecat.agent.provider_key import resolution
+from tracecat.agent.provider_key.types import CredentialChecks
 from tracecat.agent.schemas import (
     DefaultModelSelection,
     ModelConfig,
@@ -107,7 +100,7 @@ from tracecat.db.models import (
     Workspace,
 )
 from tracecat.exceptions import (
-    AgentProviderCredentialsNotFoundError,
+    AgentCatalogRowNotFoundError,
     ScopeDeniedError,
     TracecatAuthorizationError,
     TracecatNotFoundError,
@@ -648,78 +641,9 @@ class AgentManagementService(BaseOrgService):
             check_entitlement_fn=check_entitlement,
         )
 
-    async def _augment_runtime_provider_credentials(
-        self, provider: str, credentials: dict[str, str]
-    ) -> dict[str, str]:
-        """Augment provider credentials with runtime-only values when required."""
-        return await augment_runtime_provider_credentials(
-            provider,
-            credentials,
-            workspace_id=self.role.workspace_id,
-            resolve_azure_ad_token_fn=_resolve_azure_ad_token,
-        )
-
-    async def get_runtime_provider_credentials(
-        self, provider: str
-    ) -> dict[str, str] | None:
-        """Get org-scoped provider credentials augmented for runtime consumers."""
-        credentials = await self.get_provider_credentials(provider)
-        if credentials is None:
-            return None
-        return await self._augment_runtime_provider_credentials(provider, credentials)
-
-    async def get_workspace_runtime_provider_credentials(
-        self, provider: str
-    ) -> dict[str, str] | None:
-        """Get workspace-scoped provider credentials augmented for runtime consumers."""
-        credentials = await self.get_workspace_provider_credentials(provider)
-        if credentials is None:
-            return None
-        return await self._augment_runtime_provider_credentials(provider, credentials)
-
     def _catalog_target_credentials(self, row: AgentCatalog) -> dict[str, str]:
         """Project cloud catalog target metadata into runtime credential keys."""
         return catalog_target_credentials(row)
-
-    async def get_catalog_credentials(
-        self, catalog_id: uuid.UUID, *, expected_provider: str | None = None
-    ) -> dict[str, str] | None:
-        """Load credentials for a catalog row, augmented for runtime consumers."""
-        access_svc = AgentModelAccessService(session=self.session, role=self.role)
-        return await load_catalog_credentials(
-            self.session,
-            role=self.role,
-            catalog_id=catalog_id,
-            expected_provider=expected_provider,
-            secrets_service=self.secrets_service,
-            is_catalog_enabled_fn=access_svc.is_catalog_enabled,
-            resolve_azure_ad_token_fn=_resolve_azure_ad_token,
-        )
-
-    @staticmethod
-    def _resolve_custom_provider_config(
-        config: AgentConfig,
-        credentials: dict[str, str],
-    ) -> AgentConfig:
-        """Populate derived runtime settings for OpenAI-compatible providers."""
-        runtime = resolve_gateway_provider_config(config.model_provider, credentials)
-        if runtime is None:
-            return config
-        if not runtime.passthrough:
-            return replace(config, passthrough=False)
-        if not runtime.base_url:
-            spec = GATEWAY_PROVIDER_SPECS[config.model_provider]
-            raise TracecatNotFoundError(
-                f"{config.model_provider} passthrough requires "
-                f"{spec.base_url_key} in provider credentials."
-            )
-        updates: dict[str, str | bool] = {
-            "base_url": runtime.base_url,
-            "passthrough": True,
-        }
-        if runtime.model_name:
-            updates["model_name"] = runtime.model_name
-        return replace(config, **updates)
 
     @require_scope("agent:update")
     async def delete_provider_credentials(self, provider: str) -> None:
@@ -1005,29 +929,22 @@ class AgentManagementService(BaseOrgService):
             model=model_config.name or legacy_name,
         )
 
-        credentials = await self.get_catalog_credentials(catalog_id)
-        if not credentials:
-            # A stale default can point at a deleted catalog row, which also
-            # resolves no credentials; that is a missing model, not missing setup.
-            catalog_row_id = await self.session.scalar(
-                select(AgentCatalog.id).where(
-                    AgentCatalog.id == catalog_id,
-                    sa.or_(
-                        AgentCatalog.organization_id.is_(None),
-                        AgentCatalog.organization_id == self.organization_id,
-                    ),
-                )
+        try:
+            resolved = await resolution.resolve_provider_credentials(
+                self.session,
+                role=self.role,
+                provider=model_config.provider,
+                preset_id=None,
+                catalog_id=catalog_id,
+                checks=CredentialChecks(),
             )
-            if catalog_row_id is None:
-                raise TracecatNotFoundError(
-                    "The default model is no longer available. Choose another "
-                    "default model in organization settings."
-                )
-            raise AgentProviderCredentialsNotFoundError(
-                "No organization credentials found for the default model. "
-                "An organization admin can add them in organization settings under "
-                "Agent > Configuration."
-            )
+        except AgentCatalogRowNotFoundError as e:
+            # A stale default can point at a deleted catalog row; that is a missing model.
+            raise TracecatNotFoundError(
+                "The default model is no longer available. Choose another "
+                "default model in organization settings."
+            ) from e
+        credentials = resolved.values
 
         # Cloud catalog rows store the invocation target inside the encrypted
         # blob (same shape as the legacy org-secret). Extract it so the
@@ -1097,10 +1014,8 @@ class AgentManagementService(BaseOrgService):
     ) -> AsyncIterator[AgentConfig]:
         """Yield an agent preset configuration with provider credentials loaded.
 
-        Prefers the v2 catalog-backed path via ``preset_config.catalog_id``.
-        If the preset is not catalog-linked, or the linked catalog row is no
-        longer usable, falls back to legacy workspace-scoped provider
-        credentials while keeping the preset's stored model fields.
+        Credentials resolve as a preset run's do, which can drop the preset's
+        catalog row from the yielded config.
 
         Args:
             preset_id: Agent preset ID to load
@@ -1129,62 +1044,20 @@ class AgentManagementService(BaseOrgService):
             environment=environment,
             resolve_subagents=resolve_subagents,
         )
+        async with self.with_preset_run_credentials(preset_config) as checked:
+            yield checked
 
-        credentials: dict[str, str] | None = None
-        workspace_credentials_checked = False
-        if catalog_id := preset_config.catalog_id:
-            credentials = await self.get_catalog_credentials(catalog_id)
-            logger.info(
-                "with_preset_config: catalog path",
-                catalog_id=str(catalog_id),
-                model_provider=preset_config.model_provider,
-                resolved=bool(credentials),
-                cred_keys=sorted(credentials.keys()) if credentials else None,
-            )
-            if credentials is None:
-                credentials = await self.get_workspace_runtime_provider_credentials(
-                    preset_config.model_provider,
-                )
-                workspace_credentials_checked = True
-                if credentials is not None:
-                    preset_config = replace(preset_config, catalog_id=None)
-                logger.info(
-                    "with_preset_config: workspace fallback for catalog preset",
-                    catalog_id=str(catalog_id),
-                    model_provider=preset_config.model_provider,
-                    resolved=bool(credentials),
-                )
-
-        if credentials is None and not workspace_credentials_checked:
-            credentials = await self.get_workspace_runtime_provider_credentials(
-                preset_config.model_provider,
-            )
-            logger.info(
-                "with_preset_config: legacy workspace path",
-                model_provider=preset_config.model_provider,
-                resolved=bool(credentials),
-            )
-        if credentials is None:
-            credentials = await self.get_runtime_provider_credentials(
-                preset_config.model_provider,
-            )
-            logger.info(
-                "with_preset_config: legacy organization path",
-                model_provider=preset_config.model_provider,
-                resolved=bool(credentials),
-            )
-
-        if not credentials:
-            raise AgentProviderCredentialsNotFoundError(
-                f"No credentials found for provider '{preset_config.model_provider}'. "
-                "An organization admin can add them in organization settings under "
-                "Agent > Configuration."
-            )
-
-        preset_config = self._resolve_custom_provider_config(
-            preset_config,
-            credentials,
+    @contextlib.asynccontextmanager
+    async def with_preset_run_credentials(
+        self, config: AgentConfig
+    ) -> AsyncIterator[AgentConfig]:
+        """Check a preset-built config's credentials and install them for its run."""
+        checked, resolved = await resolution.check_run_credentials(
+            self.session,
+            role=self.role,
+            config=config,
+            preset_run=True,
+            checks=CredentialChecks(),
         )
-
-        with self._credentials_sandbox(credentials):
-            yield preset_config
+        with self._credentials_sandbox(resolved.values):
+            yield checked

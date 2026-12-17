@@ -15,10 +15,13 @@ from tracecat.agent.federation.schemas import (
     FederatedCredentialsResponse,
     FederatedErrorDetail,
 )
+from tracecat.agent.provider_key import resolution
+from tracecat.agent.provider_key.types import CredentialChecks
 from tracecat.agent.service import AgentManagementService
 from tracecat.auth.dependencies import ServiceRole
 from tracecat.exceptions import (
     AgentModelNotEnabledError,
+    AgentProviderCredentialsNotFoundError,
     TracecatAuthorizationError,
     TracecatValidationError,
 )
@@ -32,6 +35,10 @@ def _error_response(exc: Exception) -> tuple[int, dict[str, object] | str] | Non
         case AgentModelNotEnabledError():
             return status.HTTP_403_FORBIDDEN, FederatedErrorDetail(
                 kind="model_not_enabled", message=str(exc)
+            ).model_dump()
+        case AgentProviderCredentialsNotFoundError():
+            return status.HTTP_404_NOT_FOUND, FederatedErrorDetail(
+                kind="credentials_not_found", message=str(exc)
             ).model_dump()
         case TracecatAuthorizationError():
             return status.HTTP_403_FORBIDDEN, str(exc)
@@ -70,17 +77,21 @@ async def exchange_federated_credentials(
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Not allowed")
     try:
         async with AgentManagementService.with_session(role=role) as service:
-            credentials = await service.get_catalog_credentials(
-                params.catalog_id, expected_provider=params.provider
+            resolved = await resolution.resolve_provider_credentials(
+                service.session,
+                role=role,
+                provider=params.provider,
+                preset_id=params.preset_id,
+                catalog_id=params.catalog_id,
+                checks=CredentialChecks(),
             )
-        if credentials is None:
-            detail = FederatedErrorDetail(
-                kind="credentials_not_found", message="No provider credentials"
+        if resolved.provider != params.provider:
+            raise TracecatValidationError(
+                f"The run's credentials are for {resolved.provider}, not {params.provider}."
             )
-            raise HTTPException(status.HTTP_404_NOT_FOUND, detail.model_dump())
         return await require_federated_provider(params.provider).resolve(
             params.provider,
-            credentials,
+            resolved.values,
             organization_id=role.organization_id,
         )
     except Exception as exc:

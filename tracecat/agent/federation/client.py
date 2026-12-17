@@ -46,7 +46,11 @@ _ERROR_MAP: dict[
 
 
 async def fetch_federated_credentials(
-    *, role: Role, provider: str, catalog_id: uuid.UUID
+    *,
+    role: Role,
+    provider: str,
+    catalog_id: uuid.UUID | None,
+    preset_id: uuid.UUID | None = None,
 ) -> FederatedCredentialsResponse:
     """Return exchanged token fields and lifetime to merge over stored credentials.
 
@@ -63,7 +67,7 @@ async def fetch_federated_credentials(
             response = await client.post(
                 FEDERATED_CREDENTIALS_PATH,
                 json=FederatedCredentialsRequest(
-                    provider=provider, catalog_id=catalog_id
+                    provider=provider, catalog_id=catalog_id, preset_id=preset_id
                 ).model_dump(mode="json"),
             )
     except httpx.HTTPError as exc:

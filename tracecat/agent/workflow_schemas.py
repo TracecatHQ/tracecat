@@ -152,3 +152,7 @@ class AgentConfigPayload(BaseModel):
     resolved_skills: list[ResolvedSkillRefPayload] | None = Field(default=None)
     builtin_skills: list[str] | None = Field(default=None)
     resource_bindings: list[ResourceBinding] | None = Field(default=None)
+    # Off the wire when None: the release before named keys drops only a set key.
+    preset_id: uuid.UUID | None = Field(default=None, exclude_if=lambda v: v is None)
+    """Preset the config was built from, whose bound provider key its runs use.
+    None in payloads recorded before named keys."""

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, cast
@@ -12,8 +13,13 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from temporalio.common import TypedSearchAttributes
 from temporalio.exceptions import ActivityError, ApplicationError
-from tracecat_ee.agent.activities import BuildToolDefsArgs, BuildToolDefsResult
+from tracecat_ee.agent.activities import (
+    BuildAgentToolDefsResult,
+    BuildToolDefsArgs,
+    BuildToolDefsResult,
+)
 from tracecat_ee.agent.workflows.durable import (
+    ROOT_AGENT_SCOPE,
     AgentWorkflowArgs,
     DurableAgentWorkflow,
     WorkflowApprovalSubmission,
@@ -37,6 +43,7 @@ from tracecat.agent.preset.activities import (
     ResolveAgentPresetConfigActivityInput,
     prepare_agent_run_activity,
 )
+from tracecat.agent.preset.resolver import ResolvedSubagentConfig
 from tracecat.agent.resources.enums import ResourceKind
 from tracecat.agent.resources.types import ResourceToolGrant
 from tracecat.agent.schemas import AgentOutput, RunAgentArgs
@@ -46,7 +53,10 @@ from tracecat.agent.session.activities import (
     LoadSessionResult,
 )
 from tracecat.agent.session.types import AgentSessionEntity
+from tracecat.agent.subagents import ResolvedAttachedSubagentRef
+from tracecat.agent.tokens import verify_llm_token
 from tracecat.agent.types import AgentConfig
+from tracecat.agent.usage.types import LLMUsageClaim
 from tracecat.agent.workflow_config import agent_config_to_payload
 from tracecat.agent.workflow_schemas import AgentConfigPayload
 from tracecat.auth.types import Role
@@ -812,6 +822,164 @@ async def test_build_config_resolves_inline_config_through_resolve_step() -> Non
         inline.catalog_id,
     )
     assert (cfg.model_name, cfg.catalog_id) == ("gpt-5.6-sol", replacement_catalog_id)
+
+
+@pytest.mark.anyio
+async def test_llm_token_and_config_preflight_carry_the_run_preset() -> None:
+    workflow_instance, workflow_args = _inline_retired_model_case()
+    preset_id = uuid.uuid4()
+    workflow_instance.workspace_id = uuid.uuid4()
+    workflow_instance.organization_id = uuid.uuid4()
+    assert workflow_args.agent_args.config is not None
+    inline = replace(workflow_args.agent_args.config, preset_id=preset_id)
+    workflow_args.agent_args.config = inline
+
+    with (
+        patch(
+            "tracecat_ee.agent.workflows.durable.workflow.patched", return_value=True
+        ),
+        patch(
+            "tracecat_ee.agent.workflows.durable.workflow.execute_local_activity",
+            AsyncMock(return_value=agent_config_to_payload(inline)),
+        ) as execute_mock,
+    ):
+        cfg = await workflow_instance._build_config(workflow_args)
+    workflow_instance._llm_usage_claim = LLMUsageClaim()
+    token = workflow_instance._mint_llm_gateway_token(cfg, routes={}, ttl_seconds=None)
+
+    assert execute_mock.await_args is not None
+    assert execute_mock.await_args.args[1].source.preset_id == preset_id
+    assert cfg.preset_id == preset_id
+    assert verify_llm_token(token).preset_id == preset_id
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("names_preset", [True, False], ids=["current", "before-keys"])
+async def test_slug_only_run_token_names_the_preset_its_payload_carries(
+    names_preset: bool,
+) -> None:
+    """Pre-batched-prep and batched-prep runs alike; older payloads name none."""
+    workflow_instance, workflow_args = _inline_retired_model_case()
+    workflow_instance.workspace_id = uuid.uuid4()
+    workflow_instance.organization_id = uuid.uuid4()
+    inline = workflow_args.agent_args.config
+    assert inline is not None
+    workflow_args.agent_args.config = None
+    workflow_args.agent_args.preset_slug = "triage"
+    preset_id = uuid.uuid4() if names_preset else None
+    payload = agent_config_to_payload(replace(inline, preset_id=preset_id))
+    prep_result = PrepareAgentRunResult(
+        config=payload, session=LoadSessionResult(found=False)
+    )
+
+    with (
+        patch(
+            "tracecat_ee.agent.workflows.durable.workflow.patched", return_value=True
+        ),
+        patch(
+            "tracecat_ee.agent.workflows.durable.workflow.execute_local_activity",
+            AsyncMock(return_value=payload),
+        ),
+    ):
+        built = await workflow_instance._build_config(workflow_args)
+    with patch.object(
+        workflow_instance, "_execute_prep", AsyncMock(return_value=prep_result)
+    ):
+        prepared, _ = await workflow_instance._prepare_agent_run(workflow_args)
+    workflow_instance._llm_usage_claim = LLMUsageClaim()
+
+    for cfg in (built, prepared):
+        token = workflow_instance._mint_llm_gateway_token(
+            cfg, routes={}, ttl_seconds=None
+        )
+        assert cfg.preset_id == preset_id
+        assert verify_llm_token(token).preset_id == preset_id
+
+
+@pytest.mark.parametrize(
+    ("preset_slug", "config_preset", "session_preset", "expected"),
+    [
+        (None, "config", "session", "config"),
+        # An empty slug runs the inline config.
+        ("", "config", "session", "config"),
+        # Legacy: configs built before named keys carry no preset id.
+        (None, None, "session", "session"),
+        # Forked reviewer sessions name no preset.
+        (None, None, None, None),
+    ],
+)
+def test_inline_config_source_names_its_preset(
+    preset_slug: str | None,
+    config_preset: str | None,
+    session_preset: str | None,
+    expected: str | None,
+) -> None:
+    workflow_instance, workflow_args = _inline_retired_model_case()
+    ids = {"session": uuid.uuid4(), "config": uuid.uuid4(), None: None}
+    workflow_args.agent_preset_id = ids[session_preset]
+    workflow_args.agent_args.preset_slug = preset_slug
+    assert workflow_args.agent_args.config is not None
+    workflow_args.agent_args.config = replace(
+        workflow_args.agent_args.config, preset_id=ids[config_preset]
+    )
+
+    source = workflow_instance._config_source(workflow_args)
+
+    assert isinstance(source, AgentConfigPayload)
+    assert source.preset_id == ids[expected]
+
+
+@pytest.mark.anyio
+async def test_subagent_route_claim_names_its_own_preset() -> None:
+    workflow_instance, workflow_args = _inline_retired_model_case()
+    workflow_args.agent_preset_id = uuid.uuid4()
+    assert workflow_args.agent_args.config is not None
+    inline = replace(
+        workflow_args.agent_args.config, preset_id=workflow_args.agent_preset_id
+    )
+    subagent_preset_id = uuid.uuid4()
+    subagent = ResolvedSubagentConfig(
+        binding=ResolvedAttachedSubagentRef(
+            preset="analyst",
+            preset_id=subagent_preset_id,
+            preset_version_id=uuid.uuid4(),
+        ),
+        description="Analyst",
+        prompt="Analyze",
+        config=AgentConfigPayload(
+            model_name="gpt-5",
+            model_provider="openai",
+            retries=3,
+            preset_id=subagent_preset_id,
+        ),
+    )
+    build_result = BuildToolDefsResult(
+        tool_definitions={}, registry_lock=RegistryLock(origins={}, actions={})
+    )
+    with (
+        patch(
+            "tracecat_ee.agent.workflows.durable.workflow.patched", return_value=True
+        ),
+        patch(
+            "tracecat_ee.agent.workflows.durable.workflow.execute_activity_method",
+            AsyncMock(
+                return_value=BuildAgentToolDefsResult(
+                    scopes={ROOT_AGENT_SCOPE: build_result, "analyst": build_result}
+                )
+            ),
+        ),
+        patch.object(
+            workflow_instance, "_mint_scope_mcp_token", return_value="mcp-token"
+        ),
+    ):
+        compiled = await workflow_instance._compile_agent_run(
+            cfg=inline,
+            subagents=[subagent],
+            internal_tool_context=None,
+            token_ttl_seconds=None,
+        )
+    (route_claim,) = compiled.llm_routes.values()
+    assert route_claim.preset_id == subagent_preset_id
 
 
 @pytest.mark.anyio

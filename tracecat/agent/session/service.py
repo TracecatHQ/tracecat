@@ -4402,24 +4402,33 @@ class AgentSessionService(BaseWorkspaceService):
                     agent_session.forked_from_session_id
                 )
                 if fork_source and fork_source.agent_preset_id:
-                    # Use the source preset with forked context prepended.
-                    async with agent_svc.with_preset_config(
+                    # Use the source preset's model with forked context prepended.
+                    if agent_svc.presets is None:
+                        raise TracecatAuthorizationError(
+                            "Agent presets require a workspace role"
+                        )
+                    preset_config = await agent_svc.presets.resolve_agent_preset_config(
                         preset_id=fork_source.agent_preset_id,
                         preset_version_id=fork_source.agent_preset_version_id,
-                    ) as preset_config:
-                        combined_instructions = (
-                            f"{fork_context}{preset_config.instructions}"
-                            if preset_config.instructions
-                            else fork_context.strip()
-                        )
-                        yield AgentConfig(
-                            instructions=combined_instructions,
-                            model_name=preset_config.model_name,
-                            model_provider=preset_config.model_provider,
-                            catalog_id=preset_config.catalog_id,
-                            actions=[],  # No tools for forked sessions
-                            reasoning_effort=preset_config.reasoning_effort,
-                        )
+                    )
+                    combined_instructions = (
+                        f"{fork_context}{preset_config.instructions}"
+                        if preset_config.instructions
+                        else fork_context.strip()
+                    )
+                    # The fork names no preset, so both runtimes use the workspace key.
+                    fork_config = AgentConfig(
+                        instructions=combined_instructions,
+                        model_name=preset_config.model_name,
+                        model_provider=preset_config.model_provider,
+                        catalog_id=preset_config.catalog_id,
+                        actions=[],  # No tools for forked sessions
+                        reasoning_effort=preset_config.reasoning_effort,
+                    )
+                    async with agent_svc.with_preset_run_credentials(
+                        fork_config
+                    ) as checked:
+                        yield checked
                 else:
                     # No preset - use org default model with fork context
                     async with agent_svc.with_model_config() as model_config:
