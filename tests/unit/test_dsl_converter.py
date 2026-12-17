@@ -15,7 +15,7 @@ from pydantic import BaseModel
 from temporalio.api.common.v1 import Payload
 
 from tracecat.agent.catalog.enums import ReasoningLevel
-from tracecat.agent.types import AgentConfig as TracecatAgentConfig
+from tracecat.agent.common.types import SandboxAgentConfig
 from tracecat.agent.workflow_schemas import AgentConfigPayload
 from tracecat.dsl._converter import PydanticORJSONPayloadConverter
 from tracecat.dsl.common import AgentActionMemo, ChildWorkflowMemo
@@ -188,28 +188,40 @@ async def test_child_workflow_memo_decode_failure_keeps_best_effort_defaults(
 
 
 def _build_tracecat_agent_config_payload() -> Payload:
+    # A legacy history's serialized AgentConfig, frozen so new fields do not leak in.
     converter = PydanticORJSONPayloadConverter()
     payload = converter.to_payload(
-        TracecatAgentConfig(
-            model_name="gpt-5.2",
-            model_provider="openai",
-            instructions="You are a security analyst.",
-            actions=["tools.datadog.change_signal_state"],
-            namespaces=["tools.datadog"],
-            tool_approvals={"tools.datadog.change_signal_state": True},
-            mcp_servers=[
+        {
+            "model_name": "gpt-5.2",
+            "model_provider": "openai",
+            "catalog_id": None,
+            "base_url": None,
+            "passthrough": False,
+            "instructions": "You are a security analyst.",
+            "output_type": None,
+            "actions": ["tools.datadog.change_signal_state"],
+            "namespaces": ["tools.datadog"],
+            "tool_approvals": {"tools.datadog.change_signal_state": True},
+            "tool_tunnels": None,
+            "model_settings": {"parallel_tool_calls": False},
+            "mcp_servers": [
                 {
-                    "name": "internal-tools",
-                    "url": "http://host.docker.internal:8080",
-                    "transport": "http",
                     "headers": {"Authorization": "Bearer secret123"},
+                    "name": "internal-tools",
+                    "transport": "http",
+                    "url": "http://host.docker.internal:8080",
                 }
             ],
-            model_settings={"parallel_tool_calls": False},
-            retries=3,
-            reasoning_effort=ReasoningLevel.OFF,
-            enable_internet_access=True,
-        )
+            "agents": {"enabled": True},
+            "retries": 3,
+            "deps_type": None,
+            "custom_tools": None,
+            "enable_thinking": False,
+            "enable_internet_access": True,
+            "resolved_skills": None,
+            "builtin_skills": None,
+            "resource_bindings": None,
+        }
     )
     if payload is None:
         raise AssertionError("Expected JSON payload for AgentConfig")
@@ -350,3 +362,32 @@ def test_from_payload_sanitizes_malformed_json_errors() -> None:
 
     assert str(exc_info.value) == "Failed to decode payload for untyped payload"
     assert "secret-token" not in str(exc_info.value)
+
+
+@pytest.mark.parametrize(
+    "config_type, required",
+    [
+        (AgentConfigPayload, {"retries": 3}),
+        (SandboxAgentConfig, {}),
+    ],
+    ids=["config-payload", "sandbox-config"],
+)
+def test_agent_config_writes_preset_id_only_when_set(
+    config_type: type[BaseModel], required: dict[str, Any]
+) -> None:
+    """The release before named keys drops a set ``preset_id``; it never sees a null."""
+    converter = PydanticORJSONPayloadConverter()
+    base = {"model_name": "gpt-5.2", "model_provider": "openai", **required}
+    preset_id = uuid.uuid4()
+
+    unset = converter.to_payload(
+        config_type.model_validate({**base, "preset_id": None})
+    )
+    named = converter.to_payload(
+        config_type.model_validate({**base, "preset_id": preset_id})
+    )
+
+    assert unset is not None and named is not None
+    assert "preset_id" not in orjson.loads(unset.data)
+    assert orjson.loads(named.data)["preset_id"] == str(preset_id)
+    assert converter.from_payload(named, config_type).preset_id == preset_id

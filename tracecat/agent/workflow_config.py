@@ -184,6 +184,7 @@ def agent_config_to_payload(config: AgentConfig) -> AgentConfigPayload:
         ),
         builtin_skills=config.builtin_skills,
         resource_bindings=config.resource_bindings,
+        preset_id=config.preset_id,
     )
 
 
@@ -218,4 +219,5 @@ def agent_config_from_payload(payload: AgentConfigPayload) -> AgentConfig:
         ),
         builtin_skills=payload.builtin_skills,
         resource_bindings=payload.resource_bindings,
+        preset_id=payload.preset_id,
     )

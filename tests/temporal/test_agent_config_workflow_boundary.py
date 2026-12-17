@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncGenerator
 from datetime import timedelta
+from typing import Any
 
 import pytest
 from temporalio import activity, workflow
@@ -58,10 +59,44 @@ def _build_agent_config() -> TracecatAgentConfig:
     )
 
 
+# Frozen AgentConfig result as recorded before the switch to AgentConfigPayload.
+_LEGACY_AGENT_CONFIG_RESULT: dict[str, Any] = {
+    "actions": ["tools.datadog.change_signal_state"],
+    "agents": {"enabled": True},
+    "base_url": None,
+    "builtin_skills": None,
+    "catalog_id": None,
+    "custom_tools": None,
+    "deps_type": None,
+    "enable_internet_access": True,
+    "enable_thinking": True,
+    "instructions": "You are a security analyst.",
+    "mcp_servers": [
+        {
+            "headers": {"Authorization": "Bearer secret123"},
+            "name": "internal-tools",
+            "transport": "http",
+            "url": "http://host.docker.internal:8080",
+        }
+    ],
+    "model_name": "gpt-5.2",
+    "model_provider": "openai",
+    "model_settings": {"parallel_tool_calls": False},
+    "namespaces": ["tools.datadog"],
+    "output_type": None,
+    "passthrough": False,
+    "resolved_skills": None,
+    "resource_bindings": None,
+    "retries": 3,
+    "tool_approvals": {"tools.datadog.change_signal_state": True},
+    "tool_tunnels": None,
+}
+
+
 @activity.defn(name="return_tracecat_agent_config")
-async def return_tracecat_agent_config() -> TracecatAgentConfig:
-    """Mock activity that returns the full runtime AgentConfig."""
-    return _build_agent_config()
+async def return_tracecat_agent_config() -> dict[str, Any]:
+    """Mock activity that returns a legacy recorded AgentConfig result."""
+    return _LEGACY_AGENT_CONFIG_RESULT
 
 
 @activity.defn(name="return_agent_config_payload")

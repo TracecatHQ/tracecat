@@ -20,6 +20,8 @@ from tracecat.agent.catalog.service import AgentCatalogService
 from tracecat.agent.common.config import TRACECAT__LITELLM_BASE_URL
 from tracecat.agent.gateway_providers import resolve_gateway_provider_config
 from tracecat.agent.llm_routing import get_litellm_route_model
+from tracecat.agent.provider_key import resolution
+from tracecat.agent.provider_key.types import CredentialChecks
 from tracecat.agent.service import AgentManagementService
 from tracecat.agent.tokens import mint_llm_token
 from tracecat.agent.usage.parsers import usage_from_chat_completions
@@ -81,16 +83,21 @@ async def resolve_default_model_target(
             update=replacement.selection_update()
         )
     try:
-        creds = await svc.get_catalog_credentials(model_selection.catalog_id)
+        resolved = await resolution.resolve_provider_credentials(
+            session,
+            role=role,
+            provider=model_selection.model_provider,
+            preset_id=None,
+            catalog_id=model_selection.catalog_id,
+            checks=CredentialChecks(),
+        )
     except TracecatAuthorizationError as e:
         raise LLMCompletionError(
             f"Workspace does not have access to the default model: {e}"
         ) from e
-    if not creds:
-        raise TracecatNotFoundError("No credentials for default model")
 
     gateway_runtime = resolve_gateway_provider_config(
-        model_selection.model_provider, creds
+        model_selection.model_provider, resolved.values
     )
     if gateway_runtime is not None and gateway_runtime.passthrough:
         return ResolvedCompletionTarget(

@@ -20,7 +20,9 @@ type FederatedErrorKind = Literal[
 
 class FederatedCredentialsRequest(BaseModel):
     provider: str
-    catalog_id: uuid.UUID
+    catalog_id: uuid.UUID | None = Field(default=None)
+    preset_id: uuid.UUID | None = Field(default=None)
+    """Preset whose bound key the run uses; resolves as the gateway did."""
 
 
 class FederatedCredentialsResponse(BaseModel):
