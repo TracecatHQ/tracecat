@@ -28,6 +28,10 @@ import {
   DataTableToolbar,
   type ServerSidePaginationProps,
 } from "@/components/data-table"
+import {
+  ListEmptyState,
+  splitEmptyMessage,
+} from "@/components/list-empty-state"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
   Table,
@@ -346,13 +350,16 @@ function TableContents<TData>({
   }
 
   if (table.getRowModel().rows?.length === 0) {
+    const { columnFilters, globalFilter } = table.getState()
+    const isFiltered = columnFilters.length > 0 || Boolean(globalFilter)
+    const { title, description } = splitEmptyMessage(emptyMessage)
+    const fallback = isFiltered
+      ? "Try a different search or clear your filters."
+      : "Nothing has been added here yet."
     return (
-      <TableRow>
-        <TableCell
-          colSpan={colSpan}
-          className="font-sm h-24 text-center text-xs text-muted-foreground"
-        >
-          {emptyMessage}
+      <TableRow className="hover:bg-transparent">
+        <TableCell colSpan={colSpan} className="p-0">
+          <ListEmptyState title={title} description={description ?? fallback} />
         </TableCell>
       </TableRow>
     )

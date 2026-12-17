@@ -1,6 +1,6 @@
 "use client"
 
-import { KeyRound, Link2 } from "lucide-react"
+import { BlocksIcon, KeyRound, Link2 } from "lucide-react"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { useCallback, useEffect, useMemo, useState } from "react"
 import {
@@ -28,6 +28,7 @@ import {
   McpServersCatalog,
 } from "@/components/integrations/mcp-servers-catalog"
 import { OAuthProvidersList } from "@/components/integrations/oauth-providers-list"
+import { ListEmptyState } from "@/components/list-empty-state"
 import { ListHeaderSearch } from "@/components/list-header-search"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { AlertNotification } from "@/components/notifications"
@@ -386,9 +387,11 @@ export function IntegrationsCatalog() {
           ))}
         </ul>
         {filteredVendors.length === 0 ? (
-          <p className="py-12 text-center text-sm text-muted-foreground">
-            No integrations match your filters.
-          </p>
+          <ListEmptyState
+            icon={BlocksIcon}
+            title="No integrations found"
+            description="No integrations found matching your criteria."
+          />
         ) : null}
       </ScrollArea>
       <VendorDrawer

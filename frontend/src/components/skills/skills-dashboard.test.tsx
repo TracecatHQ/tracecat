@@ -276,7 +276,7 @@ describe("SkillsDashboard entitlement split", () => {
     renderDashboard()
 
     expect(screen.queryByText("Example skill")).not.toBeInTheDocument()
-    expect(screen.getByText("No skills match your filters")).toBeInTheDocument()
+    expect(screen.getByText("No skills found")).toBeInTheDocument()
   })
 
   it("searches the flat catalog in folder view so nested skills match", () => {

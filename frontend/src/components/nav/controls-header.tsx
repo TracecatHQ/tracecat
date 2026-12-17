@@ -115,6 +115,7 @@ const SimpleEditor = dynamic(
 )
 
 import {
+  CrumbSeparator,
   ScopeBreadcrumb,
   type ScopeCrumb,
   useWorkspaceBreadcrumbScope,
@@ -135,7 +136,6 @@ import {
   BreadcrumbLink,
   BreadcrumbList,
   BreadcrumbPage,
-  BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb"
 import { Button } from "@/components/ui/button"
 import { ButtonGroup, ButtonGroupText } from "@/components/ui/button-group"
@@ -571,7 +571,7 @@ function BreadcrumbEntityPage({
   }
 
   return (
-    <BreadcrumbPage className="font-semibold text-muted-foreground">
+    <BreadcrumbPage className="font-medium text-muted-foreground">
       {label}
     </BreadcrumbPage>
   )
@@ -589,15 +589,13 @@ function SkillsBreadcrumb({
 
   return (
     <Breadcrumb>
-      <BreadcrumbList className="relative z-10 flex items-center gap-2 text-sm flex-nowrap overflow-hidden whitespace-nowrap min-w-0 bg-transparent pr-1">
+      <BreadcrumbList className="relative z-10 flex items-center gap-1.5 text-xs flex-nowrap overflow-hidden whitespace-nowrap min-w-0 bg-transparent pr-1">
         <BreadcrumbItem>
-          <BreadcrumbLink asChild className="font-semibold hover:no-underline">
+          <BreadcrumbLink asChild className="font-medium hover:no-underline">
             <Link href={`/workspaces/${workspaceId}/skills`}>Skills</Link>
           </BreadcrumbLink>
         </BreadcrumbItem>
-        <BreadcrumbSeparator className="shrink-0">
-          <span className="text-muted-foreground">/</span>
-        </BreadcrumbSeparator>
+        <CrumbSeparator />
         <BreadcrumbItem className="gap-2">
           <BreadcrumbEntityPage
             label={skill?.name}
@@ -1987,15 +1985,13 @@ function CaseBreadcrumb({
 
   return (
     <Breadcrumb>
-      <BreadcrumbList className="relative z-10 flex items-center gap-2 text-sm flex-nowrap overflow-hidden whitespace-nowrap min-w-0 bg-transparent pr-1">
+      <BreadcrumbList className="relative z-10 flex items-center gap-1.5 text-xs flex-nowrap overflow-hidden whitespace-nowrap min-w-0 bg-transparent pr-1">
         <BreadcrumbItem>
-          <BreadcrumbLink asChild className="font-semibold hover:no-underline">
+          <BreadcrumbLink asChild className="font-medium hover:no-underline">
             <Link href={`/workspaces/${workspaceId}/cases`}>Cases</Link>
           </BreadcrumbLink>
         </BreadcrumbItem>
-        <BreadcrumbSeparator className="shrink-0">
-          <span className="text-muted-foreground">/</span>
-        </BreadcrumbSeparator>
+        <CrumbSeparator />
         <BreadcrumbItem>
           <BreadcrumbEntityPage
             label={caseData?.short_id}
@@ -2103,9 +2099,7 @@ function FormBreadcrumb({
   )
 
   if (!enabled) {
-    return (
-      <h1 className="text-sm font-semibold text-muted-foreground">Forms</h1>
-    )
+    return <h1 className="text-xs font-medium text-muted-foreground">Forms</h1>
   }
 
   async function setOnline(next: boolean) {
@@ -2130,18 +2124,13 @@ function FormBreadcrumb({
   return (
     <div className="flex min-w-0 items-center gap-3">
       <Breadcrumb className="min-w-0">
-        <BreadcrumbList className="flex min-w-0 flex-nowrap items-center gap-2 overflow-hidden whitespace-nowrap text-sm">
+        <BreadcrumbList className="flex min-w-0 flex-nowrap items-center gap-1.5 overflow-hidden whitespace-nowrap text-xs">
           <BreadcrumbItem>
-            <BreadcrumbLink
-              asChild
-              className="font-semibold hover:no-underline"
-            >
+            <BreadcrumbLink asChild className="font-medium hover:no-underline">
               <Link href={`/workspaces/${workspaceId}/forms`}>Forms</Link>
             </BreadcrumbLink>
           </BreadcrumbItem>
-          <BreadcrumbSeparator className="shrink-0">
-            <span className="text-muted-foreground">/</span>
-          </BreadcrumbSeparator>
+          <CrumbSeparator />
           <BreadcrumbItem className="min-w-0 [&>span]:truncate">
             <BreadcrumbEntityPage label={label} skeletonClassName="h-4 w-28" />
           </BreadcrumbItem>
@@ -2211,20 +2200,18 @@ function TriggerBreadcrumb({
   )
 
   if (!canLoad) {
-    return <h1 className="text-sm font-semibold">Triggers</h1>
+    return <h1 className="text-xs font-medium">Triggers</h1>
   }
 
   return (
     <Breadcrumb>
-      <BreadcrumbList className="relative z-10 flex items-center gap-2 text-sm flex-nowrap overflow-hidden whitespace-nowrap min-w-0 bg-transparent pr-1">
+      <BreadcrumbList className="relative z-10 flex items-center gap-1.5 text-xs flex-nowrap overflow-hidden whitespace-nowrap min-w-0 bg-transparent pr-1">
         <BreadcrumbItem>
-          <BreadcrumbLink asChild className="font-semibold hover:no-underline">
+          <BreadcrumbLink asChild className="font-medium hover:no-underline">
             <Link href={`/workspaces/${workspaceId}/triggers`}>Triggers</Link>
           </BreadcrumbLink>
         </BreadcrumbItem>
-        <BreadcrumbSeparator className="shrink-0">
-          <span className="text-muted-foreground">/</span>
-        </BreadcrumbSeparator>
+        <CrumbSeparator />
         <BreadcrumbItem>
           <BreadcrumbEntityPage
             label={trigger?.name}
@@ -2248,15 +2235,13 @@ function TableBreadcrumb({
 
   return (
     <Breadcrumb>
-      <BreadcrumbList className="relative z-10 flex items-center gap-2 text-sm flex-nowrap overflow-hidden whitespace-nowrap min-w-0 bg-transparent pr-1">
+      <BreadcrumbList className="relative z-10 flex items-center gap-1.5 text-xs flex-nowrap overflow-hidden whitespace-nowrap min-w-0 bg-transparent pr-1">
         <BreadcrumbItem>
-          <BreadcrumbLink asChild className="font-semibold hover:no-underline">
+          <BreadcrumbLink asChild className="font-medium hover:no-underline">
             <Link href={`/workspaces/${workspaceId}/tables`}>Tables</Link>
           </BreadcrumbLink>
         </BreadcrumbItem>
-        <BreadcrumbSeparator className="shrink-0">
-          <span className="text-muted-foreground">/</span>
-        </BreadcrumbSeparator>
+        <CrumbSeparator />
         <BreadcrumbItem className="gap-2">
           <BreadcrumbEntityPage
             label={table?.name}
@@ -2411,6 +2396,7 @@ function getPageConfig(
   if (pagePath.startsWith("/response-runs")) {
     return {
       title: "Response runs",
+      parent: { label: "Cases", href: `${basePath}/cases` },
     }
   }
 
@@ -2578,6 +2564,7 @@ function getPageConfig(
   if (pagePath.startsWith("/response-actions")) {
     return {
       title: "Response actions",
+      parent: { label: "Cases", href: `${basePath}/cases` },
       actions: <ResponseActionsHeaderActions />,
     }
   }
@@ -2836,7 +2823,7 @@ export function ControlsHeader({ onToggleChat }: ControlsHeaderProps = {}) {
     )
 
   return (
-    <header className="flex h-10 items-center overflow-hidden border-b px-3">
+    <header className="flex h-10 items-center overflow-hidden border-b pl-[18px] pr-3">
       {/* Left section: sidebar toggle + title */}
       <div className="flex items-center gap-3 min-w-0">
         <SidebarTrigger className="h-7 w-7 flex-shrink-0 md:hidden" />

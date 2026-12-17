@@ -17,6 +17,7 @@ import Link from "next/link"
 import { useState } from "react"
 import type { AgentSessionStatusGroup, SessionChannelThread } from "@/client"
 import { SlackChannelBadge } from "@/components/agents/agent-slack-badges"
+import { ListEmptyState } from "@/components/list-empty-state"
 import {
   getTriggerKindIcon,
   getTriggerOriginHref,
@@ -601,11 +602,11 @@ export function SessionsTable({
         style={{ minWidth: style.minWidth }}
       >
         {sessions.length === 0 && (
-          <div className="flex h-32 items-center justify-center">
-            <span className="text-sm text-muted-foreground">
-              No sessions match
-            </span>
-          </div>
+          <ListEmptyState
+            icon={MessageSquareIcon}
+            title="No sessions found"
+            description="Sessions that match your search and filters show up here."
+          />
         )}
         {sessions.map((session) => (
           <SessionRow

@@ -1,5 +1,6 @@
 "use client"
 
+import { ChevronRightIcon } from "lucide-react"
 import Link from "next/link"
 import { Fragment, type ReactNode } from "react"
 import {
@@ -21,10 +22,11 @@ export interface ScopeCrumb {
   href?: string
 }
 
-function CrumbSeparator() {
+/** The chevron between two steps of a top bar breadcrumb. */
+export function CrumbSeparator() {
   return (
-    <BreadcrumbSeparator className="shrink-0">
-      <span className="text-muted-foreground/60">/</span>
+    <BreadcrumbSeparator className="shrink-0 text-muted-foreground/60 [&>svg]:size-3">
+      <ChevronRightIcon />
     </BreadcrumbSeparator>
   )
 }
@@ -52,14 +54,14 @@ export function ScopeBreadcrumb({
   children,
 }: ScopeBreadcrumbProps) {
   return (
-    <div className="flex min-w-0 items-center gap-2">
+    <div className="flex min-w-0 items-center gap-1.5 text-xs">
       <Breadcrumb className="min-w-0 max-md:hidden">
-        <BreadcrumbList className="flex-nowrap gap-2 whitespace-nowrap text-sm sm:gap-2">
+        <BreadcrumbList className="flex-nowrap gap-1.5 whitespace-nowrap text-xs sm:gap-1.5">
           {scope.map((label, index) => (
             <Fragment key={index}>
               <BreadcrumbItem className="min-w-0 text-muted-foreground">
                 {label === undefined ? (
-                  <Skeleton className="h-4 w-20" />
+                  <Skeleton className="h-3.5 w-16" />
                 ) : (
                   <span className="max-w-40 truncate">{label}</span>
                 )}
@@ -71,15 +73,15 @@ export function ScopeBreadcrumb({
       </Breadcrumb>
       {children ?? (
         <Breadcrumb className="min-w-0">
-          <BreadcrumbList className="flex-nowrap gap-2 whitespace-nowrap text-sm sm:gap-2">
+          <BreadcrumbList className="flex-nowrap gap-1.5 whitespace-nowrap text-xs sm:gap-1.5">
             {crumbs.map((crumb, index) => {
               const isLast = index === crumbs.length - 1
               let content: ReactNode = (
-                <span className="font-semibold">{crumb.label}</span>
+                <span className="font-medium">{crumb.label}</span>
               )
               if (isLast) {
                 content = (
-                  <BreadcrumbPage className="font-semibold text-muted-foreground">
+                  <BreadcrumbPage className="font-medium text-muted-foreground">
                     {crumb.label}
                   </BreadcrumbPage>
                 )
@@ -87,7 +89,7 @@ export function ScopeBreadcrumb({
                 content = (
                   <BreadcrumbLink
                     asChild
-                    className="font-semibold hover:no-underline"
+                    className="font-medium hover:no-underline"
                   >
                     <Link href={crumb.href}>{crumb.label}</Link>
                   </BreadcrumbLink>

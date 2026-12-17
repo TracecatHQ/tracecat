@@ -63,6 +63,7 @@ import {
 } from "@/components/ui/dialog"
 import {
   Empty,
+  EmptyDescription,
   EmptyHeader,
   EmptyMedia,
   EmptyTitle,
@@ -1142,9 +1143,14 @@ export function SkillsDashboard({ workspaceId }: { workspaceId: string }) {
                 </EmptyMedia>
                 <EmptyTitle>
                   {searchQuery.trim() || filter.active
-                    ? "No skills match your filters"
+                    ? "No skills found"
                     : "No skills yet"}
                 </EmptyTitle>
+                <EmptyDescription>
+                  {searchQuery.trim() || filter.active
+                    ? "No skills found matching your criteria."
+                    : "Create a skill to give agents reusable instructions and files."}
+                </EmptyDescription>
               </EmptyHeader>
             </Empty>
           </div>

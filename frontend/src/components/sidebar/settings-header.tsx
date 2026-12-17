@@ -45,7 +45,7 @@ export function SettingsHeader() {
       : navCrumbs
 
   return (
-    <header className="flex h-10 shrink-0 items-center gap-3 border-b px-3">
+    <header className="flex h-10 shrink-0 items-center gap-3 border-b pl-[18px] pr-3">
       <SidebarTrigger className="h-7 w-7 flex-shrink-0 md:hidden" />
       <ScopeBreadcrumb
         scope={isPlatform ? ["Platform"] : [organization?.name]}

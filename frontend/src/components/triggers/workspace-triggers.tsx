@@ -34,6 +34,7 @@ import {
   FilterMultiSelect,
   type FilterOption,
 } from "@/components/filters/filter-multi-select"
+import { ListEmptyState } from "@/components/list-empty-state"
 import { ListHeaderSearch } from "@/components/list-header-search"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { PageFilterBar, PageToolbar } from "@/components/page-toolbar"
@@ -514,23 +515,26 @@ export function WorkspaceTriggers() {
         {noRows &&
         !(tab !== "form" && (hasNextPage || error)) &&
         !showFormsError ? (
-          <div className="px-4 py-9 text-center text-xs text-muted-foreground">
+          <ListEmptyState
+            icon={ZapIcon}
+            title={filtered ? "No triggers found" : "No triggers here"}
+            description={
+              filtered
+                ? "No triggers found matching your criteria."
+                : "No triggers of this kind in the workspace."
+            }
+          >
             {filtered ? (
-              <>
-                No triggers match these filters.
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="ml-2 h-7"
-                  onClick={clearFilters}
-                >
-                  Clear filters
-                </Button>
-              </>
-            ) : (
-              "No triggers here."
-            )}
-          </div>
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-7"
+                onClick={clearFilters}
+              >
+                Clear filters
+              </Button>
+            ) : null}
+          </ListEmptyState>
         ) : null}
       </div>
     )

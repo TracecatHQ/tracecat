@@ -2093,6 +2093,8 @@ export function AgentsDashboard() {
   // A folder only lists its own children, so an active filter searches the
   // flat catalog to reach agents in nested folders.
   const flatCatalog = view === "list" || hasAgentCatalogFilters(filters)
+  const isFiltered =
+    searchQuery.trim().length > 0 || hasAgentCatalogFilters(filters)
 
   // Data hooks. The flat list also feeds the MCP filter options in the
   // folder view, so agents in nested folders stay selectable.
@@ -2389,7 +2391,14 @@ export function AgentsDashboard() {
                   <EmptyMedia variant="icon">
                     <MousePointerClickIcon className="size-5 text-muted-foreground/60" />
                   </EmptyMedia>
-                  <EmptyTitle>No agents yet</EmptyTitle>
+                  <EmptyTitle>
+                    {isFiltered ? "No agents found" : "No agents yet"}
+                  </EmptyTitle>
+                  <EmptyDescription>
+                    {isFiltered
+                      ? "No agents found matching your criteria."
+                      : "Create an agent to run tasks with tools and skills."}
+                  </EmptyDescription>
                 </EmptyHeader>
               </Empty>
             </div>

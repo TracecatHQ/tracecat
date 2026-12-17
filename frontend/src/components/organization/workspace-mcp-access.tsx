@@ -27,6 +27,7 @@ import type {
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import { CopyButton } from "@/components/copy-button"
 import { IconFilterSelect } from "@/components/dashboard/list-controls"
+import { ListEmptyState } from "@/components/list-empty-state"
 import { ListHeaderSearch } from "@/components/list-header-search"
 import { AlertNotification } from "@/components/notifications"
 import { PageFilterBar, PageToolbar } from "@/components/page-toolbar"
@@ -453,7 +454,11 @@ function DetailSection({
         <span>{title}</span>
       </div>
       {isEmpty ? (
-        <p className="text-xs text-muted-foreground">{emptyMessage}</p>
+        <ListEmptyState
+          title={emptyMessage.replace(/\.$/, "")}
+          description="Try a different search or clear your filters."
+          className="min-h-48"
+        />
       ) : (
         children
       )}

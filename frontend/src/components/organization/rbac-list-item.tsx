@@ -3,6 +3,7 @@
 import { DotsHorizontalIcon } from "@radix-ui/react-icons"
 import { ChevronRightIcon } from "lucide-react"
 import type { ReactNode } from "react"
+import { ListEmptyState } from "@/components/list-empty-state"
 import { PageToolbar } from "@/components/page-toolbar"
 import { Button } from "@/components/ui/button"
 import {
@@ -173,19 +174,25 @@ export function RbacListHeader({
 
 interface RbacListEmptyProps {
   message: string
+  /** Line under the message. Defaults to a hint that fits the message. */
+  description?: string
   className?: string
 }
 
-export function RbacListEmpty({ message, className }: RbacListEmptyProps) {
+export function RbacListEmpty({
+  message,
+  description,
+  className,
+}: RbacListEmptyProps) {
+  const fallback = message.includes("match")
+    ? "Try a different search or clear your filters."
+    : "Nothing has been added here yet."
   return (
-    <div
-      className={cn(
-        "flex items-center justify-center py-12 text-sm text-muted-foreground",
-        className
-      )}
-    >
-      {message}
-    </div>
+    <ListEmptyState
+      title={message}
+      description={description ?? fallback}
+      className={className}
+    />
   )
 }
 

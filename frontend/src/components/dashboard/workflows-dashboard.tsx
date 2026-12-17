@@ -60,6 +60,7 @@ import {
 } from "@/components/ui/context-menu"
 import {
   Empty,
+  EmptyDescription,
   EmptyHeader,
   EmptyMedia,
   EmptyTitle,
@@ -921,6 +922,7 @@ export function WorkflowsDashboard() {
   )
 
   const tagFilterSet = useMemo(() => new Set(tagFilter), [tagFilter])
+  const isFiltered = searchQuery.trim().length > 0 || tagFilter.length > 0
   const caseTriggerFilterSet = useMemo(
     () => new Set(caseTriggerFilter),
     [caseTriggerFilter]
@@ -1328,7 +1330,14 @@ export function WorkflowsDashboard() {
                     <EmptyMedia variant="icon">
                       <WorkflowIcon className="size-5 text-muted-foreground/60" />
                     </EmptyMedia>
-                    <EmptyTitle>No workflows found in this folder</EmptyTitle>
+                    <EmptyTitle>
+                      {isFiltered ? "No workflows found" : "No workflows yet"}
+                    </EmptyTitle>
+                    <EmptyDescription>
+                      {isFiltered
+                        ? "No workflows found matching your criteria."
+                        : "Create a workflow to automate a task."}
+                    </EmptyDescription>
                   </EmptyHeader>
                 </Empty>
               </div>

@@ -12,7 +12,12 @@ import {
   type Table as TanstackTable,
   useReactTable,
 } from "@tanstack/react-table"
-import { Check, ChevronDown, SlidersHorizontalIcon } from "lucide-react"
+import {
+  Check,
+  ChevronDown,
+  HashIcon,
+  SlidersHorizontalIcon,
+} from "lucide-react"
 import { type ReactNode, useState } from "react"
 import type {
   AgentChannelBotRead,
@@ -45,6 +50,7 @@ import {
 } from "@/components/dashboard/list-controls"
 import { DataTableColumnHeader } from "@/components/data-table"
 import { DataTableFacetedFilter } from "@/components/data-table/faceted-filter"
+import { ListEmptyState } from "@/components/list-empty-state"
 import { ListHeaderSearch } from "@/components/list-header-search"
 import { PageFilterBar, PageToolbar } from "@/components/page-toolbar"
 import {
@@ -268,13 +274,13 @@ export function WorkspaceChannelsTable({
           <TableBody>
             {body}
             {filtering && shown.length === 0 ? (
-              <TableRow>
-                <TableCell
-                  colSpan={columnSpan(groupBy)}
-                  className="h-16 text-center text-muted-foreground"
-                >
-                  No channels match. Invite a bot to the channel, then add it
-                  here.
+              <TableRow className="hover:bg-transparent">
+                <TableCell colSpan={columnSpan(groupBy)} className="p-0">
+                  <ListEmptyState
+                    icon={HashIcon}
+                    title="No channels found"
+                    description="Invite a bot to the channel, then add it here."
+                  />
                 </TableCell>
               </TableRow>
             ) : null}

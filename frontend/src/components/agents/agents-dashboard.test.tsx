@@ -930,7 +930,7 @@ describe("AgentsDashboard entitlement split", () => {
 
     it("waits for workflow references before applying a workflow filter", () => {
       renderCatalog("workflow=wf_beta", REFERENCES_LOADING)
-      expect(screen.queryByText("No agents yet")).not.toBeInTheDocument()
+      expect(screen.queryByText("No agents found")).not.toBeInTheDocument()
       expect(screen.queryByText("Triage agent")).not.toBeInTheDocument()
     })
 

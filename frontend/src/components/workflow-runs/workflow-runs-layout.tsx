@@ -13,6 +13,7 @@ import {
   ClipboardListIcon,
   Clock3Icon,
   FlagTriangleRightIcon,
+  ListVideoIcon,
   SignalIcon,
   TrafficConeIcon,
   UserIcon,
@@ -37,6 +38,7 @@ import {
 } from "@/components/cases/case-filter-chips"
 import { CaseViewHeaderPortal } from "@/components/cases/case-view-header-slot"
 import type { FilterMode } from "@/components/filters/filter-multi-select"
+import { ListEmptyState } from "@/components/list-empty-state"
 import { ListHeaderSearch } from "@/components/list-header-search"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { AlertNotification } from "@/components/notifications"
@@ -1918,9 +1920,11 @@ function WorkflowRunsList({
             <CenteredSpinner />
           </div>
         ) : runs.length === 0 ? (
-          <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
-            No runs found.
-          </div>
+          <ListEmptyState
+            icon={ListVideoIcon}
+            title="No runs found"
+            description="Runs that match your search and filters show up here."
+          />
         ) : (
           sortedRuns.map((run) => (
             <WorkflowRunItem

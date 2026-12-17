@@ -15,7 +15,7 @@ import {
   TypeIcon,
 } from "lucide-react"
 import { useRouter, useSearchParams } from "next/navigation"
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import type { TableFolderDirectoryItem, TableReadMinimal } from "@/client"
 import { FilterResetButton } from "@/components/dashboard/list-controls"
 import { SqlTypeBadge } from "@/components/data-type/sql-type-display"
@@ -387,6 +387,10 @@ export function TablesDashboard() {
   const [searchQuery, setSearchQuery] = useState("")
   const [sortBy, setSortBy] = useState<TablesSortValue>(DEFAULT_TABLES_SORT)
   const hasActiveSearch = searchQuery.trim().length > 0
+  // Opening a folder from the top breadcrumb leaves workspace-wide search.
+  useEffect(() => {
+    setSearchQuery("")
+  }, [currentPath])
   const { directoryItems, directoryItemsError, directoryItemsIsLoading } =
     useTableDirectoryItems(currentPath, workspaceId, {
       enabled: !hasActiveSearch,

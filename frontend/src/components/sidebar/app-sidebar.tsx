@@ -27,7 +27,6 @@ import {
   Settings,
   Settings2Icon,
   ShapesIcon,
-  SirenIcon,
   SlidersHorizontalIcon,
   Table2Icon,
   TerminalIcon,
@@ -267,7 +266,7 @@ function SectionPanel({
     : new Set(items.map((item) => item.heading)).size > 1
   return (
     <div className="flex min-w-0 flex-1 flex-col group-data-[collapsible=icon]:hidden">
-      <div className="flex h-10 shrink-0 items-center justify-between pl-4 pr-2">
+      <div className="flex h-12 shrink-0 items-center justify-between pl-4 pr-2">
         <h2 className="truncate text-xs font-medium text-muted-foreground">
           {section.title}
         </h2>
@@ -571,6 +570,22 @@ export function AppSidebar({
           items: caseViewItems.length > 0 ? caseViewItems : undefined,
         },
         {
+          title: "Response actions",
+          url: `${basePath}/response-actions`,
+          icon: ListChecksIcon,
+          isActive: under("/response-actions"),
+          visible: canViewCases === true,
+          heading: "Response",
+        },
+        {
+          title: "Response runs",
+          url: `${basePath}/response-runs`,
+          icon: ListVideoIcon,
+          isActive: under("/response-runs"),
+          visible: canViewWorkflows === true,
+          heading: "Response",
+        },
+        {
           title: "Fields",
           url: `${basePath}/cases/custom-fields`,
           icon: BracesIcon,
@@ -713,27 +728,6 @@ export function AppSidebar({
       ],
     },
     {
-      id: "respond",
-      title: "Respond",
-      icon: SirenIcon,
-      items: [
-        {
-          title: "Response actions",
-          url: `${basePath}/response-actions`,
-          icon: ListChecksIcon,
-          isActive: under("/response-actions"),
-          visible: canViewCases === true,
-        },
-        {
-          title: "Response runs",
-          url: `${basePath}/response-runs`,
-          icon: ListVideoIcon,
-          isActive: under("/response-runs"),
-          visible: canViewWorkflows === true,
-        },
-      ],
-    },
-    {
       id: "configure",
       title: "Configure",
       icon: BlocksIcon,
@@ -847,11 +841,17 @@ export function AppSidebar({
     : railSections
   // The panel follows the route; a locked or loading section has no pages.
   // The inbox belongs to no section, so it shows the rail alone.
+  // Organization and platform pages with no item of their own (such as
+  // access control) still belong to Settings.
+  const isSettingsRoute =
+    pathname?.startsWith("/organization") === true ||
+    pathname?.startsWith("/admin") === true
   const activeSection = under("/inbox")
     ? undefined
     : (allSections.find((section) =>
         visibleItems(section).some(isItemActive)
       ) ??
+      (isSettingsRoute && showSettings ? settingsSection : undefined) ??
       allSections.find((section) => !section.isLocked && !section.isPending))
   const showPanel = activeSection !== undefined && hasPanel(activeSection)
 

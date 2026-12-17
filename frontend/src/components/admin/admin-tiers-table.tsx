@@ -10,6 +10,7 @@ import { AlertTriangleIcon } from "lucide-react"
 import { type ReactNode, useMemo, useState } from "react"
 import type { TierRead } from "@/client"
 import { AdminTierEditDialog } from "@/components/admin/admin-tier-edit-dialog"
+import { ListEmptyState } from "@/components/list-empty-state"
 import { ListHeaderSearch } from "@/components/list-header-search"
 import { PageToolbar } from "@/components/page-toolbar"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -387,12 +388,12 @@ export function AdminTiersTable({
             </TableHeader>
             <TableBody>
               {filteredTiers.length === 0 ? (
-                <TableRow>
-                  <TableCell
-                    colSpan={9}
-                    className="h-20 text-center text-xs text-muted-foreground"
-                  >
-                    No tiers match.
+                <TableRow className="hover:bg-transparent">
+                  <TableCell colSpan={9} className="p-0">
+                    <ListEmptyState
+                      title="No tiers found"
+                      description="No tiers found matching your criteria."
+                    />
                   </TableCell>
                 </TableRow>
               ) : (

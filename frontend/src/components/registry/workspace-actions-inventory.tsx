@@ -30,6 +30,7 @@ import {
   ListCount,
 } from "@/components/dashboard/list-controls"
 import { getIcon } from "@/components/icons"
+import { ListEmptyState } from "@/components/list-empty-state"
 import { ListHeaderSearch } from "@/components/list-header-search"
 import {
   type ListSortDirection,
@@ -645,9 +646,11 @@ export function WorkspaceActionsInventory() {
         className="no-scrollbar min-h-0 flex-1 overflow-y-auto overflow-x-hidden"
       >
         {groupedActions.length === 0 ? (
-          <div className="py-12 text-center text-sm text-muted-foreground">
-            No actions found matching your criteria.
-          </div>
+          <ListEmptyState
+            icon={SquareFunctionIcon}
+            title="No actions found"
+            description="No actions found matching your criteria."
+          />
         ) : (
           <div
             className="relative w-full"

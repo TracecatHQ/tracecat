@@ -16,6 +16,10 @@ import {
   IconFilterSelect,
 } from "@/components/dashboard/list-controls"
 import { SecretIcon } from "@/components/icons"
+import {
+  ListEmptyState,
+  splitEmptyMessage,
+} from "@/components/list-empty-state"
 import { ListHeaderSearch } from "@/components/list-header-search"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { ManagedResourceStatus } from "@/components/managed/managed-resource-status"
@@ -289,7 +293,10 @@ export function WorkspaceCredentialsInventory({
                 <PageToolbar
                   actions={
                     <span className="text-xs text-muted-foreground">
-                      {filteredGroups.length} credentials
+                      {filteredGroups.length}{" "}
+                      {filteredGroups.length === 1
+                        ? "credential"
+                        : "credentials"}
                     </span>
                   }
                 >
@@ -676,11 +683,10 @@ export function WorkspaceCredentialsInventory({
               </div>
 
               {filteredGroups.length === 0 ? (
-                <div className="py-12 text-center">
-                  <p className="text-sm text-muted-foreground">
-                    {emptyMessage}
-                  </p>
-                </div>
+                <ListEmptyState
+                  icon={KeyRoundIcon}
+                  {...splitEmptyMessage(emptyMessage)}
+                />
               ) : null}
             </ScrollArea>
           </div>

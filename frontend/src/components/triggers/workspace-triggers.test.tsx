@@ -574,7 +574,7 @@ describe("WorkspaceTriggers kind tabs and filters", () => {
     rerender(<WorkspaceTriggers />)
 
     expect(await screen.findByText("Loading")).toBeInTheDocument()
-    expect(screen.queryByText("No triggers here.")).toBeNull()
+    expect(screen.queryByText("No triggers here")).toBeNull()
     expect(screen.getAllByRole("tab")).toHaveLength(3)
   })
 
@@ -703,9 +703,7 @@ describe("WorkspaceTriggers kind tabs and filters", () => {
         })
       )
     )
-    expect(
-      await screen.findByText("No triggers match these filters.")
-    ).toBeInTheDocument()
+    expect(await screen.findByText("No triggers found")).toBeInTheDocument()
     // The tabs stay: their counts ignore the filters.
     expect(screen.getAllByRole("tab")).toHaveLength(3)
   })

@@ -186,6 +186,13 @@ export function AppSidebarResizeHandle({ className }: { className?: string }) {
       onPointerCancel={() => {
         drag.current = undefined
       }}
+      onClick={(event) => {
+        // Pointer clicks toggle on pointer up; this covers clicks synthesized
+        // by assistive technology, which send no pointer events.
+        if (event.detail === 0) {
+          toggleSidebar()
+        }
+      }}
       onKeyDown={(event) => {
         if (event.key === "Enter" || event.key === " ") {
           event.preventDefault()

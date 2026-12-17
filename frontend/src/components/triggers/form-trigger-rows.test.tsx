@@ -233,9 +233,7 @@ describe("Forms in the Triggers tab", () => {
     )
     await user.click(screen.getByRole("button", { name: "Status" }))
     await user.click(await screen.findByText("Online"))
-    expect(
-      await screen.findByText("No triggers match these filters.")
-    ).toBeInTheDocument()
+    expect(await screen.findByText("No triggers found")).toBeInTheDocument()
   })
 
   it("says no forms match on the Form tab, whatever the trigger list holds", async () => {
@@ -258,9 +256,7 @@ describe("Forms in the Triggers tab", () => {
       await screen.findByRole("textbox", { name: "Search triggers" }),
       "no such form"
     )
-    expect(
-      await screen.findByText("No triggers match these filters.")
-    ).toBeInTheDocument()
+    expect(await screen.findByText("No triggers found")).toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "Load more" })).toBeNull()
   })
 

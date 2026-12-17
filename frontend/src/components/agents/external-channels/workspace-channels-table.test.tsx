@@ -122,7 +122,7 @@ describe("Workspace channels table", () => {
     )
     expect(
       await within(grid).findByText(
-        "No channels match. Invite a bot to the channel, then add it here."
+        "Invite a bot to the channel, then add it here."
       )
     ).toBeInTheDocument()
   })

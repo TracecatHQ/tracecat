@@ -317,7 +317,7 @@ describe("AppSidebar", () => {
     expect(screen.queryByText("Requires upgrade")).not.toBeInTheDocument()
   })
 
-  it("lists Response runs under Respond for users who can read workflows", () => {
+  it("lists Response runs under Cases for users who can read workflows", () => {
     mockPathname = "/workspaces/workspace-1/response-runs"
     mockScopes = {
       "case:read": true,
