@@ -401,6 +401,24 @@ def budgeted_agents(
     return resolved_root, agents
 
 
+def _unpriced_message(agents: Sequence[BudgetedAgent]) -> str:
+    # The usage ledger prices by catalog row only, so unlinked models stay unpriced.
+    unlinked = [agent.name for agent in agents if agent.catalog_id is None]
+    no_rates = [agent.name for agent in agents if agent.catalog_id is not None]
+    reasons = []
+    if no_rates:
+        reasons.append(f"these models have no price: {', '.join(no_rates)}")
+    if unlinked:
+        reasons.append(
+            "these models have no price because they have no catalog model: "
+            + ", ".join(unlinked)
+        )
+    return (
+        f"This run has a USD budget, but {'; '.join(reasons)}. "
+        "Pick a priced catalog model or use a token budget."
+    )
+
+
 def build_run_budget(
     caps: Sequence[BudgetCap],
     *,
@@ -438,7 +456,7 @@ def build_run_budget(
         for model, agent in agents.items()
     }
     unpriced = [
-        agent.name
+        agent
         for model, agent in agents.items()
         if by_model[model] is None
         and any(
@@ -448,10 +466,7 @@ def build_run_budget(
         )
     ]
     if unpriced:
-        raise AgentModelUnpricedError(
-            "This run has a budget, but these models have no price: "
-            + ", ".join(unpriced)
-        )
+        raise AgentModelUnpricedError(_unpriced_message(unpriced))
     return RunBudget(
         caps,
         root_price=by_model.get(root_model),

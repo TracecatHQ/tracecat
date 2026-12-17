@@ -140,6 +140,25 @@ def test_build_run_budget_fails_closed_for_unpriced_usd_but_allows_token_only() 
     )
 
 
+def test_unpriced_message_names_models_without_a_catalog_model() -> None:
+    cat_id = uuid.uuid4()
+    with pytest.raises(AgentModelUnpricedError) as exc_info:
+        build_run_budget(
+            [_usd_cap("5.00")],
+            root_model="legacy",
+            agents={
+                "legacy": BudgetedAgent("legacy (claude-haiku-4-5)", None),
+                "rateless": BudgetedAgent("rateless", cat_id),
+            },
+            prices={cat_id: ModelPrice(rates=None)},
+        )
+    assert str(exc_info.value) == (
+        "This run has a USD budget, but these models have no price: rateless; "
+        "these models have no price because they have no catalog model: "
+        "legacy (claude-haiku-4-5). Pick a priced catalog model or use a token budget."
+    )
+
+
 def test_multi_scope_picks_tightest_and_dual_caps_stop_on_whichever_hits_first() -> (
     None
 ):
