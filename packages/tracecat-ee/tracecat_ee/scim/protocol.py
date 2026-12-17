@@ -43,11 +43,17 @@ from tracecat.exceptions import (
     TracecatValidationError,
 )
 from tracecat_ee.scim.credentials import UNAUTHORIZED_EXCEPTION, ScimConnectionRole
-from tracecat_ee.scim.provisioning import ScimProvisioningService
+from tracecat_ee.scim.provisioning import (
+    UNSET,
+    ScimProvisioningService,
+    UnsetType,
+    UserProfileUpdate,
+)
 from tracecat_ee.scim.schemas import (
     DISPLAY_NAME_MAX_LENGTH,
     EXTERNAL_ID_MAX_LENGTH,
     SCIM_CONTENT_TYPE,
+    USER_NAME_PART_MAX_LENGTH,
     ScimEmail,
     ScimError,
     ScimGroupMemberRef,
@@ -55,6 +61,7 @@ from tracecat_ee.scim.schemas import (
     ScimGroupResource,
     ScimListResponse,
     ScimMeta,
+    ScimName,
     ScimPatchOp,
     ScimSchema,
     ScimUserRequest,
@@ -154,11 +161,25 @@ def _resource_location(kind: str, resource_id: UUID) -> str:
 
 def _user_resource(external_user: ExternalUser, user: User) -> ScimUserResource:
     """Render a provisioned user. The resource id is the external_user row."""
+    first_name = user.first_name or None
+    last_name = user.last_name or None
+    full_name = " ".join(part for part in (first_name, last_name) if part) or None
+    name = (
+        ScimName(
+            givenName=first_name,
+            familyName=last_name,
+            formatted=full_name,
+        )
+        if full_name is not None
+        else None
+    )
     return ScimUserResource(
         id=str(external_user.id),
         userName=user.email,
         externalId=external_user.external_id,
         active=external_user.active,
+        name=name,
+        displayName=full_name,
         emails=[ScimEmail(value=user.email, primary=True, type="work")],
         meta=ScimMeta(
             resourceType="User",
@@ -295,11 +316,13 @@ async def create_user(
     response: Response,
 ) -> ScimUserResource:
     """Provision a user, linking an existing account rather than conflicting."""
+    profile = _profile_from_user_request(params)
     service = ScimProvisioningService(session, role=role)
     provisioned = await service.provision_user(
         external_id=params.external_id or params.user_name,
         email=params.user_name,
         active=params.active,
+        profile=profile,
     )
     await _commit_if_connected(session, role)
     if not provisioned.created:
@@ -331,7 +354,7 @@ async def replace_user(
     resource_id: UUID,
     params: ScimUserRequest,
 ) -> ScimUserResource:
-    """Replace the login, provider identifier, and active state of a user."""
+    """Replace the login, profile names, provider identifier, and active state of a user."""
     await lock_role_changes(session, _organization_id(role))
     organization_id = _organization_id(role)
     external_user, user = await _linked_user(
@@ -341,10 +364,12 @@ async def replace_user(
         params.user_name,
         [email.value for email in params.emails if email.primary is True],
     )
+    profile = _profile_from_user_request(params)
     service = ScimProvisioningService(session, role)
     if params.user_name.strip().lower() != user.email.lower():
         await service.rename_user(user_id=user.id, email=params.user_name)
     await service.update_external_id(external_user, params.external_id)
+    await service.update_user_profile(user_id=user.id, profile=profile)
     await _apply_active(
         session, role=role, external_user=external_user, active=params.active
     )
@@ -360,7 +385,7 @@ async def patch_user(
     resource_id: UUID,
     params: ScimPatchOp,
 ) -> ScimUserResource:
-    """Apply a PatchOp to the login, the provider identifier, or ``active``."""
+    """Apply a PatchOp to the login, profile names, provider identifier, or ``active``."""
     await lock_role_changes(session, _organization_id(role))
     organization_id = _organization_id(role)
     external_user, user = await _linked_user(
@@ -371,6 +396,7 @@ async def patch_user(
     user_name = user.email
     external_id: str | None = None
     emails: list[Any] = []
+    profile_patch = _PatchProfileAccumulator()
     for operation in params.operations:
         path = operation.path.strip().lower() if operation.path is not None else None
         values = operation.value if path is None else {path: operation.value}
@@ -380,6 +406,9 @@ async def patch_user(
             )
         for key, value in values.items():
             attribute = key.strip().lower().removeprefix(f"{ScimSchema.USER.lower()}:")
+            if attribute == "displayname" or re.match(r"^name(?:$|\.)", attribute):
+                profile_patch.apply(op=operation.op, attribute=attribute, value=value)
+                continue
             if operation.op == "remove":
                 raise TracecatValidationError("Removing user attributes is unsupported")
             if attribute == "username":
@@ -401,9 +430,6 @@ async def patch_user(
                     )
                 external_id = value
                 continue
-            # Accepted but not stored, matching PUT, so profile syncs don't fail.
-            if attribute == "displayname" or re.match(r"^name(?:$|\.)", attribute):
-                continue
             if attribute != "active":
                 raise TracecatValidationError("Unsupported user PATCH path")
             parsed = _coerce_bool(value)
@@ -412,13 +438,195 @@ async def patch_user(
             active = parsed
 
     _require_primary_email_matches(user_name, emails)
+    profile = profile_patch.to_update()
     service = ScimProvisioningService(session, role)
     if user_name.strip().lower() != user.email.lower():
         await service.rename_user(user_id=user.id, email=user_name)
     await service.update_external_id(external_user, external_id)
+    await service.update_user_profile(user_id=user.id, profile=profile)
     await _apply_active(session, role=role, external_user=external_user, active=active)
     await _commit_if_connected(session, role)
     return _user_resource(external_user, user)
+
+
+def _normalize_name_part(value: str | None, *, field_name: str) -> str | None:
+    """Strip a name component, treating blank strings as cleared."""
+    if value is None:
+        return None
+    stripped = value.strip()
+    if not stripped:
+        return None
+    if len(stripped) > USER_NAME_PART_MAX_LENGTH:
+        raise TracecatValidationError(
+            f"{field_name} exceeds {USER_NAME_PART_MAX_LENGTH} characters"
+        )
+    return stripped
+
+
+def _split_display_name(
+    value: str | None, *, field_name: str
+) -> tuple[str | None, str | None]:
+    """Derive ``(first_name, last_name)`` from a single full-name string."""
+    if value is None:
+        return None, None
+    stripped = value.strip()
+    if not stripped:
+        return None, None
+    parts = stripped.split(maxsplit=1)
+    first_name = _normalize_name_part(parts[0], field_name=field_name)
+    last_name = (
+        _normalize_name_part(parts[1], field_name=field_name)
+        if len(parts) > 1
+        else None
+    )
+    return first_name, last_name
+
+
+def _profile_from_user_request(params: ScimUserRequest) -> UserProfileUpdate:
+    """Extract Tracecat profile names from a SCIM POST/PUT user payload.
+
+    Explicit ``name.givenName`` and ``name.familyName`` take precedence over
+    ``name.formatted`` and ``displayName``. Omitting both ``name`` and
+    ``displayName`` leaves the existing profile untouched; explicitly sending
+    ``name: null`` or ``displayName: null`` clears the stored profile names.
+    """
+    if params.name is not None:
+        has_structured = (
+            params.name.given_name is not None or params.name.family_name is not None
+        )
+        if has_structured:
+            return UserProfileUpdate(
+                first_name=_normalize_name_part(
+                    params.name.given_name, field_name="name.givenName"
+                ),
+                last_name=_normalize_name_part(
+                    params.name.family_name, field_name="name.familyName"
+                ),
+            )
+        fallback = (
+            params.name.formatted
+            if params.name.formatted is not None
+            else params.display_name
+        )
+        if fallback is not None:
+            field = (
+                "name.formatted" if params.name.formatted is not None else "displayName"
+            )
+            first_name, last_name = _split_display_name(fallback, field_name=field)
+            return UserProfileUpdate(first_name=first_name, last_name=last_name)
+        return UserProfileUpdate(first_name=None, last_name=None)
+    if params.display_name is not None:
+        first_name, last_name = _split_display_name(
+            params.display_name, field_name="displayName"
+        )
+        return UserProfileUpdate(first_name=first_name, last_name=last_name)
+    if "name" in params.model_fields_set or "display_name" in params.model_fields_set:
+        return UserProfileUpdate(first_name=None, last_name=None)
+    return UserProfileUpdate()
+
+
+class _PatchProfileAccumulator:
+    """Collects ``name`` and ``displayName`` PATCH operations before applying them."""
+
+    __slots__ = (
+        "fallback_field",
+        "fallback_name",
+        "fallback_set",
+        "first_name",
+        "has_explicit_structured",
+        "last_name",
+    )
+
+    def __init__(self) -> None:
+        self.first_name: str | None | UnsetType = UNSET
+        self.last_name: str | None | UnsetType = UNSET
+        self.has_explicit_structured: bool = False
+        self.fallback_name: str | None = None
+        self.fallback_field: str = "displayName"
+        self.fallback_set: bool = False
+
+    def apply(self, *, op: str, attribute: str, value: Any) -> None:
+        if attribute == "displayname":
+            if op == "remove":
+                return
+            if value is not None and not isinstance(value, str):
+                raise TracecatValidationError("displayName must be a string")
+            if not self.has_explicit_structured:
+                self.fallback_name = value
+                self.fallback_field = "displayName"
+                self.fallback_set = True
+            return
+
+        if attribute == "name":
+            if op == "remove" or value is None:
+                self.first_name = None
+                self.last_name = None
+                self.has_explicit_structured = False
+                self.fallback_name = None
+                self.fallback_set = False
+                return
+            if not isinstance(value, dict):
+                raise TracecatValidationError("name must be an object")
+            for sub_key, sub_value in value.items():
+                if not isinstance(sub_key, str):
+                    raise TracecatValidationError("name keys must be strings")
+                self._apply_name_subattribute(
+                    op=op, sub_attr=sub_key.strip().lower(), value=sub_value
+                )
+            return
+
+        if attribute.startswith("name."):
+            sub_attr = attribute.removeprefix("name.")
+            self._apply_name_subattribute(op=op, sub_attr=sub_attr, value=value)
+
+    def _apply_name_subattribute(self, *, op: str, sub_attr: str, value: Any) -> None:
+        if sub_attr == "givenname":
+            if op == "remove":
+                self.first_name = None
+                self.has_explicit_structured = True
+                return
+            if value is not None and not isinstance(value, str):
+                raise TracecatValidationError("name.givenName must be a string")
+            self.first_name = _normalize_name_part(value, field_name="name.givenName")
+            self.has_explicit_structured = True
+            return
+        if sub_attr == "familyname":
+            if op == "remove":
+                self.last_name = None
+                self.has_explicit_structured = True
+                return
+            if value is not None and not isinstance(value, str):
+                raise TracecatValidationError("name.familyName must be a string")
+            self.last_name = _normalize_name_part(value, field_name="name.familyName")
+            self.has_explicit_structured = True
+            return
+        if sub_attr == "formatted":
+            if op == "remove":
+                return
+            if value is not None and not isinstance(value, str):
+                raise TracecatValidationError("name.formatted must be a string")
+            if not self.has_explicit_structured:
+                self.fallback_name = value
+                self.fallback_field = "name.formatted"
+                self.fallback_set = True
+
+    def to_update(self) -> UserProfileUpdate:
+        if self.has_explicit_structured:
+            return UserProfileUpdate(
+                first_name=self.first_name, last_name=self.last_name
+            )
+        if self.fallback_set:
+            first_name, last_name = _split_display_name(
+                self.fallback_name, field_name=self.fallback_field
+            )
+            return UserProfileUpdate(first_name=first_name, last_name=last_name)
+        if not isinstance(self.first_name, UnsetType) or not isinstance(
+            self.last_name, UnsetType
+        ):
+            return UserProfileUpdate(
+                first_name=self.first_name, last_name=self.last_name
+            )
+        return UserProfileUpdate()
 
 
 def _primary_email_value(value: Any) -> Any:
@@ -885,6 +1093,43 @@ async def schemas_document() -> ScimListResponse:
                     "description": (
                         "The login email address, at a domain the organization owns."
                     ),
+                },
+                {
+                    "name": "name",
+                    "type": "complex",
+                    "required": False,
+                    "multiValued": False,
+                    "mutability": "readWrite",
+                    "subAttributes": [
+                        {
+                            "name": "givenName",
+                            "type": "string",
+                            "required": False,
+                            "multiValued": False,
+                            "mutability": "readWrite",
+                        },
+                        {
+                            "name": "familyName",
+                            "type": "string",
+                            "required": False,
+                            "multiValued": False,
+                            "mutability": "readWrite",
+                        },
+                        {
+                            "name": "formatted",
+                            "type": "string",
+                            "required": False,
+                            "multiValued": False,
+                            "mutability": "readWrite",
+                        },
+                    ],
+                },
+                {
+                    "name": "displayName",
+                    "type": "string",
+                    "required": False,
+                    "multiValued": False,
+                    "mutability": "readWrite",
                 },
                 {
                     "name": "active",

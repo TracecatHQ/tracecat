@@ -14484,9 +14484,9 @@ export type ScimReviewRequest = {
 /**
  * An inbound User resource on POST or PUT.
  *
- * ``userName`` is the only attribute Tracecat stores as identity; the display
- * and name attributes are accepted so providers do not see a validation
- * failure, but nothing here maps onto a Tracecat column.
+ * ``userName`` maps to ``User.email``. ``name.givenName`` and
+ * ``name.familyName`` (falling back to ``name.formatted`` or ``displayName``)
+ * map to ``User.first_name`` and ``User.last_name``.
  */
 export type ScimUserRequest = {
   schemas?: Array<string>
