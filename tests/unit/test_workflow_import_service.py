@@ -25,6 +25,10 @@ from tracecat.workflow.case_triggers.schemas import CaseTriggerConfig
 from tracecat.workflow.case_triggers.service import CaseTriggersService
 from tracecat.workflow.events.enums import WorkflowEventType
 from tracecat.workflow.events.schemas import WorkflowUpdatedEvent
+from tracecat.workflow.management.layout import (
+    WorkflowActionLayoutInput,
+    auto_generate_layout,
+)
 from tracecat.workflow.store.import_service import WorkflowImportService
 from tracecat.workflow.store.schemas import (
     RemoteCaseTrigger,
@@ -1210,3 +1214,221 @@ async def test_legacy_workflow_import_stays_in_caller_transaction(
         )
         is None
     )
+
+
+@pytest.mark.anyio
+async def test_import_new_workflow_generates_non_overlapping_layout(
+    import_service: WorkflowImportService,
+    session: AsyncSession,
+) -> None:
+    """Importing a new workflow via Git sync lays out actions without stacking at (0, 0)."""
+    dsl = DSLInput(
+        title="Branching Sync Workflow",
+        description="Tests auto-layout on new workflow import",
+        entrypoint=DSLEntrypoint(ref="fetch_alert"),
+        actions=[
+            ActionStatement(
+                ref="fetch_alert",
+                action="core.transform.transform",
+                args={"value": "ok", "format": "json"},
+            ),
+            ActionStatement(
+                ref="enrich_success",
+                action="core.transform.transform",
+                args={"value": "ok", "format": "json"},
+                depends_on=["fetch_alert"],
+            ),
+            ActionStatement(
+                ref="handle_error",
+                action="core.transform.transform",
+                args={"value": "err", "format": "json"},
+                depends_on=["fetch_alert.error"],
+            ),
+            ActionStatement(
+                ref="notify_soc",
+                action="core.transform.transform",
+                args={"value": "done", "format": "json"},
+                depends_on=["enrich_success", "handle_error"],
+            ),
+        ],
+    )
+    remote = RemoteWorkflowDefinition(
+        id="wf_layoutnew001",
+        alias="branching-sync-workflow",
+        definition=dsl,
+    )
+
+    await import_service.import_workflows([remote], sync_schedules=False)
+    await session.commit()
+
+    workflow = await import_service.wf_mgmt.get_workflow(
+        WorkflowUUID.new(remote.id), normalize=False
+    )
+    assert workflow is not None
+
+    expected = auto_generate_layout(
+        [
+            WorkflowActionLayoutInput(ref=a.ref, depends_on=list(a.depends_on))
+            for a in dsl.actions
+        ]
+    )
+    expected_by_ref = {
+        item["ref"]: (item["x"], item["y"]) for item in expected["actions"]
+    }
+    actual_by_ref = {
+        action.ref: (action.position_x, action.position_y)
+        for action in workflow.actions
+    }
+
+    assert (workflow.trigger_position_x, workflow.trigger_position_y) == (
+        expected["trigger"]["x"],
+        expected["trigger"]["y"],
+    )
+    assert actual_by_ref == expected_by_ref
+    assert len(set(actual_by_ref.values())) == len(dsl.actions)
+    assert (0.0, 0.0) not in actual_by_ref.values()
+
+
+@pytest.mark.anyio
+async def test_import_update_preserves_saved_positions_when_graph_unchanged(
+    import_service: WorkflowImportService,
+    remote_workflow_definition: RemoteWorkflowDefinition,
+    session: AsyncSession,
+) -> None:
+    """Re-importing a workflow with unchanged graph shape preserves manual canvas positions."""
+    await import_service.import_workflows(
+        [remote_workflow_definition], sync_schedules=False
+    )
+    await session.commit()
+
+    workflow_id = WorkflowUUID.new(remote_workflow_definition.id)
+    workflow = await import_service.wf_mgmt.get_workflow(workflow_id, normalize=False)
+    assert workflow is not None
+
+    custom_positions = {
+        "test_action": (120.0, 510.0),
+        "second_action": (240.0, 820.0),
+    }
+    workflow.trigger_position_x = 75.0
+    workflow.trigger_position_y = -40.0
+    for action in workflow.actions:
+        action.position_x, action.position_y = custom_positions[action.ref]
+    await session.commit()
+    session.expire_all()
+
+    updated = remote_workflow_definition.model_copy(deep=True)
+    updated.definition.actions[0].description = "Updated description only"
+    updated.definition.actions[0].args = {
+        **updated.definition.actions[0].args,
+        "value": "updated_value",
+    }
+    updated.definition.actions[1].depends_on = ["test_action.success"]
+
+    await import_service.import_workflows([updated], sync_schedules=False)
+    await session.commit()
+
+    refreshed = await import_service.wf_mgmt.get_workflow(workflow_id, normalize=False)
+    assert refreshed is not None
+    assert (refreshed.trigger_position_x, refreshed.trigger_position_y) == (75.0, -40.0)
+    assert {
+        action.ref: (action.position_x, action.position_y)
+        for action in refreshed.actions
+    } == custom_positions
+
+
+@pytest.mark.anyio
+async def test_import_update_relayouts_when_graph_changes(
+    import_service: WorkflowImportService,
+    remote_workflow_definition: RemoteWorkflowDefinition,
+    session: AsyncSession,
+) -> None:
+    """Re-importing a workflow that adds an action re-runs auto-layout."""
+    await import_service.import_workflows(
+        [remote_workflow_definition], sync_schedules=False
+    )
+    await session.commit()
+
+    workflow_id = WorkflowUUID.new(remote_workflow_definition.id)
+    workflow = await import_service.wf_mgmt.get_workflow(workflow_id, normalize=False)
+    assert workflow is not None
+    workflow.trigger_position_x = 75.0
+    workflow.trigger_position_y = -40.0
+    for idx, action in enumerate(workflow.actions, start=1):
+        action.position_x = idx * 100.0
+        action.position_y = idx * 500.0
+    await session.commit()
+    session.expire_all()
+
+    updated = remote_workflow_definition.model_copy(deep=True)
+    updated.definition.actions.append(
+        ActionStatement(
+            ref="third_action",
+            action="core.transform.transform",
+            args={"value": "third", "format": "json"},
+            depends_on=["second_action"],
+        )
+    )
+
+    await import_service.import_workflows([updated], sync_schedules=False)
+    await session.commit()
+
+    refreshed = await import_service.wf_mgmt.get_workflow(workflow_id, normalize=False)
+    assert refreshed is not None
+    expected = auto_generate_layout(
+        [
+            WorkflowActionLayoutInput(ref=a.ref, depends_on=list(a.depends_on))
+            for a in updated.definition.actions
+        ]
+    )
+    assert (refreshed.trigger_position_x, refreshed.trigger_position_y) == (
+        expected["trigger"]["x"],
+        expected["trigger"]["y"],
+    )
+    assert {
+        action.ref: (action.position_x, action.position_y)
+        for action in refreshed.actions
+    } == {item["ref"]: (item["x"], item["y"]) for item in expected["actions"]}
+
+
+@pytest.mark.anyio
+async def test_import_update_self_heals_piled_zero_positions(
+    import_service: WorkflowImportService,
+    remote_workflow_definition: RemoteWorkflowDefinition,
+    session: AsyncSession,
+) -> None:
+    """Existing workflows with all actions piled at (0, 0) get auto-laid out on update."""
+    await import_service.import_workflows(
+        [remote_workflow_definition], sync_schedules=False
+    )
+    await session.commit()
+
+    workflow_id = WorkflowUUID.new(remote_workflow_definition.id)
+    workflow = await import_service.wf_mgmt.get_workflow(workflow_id, normalize=False)
+    assert workflow is not None
+    for action in workflow.actions:
+        action.position_x = 0.0
+        action.position_y = 0.0
+    await session.commit()
+    session.expire_all()
+
+    updated = remote_workflow_definition.model_copy(deep=True)
+    updated.definition.actions[0].description = "Self-heal piled nodes"
+
+    await import_service.import_workflows([updated], sync_schedules=False)
+    await session.commit()
+
+    refreshed = await import_service.wf_mgmt.get_workflow(workflow_id, normalize=False)
+    assert refreshed is not None
+    expected = auto_generate_layout(
+        [
+            WorkflowActionLayoutInput(ref=a.ref, depends_on=list(a.depends_on))
+            for a in updated.definition.actions
+        ]
+    )
+    assert {
+        action.ref: (action.position_x, action.position_y)
+        for action in refreshed.actions
+    } == {item["ref"]: (item["x"], item["y"]) for item in expected["actions"]}
+    assert (0.0, 0.0) not in {
+        (action.position_x, action.position_y) for action in refreshed.actions
+    }
