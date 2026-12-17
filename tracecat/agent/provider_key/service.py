@@ -38,6 +38,7 @@ from tracecat.agent.provider_key.schemas import (
     AgentProviderKeyUpdate,
     AgentProviderKeyWorkloadIdentityRead,
 )
+from tracecat.agent.provider_key.types import BoundKeys
 from tracecat.agent.schemas import ProviderAuthMethod
 from tracecat.audit.logger import AuditEventDetails, audit_log
 from tracecat.auth.secrets import get_db_encryption_key
@@ -522,4 +523,45 @@ class AgentProviderKeyService(BaseOrgService):
                 AgentProviderKeyBinding.organization_id == self.organization_id,
                 AgentProviderKeyBinding.preset_id == preset_id,
             )
+        )
+
+    # The same scopes as reading the organization's default credentials.
+    @require_scope("agent:read", "org:secret:read")
+    async def get_bound_keys(
+        self,
+        *,
+        workspace_id: UUID,
+        preset_ids: frozenset[UUID],
+        providers: frozenset[str],
+    ) -> BoundKeys:
+        """Return the workspace's and presets' bindings for the providers, in one query.
+
+        A binding without a key maps to None.
+        """
+        statement = (
+            sa.select(
+                AgentProviderKeyBinding.preset_id,
+                AgentProviderKeyBinding.provider,
+                AgentProviderKey,
+            )
+            .outerjoin(
+                AgentProviderKey,
+                sa.and_(
+                    AgentProviderKey.id == AgentProviderKeyBinding.key_id,
+                    AgentProviderKey.organization_id == self.organization_id,
+                ),
+            )
+            .where(
+                AgentProviderKeyBinding.organization_id == self.organization_id,
+                AgentProviderKeyBinding.workspace_id == workspace_id,
+                AgentProviderKeyBinding.provider.in_(providers),
+                sa.or_(
+                    AgentProviderKeyBinding.preset_id.is_(None),
+                    AgentProviderKeyBinding.preset_id.in_(preset_ids),
+                ),
+            )
+        )
+        rows = (await self.session.execute(statement)).tuples().all()
+        return BoundKeys(
+            keys={(preset_id, provider): key for preset_id, provider, key in rows}
         )

@@ -45,6 +45,7 @@ from tracecat.agent.exceptions import (
 from tracecat.agent.federation.schemas import FederatedCredentialsResponse
 from tracecat.agent.gateway import (
     TracecatCallbackHandler,
+    _credential_cache_key,
     _filter_allowed_model_settings,
     _get_gateway_model_facts,
     _inject_provider_credentials,
@@ -54,11 +55,17 @@ from tracecat.agent.gateway import (
 )
 from tracecat.agent.gateway_providers import GATEWAY_PROVIDER_SPECS
 from tracecat.agent.gateway_reasoning import send_reasoning_level_as_provider_parameter
+from tracecat.agent.preset.types import AgentPresetVersionRef
+from tracecat.agent.provider.types import (
+    ProviderCredentialSource,
+    ResolvedProviderCredentials,
+)
 from tracecat.agent.sandbox.llm_proxy import _http_error_classification
-from tracecat.agent.tokens import LLMRouteClaim, verify_llm_token
+from tracecat.agent.tokens import LLMRouteClaim, mint_llm_token, verify_llm_token
 from tracecat.agent.usage.types import LLMUsageClaim
 from tracecat.exceptions import (
     AgentModelNotEnabledError,
+    AgentProviderCredentialsNotFoundError,
     TracecatAuthorizationError,
     TracecatValidationError,
 )
@@ -213,6 +220,7 @@ _BEDROCK_KEYS = {"AWS_ACCESS_KEY_ID": "AKIA123", "AWS_SECRET_ACCESS_KEY": "secre
     ],
 )
 def test_inject_provider_credentials(
+    provider_credentials: AsyncMock,
     model: str,
     provider: str,
     creds: dict[str, str],
@@ -228,7 +236,9 @@ def test_inject_provider_credentials(
         assert key not in data
 
 
-def test_mistral_missing_api_key_raises() -> None:
+def test_mistral_missing_api_key_raises(
+    provider_credentials: AsyncMock,
+) -> None:
     data = {"model": "mistral-large-latest"}
 
     with pytest.raises(ProxyException):
@@ -417,7 +427,9 @@ async def test_bedrock_assume_role_failure_classification(
         assert sts_message not in text
 
 
-def test_bedrock_rejects_ambient_credential_fallback() -> None:
+def test_bedrock_rejects_ambient_credential_fallback(
+    provider_credentials: AsyncMock,
+) -> None:
     data = {"model": "bedrock"}
     creds = {
         "AWS_REGION": "us-west-2",
@@ -600,7 +612,9 @@ async def test_user_api_key_auth_rejects_invalid_token(
         "openrouter",
     ],
 )
-def test_missing_provider_credentials_have_distinct_wire_code(provider: str) -> None:
+def test_missing_provider_credentials_have_distinct_wire_code(
+    provider_credentials: AsyncMock, provider: str
+) -> None:
     with pytest.raises(ProxyException) as exc_info:
         _inject_provider_credentials({"model": "synthetic-model"}, provider, {})
 
@@ -616,37 +630,27 @@ def test_missing_provider_credentials_have_distinct_wire_code(provider: str) -> 
 
 
 def _patch_catalog_credentials_error(
-    monkeypatch: pytest.MonkeyPatch, error: Exception
+    monkeypatch: pytest.MonkeyPatch, provider_credentials: AsyncMock, error: Exception
 ) -> None:
     @asynccontextmanager
     async def _session() -> AsyncIterator[object]:
         yield object()
 
-    async def _failing_get_catalog_credentials(
-        session: object,
-        *,
-        role: object,
-        catalog_id: uuid.UUID,
-    ) -> None:
-        del session, role, catalog_id
-        raise error
-
     monkeypatch.setattr(
         "tracecat.agent.gateway.get_async_session_context_manager",
         _session,
     )
-    monkeypatch.setattr(
-        "tracecat.agent.gateway.get_catalog_credentials",
-        _failing_get_catalog_credentials,
-    )
+    provider_credentials.side_effect = error
 
 
 @pytest.mark.anyio
 async def test_disabled_catalog_model_has_distinct_wire_code(
+    provider_credentials: AsyncMock,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _patch_catalog_credentials_error(
         monkeypatch,
+        provider_credentials,
         AgentModelNotEnabledError("Catalog row is not enabled for this workspace"),
     )
 
@@ -672,10 +676,13 @@ async def test_disabled_catalog_model_has_distinct_wire_code(
 
 @pytest.mark.anyio
 async def test_other_catalog_authorization_errors_are_not_model_not_enabled(
+    provider_credentials: AsyncMock,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _patch_catalog_credentials_error(
-        monkeypatch, TracecatAuthorizationError("Synthetic authorization failure")
+        monkeypatch,
+        provider_credentials,
+        TracecatAuthorizationError("Synthetic authorization failure"),
     )
 
     with pytest.raises(TracecatAuthorizationError):
@@ -689,10 +696,12 @@ async def test_other_catalog_authorization_errors_are_not_model_not_enabled(
 
 @pytest.mark.anyio
 async def test_validation_error_in_provider_credentials_returns_400_config_error(
+    provider_credentials: AsyncMock,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _patch_catalog_credentials_error(
         monkeypatch,
+        provider_credentials,
         TracecatValidationError(
             "Azure Entra rejected the configured client credentials."
         ),
@@ -781,6 +790,7 @@ async def test_user_api_key_auth_applies_anthropic_beta_metadata_by_route(
             provider=root_provider,
             base_url=None,
             model_settings={},
+            preset_id=None,
             routes=routes,
             usage=LLMUsageClaim(),
         ),
@@ -819,6 +829,7 @@ async def test_user_api_key_auth_preserves_legacy_workspace_credentials_claim(
             base_url=None,
             model_settings={},
             usage=LLMUsageClaim(),
+            preset_id=None,
         ),
     )
 
@@ -831,7 +842,92 @@ async def test_user_api_key_auth_preserves_legacy_workspace_credentials_claim(
 
 
 @pytest.mark.anyio
+async def test_gateway_resolves_each_route_with_its_token_preset(
+    provider_credentials: AsyncMock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "tracecat.config.TRACECAT__SERVICE_KEY", "synthetic-signing-key-for-tests-only"
+    )
+    get_credentials = AsyncMock(return_value={"OPENAI_API_KEY": "synthetic"})
+    monkeypatch.setattr(
+        "tracecat.agent.gateway.get_provider_credentials", get_credentials
+    )
+    root_preset_id, subagent_preset_id = uuid.uuid4(), uuid.uuid4()
+    token = mint_llm_token(
+        workspace_id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        session_id=uuid.uuid4(),
+        model="gpt-5",
+        provider="openai",
+        preset_id=root_preset_id,
+        routes={
+            "openai/gpt-5-mini": LLMRouteClaim(
+                model="gpt-5-mini",
+                provider="openai",
+                agent_preset=AgentPresetVersionRef(
+                    preset_id=subagent_preset_id, preset_version_id=uuid.uuid4()
+                ),
+            )
+        },
+        usage=LLMUsageClaim(),
+    )
+    auth = await user_api_key_auth(
+        request=_make_request("/v1/chat/completions"), api_key=token
+    )
+
+    for model in ("gpt-5", "openai/gpt-5-mini"):
+        await TracecatCallbackHandler().async_pre_call_hook(
+            user_api_key_dict=auth,
+            cache=cast(DualCache, object()),
+            data={"model": model},
+            call_type="completion",
+        )
+
+    assert [call.kwargs["preset_id"] for call in get_credentials.await_args_list] == [
+        root_preset_id,
+        subagent_preset_id,
+    ]
+
+
+@pytest.mark.anyio
+async def test_gateway_resolves_the_workspace_key_for_a_token_without_a_preset(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A fork's token names no preset; its usage preset never picks the key."""
+    monkeypatch.setattr(
+        "tracecat.config.TRACECAT__SERVICE_KEY", "synthetic-signing-key-for-tests-only"
+    )
+    get_credentials = AsyncMock(return_value={"OPENAI_API_KEY": "synthetic"})
+    monkeypatch.setattr(
+        "tracecat.agent.gateway.get_provider_credentials", get_credentials
+    )
+    token = mint_llm_token(
+        workspace_id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        session_id=uuid.uuid4(),
+        model="gpt-5",
+        provider="openai",
+        usage=LLMUsageClaim(agent_preset_id=uuid.uuid4()),
+    )
+    auth = await user_api_key_auth(
+        request=_make_request("/v1/chat/completions"), api_key=token
+    )
+
+    await TracecatCallbackHandler().async_pre_call_hook(
+        user_api_key_dict=auth,
+        cache=cast(DualCache, object()),
+        data={"model": "gpt-5"},
+        call_type="completion",
+    )
+
+    assert get_credentials.await_args is not None
+    assert get_credentials.await_args.kwargs["preset_id"] is None
+
+
+@pytest.mark.anyio
 async def test_pre_call_hook_filters_model_settings(
+    provider_credentials: AsyncMock,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     captured_kwargs: dict[str, object] = {}
@@ -895,6 +991,7 @@ async def test_pre_call_hook_filters_model_settings(
     ],
 )
 async def test_pre_call_hook_logs_proxy_trace_request_id(
+    provider_credentials: AsyncMock,
     monkeypatch: pytest.MonkeyPatch,
     data: dict[str, Any],
     expected: str | None,
@@ -935,6 +1032,7 @@ async def test_pre_call_hook_logs_proxy_trace_request_id(
 
 @pytest.mark.anyio
 async def test_pre_call_hook_uses_request_model_route_claim(
+    provider_credentials: AsyncMock,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     credential_requests: list[dict[str, Any]] = []
@@ -984,11 +1082,68 @@ async def test_pre_call_hook_uses_request_model_route_claim(
 
 
 @pytest.mark.anyio
+async def test_unresolvable_provider_key_returns_provider_auth_failed(
+    provider_credentials: AsyncMock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    error = AgentProviderCredentialsNotFoundError("The openai key cannot be read.")
+    _patch_catalog_credentials_error(monkeypatch, provider_credentials, error)
+
+    with pytest.raises(ProxyException) as exc_info:
+        await get_provider_credentials(
+            workspace_id=uuid.uuid4(),
+            organization_id=uuid.uuid4(),
+            provider="openai",
+            preset_id=uuid.uuid4(),
+        )
+
+    assert exc_info.value.code == "401"
+    assert exc_info.value.to_dict()["type"] == "tracecat_llm_provider_auth_failed"
+    assert exc_info.value.message == str(error)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("catalog_id", [uuid.uuid4(), None])
+async def test_gateway_resolves_the_token_preset_and_catalog_row(
+    provider_credentials: AsyncMock,
+    monkeypatch: pytest.MonkeyPatch,
+    catalog_id: uuid.UUID | None,
+) -> None:
+    values = {"OPENAI_API_KEY": "synthetic"}
+    resolve = provider_credentials
+    resolve.return_value = values
+
+    session = object()
+
+    @asynccontextmanager
+    async def _session() -> AsyncIterator[object]:
+        yield session
+
+    monkeypatch.setattr(
+        "tracecat.agent.gateway.get_async_session_context_manager", _session
+    )
+    preset_id = uuid.uuid4()
+    fetching = get_provider_credentials(
+        workspace_id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        provider="openai",
+        catalog_id=catalog_id,
+        preset_id=preset_id,
+    )
+
+    assert await fetching == values
+    assert resolve.await_args is not None
+    assert resolve.await_args.kwargs["preset_id"] == preset_id
+    assert resolve.await_args.kwargs["catalog_id"] == catalog_id
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize(
     "model",
     ["synthetic-model", "openai/synthetic-model", "litellm_proxy/synthetic-model"],
 )
 async def test_pre_call_hook_routes_custom_provider_models_through_hosted_vllm(
+    provider_credentials: AsyncMock,
     monkeypatch: pytest.MonkeyPatch,
     model: str,
 ) -> None:
@@ -1034,6 +1189,7 @@ async def test_pre_call_hook_routes_custom_provider_models_through_hosted_vllm(
 
 @pytest.mark.anyio
 async def test_pre_call_hook_does_not_inject_reasoning_effort_without_model_setting(
+    provider_credentials: AsyncMock,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async def mock_get_provider_credentials(**_: object) -> dict[str, str]:
@@ -1347,6 +1503,7 @@ async def test_get_gateway_model_facts_loads_without_catalog_id_and_raises_error
 
 @pytest.mark.anyio
 async def test_pre_call_hook_strips_anthropic_beta_payload_fields_for_non_anthropic_provider(
+    provider_credentials: AsyncMock,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async def mock_get_provider_credentials(**_: object) -> dict[str, str]:
@@ -1721,20 +1878,19 @@ def _patch_federated_exchange(
     async def _session() -> AsyncIterator[object]:
         yield object()
 
-    async def _catalog_credentials(
-        session: object,
-        *,
-        role: object,
-        catalog_id: uuid.UUID,
-    ) -> dict[str, str]:
-        del session, role, catalog_id
-        return dict(_OPENAI_FEDERATED)
+    async def _resolve(session: object, **_: object) -> ResolvedProviderCredentials:
+        del session
+        return ResolvedProviderCredentials(
+            source=ProviderCredentialSource.ORG_DEFAULT,
+            provider="openai",
+            values=dict(_OPENAI_FEDERATED),
+        )
 
     monkeypatch.setattr(
         "tracecat.agent.gateway.get_async_session_context_manager", _session
     )
     monkeypatch.setattr(
-        "tracecat.agent.gateway.get_catalog_credentials", _catalog_credentials
+        "tracecat.agent.provider_key.resolution.resolve_provider_credentials", _resolve
     )
     monkeypatch.setattr("tracecat.agent.gateway.fetch_federated_credentials", fetch)
 
@@ -1821,6 +1977,33 @@ async def test_federated_catalog_credentials_are_exchanged_by_the_api(
     [call] = calls
     assert (call["provider"], call["catalog_id"]) == ("openai", catalog_id)
     assert call["role"].service_id == "tracecat-llm-gateway"
+
+
+@pytest.mark.anyio
+async def test_bound_workload_identity_key_is_exchanged_with_its_preset(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    preset_id = uuid.uuid4()
+    calls: list[dict[str, Any]] = []
+
+    async def fetch(**kwargs: Any) -> FederatedCredentialsResponse:
+        calls.append(kwargs)
+        return FederatedCredentialsResponse(
+            credentials={"OPENAI_API_KEY": "exchanged"}, expires_in=600
+        )
+
+    _patch_federated_exchange(monkeypatch, fetch)
+
+    creds = await get_provider_credentials(
+        workspace_id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        provider="openai",
+        preset_id=preset_id,
+    )
+
+    assert creds["OPENAI_API_KEY"] == "exchanged"
+    [call] = calls
+    assert (call["catalog_id"], call["preset_id"]) == (None, preset_id)
 
 
 @pytest.mark.anyio
@@ -2012,3 +2195,16 @@ async def test_concurrent_cold_cache_failure_shares_one_exchange_and_recovers(
     )
     assert recovered == {**_OPENAI_FEDERATED, "OPENAI_API_KEY": "recovered"}
     assert exchange_calls == 2
+
+
+def test_credential_cache_key_separates_presets_and_catalog_rows() -> None:
+    workspace_id, organization_id = uuid.uuid4(), uuid.uuid4()
+    catalog_id, preset_id = uuid.uuid4(), uuid.uuid4()
+
+    keys = {
+        _credential_cache_key(workspace_id, organization_id, "openai", catalog, preset)
+        for catalog in (catalog_id, uuid.uuid4(), None)
+        for preset in (preset_id, uuid.uuid4(), None)
+    }
+
+    assert len(keys) == 9

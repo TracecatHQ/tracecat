@@ -76,6 +76,11 @@ class AgentWorkflowArgs(BaseModel):
         ),
     )
 
+    @property
+    def preset_run(self) -> bool:
+        """The run's root agent is a preset's; overrides may still apply."""
+        return bool(self.agent_args.preset_slug)
+
 
 class WorkflowApprovalSubmission(BaseModel):
     approvals: dict[str, bool | DeferredToolApprovalResult]
