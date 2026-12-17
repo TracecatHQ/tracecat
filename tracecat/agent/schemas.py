@@ -218,9 +218,12 @@ class WorkloadIdentitySetupRead(BaseModel):
     jwks_keys: list[dict[str, str]] = Field(
         ..., description="Public signing keys, without the JWKS wrapper"
     )
-    jwks_paste_format: JwksPasteFormat = Field(
+    jwks_paste_format: JwksPasteFormat | None = Field(
         ...,
-        description="Whether inline JWKS paste expects a JWKS document or bare keys array",
+        description=(
+            "Whether inline JWKS paste expects a JWKS document or bare keys array;"
+            " None when the provider only fetches keys from the issuer"
+        ),
     )
     registration_hint: str = Field(
         ...,

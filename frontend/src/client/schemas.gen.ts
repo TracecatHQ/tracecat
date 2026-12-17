@@ -63825,9 +63825,16 @@ export const $WorkloadIdentitySetupRead = {
       description: "Public signing keys, without the JWKS wrapper",
     },
     jwks_paste_format: {
-      $ref: "#/components/schemas/JwksPasteFormat",
+      anyOf: [
+        {
+          $ref: "#/components/schemas/JwksPasteFormat",
+        },
+        {
+          type: "null",
+        },
+      ],
       description:
-        "Whether inline JWKS paste expects a JWKS document or bare keys array",
+        "Whether inline JWKS paste expects a JWKS document or bare keys array; None when the provider only fetches keys from the issuer",
     },
     registration_hint: {
       type: "string",

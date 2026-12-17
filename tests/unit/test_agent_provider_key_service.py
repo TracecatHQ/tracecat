@@ -333,7 +333,7 @@ WORKLOAD_IDENTITY_SETTINGS: dict[str, dict[str, str]] = {
         "AZURE_CLIENT_ID": "client",
     },
     "openrouter": {
-        "OPENROUTER_FEDERATION_POLICY_ID": "policy-1",
+        "OPENROUTER_FEDERATION_POLICY_ID": "4b2f7d1e-8c3a-4e5f-9a6b-1c2d3e4f5a6b",
         "OPENROUTER_BASE_URL": "https://openrouter.ai/api/v1",
         "OPENROUTER_PASSTHROUGH": "false",
     },
@@ -1016,3 +1016,18 @@ async def test_binding_needs_a_key_or_a_known_provider_that_matches_it(
             )
         )
     assert (await service.list_bindings(PageParams())).items == []
+
+
+@pytest.mark.anyio
+async def test_key_whose_provider_stopped_federating_still_lists(
+    service: AgentProviderKeyService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await service.create_key(
+        _workload_identity_key(
+            "openrouter", "federated", WORKLOAD_IDENTITY_SETTINGS["openrouter"]
+        )
+    )
+    monkeypatch.delitem(FEDERATED_PROVIDERS, "openrouter")
+
+    (listed,) = (await service.list_keys(PageParams())).items
+    assert listed.workload_identity is None

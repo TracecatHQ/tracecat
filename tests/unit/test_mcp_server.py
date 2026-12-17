@@ -21477,7 +21477,9 @@ async def test_workload_identity_key_tool_creates_a_key_without_a_secret(
     openrouter = await _tool(mcp_server.create_workload_identity_agent_provider_key)(
         provider="openrouter",
         name="Federated",
-        settings={"OPENROUTER_FEDERATION_POLICY_ID": "policy-1"},
+        settings={
+            "OPENROUTER_FEDERATION_POLICY_ID": "4b2f7d1e-8c3a-4e5f-9a6b-1c2d3e4f5a6b"
+        },
     )
     with pytest.raises(ToolError, match="does not support workload identity"):
         await _tool(mcp_server.create_workload_identity_agent_provider_key)(
