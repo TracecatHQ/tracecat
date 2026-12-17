@@ -6,6 +6,7 @@ import {
   BoxIcon,
   BuildingIcon,
   ClipboardListIcon,
+  FingerprintIcon,
   GitBranchIcon,
   GlobeIcon,
   KeyRound,
@@ -319,6 +320,18 @@ function CommandPaletteContent({ onClose }: { onClose: () => void }) {
       title: "Audit logs",
       href: "/organization/settings/audit",
       icon: LogsIcon,
+      visible: canViewOrgSettings,
+    },
+    {
+      title: "MFA",
+      href: "/organization/settings/mfa",
+      icon: FingerprintIcon,
+      keywords: [
+        "multi-factor authentication",
+        "security key",
+        "passkey",
+        "security",
+      ],
       visible: canViewOrgSettings,
     },
     {

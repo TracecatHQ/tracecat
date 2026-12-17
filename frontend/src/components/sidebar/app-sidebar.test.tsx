@@ -403,6 +403,35 @@ describe("AppSidebar rail and panel", () => {
     )
   })
 
+  it("orders the organization Security subgroup as MFA, Secret stores, Audit logs, and IP allowlist", () => {
+    scopes["org:update"] = true
+    scopes["org:member:read"] = true
+    scopes["org:settings:read"] = true
+    scopes["org:secret:read"] = true
+    pathname = "/organization/settings/custom-registry"
+
+    renderSidebar()
+
+    const securityLinks = [
+      "/organization/settings/mfa",
+      "/organization/settings/secret-stores",
+      "/organization/settings/audit",
+      "/organization/settings/security",
+    ]
+    const renderedLinks = Array.from(document.querySelectorAll("a")).map(
+      (link) => link.getAttribute("href")
+    )
+    expect(
+      renderedLinks.filter(
+        (href): href is string => href !== null && securityLinks.includes(href)
+      )
+    ).toEqual(securityLinks)
+    expect(screen.getByRole("link", { name: "MFA" })).toHaveAttribute(
+      "href",
+      "/organization/settings/mfa"
+    )
+  })
+
   it("omits empty organization subgroups when scopes are missing", () => {
     scopes["org:update"] = true
     scopes["org:member:read"] = true

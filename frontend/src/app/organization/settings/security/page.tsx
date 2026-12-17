@@ -1,7 +1,6 @@
 "use client"
 
 import { OrgSettingsSecurityForm } from "@/components/organization/org-settings-security"
-import { MfaPolicyCard } from "@/components/settings/mfa-policy-card"
 import {
   SettingsPage,
   SettingsSection,
@@ -9,16 +8,7 @@ import {
 
 export default function SecuritySettingsPage() {
   return (
-    <SettingsPage title="Security">
-      <SettingsSection
-        title="Multi-factor authentication"
-        description="Require members to verify with a hardware security key or passkey at every sign-in."
-      >
-        <MfaPolicyCard
-          scope="organization"
-          description="Applies to password, Google/OIDC, and SAML sign-in. Members without a key must register one at their next sign-in. You need a key registered in Settings > Security first."
-        />
-      </SettingsSection>
+    <SettingsPage title="IP allowlist">
       <SettingsSection
         title="IP allowlist"
         description="Restrict access to this organization to trusted IP addresses, such as your VPN egress ranges."
