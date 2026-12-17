@@ -2,52 +2,55 @@ type: workflow
 version: 1
 alias: tc_aws_s3_legal_hold_objects_in_prefix
 definition:
-  title: AWS Response — S3 Legal Hold Objects in Prefix
-  description: 'Set S3 Object Lock legal hold ON for each object version under bucket/prefix. Then saves the versions that
-    this run turned ON in aws_response_state, so the undo does not touch older holds. Stops with no write when the prefix
-    has no versions or more than 1000 (TEMPORARY: one page only). Run it as a case task: the task passes the case ID and the
-    case fields. A failed run shows the failed step on the task. Undo: AWS Response — Undo S3 Legal Hold Objects in Prefix,
-    set as Revert. D3FEND D3-RFAM. If the run fails after the change, Revert is not offered: copy the result of the step save_versions_this_run_held_for_undo
-    from the failed run and run AWS Response — Undo S3 Legal Hold Objects in Prefix with it as aws_response_state.'
+  title: Put S3 objects on legal hold
+  description: 'Set S3 Object Lock legal hold ON for each object version under bucket/prefix, so no one can delete those versions
+    until the hold is off. The undo releases only the holds that this run turned on, not older holds. Stops with no write
+    when the prefix has no versions or more than 1000 (TEMPORARY: one page only). Revert runs Undo: Put S3 objects on legal
+    hold. If the run fails after the change, the case offers no Revert: run Undo: Put S3 objects on legal hold by hand, with
+    the result of the step save_versions_this_run_held_for_undo from the failed run as undo_state.'
   entrypoint:
     expects:
       case_id:
-        type: str
-        description: The case of the run. Passed by the case task.
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
         enum: null
         optional: null
+        default: null
       aws_resource_arn:
         type: str
-        description: The S3 bucket ARN, for example arn:aws:s3:::my-bucket. The case task passes the case field aws_resource_arn.
+        description: The S3 bucket ARN, for example arn:aws:s3:::my-bucket.
         enum: null
         optional: null
       aws_region:
         type: str
-        description: AWS region of the target. The case task passes the case field aws_region.
+        description: 'AWS region of the target. Example: us-east-2.'
         enum: null
         optional: null
       aws_account_id:
         type: str
-        description: AWS account ID that owns the bucket. The case task passes the case field aws_account_id. Sent as ExpectedBucketOwner.
+        description: 'AWS account ID that owns the bucket. Sent as ExpectedBucketOwner. Example: 123456789012.'
         enum: null
         optional: null
       prefix:
         type: str
-        description: The object key prefix. Every object version under it gets a legal hold.
+        description: 'The object key prefix. Every object version under it gets a legal hold. Example: reports/2026/.'
         enum: null
         optional: null
-      aws_response_state:
-        type: dict[str, Any] | None
-        description: Optional. An earlier aws_response_state to keep. The run returns it with this run's entry added, as aws_response_state.
-        enum: null
-        optional: null
-        default: null
       task_id:
         type: str | None
-        description: Added by the case task. Not used.
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
         enum: null
         optional: null
         default: null
+    expects_order:
+    - aws_resource_arn
+    - aws_region
+    - aws_account_id
+    - prefix
+    - case_id
+    - task_id
   actions:
   - ref: list_object_versions_under_prefix
     description: 'TEMPORARY one page: at most 1000 object versions.'
@@ -187,22 +190,16 @@ definition:
     mask_output: false
     unsafe_disable_secret_error_withholding: false
   - ref: save_versions_this_run_held_for_undo
-    description: 'Builds the state that the undo needs. The run returns it as aws_response_state. Writes aws_response_state
-      back with the entry <alias>:<bucket>/<prefix> = {before: versions that hold runs turned ON, time}. Adds this run''s
-      versions to an existing entry. When this run turned nothing ON and an entry exists (a second run), it keeps that entry.
-      A crash before this step leaves the holds ON and not saved: the evidence stays protected.'
+    description: 'Builds the state that the undo needs. The run returns it as undo_state. Writes undo_state back with the
+      entry <alias>:<bucket>/<prefix> = {before: versions that hold runs turned ON, time}. Adds this run''s versions to an
+      existing entry. When this run turned nothing ON and an entry exists (a second run), it keeps that entry. A crash before
+      this step leaves the holds ON and not saved: the evidence stays protected.'
     action: core.transform.reshape
     args:
-      value: ${{ FN.merge([(TRIGGER.aws_response_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), FN.zip_map([('aws_ir_s3_legal_hold_objects_in_prefix:'
-        + FN.regex_extract(':s3:::([^/]+)', TRIGGER.aws_resource_arn) + '/' + TRIGGER.prefix)], [(FN.lookup((TRIGGER.aws_response_state
-        || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), ('aws_ir_s3_legal_hold_objects_in_prefix:' + FN.regex_extract(':s3:::([^/]+)',
-        TRIGGER.aws_resource_arn) + '/' + TRIGGER.prefix)) if (FN.lookup((TRIGGER.aws_response_state || FN.zip_map(FN.range(0,
-        0), FN.range(0, 0))), ('aws_ir_s3_legal_hold_objects_in_prefix:' + FN.regex_extract(':s3:::([^/]+)', TRIGGER.aws_resource_arn)
-        + '/' + TRIGGER.prefix)) && FN.length((ACTIONS.collect_versions_this_run_held.result || FN.range(0, 0))) == 0) else
-        FN.zip_map(['before', 'time'], [FN.flatten([(FN.lookup((FN.lookup((TRIGGER.aws_response_state || FN.zip_map(FN.range(0,
-        0), FN.range(0, 0))), ('aws_ir_s3_legal_hold_objects_in_prefix:' + FN.regex_extract(':s3:::([^/]+)', TRIGGER.aws_resource_arn)
-        + '/' + TRIGGER.prefix)) || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), 'before') || FN.range(0, 0)), (ACTIONS.collect_versions_this_run_held.result
-        || FN.range(0, 0))]), FN.to_isoformat(FN.utcnow())]))])]) }}
+      value: ${{ FN.zip_map([('aws_ir_s3_legal_hold_objects_in_prefix:' + FN.regex_extract(':s3:::([^/]+)', TRIGGER.aws_resource_arn)
+        + '/' + TRIGGER.prefix)], [(FN.zip_map(['before', 'time'], [FN.flatten([(FN.lookup(FN.zip_map(FN.range(0, 0), FN.range(0,
+        0)), 'before') || FN.range(0, 0)), (ACTIONS.collect_versions_this_run_held.result || FN.range(0, 0))]), FN.to_isoformat(FN.utcnow())]))])
+        }}
     depends_on:
     - collect_versions_this_run_held
     retry_policy:
@@ -235,4 +232,4 @@ definition:
   returns:
     after: ${{ ACTIONS.collect_versions_this_run_held.result }}
     before: ${{ FN.length(ACTIONS.list_object_versions_under_prefix.result.Versions) }}
-    aws_response_state: ${{ ACTIONS.save_versions_this_run_held_for_undo.result }}
+    undo_state: ${{ ACTIONS.save_versions_this_run_held_for_undo.result }}

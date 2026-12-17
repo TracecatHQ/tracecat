@@ -2,39 +2,47 @@ type: workflow
 version: 1
 alias: tc_aws_iam_role_allow_only_one_assumer_undo
 definition:
-  title: AWS Response — Undo IAM Role Allow Only One Assumer
-  description: 'Undo for AWS Response — IAM Role Allow Only One Assumer. Writes the trust policy saved in aws_response_state
-    back on the role and checks that the deny statements are gone. Safe to run twice. Run it as a case task: the task passes
-    the case ID and the case fields. A failed run shows the failed step on the task.'
+  title: 'Undo: Lock IAM role to one assumer'
+  description: Undo for Lock IAM role to one assumer. Writes the trust policy saved in undo_state back on the role and checks
+    that the deny statements are gone. Safe to run twice.
   entrypoint:
     expects:
       case_id:
-        type: str
-        description: The case of the run. Passed by the case task.
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
         enum: null
         optional: null
+        default: null
       aws_principal_arn:
         type: str
-        description: The IAM role ARN or an assumed-role ARN, for example arn:aws:iam::<account-id>:role/app-role. The case
-          task passes the case field aws_principal_arn.
+        description: The IAM role ARN or an assumed-role ARN, for example arn:aws:iam::123456789012:role/app-role.
         enum: null
         optional: null
       aws_region:
         type: str
-        description: AWS region of the API client. IAM is global. The case task passes the case field aws_region.
-        enum: null
-        optional: null
-      aws_response_state:
-        type: dict[str, Any]
-        description: 'The state that the action saved. Revert mapping: RUN.result.aws_response_state.'
+        description: 'AWS region of the API client. IAM is global. Example: us-east-2.'
         enum: null
         optional: null
       task_id:
         type: str | None
-        description: Added by the case task. Not used.
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
         enum: null
         optional: null
         default: null
+      undo_state:
+        type: dict[str, Any]
+        description: What the action run saved for this undo. Revert fills it from the result of that run. After a failed
+          action run, paste the result of its step save_current_trust_policy_for_undo here.
+        enum: null
+        optional: null
+    expects_order:
+    - aws_principal_arn
+    - aws_region
+    - undo_state
+    - case_id
+    - task_id
   actions:
   - ref: put_saved_trust_policy_back
     description: Writes the saved trust policy back on the role. Safe to run twice.
@@ -42,7 +50,7 @@ definition:
     args:
       method_name: update_assume_role_policy
       params:
-        PolicyDocument: ${{ FN.serialize_json(FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('aws_ir_iam_role_allow_only_one_assumer:'
+        PolicyDocument: ${{ FN.serialize_json(FN.lookup(FN.lookup(TRIGGER.undo_state, ('aws_ir_iam_role_allow_only_one_assumer:'
           + FN.regex_extract('(?:assumed-role/|:role/(?:[^/]+/)*)([^/]+)', TRIGGER.aws_principal_arn))), 'before')) }}
         RoleName: ${{ FN.regex_extract('(?:assumed-role/|:role/(?:[^/]+/)*)([^/]+)', TRIGGER.aws_principal_arn) }}
       region_name: ${{ TRIGGER.aws_region }}
@@ -93,12 +101,12 @@ definition:
     mask_output: false
     unsafe_disable_secret_error_withholding: false
   - ref: stop_if_nothing_saved_for_role_run_allow_only_one_assumer_first
-    description: Fails when aws_response_state has no saved trust policy for this role. Run tc_aws_iam_role_allow_only_one_assumer
+    description: Fails when undo_state has no saved trust policy for this role. Run tc_aws_iam_role_allow_only_one_assumer
       first.
     action: core.require
     args:
       conditions:
-      - ${{ FN.lookup(TRIGGER.aws_response_state, ('aws_ir_iam_role_allow_only_one_assumer:' + FN.regex_extract('(?:assumed-role/|:role/(?:[^/]+/)*)([^/]+)',
+      - ${{ FN.lookup(TRIGGER.undo_state, ('aws_ir_iam_role_allow_only_one_assumer:' + FN.regex_extract('(?:assumed-role/|:role/(?:[^/]+/)*)([^/]+)',
         TRIGGER.aws_principal_arn))) != None }}
     depends_on: []
     retry_policy:
@@ -119,7 +127,7 @@ definition:
         }}
       - ${{ not FN.is_in('AwsIrLockRoleTrustFederated', ACTIONS.read_trust_policy_again.result.Role.AssumeRolePolicyDocument.Statement[*].Sid)
         }}
-      - ${{ FN.length(ACTIONS.read_trust_policy_again.result.Role.AssumeRolePolicyDocument.Statement) == FN.length(FN.lookup(FN.lookup(FN.lookup(TRIGGER.aws_response_state,
+      - ${{ FN.length(ACTIONS.read_trust_policy_again.result.Role.AssumeRolePolicyDocument.Statement) == FN.length(FN.lookup(FN.lookup(FN.lookup(TRIGGER.undo_state,
         ('aws_ir_iam_role_allow_only_one_assumer:' + FN.regex_extract('(?:assumed-role/|:role/(?:[^/]+/)*)([^/]+)', TRIGGER.aws_principal_arn))),
         'before'), 'Statement')) }}
     depends_on:

@@ -2,28 +2,34 @@ type: workflow
 version: 1
 alias: tc_okta_lookup_user_mfa_factors
 definition:
-  title: Okta Lookup — User MFA Factors
-  description: 'Lookup only. Changes nothing. Look up the enrolled MFA factors of one Okta user (okta_user_id): the factor
-    type, the provider, the status, the device name and the enrol time of each factor. An empty list means the user has no
-    factor. Read only: it makes no change and writes nothing to the case. A failed run stops at the failed step.'
+  title: List Okta MFA factors
+  description: 'Look up the enrolled MFA factors of one Okta user (okta_user_id): the factor type, the provider, the status,
+    the device name and the enrol time of each factor. An empty list means the user has no factor. Read only: it changes nothing.'
   entrypoint:
     expects:
       case_id:
-        type: str
-        description: The case. The case task passes it in.
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
         enum: null
         optional: null
+        default: null
       okta_user_id:
         type: str
-        description: The case field okta_user_id. The Okta user ID (00u...) or the login.
+        description: The Okta user ID or the login, for example 00u1abcd2EFGH3ijk4l5 or user@example.com.
         enum: null
         optional: null
       task_id:
         type: str | None
-        description: Added by run_case_task. Not used.
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
         enum: null
         optional: null
         default: null
+    expects_order:
+    - okta_user_id
+    - case_id
+    - task_id
   actions:
   - ref: look_up_factors
     description: Lists the enrolled factors of the user. Okta fails the call when the user does not exist.

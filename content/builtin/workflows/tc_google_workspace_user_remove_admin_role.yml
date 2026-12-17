@@ -2,54 +2,52 @@ type: workflow
 version: 1
 alias: tc_google_workspace_user_remove_admin_role
 definition:
-  title: Google Workspace Response — User Remove Admin Role
-  description: 'Remove every direct assignment of one admin role (role_id) from one Google Workspace user. Returns the assignments
-    as aws_response_state, for the undo. The delete runs in a scatter that is empty when the user has no such assignment,
-    so a second run makes no write. A role from a group and super admin status do not change. Undo: Google Workspace Response
-    — Undo User Remove Admin Role, set as Revert. A failed run stops at the failed step. D3FEND D3-UAP. If the run fails after
-    the change, Revert is not offered: copy the result of the step save_role_assignments_for_undo from the failed run and
-    run Google Workspace Response — Undo User Remove Admin Role with it as aws_response_state.'
+  title: Remove Google admin role
+  description: 'Remove every direct assignment of one admin role (role_id) from one Google Workspace user. The delete runs
+    in a scatter that is empty when the user has no such assignment, so a second run makes no write. A role from a group and
+    super admin status do not change. Revert runs Undo: Remove Google admin role. If the run fails after the change, the case
+    offers no Revert: run Undo: Remove Google admin role by hand, with the result of the step save_role_assignments_for_undo
+    from the failed run as undo_state.'
   entrypoint:
     expects:
       case_id:
-        type: str
-        description: The case. The case task passes it in.
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
         enum: null
         optional: null
+        default: null
       user_email:
         type: str
-        description: The case field gws_user_email. Use the primary email address.
+        description: The primary email address of the Google Workspace user, for example user@example.com.
         enum: null
         optional: null
       role_id:
         type: str
-        description: The admin role ID, as the Admin console or roles.list shows it.
+        description: 'The admin role ID, as the Admin console or roles.list shows it. Example: 9170516996784129.'
         enum: null
         optional: null
-      aws_response_state:
-        type: dict[str, any] | None
-        description: Optional. An earlier aws_response_state to keep. The run returns it with this run's entry added, as aws_response_state.
-        enum: null
-        optional: null
-        default: null
       task_id:
         type: str | None
-        description: Added by run_case_task. Not used.
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
         enum: null
         optional: null
         default: null
+    expects_order:
+    - user_email
+    - role_id
+    - case_id
+    - task_id
   actions:
   - ref: save_role_assignments_for_undo
-    description: Builds the state that the undo needs. The run returns it as aws_response_state. Saves no entry when the target
-      is already in the changed state, so the undo of that run stops and changes nothing.
+    description: Builds the state that the undo needs. The run returns it as undo_state. Saves no entry when the target is
+      already in the changed state, so the undo of that run stops and changes nothing.
     action: core.transform.reshape
     args:
-      value: '${{ FN.merge([TRIGGER.aws_response_state, FN.zip_map([(''gws_ir_user_remove_admin_role:'' + TRIGGER.user_email
-        + '':'' + TRIGGER.role_id)], [(FN.lookup(TRIGGER.aws_response_state, (''gws_ir_user_remove_admin_role:'' + TRIGGER.user_email
-        + '':'' + TRIGGER.role_id)) if (FN.length(ACTIONS.keep_only_this_role.result) == 0) else {''before'': ACTIONS.keep_only_this_role.result,
-        ''time'': FN.to_isoformat(FN.utcnow())})])]) if TRIGGER.aws_response_state else FN.zip_map([(''gws_ir_user_remove_admin_role:''
-        + TRIGGER.user_email + '':'' + TRIGGER.role_id)], [(None if FN.length(ACTIONS.keep_only_this_role.result) == 0 else
-        {''before'': ACTIONS.keep_only_this_role.result, ''time'': FN.to_isoformat(FN.utcnow())})]) }}'
+      value: '${{ FN.zip_map([(''gws_ir_user_remove_admin_role:'' + TRIGGER.user_email + '':'' + TRIGGER.role_id)], [(None
+        if FN.length(ACTIONS.keep_only_this_role.result) == 0 else {''before'': ACTIONS.keep_only_this_role.result, ''time'':
+        FN.to_isoformat(FN.utcnow())})]) }}'
     depends_on:
     - keep_only_this_role
     retry_policy:
@@ -169,4 +167,4 @@ definition:
     before: ${{ ACTIONS.keep_only_this_role.result }}
     removed: ${{ ACTIONS.collect_removed_role_assignments.result }}
     role_id: ${{ TRIGGER.role_id }}
-    aws_response_state: ${{ ACTIONS.save_role_assignments_for_undo.result }}
+    undo_state: ${{ ACTIONS.save_role_assignments_for_undo.result }}

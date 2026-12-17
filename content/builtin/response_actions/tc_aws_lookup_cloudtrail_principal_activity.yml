@@ -2,3 +2,4 @@ version: 1
 type: response_action
 ref: tc_aws_lookup_cloudtrail_principal_activity
 workflow_alias: tc_aws_lookup_cloudtrail_principal_activity
+icon: logo:tools.aws_boto3

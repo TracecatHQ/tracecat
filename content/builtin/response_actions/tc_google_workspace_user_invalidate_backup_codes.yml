@@ -2,6 +2,7 @@ version: 1
 type: response_action
 ref: tc_google_workspace_user_invalidate_backup_codes
 workflow_alias: tc_google_workspace_user_invalidate_backup_codes
+icon: logo:tools.google_directory
 classification:
   defend:
   - D3-CR

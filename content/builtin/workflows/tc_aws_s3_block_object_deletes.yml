@@ -2,40 +2,48 @@ type: workflow
 version: 1
 alias: tc_aws_s3_block_object_deletes
 definition:
-  title: AWS Response — S3 Block Object Deletes
+  title: Block S3 object deletes
   description: 'Merges one deny statement (Sid AwsIrDenyDeletes) into the bucket policy. It denies DeleteObject, DeleteObjectVersion
-    and PutBucketVersioning to every principal except the Tracecat response role. Run it as a case task: the task passes the
-    case ID and the case fields. A failed run shows the failed step on the task. Undo with AWS Response — Undo S3 Bucket Block,
-    which removes only that statement from the live policy. Saves no state on the case. D3FEND D3-RFAM.'
+    and PutBucketVersioning to every principal except the Tracecat response role. Revert runs Undo: S3 bucket policy block,
+    which removes only that statement from the live policy.'
   entrypoint:
     expects:
       case_id:
-        type: str
-        description: The case of the run. Passed by the case task.
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
         enum: null
         optional: null
+        default: null
       aws_resource_arn:
         type: str
-        description: The bucket ARN, for example arn:aws:s3:::my-bucket. The case task passes the case field aws_resource_arn.
+        description: The bucket ARN, for example arn:aws:s3:::my-bucket.
         enum: null
         optional: null
       aws_region:
         type: str
-        description: AWS region of the bucket. The case task passes the case field aws_region.
+        description: 'AWS region of the bucket. Example: us-east-2.'
         enum: null
         optional: null
       aws_account_id:
         type: str
-        description: AWS account that owns the bucket. It is sent as ExpectedBucketOwner, so AWS rejects a bucket of another
-          account before any change. The case task passes the case field aws_account_id.
+        description: 'AWS account that owns the bucket. It is sent as ExpectedBucketOwner, so AWS rejects a bucket of another
+          account before any change. Example: 123456789012.'
         enum: null
         optional: null
       task_id:
         type: str | None
-        description: Added by the case task. Not used.
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
         enum: null
         optional: null
         default: null
+    expects_order:
+    - aws_resource_arn
+    - aws_region
+    - aws_account_id
+    - case_id
+    - task_id
   actions:
   - ref: read_response_role_identity
     description: Reads the assumed-role ARN of the Tracecat response role. The deny exempts that role, so tc_aws_s3_undelete_objects_in_time_window

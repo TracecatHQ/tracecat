@@ -2,38 +2,46 @@ type: workflow
 version: 1
 alias: tc_aws_agentcore_gateway_delete_target
 definition:
-  title: AWS Response — AgentCore Gateway Delete Target
+  title: Delete AgentCore gateway target
   description: 'Delete one target of an AgentCore gateway. One-way: there is no undo. Before the delete, a case comment saves
-    the full target configuration as JSON, with no secret values. Run it as a case task: the task passes the case ID and the
-    case fields. A failed run shows the failed step on the task. D3FEND D3-OE.'
+    the full target configuration as JSON, with no secret values.'
   entrypoint:
     expects:
       case_id:
         type: str
-        description: The case of the run. Passed by the case task.
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. The run saves the configuration as a comment on this case before the
+          delete.
         enum: null
         optional: null
       aws_region:
         type: str
-        description: AWS region of the API calls. The case task passes the case field aws_region.
+        description: 'AWS region of the API calls. Example: us-east-2.'
         enum: null
         optional: null
       aws_resource_arn:
         type: str
-        description: The AgentCore gateway ARN. The case task passes the case field aws_resource_arn.
+        description: 'The AgentCore gateway ARN. Example: arn:aws:bedrock-agentcore:us-east-2:123456789012:gateway/my-gateway-abc123.'
         enum: null
         optional: null
       target_id:
         type: str
-        description: The ID of the gateway target to delete.
+        description: 'The ID of the gateway target to delete. Example: ABCDEFGHIJ.'
         enum: null
         optional: null
       task_id:
         type: str | None
-        description: Added by the case task. Not used.
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
         enum: null
         optional: null
         default: null
+    expects_order:
+    - aws_resource_arn
+    - aws_region
+    - target_id
+    - case_id
+    - task_id
   actions:
   - ref: read_target_configuration
     description: Reads the full configuration of the target before the delete. Fails when the target does not exist, so a

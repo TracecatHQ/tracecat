@@ -2,50 +2,50 @@ type: workflow
 version: 1
 alias: tc_aws_dns_firewall_block_domain
 definition:
-  title: AWS Response — DNS Firewall Block Domain
-  description: 'Blocks one domain in a Route 53 Resolver DNS Firewall rule group. Saves the current rules in aws_response_state,
-    then creates the marker domain list and BLOCK rule (NXDOMAIN) aws-ir-block-<first 16 hex of SHA-256 of the domain> at
-    the lowest existing priority minus 1, so it wins over every existing rule. Stops before any write when no priority of
-    1 or more is free below the existing rules. The other rules stay. Run it as a case task: the task passes the case ID and
-    the case fields; the rule group and the domain are task inputs. A failed run shows the failed step on the task. Undo:
-    AWS Response — Undo DNS Firewall Block Domain, set as Revert. D3FEND D3-DNSDL. If the run fails after the change, Revert
-    is not offered: copy the result of the step save_current_rules_for_undo from the failed run and run AWS Response — Undo
-    DNS Firewall Block Domain with it as aws_response_state.'
+  title: Block domain in DNS Firewall
+  description: 'Blocks one domain in a Route 53 Resolver DNS Firewall rule group with a new BLOCK rule (NXDOMAIN) and domain
+    list named aws-ir-block-<first 16 hex of the SHA-256 of the domain>. The rule gets the lowest existing priority number
+    minus 1, so it runs before every existing rule; the other rules stay. Stops before any write when no priority of 1 or
+    more is free below the existing rules. Revert runs Undo: Block domain in DNS Firewall. If the run fails after the change,
+    the case offers no Revert: run Undo: Block domain in DNS Firewall by hand, with the result of the step save_current_rules_for_undo
+    from the failed run as undo_state.'
   entrypoint:
     expects:
       case_id:
-        type: str
-        description: The case of the run. Passed by the case task.
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
         enum: null
         optional: null
+        default: null
       firewall_rule_group_id:
         type: str
-        description: The DNS Firewall rule group ID (rslvr-frg-...). No case field holds it.
+        description: 'The DNS Firewall rule group ID (rslvr-frg-...). Example: rslvr-frg-0123456789abcdef.'
         enum: null
         optional: null
       domain:
         type: str
-        description: The domain to block, for example evil.example. Case and a trailing dot do not matter. No case field holds
-          it.
+        description: The domain to block, for example evil.example. Case and a trailing dot do not matter.
         enum: null
         optional: null
       aws_region:
         type: str
-        description: AWS region of the rule group. The case task passes the case field aws_region.
+        description: 'AWS region of the rule group. Example: us-east-2.'
         enum: null
         optional: null
-      aws_response_state:
-        type: dict[str, Any] | None
-        description: Optional. An earlier aws_response_state to keep. The run returns it with this run's entry added, as aws_response_state.
-        enum: null
-        optional: null
-        default: null
       task_id:
         type: str | None
-        description: Added by the case task. Not used.
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
         enum: null
         optional: null
         default: null
+    expects_order:
+    - firewall_rule_group_id
+    - domain
+    - aws_region
+    - case_id
+    - task_id
   actions:
   - ref: read_current_firewall_rules
     description: Reads the rules of the rule group. An empty group gives an empty list; the read does not fail.
@@ -102,24 +102,16 @@ definition:
     mask_output: false
     unsafe_disable_secret_error_withholding: false
   - ref: save_current_rules_for_undo
-    description: Builds the state that the undo needs. The run returns it as aws_response_state. Saves no entry when the target
-      is already in the changed state, so the undo of that run stops and changes nothing.
+    description: Builds the state that the undo needs. The run returns it as undo_state. Saves no entry when the target is
+      already in the changed state, so the undo of that run stops and changes nothing.
     action: core.transform.reshape
     args:
-      value: ${{ FN.merge([(TRIGGER.aws_response_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), FN.zip_map([('aws_ir_dns_firewall_block_domain:'
-        + TRIGGER.firewall_rule_group_id + ':' + FN.regex_extract('^(.+?)[.]?$', FN.lowercase(TRIGGER.domain)))], [(FN.lookup((TRIGGER.aws_response_state
-        || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), ('aws_ir_dns_firewall_block_domain:' + TRIGGER.firewall_rule_group_id
-        + ':' + FN.regex_extract('^(.+?)[.]?$', FN.lowercase(TRIGGER.domain)))) if ((ACTIONS.read_current_firewall_rules.result.FirewallRules
-        && FN.lookup(FN.zip_map(ACTIONS.read_current_firewall_rules.result.FirewallRules[*].Name, ACTIONS.read_current_firewall_rules.result.FirewallRules[*].Action),
-        ('aws-ir-block-' + FN.slice(FN.hash_sha256(FN.regex_extract('^(.+?)[.]?$', FN.lowercase(TRIGGER.domain))), 0, 16)))
-        != None)) else FN.zip_map(['before', 'time', 'marker', 'request_id'], [ACTIONS.read_current_firewall_rules.result.FirewallRules,
-        FN.to_isoformat(FN.utcnow()), ('aws-ir-block-' + FN.slice(FN.hash_sha256(FN.regex_extract('^(.+?)[.]?$', FN.lowercase(TRIGGER.domain))),
-        0, 16)), (FN.lookup(FN.lookup((TRIGGER.aws_response_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), ('aws_ir_dns_firewall_block_domain:'
-        + TRIGGER.firewall_rule_group_id + ':' + FN.regex_extract('^(.+?)[.]?$', FN.lowercase(TRIGGER.domain)))), 'request_id')
-        if ((ACTIONS.read_current_firewall_rules.result.FirewallRules && FN.lookup(FN.zip_map(ACTIONS.read_current_firewall_rules.result.FirewallRules[*].Name,
+      value: ${{ FN.zip_map([('aws_ir_dns_firewall_block_domain:' + TRIGGER.firewall_rule_group_id + ':' + FN.regex_extract('^(.+?)[.]?$',
+        FN.lowercase(TRIGGER.domain)))], [(None if ((ACTIONS.read_current_firewall_rules.result.FirewallRules && FN.lookup(FN.zip_map(ACTIONS.read_current_firewall_rules.result.FirewallRules[*].Name,
         ACTIONS.read_current_firewall_rules.result.FirewallRules[*].Action), ('aws-ir-block-' + FN.slice(FN.hash_sha256(FN.regex_extract('^(.+?)[.]?$',
-        FN.lowercase(TRIGGER.domain))), 0, 16))) != None)) else FN.slice(FN.hash_sha256(ENV.workflow.execution_id), 0, 16))]))])])
-        }}
+        FN.lowercase(TRIGGER.domain))), 0, 16))) != None)) else FN.zip_map(['before', 'time', 'marker', 'request_id'], [ACTIONS.read_current_firewall_rules.result.FirewallRules,
+        FN.to_isoformat(FN.utcnow()), ('aws-ir-block-' + FN.slice(FN.hash_sha256(FN.regex_extract('^(.+?)[.]?$', FN.lowercase(TRIGGER.domain))),
+        0, 16)), (FN.slice(FN.hash_sha256(ENV.workflow.execution_id), 0, 16))]))]) }}
     depends_on:
     - stop_if_no_free_priority_below_existing_rules_free_one_first
     retry_policy:
@@ -137,14 +129,7 @@ definition:
       method_name: create_firewall_domain_list
       params:
         CreatorRequestId: ${{ ('aws-ir-block-' + FN.slice(FN.hash_sha256(FN.regex_extract('^(.+?)[.]?$', FN.lowercase(TRIGGER.domain))),
-          0, 16)) + '-list-' + (FN.lookup(FN.lookup((TRIGGER.aws_response_state || FN.zip_map(FN.range(0, 0), FN.range(0,
-          0))), ('aws_ir_dns_firewall_block_domain:' + TRIGGER.firewall_rule_group_id + ':' + FN.regex_extract('^(.+?)[.]?$',
-          FN.lowercase(TRIGGER.domain)))), 'request_id') if (FN.lookup((TRIGGER.aws_response_state || FN.zip_map(FN.range(0,
-          0), FN.range(0, 0))), ('aws_ir_dns_firewall_block_domain:' + TRIGGER.firewall_rule_group_id + ':' + FN.regex_extract('^(.+?)[.]?$',
-          FN.lowercase(TRIGGER.domain)))) && (ACTIONS.read_current_firewall_rules.result.FirewallRules && FN.lookup(FN.zip_map(ACTIONS.read_current_firewall_rules.result.FirewallRules[*].Name,
-          ACTIONS.read_current_firewall_rules.result.FirewallRules[*].Action), ('aws-ir-block-' + FN.slice(FN.hash_sha256(FN.regex_extract('^(.+?)[.]?$',
-          FN.lowercase(TRIGGER.domain))), 0, 16))) != None)) else FN.slice(FN.hash_sha256(ENV.workflow.execution_id), 0, 16))
-          }}
+          0, 16)) + '-list-' + (FN.slice(FN.hash_sha256(ENV.workflow.execution_id), 0, 16)) }}
         Name: ${{ ('aws-ir-block-' + FN.slice(FN.hash_sha256(FN.regex_extract('^(.+?)[.]?$', FN.lowercase(TRIGGER.domain))),
           0, 16)) }}
       region_name: ${{ TRIGGER.aws_region }}
@@ -190,14 +175,7 @@ definition:
         Action: BLOCK
         BlockResponse: NXDOMAIN
         CreatorRequestId: ${{ ('aws-ir-block-' + FN.slice(FN.hash_sha256(FN.regex_extract('^(.+?)[.]?$', FN.lowercase(TRIGGER.domain))),
-          0, 16)) + '-rule-' + (FN.lookup(FN.lookup((TRIGGER.aws_response_state || FN.zip_map(FN.range(0, 0), FN.range(0,
-          0))), ('aws_ir_dns_firewall_block_domain:' + TRIGGER.firewall_rule_group_id + ':' + FN.regex_extract('^(.+?)[.]?$',
-          FN.lowercase(TRIGGER.domain)))), 'request_id') if (FN.lookup((TRIGGER.aws_response_state || FN.zip_map(FN.range(0,
-          0), FN.range(0, 0))), ('aws_ir_dns_firewall_block_domain:' + TRIGGER.firewall_rule_group_id + ':' + FN.regex_extract('^(.+?)[.]?$',
-          FN.lowercase(TRIGGER.domain)))) && (ACTIONS.read_current_firewall_rules.result.FirewallRules && FN.lookup(FN.zip_map(ACTIONS.read_current_firewall_rules.result.FirewallRules[*].Name,
-          ACTIONS.read_current_firewall_rules.result.FirewallRules[*].Action), ('aws-ir-block-' + FN.slice(FN.hash_sha256(FN.regex_extract('^(.+?)[.]?$',
-          FN.lowercase(TRIGGER.domain))), 0, 16))) != None)) else FN.slice(FN.hash_sha256(ENV.workflow.execution_id), 0, 16))
-          }}
+          0, 16)) + '-rule-' + (FN.slice(FN.hash_sha256(ENV.workflow.execution_id), 0, 16)) }}
         FirewallDomainListId: ${{ ACTIONS.create_marker_domain_list.result.FirewallDomainList.Id }}
         FirewallRuleGroupId: ${{ TRIGGER.firewall_rule_group_id }}
         Name: ${{ ('aws-ir-block-' + FN.slice(FN.hash_sha256(FN.regex_extract('^(.+?)[.]?$', FN.lowercase(TRIGGER.domain))),
@@ -296,4 +274,4 @@ definition:
     marker: ${{ ('aws-ir-block-' + FN.slice(FN.hash_sha256(FN.regex_extract('^(.+?)[.]?$', FN.lowercase(TRIGGER.domain))),
       0, 16)) }}
     domain_list_id: ${{ ACTIONS.create_marker_domain_list.result.FirewallDomainList.Id }}
-    aws_response_state: ${{ ACTIONS.save_current_rules_for_undo.result }}
+    undo_state: ${{ ACTIONS.save_current_rules_for_undo.result }}

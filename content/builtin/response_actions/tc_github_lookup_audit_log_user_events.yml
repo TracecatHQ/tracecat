@@ -2,3 +2,4 @@ version: 1
 type: response_action
 ref: tc_github_lookup_audit_log_user_events
 workflow_alias: tc_github_lookup_audit_log_user_events
+icon: logo:tools.github

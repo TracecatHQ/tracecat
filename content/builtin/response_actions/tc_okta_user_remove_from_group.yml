@@ -2,6 +2,7 @@ version: 1
 type: response_action
 ref: tc_okta_user_remove_from_group
 workflow_alias: tc_okta_user_remove_from_group
+icon: logo:tools.okta
 classification:
   defend:
   - D3-UGPH
@@ -10,4 +11,4 @@ revert:
   args:
     okta_user_id: ${{ TRIGGER.okta_user_id }}
     group_id: ${{ TRIGGER.group_id }}
-    aws_response_state: ${{ RUN.result.aws_response_state }}
+    undo_state: ${{ RUN.result.undo_state }}

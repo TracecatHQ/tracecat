@@ -2,18 +2,20 @@ type: workflow
 version: 1
 alias: tc_okta_api_token_revoke
 definition:
-  title: Okta Response — API Token Revoke
+  title: Revoke Okta API token
   description: 'Revoke one Okta admin API token (okta_api_token_id), for example a token that leaked. Every call with that
     token fails from then on. One-shot: there is no undo; a revoked token cannot come back. The run result keeps the token
     metadata (name, owner, created); Okta never returns the token value. Do not pass the token that the Tracecat secret okta
-    uses: the run would revoke it and every Okta action would stop. A failed run stops at the failed step. D3FEND D3-CR.'
+    uses: the run would revoke it and every Okta action would stop.'
   entrypoint:
     expects:
       case_id:
-        type: str
-        description: The case. The case task passes it in.
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
         enum: null
         optional: null
+        default: null
       okta_api_token_id:
         type: str
         description: The Okta API token ID, for example 00T1abcd2EFGH3ijk4l5. Admin Console > Security > API > Tokens, or
@@ -22,10 +24,15 @@ definition:
         optional: null
       task_id:
         type: str | None
-        description: Added by run_case_task. Not used.
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
         enum: null
         optional: null
         default: null
+    expects_order:
+    - okta_api_token_id
+    - case_id
+    - task_id
   actions:
   - ref: read_api_token
     description: Reads the token metadata. HTTP 404 means the token is gone and does not fail the step. Uses HTTP because

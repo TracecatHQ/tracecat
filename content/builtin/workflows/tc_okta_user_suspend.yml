@@ -2,35 +2,35 @@ type: workflow
 version: 1
 alias: tc_okta_user_suspend
 definition:
-  title: Okta Response — User Suspend
-  description: 'Suspend one Okta user. Returns the user status as aws_response_state, for the undo. A suspended user cannot
-    sign in, and Okta ends the user''s sessions. Undo: Okta Response — Undo User Suspend, set as Revert. A failed run stops
-    at the failed step. D3FEND D3-AL. If the run fails after the change, Revert is not offered: copy the result of the step
-    save_user_status_for_undo from the failed run and run Okta Response — Undo User Suspend with it as aws_response_state.'
+  title: Suspend Okta user
+  description: 'Suspend one Okta user. A suspended user cannot sign in, and Okta ends the user''s sessions. Revert runs Undo:
+    Suspend Okta user. If the run fails after the change, the case offers no Revert: run Undo: Suspend Okta user by hand,
+    with the result of the step save_user_status_for_undo from the failed run as undo_state.'
   entrypoint:
     expects:
       case_id:
-        type: str
-        description: The case. The case task passes it in.
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
         enum: null
         optional: null
+        default: null
       okta_user_id:
         type: str
-        description: The case field okta_user_id. The Okta user ID, for example 00u1abcd2EFGH3ijk4l5.
+        description: The Okta user ID, for example 00u1abcd2EFGH3ijk4l5.
         enum: null
         optional: null
-      aws_response_state:
-        type: dict[str, any] | None
-        description: Optional. An earlier aws_response_state to keep. The run returns it with this run's entry added, as aws_response_state.
-        enum: null
-        optional: null
-        default: null
       task_id:
         type: str | None
-        description: Added by run_case_task. Not used.
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
         enum: null
         optional: null
         default: null
+    expects_order:
+    - okta_user_id
+    - case_id
+    - task_id
   actions:
   - ref: read_user_status
     description: Reads the user. Okta fails the call when the user does not exist.
@@ -47,14 +47,13 @@ definition:
     mask_output: false
     unsafe_disable_secret_error_withholding: false
   - ref: save_user_status_for_undo
-    description: Builds the state that the undo needs. The run returns it as aws_response_state. Saves no entry when the target
-      is already in the changed state, so the undo of that run stops and changes nothing.
+    description: Builds the state that the undo needs. The run returns it as undo_state. Saves no entry when the target is
+      already in the changed state, so the undo of that run stops and changes nothing.
     action: core.transform.reshape
     args:
-      value: ${{ FN.merge([(TRIGGER.aws_response_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), (FN.zip_map(FN.range(0,
-        0), FN.range(0, 0)) if (ACTIONS.read_user_status.result.status == 'SUSPENDED') else FN.zip_map([('okta_ir_user_suspend:'
-        + TRIGGER.okta_user_id)], [FN.zip_map(['before', 'time'], [FN.zip_map(['status'], [ACTIONS.read_user_status.result.status]),
-        FN.to_isoformat(FN.utcnow())])]))]) }}
+      value: ${{ (FN.zip_map(FN.range(0, 0), FN.range(0, 0)) if (ACTIONS.read_user_status.result.status == 'SUSPENDED') else
+        FN.zip_map([('okta_ir_user_suspend:' + TRIGGER.okta_user_id)], [FN.zip_map(['before', 'time'], [FN.zip_map(['status'],
+        [ACTIONS.read_user_status.result.status]), FN.to_isoformat(FN.utcnow())])])) }}
     depends_on:
     - read_user_status
     retry_policy:
@@ -120,4 +119,4 @@ definition:
     user: ${{ TRIGGER.okta_user_id }}
     after: ${{ ACTIONS.read_user_status_again.result.status }}
     before: ${{ ACTIONS.read_user_status.result.status }}
-    aws_response_state: ${{ ACTIONS.save_user_status_for_undo.result }}
+    undo_state: ${{ ACTIONS.save_user_status_for_undo.result }}

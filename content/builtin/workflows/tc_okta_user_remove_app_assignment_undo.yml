@@ -2,47 +2,57 @@ type: workflow
 version: 1
 alias: tc_okta_user_remove_app_assignment_undo
 definition:
-  title: Okta Response — Undo User Remove App Assignment
-  description: Undo for Okta Response — User Remove App Assignment. Assigns the app to the user again with the user name and
-    app profile saved in the aws_response_state input. Okta updates an existing assignment in place, so the undo is safe to
-    run twice. Okta does not return app passwords, so an app with a saved password needs a new one.
+  title: 'Undo: Unassign one Okta app'
+  description: Undo for Unassign one Okta app. Assigns the app to the user again with the user name and app profile saved
+    in the undo_state input. Okta updates an existing assignment in place, so the undo is safe to run twice. Okta does not
+    return app passwords, so an app with a saved password needs a new one.
   entrypoint:
     expects:
       case_id:
-        type: str
-        description: The case. The case task passes it in.
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
         enum: null
         optional: null
+        default: null
       okta_user_id:
         type: str
-        description: The case field okta_user_id. The Okta user ID, for example 00u1abcd2EFGH3ijk4l5.
+        description: The Okta user ID, for example 00u1abcd2EFGH3ijk4l5.
         enum: null
         optional: null
       app_id:
         type: str
-        description: The Okta app ID that the remove action used.
+        description: 'The Okta app ID that the remove action used. Example: 0oa1abcd2EFGH3ijk4l5.'
         enum: null
         optional: null
-      aws_response_state:
-        type: dict[str, any] | None
-        description: 'The state that the action saved. Revert mapping: RUN.result.aws_response_state.'
-        enum: null
-        optional: null
-        default: null
       task_id:
         type: str | None
-        description: Added by run_case_task. Not used.
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
         enum: null
         optional: null
         default: null
+      undo_state:
+        type: dict[str, any] | None
+        description: What the action run saved for this undo. Revert fills it from the result of that run. After a failed
+          action run, paste the result of its step save_app_assignment_for_undo here.
+        enum: null
+        optional: null
+        default: null
+    expects_order:
+    - okta_user_id
+    - app_id
+    - undo_state
+    - case_id
+    - task_id
   actions:
   - ref: stop_if_nothing_saved_run_the_remove_action_first
-    description: Fails when aws_response_state holds no saved entry for this user and app. The remove action saves an entry
-      only when the user was assigned directly.
+    description: Fails when undo_state holds no saved entry for this user and app. The remove action saves an entry only when
+      the user was assigned directly.
     action: core.require
     args:
       conditions:
-      - ${{ FN.lookup((TRIGGER.aws_response_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), ('okta_ir_user_remove_app_assignment:'
+      - ${{ FN.lookup((TRIGGER.undo_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), ('okta_ir_user_remove_app_assignment:'
         + TRIGGER.okta_user_id + ':' + TRIGGER.app_id)) != None }}
     depends_on: []
     retry_policy:
@@ -60,13 +70,11 @@ definition:
       params:
         app_id: ${{ TRIGGER.app_id }}
         app_user:
-          credentials: ${{ FN.lookup(FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('okta_ir_user_remove_app_assignment:'
-            + TRIGGER.okta_user_id + ':' + TRIGGER.app_id)), 'before'), 'credentials') || FN.zip_map(FN.range(0, 0), FN.range(0,
-            0)) }}
+          credentials: ${{ FN.lookup(FN.lookup(FN.lookup(TRIGGER.undo_state, ('okta_ir_user_remove_app_assignment:' + TRIGGER.okta_user_id
+            + ':' + TRIGGER.app_id)), 'before'), 'credentials') || FN.zip_map(FN.range(0, 0), FN.range(0, 0)) }}
           id: ${{ TRIGGER.okta_user_id }}
-          profile: ${{ FN.lookup(FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('okta_ir_user_remove_app_assignment:' +
-            TRIGGER.okta_user_id + ':' + TRIGGER.app_id)), 'before'), 'profile') || FN.zip_map(FN.range(0, 0), FN.range(0,
-            0)) }}
+          profile: ${{ FN.lookup(FN.lookup(FN.lookup(TRIGGER.undo_state, ('okta_ir_user_remove_app_assignment:' + TRIGGER.okta_user_id
+            + ':' + TRIGGER.app_id)), 'before'), 'profile') || FN.zip_map(FN.range(0, 0), FN.range(0, 0)) }}
           scope: USER
     depends_on:
     - stop_if_nothing_saved_run_the_remove_action_first

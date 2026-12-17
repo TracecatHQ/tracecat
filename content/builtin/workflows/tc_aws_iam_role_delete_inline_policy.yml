@@ -2,48 +2,48 @@ type: workflow
 version: 1
 alias: tc_aws_iam_role_delete_inline_policy
 definition:
-  title: AWS Response — IAM Role Delete Inline Policy
-  description: 'Delete one inline policy from an IAM role. Returns the policy document as aws_response_state, for the undo.
-    The read and delete steps call get_role_policy and delete_role_policy only when the policy exists; otherwise they call
-    list_role_policies and make no change, so a second run is safe. Run it as a case task: the task passes the case ID and
-    the case fields. A failed run shows the failed step on the task. Undo: AWS Response — Undo IAM Role Delete Inline Policy,
-    set as Revert. D3FEND D3-UAP. If the run fails after the change, Revert is not offered: copy the result of the step save_policy_document_for_undo
-    from the failed run and run AWS Response — Undo IAM Role Delete Inline Policy with it as aws_response_state.'
+  title: Delete IAM role inline policy
+  description: 'Delete one inline policy from an IAM role. The read and delete steps call get_role_policy and delete_role_policy
+    only when the policy exists; otherwise they call list_role_policies and make no change, so a second run is safe. Revert
+    runs Undo: Delete IAM role inline policy. If the run fails after the change, the case offers no Revert: run Undo: Delete
+    IAM role inline policy by hand, with the result of the step save_policy_document_for_undo from the failed run as undo_state.'
   entrypoint:
     expects:
       case_id:
-        type: str
-        description: The case of the run. Passed by the case task.
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
         enum: null
         optional: null
+        default: null
       aws_principal_arn:
         type: str
-        description: The IAM role ARN or an assumed-role ARN, for example arn:aws:iam::<account-id>:role/app-role. The case
-          task passes the case field aws_principal_arn.
+        description: The IAM role ARN or an assumed-role ARN, for example arn:aws:iam::123456789012:role/app-role.
         enum: null
         optional: null
       aws_region:
         type: str
-        description: AWS region of the API client. IAM is global. The case task passes the case field aws_region.
+        description: 'AWS region of the API client. IAM is global. Example: us-east-2.'
         enum: null
         optional: null
       policy_name:
         type: str
-        description: The name of the inline policy. No case field holds it.
+        description: 'The name of the inline policy. Example: AppInlinePolicy.'
         enum: null
         optional: null
-      aws_response_state:
-        type: dict[str, Any] | None
-        description: Optional. An earlier aws_response_state to keep. The run returns it with this run's entry added, as aws_response_state.
-        enum: null
-        optional: null
-        default: null
       task_id:
         type: str | None
-        description: Added by the case task. Not used.
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
         enum: null
         optional: null
         default: null
+    expects_order:
+    - aws_principal_arn
+    - aws_region
+    - policy_name
+    - case_id
+    - task_id
   actions:
   - ref: read_current_inline_policies
     description: Lists the inline policies of the role. Does not fail when the policy is already gone.
@@ -102,15 +102,14 @@ definition:
     mask_output: false
     unsafe_disable_secret_error_withholding: false
   - ref: save_policy_document_for_undo
-    description: Builds the state that the undo needs. The run returns it as aws_response_state. When it does not exist (a
-      second run), it writes the state back unchanged, so an older entry stays.
+    description: Builds the state that the undo needs. The run returns it as undo_state. When it does not exist (a second
+      run), it writes the state back unchanged, so an older entry stays.
     action: core.transform.reshape
     args:
-      value: ${{ (FN.merge([(TRIGGER.aws_response_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), FN.zip_map([('aws_ir_iam_role_delete_inline_policy:'
-        + (FN.regex_extract('(?:assumed-role/|:role/(?:[^/]+/)*)([^/]+)', TRIGGER.aws_principal_arn) + '/' + TRIGGER.policy_name))],
-        [FN.zip_map(['before', 'time'], [ACTIONS.read_inline_policy_document.result.PolicyDocument, FN.to_isoformat(FN.utcnow())])])])
-        if FN.is_in(TRIGGER.policy_name, ACTIONS.read_current_inline_policies.result.PolicyNames) else (TRIGGER.aws_response_state
-        || FN.zip_map(FN.range(0, 0), FN.range(0, 0)))) }}
+      value: ${{ (FN.zip_map([('aws_ir_iam_role_delete_inline_policy:' + (FN.regex_extract('(?:assumed-role/|:role/(?:[^/]+/)*)([^/]+)',
+        TRIGGER.aws_principal_arn) + '/' + TRIGGER.policy_name))], [FN.zip_map(['before', 'time'], [ACTIONS.read_inline_policy_document.result.PolicyDocument,
+        FN.to_isoformat(FN.utcnow())])]) if FN.is_in(TRIGGER.policy_name, ACTIONS.read_current_inline_policies.result.PolicyNames)
+        else FN.zip_map(FN.range(0, 0), FN.range(0, 0))) }}
     depends_on:
     - stop_if_policy_has_masked_value_use_block_all_actions
     retry_policy:
@@ -182,4 +181,4 @@ definition:
   returns:
     after: ${{ ACTIONS.read_inline_policies_again.result.PolicyNames }}
     before: ${{ ACTIONS.read_inline_policy_document.result.PolicyDocument }}
-    aws_response_state: ${{ ACTIONS.save_policy_document_for_undo.result }}
+    undo_state: ${{ ACTIONS.save_policy_document_for_undo.result }}

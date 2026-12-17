@@ -2,10 +2,14 @@ version: 1
 type: response_action
 ref: tc_aws_s3_remove_lifecycle_rule
 workflow_alias: tc_aws_s3_remove_lifecycle_rule
+icon: logo:tools.aws_boto3
+classification:
+  defend:
+  - D3-RC
 revert:
   workflow_alias: tc_aws_s3_remove_lifecycle_rule_undo
   args:
     aws_resource_arn: ${{ TRIGGER.aws_resource_arn }}
     aws_region: ${{ TRIGGER.aws_region }}
     aws_account_id: ${{ TRIGGER.aws_account_id }}
-    aws_response_state: ${{ RUN.result.aws_response_state }}
+    undo_state: ${{ RUN.result.undo_state }}

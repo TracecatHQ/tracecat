@@ -2,6 +2,7 @@ version: 1
 type: response_action
 ref: tc_github_org_block_user
 workflow_alias: tc_github_org_block_user
+icon: logo:tools.github
 classification:
   defend:
   - D3-AL
@@ -10,4 +11,4 @@ revert:
   args:
     github_org: ${{ TRIGGER.github_org }}
     github_login: ${{ TRIGGER.github_login }}
-    aws_response_state: ${{ RUN.result.aws_response_state }}
+    undo_state: ${{ RUN.result.undo_state }}

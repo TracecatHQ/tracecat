@@ -2,21 +2,22 @@ type: workflow
 version: 1
 alias: tc_aws_agentcore_stop_code_interpreter_and_browser_sessions
 definition:
-  title: AWS Response — AgentCore Stop Code Interpreter and Browser Sessions
+  title: Stop AgentCore tool sessions
   description: 'Stop the READY sessions of an AgentCore code interpreter, a browser, or both. Stops the listed session IDs,
     or every READY session when no ID is given. One-shot: there is no undo. TEMPORARY: one page only (100 sessions for each
-    identifier). Run it as a case task: the task passes the case ID and the case fields. A failed run shows the failed step
-    on the task. D3FEND D3-ST.'
+    identifier).'
   entrypoint:
     expects:
       case_id:
-        type: str
-        description: The case of the run. Passed by the case task.
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
         enum: null
         optional: null
+        default: null
       aws_region:
         type: str
-        description: AWS region of the API calls. The case task passes the case field aws_region.
+        description: 'AWS region of the API calls. Example: us-east-2.'
         enum: null
         optional: null
       code_interpreter_identifier:
@@ -35,17 +36,25 @@ definition:
         default: null
       session_ids:
         type: list[str] | None
-        description: Optional. The session IDs to stop. Each one must be READY on a given identifier. Empty stops every READY
-          session of the given identifiers.
+        description: 'Optional. The session IDs to stop. Each one must be READY on a given identifier. Empty stops every READY
+          session of the given identifiers. Example: ["01JEXAMPLE0SESSION0ID00001"].'
         enum: null
         optional: null
         default: null
       task_id:
         type: str | None
-        description: Added by the case task. Not used.
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
         enum: null
         optional: null
         default: null
+    expects_order:
+    - aws_region
+    - code_interpreter_identifier
+    - browser_identifier
+    - session_ids
+    - case_id
+    - task_id
   actions:
   - ref: stop_if_no_code_interpreter_or_browser_given
     description: Fails the run when the task input gives no code interpreter and no browser identifier.

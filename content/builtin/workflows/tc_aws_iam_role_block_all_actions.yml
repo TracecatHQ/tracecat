@@ -2,34 +2,40 @@ type: workflow
 version: 1
 alias: tc_aws_iam_role_block_all_actions
 definition:
-  title: AWS Response — IAM Role Block All Actions
+  title: Freeze IAM role (deny all)
   description: 'Deny every action to every session of an IAM role, old and new, with the inline policy AwsIrDenyAllRole. Safe
-    to run twice. Run it as a case task: the task passes the case ID and the case fields. A failed run shows the failed step
-    on the task. Undo with AWS Response — Undo IAM Role Block All Actions, which removes that policy. D3FEND D3-UAP.'
+    to run twice. Revert runs Undo: Freeze IAM role (deny all), which removes that policy.'
   entrypoint:
     expects:
       case_id:
-        type: str
-        description: The case of the run. Passed by the case task.
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
         enum: null
         optional: null
+        default: null
       aws_principal_arn:
         type: str
-        description: The IAM role ARN or an assumed-role ARN, for example arn:aws:iam::<account-id>:role/app-role. The case
-          task passes the case field aws_principal_arn.
+        description: The IAM role ARN or an assumed-role ARN, for example arn:aws:iam::123456789012:role/app-role.
         enum: null
         optional: null
       aws_region:
         type: str
-        description: AWS region of the API client. IAM is global. The case task passes the case field aws_region.
+        description: 'AWS region of the API client. IAM is global. Example: us-east-2.'
         enum: null
         optional: null
       task_id:
         type: str | None
-        description: Added by the case task. Not used.
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
         enum: null
         optional: null
         default: null
+    expects_order:
+    - aws_principal_arn
+    - aws_region
+    - case_id
+    - task_id
   actions:
   - ref: read_current_inline_policies
     description: Lists the inline policies of the role. Shows if the deny policy is already there.

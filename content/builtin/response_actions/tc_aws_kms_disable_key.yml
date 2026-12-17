@@ -2,6 +2,7 @@ version: 1
 type: response_action
 ref: tc_aws_kms_disable_key
 workflow_alias: tc_aws_kms_disable_key
+icon: logo:tools.aws_boto3
 classification:
   defend:
   - D3-CR
@@ -10,4 +11,4 @@ revert:
   args:
     aws_resource_arn: ${{ TRIGGER.aws_resource_arn }}
     aws_region: ${{ TRIGGER.aws_region }}
-    aws_response_state: ${{ RUN.result.aws_response_state }}
+    undo_state: ${{ RUN.result.undo_state }}

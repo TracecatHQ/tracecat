@@ -2,6 +2,7 @@ version: 1
 type: response_action
 ref: tc_falcon_macos_remove_launchd_plist
 workflow_alias: tc_crowdstrike_macos_remove_launchd_plist
+icon: logo:tools.crowdstrike
 classification:
   defend:
   - D3-FEV
@@ -10,4 +11,4 @@ revert:
   args:
     crowdstrike_aid: ${{ TRIGGER.crowdstrike_aid }}
     plist_path: ${{ TRIGGER.plist_path }}
-    aws_response_state: ${{ RUN.result.aws_response_state }}
+    undo_state: ${{ RUN.result.undo_state }}

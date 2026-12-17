@@ -2,3 +2,4 @@ version: 1
 type: response_action
 ref: tc_okta_lookup_user_groups
 workflow_alias: tc_okta_lookup_user_groups
+icon: logo:tools.okta

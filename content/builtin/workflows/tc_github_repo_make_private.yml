@@ -2,41 +2,41 @@ type: workflow
 version: 1
 alias: tc_github_repo_make_private
 definition:
-  title: GitHub Response — Repo Make Private
-  description: 'Set one GitHub repository (github_org/github_repo) to private. Returns the old visibility as aws_response_state,
-    for the undo, only when the repo is not private. Forks that already exist stay. Undo: GitHub Response — Undo Repo Make
-    Private, set as Revert. A failed run stops at the failed step. D3FEND D3-RFAM. If the run fails after the change, Revert
-    is not offered: copy the result of the step save_visibility_for_undo from the failed run and run GitHub Response — Undo
-    Repo Make Private with it as aws_response_state.'
+  title: Make GitHub repo private
+  description: 'Set one GitHub repository (github_org/github_repo) to private. Forks that already exist stay. Revert runs
+    Undo: Make GitHub repo private. If the run fails after the change, the case offers no Revert: run Undo: Make GitHub repo
+    private by hand, with the result of the step save_visibility_for_undo from the failed run as undo_state.'
   entrypoint:
     expects:
       case_id:
-        type: str
-        description: The case. The case task passes it in.
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
         enum: null
         optional: null
+        default: null
       github_org:
         type: str
-        description: The case field github_org. The GitHub organization login, for example my-org.
+        description: The GitHub organization login, for example my-org.
         enum: null
         optional: null
       github_repo:
         type: str
-        description: The case field github_repo. The repository name without the organization, for example my-repo.
+        description: The repository name without the organization, for example my-repo.
         enum: null
         optional: null
-      aws_response_state:
-        type: dict[str, any] | None
-        description: Optional. An earlier aws_response_state to keep. The run returns it with this run's entry added, as aws_response_state.
-        enum: null
-        optional: null
-        default: null
       task_id:
         type: str | None
-        description: Added by run_case_task. Not used.
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
         enum: null
         optional: null
         default: null
+    expects_order:
+    - github_org
+    - github_repo
+    - case_id
+    - task_id
   actions:
   - ref: fail_if_repo_is_not_private
     description: Fails the run when the repository is not private.
@@ -107,13 +107,12 @@ definition:
     mask_output: true
     unsafe_disable_secret_error_withholding: false
   - ref: save_visibility_for_undo
-    description: Builds the state that the undo needs. The run returns it as aws_response_state. Runs once when the repo is
-      not private, else not at all, so a second run never writes the case. Keeps the other entries.
+    description: Builds the state that the undo needs. The run returns it as undo_state. Runs once when the repo is not private,
+      else not at all, so a second run never writes the case. Keeps the other entries.
     action: core.transform.reshape
     args:
-      value: ${{ FN.merge([(TRIGGER.aws_response_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), FN.zip_map([('github_ir_repo_make_private:'
-        + TRIGGER.github_org + '/' + TRIGGER.github_repo)], [FN.zip_map(['before', 'time'], [FN.zip_map(['visibility'], [var.visibility]),
-        FN.to_isoformat(FN.utcnow())])])]) }}
+      value: ${{ FN.zip_map([('github_ir_repo_make_private:' + TRIGGER.github_org + '/' + TRIGGER.github_repo)], [FN.zip_map(['before',
+        'time'], [FN.zip_map(['visibility'], [var.visibility]), FN.to_isoformat(FN.utcnow())])]) }}
     depends_on:
     - read_repo_visibility
     for_each: ${{ for var.visibility in ([ACTIONS.read_repo_visibility.result.data.visibility] if ACTIONS.read_repo_visibility.result.data.visibility
@@ -133,5 +132,5 @@ definition:
     repo: ${{ TRIGGER.github_org }}/${{ TRIGGER.github_repo }}
     visibility_after: ${{ ACTIONS.read_repo_visibility_again.result.data.visibility }}
     visibility_before: ${{ ACTIONS.read_repo_visibility.result.data.visibility }}
-    aws_response_state: ${{ ACTIONS.save_visibility_for_undo.result[0] if FN.length(ACTIONS.save_visibility_for_undo.result)
-      > 0 else None }}
+    undo_state: ${{ ACTIONS.save_visibility_for_undo.result[0] if FN.length(ACTIONS.save_visibility_for_undo.result) > 0 else
+      None }}

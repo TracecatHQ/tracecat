@@ -2,6 +2,7 @@ version: 1
 type: response_action
 ref: tc_okta_identity_provider_deactivate
 workflow_alias: tc_okta_identity_provider_deactivate
+icon: logo:tools.okta
 classification:
   defend:
   - D3-DTP
@@ -9,4 +10,4 @@ revert:
   workflow_alias: tc_okta_identity_provider_deactivate_undo
   args:
     okta_idp_id: ${{ TRIGGER.okta_idp_id }}
-    aws_response_state: ${{ RUN.result.aws_response_state }}
+    undo_state: ${{ RUN.result.undo_state }}

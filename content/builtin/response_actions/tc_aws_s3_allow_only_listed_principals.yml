@@ -2,6 +2,7 @@ version: 1
 type: response_action
 ref: tc_aws_s3_allow_only_listed_principals
 workflow_alias: tc_aws_s3_allow_only_listed_principals
+icon: logo:tools.aws_boto3
 classification:
   defend:
   - D3-RFAM

@@ -2,27 +2,27 @@ type: workflow
 version: 1
 alias: tc_aws_iam_user_block_calls_outside_ip_ranges
 definition:
-  title: AWS Response — IAM User Block Calls Outside IP Ranges
+  title: Limit IAM user to IP ranges
   description: 'Deny every call by an IAM user from outside allowed_cidrs, except calls that an AWS service makes for the
-    user, with the inline policy AwsIrRestrictUserSourceIp. No saved state: the undo always removes that policy. Run it as
-    a case task: the task passes the case ID and the case fields. A failed run shows the failed step on the task. Undo: AWS
-    Response — Undo IAM User Block Calls Outside IP Ranges, set as Revert. D3FEND D3-UAP.'
+    user, with the inline policy AwsIrRestrictUserSourceIp. Revert runs Undo: Limit IAM user to IP ranges, which removes that
+    policy.'
   entrypoint:
     expects:
       case_id:
-        type: str
-        description: The case of the run. Passed by the case task.
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
         enum: null
         optional: null
+        default: null
       aws_principal_arn:
         type: str
-        description: The IAM user ARN, for example arn:aws:iam::<account-id>:user/path/name. The case task passes the case
-          field aws_principal_arn.
+        description: The IAM user ARN, for example arn:aws:iam::123456789012:user/path/name.
         enum: null
         optional: null
       aws_region:
         type: str
-        description: AWS region of the API calls (IAM is global). The case task passes the case field aws_region.
+        description: 'AWS region of the API calls (IAM is global). Example: us-east-2.'
         enum: null
         optional: null
       allowed_cidrs:
@@ -33,10 +33,17 @@ definition:
         optional: null
       task_id:
         type: str | None
-        description: Added by the case task. Not used.
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
         enum: null
         optional: null
         default: null
+    expects_order:
+    - aws_principal_arn
+    - aws_region
+    - allowed_cidrs
+    - case_id
+    - task_id
   actions:
   - ref: list_user_inline_policies
     description: Lists the inline policy names of the user. Fails when the user does not exist. IAM uses the account of the

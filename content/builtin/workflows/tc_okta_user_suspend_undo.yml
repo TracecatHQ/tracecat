@@ -2,41 +2,50 @@ type: workflow
 version: 1
 alias: tc_okta_user_suspend_undo
 definition:
-  title: Okta Response — Undo User Suspend
-  description: Undo for Okta Response — User Suspend. Reads the saved status from the aws_response_state input. Unsuspends
-    the user only when the user was not suspended before the action. Safe to run twice.
+  title: 'Undo: Suspend Okta user'
+  description: Undo for Suspend Okta user. Reads the saved status from the undo_state input. Unsuspends the user only when
+    the user was not suspended before the action. Safe to run twice.
   entrypoint:
     expects:
       case_id:
-        type: str
-        description: The case. The case task passes it in.
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
         enum: null
         optional: null
+        default: null
       okta_user_id:
         type: str
-        description: The case field okta_user_id. The Okta user ID, for example 00u1abcd2EFGH3ijk4l5.
+        description: The Okta user ID, for example 00u1abcd2EFGH3ijk4l5.
         enum: null
         optional: null
-      aws_response_state:
-        type: dict[str, any] | None
-        description: 'The state that the action saved. Revert mapping: RUN.result.aws_response_state.'
-        enum: null
-        optional: null
-        default: null
       task_id:
         type: str | None
-        description: Added by run_case_task. Not used.
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
         enum: null
         optional: null
         default: null
+      undo_state:
+        type: dict[str, any] | None
+        description: What the action run saved for this undo. Revert fills it from the result of that run. After a failed
+          action run, paste the result of its step save_user_status_for_undo here.
+        enum: null
+        optional: null
+        default: null
+    expects_order:
+    - okta_user_id
+    - undo_state
+    - case_id
+    - task_id
   actions:
   - ref: stop_if_nothing_saved_run_the_suspend_action_first
-    description: Fails when aws_response_state holds no saved entry for this user. Run tc_okta_user_suspend first.
+    description: Fails when undo_state holds no saved entry for this user. Run tc_okta_user_suspend first.
     action: core.require
     args:
       conditions:
-      - ${{ FN.lookup((TRIGGER.aws_response_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), ('okta_ir_user_suspend:'
-        + TRIGGER.okta_user_id)) != None }}
+      - ${{ FN.lookup((TRIGGER.undo_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), ('okta_ir_user_suspend:' + TRIGGER.okta_user_id))
+        != None }}
     depends_on: []
     retry_policy:
       max_attempts: 1
@@ -70,8 +79,8 @@ definition:
     depends_on:
     - read_user_status
     for_each: ${{ for var.user_id in ([TRIGGER.okta_user_id] if (ACTIONS.read_user_status.result.status == 'SUSPENDED' &&
-      FN.lookup(FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('okta_ir_user_suspend:' + TRIGGER.okta_user_id)), 'before'),
-      'status') != 'SUSPENDED') else FN.range(0, 0)) }}
+      FN.lookup(FN.lookup(FN.lookup(TRIGGER.undo_state, ('okta_ir_user_suspend:' + TRIGGER.okta_user_id)), 'before'), 'status')
+      != 'SUSPENDED') else FN.range(0, 0)) }}
     retry_policy:
       max_attempts: 1
       timeout: 300
@@ -99,7 +108,7 @@ definition:
     action: core.require
     args:
       conditions:
-      - ${{ (ACTIONS.read_user_status_again.result.status == 'SUSPENDED') == (FN.lookup(FN.lookup(FN.lookup(TRIGGER.aws_response_state,
+      - ${{ (ACTIONS.read_user_status_again.result.status == 'SUSPENDED') == (FN.lookup(FN.lookup(FN.lookup(TRIGGER.undo_state,
         ('okta_ir_user_suspend:' + TRIGGER.okta_user_id)), 'before'), 'status') == 'SUSPENDED') }}
     depends_on:
     - read_user_status_again
@@ -117,5 +126,5 @@ definition:
   returns:
     user: ${{ TRIGGER.okta_user_id }}
     after: ${{ ACTIONS.read_user_status_again.result.status }}
-    saved: ${{ FN.lookup(FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('okta_ir_user_suspend:' + TRIGGER.okta_user_id)),
-      'before'), 'status') }}
+    saved: ${{ FN.lookup(FN.lookup(FN.lookup(TRIGGER.undo_state, ('okta_ir_user_suspend:' + TRIGGER.okta_user_id)), 'before'),
+      'status') }}

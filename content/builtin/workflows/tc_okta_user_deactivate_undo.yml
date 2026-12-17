@@ -2,35 +2,43 @@ type: workflow
 version: 1
 alias: tc_okta_user_deactivate_undo
 definition:
-  title: Okta Response — Undo User Deactivate
-  description: Undo for Okta Response — User Deactivate. Reads the saved status from the aws_response_state input. Activates
-    the user again only when the user is deactivated now and was not deactivated before the action. Okta sends the user an
-    activation email; the user sets a new password and enrols MFA again. Stops when the user was suspended before the action.
-    Safe to run twice.
+  title: 'Undo: Deactivate Okta user'
+  description: Undo for Deactivate Okta user. Reads the saved status from the undo_state input. Activates the user again only
+    when the user is deactivated now and was not deactivated before the action. Okta sends the user an activation email; the
+    user sets a new password and enrols MFA again. Stops when the user was suspended before the action. Safe to run twice.
   entrypoint:
     expects:
       case_id:
-        type: str
-        description: The case. The case task passes it in.
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
         enum: null
         optional: null
+        default: null
       okta_user_id:
         type: str
-        description: The case field okta_user_id. The Okta user ID, for example 00u1abcd2EFGH3ijk4l5.
+        description: The Okta user ID, for example 00u1abcd2EFGH3ijk4l5.
         enum: null
         optional: null
-      aws_response_state:
-        type: dict[str, any] | None
-        description: 'The state that the action saved. Revert mapping: RUN.result.aws_response_state.'
-        enum: null
-        optional: null
-        default: null
       task_id:
         type: str | None
-        description: Added by run_case_task. Not used.
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
         enum: null
         optional: null
         default: null
+      undo_state:
+        type: dict[str, any] | None
+        description: What the action run saved for this undo. Revert fills it from the result of that run. After a failed
+          action run, paste the result of its step save_user_status_for_undo here.
+        enum: null
+        optional: null
+        default: null
+    expects_order:
+    - okta_user_id
+    - undo_state
+    - case_id
+    - task_id
   actions:
   - ref: activate_the_user_and_send_activation_email
     description: Activates the user and sends the Okta activation email. Runs once when the user is deactivated now and was
@@ -43,7 +51,7 @@ definition:
     depends_on:
     - read_user_status
     for_each: ${{ for var.user_id in ([TRIGGER.okta_user_id] if (ACTIONS.read_user_status.result.status == 'DEPROVISIONED'
-      && FN.lookup(FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('okta_ir_user_deactivate:' + TRIGGER.okta_user_id)), 'before'),
+      && FN.lookup(FN.lookup(FN.lookup(TRIGGER.undo_state, ('okta_ir_user_deactivate:' + TRIGGER.okta_user_id)), 'before'),
       'status') != 'DEPROVISIONED') else FN.range(0, 0)) }}
     retry_policy:
       max_attempts: 1
@@ -57,7 +65,7 @@ definition:
     action: core.require
     args:
       conditions:
-      - ${{ (ACTIONS.read_user_status_again.result.status == 'DEPROVISIONED') == (FN.lookup(FN.lookup(FN.lookup(TRIGGER.aws_response_state,
+      - ${{ (ACTIONS.read_user_status_again.result.status == 'DEPROVISIONED') == (FN.lookup(FN.lookup(FN.lookup(TRIGGER.undo_state,
         ('okta_ir_user_deactivate:' + TRIGGER.okta_user_id)), 'before'), 'status') == 'DEPROVISIONED') }}
     depends_on:
     - read_user_status_again
@@ -99,16 +107,15 @@ definition:
     mask_output: false
     unsafe_disable_secret_error_withholding: false
   - ref: stop_if_nothing_saved_or_user_was_suspended_before
-    description: 'Fails when aws_response_state holds no saved entry for this user (run tc_okta_user_deactivate first), or
-      when the saved status is SUSPENDED. Activation cannot give back a suspended state: activate the user by hand, then run
-      tc_okta_user_suspend.'
+    description: 'Fails when undo_state holds no saved entry for this user (run tc_okta_user_deactivate first), or when the
+      saved status is SUSPENDED. Activation cannot give back a suspended state: activate the user by hand, then run tc_okta_user_suspend.'
     action: core.require
     args:
       conditions:
-      - ${{ FN.lookup((TRIGGER.aws_response_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), ('okta_ir_user_deactivate:'
-        + TRIGGER.okta_user_id)) != None }}
-      - ${{ FN.lookup(FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('okta_ir_user_deactivate:' + TRIGGER.okta_user_id)),
-        'before'), 'status') != 'SUSPENDED' }}
+      - ${{ FN.lookup((TRIGGER.undo_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), ('okta_ir_user_deactivate:' + TRIGGER.okta_user_id))
+        != None }}
+      - ${{ FN.lookup(FN.lookup(FN.lookup(TRIGGER.undo_state, ('okta_ir_user_deactivate:' + TRIGGER.okta_user_id)), 'before'),
+        'status') != 'SUSPENDED' }}
     depends_on: []
     retry_policy:
       max_attempts: 1
@@ -124,5 +131,5 @@ definition:
   returns:
     user: ${{ TRIGGER.okta_user_id }}
     after: ${{ ACTIONS.read_user_status_again.result.status }}
-    saved: ${{ FN.lookup(FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('okta_ir_user_deactivate:' + TRIGGER.okta_user_id)),
-      'before'), 'status') }}
+    saved: ${{ FN.lookup(FN.lookup(FN.lookup(TRIGGER.undo_state, ('okta_ir_user_deactivate:' + TRIGGER.okta_user_id)), 'before'),
+      'status') }}

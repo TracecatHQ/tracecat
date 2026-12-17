@@ -2,6 +2,7 @@ version: 1
 type: response_action
 ref: tc_aws_iam_user_delete_access_key
 workflow_alias: tc_aws_iam_user_delete_access_key
+icon: logo:tools.aws_boto3
 classification:
   defend:
   - D3-CR

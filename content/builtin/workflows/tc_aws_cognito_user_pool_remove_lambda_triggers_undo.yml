@@ -2,39 +2,47 @@ type: workflow
 version: 1
 alias: tc_aws_cognito_user_pool_remove_lambda_triggers_undo
 definition:
-  title: AWS Response — Undo Cognito User Pool Remove Lambda Triggers
-  description: 'Undo for AWS Response — Cognito User Pool Remove Lambda Triggers. Puts the LambdaConfig saved in aws_response_state
-    back, with every other setting unchanged, and checks it. Run it as a case task: the task passes the case ID and the case
-    fields. A failed run shows the failed step on the task.'
+  title: 'Undo: Remove Cognito Lambda triggers'
+  description: Undo for Remove Cognito Lambda triggers. Puts the LambdaConfig saved in undo_state back, with every other setting
+    unchanged, and checks it.
   entrypoint:
     expects:
       case_id:
-        type: str
-        description: The case of the run. Passed by the case task.
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
         enum: null
         optional: null
+        default: null
       aws_resource_arn:
         type: str
-        description: The user pool ARN, for example arn:aws:cognito-idp:us-east-2:<account-id>:userpool/us-east-2_AbCdEf123.
-          The case task passes the case field aws_resource_arn.
+        description: The user pool ARN, for example arn:aws:cognito-idp:us-east-2:123456789012:userpool/us-east-2_AbCdEf123.
         enum: null
         optional: null
       aws_region:
         type: str
-        description: AWS region of the user pool. The case task passes the case field aws_region.
-        enum: null
-        optional: null
-      aws_response_state:
-        type: dict[str, Any]
-        description: 'The state that the action saved. Revert mapping: RUN.result.aws_response_state.'
+        description: 'AWS region of the user pool. Example: us-east-2.'
         enum: null
         optional: null
       task_id:
         type: str | None
-        description: Added by the case task. Not used.
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
         enum: null
         optional: null
         default: null
+      undo_state:
+        type: dict[str, Any]
+        description: What the action run saved for this undo. Revert fills it from the result of that run. After a failed
+          action run, paste the result of its step save_lambda_triggers_for_undo here.
+        enum: null
+        optional: null
+    expects_order:
+    - aws_resource_arn
+    - aws_region
+    - undo_state
+    - case_id
+    - task_id
   actions:
   - ref: put_saved_lambda_triggers_back
     description: Calls update_user_pool with the saved LambdaConfig (empty when the pool had no trigger). The call passes
@@ -77,7 +85,7 @@ definition:
         if ACTIONS.read_pool_settings.result.UserPool.AdminCreateUserConfig.InviteMessageTemplate != None else FN.zip_map(FN.range(0,
         0), FN.range(0, 0)))])]) if ACTIONS.read_pool_settings.result.UserPool.AdminCreateUserConfig != None else FN.zip_map(FN.range(0,
         0), FN.range(0, 0))), FN.zip_map(['UserPoolId', 'PoolName', 'LambdaConfig'], [ACTIONS.read_pool_settings.result.UserPool.Id,
-        ACTIONS.read_pool_settings.result.UserPool.Name, (FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('aws_ir_cognito_user_pool_remove_lambda_triggers:'
+        ACTIONS.read_pool_settings.result.UserPool.Name, (FN.lookup(FN.lookup(TRIGGER.undo_state, ('aws_ir_cognito_user_pool_remove_lambda_triggers:'
         + FN.regex_extract(':userpool/([^/]+)$', TRIGGER.aws_resource_arn))), 'before') || FN.zip_map(FN.range(0, 0), FN.range(0,
         0)))])]) }}
       region_name: ${{ TRIGGER.aws_region }}
@@ -129,11 +137,11 @@ definition:
     mask_output: false
     unsafe_disable_secret_error_withholding: false
   - ref: stop_if_nothing_saved_for_pool_run_remove_first
-    description: Fails when aws_response_state has no entry for this pool. Run the remove action first.
+    description: Fails when undo_state has no entry for this pool. Run the remove action first.
     action: core.require
     args:
       conditions:
-      - ${{ FN.lookup(TRIGGER.aws_response_state, ('aws_ir_cognito_user_pool_remove_lambda_triggers:' + FN.regex_extract(':userpool/([^/]+)$',
+      - ${{ FN.lookup(TRIGGER.undo_state, ('aws_ir_cognito_user_pool_remove_lambda_triggers:' + FN.regex_extract(':userpool/([^/]+)$',
         TRIGGER.aws_resource_arn))) != None }}
     depends_on: []
     retry_policy:
@@ -148,7 +156,7 @@ definition:
     action: core.require
     args:
       conditions:
-      - ${{ (ACTIONS.read_pool_settings_again.result.UserPool.LambdaConfig || None) == (FN.lookup(FN.lookup(TRIGGER.aws_response_state,
+      - ${{ (ACTIONS.read_pool_settings_again.result.UserPool.LambdaConfig || None) == (FN.lookup(FN.lookup(TRIGGER.undo_state,
         ('aws_ir_cognito_user_pool_remove_lambda_triggers:' + FN.regex_extract(':userpool/([^/]+)$', TRIGGER.aws_resource_arn))),
         'before') || None) }}
       - ${{ ACTIONS.read_pool_settings_again.result.UserPool.Policies == ACTIONS.read_pool_settings.result.UserPool.Policies

@@ -2,46 +2,56 @@ type: workflow
 version: 1
 alias: tc_github_org_remove_member_undo
 definition:
-  title: GitHub Response — Undo Org Remove Member
-  description: Undo for GitHub Response — Org Remove Member. Invites the user back to the org with the saved role, and adds
-    the user back to the saved teams. The user must accept the invitation. Safe to run twice.
+  title: 'Undo: Remove member from GitHub org'
+  description: Undo for Remove member from GitHub org. Invites the user back to the org with the saved role, and adds the
+    user back to the saved teams. The user must accept the invitation. Safe to run twice.
   entrypoint:
     expects:
       case_id:
-        type: str
-        description: The case. The case task passes it in.
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
         enum: null
         optional: null
+        default: null
       github_org:
         type: str
-        description: The case field github_org. The GitHub organization login, for example my-org.
+        description: The GitHub organization login, for example my-org.
         enum: null
         optional: null
       github_login:
         type: str
-        description: The case field github_login. The GitHub user login, for example octocat.
+        description: The GitHub user login, for example octocat.
         enum: null
         optional: null
-      aws_response_state:
-        type: dict[str, any] | None
-        description: 'The state that the action saved. Revert mapping: RUN.result.aws_response_state.'
-        enum: null
-        optional: null
-        default: null
       task_id:
         type: str | None
-        description: Added by run_case_task. Not used.
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
         enum: null
         optional: null
         default: null
+      undo_state:
+        type: dict[str, any] | None
+        description: What the action run saved for this undo. Revert fills it from the result of that run. After a failed
+          action run, paste the result of its step save_role_and_teams_for_undo here.
+        enum: null
+        optional: null
+        default: null
+    expects_order:
+    - github_org
+    - github_login
+    - undo_state
+    - case_id
+    - task_id
   actions:
   - ref: stop_if_nothing_saved_run_github_ir_org_remove_member_first
-    description: Fails when aws_response_state holds no saved entry for this user. The action saves an entry only when it
-      makes a change.
+    description: Fails when undo_state holds no saved entry for this user. The action saves an entry only when it makes a
+      change.
     action: core.require
     args:
       conditions:
-      - ${{ FN.lookup((TRIGGER.aws_response_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), ('github_ir_org_remove_member:'
+      - ${{ FN.lookup((TRIGGER.undo_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), ('github_ir_org_remove_member:'
         + TRIGGER.github_org + '/' + TRIGGER.github_login)) != None }}
     depends_on: []
     retry_policy:
@@ -62,8 +72,8 @@ definition:
         X-GitHub-Api-Version: '2022-11-28'
       method: PUT
       payload:
-        role: ${{ FN.lookup(FN.lookup(FN.lookup((TRIGGER.aws_response_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))),
-          ('github_ir_org_remove_member:' + TRIGGER.github_org + '/' + TRIGGER.github_login)), 'before'), 'role') }}
+        role: ${{ FN.lookup(FN.lookup(FN.lookup((TRIGGER.undo_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), ('github_ir_org_remove_member:'
+          + TRIGGER.github_org + '/' + TRIGGER.github_login)), 'before'), 'role') }}
       url: https://api.github.com/orgs/${{ TRIGGER.github_org }}/memberships/${{ TRIGGER.github_login }}
     depends_on:
     - stop_if_nothing_saved_run_github_ir_org_remove_member_first
@@ -89,9 +99,9 @@ definition:
         }}
     depends_on:
     - invite_user_back_with_saved_role
-    for_each: ${{ for var.team in (FN.lookup(FN.lookup(FN.lookup((TRIGGER.aws_response_state || FN.zip_map(FN.range(0, 0),
-      FN.range(0, 0))), ('github_ir_org_remove_member:' + TRIGGER.github_org + '/' + TRIGGER.github_login)), 'before'), 'teams')
-      || FN.range(0, 0)) }}
+    for_each: ${{ for var.team in (FN.lookup(FN.lookup(FN.lookup((TRIGGER.undo_state || FN.zip_map(FN.range(0, 0), FN.range(0,
+      0))), ('github_ir_org_remove_member:' + TRIGGER.github_org + '/' + TRIGGER.github_login)), 'before'), 'teams') || FN.range(0,
+      0)) }}
     retry_policy:
       max_attempts: 1
       timeout: 300
@@ -125,7 +135,7 @@ definition:
     action: core.require
     args:
       conditions:
-      - ${{ ACTIONS.read_org_membership.result.status_code == 200 && ACTIONS.read_org_membership.result.data.role == FN.lookup(FN.lookup(FN.lookup((TRIGGER.aws_response_state
+      - ${{ ACTIONS.read_org_membership.result.status_code == 200 && ACTIONS.read_org_membership.result.data.role == FN.lookup(FN.lookup(FN.lookup((TRIGGER.undo_state
         || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), ('github_ir_org_remove_member:' + TRIGGER.github_org + '/' + TRIGGER.github_login)),
         'before'), 'role') }}
     depends_on:

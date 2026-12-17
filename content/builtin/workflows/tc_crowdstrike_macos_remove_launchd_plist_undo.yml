@@ -2,38 +2,49 @@ type: workflow
 version: 1
 alias: tc_crowdstrike_macos_remove_launchd_plist_undo
 definition:
-  title: Endpoint Response — Undo Falcon macOS Remove Launchd Plist
-  description: Undo for Endpoint Response — Falcon macOS Remove Launchd Plist. Reads the saved plist from the aws_response_state
-    input and writes it back. Does not write to the case. Safe to run twice.
+  title: 'Undo: Remove launchd plist via Falcon'
+  description: Undo for Remove launchd plist via Falcon. Reads the saved plist from the undo_state input and writes it back.
+    Does not write to the case. Safe to run twice.
   entrypoint:
     expects:
       case_id:
-        type: str
-        description: The case. The case task passes it in.
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
         enum: null
         optional: null
+        default: null
       crowdstrike_aid:
         type: str
-        description: The case field crowdstrike_aid. The Falcon host ID (AID), 32 hex characters.
+        description: The Falcon host ID (AID), 32 hex characters, for example 0123456789abcdef0123456789abcdef.
         enum: null
         optional: null
       plist_path:
         type: str
-        description: 'The full path of the plist: /Library/LaunchAgents/*.plist, /Library/LaunchDaemons/*.plist or /Users/<user>/Library/LaunchAgents/*.plist.'
+        description: 'The full path of the plist: /Library/LaunchAgents/*.plist, /Library/LaunchDaemons/*.plist or /Users/<user>/Library/LaunchAgents/*.plist.
+          Example: /Library/LaunchAgents/com.example.updater.plist.'
         enum: null
         optional: null
-      aws_response_state:
-        type: dict[str, any] | None
-        description: 'The state that the action saved. Revert mapping: RUN.result.aws_response_state.'
-        enum: null
-        optional: null
-        default: null
       task_id:
         type: str | None
-        description: Added by run_case_task. Not used.
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
         enum: null
         optional: null
         default: null
+      undo_state:
+        type: dict[str, any] | None
+        description: What the action run saved for this undo. Revert fills it from the result of that run. After a failed
+          action run, paste the result of its step save_plist_for_undo here.
+        enum: null
+        optional: null
+        default: null
+    expects_order:
+    - crowdstrike_aid
+    - plist_path
+    - undo_state
+    - case_id
+    - task_id
   actions:
   - ref: fail_if_plist_differs_from_saved
     description: Fails unless the write step reports written or skipped and the plist matches the saved copy. A failed write,
@@ -44,8 +55,8 @@ definition:
       - ${{ FN.is_in(FN.regex_extract('TRACECAT_APPLY ([a-z_]+)', (FN.lookup(FN.lookup(ACTIONS.write_saved_plist_back.result.body.combined.resources,
         TRIGGER.crowdstrike_aid), 'stdout') || '')), ['written', 'skipped']) && FN.regex_extract('TRACECAT_SHA256 ([0-9a-f]{64})',
         (FN.lookup(FN.lookup(ACTIONS.read_plist_again.result.body.combined.resources, TRIGGER.crowdstrike_aid), 'stdout')
-        || '')) == FN.lookup(FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('crowdstrike_ir_macos_remove_launchd_plist:'
-        + TRIGGER.crowdstrike_aid + ':' + TRIGGER.plist_path)), 'before'), 'sha256') }}
+        || '')) == FN.lookup(FN.lookup(FN.lookup(TRIGGER.undo_state, ('crowdstrike_ir_macos_remove_launchd_plist:' + TRIGGER.crowdstrike_aid
+        + ':' + TRIGGER.plist_path)), 'before'), 'sha256') }}
     depends_on:
     - read_plist_again
     retry_policy:
@@ -96,12 +107,12 @@ definition:
     mask_output: false
     unsafe_disable_secret_error_withholding: false
   - ref: stop_if_nothing_saved_run_the_remove_action_first
-    description: Fails when aws_response_state holds no saved entry for this plist. Run tc_crowdstrike_macos_remove_launchd_plist
+    description: Fails when undo_state holds no saved entry for this plist. Run tc_crowdstrike_macos_remove_launchd_plist
       first.
     action: core.require
     args:
       conditions:
-      - ${{ FN.lookup((TRIGGER.aws_response_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), ('crowdstrike_ir_macos_remove_launchd_plist:'
+      - ${{ FN.lookup((TRIGGER.undo_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), ('crowdstrike_ir_macos_remove_launchd_plist:'
         + TRIGGER.crowdstrike_aid + ':' + TRIGGER.plist_path)) != None }}
     depends_on: []
     retry_policy:
@@ -123,18 +134,18 @@ definition:
         if [ "$(uname)" != Darwin ]; then echo "TRACECAT_APPLY refused not_macos ;"; echo "TRACECAT_BEFORE refused ;"; echo
         "TRACECAT_AFTER refused ;"; exit 0; fi
 
-        C=$(echo ''${{ FN.to_base64(FN.lookup(FN.lookup(FN.lookup(TRIGGER.aws_response_state, (''crowdstrike_ir_macos_remove_launchd_plist:''
+        C=$(echo ''${{ FN.to_base64(FN.lookup(FN.lookup(FN.lookup(TRIGGER.undo_state, (''crowdstrike_ir_macos_remove_launchd_plist:''
         + TRIGGER.crowdstrike_aid + '':'' + TRIGGER.plist_path)), ''before''), ''content'') || '''') }}'' | /usr/bin/base64
         -D)
 
-        S=$(echo ''${{ FN.to_base64(FN.lookup(FN.lookup(FN.lookup(TRIGGER.aws_response_state, (''crowdstrike_ir_macos_remove_launchd_plist:''
+        S=$(echo ''${{ FN.to_base64(FN.lookup(FN.lookup(FN.lookup(TRIGGER.undo_state, (''crowdstrike_ir_macos_remove_launchd_plist:''
         + TRIGGER.crowdstrike_aid + '':'' + TRIGGER.plist_path)), ''before''), ''sha256'') || '''') }}'' | /usr/bin/base64
         -D)
 
-        M=$(echo ''${{ FN.to_base64(FN.lookup(FN.lookup(FN.lookup(TRIGGER.aws_response_state, (''crowdstrike_ir_macos_remove_launchd_plist:''
+        M=$(echo ''${{ FN.to_base64(FN.lookup(FN.lookup(FN.lookup(TRIGGER.undo_state, (''crowdstrike_ir_macos_remove_launchd_plist:''
         + TRIGGER.crowdstrike_aid + '':'' + TRIGGER.plist_path)), ''before''), ''mode'') || '''') }}'' | /usr/bin/base64 -D)
 
-        O=$(echo ''${{ FN.to_base64(FN.lookup(FN.lookup(FN.lookup(TRIGGER.aws_response_state, (''crowdstrike_ir_macos_remove_launchd_plist:''
+        O=$(echo ''${{ FN.to_base64(FN.lookup(FN.lookup(FN.lookup(TRIGGER.undo_state, (''crowdstrike_ir_macos_remove_launchd_plist:''
         + TRIGGER.crowdstrike_aid + '':'' + TRIGGER.plist_path)), ''before''), ''owner'') || '''') }}'' | /usr/bin/base64
         -D)
 

@@ -2,6 +2,7 @@ version: 1
 type: response_action
 ref: tc_aws_iam_user_remove_managed_policy
 workflow_alias: tc_aws_iam_user_remove_managed_policy
+icon: logo:tools.aws_boto3
 classification:
   defend:
   - D3-UAP
@@ -11,4 +12,4 @@ revert:
     aws_principal_arn: ${{ TRIGGER.aws_principal_arn }}
     aws_region: ${{ TRIGGER.aws_region }}
     policy_arn: ${{ TRIGGER.policy_arn }}
-    aws_response_state: ${{ RUN.result.aws_response_state }}
+    undo_state: ${{ RUN.result.undo_state }}

@@ -2,52 +2,62 @@ type: workflow
 version: 1
 alias: tc_aws_s3_remove_lifecycle_rule_undo
 definition:
-  title: AWS Response — Undo S3 Remove Lifecycle Rule
-  description: 'Undo for AWS Response — S3 Remove Lifecycle Rule. Puts the saved lifecycle Rules list from aws_response_state
-    back, which also replaces the placeholder rule aws-ir-no-rules-placeholder, and checks it. Known risk: a rule that changed
-    after the remove is replaced by the saved list. Run it as a case task: the task passes the case ID and the case fields.
-    A failed run shows the failed step on the task.'
+  title: 'Undo: Remove S3 lifecycle rule'
+  description: 'Undo for Remove S3 lifecycle rule. Puts the saved lifecycle Rules list from undo_state back, which also replaces
+    the placeholder rule aws-ir-no-rules-placeholder, and checks it. Known risk: a rule that changed after the remove is replaced
+    by the saved list.'
   entrypoint:
     expects:
       case_id:
-        type: str
-        description: The case of the run. Passed by the case task.
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
         enum: null
         optional: null
+        default: null
       aws_resource_arn:
         type: str
-        description: The bucket ARN, for example arn:aws:s3:::my-bucket. The case task passes the case field aws_resource_arn.
+        description: The bucket ARN, for example arn:aws:s3:::my-bucket.
         enum: null
         optional: null
       aws_region:
         type: str
-        description: AWS region of the bucket. The case task passes the case field aws_region.
+        description: 'AWS region of the bucket. Example: us-east-2.'
         enum: null
         optional: null
       aws_account_id:
         type: str
-        description: AWS account that owns the bucket. It is sent as ExpectedBucketOwner, so AWS rejects a bucket of another
-          account before any change. The case task passes the case field aws_account_id.
-        enum: null
-        optional: null
-      aws_response_state:
-        type: dict[str, Any]
-        description: 'The state that the action saved. Revert mapping: RUN.result.aws_response_state.'
+        description: 'AWS account that owns the bucket. It is sent as ExpectedBucketOwner, so AWS rejects a bucket of another
+          account before any change. Example: 123456789012.'
         enum: null
         optional: null
       task_id:
         type: str | None
-        description: Added by the case task. Not used.
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
         enum: null
         optional: null
         default: null
+      undo_state:
+        type: dict[str, Any]
+        description: What the action run saved for this undo. Revert fills it from the result of that run. After a failed
+          action run, paste the result of its step save_lifecycle_rules_for_undo here.
+        enum: null
+        optional: null
+    expects_order:
+    - aws_resource_arn
+    - aws_region
+    - aws_account_id
+    - undo_state
+    - case_id
+    - task_id
   actions:
   - ref: stop_if_nothing_saved_run_remove_lifecycle_rule_first
-    description: Fails when aws_response_state has no entry for this bucket. Run tc_aws_s3_remove_lifecycle_rule first.
+    description: Fails when undo_state has no entry for this bucket. Run tc_aws_s3_remove_lifecycle_rule first.
     action: core.require
     args:
       conditions:
-      - ${{ FN.lookup(TRIGGER.aws_response_state, ('aws_ir_s3_remove_lifecycle_rule:' + FN.regex_extract('^arn:aws[a-z-]*:s3:::([^/]+)$',
+      - ${{ FN.lookup(TRIGGER.undo_state, ('aws_ir_s3_remove_lifecycle_rule:' + FN.regex_extract('^arn:aws[a-z-]*:s3:::([^/]+)$',
         TRIGGER.aws_resource_arn))) != None }}
     depends_on: []
     retry_policy:
@@ -67,7 +77,7 @@ definition:
         Bucket: ${{ FN.regex_extract('^arn:aws[a-z-]*:s3:::([^/]+)$', TRIGGER.aws_resource_arn) }}
         ExpectedBucketOwner: ${{ TRIGGER.aws_account_id }}
         LifecycleConfiguration:
-          Rules: ${{ FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('aws_ir_s3_remove_lifecycle_rule:' + FN.regex_extract('^arn:aws[a-z-]*:s3:::([^/]+)$',
+          Rules: ${{ FN.lookup(FN.lookup(TRIGGER.undo_state, ('aws_ir_s3_remove_lifecycle_rule:' + FN.regex_extract('^arn:aws[a-z-]*:s3:::([^/]+)$',
             TRIGGER.aws_resource_arn))), 'before') }}
       region_name: ${{ TRIGGER.aws_region }}
       service_name: s3
@@ -105,11 +115,10 @@ definition:
     action: core.require
     args:
       conditions:
-      - ${{ FN.is_in(FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('aws_ir_s3_remove_lifecycle_rule:' + FN.regex_extract('^arn:aws[a-z-]*:s3:::([^/]+)$',
+      - ${{ FN.is_in(FN.lookup(FN.lookup(TRIGGER.undo_state, ('aws_ir_s3_remove_lifecycle_rule:' + FN.regex_extract('^arn:aws[a-z-]*:s3:::([^/]+)$',
         TRIGGER.aws_resource_arn))), 'rule_id'), ACTIONS.read_bucket_rules_again.result.Rules[*].ID) }}
-      - ${{ FN.length(ACTIONS.read_bucket_rules_again.result.Rules) == FN.length(FN.lookup(FN.lookup(TRIGGER.aws_response_state,
-        ('aws_ir_s3_remove_lifecycle_rule:' + FN.regex_extract('^arn:aws[a-z-]*:s3:::([^/]+)$', TRIGGER.aws_resource_arn))),
-        'before')) }}
+      - ${{ FN.length(ACTIONS.read_bucket_rules_again.result.Rules) == FN.length(FN.lookup(FN.lookup(TRIGGER.undo_state, ('aws_ir_s3_remove_lifecycle_rule:'
+        + FN.regex_extract('^arn:aws[a-z-]*:s3:::([^/]+)$', TRIGGER.aws_resource_arn))), 'before')) }}
     depends_on:
     - read_bucket_rules_again
     retry_policy:
@@ -125,5 +134,5 @@ definition:
   triggers: []
   returns:
     after: ${{ ACTIONS.read_bucket_rules_again.result.Rules }}
-    before: ${{ FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('aws_ir_s3_remove_lifecycle_rule:' + FN.regex_extract('^arn:aws[a-z-]*:s3:::([^/]+)$',
+    before: ${{ FN.lookup(FN.lookup(TRIGGER.undo_state, ('aws_ir_s3_remove_lifecycle_rule:' + FN.regex_extract('^arn:aws[a-z-]*:s3:::([^/]+)$',
       TRIGGER.aws_resource_arn))), 'before') }}

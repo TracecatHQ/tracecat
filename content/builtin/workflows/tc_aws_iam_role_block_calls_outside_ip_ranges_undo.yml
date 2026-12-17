@@ -2,33 +2,40 @@ type: workflow
 version: 1
 alias: tc_aws_iam_role_block_calls_outside_ip_ranges_undo
 definition:
-  title: AWS Response — Undo IAM Role Block Calls Outside IP Ranges
-  description: 'Undo for AWS Response — IAM Role Block Calls Outside IP Ranges. Removes the inline policy AwsIrRestrictRoleSourceIp
-    and confirms that it is gone. Needs no saved state. Fails with no change when the role does not have the policy. Run it
-    as a case task: the task passes the case ID and the case fields. A failed run shows the failed step on the task.'
+  title: 'Undo: Limit IAM role to IP ranges'
+  description: Undo for Limit IAM role to IP ranges. Removes the inline policy AwsIrRestrictRoleSourceIp and confirms that
+    it is gone. Needs no saved state. Fails with no change when the role does not have the policy.
   entrypoint:
     expects:
       case_id:
-        type: str
-        description: The case of the run. Passed by the case task.
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
         enum: null
         optional: null
+        default: null
       aws_principal_arn:
         type: str
-        description: The IAM role ARN or an assumed-role ARN. The case task passes the case field aws_principal_arn.
+        description: 'The IAM role ARN or an assumed-role ARN. Example: arn:aws:iam::123456789012:role/app-role.'
         enum: null
         optional: null
       aws_region:
         type: str
-        description: AWS region of the API client. IAM is global. The case task passes the case field aws_region.
+        description: 'AWS region of the API client. IAM is global. Example: us-east-2.'
         enum: null
         optional: null
       task_id:
         type: str | None
-        description: Added by the case task. Not used.
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
         enum: null
         optional: null
         default: null
+    expects_order:
+    - aws_principal_arn
+    - aws_region
+    - case_id
+    - task_id
   actions:
   - ref: read_deny_policy
     description: Reads AwsIrRestrictRoleSourceIp. Fails with NoSuchEntity when the role does not have it, so there is nothing

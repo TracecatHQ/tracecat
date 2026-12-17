@@ -2,6 +2,7 @@ version: 1
 type: response_action
 ref: tc_aws_agentcore_runtime_delete_endpoint
 workflow_alias: tc_aws_agentcore_runtime_delete_endpoint
+icon: logo:tools.aws_boto3
 classification:
   defend:
   - D3-OE

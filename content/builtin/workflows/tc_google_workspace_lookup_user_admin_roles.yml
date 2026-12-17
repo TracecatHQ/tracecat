@@ -2,29 +2,35 @@ type: workflow
 version: 1
 alias: tc_google_workspace_lookup_user_admin_roles
 definition:
-  title: Google Workspace Lookup — User Admin Roles
-  description: 'Lookup only. Changes nothing. Look up the admin role assignments of one Google Workspace user (gws_user_email),
-    direct and through a group: the role ID, the scope (the customer or one organisational unit) and the assignment ID of
-    each. role_assignments is None when the user has no admin role. Read only: it makes no change and writes nothing to the
-    case. A failed run stops at the failed step.'
+  title: Get Google admin roles
+  description: 'Look up the admin role assignments of one Google Workspace user (gws_user_email), direct and through a group:
+    the role ID, the scope (the customer or one organisational unit) and the assignment ID of each. role_assignments is None
+    when the user has no admin role. Read only: it changes nothing.'
   entrypoint:
     expects:
       case_id:
-        type: str
-        description: The case. The case task passes it in.
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
         enum: null
         optional: null
+        default: null
       gws_user_email:
         type: str
-        description: The case field gws_user_email. The primary email address of the Google Workspace user.
+        description: 'The primary email address of the Google Workspace user. Example: user@example.com.'
         enum: null
         optional: null
       task_id:
         type: str | None
-        description: Added by run_case_task. Not used.
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
         enum: null
         optional: null
         default: null
+    expects_order:
+    - gws_user_email
+    - case_id
+    - task_id
   actions:
   - ref: check_the_lookup_worked
     description: Fails the run when Google returns no role assignment list.

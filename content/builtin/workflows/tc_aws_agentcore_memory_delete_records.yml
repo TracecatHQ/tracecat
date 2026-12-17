@@ -2,39 +2,48 @@ type: workflow
 version: 1
 alias: tc_aws_agentcore_memory_delete_records
 definition:
-  title: AWS Response — AgentCore Memory Delete Records
+  title: Delete AgentCore memory records
   description: 'Delete the named records of one AgentCore memory with one batch_delete_memory_records call. One-way: there
     is no undo. Named record IDs only: there is no "all" option and no wildcard. Before the delete, a case comment saves the
-    full content of each record as JSON, so a person can recreate it. Run it as a case task: the task passes the case ID and
-    the case fields. A failed run shows the failed step on the task. D3FEND D3-OE.'
+    full content of each record as JSON, so a person can recreate it.'
   entrypoint:
     expects:
       case_id:
         type: str
-        description: The case of the run. Passed by the case task.
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. The run saves the configuration as a comment on this case before the
+          delete.
         enum: null
         optional: null
       aws_region:
         type: str
-        description: AWS region of the API calls. The case task passes the case field aws_region.
+        description: 'AWS region of the API calls. Example: us-east-2.'
         enum: null
         optional: null
       aws_resource_arn:
         type: str
-        description: The AgentCore memory ARN. The case task passes the case field aws_resource_arn.
+        description: 'The AgentCore memory ARN. Example: arn:aws:bedrock-agentcore:us-east-2:123456789012:memory/my-memory-abc123.'
         enum: null
         optional: null
       record_ids:
         type: list[str]
-        description: The memory record IDs to delete (mem-...). 1 to 100 IDs. There is no "all" option and no wildcard.
+        description: 'The memory record IDs to delete (mem-...). 1 to 100 IDs. There is no "all" option and no wildcard. Example:
+          ["mem-0123456789abcdef"].'
         enum: null
         optional: null
       task_id:
         type: str | None
-        description: Added by the case task. Not used.
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
         enum: null
         optional: null
         default: null
+    expects_order:
+    - aws_resource_arn
+    - aws_region
+    - record_ids
+    - case_id
+    - task_id
   actions:
   - ref: read_each_named_memory_record
     description: 'Reads each named record before the delete. A missing record ID fails the run before any delete, so a second

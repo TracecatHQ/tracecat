@@ -2,10 +2,10 @@ type: workflow
 version: 1
 alias: tc_runreveal_lookup_logs_domain_or_url
 definition:
-  title: RunReveal Lookup — Logs Domain or URL
-  description: Lookup only. Changes nothing. Searches the raw events of every RunReveal log source for one domain or URL,
-    as text. Returns one row for each source, event and actor, with the event count and the first and last time seen. Zero
-    rows means RunReveal has no matching event in the window. A failed run shows the failed step on the task.
+  title: Find domain in RunReveal logs
+  description: 'Searches the raw events of every RunReveal log source for one domain or URL, as text. Returns one row for
+    each source, event and actor, with the event count and the first and last time seen. Zero rows means RunReveal has no
+    matching event in the window. Read only: it changes nothing.'
   entrypoint:
     expects:
       domain_or_url:
@@ -16,22 +16,29 @@ definition:
         optional: null
       days:
         type: int
-        description: How many days back to search. Default 7.
+        description: 'How many days back to search. Default 7. Example: 7.'
         enum: null
         optional: null
         default: 7
       case_id:
         type: str | None
-        description: Added by the case task. Not used.
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
         enum: null
         optional: null
         default: null
       task_id:
         type: str | None
-        description: Added by the case task. Not used.
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
         enum: null
         optional: null
         default: null
+    expects_order:
+    - domain_or_url
+    - days
+    - case_id
+    - task_id
   actions:
   - ref: look_up_domain_or_url_in_logs
     description: Queries the RunReveal Logs API (no RunReveal integration action exists). Matches the text in rawLog of the

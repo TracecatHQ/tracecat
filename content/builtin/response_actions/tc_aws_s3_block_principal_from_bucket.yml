@@ -2,6 +2,7 @@ version: 1
 type: response_action
 ref: tc_aws_s3_block_principal_from_bucket
 workflow_alias: tc_aws_s3_block_principal_from_bucket
+icon: logo:tools.aws_boto3
 classification:
   defend:
   - D3-RFAM

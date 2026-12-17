@@ -2,52 +2,59 @@ type: workflow
 version: 1
 alias: tc_aws_iam_user_remove_from_group_undo
 definition:
-  title: AWS Response — Undo IAM User Remove from Group
-  description: 'Undo for AWS Response — IAM User Remove from Group. Adds the user back to the group saved in aws_response_state
-    and checks it. Run it as a case task: the task passes the case ID and the case fields. A failed run shows the failed step
-    on the task.'
+  title: 'Undo: Remove IAM user from group'
+  description: Undo for Remove IAM user from group. Adds the user back to the group saved in undo_state and checks it.
   entrypoint:
     expects:
       case_id:
-        type: str
-        description: The case of the run. Passed by the case task.
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
         enum: null
         optional: null
+        default: null
       aws_principal_arn:
         type: str
-        description: The IAM user ARN, for example arn:aws:iam::<account-id>:user/path/name. The case task passes the case
-          field aws_principal_arn.
+        description: The IAM user ARN, for example arn:aws:iam::123456789012:user/path/name.
         enum: null
         optional: null
       aws_region:
         type: str
-        description: AWS region of the API calls (IAM is global). The case task passes the case field aws_region.
+        description: 'AWS region of the API calls (IAM is global). Example: us-east-2.'
         enum: null
         optional: null
       group_name:
         type: str
-        description: The name of the IAM group that the remove run removed the user from. Part of the state key.
-        enum: null
-        optional: null
-      aws_response_state:
-        type: dict[str, Any]
-        description: 'The state that the action saved. Revert mapping: RUN.result.aws_response_state.'
+        description: 'The name of the IAM group that the remove run removed the user from. Example: Developers.'
         enum: null
         optional: null
       task_id:
         type: str | None
-        description: Added by the case task. Not used.
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
         enum: null
         optional: null
         default: null
+      undo_state:
+        type: dict[str, Any]
+        description: What the action run saved for this undo. Revert fills it from the result of that run. After a failed
+          action run, paste the result of its step save_group_for_undo here.
+        enum: null
+        optional: null
+    expects_order:
+    - aws_principal_arn
+    - aws_region
+    - group_name
+    - undo_state
+    - case_id
+    - task_id
   actions:
   - ref: stop_if_nothing_saved_for_group_run_remove_from_group_first
-    description: Fails when aws_response_state has no entry for this user and group. Run tc_aws_iam_user_remove_from_group
-      first.
+    description: Fails when undo_state has no entry for this user and group. Run tc_aws_iam_user_remove_from_group first.
     action: core.require
     args:
       conditions:
-      - ${{ FN.lookup(TRIGGER.aws_response_state, ('aws_ir_iam_user_remove_from_group:' + FN.regex_extract(':user/(?:[^/]+/)*([^/]+)',
+      - ${{ FN.lookup(TRIGGER.undo_state, ('aws_ir_iam_user_remove_from_group:' + FN.regex_extract(':user/(?:[^/]+/)*([^/]+)',
         TRIGGER.aws_principal_arn) + '/' + TRIGGER.group_name)) != None }}
     depends_on: []
     retry_policy:
@@ -82,7 +89,7 @@ definition:
     args:
       method_name: add_user_to_group
       params:
-        GroupName: ${{ FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('aws_ir_iam_user_remove_from_group:' + FN.regex_extract(':user/(?:[^/]+/)*([^/]+)',
+        GroupName: ${{ FN.lookup(FN.lookup(TRIGGER.undo_state, ('aws_ir_iam_user_remove_from_group:' + FN.regex_extract(':user/(?:[^/]+/)*([^/]+)',
           TRIGGER.aws_principal_arn) + '/' + TRIGGER.group_name)), 'before') }}
         UserName: ${{ FN.regex_extract(':user/(?:[^/]+/)*([^/]+)', TRIGGER.aws_principal_arn) }}
       region_name: ${{ TRIGGER.aws_region }}
@@ -119,7 +126,7 @@ definition:
     action: core.require
     args:
       conditions:
-      - ${{ FN.is_in(FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('aws_ir_iam_user_remove_from_group:' + FN.regex_extract(':user/(?:[^/]+/)*([^/]+)',
+      - ${{ FN.is_in(FN.lookup(FN.lookup(TRIGGER.undo_state, ('aws_ir_iam_user_remove_from_group:' + FN.regex_extract(':user/(?:[^/]+/)*([^/]+)',
         TRIGGER.aws_principal_arn) + '/' + TRIGGER.group_name)), 'before'), ACTIONS.read_groups_of_user_again.result.Groups[*].GroupName)
         }}
     depends_on:

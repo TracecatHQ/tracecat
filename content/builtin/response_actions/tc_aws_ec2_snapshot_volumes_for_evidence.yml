@@ -2,3 +2,4 @@ version: 1
 type: response_action
 ref: tc_aws_ec2_snapshot_volumes_for_evidence
 workflow_alias: tc_aws_ec2_snapshot_volumes_for_evidence
+icon: logo:tools.aws_boto3

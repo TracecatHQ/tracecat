@@ -2,20 +2,22 @@ type: workflow
 version: 1
 alias: tc_crowdstrike_lookup_ioc_hosts_that_saw_it
 definition:
-  title: Endpoint Lookup — Falcon IOC Hosts That Saw It
-  description: 'Lookup only. Changes nothing. Find the Falcon hosts that observed one indicator (ioc_type and ioc_value):
-    a SHA-256 or MD5 hash, a domain, or an IP address. Returns the host IDs (AIDs) and the count. A count of 0 means that
-    no host observed it. Read only: it makes no change and writes nothing to the case. A failed run stops at the failed step.'
+  title: Find Falcon hosts that saw IOC
+  description: 'Find the Falcon hosts that observed one indicator (ioc_type and ioc_value): a SHA-256 or MD5 hash, a domain,
+    or an IP address. Returns the host IDs (AIDs) and the count. A count of 0 means that no host observed it. Read only: it
+    changes nothing.'
   entrypoint:
     expects:
       case_id:
-        type: str
-        description: The case. The case task passes it in.
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
         enum: null
         optional: null
+        default: null
       ioc_type:
         type: str
-        description: 'The indicator type: sha256, md5, domain, ipv4 or ipv6.'
+        description: 'The indicator type: sha256, md5, domain, ipv4 or ipv6. Example: sha256.'
         enum:
         - sha256
         - md5
@@ -25,15 +27,21 @@ definition:
         optional: null
       ioc_value:
         type: str
-        description: The indicator, for example example.com or 8.8.8.8.
+        description: The indicator, for example example.com or 203.0.113.7.
         enum: null
         optional: null
       task_id:
         type: str | None
-        description: Added by run_case_task. Not used.
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
         enum: null
         optional: null
         default: null
+    expects_order:
+    - ioc_type
+    - ioc_value
+    - case_id
+    - task_id
   actions:
   - ref: look_up_hosts_for_ioc
     description: Gets the IDs of the Falcon hosts that observed the indicator. Falcon answers HTTP 404 when no host observed

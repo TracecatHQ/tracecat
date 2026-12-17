@@ -2,3 +2,4 @@ version: 1
 type: response_action
 ref: tc_okta_lookup_user_details
 workflow_alias: tc_okta_lookup_user_details
+icon: logo:tools.okta

@@ -2,47 +2,57 @@ type: workflow
 version: 1
 alias: tc_okta_network_zone_block_ip_undo
 definition:
-  title: Okta Response — Undo Network Zone Block IP
-  description: Undo for Okta Response — Network Zone Block IP. Removes only this IP range from the zone and keeps every other
-    address. Runs only when the block action added the range (a saved entry exists), so a range that was blocked before stays
-    blocked. Safe to run twice.
+  title: 'Undo: Block IP in Okta network zone'
+  description: Undo for Block IP in Okta network zone. Removes only this IP range from the zone and keeps every other address.
+    Runs only when the block action added the range (a saved entry exists), so a range that was blocked before stays blocked.
+    Safe to run twice.
   entrypoint:
     expects:
       case_id:
-        type: str
-        description: The case. The case task passes it in.
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
         enum: null
         optional: null
+        default: null
       okta_zone_id:
         type: str
-        description: The zone ID that the block action used.
+        description: 'The zone ID that the block action used. Example: nzo1abcd2EFGH3ijk4l5.'
         enum: null
         optional: null
       ip_cidr:
         type: str
-        description: The IP range that the block action used.
+        description: 'The IP range that the block action used. Example: 203.0.113.50/32.'
         enum: null
         optional: null
-      aws_response_state:
-        type: dict[str, any] | None
-        description: 'The state that the action saved. Revert mapping: RUN.result.aws_response_state.'
-        enum: null
-        optional: null
-        default: null
       task_id:
         type: str | None
-        description: Added by run_case_task. Not used.
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
         enum: null
         optional: null
         default: null
+      undo_state:
+        type: dict[str, any] | None
+        description: What the action run saved for this undo. Revert fills it from the result of that run. After a failed
+          action run, paste the result of its step save_zone_addresses_for_undo here.
+        enum: null
+        optional: null
+        default: null
+    expects_order:
+    - okta_zone_id
+    - ip_cidr
+    - undo_state
+    - case_id
+    - task_id
   actions:
   - ref: stop_if_nothing_saved_run_the_block_action_first
-    description: Fails when aws_response_state holds no saved entry for this zone and range. The block action saves an entry
-      only when it adds the range.
+    description: Fails when undo_state holds no saved entry for this zone and range. The block action saves an entry only
+      when it adds the range.
     action: core.require
     args:
       conditions:
-      - ${{ FN.lookup((TRIGGER.aws_response_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), ('okta_ir_network_zone_block_ip:'
+      - ${{ FN.lookup((TRIGGER.undo_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), ('okta_ir_network_zone_block_ip:'
         + TRIGGER.okta_zone_id + ':' + TRIGGER.ip_cidr)) != None }}
     depends_on: []
     retry_policy:

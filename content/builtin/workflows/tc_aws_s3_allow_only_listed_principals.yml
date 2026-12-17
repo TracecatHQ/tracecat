@@ -2,46 +2,55 @@ type: workflow
 version: 1
 alias: tc_aws_s3_allow_only_listed_principals
 definition:
-  title: AWS Response — S3 Allow Only Listed Principals
+  title: Limit S3 bucket to principals
   description: 'Merges one deny statement (Sid AwsIrLockdown) into the bucket policy. It denies every S3 action except the
-    bucket policy actions to each principal not in allowed_principal_arns. Run it as a case task: the task passes the case
-    ID and the case fields. A failed run shows the failed step on the task. Undo with AWS Response — Undo S3 Bucket Block,
-    which removes only that statement from the live policy. Saves no state on the case. D3FEND D3-RFAM.'
+    bucket policy actions to each principal not in allowed_principal_arns. Revert runs Undo: S3 bucket policy block, which
+    removes only that statement from the live policy.'
   entrypoint:
     expects:
       case_id:
-        type: str
-        description: The case of the run. Passed by the case task.
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
         enum: null
         optional: null
+        default: null
       aws_resource_arn:
         type: str
-        description: The bucket ARN, for example arn:aws:s3:::my-bucket. The case task passes the case field aws_resource_arn.
+        description: The bucket ARN, for example arn:aws:s3:::my-bucket.
         enum: null
         optional: null
       aws_region:
         type: str
-        description: AWS region of the bucket. The case task passes the case field aws_region.
+        description: 'AWS region of the bucket. Example: us-east-2.'
         enum: null
         optional: null
       aws_account_id:
         type: str
-        description: AWS account that owns the bucket. It is sent as ExpectedBucketOwner, so AWS rejects a bucket of another
-          account before any change. The case task passes the case field aws_account_id.
+        description: 'AWS account that owns the bucket. It is sent as ExpectedBucketOwner, so AWS rejects a bucket of another
+          account before any change. Example: 123456789012.'
         enum: null
         optional: null
       allowed_principal_arns:
         type: list[str]
-        description: IAM principal ARNs that keep access. Wildcards are allowed (ArnNotLike). Add each IR role that must still
-          read or write objects.
+        description: 'IAM principal ARNs that keep access. Wildcards are allowed (ArnNotLike). Add each IR role that must
+          still read or write objects. Example: ["arn:aws:iam::123456789012:role/ir-responder"].'
         enum: null
         optional: null
       task_id:
         type: str | None
-        description: Added by the case task. Not used.
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
         enum: null
         optional: null
         default: null
+    expects_order:
+    - aws_resource_arn
+    - aws_region
+    - aws_account_id
+    - allowed_principal_arns
+    - case_id
+    - task_id
   actions:
   - ref: stop_if_no_allowed_principals_list_the_roles_that_keep_access
     description: Fails when allowed_principal_arns is empty. An empty list would deny every principal.

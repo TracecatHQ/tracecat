@@ -2,6 +2,7 @@ version: 1
 type: response_action
 ref: tc_aws_iam_role_allow_only_one_assumer
 workflow_alias: tc_aws_iam_role_allow_only_one_assumer
+icon: logo:tools.aws_boto3
 classification:
   defend:
   - D3-UAP
@@ -10,4 +11,4 @@ revert:
   args:
     aws_principal_arn: ${{ TRIGGER.aws_principal_arn }}
     aws_region: ${{ TRIGGER.aws_region }}
-    aws_response_state: ${{ RUN.result.aws_response_state }}
+    undo_state: ${{ RUN.result.undo_state }}

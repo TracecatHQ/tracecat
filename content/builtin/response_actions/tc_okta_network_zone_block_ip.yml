@@ -2,6 +2,7 @@ version: 1
 type: response_action
 ref: tc_okta_network_zone_block_ip
 workflow_alias: tc_okta_network_zone_block_ip
+icon: logo:tools.okta
 classification:
   defend:
   - D3-ITF
@@ -10,4 +11,4 @@ revert:
   args:
     okta_zone_id: ${{ TRIGGER.okta_zone_id }}
     ip_cidr: ${{ TRIGGER.ip_cidr }}
-    aws_response_state: ${{ RUN.result.aws_response_state }}
+    undo_state: ${{ RUN.result.undo_state }}

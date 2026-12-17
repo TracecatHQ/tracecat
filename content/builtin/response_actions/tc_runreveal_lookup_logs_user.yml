@@ -2,3 +2,4 @@ version: 1
 type: response_action
 ref: tc_runreveal_lookup_logs_user
 workflow_alias: tc_runreveal_lookup_logs_user
+icon: logo:tools.runreveal

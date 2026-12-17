@@ -2,41 +2,50 @@ type: workflow
 version: 1
 alias: tc_okta_app_deactivate_undo
 definition:
-  title: Okta Response — Undo App Deactivate
-  description: Undo for Okta Response — App Deactivate. Reads the saved status from the aws_response_state input. Activates
-    the app again only when it was active before the action. Safe to run twice.
+  title: 'Undo: Deactivate Okta app'
+  description: Undo for Deactivate Okta app. Reads the saved status from the undo_state input. Activates the app again only
+    when it was active before the action. Safe to run twice.
   entrypoint:
     expects:
       case_id:
-        type: str
-        description: The case. The case task passes it in.
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
         enum: null
         optional: null
+        default: null
       app_id:
         type: str
         description: The Okta app ID, for example 0oa1abcd2EFGH3ijk4l5.
         enum: null
         optional: null
-      aws_response_state:
-        type: dict[str, any] | None
-        description: 'The state that the action saved. Revert mapping: RUN.result.aws_response_state.'
-        enum: null
-        optional: null
-        default: null
       task_id:
         type: str | None
-        description: Added by run_case_task. Not used.
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
         enum: null
         optional: null
         default: null
+      undo_state:
+        type: dict[str, any] | None
+        description: What the action run saved for this undo. Revert fills it from the result of that run. After a failed
+          action run, paste the result of its step save_app_status_for_undo here.
+        enum: null
+        optional: null
+        default: null
+    expects_order:
+    - app_id
+    - undo_state
+    - case_id
+    - task_id
   actions:
   - ref: stop_if_nothing_saved_run_the_deactivate_action_first
-    description: Fails when aws_response_state holds no saved entry for this app. Run tc_okta_app_deactivate first.
+    description: Fails when undo_state holds no saved entry for this app. Run tc_okta_app_deactivate first.
     action: core.require
     args:
       conditions:
-      - ${{ FN.lookup((TRIGGER.aws_response_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), ('okta_ir_app_deactivate:'
-        + TRIGGER.app_id)) != None }}
+      - ${{ FN.lookup((TRIGGER.undo_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), ('okta_ir_app_deactivate:' + TRIGGER.app_id))
+        != None }}
     depends_on: []
     retry_policy:
       max_attempts: 1
@@ -66,7 +75,7 @@ definition:
       app_id: ${{ var.object_id }}
     depends_on:
     - read_app
-    for_each: ${{ for var.object_id in ([TRIGGER.app_id] if (ACTIONS.read_app.result.status == 'INACTIVE' && FN.lookup(FN.lookup(FN.lookup(TRIGGER.aws_response_state,
+    for_each: ${{ for var.object_id in ([TRIGGER.app_id] if (ACTIONS.read_app.result.status == 'INACTIVE' && FN.lookup(FN.lookup(FN.lookup(TRIGGER.undo_state,
       ('okta_ir_app_deactivate:' + TRIGGER.app_id)), 'before'), 'status') == 'ACTIVE') else FN.range(0, 0)) }}
     retry_policy:
       max_attempts: 1
@@ -94,7 +103,7 @@ definition:
     action: core.require
     args:
       conditions:
-      - ${{ ACTIONS.read_app_again.result.status == FN.lookup(FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('okta_ir_app_deactivate:'
+      - ${{ ACTIONS.read_app_again.result.status == FN.lookup(FN.lookup(FN.lookup(TRIGGER.undo_state, ('okta_ir_app_deactivate:'
         + TRIGGER.app_id)), 'before'), 'status') }}
     depends_on:
     - read_app_again
@@ -111,6 +120,6 @@ definition:
   triggers: []
   returns:
     after: ${{ ACTIONS.read_app_again.result.status }}
-    saved: ${{ FN.lookup(FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('okta_ir_app_deactivate:' + TRIGGER.app_id)), 'before'),
+    saved: ${{ FN.lookup(FN.lookup(FN.lookup(TRIGGER.undo_state, ('okta_ir_app_deactivate:' + TRIGGER.app_id)), 'before'),
       'status') }}
     app_id: ${{ TRIGGER.app_id }}

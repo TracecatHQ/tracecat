@@ -2,41 +2,43 @@ type: workflow
 version: 1
 alias: tc_crowdstrike_macos_remove_launchd_plist
 definition:
-  title: Endpoint Response — Falcon macOS Remove Launchd Plist
+  title: Remove launchd plist via Falcon
   description: 'Deletes the plist file only. It does not unload the job: a running process keeps running (use the kill action).
-    The undo writes the saved file back; launchd loads it at the next login or start. Returns the plist as aws_response_state,
-    for the undo. Undo: Endpoint Response — Undo Falcon macOS Remove Launchd Plist, set as Revert. A failed run stops at the
-    failed step. D3FEND D3-FEV. If the run fails after the change, Revert is not offered: copy the result of the step save_plist_for_undo
-    from the failed run and run Endpoint Response — Undo Falcon macOS Remove Launchd Plist with it as aws_response_state.'
+    The undo writes the saved file back; launchd loads it at the next login or start. Revert runs Undo: Remove launchd plist
+    via Falcon. If the run fails after the change, the case offers no Revert: run Undo: Remove launchd plist via Falcon by
+    hand, with the result of the step save_plist_for_undo from the failed run as undo_state.'
   entrypoint:
     expects:
       case_id:
-        type: str
-        description: The case. The case task passes it in.
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
         enum: null
         optional: null
+        default: null
       crowdstrike_aid:
         type: str
-        description: The case field crowdstrike_aid. The Falcon host ID (AID), 32 hex characters.
+        description: The Falcon host ID (AID), 32 hex characters, for example 0123456789abcdef0123456789abcdef.
         enum: null
         optional: null
       plist_path:
         type: str
-        description: 'The full path of the plist: /Library/LaunchAgents/*.plist, /Library/LaunchDaemons/*.plist or /Users/<user>/Library/LaunchAgents/*.plist.'
+        description: 'The full path of the plist: /Library/LaunchAgents/*.plist, /Library/LaunchDaemons/*.plist or /Users/<user>/Library/LaunchAgents/*.plist.
+          Example: /Library/LaunchAgents/com.example.updater.plist.'
         enum: null
         optional: null
-      aws_response_state:
-        type: dict[str, any] | None
-        description: Optional. An earlier aws_response_state to keep. The run returns it with this run's entry added, as aws_response_state.
-        enum: null
-        optional: null
-        default: null
       task_id:
         type: str | None
-        description: Added by run_case_task. Not used.
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
         enum: null
         optional: null
         default: null
+    expects_order:
+    - crowdstrike_aid
+    - plist_path
+    - case_id
+    - task_id
   actions:
   - ref: open_rtr_session_on_host
     description: Opens a Real Time Response session on the host. Does not queue for an offline host.
@@ -92,19 +94,19 @@ definition:
     mask_output: false
     unsafe_disable_secret_error_withholding: false
   - ref: save_plist_for_undo
-    description: Builds the state that the undo needs. The run returns it as aws_response_state. When it is already gone (a
-      second run), keeps the saved entry. Keeps the other entries.
+    description: Builds the state that the undo needs. The run returns it as undo_state. When it is already gone (a second
+      run), keeps the saved entry. Keeps the other entries.
     action: core.transform.reshape
     args:
-      value: ${{ FN.merge([(TRIGGER.aws_response_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), (FN.zip_map([('crowdstrike_ir_macos_remove_launchd_plist:'
-        + TRIGGER.crowdstrike_aid + ':' + TRIGGER.plist_path)], [FN.zip_map(['before', 'time'], [FN.zip_map(['sha256', 'mode',
-        'owner', 'content'], [FN.regex_extract('TRACECAT_SHA256 ([0-9a-f]{64})', (FN.lookup(FN.lookup(ACTIONS.read_plist.result.body.combined.resources,
-        TRIGGER.crowdstrike_aid), 'stdout') || '')), FN.regex_extract('TRACECAT_MODE ([0-7]{3,4})', (FN.lookup(FN.lookup(ACTIONS.read_plist.result.body.combined.resources,
+      value: ${{ (FN.zip_map([('crowdstrike_ir_macos_remove_launchd_plist:' + TRIGGER.crowdstrike_aid + ':' + TRIGGER.plist_path)],
+        [FN.zip_map(['before', 'time'], [FN.zip_map(['sha256', 'mode', 'owner', 'content'], [FN.regex_extract('TRACECAT_SHA256
+        ([0-9a-f]{64})', (FN.lookup(FN.lookup(ACTIONS.read_plist.result.body.combined.resources, TRIGGER.crowdstrike_aid),
+        'stdout') || '')), FN.regex_extract('TRACECAT_MODE ([0-7]{3,4})', (FN.lookup(FN.lookup(ACTIONS.read_plist.result.body.combined.resources,
         TRIGGER.crowdstrike_aid), 'stdout') || '')), FN.regex_extract('TRACECAT_OWNER ([0-9]+:[0-9]+)', (FN.lookup(FN.lookup(ACTIONS.read_plist.result.body.combined.resources,
         TRIGGER.crowdstrike_aid), 'stdout') || '')), FN.regex_extract('TRACECAT_CONTENT ([A-Za-z0-9+/=]+)', (FN.lookup(FN.lookup(ACTIONS.read_plist.result.body.combined.resources,
         TRIGGER.crowdstrike_aid), 'stdout') || ''))]), FN.to_isoformat(FN.utcnow())])]) if FN.regex_extract('TRACECAT_BEFORE
         ([a-z_]+)', (FN.lookup(FN.lookup(ACTIONS.read_plist.result.body.combined.resources, TRIGGER.crowdstrike_aid), 'stdout')
-        || '')) == 'present' else FN.zip_map(FN.range(0, 0), FN.range(0, 0)))]) }}
+        || '')) == 'present' else FN.zip_map(FN.range(0, 0), FN.range(0, 0))) }}
     depends_on:
     - read_plist
     retry_policy:
@@ -197,4 +199,4 @@ definition:
       }}
     change: ${{ FN.lookup(FN.lookup(ACTIONS.delete_plist.result.body.combined.resources, TRIGGER.crowdstrike_aid), 'stdout')
       }}
-    aws_response_state: ${{ ACTIONS.save_plist_for_undo.result }}
+    undo_state: ${{ ACTIONS.save_plist_for_undo.result }}

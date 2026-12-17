@@ -2,6 +2,7 @@ version: 1
 type: response_action
 ref: tc_github_repo_remove_outside_collaborator
 workflow_alias: tc_github_repo_remove_outside_collaborator
+icon: logo:tools.github
 classification:
   defend:
   - D3-UAP
@@ -11,4 +12,4 @@ revert:
     github_org: ${{ TRIGGER.github_org }}
     github_repo: ${{ TRIGGER.github_repo }}
     github_login: ${{ TRIGGER.github_login }}
-    aws_response_state: ${{ RUN.result.aws_response_state }}
+    undo_state: ${{ RUN.result.undo_state }}

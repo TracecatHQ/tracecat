@@ -81,9 +81,10 @@ def test_released_identities_and_table_columns_are_kept() -> None:
 
 
 def test_response_action_reverts_read_saved_state_from_the_run_result() -> None:
-    """A revert that reads RUN.result.aws_response_state gets it from the target's
+    """A revert that reads RUN.result.undo_state gets it from the target's
     returns, built by a non-case step, and reads only required TRIGGER inputs, so
-    the revert of a completed run never misses a path."""
+    the revert of a completed run never misses a path. The action itself takes no
+    undo_state input: each run saves only its own entry."""
     manifest = load_manifest()
     by_alias = {wf.alias: load_workflow_spec(wf) for wf in manifest.workflows}
     checked = 0
@@ -92,20 +93,19 @@ def test_response_action_reverts_read_saved_state_from_the_run_result() -> None:
         if spec.revert is None or spec.workflow_alias is None:
             continue
         args = spec.revert.args or {}
-        if not any("RUN.result.aws_response_state" in str(v) for v in args.values()):
+        if not any("RUN.result.undo_state" in str(v) for v in args.values()):
             continue
         target = by_alias[spec.workflow_alias].definition
         expects = target.entrypoint.expects or {}
+        assert "undo_state" not in expects, spec.ref
         for value in args.values():
             if not isinstance(value, str) or "${{" not in value:
                 continue
-            if "RUN.result.aws_response_state" in value:
+            if "RUN.result.undo_state" in value:
                 checked += 1
                 returns = cast(dict[str, Any], target.returns)
-                assert "aws_response_state" in returns, spec.ref
-                saved_by = (
-                    returns["aws_response_state"].split("ACTIONS.")[1].split(".")[0]
-                )
+                assert "undo_state" in returns, spec.ref
+                saved_by = returns["undo_state"].split("ACTIONS.")[1].split(".")[0]
                 step = next(a for a in target.actions if a.ref == saved_by)
                 assert step.action == "core.transform.reshape", spec.ref
             elif value.startswith("${{ TRIGGER."):
@@ -141,7 +141,7 @@ def test_second_run_on_a_changed_target_saves_no_undo_entry() -> None:
 
     def state(status: str) -> dict[str, Any]:
         operand = {
-            "TRIGGER": {"okta_user_id": "00u1", "aws_response_state": None},
+            "TRIGGER": {"okta_user_id": "00u1"},
             "ACTIONS": {"read_user_status": {"result": {"status": status}}},
         }
         return cast(dict[str, Any], eval_templated_object(expr, operand=operand))
@@ -168,9 +168,9 @@ def test_revert_refuses_a_run_that_returned_no_saved_state() -> None:
         revert.args,
         call=ResponseActionCallKind.REVERT,
         inputs=inputs,
-        result={"aws_response_state": saved},
+        result={"undo_state": saved},
     )
-    assert payload == {"okta_user_id": "00u1", "aws_response_state": saved}
+    assert payload == {"okta_user_id": "00u1", "undo_state": saved}
     with pytest.raises(TracecatValidationError):
         build_call_inputs(
             revert.args,

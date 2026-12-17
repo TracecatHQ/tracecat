@@ -2,24 +2,26 @@ type: workflow
 version: 1
 alias: tc_github_actions_turn_off_workflow_and_cancel_runs_undo
 definition:
-  title: GitHub Response — Undo Actions Turn Off Workflow and Cancel Runs
-  description: Undo for GitHub Response — Actions Turn Off Workflow and Cancel Runs. Turns the workflow back on when it was
-    on before the action. It does not restart the cancelled runs. Safe to run twice.
+  title: 'Undo: Stop GitHub Actions workflow'
+  description: Undo for Stop GitHub Actions workflow. Turns the workflow back on when it was on before the action. It does
+    not restart the cancelled runs. Safe to run twice.
   entrypoint:
     expects:
       case_id:
-        type: str
-        description: The case. The case task passes it in.
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
         enum: null
         optional: null
+        default: null
       github_org:
         type: str
-        description: The case field github_org. The GitHub organization login, for example my-org.
+        description: The GitHub organization login, for example my-org.
         enum: null
         optional: null
       github_repo:
         type: str
-        description: The case field github_repo. The repository name without the organization, for example my-repo.
+        description: The repository name without the organization, for example my-repo.
         enum: null
         optional: null
       actions_workflow_id:
@@ -28,26 +30,35 @@ definition:
           value.'
         enum: null
         optional: null
-      aws_response_state:
-        type: dict[str, any] | None
-        description: 'The state that the action saved. Revert mapping: RUN.result.aws_response_state.'
-        enum: null
-        optional: null
-        default: null
       task_id:
         type: str | None
-        description: Added by run_case_task. Not used.
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
         enum: null
         optional: null
         default: null
+      undo_state:
+        type: dict[str, any] | None
+        description: What the action run saved for this undo. Revert fills it from the result of that run. After a failed
+          action run, paste the result of its step save_workflow_state_for_undo here.
+        enum: null
+        optional: null
+        default: null
+    expects_order:
+    - github_org
+    - github_repo
+    - actions_workflow_id
+    - undo_state
+    - case_id
+    - task_id
   actions:
   - ref: stop_if_nothing_saved_run_github_ir_actions_workflow_disable_and_cancel_runs_first
-    description: Fails when aws_response_state holds no saved entry for this workflow. The action saves an entry only when
-      it makes a change.
+    description: Fails when undo_state holds no saved entry for this workflow. The action saves an entry only when it makes
+      a change.
     action: core.require
     args:
       conditions:
-      - ${{ FN.lookup((TRIGGER.aws_response_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), ('github_ir_actions_workflow_disable_and_cancel_runs:'
+      - ${{ FN.lookup((TRIGGER.undo_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), ('github_ir_actions_workflow_disable_and_cancel_runs:'
         + TRIGGER.github_org + '/' + TRIGGER.github_repo + ':' + TRIGGER.actions_workflow_id)) != None }}
     depends_on: []
     retry_policy:

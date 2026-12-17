@@ -2,48 +2,47 @@ type: workflow
 version: 1
 alias: tc_aws_ec2_require_imdsv2
 definition:
-  title: AWS Response — EC2 Require IMDSv2
-  description: 'Require IMDSv2 tokens, set hop limit 1 and keep the metadata endpoint enabled on one EC2 instance. Returns
-    the metadata options as aws_response_state, for the undo. Run it as a case task: the task passes the case ID and the case
-    fields. A failed run shows the failed step on the task. Undo: AWS Response — Undo EC2 Require IMDSv2, set as Revert. D3FEND
-    D3-ACH. If the run fails after the change, Revert is not offered: copy the result of the step save_current_metadata_options_for_undo
-    from the failed run and run AWS Response — Undo EC2 Require IMDSv2 with it as aws_response_state.'
+  title: Require IMDSv2 on EC2
+  description: 'Require IMDSv2 tokens, set hop limit 1 and keep the metadata endpoint enabled on one EC2 instance. Revert
+    runs Undo: Require IMDSv2 on EC2. If the run fails after the change, the case offers no Revert: run Undo: Require IMDSv2
+    on EC2 by hand, with the result of the step save_current_metadata_options_for_undo from the failed run as undo_state.'
   entrypoint:
     expects:
       case_id:
-        type: str
-        description: The case of the run. Passed by the case task.
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
         enum: null
         optional: null
+        default: null
       aws_resource_arn:
         type: str
-        description: The EC2 instance ARN, for example arn:aws:ec2:us-east-2:<account-id>:instance/i-0123456789abcdef0. The
-          case task passes the case field aws_resource_arn.
+        description: The EC2 instance ARN, for example arn:aws:ec2:us-east-2:123456789012:instance/i-0123456789abcdef0.
         enum: null
         optional: null
       aws_region:
         type: str
-        description: AWS region of the resource. The case task passes the case field aws_region.
+        description: 'AWS region of the resource. Example: us-east-2.'
         enum: null
         optional: null
       aws_account_id:
         type: str
-        description: AWS account of the resource. The case task passes the case field aws_account_id. The run stops when the
-          resource is in a different account.
+        description: 'AWS account of the resource. The run stops when the resource is in a different account. Example: 123456789012.'
         enum: null
         optional: null
-      aws_response_state:
-        type: dict[str, Any] | None
-        description: Optional. An earlier aws_response_state to keep. The run returns it with this run's entry added, as aws_response_state.
-        enum: null
-        optional: null
-        default: null
       task_id:
         type: str | None
-        description: Added by the case task. Not used.
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
         enum: null
         optional: null
         default: null
+    expects_order:
+    - aws_resource_arn
+    - aws_region
+    - aws_account_id
+    - case_id
+    - task_id
   actions:
   - ref: read_metadata_options
     description: 'Reads the instance: metadata options and owner account.'
@@ -79,22 +78,20 @@ definition:
     mask_output: false
     unsafe_disable_secret_error_withholding: false
   - ref: save_current_metadata_options_for_undo
-    description: Builds the state that the undo needs. The run returns it as aws_response_state. Saves no entry when the target
-      is already in the changed state, so the undo of that run stops and changes nothing.
+    description: Builds the state that the undo needs. The run returns it as undo_state. Saves no entry when the target is
+      already in the changed state, so the undo of that run stops and changes nothing.
     action: core.transform.reshape
     args:
-      value: '${{ FN.merge([(TRIGGER.aws_response_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), FN.zip_map([(''aws_ir_ec2_require_imdsv2:''
-        + FN.regex_extract(''instance/(i-[0-9a-f]+)'', TRIGGER.aws_resource_arn))], [(FN.lookup((TRIGGER.aws_response_state
-        || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), (''aws_ir_ec2_require_imdsv2:'' + FN.regex_extract(''instance/(i-[0-9a-f]+)'',
-        TRIGGER.aws_resource_arn))) if ((ACTIONS.read_metadata_options.result.Reservations[0].Instances[0].MetadataOptions.HttpTokens
-        == ''required'' && ACTIONS.read_metadata_options.result.Reservations[0].Instances[0].MetadataOptions.HttpPutResponseHopLimit
-        == 1 && ACTIONS.read_metadata_options.result.Reservations[0].Instances[0].MetadataOptions.HttpEndpoint == ''enabled''))
+      value: '${{ FN.zip_map([(''aws_ir_ec2_require_imdsv2:'' + FN.regex_extract(''instance/(i-[0-9a-f]+)'', TRIGGER.aws_resource_arn))],
+        [(None if ((ACTIONS.read_metadata_options.result.Reservations[0].Instances[0].MetadataOptions.HttpTokens == ''required''
+        && ACTIONS.read_metadata_options.result.Reservations[0].Instances[0].MetadataOptions.HttpPutResponseHopLimit == 1
+        && ACTIONS.read_metadata_options.result.Reservations[0].Instances[0].MetadataOptions.HttpEndpoint == ''enabled''))
         else FN.zip_map([''before'', ''time''], [{''HttpTokens'': ACTIONS.read_metadata_options.result.Reservations[0].Instances[0].MetadataOptions.HttpTokens,
         ''HttpPutResponseHopLimit'': ACTIONS.read_metadata_options.result.Reservations[0].Instances[0].MetadataOptions.HttpPutResponseHopLimit,
         ''HttpEndpoint'': ACTIONS.read_metadata_options.result.Reservations[0].Instances[0].MetadataOptions.HttpEndpoint,
         ''HttpProtocolIpv6'': ACTIONS.read_metadata_options.result.Reservations[0].Instances[0].MetadataOptions.HttpProtocolIpv6,
         ''InstanceMetadataTags'': ACTIONS.read_metadata_options.result.Reservations[0].Instances[0].MetadataOptions.InstanceMetadataTags},
-        FN.to_isoformat(FN.utcnow())]))])]) }}'
+        FN.to_isoformat(FN.utcnow())]))]) }}'
     depends_on:
     - stop_if_instance_is_in_another_account_fix_the_case_fields
     retry_policy:
@@ -171,4 +168,4 @@ definition:
   returns:
     after: ${{ ACTIONS.read_metadata_options_again.result.Reservations[0].Instances[0].MetadataOptions }}
     before: ${{ ACTIONS.read_metadata_options.result.Reservations[0].Instances[0].MetadataOptions }}
-    aws_response_state: ${{ ACTIONS.save_current_metadata_options_for_undo.result }}
+    undo_state: ${{ ACTIONS.save_current_metadata_options_for_undo.result }}

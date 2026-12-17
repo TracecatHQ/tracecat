@@ -2,57 +2,68 @@ type: workflow
 version: 1
 alias: tc_aws_s3_legal_hold_objects_in_prefix_undo
 definition:
-  title: AWS Response — Undo S3 Legal Hold Objects in Prefix
-  description: 'Undo for AWS Response — S3 Legal Hold Objects in Prefix. Reads the entry in aws_response_state, sets legal
-    hold OFF on each saved version that had no hold or OFF before, and checks it. Older holds stay ON: a saved version with
-    any other earlier status gets ON again, which makes no change. Safe to run twice. Run it as a case task: the task passes
-    the case ID and the case fields. A failed run shows the failed step on the task.'
+  title: 'Undo: Put S3 objects on legal hold'
+  description: 'Undo for Put S3 objects on legal hold. Reads the entry in undo_state, sets legal hold OFF on each saved version
+    that had no hold or OFF before, and checks it. Older holds stay ON: a saved version with any other earlier status gets
+    ON again, which makes no change. Safe to run twice.'
   entrypoint:
     expects:
       case_id:
-        type: str
-        description: The case of the run. Passed by the case task.
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
         enum: null
         optional: null
+        default: null
       aws_resource_arn:
         type: str
-        description: The S3 bucket ARN, for example arn:aws:s3:::my-bucket. The case task passes the case field aws_resource_arn.
+        description: The S3 bucket ARN, for example arn:aws:s3:::my-bucket.
         enum: null
         optional: null
       aws_region:
         type: str
-        description: AWS region of the target. The case task passes the case field aws_region.
+        description: 'AWS region of the target. Example: us-east-2.'
         enum: null
         optional: null
       aws_account_id:
         type: str
-        description: AWS account ID that owns the bucket. The case task passes the case field aws_account_id. Sent as ExpectedBucketOwner.
+        description: 'AWS account ID that owns the bucket. Sent as ExpectedBucketOwner. Example: 123456789012.'
         enum: null
         optional: null
       prefix:
         type: str
-        description: The object key prefix of the hold run.
-        enum: null
-        optional: null
-      aws_response_state:
-        type: dict[str, Any]
-        description: 'The state that the action saved. Revert mapping: RUN.result.aws_response_state.'
+        description: 'The object key prefix of the hold run. Example: reports/2026/.'
         enum: null
         optional: null
       task_id:
         type: str | None
-        description: Added by the case task. Not used.
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
         enum: null
         optional: null
         default: null
+      undo_state:
+        type: dict[str, Any]
+        description: What the action run saved for this undo. Revert fills it from the result of that run. After a failed
+          action run, paste the result of its step save_versions_this_run_held_for_undo here.
+        enum: null
+        optional: null
+    expects_order:
+    - aws_resource_arn
+    - aws_region
+    - aws_account_id
+    - prefix
+    - undo_state
+    - case_id
+    - task_id
   actions:
   - ref: stop_if_nothing_saved_for_prefix_run_legal_hold_first
-    description: Fails with no write when aws_response_state has no entry for this bucket and prefix, or the entry saved no
-      version. Run tc_aws_s3_legal_hold_objects_in_prefix first.
+    description: Fails with no write when undo_state has no entry for this bucket and prefix, or the entry saved no version.
+      Run tc_aws_s3_legal_hold_objects_in_prefix first.
     action: core.require
     args:
       conditions:
-      - ${{ FN.length(FN.lookup((FN.lookup(TRIGGER.aws_response_state, ('aws_ir_s3_legal_hold_objects_in_prefix:' + FN.regex_extract(':s3:::([^/]+)',
+      - ${{ FN.length(FN.lookup((FN.lookup(TRIGGER.undo_state, ('aws_ir_s3_legal_hold_objects_in_prefix:' + FN.regex_extract(':s3:::([^/]+)',
         TRIGGER.aws_resource_arn) + '/' + TRIGGER.prefix)) || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), 'before') || FN.range(0,
         0)) > 0 }}
     depends_on: []
@@ -67,7 +78,7 @@ definition:
     description: One stream for each version that a hold run saved. The canvas stays one line.
     action: core.transform.scatter
     args:
-      collection: ${{ FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('aws_ir_s3_legal_hold_objects_in_prefix:' + FN.regex_extract(':s3:::([^/]+)',
+      collection: ${{ FN.lookup(FN.lookup(TRIGGER.undo_state, ('aws_ir_s3_legal_hold_objects_in_prefix:' + FN.regex_extract(':s3:::([^/]+)',
         TRIGGER.aws_resource_arn) + '/' + TRIGGER.prefix)), 'before') }}
     depends_on:
     - stop_if_nothing_saved_for_prefix_run_legal_hold_first
@@ -162,5 +173,5 @@ definition:
   triggers: []
   returns:
     after: ${{ ACTIONS.collect_release_results.result }}
-    before: ${{ FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('aws_ir_s3_legal_hold_objects_in_prefix:' + FN.regex_extract(':s3:::([^/]+)',
+    before: ${{ FN.lookup(FN.lookup(TRIGGER.undo_state, ('aws_ir_s3_legal_hold_objects_in_prefix:' + FN.regex_extract(':s3:::([^/]+)',
       TRIGGER.aws_resource_arn) + '/' + TRIGGER.prefix)), 'before') }}

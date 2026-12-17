@@ -2,3 +2,4 @@ version: 1
 type: response_action
 ref: tc_socket_lookup_package_check
 workflow_alias: tc_socket_lookup_package_check
+icon: logo:tools.socket

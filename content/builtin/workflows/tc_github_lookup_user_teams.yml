@@ -2,33 +2,41 @@ type: workflow
 version: 1
 alias: tc_github_lookup_user_teams
 definition:
-  title: GitHub Lookup — User Teams
-  description: 'Lookup only. Changes nothing. Look up the teams of one GitHub user (github_login) in one organization (github_org),
-    up to 100: the team slug, the name, the privacy, the user role in the team and the parent team. An empty list means the
-    user is in no team. Read only: it makes no change and writes nothing to the case. A failed run stops at the failed step.'
+  title: List GitHub user teams
+  description: 'Look up the teams of one GitHub user (github_login) in one organization (github_org), up to 100: the team
+    slug, the name, the privacy, the user role in the team and the parent team. An empty list means the user is in no team.
+    Read only: it changes nothing.'
   entrypoint:
     expects:
       case_id:
-        type: str
-        description: The case. The case task passes it in.
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
         enum: null
         optional: null
+        default: null
       github_org:
         type: str
-        description: The case field github_org. The GitHub organization login, for example my-org.
+        description: The GitHub organization login, for example my-org.
         enum: null
         optional: null
       github_login:
         type: str
-        description: The case field github_login. The GitHub user login, for example octocat.
+        description: The GitHub user login, for example octocat.
         enum: null
         optional: null
       task_id:
         type: str | None
-        description: Added by run_case_task. Not used.
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
         enum: null
         optional: null
         default: null
+    expects_order:
+    - github_org
+    - github_login
+    - case_id
+    - task_id
   actions:
   - ref: look_up_teams
     description: Lists the org teams that have the user as a member (GraphQL teams with userLogins). Uses HTTP because the

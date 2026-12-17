@@ -2,49 +2,57 @@ type: workflow
 version: 1
 alias: tc_aws_ec2_stop_instance_undo
 definition:
-  title: AWS Response — Undo EC2 Stop Instance
-  description: 'Undo for AWS Response — EC2 Stop Instance. Starts the instance only when the state saved in aws_response_state
-    is running, and checks it. Safe to run twice. Run it as a case task: the task passes the case ID and the case fields.
-    A failed run shows the failed step on the task.'
+  title: 'Undo: Stop EC2 instance'
+  description: Undo for Stop EC2 instance. Starts the instance only when the state saved in undo_state is running, and checks
+    it. Safe to run twice.
   entrypoint:
     expects:
       case_id:
-        type: str
-        description: The case of the run. Passed by the case task.
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
         enum: null
         optional: null
+        default: null
       aws_resource_arn:
         type: str
-        description: The EC2 instance ARN, for example arn:aws:ec2:us-east-2:<account-id>:instance/i-0123456789abcdef0. The
-          case task passes the case field aws_resource_arn.
+        description: The EC2 instance ARN, for example arn:aws:ec2:us-east-2:123456789012:instance/i-0123456789abcdef0.
         enum: null
         optional: null
       aws_region:
         type: str
-        description: AWS region of the resource. The case task passes the case field aws_region.
-        enum: null
-        optional: null
-      aws_response_state:
-        type: dict[str, Any]
-        description: 'The state that the action saved. Revert mapping: RUN.result.aws_response_state.'
+        description: 'AWS region of the resource. Example: us-east-2.'
         enum: null
         optional: null
       task_id:
         type: str | None
-        description: Added by the case task. Not used.
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
         enum: null
         optional: null
         default: null
+      undo_state:
+        type: dict[str, Any]
+        description: What the action run saved for this undo. Revert fills it from the result of that run. After a failed
+          action run, paste the result of its step save_instance_state_for_undo here.
+        enum: null
+        optional: null
+    expects_order:
+    - aws_resource_arn
+    - aws_region
+    - undo_state
+    - case_id
+    - task_id
   actions:
   - ref: stop_if_nothing_saved_or_instance_was_not_running_before
-    description: Fails when aws_response_state has no entry for this instance (run tc_aws_ec2_stop_instance first), or the
-      saved state is not running. An instance that was not running before stays as it is.
+    description: Fails when undo_state has no entry for this instance (run tc_aws_ec2_stop_instance first), or the saved state
+      is not running. An instance that was not running before stays as it is.
     action: core.require
     args:
       conditions:
-      - ${{ FN.lookup(TRIGGER.aws_response_state, ('aws_ir_ec2_stop_instance:' + FN.regex_extract('instance/(i-[0-9a-f]+)',
-        TRIGGER.aws_resource_arn))) != None }}
-      - ${{ FN.lookup(FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('aws_ir_ec2_stop_instance:' + FN.regex_extract('instance/(i-[0-9a-f]+)',
+      - ${{ FN.lookup(TRIGGER.undo_state, ('aws_ir_ec2_stop_instance:' + FN.regex_extract('instance/(i-[0-9a-f]+)', TRIGGER.aws_resource_arn)))
+        != None }}
+      - ${{ FN.lookup(FN.lookup(FN.lookup(TRIGGER.undo_state, ('aws_ir_ec2_stop_instance:' + FN.regex_extract('instance/(i-[0-9a-f]+)',
         TRIGGER.aws_resource_arn))), 'before'), 'state') == 'running' }}
     depends_on: []
     retry_policy:
@@ -114,5 +122,5 @@ definition:
   triggers: []
   returns:
     after: ${{ ACTIONS.read_instance_state_again.result.Reservations[0].Instances[0].State.Name }}
-    saved: ${{ FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('aws_ir_ec2_stop_instance:' + FN.regex_extract('instance/(i-[0-9a-f]+)',
+    saved: ${{ FN.lookup(FN.lookup(TRIGGER.undo_state, ('aws_ir_ec2_stop_instance:' + FN.regex_extract('instance/(i-[0-9a-f]+)',
       TRIGGER.aws_resource_arn))), 'before') }}

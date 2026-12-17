@@ -2,51 +2,62 @@ type: workflow
 version: 1
 alias: tc_github_repo_remove_outside_collaborator_undo
 definition:
-  title: GitHub Response — Undo Repo Remove Outside Collaborator
-  description: Undo for GitHub Response — Repo Remove Outside Collaborator. Invites the user back to the repo with the saved
-    role. The user must accept the invitation. Safe to run twice.
+  title: 'Undo: Remove GitHub collaborator'
+  description: Undo for Remove GitHub collaborator. Invites the user back to the repo with the saved role. The user must accept
+    the invitation. Safe to run twice.
   entrypoint:
     expects:
       case_id:
-        type: str
-        description: The case. The case task passes it in.
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
         enum: null
         optional: null
+        default: null
       github_org:
         type: str
-        description: The case field github_org. The GitHub organization login, for example my-org.
+        description: The GitHub organization login, for example my-org.
         enum: null
         optional: null
       github_repo:
         type: str
-        description: The case field github_repo. The repository name without the organization, for example my-repo.
+        description: The repository name without the organization, for example my-repo.
         enum: null
         optional: null
       github_login:
         type: str
-        description: The case field github_login. The GitHub login of the removed collaborator.
+        description: 'The GitHub login of the removed collaborator. Example: octocat.'
         enum: null
         optional: null
-      aws_response_state:
-        type: dict[str, any] | None
-        description: 'The state that the action saved. Revert mapping: RUN.result.aws_response_state.'
-        enum: null
-        optional: null
-        default: null
       task_id:
         type: str | None
-        description: Added by run_case_task. Not used.
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
         enum: null
         optional: null
         default: null
+      undo_state:
+        type: dict[str, any] | None
+        description: What the action run saved for this undo. Revert fills it from the result of that run. After a failed
+          action run, paste the result of its step save_role_for_undo here.
+        enum: null
+        optional: null
+        default: null
+    expects_order:
+    - github_org
+    - github_repo
+    - github_login
+    - undo_state
+    - case_id
+    - task_id
   actions:
   - ref: stop_if_nothing_saved_run_github_ir_repo_remove_outside_collaborator_first
-    description: Fails when aws_response_state holds no saved entry for this user and repo. The action saves an entry only
-      when it removes the user.
+    description: Fails when undo_state holds no saved entry for this user and repo. The action saves an entry only when it
+      removes the user.
     action: core.require
     args:
       conditions:
-      - ${{ FN.lookup((TRIGGER.aws_response_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), ('github_ir_repo_remove_outside_collaborator:'
+      - ${{ FN.lookup((TRIGGER.undo_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), ('github_ir_repo_remove_outside_collaborator:'
         + TRIGGER.github_org + '/' + TRIGGER.github_repo + '/' + TRIGGER.github_login)) != None }}
     depends_on: []
     retry_policy:
@@ -67,9 +78,9 @@ definition:
         X-GitHub-Api-Version: '2022-11-28'
       method: PUT
       payload:
-        permission: ${{ FN.lookup(FN.zip_map(['read', 'write'], ['pull', 'push']), FN.lookup(FN.lookup(FN.lookup(TRIGGER.aws_response_state,
+        permission: ${{ FN.lookup(FN.zip_map(['read', 'write'], ['pull', 'push']), FN.lookup(FN.lookup(FN.lookup(TRIGGER.undo_state,
           ('github_ir_repo_remove_outside_collaborator:' + TRIGGER.github_org + '/' + TRIGGER.github_repo + '/' + TRIGGER.github_login)),
-          'before'), 'role_name')) || FN.lookup(FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('github_ir_repo_remove_outside_collaborator:'
+          'before'), 'role_name')) || FN.lookup(FN.lookup(FN.lookup(TRIGGER.undo_state, ('github_ir_repo_remove_outside_collaborator:'
           + TRIGGER.github_org + '/' + TRIGGER.github_repo + '/' + TRIGGER.github_login)), 'before'), 'role_name') }}
       url: https://api.github.com/repos/${{ TRIGGER.github_org }}/${{ TRIGGER.github_repo }}/collaborators/${{ TRIGGER.github_login
         }}

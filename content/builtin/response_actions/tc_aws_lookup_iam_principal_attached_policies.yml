@@ -2,3 +2,4 @@ version: 1
 type: response_action
 ref: tc_aws_lookup_iam_principal_attached_policies
 workflow_alias: tc_aws_lookup_iam_principal_attached_policies
+icon: logo:tools.aws_boto3
