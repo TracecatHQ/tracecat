@@ -202,18 +202,7 @@ async def _resolve_with_row(
         )
     # 2. The row's config or the organization's default credentials.
     if bound.blocks_default_credentials:
-        # A preset's block also hides the workspace's key.
-        target, blocked = (
-            ("agent preset", "workspace's and the organization's")
-            if bound.bound_to_preset
-            else ("workspace", "organization's default")
-        )
-        config = PROVIDER_CREDENTIAL_CONFIGS.get(provider)
-        label = config.label if config is not None else provider
-        raise AgentProviderKeyRequiredError(
-            f"This {target} blocks the {blocked} {label} credentials. Ask an "
-            f"organization admin to bind a key for {label} to this {target}."
-        )
+        raise _blocked(bound, provider)
     return await _load_runtime_credentials(
         ProviderCredentialSource.ORG_DEFAULT,
         read=lambda: read_catalog_row_credentials(session, role=role, row=row),
@@ -236,7 +225,8 @@ async def _resolve_without_row(
     """Resolve a run's credentials without a catalog row."""
     if provider is None:
         raise ValueError("A provider is required without a catalog row")
-    # 1. The preset's binding, then the workspace's.
+    # 1. The preset's key, then the workspace's. Blocks only guard the
+    # organization's default credentials, which this path never uses.
     bound = await _bound_key(
         session,
         role,
@@ -244,12 +234,13 @@ async def _resolve_without_row(
         workspace_id=workspace_id,
         preset_id=preset_id,
         provider=provider,
+        skip_blocks=True,
     )
     if bound.key is not None:
         return await _load_bound_key(
             bound, provider=provider, role=role, row=None, checks=checks
         )
-    # 3. The legacy workspace secret, which a binding without a key never blocks.
+    # 3. The legacy workspace secret.
     resolved = await _load_runtime_credentials(
         ProviderCredentialSource.WORKSPACE_SECRET,
         read=lambda: get_workspace_provider_credentials(
@@ -263,6 +254,20 @@ async def _resolve_without_row(
     if resolved is None:
         raise _not_configured(provider)
     return resolved
+
+
+def _blocked(bound: BoundKeyLookup, provider: str) -> AgentProviderKeyRequiredError:
+    # A preset's block also hides the workspace's key.
+    target, hidden = (
+        ("agent preset", "workspace's and the organization's")
+        if bound.bound_to_preset
+        else ("workspace", "organization's default")
+    )
+    label = PROVIDER_CREDENTIAL_CONFIGS[provider].label
+    return AgentProviderKeyRequiredError(
+        f"This {target} blocks the {hidden} {label} credentials. Ask an "
+        f"organization admin to bind a key for {label} to this {target}."
+    )
 
 
 def _not_configured(provider: str) -> AgentProviderCredentialsNotConfiguredError:
@@ -280,6 +285,7 @@ async def _bound_key(
     workspace_id: uuid.UUID,
     preset_id: uuid.UUID | None,
     provider: str,
+    skip_blocks: bool = False,
 ) -> BoundKeyLookup:
     """Return the run's bound key, widening the shared read when it misses the run."""
     preset_ids = checks.preset_ids | {preset_id} if preset_id else checks.preset_ids
@@ -297,7 +303,9 @@ async def _bound_key(
             preset_ids=preset_ids,
             providers=providers,
         )
-    return checks.bound_keys.lookup(preset_id=preset_id, provider=provider)
+    return checks.bound_keys.lookup(
+        preset_id=preset_id, provider=provider, skip_blocks=skip_blocks
+    )
 
 
 async def _load_bound_key(

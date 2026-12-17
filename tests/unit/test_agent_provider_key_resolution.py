@@ -204,7 +204,7 @@ async def _given(
             )
         )
     # A binding without a key blocks the default credentials on its target.
-    for source, target in (("fallback_off", None), ("preset_block", preset)):
+    for source, target in (("workspace_block", None), ("preset_block", preset)):
         if source in sources:
             session.add(
                 AgentProviderKeyBinding(
@@ -554,9 +554,9 @@ async def test_provider_credentials_role_is_the_gateway_service_principal(
         ("missing", {"preset_key", "workspace_secret"}, Source.PRESET_KEY),
         ("missing", {"workspace_secret"}, Source.WORKSPACE_SECRET),
         ("present", {"workspace_secret"}, Source.WORKSPACE_SECRET),
-        ("present", {"workspace_secret", "fallback_off"}, None),
+        ("present", {"workspace_secret", "workspace_block"}, None),
         # Fallback off never reaches the organization's default on a preset run.
-        ("present", {"org_default", "workspace_secret", "fallback_off"}, None),
+        ("present", {"org_default", "workspace_secret", "workspace_block"}, None),
         ("disabled", {"workspace_secret", "org_default"}, None),
     ],
 )
@@ -611,11 +611,11 @@ async def test_config_not_built_from_a_preset_keeps_its_unconfigured_row(
         )
 
 
-async def test_catalog_run_with_fallback_off_never_uses_the_legacy_secret(
+async def test_catalog_run_with_a_workspace_block_never_uses_the_legacy_secret(
     session: AsyncSession, role: Role, svc_workspace: Workspace
 ) -> None:
     row = await _catalog_row(session, svc_workspace)
-    await _given(session, svc_workspace, None, {"workspace_secret", "fallback_off"})
+    await _given(session, svc_workspace, None, {"workspace_secret", "workspace_block"})
 
     with pytest.raises(AgentProviderKeyRequiredError):
         await resolve_provider_credentials(
@@ -633,7 +633,7 @@ async def test_catalog_run_with_fallback_off_never_uses_the_legacy_secret(
     [
         # The preset's binding is found first, so its block beats the workspace key.
         ({"preset_block", "workspace_key", "org_default"}, None),
-        ({"preset_key", "fallback_off", "org_default"}, Source.PRESET_KEY),
+        ({"preset_key", "workspace_block", "org_default"}, Source.PRESET_KEY),
         ({"preset_block", "org_default"}, None),
     ],
 )
@@ -671,11 +671,24 @@ async def test_catalog_run_stops_at_the_first_binding_found(
         assert _shape(await resolving) == _resolved(expected)
 
 
-async def test_run_without_a_catalog_row_keeps_the_legacy_secret_when_blocked(
-    session: AsyncSession, role: Role, svc_workspace: Workspace
+@pytest.mark.parametrize(
+    ("sources", "expected"),
+    [
+        ({"preset_block", "workspace_secret"}, Source.WORKSPACE_SECRET),
+        # Blocks guard only the organization's default, so they hide no key here.
+        ({"preset_block", "workspace_key", "workspace_secret"}, Source.WORKSPACE_KEY),
+        ({"workspace_block", "workspace_secret"}, Source.WORKSPACE_SECRET),
+    ],
+)
+async def test_run_without_a_catalog_row_ignores_blocks(
+    session: AsyncSession,
+    role: Role,
+    svc_workspace: Workspace,
+    sources: set[str],
+    expected: Source,
 ) -> None:
     preset = await _preset(session, svc_workspace)
-    await _given(session, svc_workspace, preset, {"preset_block", "workspace_secret"})
+    await _given(session, svc_workspace, preset, sources)
 
     resolved = await resolve_provider_credentials(
         session,
@@ -685,14 +698,14 @@ async def test_run_without_a_catalog_row_keeps_the_legacy_secret_when_blocked(
         checks=CredentialChecks(),
     )
 
-    assert _shape(resolved) == _resolved(Source.WORKSPACE_SECRET)
+    assert _shape(resolved) == _resolved(expected)
 
 
 @pytest.mark.parametrize(
     ("sources", "has_key", "blocks"),
     [
         (set(), False, False),
-        ({"fallback_off"}, False, True),
+        ({"workspace_block"}, False, True),
         ({"workspace_key"}, True, False),
     ],
 )
@@ -868,7 +881,7 @@ async def test_gateway_subagent_check_uses_its_preset_key_when_defaults_are_bloc
         session,
         svc_workspace,
         preset,
-        {"preset_key", "fallback_off"},
+        {"preset_key", "workspace_block"},
         provider="ollama",
         values={"OLLAMA_BASE_URL": "http://ollama.example.invalid:11434"},
     )
