@@ -158,7 +158,11 @@ from tracecat.agent.stream.connector import AgentStream
 from tracecat.agent.stream.events import StreamDelta, StreamEnd, StreamError
 from tracecat.agent.subagents import AgentSubagentsConfig, AttachedSubagentRef
 from tracecat.agent.tools import create_tool_from_registry
-from tracecat.agent.usage.budget_service import AgentBudgetService
+from tracecat.agent.usage.budget_service import (
+    BUDGET_ACTION_SCOPES,
+    AgentBudgetService,
+    BudgetAction,
+)
 from tracecat.agent.usage.enums import AgentBudgetPeriod, AgentBudgetScope
 from tracecat.agent.usage.reporting import AgentUsageReportingService
 from tracecat.agent.usage.schemas import (
@@ -18907,11 +18911,18 @@ def _agent_usage_tool_error(exc: Exception, action: str) -> ToolError:
 async def _resolve_agent_budget_role(
     workspace_id: uuid.UUID | None,
     org_id: uuid.UUID | None,
+    action: BudgetAction,
 ) -> tuple[uuid.UUID | None, Role]:
+    # Same scopes as the REST routes: org routes need the org scope, workspace
+    # routes accept either.
+    org_scope, workspace_scope = BUDGET_ACTION_SCOPES[action]
     if workspace_id is not None:
-        return await _resolve_workspace_role(workspace_id)
+        ws_id, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, org_scope, workspace_scope, require_all=False)
+        return ws_id, role
     role = await _resolve_org_role(org_id)
     _role_organization_id(role)
+    check_scopes(role, org_scope)
     return None, role
 
 
@@ -19038,7 +19049,9 @@ _AgentUsageOrgId = Annotated[
     uuid.UUID | None,
     Field(description="Required when the connection spans several organizations."),
 ]
-_AgentBudgetScopeType = Literal["organization", "workspace", "agent_preset", "session"]
+_AgentBudgetScopeType = Literal[
+    "organization", "credential", "workspace", "agent_preset", "session"
+]
 _AgentBudgetPeriodValue = Literal["monthly", "cumulative"]
 
 
@@ -19070,6 +19083,7 @@ async def get_agent_usage(
         if scope == "organization":
             role = await _resolve_org_role(org_id)
             _role_organization_id(role)
+            check_scopes(role, "org:settings:read")
             async with AgentUsageReportingService.with_session(role=role) as service:
                 org = await service.get_organization_usage(
                     period=usage_period, month=month
@@ -19092,6 +19106,7 @@ async def get_agent_usage(
             raise ToolError(f"workspace_id is required for scope {scope!r}")
         ws_id, role = await _resolve_workspace_role(workspace_id)
         if scope == "workspace":
+            check_scopes(role, "agent:read", "org:settings:read", require_all=False)
             async with AgentUsageReportingService.with_session(role=role) as service:
                 ws = await service.get_workspace_usage(
                     ws_id, period=usage_period, month=month
@@ -19111,6 +19126,7 @@ async def get_agent_usage(
             )
         if session_id is None:
             raise ToolError("session_id is required for scope 'session'")
+        check_scopes(role, "agent:read")
         async with AgentUsageReportingService.with_session(role=role) as service:
             sess = await service.get_session_usage(
                 ws_id, _coerce_uuid_arg(session_id, "session_id")
@@ -19158,7 +19174,9 @@ async def list_agent_budgets(
     with `workspace_id`, else `org:settings:read`.
     """
     try:
-        resolved_ws, role = await _resolve_agent_budget_role(workspace_id, org_id)
+        resolved_ws, role = await _resolve_agent_budget_role(
+            workspace_id, org_id, "read"
+        )
         page_params = PageParams(cursor=cursor, limit=max(1, min(limit, 100)))
         async with AgentBudgetService.with_session(role=role) as service:
             page = await service.list_budgets(
@@ -19189,7 +19207,9 @@ async def set_agent_budget(
     ],
     scope_id: Annotated[
         uuid.UUID,
-        Field(description="Organization, workspace, preset, or root session."),
+        Field(
+            description="Organization, provider key, workspace, preset, or root session."
+        ),
     ],
     period: Annotated[
         _AgentBudgetPeriodValue, Field(description="Sessions must be `cumulative`.")
@@ -19208,7 +19228,9 @@ async def set_agent_budget(
     org-level rows.
     """
     try:
-        resolved_ws, role = await _resolve_agent_budget_role(workspace_id, org_id)
+        resolved_ws, role = await _resolve_agent_budget_role(
+            workspace_id, org_id, "update"
+        )
         params = AgentBudgetUpsert(
             scope_type=AgentBudgetScope(scope_type),
             scope_id=_coerce_uuid_arg(scope_id, "scope_id"),
