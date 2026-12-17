@@ -21796,6 +21796,31 @@ def test_agent_budget_and_usage_mcp_tools_registered() -> None:
 
 
 @pytest.mark.anyio
+async def test_set_agent_budget_reports_validation_errors_in_one_line(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = uuid.uuid4()
+    role = SimpleNamespace(
+        workspace_id=workspace_id, scopes=frozenset({"agent:update"})
+    )
+
+    async def _resolve(_workspace_id: Any) -> tuple[uuid.UUID, Any]:
+        return workspace_id, role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+
+    with pytest.raises(ToolError) as exc_info:
+        await _tool(mcp_server.set_agent_budget)(
+            workspace_id=str(workspace_id),
+            scope_type="agent_preset",
+            scope_id=str(uuid.uuid4()),
+            period="monthly",
+            cap_tokens=0,
+        )
+    assert str(exc_info.value) == "cap_tokens: Input should be greater than 0"
+
+
+@pytest.mark.anyio
 async def test_get_agent_usage_routes_by_scope_and_flattens_rows(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
