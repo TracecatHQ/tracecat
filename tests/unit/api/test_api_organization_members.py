@@ -119,6 +119,11 @@ async def test_list_org_members_omits_superuser_flag(
     with (
         patch.object(organization_router, "OrgService") as MockService,
         patch.object(organization_router, "InvitationService") as MockInvitationService,
+        patch.object(
+            organization_router,
+            "users_with_credentials",
+            AsyncMock(return_value=set()),
+        ),
     ):
         mock_svc = AsyncMock()
         mock_svc.list_members.return_value = [user]
@@ -152,6 +157,11 @@ async def test_list_org_members_labels_roleless_member(
     with (
         patch.object(organization_router, "OrgService") as MockService,
         patch.object(organization_router, "InvitationService") as MockInvitationService,
+        patch.object(
+            organization_router,
+            "users_with_credentials",
+            AsyncMock(return_value=set()),
+        ),
     ):
         mock_svc = AsyncMock()
         mock_svc.list_members.return_value = [user]
