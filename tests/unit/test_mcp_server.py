@@ -20909,3 +20909,439 @@ async def test_every_tool_is_annotated_and_tools_list_stays_within_budget() -> N
         total += size
 
     assert total <= _TOOLS_LIST_BUDGET_CHARS, f"tools/list is {total} characters"
+
+
+@pytest.fixture
+def provider_key_tools(
+    monkeypatch: pytest.MonkeyPatch, session: AsyncSession, svc_workspace: Any
+) -> Role:
+    """Route provider key tools to the test session with an org-wide role."""
+    from cryptography.fernet import Fernet
+
+    from tracecat.agent.provider_key import service as provider_key_service
+
+    role = Role(
+        type="user",
+        user_id=uuid.uuid4(),
+        organization_id=svc_workspace.organization_id,
+        service_id="tracecat-api",
+        scopes=frozenset({"agent:read", "agent:update"}),
+    )
+
+    async def _resolve_org(org_id: uuid.UUID | None = None) -> Role:
+        return role
+
+    async def _check_provider_key(*_args: Any) -> None:
+        return None
+
+    monkeypatch.setattr(
+        tracecat_config, "TRACECAT__DB_ENCRYPTION_KEY", Fernet.generate_key().decode()
+    )
+    monkeypatch.setattr(provider_key_service, "check_provider_key", _check_provider_key)
+    monkeypatch.setattr(mcp_server, "_resolve_org_role", _resolve_org)
+    monkeypatch.setattr(
+        mcp_server,
+        "get_async_session_context_manager",
+        lambda: _AsyncContext(session),
+    )
+    return role
+
+
+async def _create_provider_key(session: AsyncSession, role: Role, name: str) -> Any:
+    """Create a key through the service, since MCP never accepts key values."""
+    from pydantic import SecretStr
+
+    from tracecat.agent.provider_key.schemas import AgentProviderKeyCreate
+    from tracecat.agent.provider_key.service import AgentProviderKeyService
+
+    return await AgentProviderKeyService(session, role=role).create_key(
+        AgentProviderKeyCreate(
+            provider="openai",
+            name=name,
+            credentials={"OPENAI_API_KEY": SecretStr("sk-plaintext")},
+        )
+    )
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("db")
+async def test_provider_key_tools_round_trip_without_values(
+    provider_key_tools: Role, session: AsyncSession, svc_workspace: Any
+) -> None:
+    from tracecat.db.models import AgentPreset
+
+    # A failed bind rolls back and expires loaded rows, so keep plain IDs.
+    workspace_id = svc_workspace.id
+    preset = AgentPreset(
+        workspace_id=workspace_id,
+        name="Triage",
+        slug=f"triage-{uuid.uuid4().hex[:8]}",
+        model_name="gpt-5",
+        model_provider="openai",
+    )
+    session.add(preset)
+    await session.commit()
+    preset_id = preset.id
+    created = await _create_provider_key(session, provider_key_tools, "SOC budget")
+    renamed = await _tool(mcp_server.rename_agent_provider_key)(
+        key_id=created.id, name="SOC primary"
+    )
+    keys = await _tool(mcp_server.list_agent_provider_keys)(provider="openai")
+    binding = await _tool(mcp_server.create_agent_provider_key_binding)(
+        key_id=created.id, workspace_id=workspace_id
+    )
+    preset_binding = await _tool(mcp_server.create_agent_provider_key_binding)(
+        key_id=created.id, workspace_id=workspace_id, preset_id=preset_id
+    )
+    bindings = await _tool(mcp_server.list_agent_provider_key_bindings)(
+        key_id=created.id
+    )
+    with pytest.raises(ToolError, match="already has a openai binding"):
+        await _tool(mcp_server.create_agent_provider_key_binding)(
+            key_id=created.id, workspace_id=workspace_id
+        )
+    deleted = await _tool(mcp_server.delete_agent_provider_key_binding)(
+        binding_id=binding.id
+    )
+    await _tool(mcp_server.delete_agent_provider_key_binding)(
+        binding_id=preset_binding.id
+    )
+    remaining = await _tool(mcp_server.list_agent_provider_key_bindings)()
+
+    assert (renamed.id, renamed.name) == (created.id, "SOC primary")
+    assert [key.name for key in keys.items] == ["SOC primary"]
+    assert [key.credential_keys for key in keys.items] == [["OPENAI_API_KEY"]]
+    assert "sk-" not in keys.model_dump_json() + renamed.model_dump_json()
+    assert (preset_binding.preset_id, preset_binding.workspace_id) == (
+        preset_id,
+        workspace_id,
+    )
+    assert {b.id for b in bindings.items} == {binding.id, preset_binding.id}
+    assert deleted.message == f"Provider key binding {binding.id} deleted"
+    assert remaining.items == []
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("db")
+async def test_workload_identity_key_tool_creates_a_key_without_a_secret(
+    provider_key_tools: Role, svc_workspace: Any
+) -> None:
+    created = await _tool(mcp_server.create_workload_identity_agent_provider_key)(
+        provider="openai",
+        name="Federated",
+        settings={
+            "OPENAI_IDENTITY_PROVIDER_ID": "idp_1",
+            "OPENAI_SERVICE_ACCOUNT_ID": "sa_1",
+        },
+    )
+    with pytest.raises(ToolError, match="does not support workload identity"):
+        await _tool(mcp_server.create_workload_identity_agent_provider_key)(
+            provider="gemini", name="Nope", settings={"GEMINI_API_KEY": "x"}
+        )
+    # A secret passed as a setting is rejected, never stored.
+    with pytest.raises(ToolError, match="auth_method='api_key'"):
+        await _tool(mcp_server.create_workload_identity_agent_provider_key)(
+            provider="openai", name="Secret", settings={"OPENAI_API_KEY": "sk-x"}
+        )
+    with pytest.raises(ToolError, match="name"):
+        await _tool(mcp_server.create_workload_identity_agent_provider_key)(
+            provider="openai", name="", settings={"OPENAI_SERVICE_ACCOUNT_ID": "sa"}
+        )
+
+    assert created.auth_method == "workload_identity"
+    assert created.credential_keys == [
+        "OPENAI_IDENTITY_PROVIDER_ID",
+        "OPENAI_SERVICE_ACCOUNT_ID",
+    ]
+    assert created.workload_identity is not None
+    assert created.workload_identity.subject == (
+        f"organization:{svc_workspace.organization_id}"
+    )
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("db")
+async def test_workload_identity_key_tool_updates_settings_in_place(
+    provider_key_tools: Role, session: AsyncSession, svc_workspace: Any
+) -> None:
+    from tracecat.agent.provider_key.service import decrypt_provider_key_values
+    from tracecat.db.models import AgentProviderKey
+
+    workspace_id = svc_workspace.id
+    update = _tool(mcp_server.update_workload_identity_agent_provider_key)
+    created = await _tool(mcp_server.create_workload_identity_agent_provider_key)(
+        provider="openai",
+        name="Federated",
+        settings={
+            "OPENAI_IDENTITY_PROVIDER_ID": "idp_1",
+            "OPENAI_SERVICE_ACCOUNT_ID": "sa_1",
+        },
+    )
+    binding = await _tool(mcp_server.create_agent_provider_key_binding)(
+        key_id=created.id, workspace_id=workspace_id
+    )
+
+    # A blank value keeps the stored identity provider.
+    updated = await update(
+        key_id=created.id,
+        settings={
+            "OPENAI_IDENTITY_PROVIDER_ID": "",
+            "OPENAI_SERVICE_ACCOUNT_ID": "sa_2",
+        },
+    )
+    with pytest.raises(ToolError, match="auth_method='api_key'"):
+        await update(key_id=created.id, settings={"OPENAI_API_KEY": "sk-x"})
+    api_key = await _create_provider_key(session, provider_key_tools, "Static")
+    with pytest.raises(ToolError, match="is api_key, not workload_identity"):
+        await update(key_id=api_key.id, settings={"OPENAI_SERVICE_ACCOUNT_ID": "sa_3"})
+    bindings = await _tool(mcp_server.list_agent_provider_key_bindings)(
+        key_id=created.id
+    )
+    stored = await session.get(AgentProviderKey, created.id, populate_existing=True)
+    keys = await _tool(mcp_server.list_agent_provider_keys)(provider="openai")
+
+    assert (updated.id, updated.auth_method) == (created.id, "workload_identity")
+    assert [b.id for b in bindings.items] == [binding.id]
+    assert stored is not None
+    assert decrypt_provider_key_values(stored) == {
+        "OPENAI_IDENTITY_PROVIDER_ID": "idp_1",
+        "OPENAI_SERVICE_ACCOUNT_ID": "sa_2",
+    }
+    assert {key.name: key.auth_method for key in keys.items} == {
+        "Federated": "workload_identity",
+        "Static": "api_key",
+    }
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("db")
+async def test_rename_tool_succeeds_on_an_undecryptable_key(
+    provider_key_tools: Role, session: AsyncSession
+) -> None:
+    import sqlalchemy as sa
+    from cryptography.fernet import Fernet
+    from pydantic import SecretStr
+
+    from tracecat.db.models import AgentProviderKey
+    from tracecat.secrets.encryption import encrypt_keyvalues
+    from tracecat.secrets.schemas import SecretKeyValue
+
+    created = await _create_provider_key(session, provider_key_tools, "SOC budget")
+    await session.execute(
+        sa.update(AgentProviderKey)
+        .where(AgentProviderKey.id == created.id)
+        .values(
+            encrypted_keys=encrypt_keyvalues(
+                [SecretKeyValue(key="OPENAI_API_KEY", value=SecretStr("sk-lost"))],
+                key=Fernet.generate_key().decode(),
+            )
+        )
+    )
+    await session.commit()
+
+    renamed = await _tool(mcp_server.rename_agent_provider_key)(
+        key_id=created.id, name="SOC primary"
+    )
+
+    assert (renamed.name, renamed.credential_keys) == ("SOC primary", [])
+    assert renamed.is_corrupted
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("db")
+@pytest.mark.parametrize(
+    ("tool_name", "arguments"),
+    [
+        (
+            "create_agent_provider_key_binding",
+            {"key_id": uuid.uuid4(), "workspace_id": uuid.uuid4()},
+        ),
+        (
+            "create_agent_provider_key_binding",
+            {
+                "key_id": uuid.uuid4(),
+                "workspace_id": uuid.uuid4(),
+                "preset_id": uuid.uuid4(),
+            },
+        ),
+        ("delete_agent_provider_key_binding", {"binding_id": uuid.uuid4()}),
+        ("rename_agent_provider_key", {"key_id": uuid.uuid4(), "name": "denied"}),
+        (
+            "create_workload_identity_agent_provider_key",
+            {
+                "provider": "openai",
+                "name": "denied",
+                "settings": {
+                    "OPENAI_IDENTITY_PROVIDER_ID": "idp_1",
+                    "OPENAI_SERVICE_ACCOUNT_ID": "sa_1",
+                },
+            },
+        ),
+        (
+            "update_workload_identity_agent_provider_key",
+            {
+                "key_id": uuid.uuid4(),
+                "settings": {"OPENAI_SERVICE_ACCOUNT_ID": "sa_1"},
+            },
+        ),
+        (
+            "create_agent_provider_key_binding",
+            {"provider": "openai", "workspace_id": uuid.uuid4()},
+        ),
+    ],
+    ids=[
+        "bind-workspace",
+        "bind-preset",
+        "unbind",
+        "rename",
+        "create-workload-identity",
+        "update-workload-identity",
+        "block-default",
+    ],
+)
+async def test_provider_key_writes_require_org_level_agent_update(
+    monkeypatch: pytest.MonkeyPatch,
+    provider_key_tools: Role,
+    tool_name: str,
+    arguments: dict[str, Any],
+) -> None:
+    read_only = provider_key_tools.model_copy(
+        update={"scopes": frozenset({"agent:read"})}
+    )
+    monkeypatch.setattr(
+        mcp_server, "_resolve_org_role", AsyncMock(return_value=read_only)
+    )
+
+    with pytest.raises(ToolError, match="agent:update"):
+        await _tool(mcp_server.__dict__[tool_name])(**arguments)
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("db")
+async def test_binding_tool_without_a_key_blocks_the_default_credentials(
+    provider_key_tools: Role, session: AsyncSession, svc_workspace: Any
+) -> None:
+    workspace_id = svc_workspace.id
+    create = _tool(mcp_server.create_agent_provider_key_binding)
+
+    blocked = await create(provider="openai", workspace_id=workspace_id)
+    with pytest.raises(ToolError, match="already has a openai binding"):
+        await create(provider="openai", workspace_id=workspace_id)
+    with pytest.raises(ToolError, match="Give a key to bind, or a provider"):
+        await create(workspace_id=workspace_id)
+    listed = await _tool(mcp_server.list_agent_provider_key_bindings)(
+        workspace_id=workspace_id
+    )
+    await _tool(mcp_server.delete_agent_provider_key_binding)(binding_id=blocked.id)
+    key = await _create_provider_key(session, provider_key_tools, "SOC budget")
+    bound = await create(key_id=key.id, workspace_id=workspace_id)
+
+    assert (blocked.key_id, blocked.provider, blocked.preset_id) == (
+        None,
+        "openai",
+        None,
+    )
+    assert [binding.id for binding in listed.items] == [blocked.id]
+    assert bound.key_id == key.id
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("db")
+async def test_provider_key_write_tools_commit(
+    provider_key_tools: Role,
+    session: AsyncSession,
+    svc_workspace: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each tool call gets its own session, which rolls back unless the tool commits."""
+    from tracecat.db.models import AgentProviderKey, AgentProviderKeyBinding
+
+    key = await _create_provider_key(session, provider_key_tools, "SOC budget")
+    key_id, workspace_id = key.id, svc_workspace.id
+    monkeypatch.setattr(
+        mcp_server,
+        "get_async_session_context_manager",
+        lambda: AsyncSession(
+            bind=session.bind,
+            expire_on_commit=False,
+            join_transaction_mode="create_savepoint",
+        ),
+    )
+
+    await _tool(mcp_server.rename_agent_provider_key)(key_id=key_id, name="SOC")
+    blocked = await _tool(mcp_server.create_agent_provider_key_binding)(
+        provider="anthropic", workspace_id=workspace_id
+    )
+    kept = await _tool(mcp_server.create_agent_provider_key_binding)(
+        key_id=key_id, workspace_id=workspace_id
+    )
+    await _tool(mcp_server.delete_agent_provider_key_binding)(binding_id=blocked.id)
+
+    session.expire_all()
+    renamed = await session.get(AgentProviderKey, key_id)
+    bindings = (
+        await session.scalars(
+            select(AgentProviderKeyBinding.id).where(
+                AgentProviderKeyBinding.workspace_id == workspace_id
+            )
+        )
+    ).all()
+    assert renamed is not None and renamed.name == "SOC"
+    assert bindings == [kept.id]
+
+
+def _schema_property_names(schema: Any) -> set[str]:
+    """Collect every property name in a JSON schema, including nested definitions."""
+    if isinstance(schema, list):
+        return set().union(*(_schema_property_names(item) for item in schema))
+    if not isinstance(schema, dict):
+        return set()
+    names = set(schema.get("properties", {}))
+    return names.union(*(_schema_property_names(value) for value in schema.values()))
+
+
+@pytest.mark.anyio
+async def test_provider_key_tools_never_accept_key_values() -> None:
+    tools = [
+        tool
+        for tool in await mcp_server.mcp.list_tools()
+        if "provider_key" in tool.name
+    ]
+
+    assert {tool.name for tool in tools} == {
+        "list_agent_provider_keys",
+        "rename_agent_provider_key",
+        "create_workload_identity_agent_provider_key",
+        "update_workload_identity_agent_provider_key",
+        "list_agent_provider_key_bindings",
+        "create_agent_provider_key_binding",
+        "delete_agent_provider_key_binding",
+    }
+    for tool in tools:
+        names = {name.lower() for name in _schema_property_names(tool.parameters)}
+        assert not {
+            name
+            for name in names
+            if any(
+                part in name for part in ("credential", "value", "secret", "api_key")
+            )
+        }, tool.name
+
+
+@pytest.mark.anyio
+async def test_provider_key_tools_carry_their_annotations() -> None:
+    tools = {
+        tool.name: tool.to_mcp_tool() for tool in await mcp_server.mcp.list_tools()
+    }
+    expected = {
+        "list_agent_provider_keys": mcp_server._READ_ONLY,
+        "rename_agent_provider_key": mcp_server._IDEMPOTENT,
+        "create_workload_identity_agent_provider_key": mcp_server._ADDITIVE,
+        "update_workload_identity_agent_provider_key": mcp_server._IDEMPOTENT,
+        "list_agent_provider_key_bindings": mcp_server._READ_ONLY,
+        "create_agent_provider_key_binding": mcp_server._ADDITIVE,
+        "delete_agent_provider_key_binding": mcp_server._DESTRUCTIVE,
+    }
+    for name, preset in expected.items():
+        assert tools[name].annotations == preset, name
+        assert "Args:" not in (tools[name].description or ""), name

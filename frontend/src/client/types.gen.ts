@@ -1525,6 +1525,116 @@ export type AgentPresetWorkflowReference = {
 }
 
 /**
+ * Bind a provider key to a workspace, or to one agent preset in it.
+ *
+ * Without a key, the binding blocks the organization's default credentials
+ * for ``provider`` there.
+ */
+export type AgentProviderKeyBindingCreate = {
+  /**
+   * The key to bind. Omit it, with provider set, to block the organization's default credentials for that provider.
+   */
+  key_id?: string | null
+  /**
+   * Required without key_id. With key_id, must be the key's provider.
+   */
+  provider?: string | null
+  /**
+   * The workspace to bind, or the preset's workspace.
+   */
+  workspace_id: string
+  /**
+   * Bind to this agent preset instead of the whole workspace.
+   */
+  preset_id?: string | null
+}
+
+/**
+ * A provider key's binding to a workspace, or to one agent preset in it.
+ */
+export type AgentProviderKeyBindingRead = {
+  id: string
+  /**
+   * None when the binding blocks the organization's default credentials.
+   */
+  key_id: string | null
+  provider: string
+  preset_id: string | null
+  /**
+   * The bound workspace, or the bound preset's workspace.
+   */
+  workspace_id: string
+  created_at: string
+}
+
+/**
+ * Create a named provider key.
+ */
+export type AgentProviderKeyCreate = {
+  provider: string
+  name: string
+  /**
+   * workload_identity stores the provider's federation settings instead of a secret. Only providers that support workload identity accept it.
+   */
+  auth_method?: ProviderKeyAuthMethod
+  /**
+   * Values keyed by the provider's credential field keys. Write-only.
+   */
+  credentials: {
+    [key: string]: string
+  }
+}
+
+/**
+ * A provider key without its values.
+ */
+export type AgentProviderKeyRead = {
+  id: string
+  provider: string
+  name: string
+  auth_method: ProviderKeyAuthMethod
+  /**
+   * Names of the stored credential fields.
+   */
+  credential_keys: Array<string>
+  /**
+   * The stored values cannot be decrypted. Re-enter every value to repair.
+   */
+  is_corrupted?: boolean
+  /**
+   * Set for workload identity keys.
+   */
+  workload_identity?: AgentProviderKeyWorkloadIdentityRead | null
+  created_at: string
+  updated_at: string
+}
+
+/**
+ * Rename a provider key or replace its values in place.
+ */
+export type AgentProviderKeyUpdate = {
+  name?: string | null
+  /**
+   * Switch the key's auth method. Requires credentials for that method.
+   */
+  auth_method?: ProviderKeyAuthMethod | null
+  /**
+   * The full set of credential fields to store. A blank value keeps the stored value; omitted fields are removed. Write-only.
+   */
+  credentials?: {
+    [key: string]: string
+  } | null
+}
+
+/**
+ * What the provider's trust rule for a workload identity key must match.
+ */
+export type AgentProviderKeyWorkloadIdentityRead = {
+  issuer_url: string
+  subject: string
+}
+
+/**
  * Response schema for persisted agent session artifacts.
  */
 export type AgentSessionArtifactsRead = {
@@ -11850,6 +11960,30 @@ export type Page_AgentPeerGroupRead_ = {
   prev_cursor?: string | null
 }
 
+export type Page_AgentProviderKeyBindingRead_ = {
+  items: Array<AgentProviderKeyBindingRead>
+  /**
+   * Next-page cursor
+   */
+  next_cursor?: string | null
+  /**
+   * Previous-page cursor
+   */
+  prev_cursor?: string | null
+}
+
+export type Page_AgentProviderKeyRead_ = {
+  items: Array<AgentProviderKeyRead>
+  /**
+   * Next-page cursor
+   */
+  next_cursor?: string | null
+  /**
+   * Previous-page cursor
+   */
+  prev_cursor?: string | null
+}
+
 export type Page_CaseTypeReadMinimal_ = {
   items: Array<CaseTypeReadMinimal>
   /**
@@ -12415,6 +12549,11 @@ export type ProviderCredentialField = {
  * Input type: 'text', 'password', or 'boolean'
  */
 export type type3 = "text" | "password" | "boolean"
+
+/**
+ * How a provider key authenticates with its provider.
+ */
+export type ProviderKeyAuthMethod = "api_key" | "workload_identity"
 
 /**
  * Metadata for a provider.
@@ -21929,6 +22068,56 @@ export type AgentPresetsRemovePresetTagData = {
 
 export type AgentPresetsRemovePresetTagResponse = void
 
+export type ListAgentProviderKeysData = {
+  cursor?: string | null
+  limit?: number
+  provider?: string | null
+}
+
+export type ListAgentProviderKeysResponse = Page_AgentProviderKeyRead_
+
+export type CreateAgentProviderKeyData = {
+  requestBody: AgentProviderKeyCreate
+}
+
+export type CreateAgentProviderKeyResponse = AgentProviderKeyRead
+
+export type UpdateAgentProviderKeyData = {
+  keyId: string
+  requestBody: AgentProviderKeyUpdate
+}
+
+export type UpdateAgentProviderKeyResponse = AgentProviderKeyRead
+
+export type DeleteAgentProviderKeyData = {
+  keyId: string
+}
+
+export type DeleteAgentProviderKeyResponse = void
+
+export type ListAgentProviderKeyBindingsData = {
+  cursor?: string | null
+  keyId?: string | null
+  limit?: number
+  presetId?: string | null
+  workspaceId?: string | null
+}
+
+export type ListAgentProviderKeyBindingsResponse =
+  Page_AgentProviderKeyBindingRead_
+
+export type CreateAgentProviderKeyBindingData = {
+  requestBody: AgentProviderKeyBindingCreate
+}
+
+export type CreateAgentProviderKeyBindingResponse = AgentProviderKeyBindingRead
+
+export type DeleteAgentProviderKeyBindingData = {
+  bindingId: string
+}
+
+export type DeleteAgentProviderKeyBindingResponse = void
+
 export type AgentSessionViewsListBuiltinAgentSessionViewsData = {
   workspaceId: string
 }
@@ -29648,6 +29837,105 @@ export type $OpenApiTs = {
   "/workspaces/{workspace_id}/agent/presets/{preset_id}/tags/{tag_id}": {
     delete: {
       req: AgentPresetsRemovePresetTagData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/organization/agent-provider-keys": {
+    get: {
+      req: ListAgentProviderKeysData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Page_AgentProviderKeyRead_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    post: {
+      req: CreateAgentProviderKeyData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: AgentProviderKeyRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/organization/agent-provider-keys/{key_id}": {
+    patch: {
+      req: UpdateAgentProviderKeyData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentProviderKeyRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      req: DeleteAgentProviderKeyData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/organization/agent-provider-key-bindings": {
+    get: {
+      req: ListAgentProviderKeyBindingsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Page_AgentProviderKeyBindingRead_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    post: {
+      req: CreateAgentProviderKeyBindingData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: AgentProviderKeyBindingRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/organization/agent-provider-key-bindings/{binding_id}": {
+    delete: {
+      req: DeleteAgentProviderKeyBindingData
       res: {
         /**
          * Successful Response

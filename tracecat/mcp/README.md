@@ -117,6 +117,28 @@ Each list replaces the workspace allowlist for case attachments, and an empty
 list restores the system defaults. Call it with no lists to read the current
 and effective values. Writes need the `workspace:update` scope.
 
+## LLM provider key tools
+
+- `list_agent_provider_keys(org_id=None, provider=None, limit=20, cursor=None)`
+- `rename_agent_provider_key(key_id, name, org_id=None)`
+- `create_workload_identity_agent_provider_key(provider, name, settings, org_id=None)`
+- `update_workload_identity_agent_provider_key(key_id, settings, org_id=None)`
+- `list_agent_provider_key_bindings(org_id=None, key_id=None, preset_id=None, workspace_id=None, limit=20, cursor=None)`
+- `create_agent_provider_key_binding(workspace_id, key_id=None, provider=None, preset_id=None, org_id=None)`
+- `delete_agent_provider_key_binding(binding_id, org_id=None)`
+
+Named organization keys per provider, bound to a workspace or to one agent
+preset in it; each target holds one binding per provider. MCP never accepts or
+returns secret key values: create API keys and set their values through the
+Tracecat API, and responses list field names only. Workload identity keys store
+federation settings and no secret, so MCP creates them and replaces their
+settings in place; the create response names the issuer and subject the
+provider must trust. A binding created with `provider` and no `key_id` blocks
+the organization's default credentials for that provider on its target; delete
+it to allow them again. Reads need `agent:read`; writes need organization-level
+`agent:update`. Deleting a preset removes its bindings. There is no delete-key
+tool.
+
 ## Platform tools
 
 - `get_platform_version(workspace_id)`

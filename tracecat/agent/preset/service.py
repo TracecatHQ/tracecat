@@ -80,6 +80,7 @@ from tracecat.agent.preset.types import (
     SkillBindingSpec,
     StdioMCPIntegrationSnapshot,
 )
+from tracecat.agent.provider_key.service import AgentProviderKeyService
 from tracecat.agent.resources.kinds import resource_tool_count
 from tracecat.agent.resources.types import ResourceBinding, merge_resource_bindings
 from tracecat.agent.skill.bindings import (
@@ -1444,6 +1445,10 @@ class AgentPresetService(BaseWorkspaceService):
             )
             .values(default_agent_preset_id=None)
         )
+        # Soft delete skips the binding's ON DELETE CASCADE.
+        await AgentProviderKeyService(
+            self.session, role=self.role
+        ).delete_preset_bindings(preset.id)
         await self.session.commit()
 
     async def resolve_agent_preset_config(
