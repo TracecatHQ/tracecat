@@ -4568,6 +4568,7 @@ async def update_workflow(
     try:
         workflow_id = WorkflowUUID.new(workflow_id)
         _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "workflow:update")
         update_kwargs: dict[str, Any] = {}
         if title is not None:
             update_kwargs["title"] = title
@@ -4610,6 +4611,10 @@ async def update_workflow(
         raise _workflow_edit_error_to_tool_error(e) from e
     except ToolError:
         raise
+    except ScopeDeniedError as e:
+        raise ToolError(
+            f"Missing required scope: {', '.join(e.required_scopes)}"
+        ) from None
     except (ValueError, TracecatValidationError) as e:
         raise ToolError(str(e)) from e
     except Exception as e:
@@ -6288,6 +6293,7 @@ async def rerun_workflow_execution(
     try:
         _require_run_execution_id(execution_id)
         _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "workflow:execute")
         async with WorkflowsManagementService.with_session(role=role) as svc:
             result = await svc.rerun_workflow_execution(
                 execution_id,

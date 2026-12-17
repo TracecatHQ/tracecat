@@ -1628,9 +1628,10 @@ async def test_update_workflow_returns_id_and_mode(monkeypatch):
     workflow_id = uuid.uuid4()
     workflow = _workflow_stub(id=workflow_id)
     applied: list[dict[str, Any]] = []
+    role = SimpleNamespace(scopes=VIEWER_SCOPES | frozenset({"workflow:update"}))
 
     async def _resolve(_workspace_id):
-        return uuid.uuid4(), SimpleNamespace()
+        return uuid.uuid4(), role
 
     async def _unmanaged(*_args):
         return None
@@ -1662,9 +1663,60 @@ async def test_update_workflow_returns_id_and_mode(monkeypatch):
 
 
 @pytest.mark.anyio
-async def test_update_workflow_missing_workflow_points_to_list_workflows(monkeypatch):
+async def test_update_workflow_matches_route_scope(monkeypatch):
+    workspace_id = uuid.uuid4()
+    workflow_id = uuid.uuid4()
+    workflow = _workflow_stub(id=workflow_id)
+    role = SimpleNamespace(scopes=VIEWER_SCOPES)
+    get_workflow = AsyncMock(return_value=workflow)
+    with_session = MagicMock(
+        return_value=_AsyncContext(
+            SimpleNamespace(session=object(), get_workflow=get_workflow)
+        )
+    )
+    ensure_unmanaged = AsyncMock()
+    apply_update = AsyncMock()
+
     async def _resolve(_workspace_id):
-        return uuid.uuid4(), SimpleNamespace()
+        return workspace_id, role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(mcp_server, "_ensure_workflow_unmanaged", ensure_unmanaged)
+    monkeypatch.setattr(mcp_server, "_apply_workflow_yaml_update", apply_update)
+    monkeypatch.setattr(
+        mcp_server.WorkflowsManagementService, "with_session", with_session
+    )
+
+    invoke = _tool(mcp_server.update_workflow)
+    arguments = {
+        "workspace_id": str(workspace_id),
+        "workflow_id": str(workflow_id),
+        "title": "Renamed workflow",
+    }
+    with pytest.raises(ToolError, match="Missing required scope: workflow:update"):
+        await invoke(**arguments)
+
+    with_session.assert_not_called()
+    ensure_unmanaged.assert_not_awaited()
+    get_workflow.assert_not_awaited()
+    apply_update.assert_not_awaited()
+
+    role.scopes = VIEWER_SCOPES | frozenset({"workflow:update"})
+    payload = _payload(await invoke(**arguments))
+
+    assert payload["id"] == str(workflow_id)
+    with_session.assert_called_once()
+    ensure_unmanaged.assert_awaited_once()
+    get_workflow.assert_awaited_once()
+    apply_update.assert_awaited_once()
+
+
+@pytest.mark.anyio
+async def test_update_workflow_missing_workflow_points_to_list_workflows(monkeypatch):
+    role = SimpleNamespace(scopes=VIEWER_SCOPES | frozenset({"workflow:update"}))
+
+    async def _resolve(_workspace_id):
+        return uuid.uuid4(), role
 
     async def _unmanaged(*_args):
         return None
@@ -4210,7 +4262,7 @@ async def test_create_workflow_surfaces_builtin_registry_sync_pending(monkeypatc
 
 
 @pytest.mark.anyio
-@pytest.mark.usefixtures("resolved_workspace")
+@pytest.mark.usefixtures("resolved_workflow_editor")
 async def test_update_workflow_rejects_oversized_inline_definition_yaml():
     with pytest.raises(ToolError, match="edit_workflow"):
         await _tool(mcp_server.update_workflow)(
@@ -13950,9 +14002,10 @@ async def test_run_workflow_names_missing_scope(monkeypatch):
 
 def _patch_execution_rerun(monkeypatch, result: Any) -> list[dict[str, Any]]:
     calls: list[dict[str, Any]] = []
+    role = SimpleNamespace(scopes=VIEWER_SCOPES | frozenset({"workflow:execute"}))
 
     async def _resolve(_workspace_id):
-        return uuid.uuid4(), SimpleNamespace()
+        return uuid.uuid4(), role
 
     class _WorkflowService:
         async def rerun_workflow_execution(self, execution_id, **kwargs):
@@ -13991,6 +14044,44 @@ def _rerun_plan(wf_id: Any, execution_id: str) -> WorkflowRerunPlan:
         unmatched_refs=["removed_step"],
         inputs_error=None,
     )
+
+
+@pytest.mark.anyio
+async def test_rerun_workflow_execution_matches_route_scope(monkeypatch):
+    workspace_id = uuid.uuid4()
+    wf_id = mcp_server.WorkflowUUID.new(uuid.uuid4())
+    execution_id = f"{wf_id.short()}:exec-example"
+    role = SimpleNamespace(scopes=VIEWER_SCOPES)
+    rerun = AsyncMock(return_value=_rerun_plan(wf_id, execution_id))
+    with_session = MagicMock(
+        return_value=_AsyncContext(SimpleNamespace(rerun_workflow_execution=rerun))
+    )
+
+    async def _resolve(_workspace_id):
+        return workspace_id, role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.WorkflowsManagementService, "with_session", with_session
+    )
+    invoke = _tool(mcp_server.rerun_workflow_execution)
+    arguments = {
+        "workspace_id": str(workspace_id),
+        "execution_id": execution_id,
+    }
+
+    with pytest.raises(ToolError, match="Missing required scope: workflow:execute"):
+        await invoke(**arguments)
+
+    with_session.assert_not_called()
+    rerun.assert_not_awaited()
+
+    role.scopes = VIEWER_SCOPES | frozenset({"workflow:execute"})
+    payload = _payload(await invoke(**arguments))
+
+    assert payload["started"] is False
+    with_session.assert_called_once()
+    rerun.assert_awaited_once()
 
 
 @pytest.mark.anyio

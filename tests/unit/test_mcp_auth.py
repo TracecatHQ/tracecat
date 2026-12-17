@@ -723,12 +723,7 @@ async def test_extract_upstream_claims_falls_back_to_userinfo_email(
             assert headers == {"Authorization": "Bearer upstream-access-token"}
             return _Response()
 
-    async def _resolve_user_by_email(email: str) -> SimpleNamespace:
-        assert email == "user@example.com"
-        return SimpleNamespace(id=uuid.uuid4(), is_superuser=False)
-
     monkeypatch.setattr(mcp_auth.httpx, "AsyncClient", _AsyncClient)
-    monkeypatch.setattr(mcp_auth, "resolve_user_by_email", _resolve_user_by_email)
 
     claims = await auth._extract_upstream_claims(
         {
@@ -842,12 +837,7 @@ async def test_extract_upstream_claims_allows_missing_id_token_with_userinfo_ema
             assert headers == {"Authorization": "Bearer refreshed-access-token"}
             return _Response()
 
-    async def _resolve_user_by_email(email: str) -> SimpleNamespace:
-        assert email == "refresh@example.com"
-        return SimpleNamespace(id=uuid.uuid4(), is_superuser=False)
-
     monkeypatch.setattr(mcp_auth.httpx, "AsyncClient", _AsyncClient)
-    monkeypatch.setattr(mcp_auth, "resolve_user_by_email", _resolve_user_by_email)
 
     claims = await auth._extract_upstream_claims(
         {
@@ -865,11 +855,12 @@ async def test_load_access_token_preserves_fastmcp_upstream_claims(
     auth = _build_test_auth(monkeypatch)
     org_id = uuid.uuid4()
     ws_id = uuid.uuid4()
+    user_id = uuid.uuid4()
     validated = AccessToken(
         token="upstream-access-token",
         client_id="",
         scopes=["openid", "profile", "email"],
-        claims={"sub": "upstream-subject"},
+        claims={"sub": str(user_id)},
     )
 
     async def _load_access_token(self, token: str) -> AccessToken:
@@ -895,6 +886,8 @@ async def test_load_access_token_preserves_fastmcp_upstream_claims(
     assert merged.scopes == [f"organization:{org_id}", f"workspace:{ws_id}"]
     assert merged.claims["email"] == "user@example.com"
     assert merged.claims["upstream_claims"] == {"email": " user@example.com "}
+    monkeypatch.setattr(mcp_auth, "get_access_token", lambda: merged)
+    assert mcp_auth.get_token_identity().user_id == user_id
 
 
 @pytest.mark.anyio
@@ -1040,8 +1033,30 @@ def test_get_token_identity_extracts_ids_from_claims_and_scopes(
 
     assert identity.client_id == "tracecat-client"
     assert identity.email is None
+    assert identity.user_id is None
     assert identity.organization_ids == frozenset({org_id, extra_org_id})
     assert identity.workspace_ids == frozenset({ws_id, extra_ws_id})
+
+
+def test_get_token_identity_reads_user_id_from_subject(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user_id = uuid.uuid4()
+    token = type(
+        "T",
+        (),
+        {
+            "client_id": "tracecat-client",
+            "scopes": [],
+            "claims": {"sub": str(user_id)},
+        },
+    )()
+    monkeypatch.setattr(mcp_auth, "get_access_token", lambda: token)
+
+    assert mcp_auth.get_token_identity().user_id == user_id
+
+    token.claims["sub"] = "not-a-uuid"
+    assert mcp_auth.get_token_identity().user_id is None
 
 
 def test_get_token_identity_reads_email_from_upstream_claims(
@@ -1111,6 +1126,7 @@ def test_get_token_identity_requires_token(
 async def test_list_workspaces_for_request_passes_claimed_org_ids(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    user_id = uuid.uuid4()
     org_id_1 = uuid.uuid4()
     org_id_2 = uuid.uuid4()
     captured: dict[str, object] = {}
@@ -1118,14 +1134,15 @@ async def test_list_workspaces_for_request_passes_claimed_org_ids(
     identity = mcp_auth.MCPTokenIdentity(
         client_id="tracecat-client",
         email="user@example.com",
+        user_id=user_id,
         organization_ids=frozenset({org_id_1, org_id_2}),
     )
 
     async def _list_user_workspaces(
-        email: str,
+        user_id_arg: uuid.UUID,
         organization_ids: frozenset[uuid.UUID] | None = None,
     ) -> list[dict[str, str]]:
-        captured["email"] = email
+        captured["user_id"] = user_id_arg
         captured["organization_ids"] = organization_ids
         return []
 
@@ -1134,14 +1151,15 @@ async def test_list_workspaces_for_request_passes_claimed_org_ids(
 
     await mcp_auth.list_workspaces_for_request()
 
-    assert captured["email"] == "user@example.com"
+    assert captured["user_id"] == user_id
     assert captured["organization_ids"] == frozenset({org_id_1, org_id_2})
 
 
 @pytest.mark.anyio
-async def test_list_workspaces_for_request_reads_email_from_upstream_claims(
+async def test_list_workspaces_for_request_uses_subject_from_upstream_claims(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    user_id = uuid.uuid4()
     captured: dict[str, object] = {}
     token = type(
         "T",
@@ -1150,6 +1168,7 @@ async def test_list_workspaces_for_request_reads_email_from_upstream_claims(
             "client_id": "tracecat-client",
             "scopes": [],
             "claims": {
+                "sub": str(user_id),
                 "client_id": "tracecat-client",
                 "upstream_claims": {"email": " user@example.com "},
             },
@@ -1157,10 +1176,10 @@ async def test_list_workspaces_for_request_reads_email_from_upstream_claims(
     )()
 
     async def _list_user_workspaces(
-        email: str,
+        user_id_arg: uuid.UUID,
         organization_ids: frozenset[uuid.UUID] | None = None,
     ) -> list[dict[str, str]]:
-        captured["email"] = email
+        captured["user_id"] = user_id_arg
         captured["organization_ids"] = organization_ids
         return []
 
@@ -1169,7 +1188,7 @@ async def test_list_workspaces_for_request_reads_email_from_upstream_claims(
 
     await mcp_auth.list_workspaces_for_request()
 
-    assert captured["email"] == "user@example.com"
+    assert captured["user_id"] == user_id
     assert captured["organization_ids"] is None
 
 
@@ -1177,6 +1196,7 @@ async def test_list_workspaces_for_request_reads_email_from_upstream_claims(
 async def test_list_workspaces_for_request_filters_claimed_workspace_ids(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    user_id = uuid.uuid4()
     workspace_id = uuid.uuid4()
     other_workspace_id = uuid.uuid4()
     org_id = uuid.uuid4()
@@ -1184,11 +1204,12 @@ async def test_list_workspaces_for_request_filters_claimed_workspace_ids(
     identity = mcp_auth.MCPTokenIdentity(
         client_id="mcp_pat:pat_key_123",
         email="user@example.com",
+        user_id=user_id,
         workspace_ids=frozenset({workspace_id}),
     )
 
     async def _list_user_workspaces(
-        _email: str,
+        _user_id: uuid.UUID,
         organization_ids: frozenset[uuid.UUID] | None = None,
     ) -> list[dict[str, str]]:
         assert organization_ids is None
@@ -1224,15 +1245,17 @@ async def test_list_workspaces_for_request_filters_claimed_workspace_ids(
 async def test_resolve_role_for_request_rejects_unscoped_workspace(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    user_id = uuid.uuid4()
     workspace_id = uuid.uuid4()
     requested_workspace_id = uuid.uuid4()
     identity = mcp_auth.MCPTokenIdentity(
         client_id="mcp_pat:pat_key_123",
         email="user@example.com",
+        user_id=user_id,
         workspace_ids=frozenset({workspace_id}),
     )
 
-    async def _resolve_role(_email: str, _workspace_id: uuid.UUID) -> Role:
+    async def _resolve_role(_user_id: uuid.UUID, _workspace_id: uuid.UUID) -> Role:
         raise AssertionError("workspace scope should be checked before role resolution")
 
     monkeypatch.setattr(mcp_auth, "get_token_identity", lambda: identity)
@@ -1252,6 +1275,7 @@ async def test_resolve_role_for_request_allows_claimed_workspace(
     identity = mcp_auth.MCPTokenIdentity(
         client_id="mcp_pat:pat_key_123",
         email="user@example.com",
+        user_id=user_id,
         workspace_ids=frozenset({workspace_id}),
     )
     expected_role = Role(
@@ -1262,8 +1286,10 @@ async def test_resolve_role_for_request_allows_claimed_workspace(
         service_id="tracecat-mcp",
     )
 
-    async def _resolve_role(email: str, workspace_id_arg: uuid.UUID) -> Role:
-        assert email == "user@example.com"
+    async def _resolve_role(
+        user_id_arg: uuid.UUID, workspace_id_arg: uuid.UUID
+    ) -> Role:
+        assert user_id_arg == user_id
         assert workspace_id_arg == workspace_id
         return expected_role
 
@@ -1283,6 +1309,7 @@ async def test_resolve_role_for_request_respects_claimed_org_scope(
     identity = mcp_auth.MCPTokenIdentity(
         client_id="mcp_pat:pat_key_123",
         email="user@example.com",
+        user_id=uuid.uuid4(),
         organization_ids=frozenset({scoped_org_id}),
     )
 
@@ -1290,7 +1317,7 @@ async def test_resolve_role_for_request_respects_claimed_org_scope(
         assert _workspace_id == workspace_id
         return other_org_id
 
-    async def _resolve_role(_email: str, _workspace_id: uuid.UUID) -> Role:
+    async def _resolve_role(_user_id: uuid.UUID, _workspace_id: uuid.UUID) -> Role:
         raise AssertionError("org scope should be checked before role resolution")
 
     monkeypatch.setattr(mcp_auth, "get_token_identity", lambda: identity)
@@ -1311,6 +1338,7 @@ async def test_resolve_role_for_request_allows_claimed_org_workspace(
     identity = mcp_auth.MCPTokenIdentity(
         client_id="mcp_pat:pat_key_123",
         email="user@example.com",
+        user_id=user_id,
         organization_ids=frozenset({organization_id}),
     )
     expected_role = Role(
@@ -1325,8 +1353,10 @@ async def test_resolve_role_for_request_allows_claimed_org_workspace(
         assert _workspace_id == workspace_id
         return organization_id
 
-    async def _resolve_role(email: str, workspace_id_arg: uuid.UUID) -> Role:
-        assert email == "user@example.com"
+    async def _resolve_role(
+        user_id_arg: uuid.UUID, workspace_id_arg: uuid.UUID
+    ) -> Role:
+        assert user_id_arg == user_id
         assert workspace_id_arg == workspace_id
         return expected_role
 
@@ -1338,6 +1368,82 @@ async def test_resolve_role_for_request_allows_claimed_org_workspace(
 
 
 @pytest.mark.anyio
+async def test_resolve_role_for_request_uses_user_subject(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user_id = uuid.uuid4()
+    workspace_id = uuid.uuid4()
+    organization_id = uuid.uuid4()
+    identity = mcp_auth.MCPTokenIdentity(
+        client_id="tracecat-client",
+        email="person@example.com",
+        user_id=user_id,
+    )
+    lookup_calls: list[uuid.UUID] = []
+
+    async def _resolve_user_by_id(user_id_arg: uuid.UUID) -> SimpleNamespace:
+        lookup_calls.append(user_id_arg)
+        return SimpleNamespace(id=user_id, is_superuser=False)
+
+    async def _resolve_workspace_org(_workspace_id: uuid.UUID) -> uuid.UUID:
+        return organization_id
+
+    async def _compute_effective_scopes(_role) -> frozenset[str]:
+        return frozenset()
+
+    async def _resolve_workspace_membership(
+        _user_id: uuid.UUID, _workspace_id: uuid.UUID
+    ) -> None:
+        return None
+
+    async def _enforce_allowlist(_user: object, _role: Role) -> None:
+        return None
+
+    monkeypatch.setattr(mcp_auth, "get_token_identity", lambda: identity)
+    monkeypatch.setattr(mcp_auth, "resolve_user_by_id", _resolve_user_by_id)
+    monkeypatch.setattr(mcp_auth, "resolve_workspace_org", _resolve_workspace_org)
+    monkeypatch.setattr(mcp_auth, "compute_effective_scopes", _compute_effective_scopes)
+    monkeypatch.setattr(
+        mcp_auth, "resolve_workspace_membership", _resolve_workspace_membership
+    )
+    monkeypatch.setattr(mcp_auth, "_enforce_mcp_org_ip_allowlist", _enforce_allowlist)
+
+    role = await mcp_auth.resolve_role_for_request(workspace_id)
+
+    assert lookup_calls == [user_id]
+    assert role.user_id == user_id
+    assert not hasattr(mcp_auth, "resolve_user_by_email")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "resolver_name",
+    [
+        "resolve_role_for_request",
+        "resolve_org_role_for_request",
+        "list_workspaces_for_request",
+    ],
+)
+async def test_mcp_request_helpers_require_user_subject(
+    monkeypatch: pytest.MonkeyPatch,
+    resolver_name: str,
+) -> None:
+    identity = mcp_auth.MCPTokenIdentity(
+        client_id="tracecat-client",
+        email="person@example.com",
+    )
+    monkeypatch.setattr(mcp_auth, "get_token_identity", lambda: identity)
+
+    with pytest.raises(ValueError, match="^Token does not contain a user subject$"):
+        if resolver_name == "resolve_role_for_request":
+            await mcp_auth.resolve_role_for_request(uuid.uuid4())
+        elif resolver_name == "resolve_org_role_for_request":
+            await mcp_auth.resolve_org_role_for_request()
+        else:
+            await mcp_auth.list_workspaces_for_request()
+
+
+@pytest.mark.anyio
 async def test_resolve_role_superuser_uses_rbac_for_workspace_access(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1345,7 +1451,7 @@ async def test_resolve_role_superuser_uses_rbac_for_workspace_access(
     workspace_id = uuid.uuid4()
     organization_id = uuid.uuid4()
 
-    async def _resolve_user_by_email(_email: str) -> SimpleNamespace:
+    async def _resolve_user_by_id(_user_id: uuid.UUID) -> SimpleNamespace:
         return SimpleNamespace(id=user_id, is_superuser=True)
 
     async def _resolve_workspace_org(_workspace_id: uuid.UUID) -> uuid.UUID:
@@ -1361,7 +1467,7 @@ async def test_resolve_role_superuser_uses_rbac_for_workspace_access(
     ) -> None:
         raise AssertionError("superusers should not require workspace membership")
 
-    monkeypatch.setattr(mcp_auth, "resolve_user_by_email", _resolve_user_by_email)
+    monkeypatch.setattr(mcp_auth, "resolve_user_by_id", _resolve_user_by_id)
     monkeypatch.setattr(mcp_auth, "resolve_workspace_org", _resolve_workspace_org)
     monkeypatch.setattr(mcp_auth, "compute_effective_scopes", _compute_effective_scopes)
     monkeypatch.setattr(
@@ -1371,7 +1477,7 @@ async def test_resolve_role_superuser_uses_rbac_for_workspace_access(
     )
     monkeypatch.setattr(mcp_auth.config, "TRACECAT__EE_MULTI_TENANT", False)
 
-    role = await mcp_auth.resolve_role("user@example.com", workspace_id)
+    role = await mcp_auth.resolve_role(user_id, workspace_id)
 
     assert role.user_id == user_id
     assert role.workspace_id == workspace_id
@@ -1384,11 +1490,12 @@ async def test_resolve_role_superuser_uses_rbac_for_workspace_access(
 async def test_resolve_role_requires_superuser_workspace_membership_without_org_admin(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    user_id = uuid.uuid4()
     workspace_id = uuid.uuid4()
     organization_id = uuid.uuid4()
 
-    async def _resolve_user_by_email(_email: str) -> SimpleNamespace:
-        return SimpleNamespace(id=uuid.uuid4(), is_superuser=True)
+    async def _resolve_user_by_id(_user_id: uuid.UUID) -> SimpleNamespace:
+        return SimpleNamespace(id=user_id, is_superuser=True)
 
     async def _resolve_workspace_org(_workspace_id: uuid.UUID) -> uuid.UUID:
         assert _workspace_id == workspace_id
@@ -1403,7 +1510,7 @@ async def test_resolve_role_requires_superuser_workspace_membership_without_org_
     ) -> None:
         raise ValueError("no access")
 
-    monkeypatch.setattr(mcp_auth, "resolve_user_by_email", _resolve_user_by_email)
+    monkeypatch.setattr(mcp_auth, "resolve_user_by_id", _resolve_user_by_id)
     monkeypatch.setattr(mcp_auth, "resolve_workspace_org", _resolve_workspace_org)
     monkeypatch.setattr(mcp_auth, "compute_effective_scopes", _compute_effective_scopes)
     monkeypatch.setattr(
@@ -1414,7 +1521,7 @@ async def test_resolve_role_requires_superuser_workspace_membership_without_org_
     monkeypatch.setattr(mcp_auth.config, "TRACECAT__EE_MULTI_TENANT", True)
 
     with pytest.raises(ValueError, match="no access"):
-        await mcp_auth.resolve_role("admin@example.com", workspace_id)
+        await mcp_auth.resolve_role(user_id, workspace_id)
 
 
 @pytest.mark.anyio
@@ -1426,7 +1533,7 @@ async def test_resolve_role_allows_direct_workspace_membership_without_org_membe
     organization_id = uuid.uuid4()
     captured: dict[str, object] = {}
 
-    async def _resolve_user_by_email(_email: str) -> SimpleNamespace:
+    async def _resolve_user_by_id(_user_id: uuid.UUID) -> SimpleNamespace:
         return SimpleNamespace(id=user_id, is_superuser=False)
 
     async def _resolve_workspace_org(_workspace_id: uuid.UUID) -> uuid.UUID:
@@ -1441,7 +1548,7 @@ async def test_resolve_role_allows_direct_workspace_membership_without_org_membe
         captured["user_id"] = user_id_arg
         captured["workspace_id"] = workspace_id_arg
 
-    monkeypatch.setattr(mcp_auth, "resolve_user_by_email", _resolve_user_by_email)
+    monkeypatch.setattr(mcp_auth, "resolve_user_by_id", _resolve_user_by_id)
     monkeypatch.setattr(mcp_auth, "resolve_workspace_org", _resolve_workspace_org)
     monkeypatch.setattr(mcp_auth, "compute_effective_scopes", _compute_effective_scopes)
     monkeypatch.setattr(
@@ -1450,7 +1557,7 @@ async def test_resolve_role_allows_direct_workspace_membership_without_org_membe
         _resolve_workspace_membership,
     )
 
-    role = await mcp_auth.resolve_role("user@example.com", workspace_id)
+    role = await mcp_auth.resolve_role(user_id, workspace_id)
 
     assert captured == {"user_id": user_id, "workspace_id": workspace_id}
     assert role.organization_id == organization_id
@@ -1518,17 +1625,17 @@ async def test_list_user_workspaces_includes_direct_memberships_without_org_memb
         async def __aexit__(self, exc_type, exc, tb) -> None:
             return None
 
-    async def _resolve_user_by_email(_email: str) -> SimpleNamespace:
+    async def _resolve_user_by_id(_user_id: uuid.UUID) -> SimpleNamespace:
         return SimpleNamespace(id=user_id, is_superuser=False)
 
-    monkeypatch.setattr(mcp_auth, "resolve_user_by_email", _resolve_user_by_email)
+    monkeypatch.setattr(mcp_auth, "resolve_user_by_id", _resolve_user_by_id)
     monkeypatch.setattr(
         mcp_auth,
         "get_async_session_bypass_rls_context_manager",
         lambda: _AsyncContext(_Session()),
     )
 
-    workspaces = await mcp_auth.list_user_workspaces("user@example.com")
+    workspaces = await mcp_auth.list_user_workspaces(user_id)
 
     assert workspaces == [
         {
@@ -1600,10 +1707,10 @@ async def test_list_user_workspaces_for_superuser_uses_membership_rows(
         async def __aexit__(self, exc_type, exc, tb) -> None:
             return None
 
-    async def _resolve_user_by_email(_email: str) -> SimpleNamespace:
+    async def _resolve_user_by_id(_user_id: uuid.UUID) -> SimpleNamespace:
         return SimpleNamespace(id=user_id, is_superuser=True)
 
-    monkeypatch.setattr(mcp_auth, "resolve_user_by_email", _resolve_user_by_email)
+    monkeypatch.setattr(mcp_auth, "resolve_user_by_id", _resolve_user_by_id)
     monkeypatch.setattr(
         mcp_auth,
         "get_async_session_bypass_rls_context_manager",
@@ -1611,7 +1718,7 @@ async def test_list_user_workspaces_for_superuser_uses_membership_rows(
     )
     monkeypatch.setattr(mcp_auth.config, "TRACECAT__EE_MULTI_TENANT", True)
 
-    workspaces = await mcp_auth.list_user_workspaces("admin@example.com")
+    workspaces = await mcp_auth.list_user_workspaces(user_id)
 
     assert workspaces == [
         {
@@ -1624,27 +1731,27 @@ async def test_list_user_workspaces_for_superuser_uses_membership_rows(
 
 
 @pytest.mark.anyio
-async def test_mcp_pre_role_lookups_use_bypass_session_manager(
+async def test_mcp_pre_role_lookups_use_dedicated_session_manager(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    class BypassSessionUsed(Exception):
+    class SessionManagerUsed(Exception):
         pass
 
     class _AsyncContext:
         async def __aenter__(self) -> None:
-            raise BypassSessionUsed
+            raise SessionManagerUsed
 
         async def __aexit__(self, exc_type, exc, tb) -> None:
             return None
 
-    async def _resolve_user_by_email(_email: str) -> SimpleNamespace:
+    async def _resolve_user_by_id(_user_id: uuid.UUID) -> SimpleNamespace:
         return SimpleNamespace(id=uuid.uuid4(), is_superuser=False)
 
     cases: list[tuple[str, AsyncLookup, tuple[object, ...], bool]] = [
         (
-            "resolve_user_by_email",
-            mcp_auth.resolve_user_by_email,
-            ("user@example.com",),
+            "resolve_user_by_id",
+            mcp_auth.resolve_user_by_id,
+            (uuid.uuid4(),),
             False,
         ),
         (
@@ -1668,7 +1775,7 @@ async def test_mcp_pre_role_lookups_use_bypass_session_manager(
         (
             "list_user_workspaces",
             mcp_auth.list_user_workspaces,
-            ("user@example.com",),
+            (uuid.uuid4(),),
             True,
         ),
     ]
@@ -1676,7 +1783,7 @@ async def test_mcp_pre_role_lookups_use_bypass_session_manager(
     for _, fn, args, stub_user_lookup in cases:
         call_count = 0
 
-        def _bypass_session_manager() -> _AsyncContext:
+        def _session_manager_factory() -> _AsyncContext:
             nonlocal call_count
             call_count += 1
             return _AsyncContext()
@@ -1685,19 +1792,55 @@ async def test_mcp_pre_role_lookups_use_bypass_session_manager(
             patch_ctx.setattr(
                 mcp_auth,
                 "get_async_session_bypass_rls_context_manager",
-                _bypass_session_manager,
+                _session_manager_factory,
             )
             if stub_user_lookup:
                 patch_ctx.setattr(
                     mcp_auth,
-                    "resolve_user_by_email",
-                    _resolve_user_by_email,
+                    "resolve_user_by_id",
+                    _resolve_user_by_id,
                 )
 
-            with pytest.raises(BypassSessionUsed):
+            with pytest.raises(SessionManagerUsed):
                 await fn(*args)
 
         assert call_count == 1
+
+
+@pytest.mark.anyio
+async def test_resolve_user_by_id_reports_missing_user(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user_id = uuid.uuid4()
+
+    class _Result:
+        def scalars(self) -> _Result:
+            return self
+
+        def first(self) -> None:
+            return None
+
+    class _Session:
+        async def execute(self, _stmt) -> _Result:
+            return _Result()
+
+    class _AsyncContext:
+        async def __aenter__(self) -> _Session:
+            return _Session()
+
+        async def __aexit__(self, exc_type, exc, tb) -> None:
+            return None
+
+    monkeypatch.setattr(
+        mcp_auth,
+        "get_async_session_bypass_rls_context_manager",
+        lambda: _AsyncContext(),
+    )
+
+    with pytest.raises(ValueError) as exc_info:
+        await mcp_auth.resolve_user_by_id(user_id)
+
+    assert str(exc_info.value) == f"No user found for id: {user_id}"
 
 
 def _patch_resolve_org_role_deps(
@@ -1737,18 +1880,19 @@ def _patch_resolve_org_role_deps(
     identity = SimpleNamespace(
         client_id="tracecat-client",
         email="user@example.com",
+        user_id=user_id,
         organization_ids=identity_org_ids,
         workspace_ids=identity_workspace_ids,
     )
 
-    async def _resolve_user_by_email(_email: str) -> SimpleNamespace:
+    async def _resolve_user_by_id(_user_id: uuid.UUID) -> SimpleNamespace:
         return SimpleNamespace(id=user_id, is_superuser=is_superuser)
 
     async def _compute_effective_scopes(_role) -> frozenset[str]:
         return frozenset({"org:registry:update"})
 
     monkeypatch.setattr(mcp_auth, "get_token_identity", lambda: identity)
-    monkeypatch.setattr(mcp_auth, "resolve_user_by_email", _resolve_user_by_email)
+    monkeypatch.setattr(mcp_auth, "resolve_user_by_id", _resolve_user_by_id)
     monkeypatch.setattr(mcp_auth, "compute_effective_scopes", _compute_effective_scopes)
     monkeypatch.setattr(
         mcp_auth,
@@ -1865,15 +2009,19 @@ async def test_resolve_org_role_token_scoped_to_unowned_org_errors(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Token scoped to an org the user has no membership in must error."""
+    user_id = uuid.uuid4()
     foreign_org = uuid.uuid4()
     _patch_resolve_org_role_deps(
         monkeypatch,
         identity_org_ids=frozenset({foreign_org}),
         membership_org_ids=[uuid.uuid4()],
+        user_id=user_id,
     )
 
-    with pytest.raises(ValueError, match="matching the token's org scope"):
+    with pytest.raises(ValueError, match="matching the token's org scope") as exc_info:
         await mcp_auth.resolve_org_role_for_request()
+
+    assert f"User {user_id} has no organization memberships" in str(exc_info.value)
 
 
 @pytest.mark.anyio
@@ -1917,7 +2065,7 @@ def _patch_resolve_role_deps(
 ) -> uuid.UUID:
     user_id = uuid.uuid4()
 
-    async def _resolve_user_by_email(_email: str) -> SimpleNamespace:
+    async def _resolve_user_by_id(_user_id: uuid.UUID) -> SimpleNamespace:
         return SimpleNamespace(id=user_id, is_superuser=is_superuser)
 
     async def _resolve_workspace_org(_workspace_id: uuid.UUID) -> uuid.UUID:
@@ -1926,7 +2074,7 @@ def _patch_resolve_role_deps(
     async def _compute_effective_scopes(_role) -> frozenset[str]:
         return frozenset({"org:workspace:read"})
 
-    monkeypatch.setattr(mcp_auth, "resolve_user_by_email", _resolve_user_by_email)
+    monkeypatch.setattr(mcp_auth, "resolve_user_by_id", _resolve_user_by_id)
     monkeypatch.setattr(mcp_auth, "resolve_workspace_org", _resolve_workspace_org)
     monkeypatch.setattr(mcp_auth, "compute_effective_scopes", _compute_effective_scopes)
     return user_id
@@ -1947,7 +2095,7 @@ async def test_resolve_role_denies_ip_outside_org_allowlist_and_audits(
     client_ip("2001:db9::1")
 
     with pytest.raises(ValueError, match=IP_ALLOWLIST_DENIED_DETAIL):
-        await mcp_auth.resolve_role("user@example.com", workspace_id)
+        await mcp_auth.resolve_role(user_id, workspace_id)
 
     assert len(events) == 1
     event = events[0]
@@ -1968,26 +2116,26 @@ async def test_resolve_role_allows_ip_inside_org_allowlist(
 ) -> None:
     organization_id = uuid.uuid4()
     workspace_id = uuid.uuid4()
-    _patch_resolve_role_deps(monkeypatch, organization_id=organization_id)
+    user_id = _patch_resolve_role_deps(monkeypatch, organization_id=organization_id)
     org_ip_allowlists[str(organization_id)] = compile_allowlist(
         enabled=True, cidrs=["2001:db8::/32"]
     )
     events = _capture_ip_allowlist_audit(monkeypatch)
     client_ip("2001:db8::42")
 
-    role = await mcp_auth.resolve_role("user@example.com", workspace_id)
+    role = await mcp_auth.resolve_role(user_id, workspace_id)
 
     assert role.organization_id == organization_id
     assert events == []
 
 
 @pytest.mark.anyio
-async def test_resolve_role_superuser_bypasses_org_allowlist(
+async def test_resolve_role_superuser_is_not_limited_by_org_allowlist(
     monkeypatch: pytest.MonkeyPatch,
     org_ip_allowlists: dict[str, OrgIPAllowlist],
 ) -> None:
     organization_id = uuid.uuid4()
-    _patch_resolve_role_deps(
+    user_id = _patch_resolve_role_deps(
         monkeypatch, organization_id=organization_id, is_superuser=True
     )
     org_ip_allowlists[str(organization_id)] = compile_allowlist(
@@ -1996,7 +2144,7 @@ async def test_resolve_role_superuser_bypasses_org_allowlist(
     events = _capture_ip_allowlist_audit(monkeypatch)
     client_ip("198.51.100.9")
 
-    role = await mcp_auth.resolve_role("user@example.com", uuid.uuid4())
+    role = await mcp_auth.resolve_role(user_id, uuid.uuid4())
 
     assert role.organization_id == organization_id
     assert events == []
@@ -2036,7 +2184,7 @@ async def test_resolve_role_denial_emits_failure_audit_event(
     from unittest.mock import AsyncMock
 
     organization_id = uuid.uuid4()
-    _patch_resolve_role_deps(monkeypatch, organization_id=organization_id)
+    user_id = _patch_resolve_role_deps(monkeypatch, organization_id=organization_id)
     org_ip_allowlists[str(organization_id)] = compile_allowlist(
         enabled=True, cidrs=["203.0.113.0/24"]
     )
@@ -2054,7 +2202,7 @@ async def test_resolve_role_denial_emits_failure_audit_event(
     client_ip("198.51.100.9")
 
     with pytest.raises(ValueError, match=IP_ALLOWLIST_DENIED_DETAIL):
-        await mcp_auth.resolve_role("user@example.com", uuid.uuid4())
+        await mcp_auth.resolve_role(user_id, uuid.uuid4())
 
     assert captured_sinks == ["organization"]
     create_event.assert_awaited_once_with(
@@ -2073,8 +2221,9 @@ async def test_list_workspaces_for_request_hides_orgs_that_deny_client_ip(
 ) -> None:
     allowed_org = uuid.uuid4()
     denied_org = uuid.uuid4()
+    user_id = uuid.uuid4()
     identity = mcp_auth.MCPTokenIdentity(
-        client_id="tracecat-client", email="user@example.com"
+        client_id="tracecat-client", email="user@example.com", user_id=user_id
     )
     workspaces = [
         {
@@ -2093,16 +2242,16 @@ async def test_list_workspaces_for_request_hides_orgs_that_deny_client_ip(
     is_superuser = False
 
     async def _list_user_workspaces(
-        _email: str, organization_ids: frozenset[uuid.UUID] | None = None
+        _user_id: uuid.UUID, organization_ids: frozenset[uuid.UUID] | None = None
     ) -> list[dict[str, str]]:
         return workspaces
 
-    async def _resolve_user_by_email(_email: str) -> SimpleNamespace:
-        return SimpleNamespace(id=uuid.uuid4(), is_superuser=is_superuser)
+    async def _resolve_user_by_id(_user_id: uuid.UUID) -> SimpleNamespace:
+        return SimpleNamespace(id=user_id, is_superuser=is_superuser)
 
     monkeypatch.setattr(mcp_auth, "get_token_identity", lambda: identity)
     monkeypatch.setattr(mcp_auth, "list_user_workspaces", _list_user_workspaces)
-    monkeypatch.setattr(mcp_auth, "resolve_user_by_email", _resolve_user_by_email)
+    monkeypatch.setattr(mcp_auth, "resolve_user_by_id", _resolve_user_by_id)
     org_ip_allowlists[str(denied_org)] = compile_allowlist(
         enabled=True, cidrs=["203.0.113.0/24"]
     )

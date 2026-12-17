@@ -109,15 +109,16 @@ async def test_extension_tool_listed_and_enforces_auth_scopes_and_middleware(
                 )
 
     # Authenticated caller without required scope is denied.
+    user_id = uuid.uuid4()
     token = AccessToken(
         token="tok",
         client_id="client",
         scopes=[],
-        claims={"email": "user@example.com"},
+        claims={"sub": str(user_id), "email": "user@example.com"},
     )
     limited_role = Role(
         type="user",
-        user_id=uuid.uuid4(),
+        user_id=user_id,
         workspace_id=workspace_id,
         organization_id=org_id,
         service_id="tracecat-mcp",
