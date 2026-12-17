@@ -267,7 +267,7 @@ export function usePlatformSettingsNav(): SettingsNavItem[] {
       subheading: "Tenants",
     },
     {
-      title: "Managed workspaces",
+      title: "FDE",
       url: "/admin/managed-package",
       icon: PackageIcon,
       isActive: under("/admin/managed-package"),
