@@ -2687,9 +2687,33 @@ function getPageConfig(
 
   if (pagePath === "/general") {
     return {
-      title: "General",
+      title: "Details",
       parent: { label: "Settings" },
-      documentTitle: formatDocumentTitle("Workspace", "General"),
+      documentTitle: formatDocumentTitle("Workspace", "Details"),
+    }
+  }
+
+  if (pagePath === "/general/workflows") {
+    return {
+      title: "Workflows",
+      parent: { label: "Settings" },
+      documentTitle: formatDocumentTitle("Workspace", "Workflows"),
+    }
+  }
+
+  if (pagePath === "/general/cases") {
+    return {
+      title: "Cases",
+      parent: { label: "Settings" },
+      documentTitle: formatDocumentTitle("Workspace", "Cases"),
+    }
+  }
+
+  if (pagePath === "/general/files") {
+    return {
+      title: "Files",
+      parent: { label: "Settings" },
+      documentTitle: formatDocumentTitle("Workspace", "Files"),
     }
   }
 
