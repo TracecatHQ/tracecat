@@ -34,16 +34,24 @@ class BoundKeys:
     """Keyed by the binding's preset, None for the workspace binding, and provider.
     A None value is a binding without a key."""
 
-    def lookup(self, *, preset_id: UUID | None, provider: str) -> BoundKeyLookup:
-        """Return the preset's binding, else the workspace's; the first found wins."""
-        for target in (preset_id, None) if preset_id is not None else (None,):
-            if (target, provider) in self.keys:
-                key = self.keys[target, provider]
-                return BoundKeyLookup(
-                    key=key,
-                    bound_to_preset=target is not None,
-                    blocks_default_credentials=key is None,
-                )
+    def lookup(
+        self, *, preset_id: UUID | None, provider: str, skip_blocks: bool = False
+    ) -> BoundKeyLookup:
+        """Return the preset's binding, else the workspace's; the first found wins.
+
+        With skip_blocks, bindings without a key are passed over.
+        """
+        for target in (preset_id, None):
+            if (target, provider) not in self.keys:
+                continue
+            key = self.keys[target, provider]
+            if key is None and skip_blocks:
+                continue
+            return BoundKeyLookup(
+                key=key,
+                bound_to_preset=target is not None,
+                blocks_default_credentials=key is None,
+            )
         return BoundKeyLookup(
             key=None, bound_to_preset=False, blocks_default_credentials=False
         )
