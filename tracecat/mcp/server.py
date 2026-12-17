@@ -18916,20 +18916,36 @@ async def _resolve_agent_budget_role(
     return None, role
 
 
-@mcp.tool()
+_AgentUsageOrgId = Annotated[
+    uuid.UUID | None,
+    Field(
+        description=(
+            "Required when the connection spans several organizations; "
+            "use an `org_id` from list_workspaces."
+        )
+    ),
+]
+_AgentUsagePeriod = Annotated[
+    AgentBudgetPeriod,
+    Field(description="`monthly` (UTC calendar month) or `cumulative` (all time)."),
+]
+_AgentUsageMonth = Annotated[
+    date | None,
+    Field(description="Any date in the UTC month to read; only for `monthly`."),
+]
+_AgentUsageWorkspaceId = Annotated[
+    uuid.UUID, Field(description="An `id` from list_workspaces.")
+]
+
+
+@mcp.tool(annotations=_READ_ONLY)
 async def get_organization_agent_usage(
-    period: AgentBudgetPeriod = AgentBudgetPeriod.MONTHLY,
-    month: date | None = None,
-    org_id: uuid.UUID | None = None,
+    period: _AgentUsagePeriod = AgentBudgetPeriod.MONTHLY,
+    month: _AgentUsageMonth = None,
+    org_id: _AgentUsageOrgId = None,
 ) -> OrganizationAgentUsageRead:
-    """Read organization LLM usage totals and breakdowns by workspace, key, preset, and model.
-
-    Read-only. Requires the ``org:settings:read`` scope.
-
-    Args:
-        period: ``monthly`` (UTC month) or ``cumulative`` (all time).
-        month: Optional UTC month (any date within the month) when ``period`` is ``monthly``.
-        org_id: Organization ID when the connection covers more than one organization.
+    """Read organization LLM usage totals, active org budgets, and breakdowns by
+    workspace, key, preset, and model. Requires `org:settings:read`.
     """
     try:
         role = await _resolve_org_role(org_id)
@@ -18940,20 +18956,14 @@ async def get_organization_agent_usage(
         raise _agent_usage_tool_error(e, "get organization agent usage") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def get_workspace_agent_usage(
-    workspace_id: uuid.UUID,
-    period: AgentBudgetPeriod = AgentBudgetPeriod.MONTHLY,
-    month: date | None = None,
+    workspace_id: _AgentUsageWorkspaceId,
+    period: _AgentUsagePeriod = AgentBudgetPeriod.MONTHLY,
+    month: _AgentUsageMonth = None,
 ) -> WorkspaceAgentUsageRead:
-    """Read workspace LLM usage totals and breakdowns by key, preset, and model.
-
-    Read-only. Requires ``agent:read`` (or ``org:settings:read``).
-
-    Args:
-        workspace_id: Workspace UUID.
-        period: ``monthly`` (UTC month) or ``cumulative`` (all time).
-        month: Optional UTC month (any date within the month) when ``period`` is ``monthly``.
+    """Read workspace LLM usage totals, active workspace budgets, and breakdowns
+    by key, preset, and model. Requires `agent:read` or `org:settings:read`.
     """
     try:
         ws_id, role = await _resolve_workspace_role(workspace_id)
@@ -18963,18 +18973,13 @@ async def get_workspace_agent_usage(
         raise _agent_usage_tool_error(e, "get workspace agent usage") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def get_agent_session_usage(
-    workspace_id: uuid.UUID,
-    session_id: uuid.UUID,
+    workspace_id: _AgentUsageWorkspaceId,
+    session_id: Annotated[uuid.UUID, Field(description="The agent session's `id`.")],
 ) -> SessionAgentUsageRead:
-    """Read an agent session's cumulative LLM usage including all spawned subagents.
-
-    Read-only. Requires ``agent:read``.
-
-    Args:
-        workspace_id: Workspace UUID owning the session.
-        session_id: Agent session UUID.
+    """Read an agent session's cumulative LLM usage, including every subagent it
+    spawned. Requires `agent:read`.
     """
     try:
         ws_id, role = await _resolve_workspace_role(workspace_id)
@@ -18986,33 +18991,41 @@ async def get_agent_session_usage(
         raise _agent_usage_tool_error(e, "get agent session usage") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def list_agent_budgets(
-    workspace_id: uuid.UUID | None = None,
-    scope_type: AgentBudgetScope | None = None,
-    scope_id: uuid.UUID | None = None,
-    period: AgentBudgetPeriod | None = None,
-    include_disabled: bool = False,
-    limit: int = 50,
-    cursor: str | None = None,
-    org_id: uuid.UUID | None = None,
+    workspace_id: Annotated[
+        uuid.UUID | None,
+        Field(
+            description=(
+                "List this workspace's workspace, preset, and session budgets; "
+                "omit to list across the organization."
+            )
+        ),
+    ] = None,
+    scope_type: Annotated[
+        AgentBudgetScope | None, Field(description="Only budgets of this scope.")
+    ] = None,
+    scope_id: Annotated[
+        uuid.UUID | None, Field(description="Only budgets on this target `id`.")
+    ] = None,
+    period: Annotated[
+        AgentBudgetPeriod | None, Field(description="Only budgets with this period.")
+    ] = None,
+    include_disabled: Annotated[
+        bool, Field(description="Include disabled budgets.")
+    ] = False,
+    limit: Annotated[
+        int, Field(description="Items per page; default 50, clamped to 1-100.")
+    ] = 50,
+    cursor: Annotated[
+        str | None, Field(description="`next_cursor` of a prior page.")
+    ] = None,
+    org_id: _AgentUsageOrgId = None,
 ) -> AgentBudgetListResponse:
-    """List configured agent LLM budgets with their current-period spend and remaining headroom.
+    """List agent LLM budgets with current-period spend and remaining headroom.
 
-    Pass ``workspace_id`` to list workspace, preset, and session budgets (requires
-    ``agent:read``, except ``scope_type="organization"`` which always requires
-    ``org:settings:read``); omit ``workspace_id`` to list across the organization
-    (requires ``org:settings:read``).
-
-    Args:
-        workspace_id: Optional workspace UUID to scope the listing.
-        scope_type: Optional scope filter (``organization``, ``workspace``, ``agent_preset``, ``session``).
-        scope_id: Optional target resource UUID filter.
-        period: Optional period filter (``monthly`` or ``cumulative``).
-        include_disabled: Include disabled budgets when true.
-        limit: Page size (1-100).
-        cursor: Pagination cursor from a prior response.
-        org_id: Organization ID when omitting ``workspace_id`` on multi-org connections.
+    With `workspace_id` requires `agent:read` (organization-scope budgets always
+    require `org:settings:read`); without it requires `org:settings:read`.
     """
     try:
         resolved_ws, role = await _resolve_agent_budget_role(workspace_id, org_id)
@@ -19032,40 +19045,49 @@ async def list_agent_budgets(
         raise _agent_usage_tool_error(e, "list agent budgets") from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT)
 async def set_agent_budget(
-    scope_type: AgentBudgetScope,
-    scope_id: uuid.UUID,
-    period: AgentBudgetPeriod = AgentBudgetPeriod.MONTHLY,
-    cap_usd: Decimal | None = None,
-    cap_tokens: int | None = None,
-    enabled: bool = True,
-    workspace_id: uuid.UUID | None = None,
-    org_id: uuid.UUID | None = None,
+    scope_type: Annotated[
+        AgentBudgetScope,
+        Field(description="`organization`, `workspace`, `agent_preset`, or `session`."),
+    ],
+    scope_id: Annotated[
+        uuid.UUID,
+        Field(description="The organization, workspace, preset, or root session `id`."),
+    ],
+    period: Annotated[
+        AgentBudgetPeriod,
+        Field(
+            description=(
+                "`monthly` (resets 00:00 UTC on the 1st) or `cumulative`; "
+                "session budgets must be `cumulative`."
+            )
+        ),
+    ] = AgentBudgetPeriod.MONTHLY,
+    cap_usd: Annotated[Decimal | None, Field(description="Positive USD cap.")] = None,
+    cap_tokens: Annotated[int | None, Field(description="Positive token cap.")] = None,
+    enabled: Annotated[
+        bool, Field(description="Whether the budget is enforced.")
+    ] = True,
+    workspace_id: Annotated[
+        uuid.UUID | None,
+        Field(
+            description=(
+                "Write a workspace-level preset or session budget in this "
+                "workspace; omit for an organization-level budget."
+            )
+        ),
+    ] = None,
+    org_id: _AgentUsageOrgId = None,
 ) -> AgentBudgetMutationResponse:
-    """Create or update an agent LLM spend or token budget.
+    """Create or update an agent LLM spend or token budget; whichever cap is hit
+    first applies.
 
-    Set ``cap_usd``, ``cap_tokens``, or both (whichever hits first applies).
-    Session budgets must target a root session and use ``period="cumulative"``.
-    Subagent spend counts against the root session and the root session's preset,
-    not against a preset used only as a subagent. Returns the saved budget
-    (including ``author_level``) along with ``unpriced_models`` warnings for
-    enabled models lacking pricing under a USD cap. Omit ``workspace_id`` to
-    write an ``org``-level budget (requires ``org:settings:update``; supports
-    ``organization``, ``workspace``, ``agent_preset``, and ``session`` scopes).
-    Pass ``workspace_id`` to write a ``workspace``-level budget for
-    ``agent_preset`` or ``session`` scopes only (requires ``agent:update`` or
-    ``org:settings:update``; cannot overwrite or disable ``org``-level rows).
-
-    Args:
-        scope_type: ``organization``, ``workspace``, ``agent_preset``, or ``session``.
-        scope_id: Target resource UUID (org ID, workspace ID, preset ID, or session ID).
-        period: ``monthly`` (resets 00:00 UTC on the 1st) or ``cumulative``.
-        cap_usd: Optional positive USD cap.
-        cap_tokens: Optional positive token cap.
-        enabled: Whether the budget is enforced.
-        workspace_id: Workspace UUID to write a ``workspace``-level preset or session budget; omit for ``org``-level budgets.
-        org_id: Organization ID when omitting ``workspace_id`` on multi-org connections.
+    Subagent spend counts against the root session and its preset. Returns the
+    saved budget and `unpriced_models` that would fail closed under a USD cap.
+    Organization-level writes require `org:settings:update`. Workspace-level
+    writes (preset or session scope) require `agent:update` and cannot change
+    organization-level rows.
     """
     try:
         resolved_ws, role = await _resolve_agent_budget_role(workspace_id, org_id)

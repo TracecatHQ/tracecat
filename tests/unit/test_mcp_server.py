@@ -21359,3 +21359,25 @@ def test_agent_budget_and_usage_mcp_tools_registered() -> None:
     for name in expected:
         assert callable(_tool(getattr(mcp_server, name)))
     assert not hasattr(mcp_server, "delete_agent_budget")
+
+
+@pytest.mark.anyio
+async def test_agent_budget_and_usage_tools_carry_their_annotations() -> None:
+    tools = {
+        tool.name: tool.to_mcp_tool() for tool in await mcp_server.mcp.list_tools()
+    }
+    expected = {
+        "get_organization_agent_usage": mcp_server._READ_ONLY,
+        "get_workspace_agent_usage": mcp_server._READ_ONLY,
+        "get_agent_session_usage": mcp_server._READ_ONLY,
+        "list_agent_budgets": mcp_server._READ_ONLY,
+        "set_agent_budget": mcp_server._IDEMPOTENT,
+    }
+    for name, preset in expected.items():
+        tool = tools[name]
+        assert tool.annotations == preset
+        # Parameter help lives in the input schema, not in the description.
+        assert "Args:" not in (tool.description or "")
+        assert all(
+            prop.get("description") for prop in tool.input_schema["properties"].values()
+        )
