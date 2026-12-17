@@ -156,32 +156,34 @@ function WorkloadIdentityTrustPanel({
           </div>
         ))}
       </dl>
-      <div className="flex items-center justify-between gap-2">
-        <p className="text-xs text-muted-foreground">
-          Can&apos;t reach this deployment from the internet? Paste the public
-          keys into the issuer instead.
-        </p>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="shrink-0"
-          onClick={() =>
-            copyToClipboard({
-              value: JSON.stringify(
-                workloadIdentitySetup.jwks_paste_format === "keys_array"
-                  ? workloadIdentitySetup.jwks_keys
-                  : { keys: workloadIdentitySetup.jwks_keys },
-                null,
-                2
-              ),
-              message: "Copied JWKS",
-            })
-          }
-        >
-          Copy JWKS
-        </Button>
-      </div>
+      {workloadIdentitySetup.jwks_paste_format ? (
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-xs text-muted-foreground">
+            Can&apos;t reach this deployment from the internet? Paste the public
+            keys into the issuer instead.
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="shrink-0"
+            onClick={() =>
+              copyToClipboard({
+                value: JSON.stringify(
+                  workloadIdentitySetup.jwks_paste_format === "keys_array"
+                    ? workloadIdentitySetup.jwks_keys
+                    : { keys: workloadIdentitySetup.jwks_keys },
+                  null,
+                  2
+                ),
+                message: "Copied JWKS",
+              })
+            }
+          >
+            Copy JWKS
+          </Button>
+        </div>
+      ) : null}
     </div>
   )
 }

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Final
@@ -68,7 +69,7 @@ class FederatedProviderSpec[S: FederationSettings]:
     token_field: str
     parse_settings: Callable[[Mapping[str, str]], S]
     exchange: Callable[[S, str], Awaitable[ExchangedToken]]
-    jwks_paste_format: JwksPasteFormat
+    jwks_paste_format: JwksPasteFormat | None
     registration_hint: str
     flag_field: str | None = None
     optional_fields: tuple[str, ...] = ()
@@ -208,9 +209,15 @@ def _parse_openrouter(credentials: Mapping[str, str]) -> OpenRouterFederation:
             "OpenRouter workload identity cannot be combined with passthrough.",
             field="OPENROUTER_PASSTHROUGH",
         )
-    return OpenRouterFederation(
-        federation_policy_id=credentials["OPENROUTER_FEDERATION_POLICY_ID"],
-    )
+    policy_id = credentials["OPENROUTER_FEDERATION_POLICY_ID"]
+    try:
+        uuid.UUID(policy_id)
+    except ValueError as exc:
+        raise ProviderFederationSettingsError(
+            "OpenRouter federation policy ID must be a UUID.",
+            field="OPENROUTER_FEDERATION_POLICY_ID",
+        ) from exc
+    return OpenRouterFederation(federation_policy_id=policy_id)
 
 
 _AZURE_SPEC = FederatedProviderSpec(
@@ -266,11 +273,13 @@ FEDERATED_PROVIDERS: dict[str, AnyFederatedProviderSpec] = {
         token_field="OPENROUTER_API_KEY",
         parse_settings=_parse_openrouter,
         exchange=exchange_openrouter,
-        jwks_paste_format="document",
+        jwks_paste_format=None,
         registration_hint=(
-            "Available on OpenRouter Business and Enterprise plans. In OpenRouter, "
-            "open Settings › Workload identity, add this issuer, then a policy that "
-            "matches the subject and audience and acts as an inference API key."
+            "Available on OpenRouter Business and Enterprise plans. OpenRouter fetches "
+            "keys from the issuer URL, so this deployment must be reachable from the "
+            "internet. In OpenRouter, open Settings › Workload identity, add this "
+            "issuer, then a policy that matches the subject and audience and acts as "
+            "an inference API key."
         ),
     ),
 }

@@ -23,8 +23,8 @@ from tracecat.agent.exceptions import (
     ProviderKeyNameTakenError,
 )
 from tracecat.agent.federation.credentials import (
+    FEDERATED_PROVIDERS,
     prepare_credentials_for_save,
-    require_federated_provider,
     stored_auth_method,
 )
 from tracecat.agent.federation.issuer import build_subject, get_issuer_url
@@ -176,13 +176,16 @@ def _key_read(key: AgentProviderKey) -> AgentProviderKeyRead:
             key_id=str(key.id),
             error_type=type(e).__name__,
         )
+    # A key whose provider stopped federating must not break listing its org's keys.
+    spec = FEDERATED_PROVIDERS.get(key.provider)
     workload_identity = (
         AgentProviderKeyWorkloadIdentityRead(
             issuer_url=get_issuer_url(),
             subject=build_subject(key.organization_id),
-            audience=require_federated_provider(key.provider).audience,
+            audience=spec.audience,
         )
         if key.auth_method == ProviderKeyAuthMethod.WORKLOAD_IDENTITY
+        and spec is not None
         else None
     )
     return AgentProviderKeyRead(

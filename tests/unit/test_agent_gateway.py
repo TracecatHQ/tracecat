@@ -1722,7 +1722,7 @@ async def test_pre_call_hook_pins_federated_openrouter_tokens_to_official_host(
 ) -> None:
     async def mock_get_provider_credentials(**_: object) -> dict[str, str]:
         return {
-            "OPENROUTER_FEDERATION_POLICY_ID": "policy-1",
+            "OPENROUTER_FEDERATION_POLICY_ID": "4b2f7d1e-8c3a-4e5f-9a6b-1c2d3e4f5a6b",
             "OPENROUTER_BASE_URL": stored_base_url,
             "OPENROUTER_API_KEY": "exchanged",
         }
