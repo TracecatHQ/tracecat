@@ -764,7 +764,8 @@ active budgets, and one `breakdown` row per workspace, key, preset, or model
 (sessions add `own` and `subagents` rows). Organization usage needs
 `org:settings:read`; workspace and session usage need `agent:read`. Budgets cap
 USD, tokens, or both, and the first cap hit applies. Omit `workspace_id` on
-`set_agent_budget` for an organization-level budget (`org:settings:update`);
+`set_agent_budget` for an organization, provider key (`credential`), or
+workspace budget (`org:settings:update`);
 pass it for a workspace-level preset or session budget (`agent:update`), which
 cannot change organization-level rows. Session budgets target a root session
 and are `cumulative`. `set_agent_budget` returns `unpriced_models` that fail

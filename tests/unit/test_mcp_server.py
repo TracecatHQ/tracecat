@@ -21870,6 +21870,91 @@ async def test_get_agent_usage_routes_by_scope_and_flattens_rows(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("tool_name", "arguments", "workspace", "scopes", "missing"),
+    [
+        (
+            "get_agent_usage",
+            {"scope": "organization"},
+            False,
+            VIEWER_SCOPES,
+            "org:settings:read",
+        ),
+        ("get_agent_usage", {"scope": "workspace"}, True, frozenset(), "agent:read"),
+        (
+            "get_agent_usage",
+            {"scope": "session", "session_id": str(uuid.uuid4())},
+            True,
+            frozenset(),
+            "agent:read",
+        ),
+        ("list_agent_budgets", {}, False, VIEWER_SCOPES, "org:settings:read"),
+        ("list_agent_budgets", {}, True, frozenset(), "agent:read"),
+        (
+            "set_agent_budget",
+            {
+                "scope_type": "credential",
+                "scope_id": str(uuid.uuid4()),
+                "period": "monthly",
+                "cap_usd": 1.0,
+            },
+            False,
+            VIEWER_SCOPES,
+            "org:settings:update",
+        ),
+        (
+            "set_agent_budget",
+            {
+                "scope_type": "agent_preset",
+                "scope_id": str(uuid.uuid4()),
+                "period": "monthly",
+                "cap_usd": 1.0,
+            },
+            True,
+            VIEWER_SCOPES,
+            "agent:update",
+        ),
+    ],
+)
+async def test_agent_budget_and_usage_tools_check_scopes_before_services(
+    monkeypatch: pytest.MonkeyPatch,
+    tool_name: str,
+    arguments: dict[str, Any],
+    workspace: bool,
+    scopes: frozenset[str],
+    missing: str,
+) -> None:
+    workspace_id = uuid.uuid4()
+    role = SimpleNamespace(
+        workspace_id=workspace_id if workspace else None,
+        organization_id=uuid.uuid4(),
+        scopes=scopes,
+    )
+    entered: list[str] = []
+
+    def _with_session(*, role: Any) -> Any:
+        entered.append(tool_name)
+        raise AssertionError("service ran before the scope check")
+
+    async def _resolve_ws(_workspace_id: Any) -> tuple[uuid.UUID, Any]:
+        return workspace_id, role
+
+    async def _resolve_org(_org_id: Any = None) -> Any:
+        return role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve_ws)
+    monkeypatch.setattr(mcp_server, "_resolve_org_role", _resolve_org)
+    for service in ("AgentBudgetService", "AgentUsageReportingService"):
+        monkeypatch.setattr(getattr(mcp_server, service), "with_session", _with_session)
+    if workspace:
+        arguments = {**arguments, "workspace_id": str(workspace_id)}
+
+    with pytest.raises(ToolError, match=f"Missing required scope.*{missing}"):
+        await _tool(getattr(mcp_server, tool_name))(**arguments)
+    assert entered == []
+
+
+@pytest.mark.anyio
 async def test_agent_budget_and_usage_tools_carry_their_annotations() -> None:
     tools = {
         tool.name: tool.to_mcp_tool() for tool in await mcp_server.mcp.list_tools()
