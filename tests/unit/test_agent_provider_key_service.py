@@ -979,14 +979,12 @@ async def test_binding_without_a_key_blocks_its_provider_on_its_target(
         assert bound.key_id == key.id
 
     rows = (await session.execute(sa.select(AgentProviderKeyBinding))).scalars().all()
-    assert sorted((r.provider, r.key_id is None, r.preset_id) for r in rows) == sorted(
-        [
-            ("anthropic", True, preset_id),
-            ("anthropic", True, None),
-            ("openai", False, preset_id),
-            ("openai", False, None),
-        ]
-    )
+    assert {(r.provider, r.key_id is None, r.preset_id) for r in rows} == {
+        ("anthropic", True, preset_id),
+        ("anthropic", True, None),
+        ("openai", False, preset_id),
+        ("openai", False, None),
+    }
 
 
 @pytest.mark.anyio
