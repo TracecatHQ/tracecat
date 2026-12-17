@@ -1,6 +1,6 @@
 "use client"
 
-import { BlocksIcon, KeyRound, Link2 } from "lucide-react"
+import { BlocksIcon, Check, KeyRound, Layers2, Plus } from "lucide-react"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { useCallback, useEffect, useMemo, useState } from "react"
 import {
@@ -35,7 +35,6 @@ import { AlertNotification } from "@/components/notifications"
 import { PageFilterBar, PageToolbar } from "@/components/page-toolbar"
 import { Badge } from "@/components/ui/badge"
 import { isCodeEditorPanelEscape } from "@/components/ui/dialog"
-import { ScrollArea } from "@/components/ui/scroll-area"
 import {
   Sheet,
   SheetContent,
@@ -44,6 +43,13 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
+import { toast } from "@/components/ui/use-toast"
 import { workspaceSecretTypeLabels } from "@/components/workspaces/credentials-utils"
 import { WorkspaceCredentialsInventory } from "@/components/workspaces/workspace-credentials-inventory"
 import type { TracecatApiError } from "@/lib/errors"
@@ -54,7 +60,6 @@ import {
 } from "@/lib/hooks"
 import {
   buildIntegrationVendors,
-  CUSTOM_VENDOR_ID,
   findVendorByProviderId,
   INTEGRATION_AUTH_KINDS,
   type IntegrationAuthKind,
@@ -62,6 +67,7 @@ import {
   isVendorConnected,
   vendorAuthKinds,
   vendorConnections,
+  vendorDescription,
   vendorMatchesSearch,
   vendorSecretTypes,
 } from "@/lib/integration-vendors"
@@ -73,6 +79,7 @@ import { useWorkspaceId } from "@/providers/workspace-id"
 export const INTEGRATION_VENDOR_PARAM = "vendor"
 /** Query parameter naming the open drawer tab. */
 export const INTEGRATION_TAB_PARAM = "tab"
+const MCP_VERIFY_ERROR_PARAM = "mcp_verify_error"
 
 const AUTH_KIND_LABELS: Record<IntegrationAuthKind, string> = {
   api: "API",
@@ -88,6 +95,14 @@ const AUTH_FILTER_OPTIONS: Array<{ value: AuthFilter; label: string }> = [
     value: kind,
     label: AUTH_KIND_LABELS[kind],
   })),
+]
+
+type SourceFilter = "all" | "prebuilt" | "custom"
+
+const SOURCE_FILTER_OPTIONS: Array<{ value: SourceFilter; label: string }> = [
+  { value: "all", label: "All" },
+  { value: "prebuilt", label: "Pre-built" },
+  { value: "custom", label: "Custom" },
 ]
 
 type ConnectionFilter = "all" | "connected" | "not_connected"
@@ -119,11 +134,35 @@ function apiAuthLabel(vendor: IntegrationVendor): string {
   return labels.join(", ")
 }
 
+/** One-line description shown below the vendor name in a grid tile. */
+function tileDescription(vendor: IntegrationVendor): string {
+  const description = vendorDescription(vendor)
+  if (description) return description
+  if (vendor.credentials.length > 0) {
+    const actionCount = vendor.credentials.reduce(
+      (sum, item) => sum + item.definition.action_count,
+      0
+    )
+    const authLabel = apiAuthLabel(vendor)
+    return actionCount > 0
+      ? `${authLabel} · ${plural(actionCount, "action")}`
+      : authLabel
+  }
+  if (vendor.isCustom && vendor.oauthProviders.length > 0) {
+    return "Custom OAuth provider"
+  }
+  if (vendor.isCustom && vendor.workspaceMcpServers.length > 0) {
+    return "Custom MCP server"
+  }
+  return "Configure integration"
+}
+
 /**
  * Integrations grouped by vendor: built-in credentials, OAuth providers and
- * MCP servers in one list, each vendor opening a drawer with a tab per auth
- * kind. The open vendor and tab live in the URL. A custom MCP server is
- * created in a dialog (`?createMcpServer`), not in the drawer.
+ * MCP servers in a responsive 3-column grid, each tile opening a drawer with a
+ * tab per auth kind. Custom OAuth providers and custom MCP servers each render
+ * as their own tile. The open vendor and tab live in the URL. A custom MCP
+ * server is created in a dialog (`?createMcpServer`), not in the drawer.
  */
 export function IntegrationsCatalog() {
   const workspaceId = useWorkspaceId()
@@ -142,6 +181,7 @@ export function IntegrationsCatalog() {
   })
   const [connectionFilter, setConnectionFilter] =
     useState<ConnectionFilter>("all")
+  const [sourceFilter, setSourceFilter] = useState<SourceFilter>("all")
 
   const { secretDefinitions, secretDefinitionsIsLoading } =
     useSecretDefinitions(workspaceId)
@@ -204,28 +244,65 @@ export function IntegrationsCatalog() {
     ]
   )
 
+  const visibleVendors = useMemo(
+    () =>
+      vendors.filter(
+        (vendor) =>
+          visibleAuthKinds(vendor, canReadIntegrations === true).length > 0
+      ),
+    [canReadIntegrations, vendors]
+  )
+
+  const connectedVendorCount = useMemo(
+    () => visibleVendors.filter((vendor) => isVendorConnected(vendor)).length,
+    [visibleVendors]
+  )
+
   const filteredVendors = useMemo(() => {
     const query = searchQuery.trim().toLowerCase()
-    return vendors
+    return visibleVendors
       .filter((vendor) => {
         if (query && !vendorMatchesSearch(vendor, query)) return false
         const kinds = visibleAuthKinds(vendor, canReadIntegrations === true)
-        if (kinds.length === 0) return false
         if (authFilter !== "all" && !kinds.includes(authFilter)) return false
+        if (sourceFilter === "custom" && !vendor.isCustom) return false
+        if (sourceFilter === "prebuilt" && vendor.isCustom) return false
         if (connectionFilter === "all") return true
         return isVendorConnected(vendor) === (connectionFilter === "connected")
       })
       .sort(
         (a, b) => Number(isVendorConnected(b)) - Number(isVendorConnected(a))
       )
-  }, [authFilter, canReadIntegrations, connectionFilter, searchQuery, vendors])
+  }, [
+    authFilter,
+    canReadIntegrations,
+    connectionFilter,
+    searchQuery,
+    sourceFilter,
+    visibleVendors,
+  ])
 
   const vendorParam = searchParams?.get(INTEGRATION_VENDOR_PARAM) ?? null
   const tabParam = parseAuthKind(searchParams?.get(INTEGRATION_TAB_PARAM))
   const connectParam = searchParams?.get("connect") ?? null
-  const mcpDeepLink = searchParams?.has("mcp_verify_error") === true
+  const verifyErrorSignal = searchParams?.get(MCP_VERIFY_ERROR_PARAM) ?? null
 
-  // `?createMcpServer` opens the custom MCP server dialog over the list, with
+  // Surface a connection verification failure carried back from an MCP OAuth
+  // callback redirect even when no vendor drawer is open, then strip it.
+  useEffect(() => {
+    if (!verifyErrorSignal || !pathname) return
+    toast({
+      title: "Connection failed",
+      description: verifyErrorSignal,
+    })
+    const params = new URLSearchParams(searchParams?.toString() ?? "")
+    params.delete(MCP_VERIFY_ERROR_PARAM)
+    const next = params.toString()
+    router.replace(next ? `${pathname}?${next}` : pathname, { scroll: false })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [verifyErrorSignal, pathname, router])
+
+  // `?createMcpServer` opens the custom MCP server dialog over the grid, with
   // no drawer behind it, then leaves the URL.
   const canCreateIntegrations = useScopeCheck("integration:create")
   const queryClient = useQueryClient()
@@ -237,9 +314,7 @@ export function IntegrationsCatalog() {
     if (canCreateIntegrations) setCreateMcpOpen(true)
     const params = new URLSearchParams(searchParams?.toString() ?? "")
     params.delete(CREATE_MCP_SERVER_PARAM)
-    // The "Add integration" menu also names the Custom drawer; the dialog
-    // replaces it.
-    if (params.get(INTEGRATION_VENDOR_PARAM) === CUSTOM_VENDOR_ID) {
+    if (params.get(INTEGRATION_VENDOR_PARAM) === "custom") {
       params.delete(INTEGRATION_VENDOR_PARAM)
       params.delete(INTEGRATION_TAB_PARAM)
     }
@@ -248,9 +323,9 @@ export function IntegrationsCatalog() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [canCreateIntegrations, createMcpSignal, pathname, router])
 
-  // Deep links name a provider or an MCP action, not a vendor. The drawer
-  // that handles one strips it from the URL, so remember which drawer it
-  // opened or the drawer would close with the parameter.
+  // Deep links name a provider, not a vendor. The drawer that handles one
+  // strips it from the URL, so remember which drawer it opened or the drawer
+  // would close with the parameter.
   const [pinned, setPinned] = useState<{
     vendorId: string
     tab: IntegrationAuthKind
@@ -259,8 +334,6 @@ export function IntegrationsCatalog() {
   if (connectParam) {
     const vendor = findVendorByProviderId(vendors, connectParam)
     deepLink = vendor ? { vendorId: vendor.id, tab: "oauth" } : pinned
-  } else if (mcpDeepLink) {
-    deepLink = { vendorId: CUSTOM_VENDOR_ID, tab: "mcp" }
   }
   const deepLinkVendorId = deepLink?.vendorId ?? null
   const deepLinkTab = deepLink?.tab ?? null
@@ -273,16 +346,8 @@ export function IntegrationsCatalog() {
     )
   }, [deepLinkTab, deepLinkVendorId, vendorParam])
 
-  // A create link opens the dialog, never the Custom drawer behind it.
-  const openVendorId =
-    createMcpSignal && vendorParam === CUSTOM_VENDOR_ID
-      ? null
-      : (vendorParam ?? deepLinkVendorId)
-  const openVendor = vendors.find(
-    (vendor) =>
-      vendor.id === openVendorId &&
-      visibleAuthKinds(vendor, canReadIntegrations === true).length > 0
-  )
+  const openVendorId = vendorParam ?? deepLinkVendorId
+  const openVendor = visibleVendors.find((vendor) => vendor.id === openVendorId)
 
   const setDrawer = useCallback(
     (vendorId: string | null, tab: IntegrationAuthKind | null) => {
@@ -327,14 +392,15 @@ export function IntegrationsCatalog() {
   const hasActiveFilters =
     searchQuery.trim().length > 0 ||
     authFilter !== "all" ||
-    connectionFilter !== "all"
+    connectionFilter !== "all" ||
+    sourceFilter !== "all"
 
   return (
     <div className="flex h-full min-h-0 flex-col">
       <PageToolbar
         actions={
-          <span className="text-xs text-muted-foreground">
-            {filteredVendors.length} integrations
+          <span className="whitespace-nowrap text-xs text-muted-foreground">
+            {plural(filteredVendors.length, "integration")}
           </span>
         }
       >
@@ -345,55 +411,94 @@ export function IntegrationsCatalog() {
         />
       </PageToolbar>
       <PageFilterBar>
-        {/* Without `integration:read` every vendor is API-only. */}
+        <div
+          role="group"
+          aria-label="Connection status"
+          className="inline-flex h-6 items-center rounded-md border bg-muted/40 p-0.5 text-xs"
+        >
+          {CONNECTION_FILTER_OPTIONS.map((option) => {
+            const active = connectionFilter === option.value
+            return (
+              <button
+                key={option.value}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setConnectionFilter(option.value)}
+                className={cn(
+                  "inline-flex h-5 items-center gap-1 rounded-[4px] px-2 text-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+                  active
+                    ? "bg-background font-medium text-foreground"
+                    : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                <span>{option.label}</span>
+                {option.value === "connected" && connectedVendorCount > 0 ? (
+                  <span className="text-[11px] text-muted-foreground">
+                    {connectedVendorCount}
+                  </span>
+                ) : null}
+              </button>
+            )
+          })}
+        </div>
+        {/* Without `integration:read` every vendor is pre-built API-only. */}
         {canReadIntegrations ? (
-          <IconFilterSelect
-            label="Auth"
-            icon={KeyRound}
-            value={authFilter}
-            options={AUTH_FILTER_OPTIONS}
-            onChange={setAuthFilter}
-            showLabelWhenValue="all"
-          />
+          <>
+            <IconFilterSelect
+              label="Type"
+              icon={KeyRound}
+              value={authFilter}
+              options={AUTH_FILTER_OPTIONS}
+              onChange={setAuthFilter}
+              showLabelWhenValue="all"
+            />
+            <IconFilterSelect
+              label="Source"
+              icon={Layers2}
+              value={sourceFilter}
+              options={SOURCE_FILTER_OPTIONS}
+              onChange={setSourceFilter}
+              showLabelWhenValue="all"
+            />
+          </>
         ) : null}
-        <IconFilterSelect
-          label="Connection"
-          icon={Link2}
-          value={connectionFilter}
-          options={CONNECTION_FILTER_OPTIONS}
-          onChange={setConnectionFilter}
-          showLabelWhenValue="all"
-        />
         {hasActiveFilters ? (
           <FilterResetButton
             onReset={() => {
               setSearchQuery("")
               setAuthFilter("all")
               setConnectionFilter("all")
+              setSourceFilter("all")
             }}
           />
         ) : null}
       </PageFilterBar>
-      <ScrollArea className="min-h-0 flex-1">
-        <ul className="w-full pb-10" aria-label="Integrations">
-          {filteredVendors.map((vendor) => (
-            <li key={vendor.id} className="border-b border-border/50">
-              <VendorRow
-                vendor={vendor}
-                selected={openVendor?.id === vendor.id}
-                onOpen={() => setDrawer(vendor.id, null)}
-              />
-            </li>
-          ))}
-        </ul>
-        {filteredVendors.length === 0 ? (
+      <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
+        {filteredVendors.length > 0 ? (
+          <TooltipProvider delayDuration={250}>
+            <ul
+              className="grid grid-cols-1 gap-x-6 gap-y-2 p-4 pb-10 md:grid-cols-2 lg:grid-cols-3 lg:px-6"
+              aria-label="Integrations"
+            >
+              {filteredVendors.map((vendor) => (
+                <li key={vendor.id} className="min-w-0">
+                  <VendorTile
+                    vendor={vendor}
+                    selected={openVendor?.id === vendor.id}
+                    onOpen={() => setDrawer(vendor.id, null)}
+                  />
+                </li>
+              ))}
+            </ul>
+          </TooltipProvider>
+        ) : (
           <ListEmptyState
             icon={BlocksIcon}
             title="No integrations found"
             description="No integrations found matching your criteria."
           />
-        ) : null}
-      </ScrollArea>
+        )}
+      </div>
       <VendorDrawer
         vendor={openVendor ?? null}
         tab={vendorParam ? tabParam : deepLinkTab}
@@ -433,7 +538,7 @@ function VendorIcon({
   const [credential] = vendor.credentials
   const [provider] = vendor.oauthProviders
   const [server] = vendor.mcpServers
-  if (vendor.id !== CUSTOM_VENDOR_ID && credential) {
+  if (!vendor.isCustom && credential) {
     return (
       <SecretIcon
         secretName={credential.definition.name}
@@ -442,7 +547,7 @@ function VendorIcon({
       />
     )
   }
-  if (vendor.id !== CUSTOM_VENDOR_ID && provider) {
+  if (provider) {
     return <ProviderIcon providerId={provider.id} className={className} />
   }
   return (
@@ -475,6 +580,17 @@ function connectionSummary(vendor: IntegrationVendor): string[] {
   return parts
 }
 
+/** Whether a specific auth kind has at least one active connection. */
+function isKindConnected(
+  vendor: IntegrationVendor,
+  kind: IntegrationAuthKind
+): boolean {
+  const connections = vendorConnections(vendor)
+  if (kind === "api") return connections.credentialEnvironments > 0
+  if (kind === "oauth") return connections.oauthConnected > 0
+  return connections.mcpConnected > 0
+}
+
 /** Without `integration:read`, only a vendor's built-in credentials are shown. */
 function visibleAuthKinds(
   vendor: IntegrationVendor,
@@ -484,7 +600,7 @@ function visibleAuthKinds(
   return canReadIntegrations ? kinds : kinds.filter((kind) => kind === "api")
 }
 
-function VendorRow({
+function VendorTile({
   vendor,
   selected,
   onOpen,
@@ -496,38 +612,88 @@ function VendorRow({
   const canReadIntegrations = useScopeCheck("integration:read") === true
   const kinds = visibleAuthKinds(vendor, canReadIntegrations)
   const summary = connectionSummary(vendor)
+  const connected = summary.length > 0
+  const subtitle = tileDescription(vendor)
+
   return (
     <button
       type="button"
       onClick={onOpen}
       aria-label={`Open ${vendor.name}`}
       className={cn(
-        "flex w-full items-center gap-3 px-3 py-2 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
-        selected && "bg-muted/50"
+        "group flex w-full items-center gap-3 rounded-lg px-2.5 py-2.5 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+        selected && "bg-muted/60 ring-1 ring-inset ring-border"
       )}
     >
-      <VendorIcon vendor={vendor} className="size-6 shrink-0 rounded" />
+      <span className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-border/60 bg-background">
+        <VendorIcon vendor={vendor} className="size-5 rounded-sm" />
+      </span>
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-xs font-medium">{vendor.name}</span>
-        <span
-          className={cn(
-            "truncate text-[11px] text-muted-foreground",
-            summary.length > 0 && "text-foreground"
-          )}
-        >
-          {summary.length > 0 ? summary.join(" · ") : "Not connected"}
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate text-sm font-medium text-foreground">
+            {vendor.name}
+          </span>
+          {vendor.isCustom ? (
+            <Badge
+              variant="secondary"
+              className="h-4 shrink-0 px-1.5 text-[10px] font-normal"
+            >
+              Custom
+            </Badge>
+          ) : null}
+        </span>
+        <span className="mt-0.5 truncate text-xs text-muted-foreground">
+          {subtitle}
+        </span>
+        <span className="mt-1.5 flex flex-wrap items-center gap-1">
+          {kinds.map((kind) => {
+            const kindConnected = isKindConnected(vendor, kind)
+            return (
+              <Badge
+                key={kind}
+                variant="outline"
+                className={cn(
+                  "h-4 gap-1 px-1.5 text-[10px] font-normal",
+                  kindConnected
+                    ? "border-emerald-500/40 text-foreground"
+                    : "text-muted-foreground"
+                )}
+              >
+                {kindConnected ? (
+                  <span
+                    className="size-1.5 rounded-full bg-emerald-500"
+                    aria-hidden="true"
+                  />
+                ) : null}
+                {AUTH_KIND_LABELS[kind]}
+              </Badge>
+            )
+          })}
         </span>
       </span>
-      <span className="flex shrink-0 items-center gap-1">
-        {kinds.map((kind) => (
-          <Badge
-            key={kind}
-            variant="outline"
-            className="h-5 px-1.5 text-[10px] font-normal text-muted-foreground"
+      <span className="shrink-0 pl-1">
+        {connected ? (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <span
+                className="flex size-7 items-center justify-center text-emerald-600 dark:text-emerald-400"
+                aria-label="Connected"
+              >
+                <Check className="size-4" />
+              </span>
+            </TooltipTrigger>
+            <TooltipContent side="left">
+              <p>{summary.join(" · ")}</p>
+            </TooltipContent>
+          </Tooltip>
+        ) : (
+          <span
+            className="flex size-7 items-center justify-center rounded-md border border-border/80 bg-background text-muted-foreground transition-colors group-hover:border-foreground/30 group-hover:text-foreground"
+            aria-hidden="true"
           >
-            {kind === "api" ? apiAuthLabel(vendor) : AUTH_KIND_LABELS[kind]}
-          </Badge>
-        ))}
+            <Plus className="size-3.5" />
+          </span>
+        )}
       </span>
     </button>
   )
@@ -552,7 +718,7 @@ function tabCount(vendor: IntegrationVendor, kind: IntegrationAuthKind) {
 }
 
 /**
- * A vendor's connections in a non-modal sheet on the left edge, so the list
+ * A vendor's connections in a non-modal sheet on the left edge, so the grid
  * stays usable: picking another vendor swaps the drawer's content.
  */
 function VendorDrawer({
@@ -588,7 +754,11 @@ function VendorDrawer({
     () => new Set(shown?.mcpServers.map((entry) => entry.slug) ?? []),
     [shown]
   )
-  const isCustom = shown?.id === CUSTOM_VENDOR_ID
+  const workspaceMcpIds = useMemo(
+    () => new Set(shown?.workspaceMcpServers.map((server) => server.id) ?? []),
+    [shown]
+  )
+  const hasWorkspaceServers = (shown?.workspaceMcpServers.length ?? 0) > 0
 
   return (
     <Sheet
@@ -609,14 +779,26 @@ function VendorDrawer({
         {shown ? (
           <>
             <SheetHeader className="shrink-0 flex-row items-center gap-3 space-y-0 border-b px-4 py-3 pr-12 text-left">
-              <VendorIcon vendor={shown} className="size-8 shrink-0 rounded" />
+              <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border/60 bg-background">
+                <VendorIcon vendor={shown} className="size-5 rounded-sm" />
+              </span>
               <div className="flex min-w-0 flex-col">
-                <SheetTitle className="truncate text-sm font-medium">
-                  {shown.name}
-                </SheetTitle>
+                <div className="flex items-center gap-1.5">
+                  <SheetTitle className="truncate text-sm font-medium">
+                    {shown.name}
+                  </SheetTitle>
+                  {shown.isCustom ? (
+                    <Badge
+                      variant="secondary"
+                      className="h-4 shrink-0 px-1.5 text-[10px] font-normal"
+                    >
+                      Custom
+                    </Badge>
+                  ) : null}
+                </div>
                 <SheetDescription className="truncate text-xs">
-                  {isCustom && canReadIntegrations
-                    ? "Your own OAuth providers and MCP servers"
+                  {shown.isCustom
+                    ? tileDescription(shown)
                     : `Supports ${kinds
                         .map((kind) =>
                           kind === "api"
@@ -670,7 +852,10 @@ function VendorDrawer({
                   <TabsContent value="mcp" className="mt-0 min-h-0 flex-1">
                     <McpServersCatalog
                       slugs={mcpSlugs}
-                      showWorkspaceServers={isCustom}
+                      showWorkspaceServers={hasWorkspaceServers}
+                      workspaceServerIds={
+                        hasWorkspaceServers ? workspaceMcpIds : undefined
+                      }
                     />
                   </TabsContent>
                 ) : null}

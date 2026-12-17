@@ -6,12 +6,14 @@ import type {
 } from "@/client"
 import {
   buildIntegrationVendors,
-  CUSTOM_VENDOR_ID,
+  CUSTOM_MCP_VENDOR_PREFIX,
+  CUSTOM_OAUTH_VENDOR_PREFIX,
   findVendorByProviderId,
   isVendorConnected,
   normalizeVendorKey,
   vendorAuthKinds,
   vendorConnections,
+  vendorDescription,
   vendorMatchesSearch,
 } from "@/lib/integration-vendors"
 
@@ -173,33 +175,66 @@ describe("buildIntegrationVendors", () => {
     expect(linear && vendorAuthKinds(linear)).toEqual(["mcp"])
   })
 
-  it("puts custom providers and non-catalog MCP servers under Custom", () => {
+  it("creates individual custom vendors for each custom OAuth provider and non-catalog MCP server", () => {
     const vendors = buildIntegrationVendors({
       ...EMPTY,
-      providers: [provider("custom_internal", "Internal SSO")],
+      providers: [
+        provider("custom_internal", "Internal SSO"),
+        provider("custom_okta", "Acme Okta"),
+      ],
       mcpCatalog: [catalogEntry("sentry-mcp", "Sentry", "connected", "mcp-1")],
-      workspaceMcpServers: [workspaceServer("mcp-1"), workspaceServer("mcp-2")],
+      workspaceMcpServers: [
+        workspaceServer("mcp-1"),
+        workspaceServer("mcp-2"),
+        {
+          ...workspaceServer("mcp-3"),
+          name: "Threat Intel MCP",
+          slug: "threat-intel-mcp",
+        },
+      ],
     })
 
-    const custom = vendors.find((vendor) => vendor.id === CUSTOM_VENDOR_ID)
-    expect(custom?.oauthProviders.map((item) => item.id)).toEqual([
-      "custom_internal",
-    ])
-    // mcp-1 backs the Sentry catalog server, so it is not a custom server.
-    expect(custom?.workspaceMcpServers.map((item) => item.id)).toEqual([
-      "mcp-2",
-    ])
+    const internalOAuth = vendors.find(
+      (vendor) => vendor.id === `${CUSTOM_OAUTH_VENDOR_PREFIX}custom_internal`
+    )
+    const oktaOAuth = vendors.find(
+      (vendor) => vendor.id === `${CUSTOM_OAUTH_VENDOR_PREFIX}custom_okta`
+    )
+    const customMcp2 = vendors.find(
+      (vendor) => vendor.id === `${CUSTOM_MCP_VENDOR_PREFIX}mcp-2`
+    )
+    const customMcp3 = vendors.find(
+      (vendor) => vendor.id === `${CUSTOM_MCP_VENDOR_PREFIX}mcp-3`
+    )
+    // mcp-1 backs the Sentry catalog server, so it is not listed as a custom vendor.
+    expect(
+      vendors.find((vendor) => vendor.id === `${CUSTOM_MCP_VENDOR_PREFIX}mcp-1`)
+    ).toBeUndefined()
+
+    expect(internalOAuth?.isCustom).toBe(true)
+    expect(internalOAuth?.name).toBe("Internal SSO")
+    expect(internalOAuth && vendorAuthKinds(internalOAuth)).toEqual(["oauth"])
+
+    expect(oktaOAuth?.isCustom).toBe(true)
+    expect(oktaOAuth?.name).toBe("Acme Okta")
+
+    expect(customMcp2?.isCustom).toBe(true)
+    expect(customMcp2?.name).toBe("Internal tools")
+    expect(customMcp2 && vendorAuthKinds(customMcp2)).toEqual(["mcp"])
+
+    expect(customMcp3?.isCustom).toBe(true)
+    expect(customMcp3?.name).toBe("Threat Intel MCP")
+
+    const sentry = vendors.find((vendor) => vendor.id === "sentry")
+    expect(sentry?.isCustom).toBe(false)
+
     expect(findVendorByProviderId(vendors, "custom_internal")?.id).toBe(
-      CUSTOM_VENDOR_ID
+      `${CUSTOM_OAUTH_VENDOR_PREFIX}custom_internal`
     )
   })
 
-  it("always lists Custom, with OAuth and MCP, so there is a place to add", () => {
-    const [custom] = buildIntegrationVendors(EMPTY)
-
-    expect(custom.id).toBe(CUSTOM_VENDOR_ID)
-    expect(vendorAuthKinds(custom)).toEqual(["oauth", "mcp"])
-    expect(isVendorConnected(custom)).toBe(false)
+  it("returns an empty list when no sources are provided", () => {
+    expect(buildIntegrationVendors(EMPTY)).toEqual([])
   })
 
   it("names a credential that collides with an Object.prototype key", () => {
@@ -213,18 +248,21 @@ describe("buildIntegrationVendors", () => {
     )
   })
 
-  it("keeps one Custom vendor when a credential is named custom", () => {
+  it("keeps a credential named custom separate from custom OAuth providers", () => {
     const vendors = buildIntegrationVendors({
       ...EMPTY,
       secretDefinitions: [definition("custom")],
       providers: [provider("custom_internal", "Internal")],
     })
 
-    const custom = vendors.filter((vendor) => vendor.id === CUSTOM_VENDOR_ID)
-    expect(custom).toHaveLength(1)
-    expect(custom[0].name).toBe("Custom")
-    expect(custom[0].credentials).toHaveLength(1)
-    expect(custom[0].oauthProviders.map((item) => item.id)).toEqual([
+    const builtInCustom = vendors.find((vendor) => vendor.id === "custom")
+    const customOAuth = vendors.find(
+      (vendor) => vendor.id === `${CUSTOM_OAUTH_VENDOR_PREFIX}custom_internal`
+    )
+    expect(builtInCustom?.isCustom).toBe(false)
+    expect(builtInCustom?.credentials).toHaveLength(1)
+    expect(customOAuth?.isCustom).toBe(true)
+    expect(customOAuth?.oauthProviders.map((item) => item.id)).toEqual([
       "custom_internal",
     ])
   })
@@ -251,11 +289,14 @@ describe("buildIntegrationVendors", () => {
         },
       ],
     })
-    const custom = vendors.find((vendor) => vendor.id === CUSTOM_VENDOR_ID)
+    const custom = vendors.find(
+      (vendor) => vendor.id === `${CUSTOM_MCP_VENDOR_PREFIX}server-1`
+    )
 
     expect(custom && vendorMatchesSearch(custom, "mcp.example.com")).toBe(true)
     expect(custom && vendorMatchesSearch(custom, "internal-tools")).toBe(true)
     expect(custom && vendorMatchesSearch(custom, "ticket")).toBe(true)
     expect(custom && vendorMatchesSearch(custom, "slack")).toBe(false)
+    expect(custom && vendorDescription(custom)).toBe("Ticket lookups")
   })
 })

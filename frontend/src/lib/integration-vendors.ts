@@ -7,8 +7,11 @@ import type {
 } from "@/client"
 import { isCustomOAuthProvider, isMcpProvider } from "@/lib/integrations"
 
-/** Vendor ID of the group that holds custom OAuth providers and MCP servers. */
-export const CUSTOM_VENDOR_ID = "custom"
+/** Prefix for vendor IDs representing workspace-defined custom OAuth providers. */
+export const CUSTOM_OAUTH_VENDOR_PREFIX = "custom-oauth:"
+
+/** Prefix for vendor IDs representing workspace-defined custom MCP servers. */
+export const CUSTOM_MCP_VENDOR_PREFIX = "custom-mcp:"
 
 /** A way to authenticate to a vendor. */
 export type IntegrationAuthKind = "api" | "oauth" | "mcp"
@@ -26,14 +29,16 @@ export interface VendorCredential {
   environments: string[]
 }
 
-/** Everything Tracecat can connect to for one vendor. */
+/** Everything Tracecat can connect to for one vendor or custom integration. */
 export interface IntegrationVendor {
   id: string
   name: string
+  /** True for workspace-defined custom OAuth providers and custom MCP servers. */
+  isCustom: boolean
   credentials: VendorCredential[]
   oauthProviders: ProviderReadMinimal[]
   mcpServers: PlatformMCPCatalogRead[]
-  /** Workspace MCP servers that are not in the catalog (custom vendor only). */
+  /** Workspace MCP servers that are not in the catalog. */
   workspaceMcpServers: MCPIntegrationRead[]
 }
 
@@ -159,7 +164,9 @@ export interface IntegrationVendorSources {
  * The API has no vendor field, so the vendor is derived from each item's
  * name: known multi-product vendors by prefix, and otherwise an item joins
  * the vendor whose key is a prefix of its own (`splunk_hec` joins `splunk`).
- * Custom OAuth providers and workspace MCP servers go to one "Custom" vendor.
+ * Each custom OAuth provider and each custom workspace MCP server gets its own
+ * vendor entry with `isCustom: true` so multiple custom integrations are
+ * individually visible and manageable.
  */
 export function buildIntegrationVendors({
   secretDefinitions,
@@ -176,7 +183,7 @@ export function buildIntegrationVendors({
   }
 
   const members: VendorMember[] = []
-  const custom = emptyVendor(CUSTOM_VENDOR_ID, "Custom")
+  const customOAuthVendors = new Map<string, IntegrationVendor>()
 
   for (const definition of secretDefinitions) {
     members.push({
@@ -195,7 +202,11 @@ export function buildIntegrationVendors({
     // An MCP provider only backs its catalog server's OAuth flow.
     if (isMcpProvider(provider.id)) continue
     if (isCustomOAuthProvider(provider.id)) {
-      custom.oauthProviders.push(provider)
+      const id = `${CUSTOM_OAUTH_VENDOR_PREFIX}${provider.id}`
+      const existing =
+        customOAuthVendors.get(id) ?? emptyVendor(id, provider.name, true)
+      existing.oauthProviders.push(provider)
+      customOAuthVendors.set(id, existing)
       continue
     }
     members.push({
@@ -215,9 +226,6 @@ export function buildIntegrationVendors({
       add: (vendor) => vendor.mcpServers.push(entry),
     })
   }
-  custom.workspaceMcpServers = workspaceMcpServers.filter(
-    (server) => !catalogIntegrationIds.has(server.id)
-  )
 
   // Shortest keys first, so a vendor exists before its longer-named products.
   const sortedMembers = [...members].sort(
@@ -230,7 +238,7 @@ export function buildIntegrationVendors({
     )
     let vendor: IntegrationVendor | undefined
     if (known) {
-      vendor = vendors.get(known.id) ?? emptyVendor(known.id, known.name)
+      vendor = vendors.get(known.id) ?? emptyVendor(known.id, known.name, false)
     } else {
       const parentId = [...vendors.keys()].find(
         (id) => id !== member.key && hasPrefix(member.key, id)
@@ -241,7 +249,8 @@ export function buildIntegrationVendors({
           member.key,
           VENDOR_NAMES.get(member.key) ??
             member.displayName ??
-            titleCase(member.key)
+            titleCase(member.key),
+          false
         )
       // A credential names the vendor in snake case; prefer a real name.
       if (
@@ -256,25 +265,33 @@ export function buildIntegrationVendors({
     member.add(vendor)
   }
 
-  // Always listed, so there is a place to add a custom provider or server.
-  // A credential that is itself named `custom` shares the one Custom vendor.
-  const namedCustom = vendors.get(CUSTOM_VENDOR_ID)
-  if (namedCustom) {
-    custom.credentials = namedCustom.credentials
-    custom.oauthProviders.push(...namedCustom.oauthProviders)
-    custom.mcpServers = namedCustom.mcpServers
+  for (const customVendor of customOAuthVendors.values()) {
+    vendors.set(customVendor.id, customVendor)
   }
-  vendors.set(CUSTOM_VENDOR_ID, custom)
+
+  for (const server of workspaceMcpServers) {
+    if (catalogIntegrationIds.has(server.id)) continue
+    const id = `${CUSTOM_MCP_VENDOR_PREFIX}${server.id}`
+    const customVendor = emptyVendor(id, server.name, true)
+    customVendor.workspaceMcpServers.push(server)
+    vendors.set(id, customVendor)
+  }
+
   const result = [...vendors.values()]
   return result.sort((a, b) =>
     a.name.localeCompare(b.name, undefined, { sensitivity: "base" })
   )
 }
 
-function emptyVendor(id: string, name: string): IntegrationVendor {
+function emptyVendor(
+  id: string,
+  name: string,
+  isCustom: boolean
+): IntegrationVendor {
   return {
     id,
     name,
+    isCustom,
     credentials: [],
     oauthProviders: [],
     mcpServers: [],
@@ -288,13 +305,35 @@ export function vendorAuthKinds(
 ): IntegrationAuthKind[] {
   const supported: Record<IntegrationAuthKind, boolean> = {
     api: vendor.credentials.length > 0,
-    oauth: vendor.oauthProviders.length > 0 || vendor.id === CUSTOM_VENDOR_ID,
-    mcp:
-      vendor.mcpServers.length > 0 ||
-      vendor.workspaceMcpServers.length > 0 ||
-      vendor.id === CUSTOM_VENDOR_ID,
+    oauth: vendor.oauthProviders.length > 0,
+    mcp: vendor.mcpServers.length > 0 || vendor.workspaceMcpServers.length > 0,
   }
   return INTEGRATION_AUTH_KINDS.filter((kind) => supported[kind])
+}
+
+/** Best single-line description available for a vendor tile. */
+export function vendorDescription(vendor: IntegrationVendor): string | null {
+  for (const server of vendor.mcpServers) {
+    const trimmed = server.description?.trim()
+    if (trimmed) return trimmed
+  }
+  for (const provider of vendor.oauthProviders) {
+    const trimmed = provider.description?.trim()
+    if (trimmed) return trimmed
+  }
+  for (const server of vendor.workspaceMcpServers) {
+    const trimmed = server.description?.trim()
+    if (trimmed) return trimmed
+    if (server.server_type === "stdio") {
+      return server.stdio_command
+        ? `Stdio command: ${server.stdio_command}`
+        : "Custom stdio MCP server"
+    }
+    const uri = server.server_uri?.trim()
+    if (uri) return uri
+    return "Custom MCP server"
+  }
+  return null
 }
 
 /** Count what is connected for a vendor, per auth kind. */

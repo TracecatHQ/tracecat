@@ -393,12 +393,9 @@ function IntegrationsActions() {
     return null
   }
 
-  // The Custom drawer's MCP tab owns the dialog that this parameter opens.
   function openCreateMcpServer() {
     if (!pathname) return
     const params = new URLSearchParams(searchParams?.toString())
-    params.set("vendor", "custom")
-    params.set("tab", "mcp")
     params.set("createMcpServer", Date.now().toString())
     router.replace(`${pathname}?${params.toString()}`, { scroll: false })
   }

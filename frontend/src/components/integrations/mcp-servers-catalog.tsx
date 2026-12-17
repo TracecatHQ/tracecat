@@ -217,6 +217,8 @@ export interface McpServersCatalogProps {
   slugs?: ReadonlySet<string>
   /** Whether to list the workspace's own (non-catalog) MCP servers. */
   showWorkspaceServers?: boolean
+  /** Limit workspace MCP servers to these integration IDs. */
+  workspaceServerIds?: ReadonlySet<string>
 }
 
 /** Search and category that load the whole MCP catalog. */
@@ -230,6 +232,7 @@ export const FULL_MCP_CATALOG_QUERY = { search: "", category: "All" } as const
 export function McpServersCatalog({
   slugs,
   showWorkspaceServers = true,
+  workspaceServerIds,
 }: McpServersCatalogProps) {
   const workspaceId = useWorkspaceId()
   const canRead = useScopeCheck("integration:read")
@@ -416,7 +419,10 @@ export function McpServersCatalog({
     const workspaceItems = showWorkspaceServers
       ? (workspaceMcpIntegrations ?? [])
           .filter(
-            (integration) => !catalogMcpIntegrationIds.has(integration.id)
+            (integration) =>
+              !catalogMcpIntegrationIds.has(integration.id) &&
+              (workspaceServerIds === undefined ||
+                workspaceServerIds.has(integration.id))
           )
           .map((integration) => ({
             kind: "workspace" as const,
@@ -438,6 +444,7 @@ export function McpServersCatalog({
     showWorkspaceServers,
     slugs,
     workspaceMcpIntegrations,
+    workspaceServerIds,
   ])
 
   const totalCount = items.length
