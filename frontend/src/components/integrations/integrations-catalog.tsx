@@ -13,9 +13,17 @@ import type {
 } from "@/client/types.gen"
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import {
-  FilterResetButton,
-  IconFilterSelect,
-} from "@/components/dashboard/list-controls"
+  CaseAddFilterMenu,
+  type CaseFilterProperty,
+  CaseMultiFilterChip,
+} from "@/components/cases/case-filter-chips"
+import { FilterResetButton } from "@/components/dashboard/list-controls"
+import {
+  createEmptyMultiFilter,
+  isMultiFilterActive,
+  type MultiFilterState,
+  matchesMultiFilter,
+} from "@/components/filters/multi-filter"
 import {
   getMcpProviderIconId,
   ProviderIcon,
@@ -87,23 +95,28 @@ const AUTH_KIND_LABELS: Record<IntegrationAuthKind, string> = {
   mcp: "MCP",
 }
 
-type AuthFilter = IntegrationAuthKind | "all"
+const AUTH_FILTER_OPTIONS: Array<{
+  value: IntegrationAuthKind
+  label: string
+}> = INTEGRATION_AUTH_KINDS.map((kind) => ({
+  value: kind,
+  label: AUTH_KIND_LABELS[kind],
+}))
 
-const AUTH_FILTER_OPTIONS: Array<{ value: AuthFilter; label: string }> = [
-  { value: "all", label: "All" },
-  ...INTEGRATION_AUTH_KINDS.map((kind) => ({
-    value: kind,
-    label: AUTH_KIND_LABELS[kind],
-  })),
-]
+type SourceValue = "prebuilt" | "custom"
 
-type SourceFilter = "all" | "prebuilt" | "custom"
-
-const SOURCE_FILTER_OPTIONS: Array<{ value: SourceFilter; label: string }> = [
-  { value: "all", label: "All" },
+const SOURCE_FILTER_OPTIONS: Array<{ value: SourceValue; label: string }> = [
   { value: "prebuilt", label: "Pre-built" },
   { value: "custom", label: "Custom" },
 ]
+
+function isSourceValue(value: string): value is SourceValue {
+  return value === "prebuilt" || value === "custom"
+}
+
+function isAuthKind(value: string): value is IntegrationAuthKind {
+  return INTEGRATION_AUTH_KINDS.some((kind) => kind === value)
+}
 
 type ConnectionFilter = "all" | "connected" | "not_connected"
 
@@ -174,14 +187,20 @@ export function IntegrationsCatalog() {
 
   const [searchQuery, setSearchQuery] = useState("")
   // `?tab=mcp` without a vendor (the old MCP servers page) filters the list.
-  const [authFilter, setAuthFilter] = useState<AuthFilter>(() => {
+  const [authFilter, setAuthFilter] = useState<
+    MultiFilterState<IntegrationAuthKind>
+  >(() => {
     const kind = parseAuthKind(searchParams?.get(INTEGRATION_TAB_PARAM))
     const hasVendor = searchParams?.has(INTEGRATION_VENDOR_PARAM) === true
-    return kind && !hasVendor ? kind : "all"
+    return kind && !hasVendor
+      ? { values: [kind], mode: "include" }
+      : createEmptyMultiFilter()
   })
   const [connectionFilter, setConnectionFilter] =
     useState<ConnectionFilter>("all")
-  const [sourceFilter, setSourceFilter] = useState<SourceFilter>("all")
+  const [sourceFilter, setSourceFilter] = useState<
+    MultiFilterState<SourceValue>
+  >(createEmptyMultiFilter)
 
   const { secretDefinitions, secretDefinitionsIsLoading } =
     useSecretDefinitions(workspaceId)
@@ -264,9 +283,9 @@ export function IntegrationsCatalog() {
       .filter((vendor) => {
         if (query && !vendorMatchesSearch(vendor, query)) return false
         const kinds = visibleAuthKinds(vendor, canReadIntegrations === true)
-        if (authFilter !== "all" && !kinds.includes(authFilter)) return false
-        if (sourceFilter === "custom" && !vendor.isCustom) return false
-        if (sourceFilter === "prebuilt" && vendor.isCustom) return false
+        if (!matchesMultiFilter(kinds, authFilter)) return false
+        const sourceValue: SourceValue = vendor.isCustom ? "custom" : "prebuilt"
+        if (!matchesMultiFilter(sourceValue, sourceFilter)) return false
         if (connectionFilter === "all") return true
         return isVendorConnected(vendor) === (connectionFilter === "connected")
       })
@@ -389,11 +408,41 @@ export function IntegrationsCatalog() {
     return <AlertNotification level="error" message={providersError.message} />
   }
 
+  const hasFilterChips =
+    isMultiFilterActive(authFilter) || isMultiFilterActive(sourceFilter)
   const hasActiveFilters =
     searchQuery.trim().length > 0 ||
-    authFilter !== "all" ||
     connectionFilter !== "all" ||
-    sourceFilter !== "all"
+    hasFilterChips
+
+  const integrationFilterProperties: CaseFilterProperty[] = [
+    {
+      kind: "multi",
+      key: "type",
+      label: "Type",
+      icon: <KeyRound className="size-3.5 text-muted-foreground" />,
+      options: AUTH_FILTER_OPTIONS,
+      value: authFilter.values,
+      onChange: (values) =>
+        setAuthFilter((prev) => ({
+          ...prev,
+          values: values.filter(isAuthKind),
+        })),
+    },
+    {
+      kind: "multi",
+      key: "source",
+      label: "Source",
+      icon: <Layers2 className="size-3.5 text-muted-foreground" />,
+      options: SOURCE_FILTER_OPTIONS,
+      value: sourceFilter.values,
+      onChange: (values) =>
+        setSourceFilter((prev) => ({
+          ...prev,
+          values: values.filter(isSourceValue),
+        })),
+    },
+  ]
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -410,68 +459,101 @@ export function IntegrationsCatalog() {
           onChange={(event) => setSearchQuery(event.target.value)}
         />
       </PageToolbar>
-      <PageFilterBar>
-        <div
-          role="group"
-          aria-label="Connection status"
-          className="inline-flex h-6 items-center rounded-md border bg-muted/40 p-0.5 text-xs"
-        >
-          {CONNECTION_FILTER_OPTIONS.map((option) => {
-            const active = connectionFilter === option.value
-            return (
-              <button
-                key={option.value}
-                type="button"
-                aria-pressed={active}
-                onClick={() => setConnectionFilter(option.value)}
-                className={cn(
-                  "inline-flex h-5 items-center gap-1 rounded-[4px] px-2 text-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
-                  active
-                    ? "bg-background font-medium text-foreground"
-                    : "text-muted-foreground hover:text-foreground"
-                )}
-              >
-                <span>{option.label}</span>
-                {option.value === "connected" && connectedVendorCount > 0 ? (
-                  <span className="text-[11px] text-muted-foreground">
-                    {connectedVendorCount}
-                  </span>
-                ) : null}
-              </button>
-            )
-          })}
-        </div>
-        {/* Without `integration:read` every vendor is pre-built API-only. */}
-        {canReadIntegrations ? (
-          <>
-            <IconFilterSelect
-              label="Type"
-              icon={KeyRound}
-              value={authFilter}
-              options={AUTH_FILTER_OPTIONS}
-              onChange={setAuthFilter}
-              showLabelWhenValue="all"
+      <PageFilterBar
+        className="flex-nowrap items-start"
+        trailing={
+          hasActiveFilters ? (
+            <FilterResetButton
+              onReset={() => {
+                setSearchQuery("")
+                setAuthFilter(createEmptyMultiFilter())
+                setConnectionFilter("all")
+                setSourceFilter(createEmptyMultiFilter())
+              }}
             />
-            <IconFilterSelect
-              label="Source"
-              icon={Layers2}
-              value={sourceFilter}
-              options={SOURCE_FILTER_OPTIONS}
-              onChange={setSourceFilter}
-              showLabelWhenValue="all"
-            />
-          </>
-        ) : null}
-        {hasActiveFilters ? (
-          <FilterResetButton
-            onReset={() => {
-              setSearchQuery("")
-              setAuthFilter("all")
-              setConnectionFilter("all")
-              setSourceFilter("all")
-            }}
-          />
-        ) : null}
+          ) : undefined
+        }
+      >
+        <fieldset className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+          <legend className="sr-only">Integration filters</legend>
+          <div
+            role="group"
+            aria-label="Connection status"
+            className="inline-flex h-6 items-center rounded-md border bg-muted/40 p-0.5 text-xs"
+          >
+            {CONNECTION_FILTER_OPTIONS.map((option) => {
+              const active = connectionFilter === option.value
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setConnectionFilter(option.value)}
+                  className={cn(
+                    "inline-flex h-5 items-center gap-1 rounded-[4px] px-2 text-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+                    active
+                      ? "bg-background font-medium text-foreground"
+                      : "text-muted-foreground hover:text-foreground"
+                  )}
+                >
+                  <span>{option.label}</span>
+                  {option.value === "connected" && connectedVendorCount > 0 ? (
+                    <span className="text-[11px] text-muted-foreground">
+                      {connectedVendorCount}
+                    </span>
+                  ) : null}
+                </button>
+              )
+            })}
+          </div>
+          {/* Without `integration:read` every vendor is pre-built API-only. */}
+          {canReadIntegrations ? (
+            <>
+              {isMultiFilterActive(authFilter) ? (
+                <CaseMultiFilterChip
+                  label="Type"
+                  noun="type"
+                  icon={<KeyRound className="size-3.5 text-muted-foreground" />}
+                  options={AUTH_FILTER_OPTIONS}
+                  value={authFilter.values}
+                  onChange={(values) =>
+                    setAuthFilter((prev) => ({
+                      ...prev,
+                      values: values.filter(isAuthKind),
+                    }))
+                  }
+                  mode={authFilter.mode}
+                  onModeChange={(mode) =>
+                    setAuthFilter((prev) => ({ ...prev, mode }))
+                  }
+                />
+              ) : null}
+              {isMultiFilterActive(sourceFilter) ? (
+                <CaseMultiFilterChip
+                  label="Source"
+                  noun="source"
+                  icon={<Layers2 className="size-3.5 text-muted-foreground" />}
+                  options={SOURCE_FILTER_OPTIONS}
+                  value={sourceFilter.values}
+                  onChange={(values) =>
+                    setSourceFilter((prev) => ({
+                      ...prev,
+                      values: values.filter(isSourceValue),
+                    }))
+                  }
+                  mode={sourceFilter.mode}
+                  onModeChange={(mode) =>
+                    setSourceFilter((prev) => ({ ...prev, mode }))
+                  }
+                />
+              ) : null}
+              <CaseAddFilterMenu
+                properties={integrationFilterProperties}
+                showLabel={!hasFilterChips}
+              />
+            </>
+          ) : null}
+        </fieldset>
       </PageFilterBar>
       <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
         {filteredVendors.length > 0 ? (

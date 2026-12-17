@@ -248,16 +248,6 @@ function renderManager(serviceAccounts: ServiceAccountRead[]) {
   )
 }
 
-/** Picks an option from a toolbar filter select by keyboard. */
-function chooseFilter(filter: string, option: string) {
-  fireEvent.keyDown(screen.getByRole("combobox", { name: filter }), {
-    key: "Enter",
-  })
-  fireEvent.keyDown(screen.getByRole("option", { name: option }), {
-    key: "Enter",
-  })
-}
-
 beforeAll(() => {
   Object.defineProperty(HTMLElement.prototype, "hasPointerCapture", {
     configurable: true,
@@ -351,7 +341,10 @@ describe("ServiceAccountsManager", () => {
     expect(screen.queryByText("Charlie bot")).not.toBeInTheDocument()
     expect(mockListApiKeys).not.toHaveBeenCalled()
 
-    chooseFilter("Status", "All")
+    // Clear the default "Status is Active" chip to show all statuses.
+    fireEvent.click(
+      screen.getByRole("button", { name: "Remove status filter" })
+    )
 
     expect(screen.getByText("Bravo bot")).toBeInTheDocument()
     expect(screen.getByText("Charlie bot")).toBeInTheDocument()
@@ -359,13 +352,18 @@ describe("ServiceAccountsManager", () => {
     expect(screen.getByText("Disabled")).toBeInTheDocument()
     expect(screen.getByText("No active key")).toBeInTheDocument()
 
-    chooseFilter("Status", "Disabled")
+    // Add Status = Disabled via the Case-style filter menu.
+    fireEvent.click(screen.getByRole("button", { name: "Add filter" }))
+    fireEvent.click(screen.getByRole("option", { name: "Status" }))
+    fireEvent.click(screen.getByRole("option", { name: "Disabled" }))
 
     expect(screen.queryByText("Alpha bot")).not.toBeInTheDocument()
     expect(screen.getByText("Bravo bot")).toBeInTheDocument()
     expect(screen.queryByText("Charlie bot")).not.toBeInTheDocument()
 
-    chooseFilter("Status", "All")
+    fireEvent.click(
+      screen.getByRole("button", { name: "Remove status filter" })
+    )
     fireEvent.click(screen.getByRole("button", { name: /Alpha bot/i }))
 
     await waitFor(() => {

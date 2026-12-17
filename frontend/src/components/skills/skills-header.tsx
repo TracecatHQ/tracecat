@@ -7,13 +7,17 @@ import {
   TypeIcon,
 } from "lucide-react"
 import {
+  CaseAddFilterMenu,
+  type CaseFilterProperty,
+  CaseMultiFilterChip,
+} from "@/components/cases/case-filter-chips"
+import {
   FilterResetButton,
   ListCount,
   ListLimitSelect,
   ListPagination,
   ListViewSelect,
 } from "@/components/dashboard/list-controls"
-import { FilterMultiSelect } from "@/components/filters/filter-multi-select"
 import { ListHeaderSearch } from "@/components/list-header-search"
 import {
   type ListSortFieldOption,
@@ -101,6 +105,20 @@ export function SkillsHeader({
     if (agentFilter.active) agentFilter.setAgentIds([])
   }
 
+  const skillFilterProperties: CaseFilterProperty[] = [
+    {
+      kind: "multi",
+      key: "agent",
+      label: "Agents",
+      icon: (
+        <MousePointerClickIcon className="size-3.5 text-muted-foreground" />
+      ),
+      options: agentFilter.options,
+      value: agentFilter.agentIds,
+      onChange: agentFilter.setAgentIds,
+    },
+  ]
+
   return (
     <div className="shrink-0">
       <PageToolbar
@@ -114,6 +132,11 @@ export function SkillsHeader({
               onNextPage={onNextPage}
               isLoading={isPaginationLoading}
             />
+            <ListLimitSelect
+              value={limit}
+              onChange={onLimitChange}
+              disabled={isPaginationLoading}
+            />
           </>
         }
       >
@@ -125,34 +148,42 @@ export function SkillsHeader({
       </PageToolbar>
 
       <PageFilterBar
+        className="flex-nowrap items-start"
         trailing={
-          <ListLimitSelect
-            value={limit}
-            onChange={onLimitChange}
-            disabled={isPaginationLoading}
-          />
+          <>
+            <ListSortSelect
+              value={sortBy}
+              onChange={onSortByChange}
+              options={SORT_FIELD_OPTIONS}
+            />
+            {hasFilters ? <FilterResetButton onReset={handleReset} /> : null}
+          </>
         }
       >
-        {viewSwitchEnabled ? (
-          <ListViewSelect value={view} onChange={onViewChange} />
-        ) : null}
-        <FilterMultiSelect
-          placeholder="Agents"
-          icon={MousePointerClickIcon}
-          value={agentFilter.agentIds}
-          options={agentFilter.options}
-          onChange={agentFilter.setAgentIds}
-          mode="include"
-          onModeChange={() => {}}
-          allowExclude={false}
-          emptyMessage={agentFilter.emptyMessage}
-        />
-        <ListSortSelect
-          value={sortBy}
-          onChange={onSortByChange}
-          options={SORT_FIELD_OPTIONS}
-        />
-        {hasFilters ? <FilterResetButton onReset={handleReset} /> : null}
+        <fieldset className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+          <legend className="sr-only">Skill filters</legend>
+          {viewSwitchEnabled ? (
+            <ListViewSelect value={view} onChange={onViewChange} />
+          ) : null}
+          {agentFilter.active ? (
+            <CaseMultiFilterChip
+              label="Agents"
+              noun="agent"
+              icon={
+                <MousePointerClickIcon className="size-3.5 text-muted-foreground" />
+              }
+              options={agentFilter.options}
+              value={agentFilter.agentIds}
+              onChange={agentFilter.setAgentIds}
+              mode={agentFilter.mode}
+              onModeChange={agentFilter.setMode}
+            />
+          ) : null}
+          <CaseAddFilterMenu
+            properties={skillFilterProperties}
+            showLabel={!agentFilter.active}
+          />
+        </fieldset>
       </PageFilterBar>
     </div>
   )

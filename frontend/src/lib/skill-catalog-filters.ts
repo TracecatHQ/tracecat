@@ -1,4 +1,5 @@
 import type { AgentPresetReadMinimal } from "@/client"
+import type { FilterMode } from "@/components/filters/filter-multi-select"
 import type { SkillDirectoryEntry } from "@/hooks/use-skill-folders"
 
 /** URL param holding the selected agent preset IDs; the value repeats. */
@@ -44,8 +45,11 @@ export function skillIdsForAgents(
 /** Match a catalog item against the agent filter. Folders never match one. */
 export function matchesSkillAgentFilter(
   item: Pick<SkillDirectoryEntry, "type" | "id">,
-  agentSkillIds: Set<string> | null
+  agentSkillIds: Set<string> | null,
+  mode: FilterMode = "include"
 ): boolean {
   if (agentSkillIds === null) return true
-  return item.type === "skill" && agentSkillIds.has(item.id)
+  if (item.type !== "skill") return false
+  const hasMatch = agentSkillIds.has(item.id)
+  return mode === "exclude" ? !hasMatch : hasMatch
 }

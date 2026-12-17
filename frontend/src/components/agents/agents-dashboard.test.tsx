@@ -840,7 +840,8 @@ describe("AgentsDashboard entitlement split", () => {
       })
       mockUseWorkflowReferences.mockReturnValue({ workflowReferences: [] })
       renderDashboard()
-      await userEvent.click(screen.getByRole("button", { name: /MCP servers/ }))
+      await userEvent.click(screen.getByRole("button", { name: "Add filter" }))
+      await userEvent.click(await screen.findByText("MCP servers"))
       expect(
         await screen.findByRole("option", { name: /jira/ })
       ).toBeInTheDocument()
@@ -867,7 +868,8 @@ describe("AgentsDashboard entitlement split", () => {
       })
       renderCatalog("view=folders")
       expect(lastOptions(mockUseAgentPresets)?.enabled).toBe(true)
-      await userEvent.click(screen.getByRole("button", { name: /MCP servers/ }))
+      await userEvent.click(screen.getByRole("button", { name: "Add filter" }))
+      await userEvent.click(await screen.findByText("MCP servers"))
       expect(
         await screen.findByRole("option", { name: /jira/ })
       ).toBeInTheDocument()
@@ -887,7 +889,10 @@ describe("AgentsDashboard entitlement split", () => {
       "reflects the references request in the empty workflow filter",
       async (references, message) => {
         renderCatalog("", references)
-        await userEvent.click(screen.getByRole("button", { name: /Workflows/ }))
+        await userEvent.click(
+          screen.getByRole("button", { name: "Add filter" })
+        )
+        await userEvent.click(await screen.findByText("Workflows"))
         expect(await screen.findByText(message)).toBeInTheDocument()
       }
     )
@@ -913,15 +918,18 @@ describe("AgentsDashboard entitlement split", () => {
         })
         renderDashboard()
         await userEvent.click(
-          screen.getByRole("button", { name: /MCP servers/ })
+          screen.getByRole("button", { name: "Add filter" })
         )
+        await userEvent.click(await screen.findByText("MCP servers"))
         expect(await screen.findByText(message)).toBeInTheDocument()
       }
     )
 
     it("writes selected MCP servers to the URL", async () => {
       renderCatalog("view=list&mcp=github")
-      await userEvent.click(screen.getByRole("button", { name: /MCP servers/ }))
+      await userEvent.click(
+        screen.getByRole("button", { name: "MCP servers values" })
+      )
       await userEvent.click(await screen.findByRole("option", { name: /jira/ }))
       expect(mockReplace).toHaveBeenLastCalledWith(
         "/workspaces/workspace-1/agents?view=list&mcp=github&mcp=jira"

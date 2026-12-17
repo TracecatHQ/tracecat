@@ -16,6 +16,7 @@ import {
   DataTableColumnHeader,
   type DataTableToolbarProps,
 } from "@/components/data-table"
+import { matchesTableMultiFilter } from "@/components/filters/multi-filter"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -149,12 +150,8 @@ export function AdminOrganizationsTable({
               tierDataReady
                 ? (summaryByOrgId.get(row.id)?.effectiveTierId ?? "")
                 : "",
-            filterFn: (row, id, filterValues: string[]) => {
-              if (!filterValues || filterValues.length === 0) {
-                return true
-              }
-              return filterValues.includes(row.getValue<string>(id))
-            },
+            filterFn: (row, id, filterValue) =>
+              matchesTableMultiFilter(row.getValue(id), filterValue),
             header: ({ column }) => (
               <DataTableColumnHeader
                 className="text-xs"

@@ -3,30 +3,32 @@
 import {
   CalendarClockIcon,
   CalendarIcon,
-  ChevronDown,
   Clock3,
-  FlagTriangleRight,
-  FolderIcon,
   HistoryIcon,
-  ListIcon,
   TagIcon,
   TypeIcon,
   WebhookIcon,
+  ZapIcon,
 } from "lucide-react"
-import { useMemo, useState } from "react"
 import type { CaseEventType, TagRead } from "@/client"
+import { CASE_EVENT_SUGGESTIONS } from "@/components/builder/panel/case-event-suggestions"
 import {
-  CASE_EVENT_SUGGESTIONS,
-  getCaseEventLabel,
-} from "@/components/builder/panel/case-event-suggestions"
+  CaseAddFilterMenu,
+  type CaseFilterProperty,
+  CaseMultiFilterChip,
+} from "@/components/cases/case-filter-chips"
 import {
   FilterResetButton,
-  IconFilterSelect,
-  type IconFilterSelectOption,
   ListCount,
   ListLimitSelect,
   ListPagination,
+  ListViewSelect,
 } from "@/components/dashboard/list-controls"
+import {
+  createEmptyMultiFilter,
+  isMultiFilterActive,
+  type MultiFilterState,
+} from "@/components/filters/multi-filter"
 import { ListHeaderSearch } from "@/components/list-header-search"
 import {
   type ListSortDirection,
@@ -35,42 +37,27 @@ import {
   type ListSortValue,
 } from "@/components/list-sort-select"
 import { PageFilterBar, PageToolbar } from "@/components/page-toolbar"
-import { CheckIndicator } from "@/components/ui/check-indicator"
-import {
-  Command,
-  CommandEmpty,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-} from "@/components/ui/command"
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover"
-import { cn } from "@/lib/utils"
 
-export type WorkflowsViewMode = "list" | "folders"
+export type WorkflowsViewMode = "folders" | "list"
+
 export type WorkflowsSortField =
   | "updated_at"
   | "created_at"
   | "name"
   | "version"
+
 export type WorkflowsSortDirection = ListSortDirection
 
 export type WorkflowsSortValue = ListSortValue<WorkflowsSortField>
 
-export type WorkflowWebhookFilterValue = "all" | "enabled" | "disabled"
+export type WorkflowWebhookFilterValue = "enabled" | "disabled"
 export type WorkflowScheduleFilterValue =
-  | "all"
   | "never"
   | "within_minutes"
   | "within_hours"
   | "within_days"
   | "within_week"
   | "more_than_week"
-export type WorkflowCaseTriggerFilterValue = CaseEventType[]
 
 export const DEFAULT_WORKFLOW_SORT: WorkflowsSortValue = {
   field: "updated_at",
@@ -84,23 +71,18 @@ const SORT_FIELD_OPTIONS: Array<ListSortFieldOption<WorkflowsSortField>> = [
   { value: "version", label: "Version", icon: HistoryIcon },
 ]
 
-const VIEW_OPTIONS: Array<IconFilterSelectOption<WorkflowsViewMode>> = [
-  { value: "list", label: "List" },
-  { value: "folders", label: "Folders" },
-]
-
-const WEBHOOK_FILTER_OPTIONS: Array<
-  IconFilterSelectOption<WorkflowWebhookFilterValue>
-> = [
-  { value: "all", label: "All" },
+const WEBHOOK_FILTER_OPTIONS: Array<{
+  value: WorkflowWebhookFilterValue
+  label: string
+}> = [
   { value: "enabled", label: "Enabled" },
   { value: "disabled", label: "Disabled" },
 ]
 
-const SCHEDULE_FILTER_OPTIONS: Array<
-  IconFilterSelectOption<WorkflowScheduleFilterValue>
-> = [
-  { value: "all", label: "All" },
+const SCHEDULE_FILTER_OPTIONS: Array<{
+  value: WorkflowScheduleFilterValue
+  label: string
+}> = [
   { value: "never", label: "Never" },
   { value: "within_minutes", label: "Within minutes" },
   { value: "within_hours", label: "Within hours" },
@@ -109,208 +91,38 @@ const SCHEDULE_FILTER_OPTIONS: Array<
   { value: "more_than_week", label: "More than a week" },
 ]
 
-const CASE_TRIGGER_FILTER_OPTIONS: Array<
-  IconFilterSelectOption<CaseEventType>
-> = [
-  ...CASE_EVENT_SUGGESTIONS.map(({ value }) => {
-    const eventType = value as CaseEventType
-    return {
-      value: eventType,
-      label: getCaseEventLabel(eventType),
-    }
-  }),
-]
+const CASE_TRIGGER_VALUES: ReadonlySet<string> = new Set(
+  CASE_EVENT_SUGGESTIONS.map((item) => item.value)
+)
+
+const CASE_TRIGGER_FILTER_OPTIONS: Array<{
+  value: string
+  label: string
+}> = CASE_EVENT_SUGGESTIONS.map(({ value, label }) => ({
+  value,
+  label,
+}))
+
+function isWebhookFilterValue(
+  value: string
+): value is WorkflowWebhookFilterValue {
+  return value === "enabled" || value === "disabled"
+}
+
+function isScheduleFilterValue(
+  value: string
+): value is WorkflowScheduleFilterValue {
+  return SCHEDULE_FILTER_OPTIONS.some((option) => option.value === value)
+}
+
+function isCaseEventType(value: string): value is CaseEventType {
+  return CASE_TRIGGER_VALUES.has(value)
+}
 
 function isDefaultSort(value: WorkflowsSortValue): boolean {
   return (
     value.field === DEFAULT_WORKFLOW_SORT.field &&
     value.direction === DEFAULT_WORKFLOW_SORT.direction
-  )
-}
-
-interface TagFilterSelectProps {
-  value: string[]
-  options: TagRead[]
-  onChange: (next: string[]) => void
-  onOpenChange?: (open: boolean) => void
-}
-
-function TagFilterSelect({
-  value,
-  options,
-  onChange,
-  onOpenChange,
-}: TagFilterSelectProps) {
-  const [open, setOpen] = useState(false)
-  const valueSet = useMemo(() => new Set(value), [value])
-
-  return (
-    <Popover
-      open={open}
-      onOpenChange={(nextOpen) => {
-        setOpen(nextOpen)
-        onOpenChange?.(nextOpen)
-      }}
-    >
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          className={cn(
-            "flex h-6 items-center gap-1.5 rounded-md border border-input bg-transparent px-2 text-xs font-medium transition-colors",
-            "hover:bg-muted/50",
-            value.length > 0 && "border-primary/50 bg-primary/5"
-          )}
-        >
-          <TagIcon className="size-3.5 text-muted-foreground" />
-          <span>Tags</span>
-          {value.length > 0 && (
-            <span className="ml-0.5 text-[10px] font-medium text-muted-foreground">
-              {value.length}
-            </span>
-          )}
-          <ChevronDown className="size-3 opacity-50" />
-        </button>
-      </PopoverTrigger>
-      <PopoverContent
-        className="w-[220px] p-0 shadow-sm"
-        align="start"
-        sideOffset={4}
-      >
-        <Command>
-          <CommandInput placeholder="Search tags..." className="text-xs" />
-          <CommandList>
-            <CommandEmpty>
-              {options.length > 0 ? "No matching tags." : "No tags found."}
-            </CommandEmpty>
-            <CommandGroup>
-              {options.map((tag) => {
-                const isSelected = valueSet.has(tag.ref)
-                return (
-                  <CommandItem
-                    key={tag.id}
-                    value={`${tag.name} ${tag.ref}`}
-                    onSelect={() => {
-                      const nextValue = isSelected
-                        ? value.filter((item) => item !== tag.ref)
-                        : [...value, tag.ref]
-                      onChange(nextValue)
-                      setOpen(true)
-                    }}
-                    className="group flex items-center gap-2 text-xs"
-                  >
-                    <CheckIndicator checked={isSelected} />
-                    <div
-                      className={cn(
-                        "size-2 shrink-0 rounded-full",
-                        !tag.color && "bg-muted"
-                      )}
-                      style={{ backgroundColor: tag.color || undefined }}
-                    />
-                    <span className="truncate">{tag.name}</span>
-                  </CommandItem>
-                )
-              })}
-            </CommandGroup>
-          </CommandList>
-        </Command>
-        {value.length > 0 && (
-          <div className="border-t p-1">
-            <button
-              type="button"
-              className="flex h-7 w-full items-center justify-center rounded text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-              onClick={() => onChange([])}
-            >
-              Clear selection
-            </button>
-          </div>
-        )}
-      </PopoverContent>
-    </Popover>
-  )
-}
-
-interface CaseTriggerFilterSelectProps {
-  value: WorkflowCaseTriggerFilterValue
-  onChange: (next: WorkflowCaseTriggerFilterValue) => void
-}
-
-function CaseTriggerFilterSelect({
-  value,
-  onChange,
-}: CaseTriggerFilterSelectProps) {
-  const [open, setOpen] = useState(false)
-  const valueSet = useMemo(() => new Set(value), [value])
-
-  return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          className={cn(
-            "flex h-6 items-center gap-1.5 rounded-md border border-input bg-transparent px-2 text-xs font-medium transition-colors",
-            "hover:bg-muted/50",
-            value.length > 0 && "border-primary/50 bg-primary/5"
-          )}
-        >
-          <FlagTriangleRight className="size-3.5 text-muted-foreground" />
-          <span>Case triggers</span>
-          {value.length > 0 && (
-            <span className="ml-0.5 text-[10px] font-medium text-muted-foreground">
-              {value.length}
-            </span>
-          )}
-          <ChevronDown className="size-3 opacity-50" />
-        </button>
-      </PopoverTrigger>
-      <PopoverContent
-        className="w-[260px] p-0 shadow-sm"
-        align="start"
-        sideOffset={4}
-      >
-        <Command>
-          <CommandInput
-            placeholder="Search case events..."
-            className="text-xs"
-          />
-          <CommandList>
-            <CommandEmpty>No matching events.</CommandEmpty>
-            <CommandGroup>
-              {CASE_TRIGGER_FILTER_OPTIONS.map((option) => {
-                const isSelected = valueSet.has(option.value)
-                return (
-                  <CommandItem
-                    key={option.value}
-                    value={option.label}
-                    onSelect={() => {
-                      const nextValue = isSelected
-                        ? value.filter((item) => item !== option.value)
-                        : [...value, option.value]
-                      onChange(nextValue)
-                      setOpen(true)
-                    }}
-                    className="group flex items-center gap-2 text-xs"
-                  >
-                    <CheckIndicator checked={isSelected} />
-                    <span className="truncate">{option.label}</span>
-                  </CommandItem>
-                )
-              })}
-            </CommandGroup>
-          </CommandList>
-        </Command>
-        {value.length > 0 && (
-          <div className="border-t p-1">
-            <button
-              type="button"
-              className="flex h-7 w-full items-center justify-center rounded text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-              onClick={() => onChange([])}
-            >
-              Clear selection
-            </button>
-          </div>
-        )}
-      </PopoverContent>
-    </Popover>
   )
 }
 
@@ -320,16 +132,19 @@ interface WorkflowsHeaderProps {
   view: WorkflowsViewMode
   onViewChange: (view: WorkflowsViewMode) => void
   tags?: TagRead[]
-  tagFilter: string[]
-  onTagChange: (value: string[]) => void
-  onTagFilterOpenChange?: (open: boolean) => void
-  webhookFilter: WorkflowWebhookFilterValue
-  onWebhookFilterChange: (value: WorkflowWebhookFilterValue) => void
-  scheduleFilter: WorkflowScheduleFilterValue
-  onScheduleFilterChange: (value: WorkflowScheduleFilterValue) => void
+  tagFilter: MultiFilterState<string>
+  onTagChange: (value: MultiFilterState<string>) => void
+  webhookFilter: MultiFilterState<WorkflowWebhookFilterValue>
+  onWebhookFilterChange: (
+    value: MultiFilterState<WorkflowWebhookFilterValue>
+  ) => void
+  scheduleFilter: MultiFilterState<WorkflowScheduleFilterValue>
+  onScheduleFilterChange: (
+    value: MultiFilterState<WorkflowScheduleFilterValue>
+  ) => void
   showCaseTriggerFilter: boolean
-  caseTriggerFilter: WorkflowCaseTriggerFilterValue
-  onCaseTriggerFilterChange: (value: WorkflowCaseTriggerFilterValue) => void
+  caseTriggerFilter: MultiFilterState<CaseEventType>
+  onCaseTriggerFilterChange: (value: MultiFilterState<CaseEventType>) => void
   sortBy: WorkflowsSortValue
   onSortByChange: (value: WorkflowsSortValue) => void
   totalCount: number
@@ -344,10 +159,9 @@ interface WorkflowsHeaderProps {
 }
 
 /**
- * The workflows list's bands: search, count and pagination, then the
- * filter row. The reference for every Workflows-style list page.
+ * The workflows list's bands: search, count, pagination and limit on the top
+ * row, then view, Case-style filters (`+` / `not`), sort and clear.
  */
-
 export function WorkflowsHeader({
   searchQuery,
   onSearchChange,
@@ -356,7 +170,6 @@ export function WorkflowsHeader({
   tags,
   tagFilter,
   onTagChange,
-  onTagFilterOpenChange,
   webhookFilter,
   onWebhookFilterChange,
   scheduleFilter,
@@ -376,22 +189,87 @@ export function WorkflowsHeader({
   onNextPage,
   isPaginationLoading = false,
 }: WorkflowsHeaderProps) {
+  const tagOptions = (tags ?? []).map((tag) => ({
+    value: tag.ref,
+    label: tag.name,
+  }))
+
+  const hasFilterChips =
+    isMultiFilterActive(tagFilter) ||
+    isMultiFilterActive(webhookFilter) ||
+    isMultiFilterActive(scheduleFilter) ||
+    (showCaseTriggerFilter && isMultiFilterActive(caseTriggerFilter))
+
   const hasFilters =
-    searchQuery.trim().length > 0 ||
-    tagFilter.length > 0 ||
-    webhookFilter !== "all" ||
-    scheduleFilter !== "all" ||
-    (showCaseTriggerFilter && caseTriggerFilter.length > 0) ||
-    !isDefaultSort(sortBy)
+    searchQuery.trim().length > 0 || hasFilterChips || !isDefaultSort(sortBy)
 
   const handleReset = () => {
     onSearchChange("")
-    onTagChange([])
-    onWebhookFilterChange("all")
-    onScheduleFilterChange("all")
-    onCaseTriggerFilterChange([])
+    onTagChange(createEmptyMultiFilter())
+    onWebhookFilterChange(createEmptyMultiFilter())
+    onScheduleFilterChange(createEmptyMultiFilter())
+    onCaseTriggerFilterChange(createEmptyMultiFilter())
     onSortByChange(DEFAULT_WORKFLOW_SORT)
   }
+
+  const filterProperties: CaseFilterProperty[] = [
+    {
+      kind: "multi",
+      key: "tag",
+      label: "Tag",
+      icon: <TagIcon className="size-3.5 text-muted-foreground" />,
+      options: tagOptions,
+      value: tagFilter.values,
+      onChange: (values) =>
+        onTagChange({
+          values,
+          mode: values.length === 0 ? "include" : tagFilter.mode,
+        }),
+    },
+    {
+      kind: "multi",
+      key: "webhook",
+      label: "Webhook",
+      icon: <WebhookIcon className="size-3.5 text-muted-foreground" />,
+      options: WEBHOOK_FILTER_OPTIONS,
+      value: webhookFilter.values,
+      onChange: (values) =>
+        onWebhookFilterChange({
+          values: values.filter(isWebhookFilterValue),
+          mode: values.length === 0 ? "include" : webhookFilter.mode,
+        }),
+    },
+    {
+      kind: "multi",
+      key: "schedule",
+      label: "Schedules",
+      icon: <CalendarClockIcon className="size-3.5 text-muted-foreground" />,
+      options: SCHEDULE_FILTER_OPTIONS,
+      value: scheduleFilter.values,
+      onChange: (values) =>
+        onScheduleFilterChange({
+          values: values.filter(isScheduleFilterValue),
+          mode: values.length === 0 ? "include" : scheduleFilter.mode,
+        }),
+    },
+    ...(showCaseTriggerFilter
+      ? [
+          {
+            kind: "multi" as const,
+            key: "case_trigger",
+            label: "Case triggers",
+            icon: <ZapIcon className="size-3.5 text-muted-foreground" />,
+            options: CASE_TRIGGER_FILTER_OPTIONS,
+            value: caseTriggerFilter.values,
+            onChange: (values: string[]) =>
+              onCaseTriggerFilterChange({
+                values: values.filter(isCaseEventType),
+                mode: values.length === 0 ? "include" : caseTriggerFilter.mode,
+              }),
+          },
+        ]
+      : []),
+  ]
 
   return (
     <>
@@ -406,6 +284,11 @@ export function WorkflowsHeader({
               onNextPage={onNextPage}
               isLoading={isPaginationLoading}
             />
+            <ListLimitSelect
+              value={limit}
+              onChange={onLimitChange}
+              disabled={isPaginationLoading}
+            />
           </>
         }
       >
@@ -417,61 +300,103 @@ export function WorkflowsHeader({
       </PageToolbar>
 
       <PageFilterBar
+        className="flex-nowrap items-start"
         trailing={
-          <ListLimitSelect
-            value={limit}
-            onChange={onLimitChange}
-            disabled={isPaginationLoading}
-          />
+          <>
+            <ListSortSelect
+              value={sortBy}
+              onChange={onSortByChange}
+              options={SORT_FIELD_OPTIONS}
+            />
+            {hasFilters ? <FilterResetButton onReset={handleReset} /> : null}
+          </>
         }
       >
-        <IconFilterSelect
-          label="View"
-          icon={view === "list" ? ListIcon : FolderIcon}
-          value={view}
-          options={VIEW_OPTIONS}
-          onChange={onViewChange}
-        />
-
-        <TagFilterSelect
-          value={tagFilter}
-          options={tags ?? []}
-          onChange={onTagChange}
-          onOpenChange={onTagFilterOpenChange}
-        />
-
-        <IconFilterSelect
-          label="Webhook"
-          icon={WebhookIcon}
-          value={webhookFilter}
-          options={WEBHOOK_FILTER_OPTIONS}
-          onChange={onWebhookFilterChange}
-          showLabelWhenValue="all"
-        />
-
-        <IconFilterSelect
-          label="Schedules"
-          icon={CalendarClockIcon}
-          value={scheduleFilter}
-          options={SCHEDULE_FILTER_OPTIONS}
-          onChange={onScheduleFilterChange}
-          showLabelWhenValue="all"
-        />
-
-        {showCaseTriggerFilter && (
-          <CaseTriggerFilterSelect
-            value={caseTriggerFilter}
-            onChange={onCaseTriggerFilterChange}
+        <fieldset className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+          <legend className="sr-only">Workflow filters</legend>
+          <ListViewSelect value={view} onChange={onViewChange} />
+          {isMultiFilterActive(tagFilter) ? (
+            <CaseMultiFilterChip
+              label="Tag"
+              noun="tag"
+              icon={<TagIcon className="size-3.5 text-muted-foreground" />}
+              options={tagOptions}
+              value={tagFilter.values}
+              onChange={(values) =>
+                onTagChange({
+                  values,
+                  mode: values.length === 0 ? "include" : tagFilter.mode,
+                })
+              }
+              mode={tagFilter.mode}
+              onModeChange={(mode) => onTagChange({ ...tagFilter, mode })}
+            />
+          ) : null}
+          {isMultiFilterActive(webhookFilter) ? (
+            <CaseMultiFilterChip
+              label="Webhook"
+              noun="webhook"
+              icon={<WebhookIcon className="size-3.5 text-muted-foreground" />}
+              options={WEBHOOK_FILTER_OPTIONS}
+              value={webhookFilter.values}
+              onChange={(values) =>
+                onWebhookFilterChange({
+                  values: values.filter(isWebhookFilterValue),
+                  mode: values.length === 0 ? "include" : webhookFilter.mode,
+                })
+              }
+              mode={webhookFilter.mode}
+              onModeChange={(mode) =>
+                onWebhookFilterChange({ ...webhookFilter, mode })
+              }
+            />
+          ) : null}
+          {isMultiFilterActive(scheduleFilter) ? (
+            <CaseMultiFilterChip
+              label="Schedules"
+              noun="schedule"
+              icon={
+                <CalendarClockIcon className="size-3.5 text-muted-foreground" />
+              }
+              options={SCHEDULE_FILTER_OPTIONS}
+              value={scheduleFilter.values}
+              onChange={(values) =>
+                onScheduleFilterChange({
+                  values: values.filter(isScheduleFilterValue),
+                  mode: values.length === 0 ? "include" : scheduleFilter.mode,
+                })
+              }
+              mode={scheduleFilter.mode}
+              onModeChange={(mode) =>
+                onScheduleFilterChange({ ...scheduleFilter, mode })
+              }
+            />
+          ) : null}
+          {showCaseTriggerFilter && isMultiFilterActive(caseTriggerFilter) ? (
+            <CaseMultiFilterChip
+              label="Case triggers"
+              noun="case trigger"
+              icon={<ZapIcon className="size-3.5 text-muted-foreground" />}
+              options={CASE_TRIGGER_FILTER_OPTIONS}
+              value={caseTriggerFilter.values}
+              onChange={(values) =>
+                onCaseTriggerFilterChange({
+                  values: values.filter(isCaseEventType),
+                  mode:
+                    values.length === 0 ? "include" : caseTriggerFilter.mode,
+                })
+              }
+              mode={caseTriggerFilter.mode}
+              onModeChange={(mode) =>
+                onCaseTriggerFilterChange({ ...caseTriggerFilter, mode })
+              }
+            />
+          ) : null}
+          <CaseAddFilterMenu
+            properties={filterProperties}
+            showLabel={!hasFilterChips}
           />
-        )}
-
-        <ListSortSelect
-          value={sortBy}
-          onChange={onSortByChange}
-          options={SORT_FIELD_OPTIONS}
-        />
-
-        {hasFilters && <FilterResetButton onReset={handleReset} />}
+        </fieldset>
       </PageFilterBar>
     </>
   )

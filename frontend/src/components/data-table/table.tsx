@@ -28,6 +28,10 @@ import {
   type ServerSidePaginationProps,
 } from "@/components/data-table"
 import {
+  isTableMultiFilterValue,
+  matchesTableMultiFilter,
+} from "@/components/filters/multi-filter"
+import {
   ListEmptyState,
   splitEmptyMessage,
 } from "@/components/list-empty-state"
@@ -137,6 +141,20 @@ export function DataTable<TData, TValue>({
   const table = useReactTable({
     data: data || [],
     columns,
+    defaultColumn: {
+      filterFn: (row, columnId, filterValue) => {
+        if (isTableMultiFilterValue(filterValue)) {
+          return matchesTableMultiFilter(row.getValue(columnId), filterValue)
+        }
+        const search = String(filterValue ?? "").toLowerCase()
+        if (!search) {
+          return true
+        }
+        return String(row.getValue(columnId) ?? "")
+          .toLowerCase()
+          .includes(search)
+      },
+    },
     state: {
       sorting,
       columnVisibility,

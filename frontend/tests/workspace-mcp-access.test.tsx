@@ -190,16 +190,6 @@ function mockAccess(users: MCPAccessUserRead[]) {
   })
 }
 
-/** Picks an option from a toolbar filter select by keyboard. */
-function chooseFilter(filter: string, option: string) {
-  fireEvent.keyDown(screen.getByRole("combobox", { name: filter }), {
-    key: "Enter",
-  })
-  fireEvent.keyDown(screen.getByRole("option", { name: option }), {
-    key: "Enter",
-  })
-}
-
 beforeAll(() => {
   Object.defineProperty(HTMLElement.prototype, "hasPointerCapture", {
     configurable: true,
@@ -227,8 +217,13 @@ describe("WorkspaceMcpAccess", () => {
       credentialType: undefined,
     })
 
-    chooseFilter("Auth", "OAuth")
-    chooseFilter("Status", "All")
+    // Add Auth = OAuth via the Case-style filter menu and remove the default Status chip.
+    fireEvent.click(screen.getByRole("button", { name: "Add filter" }))
+    fireEvent.click(screen.getByText("Auth"))
+    fireEvent.click(screen.getByRole("option", { name: "OAuth" }))
+    fireEvent.click(
+      screen.getByRole("button", { name: "Remove status filter" })
+    )
 
     expect(mockUseWorkspaceMcpAccess).toHaveBeenLastCalledWith("ws-1", {
       status: undefined,

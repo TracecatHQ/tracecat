@@ -24,11 +24,20 @@ import type {
 import { adminRegistryListRegistryVersions } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import {
+  CaseAddFilterMenu,
+  type CaseFilterProperty,
+  CaseMultiFilterChip,
+} from "@/components/cases/case-filter-chips"
+import {
   FilterResetButton,
-  IconFilterSelect,
-  type IconFilterSelectOption,
   ListCount,
 } from "@/components/dashboard/list-controls"
+import {
+  createEmptyMultiFilter,
+  isMultiFilterActive,
+  type MultiFilterState,
+  matchesMultiFilter,
+} from "@/components/filters/multi-filter"
 import { getIcon } from "@/components/icons"
 import { ListEmptyState } from "@/components/list-empty-state"
 import { ListHeaderSearch } from "@/components/list-header-search"
@@ -79,7 +88,6 @@ import { useRegistryActions, useRegistryRepositories } from "@/lib/hooks"
 import { useQueries } from "@/lib/query"
 import { cn, copyToClipboard } from "@/lib/utils"
 
-type ActionTypeFilter = RegistryActionReadMinimal["type"] | "all"
 type ActionSortField = "name" | "action" | "namespace"
 type ActionSortDirection = ListSortDirection
 type TracecatVersionState =
@@ -90,8 +98,7 @@ type TracecatVersionState =
   | { status: "error" }
 
 const PLATFORM_VERSION_FETCH_LIMIT = 200
-const ACTION_TYPE_OPTIONS: Array<IconFilterSelectOption<ActionTypeFilter>> = [
-  { value: "all", label: "All" },
+const ACTION_TYPE_OPTIONS: Array<{ value: string; label: string }> = [
   { value: "template", label: actionTypeToLabel.template.label },
   { value: "udf", label: actionTypeToLabel.udf.label },
 ]
@@ -287,9 +294,15 @@ export function WorkspaceActionsInventory() {
       suppressErrorToast: true,
     })
   const [searchQuery, setSearchQuery] = useState("")
-  const [namespaceFilter, setNamespaceFilter] = useState("all")
-  const [typeFilter, setTypeFilter] = useState<ActionTypeFilter>("all")
-  const [originFilter, setOriginFilter] = useState("all")
+  const [namespaceFilter, setNamespaceFilter] = useState<
+    MultiFilterState<string>
+  >(createEmptyMultiFilter)
+  const [typeFilter, setTypeFilter] = useState<MultiFilterState<string>>(
+    createEmptyMultiFilter
+  )
+  const [originFilter, setOriginFilter] = useState<MultiFilterState<string>>(
+    createEmptyMultiFilter
+  )
   const [sortField, setSortField] = useState<ActionSortField>("action")
   const [sortDirection, setSortDirection] = useState<ActionSortDirection>("asc")
   const [lockedFeatureDialogOpen, setLockedFeatureDialogOpen] = useState(false)
@@ -411,11 +424,12 @@ export function WorkspaceActionsInventory() {
       const matchesSearch =
         normalizedSearch.length === 0 ||
         buildSearchText(action).includes(normalizedSearch)
-      const matchesNamespace =
-        namespaceFilter === "all" || action.namespace === namespaceFilter
-      const matchesType = typeFilter === "all" || action.type === typeFilter
-      const matchesOrigin =
-        originFilter === "all" || action.origin === originFilter
+      const matchesNamespace = matchesMultiFilter(
+        action.namespace,
+        namespaceFilter
+      )
+      const matchesType = matchesMultiFilter(action.type, typeFilter)
+      const matchesOrigin = matchesMultiFilter(action.origin, originFilter)
 
       return matchesSearch && matchesNamespace && matchesType && matchesOrigin
     })
@@ -548,22 +562,47 @@ export function WorkspaceActionsInventory() {
     })
   }, [groupedActions])
 
-  const namespaceSelectOptions = [
-    { value: "all", label: "All" },
-    ...namespaceOptions,
+  const hasFilterChips =
+    isMultiFilterActive(namespaceFilter) ||
+    isMultiFilterActive(typeFilter) ||
+    isMultiFilterActive(originFilter)
+  const hasFilters = searchQuery.trim().length > 0 || hasFilterChips
+
+  const actionFilterProperties: CaseFilterProperty[] = [
+    {
+      kind: "multi",
+      key: "namespace",
+      label: "Namespace",
+      icon: <FolderTreeIcon className="size-3.5 text-muted-foreground" />,
+      options: namespaceOptions,
+      value: namespaceFilter.values,
+      onChange: (values) => setNamespaceFilter((prev) => ({ ...prev, values })),
+    },
+    {
+      kind: "multi",
+      key: "type",
+      label: "Type",
+      icon: <ShapesIcon className="size-3.5 text-muted-foreground" />,
+      options: ACTION_TYPE_OPTIONS,
+      value: typeFilter.values,
+      onChange: (values) => setTypeFilter((prev) => ({ ...prev, values })),
+    },
+    {
+      kind: "multi",
+      key: "origin",
+      label: "Origin",
+      icon: <BoxesIcon className="size-3.5 text-muted-foreground" />,
+      options: originOptions,
+      value: originFilter.values,
+      onChange: (values) => setOriginFilter((prev) => ({ ...prev, values })),
+    },
   ]
-  const originSelectOptions = [{ value: "all", label: "All" }, ...originOptions]
-  const hasFilters =
-    searchQuery.trim().length > 0 ||
-    namespaceFilter !== "all" ||
-    typeFilter !== "all" ||
-    originFilter !== "all"
 
   function resetFilters() {
     setSearchQuery("")
-    setNamespaceFilter("all")
-    setTypeFilter("all")
-    setOriginFilter("all")
+    setNamespaceFilter(createEmptyMultiFilter())
+    setTypeFilter(createEmptyMultiFilter())
+    setOriginFilter(createEmptyMultiFilter())
   }
 
   if (
@@ -605,40 +644,79 @@ export function WorkspaceActionsInventory() {
           onChange={(event) => setSearchQuery(event.target.value)}
         />
       </PageToolbar>
-      <PageFilterBar>
-        <IconFilterSelect
-          label="Namespace"
-          icon={FolderTreeIcon}
-          value={namespaceFilter}
-          options={namespaceSelectOptions}
-          onChange={setNamespaceFilter}
-          showLabelWhenValue="all"
-        />
-        <IconFilterSelect
-          label="Type"
-          icon={ShapesIcon}
-          value={typeFilter}
-          options={ACTION_TYPE_OPTIONS}
-          onChange={setTypeFilter}
-          showLabelWhenValue="all"
-        />
-        <IconFilterSelect
-          label="Origin"
-          icon={BoxesIcon}
-          value={originFilter}
-          options={originSelectOptions}
-          onChange={setOriginFilter}
-          showLabelWhenValue="all"
-        />
-        <ListSortSelect
-          value={{ field: sortField, direction: sortDirection }}
-          onChange={(next) => {
-            setSortField(next.field)
-            setSortDirection(next.direction)
-          }}
-          options={ACTION_SORT_OPTIONS}
-        />
-        {hasFilters ? <FilterResetButton onReset={resetFilters} /> : null}
+      <PageFilterBar
+        className="flex-nowrap items-start"
+        trailing={
+          <>
+            <ListSortSelect
+              value={{ field: sortField, direction: sortDirection }}
+              onChange={(next) => {
+                setSortField(next.field)
+                setSortDirection(next.direction)
+              }}
+              options={ACTION_SORT_OPTIONS}
+            />
+            {hasFilters ? <FilterResetButton onReset={resetFilters} /> : null}
+          </>
+        }
+      >
+        <fieldset className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+          <legend className="sr-only">Action filters</legend>
+          {isMultiFilterActive(namespaceFilter) ? (
+            <CaseMultiFilterChip
+              label="Namespace"
+              noun="namespace"
+              icon={
+                <FolderTreeIcon className="size-3.5 text-muted-foreground" />
+              }
+              options={namespaceOptions}
+              value={namespaceFilter.values}
+              onChange={(values) =>
+                setNamespaceFilter((prev) => ({ ...prev, values }))
+              }
+              mode={namespaceFilter.mode}
+              onModeChange={(mode) =>
+                setNamespaceFilter((prev) => ({ ...prev, mode }))
+              }
+            />
+          ) : null}
+          {isMultiFilterActive(typeFilter) ? (
+            <CaseMultiFilterChip
+              label="Type"
+              noun="type"
+              icon={<ShapesIcon className="size-3.5 text-muted-foreground" />}
+              options={ACTION_TYPE_OPTIONS}
+              value={typeFilter.values}
+              onChange={(values) =>
+                setTypeFilter((prev) => ({ ...prev, values }))
+              }
+              mode={typeFilter.mode}
+              onModeChange={(mode) =>
+                setTypeFilter((prev) => ({ ...prev, mode }))
+              }
+            />
+          ) : null}
+          {isMultiFilterActive(originFilter) ? (
+            <CaseMultiFilterChip
+              label="Origin"
+              noun="origin"
+              icon={<BoxesIcon className="size-3.5 text-muted-foreground" />}
+              options={originOptions}
+              value={originFilter.values}
+              onChange={(values) =>
+                setOriginFilter((prev) => ({ ...prev, values }))
+              }
+              mode={originFilter.mode}
+              onModeChange={(mode) =>
+                setOriginFilter((prev) => ({ ...prev, mode }))
+              }
+            />
+          ) : null}
+          <CaseAddFilterMenu
+            properties={actionFilterProperties}
+            showLabel={!hasFilterChips}
+          />
+        </fieldset>
       </PageFilterBar>
 
       <div

@@ -18,6 +18,7 @@ import { CommandPalette } from "@/components/command-palette/command-palette"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { ControlsHeader } from "@/components/nav/controls-header"
 import { DynamicNavbar } from "@/components/nav/dynamic-nav"
+import { HeaderActionsSlotProvider } from "@/components/nav/header-actions-slot"
 import { SetupTracecatDialog } from "@/components/onboarding/setup-tracecat-dialog"
 import { SettingsModal } from "@/components/settings/settings-modal"
 import {
@@ -264,11 +265,13 @@ function WorkspaceChildren({
   children: React.ReactNode
 }) {
   return (
-    <CaseViewHeaderSlotProvider>
-      <WorkspaceChildrenContent workspaceId={workspaceId}>
-        {children}
-      </WorkspaceChildrenContent>
-    </CaseViewHeaderSlotProvider>
+    <HeaderActionsSlotProvider>
+      <CaseViewHeaderSlotProvider>
+        <WorkspaceChildrenContent workspaceId={workspaceId}>
+          {children}
+        </WorkspaceChildrenContent>
+      </CaseViewHeaderSlotProvider>
+    </HeaderActionsSlotProvider>
   )
 }
 

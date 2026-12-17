@@ -23,7 +23,8 @@ import { WorkspaceChannelsTable } from "@/components/agents/external-channels/wo
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import { EntitlementRequiredEmptyState } from "@/components/entitlement-required-empty-state"
 import { CenteredSpinner } from "@/components/loading/spinner"
-import { PageToolbar, TablePage } from "@/components/page-toolbar"
+import { HeaderActionsPortal } from "@/components/nav/header-actions-slot"
+import { TablePage } from "@/components/page-toolbar"
 import {
   useAllWorkspaceChannelRoutes,
   useChannelBotInstallResult,
@@ -132,8 +133,7 @@ export function WorkspaceChannelsView({
     )
   }
 
-  // "Add bot" has no slot in the top bar, so it sits in the page toolbar.
-  const toolbarActions =
+  const headerActions =
     entitled && canUpdateAgent ? (
       <AddChannelBotMenu
         platform={platform}
@@ -179,7 +179,6 @@ export function WorkspaceChannelsView({
         listingFailures={listingFailures}
         managingBotId={managed?.id ?? null}
         onManage={(botId) => setSheet({ kind: "manage", botId })}
-        actions={toolbarActions}
       />
     )
   }
@@ -221,6 +220,9 @@ export function WorkspaceChannelsView({
 
   return (
     <div className="flex size-full">
+      {headerActions ? (
+        <HeaderActionsPortal>{headerActions}</HeaderActionsPortal>
+      ) : null}
       <div className="min-w-0 flex-1">
         <TablePage>
           {showsTable ? (
@@ -231,13 +233,10 @@ export function WorkspaceChannelsView({
               ) : null}
             </>
           ) : (
-            <>
-              {toolbarActions ? <PageToolbar actions={toolbarActions} /> : null}
-              <div className="space-y-3 px-3 py-3">
-                {notices}
-                {table}
-              </div>
-            </>
+            <div className="space-y-3 px-3 py-3">
+              {notices}
+              {table}
+            </div>
           )}
         </TablePage>
       </div>

@@ -7,11 +7,22 @@ import { type MouseEvent, useMemo, useState } from "react"
 import type { RoleReadWithScopes } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import {
+  CaseAddFilterMenu,
+  type CaseFilterProperty,
+  CaseMultiFilterChip,
+} from "@/components/cases/case-filter-chips"
+import {
   FilterResetButton,
-  IconFilterSelect,
   ListCount,
 } from "@/components/dashboard/list-controls"
+import {
+  createEmptyMultiFilter,
+  isMultiFilterActive,
+  type MultiFilterState,
+  matchesMultiFilter,
+} from "@/components/filters/multi-filter"
 import { ListHeaderSearch } from "@/components/list-header-search"
+import { HeaderActionsPortal } from "@/components/nav/header-actions-slot"
 import {
   RbacBadge,
   RbacDetailRow,
@@ -45,13 +56,12 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { useRbacRoles, useRbacScopes } from "@/lib/hooks"
 import { groupScopesByResource } from "@/lib/rbac"
 
-type RoleTypeFilter = "all" | "preset" | "custom"
+type RoleTypeValue = "preset" | "custom"
 
-const ROLE_TYPE_FILTERS: ReadonlyArray<{
-  value: RoleTypeFilter
+const ROLE_TYPE_OPTIONS: ReadonlyArray<{
+  value: RoleTypeValue
   label: string
 }> = [
-  { value: "all", label: "All" },
   { value: "preset", label: "Preset" },
   { value: "custom", label: "Custom" },
 ]
@@ -71,7 +81,9 @@ export function OrgRbacRoles({ viewSwitcher }: OrgRbacRolesProps) {
   const [isEditOpen, setIsEditOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState("")
   const [isDeleteOpen, setIsDeleteOpen] = useState(false)
-  const [typeFilter, setTypeFilter] = useState<RoleTypeFilter>("all")
+  const [typeFilter, setTypeFilter] = useState<MultiFilterState<RoleTypeValue>>(
+    createEmptyMultiFilter
+  )
   const {
     roles,
     isLoading,
@@ -89,14 +101,13 @@ export function OrgRbacRoles({ viewSwitcher }: OrgRbacRolesProps) {
   const canUpdateRole = useScopeCheck("org:rbac:update") === true
   const canDeleteRole = useScopeCheck("org:rbac:delete") === true
 
-  const isFiltered = searchQuery.trim().length > 0 || typeFilter !== "all"
+  const isFiltered =
+    searchQuery.trim().length > 0 || isMultiFilterActive(typeFilter)
   const filteredRoles = useMemo(() => {
     const query = searchQuery.trim().toLowerCase()
     return roles.filter((role) => {
-      if (
-        typeFilter !== "all" &&
-        role.is_system !== (typeFilter === "preset")
-      ) {
+      const roleType: RoleTypeValue = role.is_system ? "preset" : "custom"
+      if (!matchesMultiFilter(roleType, typeFilter)) {
         return false
       }
       return (
@@ -176,22 +187,77 @@ export function OrgRbacRoles({ viewSwitcher }: OrgRbacRolesProps) {
         }}
       >
         <div className="flex flex-col">
+          {canCreateRole ? (
+            <HeaderActionsPortal>
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-7 bg-background text-xs"
+                onClick={() => setIsCreateOpen(true)}
+              >
+                <PlusIcon className="mr-1 size-3.5" />
+                Create role
+              </Button>
+            </HeaderActionsPortal>
+          ) : null}
           <RbacListHeader
             viewSwitcher={viewSwitcher}
             filters={
               <>
-                <IconFilterSelect
-                  label="Type"
-                  icon={ShieldIcon}
-                  value={typeFilter}
-                  options={ROLE_TYPE_FILTERS}
-                  onChange={setTypeFilter}
+                {isMultiFilterActive(typeFilter) ? (
+                  <CaseMultiFilterChip
+                    label="Type"
+                    noun="type"
+                    icon={
+                      <ShieldIcon className="size-3.5 text-muted-foreground" />
+                    }
+                    options={[...ROLE_TYPE_OPTIONS]}
+                    value={typeFilter.values}
+                    onChange={(values) =>
+                      setTypeFilter((prev) => ({
+                        ...prev,
+                        values: values.filter(
+                          (v): v is RoleTypeValue =>
+                            v === "preset" || v === "custom"
+                        ),
+                      }))
+                    }
+                    mode={typeFilter.mode}
+                    onModeChange={(mode) =>
+                      setTypeFilter((prev) => ({ ...prev, mode }))
+                    }
+                  />
+                ) : null}
+                <CaseAddFilterMenu
+                  properties={
+                    [
+                      {
+                        kind: "multi",
+                        key: "type",
+                        label: "Type",
+                        icon: (
+                          <ShieldIcon className="size-3.5 text-muted-foreground" />
+                        ),
+                        options: [...ROLE_TYPE_OPTIONS],
+                        value: typeFilter.values,
+                        onChange: (values) =>
+                          setTypeFilter((prev) => ({
+                            ...prev,
+                            values: values.filter(
+                              (v): v is RoleTypeValue =>
+                                v === "preset" || v === "custom"
+                            ),
+                          })),
+                      },
+                    ] satisfies CaseFilterProperty[]
+                  }
+                  showLabel={!isMultiFilterActive(typeFilter)}
                 />
                 {isFiltered ? (
                   <FilterResetButton
                     onReset={() => {
                       setSearchQuery("")
-                      setTypeFilter("all")
+                      setTypeFilter(createEmptyMultiFilter())
                     }}
                   />
                 ) : null}
@@ -205,25 +271,10 @@ export function OrgRbacRoles({ viewSwitcher }: OrgRbacRolesProps) {
               />
             }
             right={
-              <>
-                <ListCount
-                  count={filteredRoles.length}
-                  label={filteredRoles.length === 1 ? "role" : "roles"}
-                />
-                {canCreateRole ? (
-                  <DialogTrigger asChild>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="h-7 bg-background text-xs"
-                      onClick={() => setIsCreateOpen(true)}
-                    >
-                      <PlusIcon className="mr-1 size-3.5" />
-                      Create role
-                    </Button>
-                  </DialogTrigger>
-                ) : null}
-              </>
+              <ListCount
+                count={filteredRoles.length}
+                label={filteredRoles.length === 1 ? "role" : "roles"}
+              />
             }
           />
 

@@ -20,10 +20,17 @@ import type {
 } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import {
-  FilterResetButton,
-  IconFilterSelect,
-  type IconFilterSelectOption,
-} from "@/components/dashboard/list-controls"
+  CaseAddFilterMenu,
+  type CaseFilterProperty,
+  CaseMultiFilterChip,
+} from "@/components/cases/case-filter-chips"
+import { FilterResetButton } from "@/components/dashboard/list-controls"
+import {
+  createEmptyMultiFilter,
+  isMultiFilterActive,
+  type MultiFilterState,
+  matchesMultiFilter,
+} from "@/components/filters/multi-filter"
 import { ListHeaderSearch } from "@/components/list-header-search"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { DetachDialog } from "@/components/managed/detach-dialog"
@@ -61,13 +68,16 @@ import { getApiErrorDetail } from "@/lib/errors"
 import { cn } from "@/lib/utils"
 
 type Kind = "skills" | "agents" | "workflows"
-type StatusFilter = "all" | "active" | "inactive"
+type StatusValue = "active" | "inactive"
 
-const STATUS_OPTIONS: ReadonlyArray<IconFilterSelectOption<StatusFilter>> = [
-  { value: "all", label: "All" },
+const STATUS_OPTIONS: ReadonlyArray<{ value: StatusValue; label: string }> = [
   { value: "active", label: "Active or ready" },
   { value: "inactive", label: "Inactive or not ready" },
 ]
+
+function isStatusValue(value: string): value is StatusValue {
+  return value === "active" || value === "inactive"
+}
 
 /** Full-page catalog of built-in content-pack agents and skills for a workspace. */
 export function BuiltinResourcesPage({ workspaceId }: { workspaceId: string }) {
@@ -137,8 +147,12 @@ function ResourcesView({
   const canReadWebhook = ossSetupEnabled && hasWebhookReadScope
   const [query, setQuery] = useState("")
   const [kind, setKind] = useState<Kind | null>(null)
-  const [status, setStatus] = useState<StatusFilter>("all")
-  const [vendor, setVendor] = useState("all")
+  const [status, setStatus] = useState<MultiFilterState<StatusValue>>(
+    createEmptyMultiFilter
+  )
+  const [vendor, setVendor] = useState<MultiFilterState<string>>(
+    createEmptyMultiFilter
+  )
   const [detachedOpen, setDetachedOpen] = useState(false)
   const [detachTarget, setDetachTarget] = useState<DetachTarget | null>(null)
   const counts = contentPackCounts(bundle)
@@ -147,6 +161,14 @@ function ResourcesView({
     ? (getApiErrorDetail(installError) ?? installError.message)
     : null
 
+  const vendorOptions = bundle.connections.map((connection) => ({
+    value: connection.id,
+    label: connection.name,
+  }))
+  const connectionIdByName = new Map(
+    bundle.connections.map((connection) => [connection.name, connection.id])
+  )
+
   const needle = query.trim().toLowerCase()
   const skills = bundle.skills.filter(
     (skill) =>
@@ -154,18 +176,26 @@ function ResourcesView({
         skill.slug.includes(needle) ||
         skill.title?.toLowerCase().includes(needle) ||
         skill.description.toLowerCase().includes(needle)) &&
-      (status === "all" || (status === "active") === skill.active) &&
-      (vendor === "all" || skill.connection === vendor)
+      matchesMultiFilter<StatusValue>(
+        skill.active ? "active" : "inactive",
+        status
+      ) &&
+      matchesMultiFilter(skill.connection, vendor)
   )
   const agents = bundle.agents.filter((agent) => {
-    const vendors = agent.slots.flatMap((slot) => slot.connections)
-    const vendorName = bundle.connections.find((c) => c.id === vendor)?.name
+    const vendorIds = agent.slots
+      .flatMap((slot) => slot.connections)
+      .map((name) => connectionIdByName.get(name))
+      .filter((id): id is string => id !== undefined)
     return (
       (!needle ||
         agent.name.toLowerCase().includes(needle) ||
         agent.description.toLowerCase().includes(needle)) &&
-      (status === "all" || (status === "active") === agent.ready) &&
-      (vendor === "all" || (vendorName && vendors.includes(vendorName)))
+      matchesMultiFilter<StatusValue>(
+        agent.ready ? "active" : "inactive",
+        status
+      ) &&
+      matchesMultiFilter(vendorIds, vendor)
     )
   })
   const workflows = bundle.workflows.filter(
@@ -174,9 +204,11 @@ function ResourcesView({
         workflow.title.toLowerCase().includes(needle) ||
         workflow.alias.toLowerCase().includes(needle) ||
         (workflow.description ?? "").toLowerCase().includes(needle)) &&
-      (status === "all" ||
-        (status === "active") === (workflow.ready === true)) &&
-      (vendor === "all" || (workflow.requires ?? []).includes(vendor))
+      matchesMultiFilter<StatusValue>(
+        workflow.ready === true ? "active" : "inactive",
+        status
+      ) &&
+      matchesMultiFilter(workflow.requires ?? [], vendor)
   )
   const showSkills = kind === null || kind === "skills"
   const showAgents = kind === null || kind === "agents"
@@ -208,8 +240,8 @@ function ResourcesView({
   const hasFilters =
     query.trim().length > 0 ||
     kind !== null ||
-    status !== "all" ||
-    vendor !== "all"
+    isMultiFilterActive(status) ||
+    isMultiFilterActive(vendor)
 
   return (
     <div className="flex size-full flex-col overflow-hidden">
@@ -256,60 +288,115 @@ function ResourcesView({
           onChange={(event) => setQuery(event.target.value)}
         />
       </PageToolbar>
-      <PageFilterBar>
-        <div className="flex h-6 items-stretch rounded-md border border-input text-xs font-medium">
-          <KindTab
-            active={kind === "skills"}
-            label="Skills"
-            detail={`${counts.skillsActive}/${bundle.skills.length} active`}
-            onClick={() => setKind(kind === "skills" ? null : "skills")}
-          />
-          <KindTab
-            active={kind === "agents"}
-            label="Agents"
-            detail={`${counts.agentsReady}/${bundle.agents.length} ready`}
-            onClick={() => setKind(kind === "agents" ? null : "agents")}
-          />
-          {bundle.workflows.length > 0 && (
-            <KindTab
-              active={kind === "workflows"}
-              label="Workflows"
-              detail={`${counts.workflowsReady}/${bundle.workflows.length} ready`}
-              onClick={() => setKind(kind === "workflows" ? null : "workflows")}
+      <PageFilterBar
+        className="flex-nowrap items-start"
+        trailing={
+          hasFilters ? (
+            <FilterResetButton
+              onReset={() => {
+                setQuery("")
+                setKind(null)
+                setStatus(createEmptyMultiFilter())
+                setVendor(createEmptyMultiFilter())
+              }}
             />
-          )}
-        </div>
-        <IconFilterSelect
-          label="Status"
-          icon={CircleDashedIcon}
-          value={status}
-          options={STATUS_OPTIONS}
-          onChange={setStatus}
-        />
-        <IconFilterSelect
-          label="Integration"
-          icon={BlocksIcon}
-          value={vendor}
-          options={[
-            { value: "all", label: "All" },
-            ...bundle.connections.map((connection) => ({
-              value: connection.id,
-              label: connection.name,
-            })),
-          ]}
-          onChange={setVendor}
-          className="max-w-[260px]"
-        />
-        {hasFilters ? (
-          <FilterResetButton
-            onReset={() => {
-              setQuery("")
-              setKind(null)
-              setStatus("all")
-              setVendor("all")
-            }}
+          ) : undefined
+        }
+      >
+        <fieldset className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+          <legend className="sr-only">Library filters</legend>
+          <div className="flex h-6 items-stretch rounded-md border border-input text-xs font-medium">
+            <KindTab
+              active={kind === "skills"}
+              label="Skills"
+              detail={`${counts.skillsActive}/${bundle.skills.length} active`}
+              onClick={() => setKind(kind === "skills" ? null : "skills")}
+            />
+            <KindTab
+              active={kind === "agents"}
+              label="Agents"
+              detail={`${counts.agentsReady}/${bundle.agents.length} ready`}
+              onClick={() => setKind(kind === "agents" ? null : "agents")}
+            />
+            {bundle.workflows.length > 0 && (
+              <KindTab
+                active={kind === "workflows"}
+                label="Workflows"
+                detail={`${counts.workflowsReady}/${bundle.workflows.length} ready`}
+                onClick={() =>
+                  setKind(kind === "workflows" ? null : "workflows")
+                }
+              />
+            )}
+          </div>
+          {isMultiFilterActive(status) ? (
+            <CaseMultiFilterChip
+              label="Status"
+              noun="status"
+              icon={
+                <CircleDashedIcon className="size-3.5 text-muted-foreground" />
+              }
+              options={[...STATUS_OPTIONS]}
+              value={status.values}
+              onChange={(values) =>
+                setStatus((prev) => ({
+                  ...prev,
+                  values: values.filter(isStatusValue),
+                }))
+              }
+              mode={status.mode}
+              onModeChange={(mode) => setStatus((prev) => ({ ...prev, mode }))}
+            />
+          ) : null}
+          {isMultiFilterActive(vendor) ? (
+            <CaseMultiFilterChip
+              label="Integration"
+              noun="integration"
+              icon={<BlocksIcon className="size-3.5 text-muted-foreground" />}
+              options={vendorOptions}
+              value={vendor.values}
+              onChange={(values) => setVendor((prev) => ({ ...prev, values }))}
+              mode={vendor.mode}
+              onModeChange={(mode) => setVendor((prev) => ({ ...prev, mode }))}
+            />
+          ) : null}
+          <CaseAddFilterMenu
+            properties={
+              [
+                {
+                  kind: "multi",
+                  key: "status",
+                  label: "Status",
+                  icon: (
+                    <CircleDashedIcon className="size-3.5 text-muted-foreground" />
+                  ),
+                  options: [...STATUS_OPTIONS],
+                  value: status.values,
+                  onChange: (values) =>
+                    setStatus((prev) => ({
+                      ...prev,
+                      values: values.filter(isStatusValue),
+                    })),
+                },
+                {
+                  kind: "multi",
+                  key: "vendor",
+                  label: "Integration",
+                  icon: (
+                    <BlocksIcon className="size-3.5 text-muted-foreground" />
+                  ),
+                  options: vendorOptions,
+                  value: vendor.values,
+                  onChange: (values) =>
+                    setVendor((prev) => ({ ...prev, values })),
+                },
+              ] satisfies CaseFilterProperty[]
+            }
+            showLabel={
+              !isMultiFilterActive(status) && !isMultiFilterActive(vendor)
+            }
           />
-        ) : null}
+        </fieldset>
       </PageFilterBar>
       {ossSetupEnabled &&
         !hasManagedTarget &&

@@ -12,6 +12,7 @@ import {
   DataTableColumnHeader,
   type DataTableToolbarProps,
 } from "@/components/data-table"
+import { HeaderActionsPortal } from "@/components/nav/header-actions-slot"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -569,8 +570,9 @@ export function AdminUsersTable() {
               },
             },
           ]}
-          toolbarProps={{ ...defaultToolbarProps, actions: createUserDialog }}
+          toolbarProps={defaultToolbarProps}
         />
+        <HeaderActionsPortal>{createUserDialog}</HeaderActionsPortal>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>

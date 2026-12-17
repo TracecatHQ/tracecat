@@ -3,6 +3,7 @@
 import type { ReactNode } from "react"
 import { useMemo } from "react"
 import { CenteredSpinner } from "@/components/loading/spinner"
+import { HeaderActionsSlotProvider } from "@/components/nav/header-actions-slot"
 import {
   APP_SIDEBAR_RAIL_ONLY_CLASS,
   AppSidebar,
@@ -44,12 +45,14 @@ export function SettingsShell({ children }: { children: ReactNode }) {
   }
 
   const content = (
-    <SidebarInset>
-      <div className="flex h-full flex-1 flex-col">
-        <SettingsHeader />
-        <div className="min-h-0 flex-1">{children}</div>
-      </div>
-    </SidebarInset>
+    <HeaderActionsSlotProvider>
+      <SidebarInset>
+        <div className="flex h-full flex-1 flex-col">
+          <SettingsHeader />
+          <div className="min-h-0 flex-1">{children}</div>
+        </div>
+      </SidebarInset>
+    </HeaderActionsSlotProvider>
   )
 
   if (workspaceId === undefined) {

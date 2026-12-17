@@ -1,6 +1,5 @@
 "use client"
 
-import { Cross2Icon } from "@radix-ui/react-icons"
 import { format, formatDistanceToNow } from "date-fns"
 import {
   BotIcon,
@@ -33,9 +32,21 @@ import type {
   ServiceAccountScopeRead,
   ServiceAccountUpdate,
 } from "@/client"
+import {
+  CaseAddFilterMenu,
+  type CaseFilterProperty,
+  CaseMultiFilterChip,
+} from "@/components/cases/case-filter-chips"
 import { CopyButton } from "@/components/copy-button"
-import { IconFilterSelect } from "@/components/dashboard/list-controls"
+import { FilterResetButton } from "@/components/dashboard/list-controls"
+import {
+  createEmptyMultiFilter,
+  isMultiFilterActive,
+  type MultiFilterState,
+  matchesMultiFilter,
+} from "@/components/filters/multi-filter"
 import { ListHeaderSearch } from "@/components/list-header-search"
+import { HeaderActionsPortal } from "@/components/nav/header-actions-slot"
 import { AlertNotification } from "@/components/notifications"
 import { PageFilterBar, PageToolbar } from "@/components/page-toolbar"
 import { PermissionsEditor } from "@/components/rbac/permissions-editor"
@@ -140,11 +151,7 @@ interface ServiceAccountDraft {
   initialKeyName: string
 }
 
-type ServiceAccountStatusFilter =
-  | "all"
-  | "active"
-  | "disabled"
-  | "no-active-key"
+type ServiceAccountStatusValue = "active" | "disabled" | "no-active-key"
 
 type ActionDialogState =
   | {
@@ -202,18 +209,36 @@ function getServiceAccountGroup(
   return "active"
 }
 
-const SERVICE_ACCOUNT_STATUS_FILTERS: Array<{
-  value: ServiceAccountStatusFilter
+const SERVICE_ACCOUNT_STATUS_OPTIONS: Array<{
+  value: ServiceAccountStatusValue
   label: string
 }> = [
   { value: "active", label: "Active" },
   { value: "disabled", label: "Disabled" },
   { value: "no-active-key", label: "No active key" },
-  { value: "all", label: "All" },
 ]
 
-const DEFAULT_SERVICE_ACCOUNT_STATUS_FILTER: ServiceAccountStatusFilter =
-  "active"
+function createDefaultServiceAccountStatusFilter(): MultiFilterState<ServiceAccountStatusValue> {
+  return { values: ["active"], mode: "include" }
+}
+
+function getServiceAccountStatusValue(
+  serviceAccount: ServiceAccountRead
+): ServiceAccountStatusValue {
+  if (serviceAccount.disabled_at) {
+    return "disabled"
+  }
+  if (!serviceAccount.active_api_key) {
+    return "no-active-key"
+  }
+  return "active"
+}
+
+function isServiceAccountStatusValue(
+  value: string
+): value is ServiceAccountStatusValue {
+  return value === "active" || value === "disabled" || value === "no-active-key"
+}
 
 const SERVICE_ACCOUNT_NAME_COLUMN_CLASS =
   "min-w-0 w-[220px] shrink-0 truncate text-xs font-medium"
@@ -297,28 +322,6 @@ function getApiKeyStatusTone(apiKey: ServiceAccountApiKeyRead): {
         dotClassName: "bg-green-500",
         textClassName: "text-green-700 dark:text-green-400",
       }
-}
-
-function matchesServiceAccountStatusFilter(
-  serviceAccount: ServiceAccountRead,
-  statusFilter: ServiceAccountStatusFilter
-): boolean {
-  switch (statusFilter) {
-    case "all":
-      return true
-    case "active":
-      return (
-        serviceAccount.disabled_at === null &&
-        serviceAccount.active_api_key !== null &&
-        serviceAccount.active_api_key !== undefined
-      )
-    case "disabled":
-      return serviceAccount.disabled_at !== null
-    case "no-active-key":
-      return (
-        serviceAccount.disabled_at === null && !serviceAccount.active_api_key
-      )
-  }
 }
 
 function matchesServiceAccountSearchQuery(
@@ -650,9 +653,9 @@ export function ServiceAccountsManager({
   const [issuedCredential, setIssuedCredential] =
     useState<ServiceAccountApiKeyIssueResponse | null>(null)
   const [searchQuery, setSearchQuery] = useState("")
-  const [statusFilter, setStatusFilter] = useState<ServiceAccountStatusFilter>(
-    DEFAULT_SERVICE_ACCOUNT_STATUS_FILTER
-  )
+  const [statusFilter, setStatusFilter] = useState<
+    MultiFilterState<ServiceAccountStatusValue>
+  >(createDefaultServiceAccountStatusFilter)
   const [expandedServiceAccountId, setExpandedServiceAccountId] = useState<
     string | null
   >(null)
@@ -710,15 +713,32 @@ export function ServiceAccountsManager({
     () =>
       serviceAccounts.filter(
         (serviceAccount) =>
-          matchesServiceAccountStatusFilter(serviceAccount, statusFilter) &&
-          matchesServiceAccountSearchQuery(serviceAccount, searchQuery)
+          matchesMultiFilter(
+            getServiceAccountStatusValue(serviceAccount),
+            statusFilter
+          ) && matchesServiceAccountSearchQuery(serviceAccount, searchQuery)
       ),
     [searchQuery, serviceAccounts, statusFilter]
   )
 
   const hasActiveFilters =
-    searchQuery.trim().length > 0 ||
-    statusFilter !== DEFAULT_SERVICE_ACCOUNT_STATUS_FILTER
+    searchQuery.trim().length > 0 || isMultiFilterActive(statusFilter)
+
+  const statusFilterProperties: CaseFilterProperty[] = [
+    {
+      kind: "multi",
+      key: "status",
+      label: "Status",
+      icon: <CircleDotIcon className="size-3.5 text-muted-foreground" />,
+      options: SERVICE_ACCOUNT_STATUS_OPTIONS,
+      value: statusFilter.values,
+      onChange: (values) =>
+        setStatusFilter((prev) => ({
+          ...prev,
+          values: values.filter(isServiceAccountStatusValue),
+        })),
+    },
+  ]
 
   const openCreateDialog = () => {
     setEditingServiceAccount(null)
@@ -864,28 +884,28 @@ export function ServiceAccountsManager({
 
   return (
     <div className="flex size-full flex-col">
+      {canCreate && showCreateAction ? (
+        <HeaderActionsPortal>
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-7 bg-background text-xs"
+            onClick={openCreateDialog}
+          >
+            <PlusIcon className="mr-1 size-3.5" />
+            Create service account
+          </Button>
+        </HeaderActionsPortal>
+      ) : null}
       <div className="shrink-0">
         <PageToolbar
           actions={
-            <>
-              <span className="text-xs text-muted-foreground">
-                {filteredServiceAccounts.length}{" "}
-                {filteredServiceAccounts.length === 1
-                  ? "service account"
-                  : "service accounts"}
-              </span>
-              {canCreate && showCreateAction ? (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="h-7 bg-background text-xs"
-                  onClick={openCreateDialog}
-                >
-                  <PlusIcon className="mr-1 size-3.5" />
-                  Create service account
-                </Button>
-              ) : null}
-            </>
+            <span className="text-xs text-muted-foreground">
+              {filteredServiceAccounts.length}{" "}
+              {filteredServiceAccounts.length === 1
+                ? "service account"
+                : "service accounts"}
+            </span>
           }
         >
           <ListHeaderSearch
@@ -895,27 +915,47 @@ export function ServiceAccountsManager({
           />
         </PageToolbar>
 
-        <PageFilterBar>
-          <IconFilterSelect
-            label="Status"
-            icon={CircleDotIcon}
-            value={statusFilter}
-            options={SERVICE_ACCOUNT_STATUS_FILTERS}
-            onChange={setStatusFilter}
-          />
-          {hasActiveFilters && (
-            <button
-              type="button"
-              onClick={() => {
-                setSearchQuery("")
-                setStatusFilter(DEFAULT_SERVICE_ACCOUNT_STATUS_FILTER)
-              }}
-              className="flex h-6 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-            >
-              <Cross2Icon className="size-3" />
-              Reset
-            </button>
-          )}
+        <PageFilterBar
+          className="flex-nowrap items-start"
+          trailing={
+            hasActiveFilters ? (
+              <FilterResetButton
+                onReset={() => {
+                  setSearchQuery("")
+                  setStatusFilter(createEmptyMultiFilter())
+                }}
+              />
+            ) : undefined
+          }
+        >
+          <fieldset className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+            <legend className="sr-only">Service account filters</legend>
+            {isMultiFilterActive(statusFilter) ? (
+              <CaseMultiFilterChip
+                label="Status"
+                noun="status"
+                icon={
+                  <CircleDotIcon className="size-3.5 text-muted-foreground" />
+                }
+                options={SERVICE_ACCOUNT_STATUS_OPTIONS}
+                value={statusFilter.values}
+                onChange={(values) =>
+                  setStatusFilter((prev) => ({
+                    ...prev,
+                    values: values.filter(isServiceAccountStatusValue),
+                  }))
+                }
+                mode={statusFilter.mode}
+                onModeChange={(mode) =>
+                  setStatusFilter((prev) => ({ ...prev, mode }))
+                }
+              />
+            ) : null}
+            <CaseAddFilterMenu
+              properties={statusFilterProperties}
+              showLabel={!isMultiFilterActive(statusFilter)}
+            />
+          </fieldset>
         </PageFilterBar>
         <div className="flex h-9 items-center gap-3 border-b px-3 text-xs font-medium text-muted-foreground">
           <div className="w-7 shrink-0" />

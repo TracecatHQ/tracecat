@@ -41,13 +41,18 @@ import { WorkflowMoveDialog } from "@/components/dashboard/workflow-move-dialog"
 import { WorkflowRenameDialog } from "@/components/dashboard/workflow-rename-dialog"
 import {
   DEFAULT_WORKFLOW_SORT,
-  type WorkflowCaseTriggerFilterValue,
   type WorkflowScheduleFilterValue,
   WorkflowsHeader,
   type WorkflowsSortValue,
   type WorkflowsViewMode,
   type WorkflowWebhookFilterValue,
 } from "@/components/dashboard/workflows-header"
+import {
+  createEmptyMultiFilter,
+  isMultiFilterActive,
+  type MultiFilterState,
+  matchesMultiFilter,
+} from "@/components/filters/multi-filter"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { ManagedResourceStatus } from "@/components/managed/managed-resource-status"
 import { BuiltinReadinessBadgeForPack } from "@/components/onboarding/builtin-readiness-badge"
@@ -365,40 +370,32 @@ function getScheduleIntervalMs(
   return null
 }
 
-function matchesScheduleFilter(
-  triggerSummary: WorkflowTriggerSummary | null,
-  scheduleFilter: WorkflowScheduleFilterValue
-): boolean {
-  if (scheduleFilter === "all") {
-    return true
-  }
-
+function getScheduleBucket(
+  triggerSummary: WorkflowTriggerSummary | null
+): WorkflowScheduleFilterValue {
   const hasActiveSchedule = (triggerSummary?.schedule_count_online ?? 0) > 0
-  if (scheduleFilter === "never") {
-    return !hasActiveSchedule
-  }
   if (!hasActiveSchedule) {
-    return false
+    return "never"
   }
 
   const scheduleIntervalMs = getScheduleIntervalMs(triggerSummary)
   if (scheduleIntervalMs === null) {
-    return scheduleFilter === "more_than_week"
+    return "more_than_week"
   }
 
-  if (scheduleFilter === "within_minutes") {
-    return scheduleIntervalMs < HOUR_MS
+  if (scheduleIntervalMs < HOUR_MS) {
+    return "within_minutes"
   }
-  if (scheduleFilter === "within_hours") {
-    return scheduleIntervalMs >= HOUR_MS && scheduleIntervalMs < DAY_MS
+  if (scheduleIntervalMs < DAY_MS) {
+    return "within_hours"
   }
-  if (scheduleFilter === "within_days") {
-    return scheduleIntervalMs >= DAY_MS && scheduleIntervalMs < WEEK_MS
+  if (scheduleIntervalMs < WEEK_MS) {
+    return "within_days"
   }
-  if (scheduleFilter === "within_week") {
-    return scheduleIntervalMs >= WEEK_MS && scheduleIntervalMs < TWO_WEEKS_MS
+  if (scheduleIntervalMs < TWO_WEEKS_MS) {
+    return "within_week"
   }
-  return scheduleIntervalMs >= TWO_WEEKS_MS
+  return "more_than_week"
 }
 
 function WorkflowTriggerBadges({ item }: { item: WorkflowDirectoryItem }) {
@@ -865,13 +862,18 @@ export function WorkflowsDashboard() {
   const currentPath = normalizeFolderPath(searchParams?.get("path"))
 
   const [searchQuery, setSearchQuery] = useState("")
-  const [tagFilter, setTagFilter] = useState<string[]>([])
-  const [webhookFilter, setWebhookFilter] =
-    useState<WorkflowWebhookFilterValue>("all")
-  const [scheduleFilter, setScheduleFilter] =
-    useState<WorkflowScheduleFilterValue>("all")
-  const [caseTriggerFilter, setCaseTriggerFilter] =
-    useState<WorkflowCaseTriggerFilterValue>([])
+  const [tagFilter, setTagFilter] = useState<MultiFilterState<string>>(
+    createEmptyMultiFilter
+  )
+  const [webhookFilter, setWebhookFilter] = useState<
+    MultiFilterState<WorkflowWebhookFilterValue>
+  >(createEmptyMultiFilter)
+  const [scheduleFilter, setScheduleFilter] = useState<
+    MultiFilterState<WorkflowScheduleFilterValue>
+  >(createEmptyMultiFilter)
+  const [caseTriggerFilter, setCaseTriggerFilter] = useState<
+    MultiFilterState<CaseEventType>
+  >(createEmptyMultiFilter)
   const [sortBy, setSortBy] = useState<WorkflowsSortValue>(
     DEFAULT_WORKFLOW_SORT
   )
@@ -884,7 +886,6 @@ export function WorkflowsDashboard() {
     useState<WorkflowReadMinimal | null>(null)
   const [selectedFolder, setSelectedFolder] =
     useState<FolderDirectoryItem | null>(null)
-  const [shouldLoadWorkflowTags, setShouldLoadWorkflowTags] = useState(false)
 
   const { createWorkflow, moveWorkflow, addWorkflowTag } = useWorkflowManager(
     undefined,
@@ -895,15 +896,7 @@ export function WorkflowsDashboard() {
   const { folders, foldersIsLoading } = useFolders(workspaceId, {
     enabled: view === "list",
   })
-  const { tags, tagsIsLoading } = useWorkflowTags(workspaceId, {
-    enabled: shouldLoadWorkflowTags,
-  })
-
-  useEffect(() => {
-    if (tagFilter.length > 0) {
-      setShouldLoadWorkflowTags(true)
-    }
-  }, [tagFilter.length])
+  const { tags, tagsIsLoading } = useWorkflowTags(workspaceId)
 
   const tagNameByRef = useMemo(() => {
     const map = new Map<string, string>()
@@ -915,28 +908,28 @@ export function WorkflowsDashboard() {
 
   const workflowTagNames = useMemo(
     () =>
-      tagFilter
-        .map((ref) => tagNameByRef.get(ref))
-        .filter((name): name is string => Boolean(name)),
+      tagFilter.mode === "include"
+        ? tagFilter.values
+            .map((ref) => tagNameByRef.get(ref))
+            .filter((name): name is string => Boolean(name))
+        : [],
     [tagFilter, tagNameByRef]
   )
 
-  const tagFilterSet = useMemo(() => new Set(tagFilter), [tagFilter])
-  const isFiltered = searchQuery.trim().length > 0 || tagFilter.length > 0
-  const caseTriggerFilterSet = useMemo(
-    () => new Set(caseTriggerFilter),
-    [caseTriggerFilter]
-  )
+  const isTagFilterActive = isMultiFilterActive(tagFilter)
+  const isFiltered = searchQuery.trim().length > 0 || isTagFilterActive
   const hasTriggerFiltersActive =
-    webhookFilter !== "all" ||
-    scheduleFilter !== "all" ||
-    (caseAddonsEnabled && caseTriggerFilterSet.size > 0)
+    isMultiFilterActive(webhookFilter) ||
+    isMultiFilterActive(scheduleFilter) ||
+    (caseAddonsEnabled && isMultiFilterActive(caseTriggerFilter))
   const normalizedSearch = useMemo(
     () => searchQuery.trim().toLowerCase(),
     [searchQuery]
   )
   const listFiltersActive =
-    normalizedSearch.length > 0 || hasTriggerFiltersActive
+    normalizedSearch.length > 0 ||
+    hasTriggerFiltersActive ||
+    (isTagFilterActive && tagFilter.mode === "exclude")
   const canUseServerPaginatedList =
     !listFiltersActive &&
     sortBy.field === "created_at" &&
@@ -1076,14 +1069,12 @@ export function WorkflowsDashboard() {
         }
       }
 
-      if (tagFilterSet.size > 0) {
+      if (isTagFilterActive) {
         if (item.type !== "workflow") {
           return false
         }
-        const hasMatchingTag = (item.tags ?? []).some((tag) =>
-          tagFilterSet.has(tag.ref)
-        )
-        if (!hasMatchingTag) {
+        const tagRefs = (item.tags ?? []).map((tag) => tag.ref)
+        if (!matchesMultiFilter(tagRefs, tagFilter)) {
           return false
         }
       }
@@ -1094,25 +1085,22 @@ export function WorkflowsDashboard() {
         }
 
         const triggerSummary = getWorkflowTriggerSummary(item)
-        const hasWebhook = Boolean(triggerSummary?.webhook_active)
+        const webhookStatus: WorkflowWebhookFilterValue =
+          triggerSummary?.webhook_active ? "enabled" : "disabled"
         const caseTriggerEvents = triggerSummary?.case_trigger_events ?? []
 
-        if (webhookFilter === "enabled" && !hasWebhook) {
-          return false
-        }
-        if (webhookFilter === "disabled" && hasWebhook) {
+        if (!matchesMultiFilter(webhookStatus, webhookFilter)) {
           return false
         }
 
-        if (!matchesScheduleFilter(triggerSummary, scheduleFilter)) {
+        if (
+          !matchesMultiFilter(getScheduleBucket(triggerSummary), scheduleFilter)
+        ) {
           return false
         }
 
-        if (caseAddonsEnabled && caseTriggerFilterSet.size > 0) {
-          const hasMatchingCaseTrigger = caseTriggerEvents.some((eventType) =>
-            caseTriggerFilterSet.has(eventType)
-          )
-          if (!hasMatchingCaseTrigger) {
+        if (caseAddonsEnabled && isMultiFilterActive(caseTriggerFilter)) {
+          if (!matchesMultiFilter(caseTriggerEvents, caseTriggerFilter)) {
             return false
           }
         }
@@ -1122,11 +1110,12 @@ export function WorkflowsDashboard() {
     },
     [
       caseAddonsEnabled,
-      caseTriggerFilterSet,
+      caseTriggerFilter,
       hasTriggerFiltersActive,
+      isTagFilterActive,
       normalizedSearch,
       scheduleFilter,
-      tagFilterSet,
+      tagFilter,
       webhookFilter,
     ]
   )
@@ -1165,8 +1154,8 @@ export function WorkflowsDashboard() {
   )
 
   useEffect(() => {
-    if (!caseAddonsEnabled && caseTriggerFilter.length > 0) {
-      setCaseTriggerFilter([])
+    if (!caseAddonsEnabled && isMultiFilterActive(caseTriggerFilter)) {
+      setCaseTriggerFilter(createEmptyMultiFilter())
     }
   }, [caseAddonsEnabled, caseTriggerFilter])
 
@@ -1287,11 +1276,6 @@ export function WorkflowsDashboard() {
             tags={tags}
             tagFilter={tagFilter}
             onTagChange={setTagFilter}
-            onTagFilterOpenChange={(open) => {
-              if (open) {
-                setShouldLoadWorkflowTags(true)
-              }
-            }}
             webhookFilter={webhookFilter}
             onWebhookFilterChange={setWebhookFilter}
             scheduleFilter={scheduleFilter}
@@ -1349,10 +1333,8 @@ export function WorkflowsDashboard() {
                     item={item}
                     contentPack={readinessContentPack}
                     availableTags={tags}
-                    areTagsLoading={shouldLoadWorkflowTags && tagsIsLoading}
-                    onWorkflowContextMenuOpen={() => {
-                      setShouldLoadWorkflowTags(true)
-                    }}
+                    areTagsLoading={tagsIsLoading}
+                    onWorkflowContextMenuOpen={() => {}}
                     onOpenWorkflow={(workflowId) => {
                       router.push(
                         `/workspaces/${workspaceId}/workflows/${workflowId}`

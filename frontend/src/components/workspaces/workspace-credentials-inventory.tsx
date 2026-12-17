@@ -12,9 +12,17 @@ import { useMemo, useState } from "react"
 import type { SecretDefinition } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import {
-  FilterResetButton,
-  IconFilterSelect,
-} from "@/components/dashboard/list-controls"
+  CaseAddFilterMenu,
+  type CaseFilterProperty,
+  CaseMultiFilterChip,
+} from "@/components/cases/case-filter-chips"
+import { FilterResetButton } from "@/components/dashboard/list-controls"
+import {
+  createEmptyMultiFilter,
+  isMultiFilterActive,
+  type MultiFilterState,
+  matchesMultiFilter,
+} from "@/components/filters/multi-filter"
 import { SecretIcon } from "@/components/icons"
 import {
   ListEmptyState,
@@ -52,8 +60,6 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { CreateCredentialDialog } from "@/components/workspaces/create-credential-dialog"
 import {
   buildCredentialGroups,
-  type CredentialConnectionFilter,
-  type CredentialSecretTypeFilter,
   credentialSecretTypeLabels,
   normalizeSecretEnvironment,
   workspaceSecretTypeLabels,
@@ -86,21 +92,17 @@ import { cn } from "@/lib/utils"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
 const SECRET_TYPE_OPTIONS: Array<{
-  value: CredentialSecretTypeFilter
+  value: string
   label: string
-}> = [
-  { value: "all", label: "All" },
-  ...Object.entries(workspaceSecretTypeLabels).map(([value, label]) => ({
-    value: value as CredentialSecretTypeFilter,
-    label,
-  })),
-]
+}> = Object.entries(workspaceSecretTypeLabels).map(([value, label]) => ({
+  value,
+  label,
+}))
 
 const CONNECTION_OPTIONS: Array<{
-  value: CredentialConnectionFilter
+  value: string
   label: string
 }> = [
-  { value: "all", label: "All" },
   { value: "connected", label: "Connected" },
   { value: "not_connected", label: "Not connected" },
 ]
@@ -154,11 +156,15 @@ export function WorkspaceCredentialsInventory({
   })
   const { open: openSetup } = useSetupTracecat()
   const [searchQuery, setSearchQuery] = useState("")
-  const [connectionFilter, setConnectionFilter] =
-    useState<CredentialConnectionFilter>("all")
-  const [environmentFilter, setEnvironmentFilter] = useState("all")
-  const [secretTypeFilter, setSecretTypeFilter] =
-    useState<CredentialSecretTypeFilter>("all")
+  const [connectionFilter, setConnectionFilter] = useState<
+    MultiFilterState<string>
+  >(createEmptyMultiFilter)
+  const [environmentFilter, setEnvironmentFilter] = useState<
+    MultiFilterState<string>
+  >(createEmptyMultiFilter)
+  const [secretTypeFilter, setSecretTypeFilter] = useState<
+    MultiFilterState<string>
+  >(createEmptyMultiFilter)
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>(
     {}
   )
@@ -204,19 +210,18 @@ export function WorkspaceCredentialsInventory({
       const matchesSearch =
         normalizedSearch.length === 0 ||
         group.name.toLowerCase().includes(normalizedSearch)
-      const matchesConnection =
-        connectionFilter === "all"
-          ? true
-          : connectionFilter === "connected"
-            ? group.isConnected
-            : !group.isConnected
-      const matchesEnvironment =
-        environmentFilter === "all"
-          ? true
-          : group.environments.includes(environmentFilter)
-      const matchesSecretType =
-        secretTypeFilter === "all" ||
-        group.secretTypes.includes(secretTypeFilter)
+      const matchesConnection = matchesMultiFilter(
+        group.isConnected ? "connected" : "not_connected",
+        connectionFilter
+      )
+      const matchesEnvironment = matchesMultiFilter(
+        group.environments,
+        environmentFilter
+      )
+      const matchesSecretType = matchesMultiFilter(
+        group.secretTypes,
+        secretTypeFilter
+      )
 
       return (
         matchesSearch &&
@@ -235,18 +240,52 @@ export function WorkspaceCredentialsInventory({
     secretTypeFilter,
   ])
 
-  const environmentOptions = [
-    { value: "all", label: "All" },
-    ...availableEnvironments.map((environment) => ({
-      value: environment,
-      label: environment,
-    })),
+  const environmentOptions = availableEnvironments.map((environment) => ({
+    value: environment,
+    label: environment,
+  }))
+  const hasFilterChips =
+    (scope !== "custom" && isMultiFilterActive(connectionFilter)) ||
+    isMultiFilterActive(environmentFilter) ||
+    isMultiFilterActive(secretTypeFilter)
+  const hasActiveFilters = searchQuery.trim().length > 0 || hasFilterChips
+
+  const secretFilterProperties: CaseFilterProperty[] = [
+    ...(scope === "custom"
+      ? []
+      : [
+          {
+            kind: "multi" as const,
+            key: "connection",
+            label: "Connection",
+            icon: <Link2 className="size-3.5 text-muted-foreground" />,
+            options: CONNECTION_OPTIONS,
+            value: connectionFilter.values,
+            onChange: (values: string[]) =>
+              setConnectionFilter((prev) => ({ ...prev, values })),
+          },
+        ]),
+    {
+      kind: "multi",
+      key: "environment",
+      label: "Environment",
+      icon: <Layers2Icon className="size-3.5 text-muted-foreground" />,
+      options: environmentOptions,
+      value: environmentFilter.values,
+      onChange: (values) =>
+        setEnvironmentFilter((prev) => ({ ...prev, values })),
+    },
+    {
+      kind: "multi",
+      key: "type",
+      label: "Type",
+      icon: <KeyRoundIcon className="size-3.5 text-muted-foreground" />,
+      options: SECRET_TYPE_OPTIONS,
+      value: secretTypeFilter.values,
+      onChange: (values) =>
+        setSecretTypeFilter((prev) => ({ ...prev, values })),
+    },
   ]
-  const hasActiveFilters =
-    searchQuery.trim().length > 0 ||
-    connectionFilter !== "all" ||
-    environmentFilter !== "all" ||
-    secretTypeFilter !== "all"
 
   let emptyMessage = "No secrets found matching your criteria."
   if (scope === "custom" && allSecrets.length === 0) {
@@ -304,45 +343,83 @@ export function WorkspaceCredentialsInventory({
                     onChange={(event) => setSearchQuery(event.target.value)}
                   />
                 </PageToolbar>
-                <PageFilterBar>
-                  {/* Every user-created credential is connected, so that
-                      filter says nothing there. */}
-                  {scope === "custom" ? null : (
-                    <IconFilterSelect
-                      label="Connection"
-                      icon={Link2}
-                      value={connectionFilter}
-                      options={CONNECTION_OPTIONS}
-                      onChange={setConnectionFilter}
-                      showLabelWhenValue="all"
+                <PageFilterBar
+                  className="flex-nowrap items-start"
+                  trailing={
+                    hasActiveFilters ? (
+                      <FilterResetButton
+                        onReset={() => {
+                          setSearchQuery("")
+                          setConnectionFilter(createEmptyMultiFilter())
+                          setEnvironmentFilter(createEmptyMultiFilter())
+                          setSecretTypeFilter(createEmptyMultiFilter())
+                        }}
+                      />
+                    ) : undefined
+                  }
+                >
+                  <fieldset className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+                    <legend className="sr-only">Secret filters</legend>
+                    {scope !== "custom" &&
+                    isMultiFilterActive(connectionFilter) ? (
+                      <CaseMultiFilterChip
+                        label="Connection"
+                        noun="connection"
+                        icon={
+                          <Link2 className="size-3.5 text-muted-foreground" />
+                        }
+                        options={CONNECTION_OPTIONS}
+                        value={connectionFilter.values}
+                        onChange={(values) =>
+                          setConnectionFilter((prev) => ({ ...prev, values }))
+                        }
+                        mode={connectionFilter.mode}
+                        onModeChange={(mode) =>
+                          setConnectionFilter((prev) => ({ ...prev, mode }))
+                        }
+                      />
+                    ) : null}
+                    {isMultiFilterActive(environmentFilter) ? (
+                      <CaseMultiFilterChip
+                        label="Environment"
+                        noun="environment"
+                        icon={
+                          <Layers2Icon className="size-3.5 text-muted-foreground" />
+                        }
+                        options={environmentOptions}
+                        value={environmentFilter.values}
+                        onChange={(values) =>
+                          setEnvironmentFilter((prev) => ({ ...prev, values }))
+                        }
+                        mode={environmentFilter.mode}
+                        onModeChange={(mode) =>
+                          setEnvironmentFilter((prev) => ({ ...prev, mode }))
+                        }
+                      />
+                    ) : null}
+                    {isMultiFilterActive(secretTypeFilter) ? (
+                      <CaseMultiFilterChip
+                        label="Type"
+                        noun="type"
+                        icon={
+                          <KeyRoundIcon className="size-3.5 text-muted-foreground" />
+                        }
+                        options={SECRET_TYPE_OPTIONS}
+                        value={secretTypeFilter.values}
+                        onChange={(values) =>
+                          setSecretTypeFilter((prev) => ({ ...prev, values }))
+                        }
+                        mode={secretTypeFilter.mode}
+                        onModeChange={(mode) =>
+                          setSecretTypeFilter((prev) => ({ ...prev, mode }))
+                        }
+                      />
+                    ) : null}
+                    <CaseAddFilterMenu
+                      properties={secretFilterProperties}
+                      showLabel={!hasFilterChips}
                     />
-                  )}
-                  <IconFilterSelect
-                    label="Environment"
-                    icon={Layers2Icon}
-                    value={environmentFilter}
-                    options={environmentOptions}
-                    onChange={setEnvironmentFilter}
-                    showLabelWhenValue="all"
-                  />
-                  <IconFilterSelect
-                    label="Type"
-                    icon={KeyRoundIcon}
-                    value={secretTypeFilter}
-                    options={SECRET_TYPE_OPTIONS}
-                    onChange={setSecretTypeFilter}
-                    showLabelWhenValue="all"
-                  />
-                  {hasActiveFilters ? (
-                    <FilterResetButton
-                      onReset={() => {
-                        setSearchQuery("")
-                        setConnectionFilter("all")
-                        setEnvironmentFilter("all")
-                        setSecretTypeFilter("all")
-                      }}
-                    />
-                  ) : null}
+                  </fieldset>
                 </PageFilterBar>
               </>
             )}

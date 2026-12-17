@@ -16,6 +16,7 @@ import {
   Check,
   ChevronDown,
   HashIcon,
+  ListFilterIcon,
   SlidersHorizontalIcon,
 } from "lucide-react"
 import { type ReactNode, useState } from "react"
@@ -45,11 +46,20 @@ import {
 } from "@/components/agents/external-channels/workspace-channels-rows"
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import {
+  CaseAddFilterMenu,
+  type CaseFilterProperty,
+  CaseMultiFilterChip,
+} from "@/components/cases/case-filter-chips"
+import {
   FilterResetButton,
   ListCount,
 } from "@/components/dashboard/list-controls"
 import { DataTableColumnHeader } from "@/components/data-table"
-import { DataTableFacetedFilter } from "@/components/data-table/faceted-filter"
+import {
+  matchesTableMultiFilter,
+  parseTableMultiFilterValue,
+  toTableMultiFilterValue,
+} from "@/components/filters/multi-filter"
 import { ListEmptyState } from "@/components/list-empty-state"
 import { ListHeaderSearch } from "@/components/list-header-search"
 import { PageFilterBar, PageToolbar } from "@/components/page-toolbar"
@@ -95,13 +105,13 @@ const COLUMNS: ColumnDef<ChannelTableRow>[] = [
     accessorFn: (row) => row.botTitle,
     enableHiding: false,
   },
-  // Facets match any picked value exactly; Provider and App only filter.
+  // Facets support include ("is" / "is any of") and exclude ("is not" / "is none of").
   ...FACETS.map(
     ({ column, value }): ColumnDef<ChannelTableRow> => ({
       id: column,
       accessorFn: value,
-      filterFn: (row, id, picked: string[]) =>
-        picked.includes(row.getValue<string>(id)),
+      filterFn: (row, id, filterValue) =>
+        matchesTableMultiFilter(row.getValue(id), filterValue),
       enableSorting: column === "agent" || column === "status",
       enableHiding: false,
     })
@@ -124,10 +134,7 @@ export function WorkspaceChannelsTable({
   listingFailures,
   managingBotId,
   onManage,
-  actions,
 }: {
-  /** Create actions for the right end of the toolbar. */
-  actions?: ReactNode
   workspaceId: string
   /** Installed bots, newest first. */
   bots: AgentChannelBotRead[]
@@ -228,6 +235,34 @@ export function WorkspaceChannelsTable({
     ))
   }
 
+  const facetProperties: CaseFilterProperty[] = FACETS.map(
+    ({ column, title, value }) => {
+      const tableColumn = table.getColumn(column)
+      const state = parseTableMultiFilterValue(tableColumn?.getFilterValue())
+      const options = [...new Set(rows.map(value))]
+        .sort()
+        .map((option) => ({ label: option, value: option }))
+      return {
+        kind: "multi",
+        key: column,
+        label: title,
+        icon: <ListFilterIcon className="size-3.5 text-muted-foreground" />,
+        options,
+        value: state.values,
+        onChange: (values) =>
+          tableColumn?.setFilterValue(
+            toTableMultiFilterValue({ values, mode: state.mode })
+          ),
+      }
+    }
+  )
+
+  const hasFacetChips = FACETS.some(
+    ({ column }) =>
+      parseTableMultiFilterValue(table.getColumn(column)?.getFilterValue())
+        .values.length > 0
+  )
+
   return (
     <>
       <PageToolbar
@@ -238,7 +273,6 @@ export function WorkspaceChannelsTable({
               label={channelCountLabel}
             />
             <DisplayMenu groupBy={groupBy} onChange={setGroupBy} />
-            {actions}
           </>
         }
       >
@@ -251,20 +285,56 @@ export function WorkspaceChannelsTable({
           }
         />
       </PageToolbar>
-      <PageFilterBar>
-        {FACETS.map(({ column, title, value }) => (
-          <DataTableFacetedFilter
-            key={column}
-            column={table.getColumn(column)}
-            title={title}
-            options={[...new Set(rows.map(value))]
+      <PageFilterBar
+        className="flex-nowrap items-start"
+        trailing={
+          filtering ? (
+            <FilterResetButton onReset={() => table.resetColumnFilters()} />
+          ) : undefined
+        }
+      >
+        <fieldset className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+          <legend className="sr-only">Channel filters</legend>
+          {FACETS.map(({ column, title, value }) => {
+            const tableColumn = table.getColumn(column)
+            const state = parseTableMultiFilterValue(
+              tableColumn?.getFilterValue()
+            )
+            if (state.values.length === 0) {
+              return null
+            }
+            const options = [...new Set(rows.map(value))]
               .sort()
-              .map((option) => ({ label: option, value: option }))}
+              .map((option) => ({ label: option, value: option }))
+            return (
+              <CaseMultiFilterChip
+                key={column}
+                label={title}
+                noun={title.toLowerCase()}
+                icon={
+                  <ListFilterIcon className="size-3.5 text-muted-foreground" />
+                }
+                options={options}
+                value={state.values}
+                onChange={(values) =>
+                  tableColumn?.setFilterValue(
+                    toTableMultiFilterValue({ values, mode: state.mode })
+                  )
+                }
+                mode={state.mode}
+                onModeChange={(mode) =>
+                  tableColumn?.setFilterValue(
+                    toTableMultiFilterValue({ values: state.values, mode })
+                  )
+                }
+              />
+            )
+          })}
+          <CaseAddFilterMenu
+            properties={facetProperties}
+            showLabel={!hasFacetChips}
           />
-        ))}
-        {filtering ? (
-          <FilterResetButton onReset={() => table.resetColumnFilters()} />
-        ) : null}
+        </fieldset>
       </PageFilterBar>
       <div className="border-b">
         <Table className="table-fixed text-xs" aria-label="Channels">

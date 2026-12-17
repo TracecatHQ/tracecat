@@ -23,6 +23,11 @@ import type {
   TriggerStatus,
 } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
+import {
+  CaseAddFilterMenu,
+  type CaseFilterProperty,
+  CaseMultiFilterChip,
+} from "@/components/cases/case-filter-chips"
 import { FilterResetButton } from "@/components/dashboard/list-controls"
 import {
   ExtensionBannersSlot,
@@ -30,10 +35,13 @@ import {
   findExtensionTriggerKind,
   getWorkspaceTriggersViews,
 } from "@/components/extensions/extension-slots"
+import type { FilterOption } from "@/components/filters/filter-multi-select"
 import {
-  FilterMultiSelect,
-  type FilterOption,
-} from "@/components/filters/filter-multi-select"
+  createEmptyMultiFilter,
+  isMultiFilterActive,
+  type MultiFilterState,
+  matchesMultiFilter,
+} from "@/components/filters/multi-filter"
 import { ListEmptyState } from "@/components/list-empty-state"
 import { ListHeaderSearch } from "@/components/list-header-search"
 import { CenteredSpinner } from "@/components/loading/spinner"
@@ -269,12 +277,23 @@ export function WorkspaceTriggers() {
 
   const [searchInput, setSearchInput] = useState("")
   const [search] = useDebounce(searchInput.trim(), SEARCH_DEBOUNCE_MS)
-  const [statuses, setStatuses] = useState<TriggerStatus[]>([])
-  const [targets, setTargets] = useState<TargetValue[]>([])
-  // Both statuses selected is the same as none.
-  const status = statuses.length === 1 ? statuses[0] : undefined
-  const target = targets.at(0)
-  const filtered = Boolean(search || status || target)
+  const [statusFilter, setStatusFilter] = useState<
+    MultiFilterState<TriggerStatus>
+  >(createEmptyMultiFilter)
+  const [targetFilter, setTargetFilter] = useState<
+    MultiFilterState<TargetValue>
+  >(createEmptyMultiFilter)
+  const status =
+    statusFilter.mode === "include" && statusFilter.values.length === 1
+      ? statusFilter.values[0]
+      : undefined
+  const target =
+    targetFilter.mode === "include" && targetFilter.values.length === 1
+      ? targetFilter.values[0]
+      : undefined
+  const hasFilterChips =
+    isMultiFilterActive(statusFilter) || isMultiFilterActive(targetFilter)
+  const filtered = Boolean(search || hasFilterChips)
 
   const forms = useFormTriggers(workspaceId)
   // The Form tab lists forms only; it reads the list as All does, for counts.
@@ -369,18 +388,51 @@ export function WorkspaceTriggers() {
 
   function clearFilters() {
     setSearchInput("")
-    setStatuses([])
-    setTargets([])
+    setStatusFilter(createEmptyMultiFilter())
+    setTargetFilter(createEmptyMultiFilter())
   }
 
   const shownForms =
     tab === "all" || tab === "form"
       ? sortForms(
-          filterForms(forms.forms, { search, status, target }),
+          filterForms(forms.forms, {
+            search,
+            status: undefined,
+            target: undefined,
+          }).filter((form) => {
+            const formStatus: TriggerStatus =
+              form.status === "online" ? "online" : "offline"
+            const formTargets: TargetValue[] = form.workflow_id
+              ? [`workflow:${form.workflow_id}`]
+              : []
+            return (
+              matchesMultiFilter(formStatus, statusFilter) &&
+              matchesMultiFilter(formTargets, targetFilter)
+            )
+          }),
           listSort
         )
       : []
-  const shownTriggers = tab === "form" ? [] : triggers
+  const shownTriggers =
+    tab === "form"
+      ? []
+      : triggers.filter((trigger) => {
+          const triggerTargets: TargetValue[] = trigger.bindings.flatMap(
+            (binding): TargetValue[] => {
+              if (binding.target_type === "workflow" && binding.target_id) {
+                return [`workflow:${binding.target_id}`]
+              }
+              if (binding.target_type === "agent" && binding.target_id) {
+                return [`agent:${binding.target_id}`]
+              }
+              return []
+            }
+          )
+          return (
+            matchesMultiFilter(trigger.status, statusFilter) &&
+            matchesMultiFilter(triggerTargets, targetFilter)
+          )
+        })
   // A tab opened from another kind's tab keeps only the counts while its
   // own rows load (see `useTriggers`): show the spinner, not an empty list.
   // Within a tab, a filter change keeps its rows.
@@ -614,33 +666,109 @@ export function WorkspaceTriggers() {
               onChange={(event) => setSearchInput(event.target.value)}
             />
           </PageToolbar>
-          <PageFilterBar>
-            <FilterMultiSelect
-              placeholder="Status"
-              icon={CircleDotIcon}
-              value={statuses}
-              options={STATUS_OPTIONS}
-              onChange={setStatuses}
-              mode="include"
-              onModeChange={() => {}}
-              allowExclude={false}
-            />
-            <FilterMultiSelect
-              placeholder="Target"
-              icon={WorkflowIcon}
-              value={targets}
-              options={targetOptions}
-              // One target at a time: the last pick replaces the first.
-              onChange={(values) => {
-                const last = values.at(-1)
-                setTargets(last ? [last] : [])
-              }}
-              mode="include"
-              onModeChange={() => {}}
-              allowExclude={false}
-              emptyMessage="No workflows or agents."
-            />
-            {filtered ? <FilterResetButton onReset={clearFilters} /> : null}
+          <PageFilterBar
+            className="flex-nowrap items-start"
+            trailing={
+              filtered ? (
+                <FilterResetButton onReset={clearFilters} />
+              ) : undefined
+            }
+          >
+            <fieldset className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+              <legend className="sr-only">Trigger filters</legend>
+              {isMultiFilterActive(statusFilter) ? (
+                <CaseMultiFilterChip
+                  label="Status"
+                  noun="status"
+                  icon={
+                    <CircleDotIcon className="size-3.5 text-muted-foreground" />
+                  }
+                  options={STATUS_OPTIONS}
+                  value={statusFilter.values}
+                  onChange={(values) =>
+                    setStatusFilter((prev) => ({
+                      ...prev,
+                      values: values.filter(
+                        (v): v is TriggerStatus =>
+                          v === "online" || v === "offline"
+                      ),
+                    }))
+                  }
+                  mode={statusFilter.mode}
+                  onModeChange={(mode) =>
+                    setStatusFilter((prev) => ({ ...prev, mode }))
+                  }
+                />
+              ) : null}
+              {isMultiFilterActive(targetFilter) ? (
+                <CaseMultiFilterChip
+                  label="Target"
+                  noun="target"
+                  icon={
+                    <WorkflowIcon className="size-3.5 text-muted-foreground" />
+                  }
+                  options={targetOptions}
+                  value={targetFilter.values}
+                  onChange={(values) =>
+                    setTargetFilter((prev) => ({
+                      ...prev,
+                      values: values.filter(
+                        (v): v is TargetValue =>
+                          v.startsWith("workflow:") || v.startsWith("agent:")
+                      ),
+                    }))
+                  }
+                  mode={targetFilter.mode}
+                  onModeChange={(mode) =>
+                    setTargetFilter((prev) => ({ ...prev, mode }))
+                  }
+                />
+              ) : null}
+              <CaseAddFilterMenu
+                properties={
+                  [
+                    {
+                      kind: "multi",
+                      key: "status",
+                      label: "Status",
+                      icon: (
+                        <CircleDotIcon className="size-3.5 text-muted-foreground" />
+                      ),
+                      options: STATUS_OPTIONS,
+                      value: statusFilter.values,
+                      onChange: (values) =>
+                        setStatusFilter((prev) => ({
+                          ...prev,
+                          values: values.filter(
+                            (v): v is TriggerStatus =>
+                              v === "online" || v === "offline"
+                          ),
+                        })),
+                    },
+                    {
+                      kind: "multi",
+                      key: "target",
+                      label: "Target",
+                      icon: (
+                        <WorkflowIcon className="size-3.5 text-muted-foreground" />
+                      ),
+                      options: targetOptions,
+                      value: targetFilter.values,
+                      onChange: (values) =>
+                        setTargetFilter((prev) => ({
+                          ...prev,
+                          values: values.filter(
+                            (v): v is TargetValue =>
+                              v.startsWith("workflow:") ||
+                              v.startsWith("agent:")
+                          ),
+                        })),
+                    },
+                  ] satisfies CaseFilterProperty[]
+                }
+                showLabel={!hasFilterChips}
+              />
+            </fieldset>
           </PageFilterBar>
           <div className="min-h-0 flex-1 overflow-auto">{body}</div>
         </>

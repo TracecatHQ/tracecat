@@ -14,6 +14,7 @@ import type { SecretStoreProvider, SecretStoreRead } from "@/client"
 import { ScopeGuard, useScopeCheck } from "@/components/auth/scope-guard"
 import { ListHeaderSearch } from "@/components/list-header-search"
 import { CenteredSpinner } from "@/components/loading/spinner"
+import { HeaderActionsPortal } from "@/components/nav/header-actions-slot"
 import { AlertNotification } from "@/components/notifications"
 import { PageToolbar } from "@/components/page-toolbar"
 import {
@@ -158,21 +159,21 @@ export function OrgSettingsSecretStores() {
 
   return (
     <div className="flex min-h-full flex-1 flex-col">
+      <HeaderActionsPortal>
+        <ScopeGuard scope="org:secret:create" loading={null}>
+          <AddStoreMenu
+            providerKeys={providerKeys}
+            onChoose={setCreateProvider}
+          />
+        </ScopeGuard>
+      </HeaderActionsPortal>
       <PageToolbar
         actions={
-          <>
-            {stores ? (
-              <span className="text-xs text-muted-foreground">
-                {pluralize(visibleStores.length, "store")}
-              </span>
-            ) : null}
-            <ScopeGuard scope="org:secret:create" loading={null}>
-              <AddStoreMenu
-                providerKeys={providerKeys}
-                onChoose={setCreateProvider}
-              />
-            </ScopeGuard>
-          </>
+          stores ? (
+            <span className="text-xs text-muted-foreground">
+              {pluralize(visibleStores.length, "store")}
+            </span>
+          ) : null
         }
       >
         <ListHeaderSearch

@@ -1,8 +1,11 @@
 "use client"
 
-import { useCallback, useMemo } from "react"
+import { useCallback, useMemo, useState } from "react"
 import { useScopeCheck } from "@/components/auth/scope-guard"
-import type { FilterOption } from "@/components/filters/filter-multi-select"
+import type {
+  FilterMode,
+  FilterOption,
+} from "@/components/filters/filter-multi-select"
 import { useAgentPresets } from "@/hooks/use-agent-presets"
 import type { TracecatApiError } from "@/lib/errors"
 import {
@@ -17,6 +20,8 @@ export interface SkillAgentFilter {
   active: boolean
   agentIds: string[]
   setAgentIds: (agentIds: string[]) => void
+  mode: FilterMode
+  setMode: (mode: FilterMode) => void
   options: FilterOption[]
   emptyMessage: string
 }
@@ -45,13 +50,18 @@ export function useSkillAgentFilter({
     workspaceId,
     { enabled: enabled && canReadAgents }
   )
+  const [mode, setMode] = useState<FilterMode>("include")
   const agentIds = useMemo(
     () => parseSkillAgentFilter(searchParams),
     [searchParams]
   )
   const setAgentIds = useCallback(
-    (next: string[]) =>
-      replaceParams(writeSkillAgentFilter(searchParams, next)),
+    (next: string[]) => {
+      if (next.length === 0) {
+        setMode("include")
+      }
+      replaceParams(writeSkillAgentFilter(searchParams, next))
+    },
     [replaceParams, searchParams]
   )
   const options = useMemo(
@@ -75,7 +85,15 @@ export function useSkillAgentFilter({
 
   const active = agentIds.length > 0
   return {
-    filter: { active, agentIds, setAgentIds, options, emptyMessage },
+    filter: {
+      active,
+      agentIds,
+      setAgentIds,
+      mode,
+      setMode,
+      options,
+      emptyMessage,
+    },
     agentSkillIds,
     filterIsLoading: active && presetsIsLoading,
     filterError: active ? presetsError : null,

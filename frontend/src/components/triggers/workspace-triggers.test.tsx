@@ -688,10 +688,15 @@ describe("WorkspaceTriggers kind tabs and filters", () => {
       await screen.findByRole("textbox", { name: "Search triggers" }),
       "night"
     )
-    await user.click(screen.getByRole("button", { name: "Status" }))
-    await user.click(await screen.findByText("Online"))
-    await user.click(screen.getByRole("button", { name: "Target" }))
-    await user.click(await screen.findByText("Nightly report"))
+    await user.click(screen.getByRole("button", { name: "Add filter" }))
+    await user.click(await screen.findByText("Status"))
+    await user.click(await screen.findByRole("option", { name: "Online" }))
+    await user.keyboard("{Escape}")
+    await user.click(screen.getByRole("button", { name: "Add filter" }))
+    await user.click(await screen.findByText("Target"))
+    await user.click(
+      await screen.findByRole("option", { name: "Nightly report" })
+    )
 
     await waitFor(() =>
       expect(triggersListTriggers).toHaveBeenLastCalledWith(

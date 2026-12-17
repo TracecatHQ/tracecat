@@ -4,6 +4,7 @@ import { useMemo } from "react"
 import { AdminTiersTable } from "@/components/admin/admin-tiers-table"
 import { CreateTierDialog } from "@/components/admin/create-tier-dialog"
 import { CenteredSpinner } from "@/components/loading/spinner"
+import { HeaderActionsPortal } from "@/components/nav/header-actions-slot"
 import { TablePage } from "@/components/page-toolbar"
 import {
   useAdminOrganizations,
@@ -54,13 +55,15 @@ export default function AdminTiersPage() {
 
   return (
     <TablePage>
+      <HeaderActionsPortal>
+        <CreateTierDialog />
+      </HeaderActionsPortal>
       <AdminTiersTable
         orgCountByTierId={orgsDataReady ? orgCountByTierId : undefined}
         overrideOrgCountByTierId={
           orgsDataReady ? overrideOrgCountByTierId : undefined
         }
         orgsUnavailable={Boolean(orgsLoadError)}
-        actions={<CreateTierDialog />}
       />
     </TablePage>
   )

@@ -3,17 +3,22 @@ import type {
   AgentPresetDirectoryItem,
   AgentPresetWorkflowReference,
 } from "@/client"
+import type { FilterMode } from "@/components/filters/filter-multi-select"
 
 /** URL params holding the agents catalog filters; each value repeats. */
 const AGENT_FILTER_PARAMS = {
   mcp: "mcp",
+  mcpMode: "mcp_mode",
   workflow: "workflow",
+  workflowMode: "workflow_mode",
 } as const
 
 /** Selected agents catalog filters. Each facet matches any of its values. */
 export interface AgentCatalogFilters {
   mcpSlugs: string[]
+  mcpMode?: FilterMode
   workflowIds: string[]
+  workflowMode?: FilterMode
 }
 
 /** A workflow that runs an agent preset. */
@@ -24,11 +29,23 @@ export interface AgentWorkflowRef {
 
 /** Read the catalog filters from URL search params. */
 export function parseAgentCatalogFilters(
-  params: Pick<URLSearchParams, "getAll"> | null
+  params: Pick<URLSearchParams, "get" | "getAll"> | null
 ): AgentCatalogFilters {
+  const mcpSlugs = params?.getAll(AGENT_FILTER_PARAMS.mcp) ?? []
+  const workflowIds = params?.getAll(AGENT_FILTER_PARAMS.workflow) ?? []
+  const mcpMode: FilterMode =
+    params?.get(AGENT_FILTER_PARAMS.mcpMode) === "exclude"
+      ? "exclude"
+      : "include"
+  const workflowMode: FilterMode =
+    params?.get(AGENT_FILTER_PARAMS.workflowMode) === "exclude"
+      ? "exclude"
+      : "include"
   return {
-    mcpSlugs: params?.getAll(AGENT_FILTER_PARAMS.mcp) ?? [],
-    workflowIds: params?.getAll(AGENT_FILTER_PARAMS.workflow) ?? [],
+    mcpSlugs,
+    ...(mcpMode === "exclude" ? { mcpMode } : {}),
+    workflowIds,
+    ...(workflowMode === "exclude" ? { workflowMode } : {}),
   }
 }
 
@@ -39,12 +56,20 @@ export function writeAgentCatalogFilters(
 ): URLSearchParams {
   const next = new URLSearchParams(params ?? undefined)
   next.delete(AGENT_FILTER_PARAMS.mcp)
+  next.delete(AGENT_FILTER_PARAMS.mcpMode)
   next.delete(AGENT_FILTER_PARAMS.workflow)
+  next.delete(AGENT_FILTER_PARAMS.workflowMode)
   for (const slug of filters.mcpSlugs) {
     next.append(AGENT_FILTER_PARAMS.mcp, slug)
   }
+  if (filters.mcpSlugs.length > 0 && filters.mcpMode === "exclude") {
+    next.set(AGENT_FILTER_PARAMS.mcpMode, "exclude")
+  }
   for (const id of filters.workflowIds) {
     next.append(AGENT_FILTER_PARAMS.workflow, id)
+  }
+  if (filters.workflowIds.length > 0 && filters.workflowMode === "exclude") {
+    next.set(AGENT_FILTER_PARAMS.workflowMode, "exclude")
   }
   return next
 }
@@ -102,11 +127,15 @@ export function matchesAgentCatalogFilters(
 
   if (filters.mcpSlugs.length > 0) {
     const slugs = item.tool_summary?.mcp_slugs ?? []
-    if (!filters.mcpSlugs.some((slug) => slugs.includes(slug))) return false
+    const hasMatch = filters.mcpSlugs.some((slug) => slugs.includes(slug))
+    if (filters.mcpMode === "exclude" ? hasMatch : !hasMatch) return false
   }
   if (filters.workflowIds.length > 0) {
     const workflows = workflowsByPreset.get(item.id) ?? []
-    if (!workflows.some(({ id }) => filters.workflowIds.includes(id))) {
+    const hasMatch = workflows.some(({ id }) =>
+      filters.workflowIds.includes(id)
+    )
+    if (filters.workflowMode === "exclude" ? hasMatch : !hasMatch) {
       return false
     }
   }

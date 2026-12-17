@@ -58,6 +58,11 @@ import {
 } from "@/components/agents/use-agent-catalog-filters"
 import { WorkspaceDefaultAgentBadge } from "@/components/agents/workspace-default-agent-badge"
 import { useScopeCheck } from "@/components/auth/scope-guard"
+import {
+  CaseAddFilterMenu,
+  type CaseFilterProperty,
+  CaseMultiFilterChip,
+} from "@/components/cases/case-filter-chips"
 import { CollapsibleSection } from "@/components/collapsible-section"
 import { ConfirmDestructiveDialog } from "@/components/confirm-destructive-dialog"
 import { CopyButton } from "@/components/copy-button"
@@ -71,10 +76,7 @@ import {
   ListCount,
   ListViewSelect,
 } from "@/components/dashboard/list-controls"
-import {
-  FilterMultiSelect,
-  type FilterOption,
-} from "@/components/filters/filter-multi-select"
+import type { FilterOption } from "@/components/filters/filter-multi-select"
 import { FolderNotEmptyDialog } from "@/components/folder-not-empty-dialog"
 import {
   getIcon,
@@ -1959,8 +1961,53 @@ function AgentsCatalogHeader({
   const handleReset = () => {
     onSearchChange("")
     onSortByChange(DEFAULT_AGENT_SORT)
-    onFiltersChange({ ...filters, mcpSlugs: [], workflowIds: [] })
+    onFiltersChange({
+      mcpSlugs: [],
+      workflowIds: [],
+    })
   }
+
+  const hasFilterChips =
+    filters.mcpSlugs.length > 0 || filters.workflowIds.length > 0
+
+  const agentFilterProperties: CaseFilterProperty[] = [
+    {
+      kind: "multi",
+      key: "mcp",
+      label: "MCP servers",
+      icon: <Sparkles className="size-3.5 text-muted-foreground" />,
+      options: mcpOptions,
+      value: filters.mcpSlugs,
+      emptyMessage: mcpEmptyMessage,
+      onChange: (mcpSlugs) =>
+        onFiltersChange({
+          ...filters,
+          mcpSlugs,
+          ...(mcpSlugs.length === 0 ? { mcpMode: "include" } : {}),
+        }),
+    },
+    ...(workflowOptions
+      ? [
+          {
+            kind: "multi" as const,
+            key: "workflow",
+            label: "Workflows",
+            icon: <WorkflowIcon className="size-3.5 text-muted-foreground" />,
+            options: workflowOptions,
+            value: filters.workflowIds,
+            emptyMessage: workflowEmptyMessage,
+            onChange: (workflowIds: string[]) =>
+              onFiltersChange({
+                ...filters,
+                workflowIds,
+                ...(workflowIds.length === 0
+                  ? { workflowMode: "include" }
+                  : {}),
+              }),
+          },
+        ]
+      : []),
+  ]
 
   return (
     <div className="shrink-0">
@@ -1980,50 +2027,76 @@ function AgentsCatalogHeader({
       </PageToolbar>
 
       <PageFilterBar
+        className="flex-nowrap items-start"
         trailing={
-          defaultAgentId ? (
-            <WorkspaceDefaultAgentBadge
-              presetId={defaultAgentId}
-              organizationEnabled={viewSwitchEnabled}
+          <>
+            {defaultAgentId ? (
+              <WorkspaceDefaultAgentBadge
+                presetId={defaultAgentId}
+                organizationEnabled={viewSwitchEnabled}
+              />
+            ) : null}
+            <ListSortSelect
+              value={sortBy}
+              onChange={onSortByChange}
+              options={SORT_FIELD_OPTIONS}
             />
-          ) : null
+            {hasFilters ? <FilterResetButton onReset={handleReset} /> : null}
+          </>
         }
       >
-        {viewSwitchEnabled ? (
-          <ListViewSelect value={view} onChange={onViewChange} />
-        ) : null}
-        <FilterMultiSelect
-          placeholder="MCP servers"
-          icon={Sparkles}
-          value={filters.mcpSlugs}
-          options={mcpOptions}
-          onChange={(mcpSlugs) => onFiltersChange({ ...filters, mcpSlugs })}
-          mode="include"
-          onModeChange={() => {}}
-          allowExclude={false}
-          emptyMessage={mcpEmptyMessage}
-        />
-        {workflowOptions ? (
-          <FilterMultiSelect
-            placeholder="Workflows"
-            icon={WorkflowIcon}
-            value={filters.workflowIds}
-            options={workflowOptions}
-            onChange={(workflowIds) =>
-              onFiltersChange({ ...filters, workflowIds })
-            }
-            mode="include"
-            onModeChange={() => {}}
-            allowExclude={false}
-            emptyMessage={workflowEmptyMessage}
+        <fieldset className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+          <legend className="sr-only">Agent filters</legend>
+          {viewSwitchEnabled ? (
+            <ListViewSelect value={view} onChange={onViewChange} />
+          ) : null}
+          {filters.mcpSlugs.length > 0 ? (
+            <CaseMultiFilterChip
+              label="MCP servers"
+              noun="MCP server"
+              icon={<Sparkles className="size-3.5 text-muted-foreground" />}
+              options={mcpOptions}
+              value={filters.mcpSlugs}
+              onChange={(mcpSlugs) =>
+                onFiltersChange({
+                  ...filters,
+                  mcpSlugs,
+                  ...(mcpSlugs.length === 0 ? { mcpMode: "include" } : {}),
+                })
+              }
+              mode={filters.mcpMode ?? "include"}
+              onModeChange={(mcpMode) =>
+                onFiltersChange({ ...filters, mcpMode })
+              }
+            />
+          ) : null}
+          {workflowOptions && filters.workflowIds.length > 0 ? (
+            <CaseMultiFilterChip
+              label="Workflows"
+              noun="workflow"
+              icon={<WorkflowIcon className="size-3.5 text-muted-foreground" />}
+              options={workflowOptions}
+              value={filters.workflowIds}
+              onChange={(workflowIds) =>
+                onFiltersChange({
+                  ...filters,
+                  workflowIds,
+                  ...(workflowIds.length === 0
+                    ? { workflowMode: "include" }
+                    : {}),
+                })
+              }
+              mode={filters.workflowMode ?? "include"}
+              onModeChange={(workflowMode) =>
+                onFiltersChange({ ...filters, workflowMode })
+              }
+            />
+          ) : null}
+          <CaseAddFilterMenu
+            properties={agentFilterProperties}
+            showLabel={!hasFilterChips}
           />
-        ) : null}
-        <ListSortSelect
-          value={sortBy}
-          onChange={onSortByChange}
-          options={SORT_FIELD_OPTIONS}
-        />
-        {hasFilters ? <FilterResetButton onReset={handleReset} /> : null}
+        </fieldset>
       </PageFilterBar>
     </div>
   )

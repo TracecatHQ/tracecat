@@ -150,6 +150,7 @@ export type CaseFilterProperty =
       options: FilterOption<string>[]
       value: string[]
       onChange: (value: string[]) => void
+      emptyMessage?: string
     }
   | {
       kind: "date"
@@ -876,6 +877,7 @@ export function CaseAddFilterMenu({
           options={property.options}
           value={property.value}
           onChange={property.onChange}
+          emptyMessage={property.emptyMessage}
         />
       </>
     )

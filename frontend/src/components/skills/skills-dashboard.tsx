@@ -996,8 +996,9 @@ export function SkillsDashboard({ workspaceId }: { workspaceId: string }) {
   )
   const matchesQuery = useCallback(
     (item: SkillDirectoryEntry) =>
-      matchesSearch(item) && matchesSkillAgentFilter(item, agentSkillIds),
-    [agentSkillIds, matchesSearch]
+      matchesSearch(item) &&
+      matchesSkillAgentFilter(item, agentSkillIds, filter.mode),
+    [agentSkillIds, filter.mode, matchesSearch]
   )
 
   const sortedDirectoryItems = useMemo(

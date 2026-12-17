@@ -19,6 +19,7 @@ import type {
 } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import { ListHeaderSearch } from "@/components/list-header-search"
+import { HeaderActionsPortal } from "@/components/nav/header-actions-slot"
 import { AbbreviatedBadgeList } from "@/components/organization/abbreviated-badge-list"
 import {
   RbacListContainer,
@@ -282,6 +283,19 @@ export function OrgRbacGroups({ viewSwitcher }: OrgRbacGroupsProps) {
         }}
       >
         <div className="flex flex-col">
+          {canCreateGroup ? (
+            <HeaderActionsPortal>
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-7 bg-background text-xs"
+                onClick={() => setIsCreateOpen(true)}
+              >
+                <PlusIcon className="mr-1 size-3.5" />
+                Create group
+              </Button>
+            </HeaderActionsPortal>
+          ) : null}
           <RbacListHeader
             viewSwitcher={viewSwitcher}
             left={
@@ -290,21 +304,6 @@ export function OrgRbacGroups({ viewSwitcher }: OrgRbacGroupsProps) {
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
               />
-            }
-            right={
-              canCreateGroup ? (
-                <DialogTrigger asChild>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="h-7 bg-background text-xs"
-                    onClick={() => setIsCreateOpen(true)}
-                  >
-                    <PlusIcon className="mr-1 size-3.5" />
-                    Create group
-                  </Button>
-                </DialogTrigger>
-              ) : null
             }
           />
 

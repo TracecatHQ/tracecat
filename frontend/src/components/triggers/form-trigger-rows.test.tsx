@@ -231,8 +231,9 @@ describe("Forms in the Triggers tab", () => {
     await waitFor(() =>
       expect(screen.queryByRole("link", { name: /Report phishing/ })).toBeNull()
     )
-    await user.click(screen.getByRole("button", { name: "Status" }))
-    await user.click(await screen.findByText("Online"))
+    await user.click(screen.getByRole("button", { name: "Add filter" }))
+    await user.click(await screen.findByRole("option", { name: "Status" }))
+    await user.click(await screen.findByRole("option", { name: "Online" }))
     expect(await screen.findByText("No triggers found")).toBeInTheDocument()
   })
 

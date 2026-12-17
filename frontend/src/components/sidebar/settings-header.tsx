@@ -1,6 +1,7 @@
 "use client"
 
 import { usePathname } from "next/navigation"
+import { HeaderActionsSlot } from "@/components/nav/header-actions-slot"
 import {
   ScopeBreadcrumb,
   type ScopeCrumb,
@@ -54,6 +55,9 @@ export function SettingsHeader() {
         scope={isPlatform ? ["Platform"] : [organization?.name]}
         crumbs={[{ label: "Settings" }, ...crumbs]}
       />
+      <div className="ml-auto flex shrink-0 items-center gap-2">
+        <HeaderActionsSlot />
+      </div>
     </header>
   )
 }

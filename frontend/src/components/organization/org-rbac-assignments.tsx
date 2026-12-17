@@ -6,6 +6,7 @@ import type { ReactNode } from "react"
 import { useMemo, useState } from "react"
 import type { GroupRoleAssignmentReadWithDetails } from "@/client"
 import { ListHeaderSearch } from "@/components/list-header-search"
+import { HeaderActionsPortal } from "@/components/nav/header-actions-slot"
 import {
   RbacDetailRow,
   RbacListContainer,
@@ -162,6 +163,17 @@ export function OrgRbacAssignments({ viewSwitcher }: OrgRbacAssignmentsProps) {
         }}
       >
         <div className="flex flex-col">
+          <HeaderActionsPortal>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7 bg-background text-xs"
+              onClick={() => setIsCreateOpen(true)}
+            >
+              <PlusIcon className="mr-1 size-3.5" />
+              Create assignment
+            </Button>
+          </HeaderActionsPortal>
           <RbacListHeader
             viewSwitcher={viewSwitcher}
             left={
@@ -170,19 +182,6 @@ export function OrgRbacAssignments({ viewSwitcher }: OrgRbacAssignmentsProps) {
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
               />
-            }
-            right={
-              <DialogTrigger asChild>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="h-7 bg-background text-xs"
-                  onClick={() => setIsCreateOpen(true)}
-                >
-                  <PlusIcon className="mr-1 size-3.5" />
-                  Create assignment
-                </Button>
-              </DialogTrigger>
             }
           />
 

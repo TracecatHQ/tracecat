@@ -82,6 +82,7 @@ import {
   FolderPathBreadcrumb,
   normalizeFolderPath,
 } from "@/components/nav/folder-path-breadcrumb"
+import { HeaderActionsSlot } from "@/components/nav/header-actions-slot"
 import { CreateResponseActionButton } from "@/components/response-actions/create-response-action-dialog"
 import { CreateSkillButton } from "@/components/skills/create-skill-button"
 import {
@@ -2418,7 +2419,6 @@ function getPageConfig(
         title: "Channels",
         parent: { label: "Agents", href: `${basePath}/agents` },
         documentTitle: formatDocumentTitle("Agents", "Channels"),
-        actions: <AgentsActions />,
       }
     }
 
@@ -2849,6 +2849,7 @@ export function ControlsHeader({ onToggleChat }: ControlsHeaderProps = {}) {
 
       {/* Right section: actions / timestamp / chat toggle */}
       <div className="flex items-center gap-2 flex-shrink-0">
+        <HeaderActionsSlot />
         {pageConfig.actions
           ? pageConfig.actions
           : caseId && (

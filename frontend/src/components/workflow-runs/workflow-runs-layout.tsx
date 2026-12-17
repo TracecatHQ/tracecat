@@ -1639,6 +1639,23 @@ function WorkflowRunsList({
                 </button>
               </>
             )}
+            <Select
+              value={`${limit}`}
+              onValueChange={(value) => setLimit(Number(value))}
+              disabled={isLoading}
+            >
+              <SelectTrigger className="h-6 w-auto gap-1.5 rounded-md px-2 text-xs font-medium">
+                <span className="text-muted-foreground">Limit</span>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="end">
+                {LIMIT_OPTIONS.map((option) => (
+                  <SelectItem key={option} value={`${option}`}>
+                    {option}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
             <ListColumnPicker
               options={RUN_COLUMN_OPTIONS}
               visibleColumnIds={columns}
@@ -1712,24 +1729,6 @@ function WorkflowRunsList({
                 clearFilters={resetFilters}
               />
             )}
-
-            <Select
-              value={`${limit}`}
-              onValueChange={(value) => setLimit(Number(value))}
-              disabled={isLoading}
-            >
-              <SelectTrigger className="h-6 w-auto gap-1.5 rounded-md px-2 text-xs font-medium">
-                <span className="text-muted-foreground">Limit</span>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent align="end">
-                {LIMIT_OPTIONS.map((option) => (
-                  <SelectItem key={option} value={`${option}`}>
-                    {option}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
           </>
         }
       >

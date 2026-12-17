@@ -3,6 +3,7 @@
 import { AdminOrganizationsTable } from "@/components/admin/admin-organizations-table"
 import { CreateOrganizationDialog } from "@/components/admin/create-organization-dialog"
 import { CenteredSpinner } from "@/components/loading/spinner"
+import { HeaderActionsPortal } from "@/components/nav/header-actions-slot"
 import { TablePage } from "@/components/page-toolbar"
 import { useAdminOrganizations } from "@/hooks/use-admin"
 import { useAppInfo } from "@/lib/hooks"
@@ -26,9 +27,12 @@ export default function AdminOrganizationsPage() {
 
   return (
     <TablePage>
-      <AdminOrganizationsTable
-        actions={multiTenantEnabled ? <CreateOrganizationDialog /> : null}
-      />
+      {multiTenantEnabled ? (
+        <HeaderActionsPortal>
+          <CreateOrganizationDialog />
+        </HeaderActionsPortal>
+      ) : null}
+      <AdminOrganizationsTable />
     </TablePage>
   )
 }

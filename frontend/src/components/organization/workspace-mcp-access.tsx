@@ -1,6 +1,5 @@
 "use client"
 
-import { Cross2Icon } from "@radix-ui/react-icons"
 import { format, formatDistanceToNow } from "date-fns"
 import {
   ChevronRightIcon,
@@ -25,8 +24,19 @@ import type {
   MCPPersonalAccessTokenRead,
 } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
+import {
+  CaseAddFilterMenu,
+  type CaseFilterProperty,
+  CaseMultiFilterChip,
+} from "@/components/cases/case-filter-chips"
 import { CopyButton } from "@/components/copy-button"
-import { IconFilterSelect } from "@/components/dashboard/list-controls"
+import { FilterResetButton } from "@/components/dashboard/list-controls"
+import {
+  createEmptyMultiFilter,
+  isMultiFilterActive,
+  type MultiFilterState,
+  matchesMultiFilter,
+} from "@/components/filters/multi-filter"
 import { ListEmptyState } from "@/components/list-empty-state"
 import { ListHeaderSearch } from "@/components/list-header-search"
 import { AlertNotification } from "@/components/notifications"
@@ -85,23 +95,41 @@ import { useWorkspaceId } from "@/providers/workspace-id"
 
 type ExpirationPreset = "never" | "7d" | "30d" | "90d" | "custom"
 type TokenStatus = "active" | "expired" | "revoked"
-type AccessStatusFilter = "all" | MCPAccessStatus
-type CredentialFilter = "all" | MCPCredentialType
 
 const CREATE_MCP_TOKEN_PARAM = "createMcpToken"
-const DEFAULT_STATUS_FILTER: AccessStatusFilter = "active"
 
-const STATUS_FILTERS: { value: AccessStatusFilter; label: string }[] = [
+const STATUS_OPTIONS: { value: MCPAccessStatus; label: string }[] = [
   { value: "active", label: "Active" },
   { value: "inactive", label: "Inactive" },
-  { value: "all", label: "All" },
 ]
 
-const CREDENTIAL_FILTERS: { value: CredentialFilter; label: string }[] = [
-  { value: "all", label: "All" },
+const CREDENTIAL_OPTIONS: { value: MCPCredentialType; label: string }[] = [
   { value: "mcp_token", label: "API tokens" },
   { value: "oauth_client", label: "OAuth" },
 ]
+
+function createDefaultStatusFilter(): MultiFilterState<MCPAccessStatus> {
+  return { values: ["active"], mode: "include" }
+}
+
+function isAccessStatus(value: string): value is MCPAccessStatus {
+  return value === "active" || value === "inactive"
+}
+
+function isCredentialType(value: string): value is MCPCredentialType {
+  return value === "mcp_token" || value === "oauth_client"
+}
+
+function getUserCredentialTypes(user: MCPAccessUserRead): MCPCredentialType[] {
+  const types: MCPCredentialType[] = []
+  if ((user.tokens?.length ?? 0) > 0) {
+    types.push("mcp_token")
+  }
+  if ((user.connections?.length ?? 0) > 0) {
+    types.push("oauth_client")
+  }
+  return types
+}
 
 const EXPIRATION_PRESETS: { value: ExpirationPreset; label: string }[] = [
   { value: "never", label: "Never" },
@@ -630,12 +658,22 @@ export function WorkspaceMcpAccess() {
     email: string
   } | null>(null)
   const [searchQuery, setSearchQuery] = useState("")
-  const [statusFilter, setStatusFilter] = useState<AccessStatusFilter>(
-    DEFAULT_STATUS_FILTER
-  )
-  const [credentialFilter, setCredentialFilter] =
-    useState<CredentialFilter>("all")
+  const [statusFilter, setStatusFilter] = useState<
+    MultiFilterState<MCPAccessStatus>
+  >(createDefaultStatusFilter)
+  const [credentialFilter, setCredentialFilter] = useState<
+    MultiFilterState<MCPCredentialType>
+  >(createEmptyMultiFilter)
   const [expandedUserId, setExpandedUserId] = useState<string | null>(null)
+
+  const serverStatus =
+    statusFilter.mode === "include" && statusFilter.values.length === 1
+      ? statusFilter.values[0]
+      : undefined
+  const serverCredentialType =
+    credentialFilter.mode === "include" && credentialFilter.values.length === 1
+      ? credentialFilter.values[0]
+      : undefined
 
   const {
     users,
@@ -649,19 +687,57 @@ export function WorkspaceMcpAccess() {
     revokeToken,
     revokePending,
   } = useWorkspaceMcpAccess(workspaceId, {
-    status: statusFilter === "all" ? undefined : statusFilter,
-    credentialType: credentialFilter === "all" ? undefined : credentialFilter,
+    status: serverStatus,
+    credentialType: serverCredentialType,
   })
 
   const filteredUsers = useMemo(
-    () => users.filter((user) => userMatchesSearch(user, searchQuery)),
-    [searchQuery, users]
+    () =>
+      users.filter((user) => {
+        const userStatus: MCPAccessStatus = user.is_active
+          ? "active"
+          : "inactive"
+        return (
+          matchesMultiFilter(userStatus, statusFilter) &&
+          matchesMultiFilter(getUserCredentialTypes(user), credentialFilter) &&
+          userMatchesSearch(user, searchQuery)
+        )
+      }),
+    [credentialFilter, searchQuery, statusFilter, users]
   )
 
-  const hasActiveFilters =
-    searchQuery.trim().length > 0 ||
-    statusFilter !== DEFAULT_STATUS_FILTER ||
-    credentialFilter !== "all"
+  const hasFilterChips =
+    isMultiFilterActive(statusFilter) || isMultiFilterActive(credentialFilter)
+  const hasActiveFilters = searchQuery.trim().length > 0 || hasFilterChips
+
+  const mcpFilterProperties: CaseFilterProperty[] = [
+    {
+      kind: "multi",
+      key: "status",
+      label: "Status",
+      icon: <CircleDotIcon className="size-3.5 text-muted-foreground" />,
+      options: STATUS_OPTIONS,
+      value: statusFilter.values,
+      onChange: (values) =>
+        setStatusFilter((prev) => ({
+          ...prev,
+          values: values.filter(isAccessStatus),
+        })),
+    },
+    {
+      kind: "multi",
+      key: "auth",
+      label: "Auth",
+      icon: <KeyRoundIcon className="size-3.5 text-muted-foreground" />,
+      options: CREDENTIAL_OPTIONS,
+      value: credentialFilter.values,
+      onChange: (values) =>
+        setCredentialFilter((prev) => ({
+          ...prev,
+          values: values.filter(isCredentialType),
+        })),
+    },
+  ]
 
   const handleCreateSignalConsumed = useCallback(() => {
     if (!pathname || !searchParams?.get(CREATE_MCP_TOKEN_PARAM)) {
@@ -900,35 +976,69 @@ export function WorkspaceMcpAccess() {
           />
         </PageToolbar>
 
-        <PageFilterBar>
-          <IconFilterSelect
-            label="Status"
-            icon={CircleDotIcon}
-            value={statusFilter}
-            options={STATUS_FILTERS}
-            onChange={setStatusFilter}
-          />
-          <IconFilterSelect
-            label="Auth"
-            icon={KeyRoundIcon}
-            value={credentialFilter}
-            options={CREDENTIAL_FILTERS}
-            onChange={setCredentialFilter}
-          />
-          {hasActiveFilters ? (
-            <button
-              type="button"
-              onClick={() => {
-                setSearchQuery("")
-                setStatusFilter(DEFAULT_STATUS_FILTER)
-                setCredentialFilter("all")
-              }}
-              className="flex h-6 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-            >
-              <Cross2Icon className="size-3" />
-              Reset
-            </button>
-          ) : null}
+        <PageFilterBar
+          className="flex-nowrap items-start"
+          trailing={
+            hasActiveFilters ? (
+              <FilterResetButton
+                onReset={() => {
+                  setSearchQuery("")
+                  setStatusFilter(createEmptyMultiFilter())
+                  setCredentialFilter(createEmptyMultiFilter())
+                }}
+              />
+            ) : undefined
+          }
+        >
+          <fieldset className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+            <legend className="sr-only">MCP access filters</legend>
+            {isMultiFilterActive(statusFilter) ? (
+              <CaseMultiFilterChip
+                label="Status"
+                noun="status"
+                icon={
+                  <CircleDotIcon className="size-3.5 text-muted-foreground" />
+                }
+                options={STATUS_OPTIONS}
+                value={statusFilter.values}
+                onChange={(values) =>
+                  setStatusFilter((prev) => ({
+                    ...prev,
+                    values: values.filter(isAccessStatus),
+                  }))
+                }
+                mode={statusFilter.mode}
+                onModeChange={(mode) =>
+                  setStatusFilter((prev) => ({ ...prev, mode }))
+                }
+              />
+            ) : null}
+            {isMultiFilterActive(credentialFilter) ? (
+              <CaseMultiFilterChip
+                label="Auth"
+                noun="auth type"
+                icon={
+                  <KeyRoundIcon className="size-3.5 text-muted-foreground" />
+                }
+                options={CREDENTIAL_OPTIONS}
+                value={credentialFilter.values}
+                onChange={(values) =>
+                  setCredentialFilter((prev) => ({
+                    ...prev,
+                    values: values.filter(isCredentialType),
+                  }))
+                }
+                mode={credentialFilter.mode}
+                onModeChange={(mode) =>
+                  setCredentialFilter((prev) => ({ ...prev, mode }))
+                }
+              />
+            ) : null}
+            <CaseAddFilterMenu
+              properties={mcpFilterProperties}
+              showLabel={!hasFilterChips}
+            />
+          </fieldset>
         </PageFilterBar>
         <div className="flex h-9 items-center gap-3 border-b px-3 text-xs font-medium text-muted-foreground">
           <div className="w-7 shrink-0" />

@@ -23,12 +23,23 @@ import {
 } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import {
+  CaseAddFilterMenu,
+  type CaseFilterProperty,
+  CaseMultiFilterChip,
+} from "@/components/cases/case-filter-chips"
+import {
   FilterResetButton,
-  IconFilterSelect,
   ListCount,
 } from "@/components/dashboard/list-controls"
+import {
+  createEmptyMultiFilter,
+  isMultiFilterActive,
+  type MultiFilterState,
+  matchesMultiFilter,
+} from "@/components/filters/multi-filter"
 import { ListEmptyState } from "@/components/list-empty-state"
 import { ListHeaderSearch } from "@/components/list-header-search"
+import { HeaderActionsPortal } from "@/components/nav/header-actions-slot"
 import { ChangeMemberEmailDialog } from "@/components/organization/change-member-email-dialog"
 import { InviteMemberDialogButton } from "@/components/organization/invite-member-dialog"
 import {
@@ -115,8 +126,12 @@ export function OrgMembersTable({ viewSwitcher }: OrgMembersTableProps) {
   const [removeConfirmationEmail, setRemoveConfirmationEmail] = useState("")
   const [isChangeEmailOpen, setIsChangeEmailOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState("")
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>(ALL_VALUE)
-  const [accessFilters, setAccessFilters] = useState<Record<string, string>>({})
+  const [statusFilter, setStatusFilter] = useState<MultiFilterState<string>>(
+    createEmptyMultiFilter
+  )
+  const [accessFilters, setAccessFilters] = useState<
+    Record<string, MultiFilterState<string>>
+  >({})
   const [expandedMember, setExpandedMember] = useState<string | null>(null)
   const { appInfo } = useAppInfo()
   const basicAuthEnabled =
@@ -180,10 +195,20 @@ export function OrgMembersTable({ viewSwitcher }: OrgMembersTableProps) {
     }
   }
 
-  const isFiltered =
-    searchQuery.trim().length > 0 ||
-    statusFilter !== ALL_VALUE ||
-    Object.values(accessFilters).some((value) => value !== ALL_VALUE)
+  const hasFilterChips =
+    isMultiFilterActive(statusFilter) ||
+    Object.values(accessFilters).some(isMultiFilterActive)
+  const isFiltered = searchQuery.trim().length > 0 || hasFilterChips
+  const statusOptions = useMemo(
+    () =>
+      STATUS_FILTERS.filter((option) => option.value !== ALL_VALUE).map(
+        (option) => ({
+          value: option.value,
+          label: option.label,
+        })
+      ),
+    []
+  )
   const visibleMembers = useMemo(() => {
     const query = searchQuery.trim().toLowerCase()
     return (orgMembers ?? [])
@@ -194,19 +219,52 @@ export function OrgMembersTable({ viewSwitcher }: OrgMembersTableProps) {
         ) {
           return false
         }
-        if (statusFilter !== ALL_VALUE && member.status !== statusFilter) {
+        if (!matchesMultiFilter(member.status, statusFilter)) {
           return false
         }
         return accessColumns.every((column) => {
-          const selected = accessFilters[column.id] ?? ALL_VALUE
-          return (
-            selected === ALL_VALUE ||
-            column.getItems(member).some((item) => item.id === selected)
-          )
+          const filter = accessFilters[column.id]
+          if (!filter || !isMultiFilterActive(filter)) {
+            return true
+          }
+          const itemIds = column.getItems(member).map((item) => item.id)
+          return matchesMultiFilter(itemIds, filter)
         })
       })
       .sort((a, b) => a.email.localeCompare(b.email))
   }, [orgMembers, searchQuery, statusFilter, accessFilters, accessColumns])
+
+  const memberFilterProperties: CaseFilterProperty[] = [
+    {
+      kind: "multi",
+      key: "status",
+      label: "Status",
+      icon: <CircleDotIcon className="size-3.5 text-muted-foreground" />,
+      options: statusOptions,
+      value: statusFilter.values,
+      onChange: (values) => setStatusFilter((prev) => ({ ...prev, values })),
+    },
+    ...filterColumns.map((column): CaseFilterProperty => {
+      const Icon = column.icon
+      const filter = accessFilters[column.id] ?? createEmptyMultiFilter()
+      return {
+        kind: "multi",
+        key: column.id,
+        label: column.filterTitle,
+        icon: <Icon className="size-3.5 text-muted-foreground" />,
+        options: filterOptions(orgMembers ?? [], column.getItems),
+        value: filter.values,
+        onChange: (values) =>
+          setAccessFilters((current) => ({
+            ...current,
+            [column.id]: {
+              ...(current[column.id] ?? createEmptyMultiFilter()),
+              values,
+            },
+          })),
+      }
+    }),
+  ]
 
   function renderMemberActions(member: OrgMemberRead) {
     const isInvited = member.status === "invited"
@@ -385,15 +443,15 @@ export function OrgMembersTable({ viewSwitcher }: OrgMembersTableProps) {
           }}
         >
           <div className="flex min-h-0 flex-1 flex-col">
+            <HeaderActionsPortal>
+              <InviteMemberDialogButton />
+            </HeaderActionsPortal>
             <PageToolbar
               actions={
-                <>
-                  <ListCount
-                    count={visibleMembers.length}
-                    label={visibleMembers.length === 1 ? "member" : "members"}
-                  />
-                  <InviteMemberDialogButton />
-                </>
+                <ListCount
+                  count={visibleMembers.length}
+                  label={visibleMembers.length === 1 ? "member" : "members"}
+                />
               }
             >
               <ListHeaderSearch
@@ -402,42 +460,82 @@ export function OrgMembersTable({ viewSwitcher }: OrgMembersTableProps) {
                 onChange={(event) => setSearchQuery(event.target.value)}
               />
             </PageToolbar>
-            <PageFilterBar>
-              {viewSwitcher}
-              <IconFilterSelect
-                label="Status"
-                icon={CircleDotIcon}
-                value={statusFilter}
-                options={STATUS_FILTERS}
-                onChange={setStatusFilter}
-              />
-              {filterColumns.map((column) => (
-                <IconFilterSelect
-                  key={column.id}
-                  label={column.filterTitle}
-                  icon={column.icon}
-                  value={accessFilters[column.id] ?? ALL_VALUE}
-                  options={[
-                    { value: ALL_VALUE, label: "All" },
-                    ...filterOptions(orgMembers ?? [], column.getItems),
-                  ]}
-                  onChange={(next) =>
-                    setAccessFilters((current) => ({
-                      ...current,
-                      [column.id]: next,
-                    }))
+            <PageFilterBar
+              className="flex-nowrap items-start"
+              trailing={
+                isFiltered ? (
+                  <FilterResetButton
+                    onReset={() => {
+                      setSearchQuery("")
+                      setStatusFilter(createEmptyMultiFilter())
+                      setAccessFilters({})
+                    }}
+                  />
+                ) : undefined
+              }
+            >
+              <fieldset className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+                <legend className="sr-only">Member filters</legend>
+                {viewSwitcher}
+                {isMultiFilterActive(statusFilter) ? (
+                  <CaseMultiFilterChip
+                    label="Status"
+                    noun="status"
+                    icon={
+                      <CircleDotIcon className="size-3.5 text-muted-foreground" />
+                    }
+                    options={statusOptions}
+                    value={statusFilter.values}
+                    onChange={(values) =>
+                      setStatusFilter((prev) => ({ ...prev, values }))
+                    }
+                    mode={statusFilter.mode}
+                    onModeChange={(mode) =>
+                      setStatusFilter((prev) => ({ ...prev, mode }))
+                    }
+                  />
+                ) : null}
+                {filterColumns.map((column) => {
+                  const filter = accessFilters[column.id]
+                  if (!filter || !isMultiFilterActive(filter)) {
+                    return null
                   }
+                  const Icon = column.icon
+                  return (
+                    <CaseMultiFilterChip
+                      key={column.id}
+                      label={column.filterTitle}
+                      noun={column.filterTitle.toLowerCase()}
+                      icon={<Icon className="size-3.5 text-muted-foreground" />}
+                      options={filterOptions(orgMembers ?? [], column.getItems)}
+                      value={filter.values}
+                      onChange={(values) =>
+                        setAccessFilters((current) => ({
+                          ...current,
+                          [column.id]: {
+                            ...(current[column.id] ?? createEmptyMultiFilter()),
+                            values,
+                          },
+                        }))
+                      }
+                      mode={filter.mode}
+                      onModeChange={(mode) =>
+                        setAccessFilters((current) => ({
+                          ...current,
+                          [column.id]: {
+                            ...(current[column.id] ?? createEmptyMultiFilter()),
+                            mode,
+                          },
+                        }))
+                      }
+                    />
+                  )
+                })}
+                <CaseAddFilterMenu
+                  properties={memberFilterProperties}
+                  showLabel={!hasFilterChips}
                 />
-              ))}
-              {isFiltered ? (
-                <FilterResetButton
-                  onReset={() => {
-                    setSearchQuery("")
-                    setStatusFilter(ALL_VALUE)
-                    setAccessFilters({})
-                  }}
-                />
-              ) : null}
+              </fieldset>
             </PageFilterBar>
             {visibleMembers.length === 0 ? (
               <ListEmptyState
