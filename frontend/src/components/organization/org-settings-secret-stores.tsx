@@ -713,9 +713,9 @@ function StoreUsage({ store }: { store: SecretStoreRead }) {
   const { workspaces } = useWorkspaceManager()
   // Org-wide secret:read covers every workspace; otherwise let the workspace
   // landing page pick a section the user can read.
-  const canReadCredentials = useScopeCheck("secret:read") === true
+  const canReadSecrets = useScopeCheck("secret:read") === true
   const workspaceHref = (id: string) =>
-    canReadCredentials ? `/workspaces/${id}/credentials` : `/workspaces/${id}`
+    canReadSecrets ? `/workspaces/${id}/secrets` : `/workspaces/${id}`
   const [open, setOpen] = React.useState(false)
   const [query, setQuery] = React.useState("")
   const usage = store.workspace_usage ?? []

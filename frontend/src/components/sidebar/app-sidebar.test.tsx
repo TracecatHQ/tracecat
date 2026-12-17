@@ -213,10 +213,18 @@ describe("AppSidebar rail and panel", () => {
 
   it("shows integrations to secret readers without integration read", () => {
     scopes["secret:read"] = true
-    pathname = "/workspaces/workspace-1/credentials"
+    pathname = "/workspaces/workspace-1/secrets"
 
     renderSidebar()
 
+    expect(screen.getByRole("link", { name: "Secrets" })).toHaveAttribute(
+      "href",
+      "/workspaces/workspace-1/secrets"
+    )
+    expect(screen.getByRole("link", { name: "Secrets" })).toHaveAttribute(
+      "data-active",
+      "true"
+    )
     expect(screen.getByRole("link", { name: "Integrations" })).toHaveAttribute(
       "href",
       "/workspaces/workspace-1/integrations"

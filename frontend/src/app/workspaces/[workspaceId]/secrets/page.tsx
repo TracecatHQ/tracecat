@@ -5,7 +5,7 @@ import { AlertNotification } from "@/components/notifications"
 import { WorkspaceCredentialsInventory } from "@/components/workspaces/workspace-credentials-inventory"
 import { useWorkspaceDetails } from "@/hooks/use-workspace"
 
-export default function WorkspaceCredentialsPage() {
+export default function WorkspaceSecretsPage() {
   const { workspace, workspaceLoading, workspaceError } = useWorkspaceDetails()
   if (workspaceLoading) {
     return <CenteredSpinner />

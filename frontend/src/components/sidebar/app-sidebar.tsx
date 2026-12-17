@@ -742,10 +742,10 @@ export function AppSidebar({
           visible: canViewVariables === true,
         },
         {
-          title: "Credentials",
-          url: `${basePath}/credentials`,
+          title: "Secrets",
+          url: `${basePath}/secrets`,
           icon: KeyRound,
-          isActive: under("/credentials"),
+          isActive: under("/secrets"),
           visible: canViewSecrets === true,
         },
         {

@@ -183,10 +183,10 @@ function CommandPaletteContent({ onClose }: { onClose: () => void }) {
           visible: can("variable:read"),
         },
         {
-          title: "Credentials",
-          href: `${basePath}/credentials`,
+          title: "Secrets",
+          href: `${basePath}/secrets`,
           icon: KeyRound,
-          keywords: ["secrets"],
+          keywords: ["credentials"],
           visible: can("secret:read"),
         },
         {

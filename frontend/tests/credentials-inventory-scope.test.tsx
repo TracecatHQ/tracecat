@@ -114,9 +114,11 @@ it("lists built-in credentials too by default", () => {
   expect(screen.getByText("shodan")).toBeInTheDocument()
 })
 
-it("lists only user-created credentials with the custom scope", () => {
+it("lists only user-created secrets with the custom scope", () => {
   render(<WorkspaceCredentialsInventory scope="custom" />)
 
+  expect(screen.getByPlaceholderText("Search secrets...")).toBeInTheDocument()
+  expect(screen.getByText("1 secret")).toBeInTheDocument()
   expect(screen.getByText("internal_api")).toBeInTheDocument()
   // Built-in credentials, connected or not, live under Integrations.
   expect(screen.queryByText("slack")).not.toBeInTheDocument()

@@ -714,7 +714,7 @@ function PullPreview({
           <span>
             Secret stores: {linkedStoreCount} of{" "}
             {storeMappingRequirements.length} linked. Unlinked secrets import
-            without a store and can be linked later in Credentials.
+            without a store and can be linked later in Secrets.
           </span>
           <button
             type="button"

@@ -1859,15 +1859,15 @@ function MembersActions() {
   return <AddWorkspaceMember workspace={workspace} />
 }
 
-function CredentialsActions() {
+function SecretsActions() {
   const [dialogOpen, setDialogOpen] = useState(false)
   const canCreateSecrets = useScopeCheck("secret:create")
 
   return (
     <>
       <WorkspaceResourceSyncActions
-        label="credential metadata"
-        branchSlug="credentials"
+        label="secret metadata"
+        branchSlug="secrets"
         resources={["secret_metadata"]}
       />
       {canCreateSecrets === true && (
@@ -1879,7 +1879,7 @@ function CredentialsActions() {
             onClick={() => setDialogOpen(true)}
           >
             <Plus className="mr-1 h-3.5 w-3.5" />
-            Create credential
+            Create secret
           </Button>
           <CreateCredentialDialog
             open={dialogOpen}
@@ -2613,11 +2613,11 @@ function getPageConfig(
     }
   }
 
-  if (pagePath.startsWith("/credentials")) {
+  if (pagePath.startsWith("/secrets")) {
     return {
-      title: "Credentials",
-      documentTitle: formatDocumentTitle("Workspace", "Credentials"),
-      actions: <CredentialsActions />,
+      title: "Secrets",
+      documentTitle: formatDocumentTitle("Workspace", "Secrets"),
+      actions: <SecretsActions />,
     }
   }
 

@@ -248,16 +248,16 @@ export function WorkspaceCredentialsInventory({
     environmentFilter !== "all" ||
     secretTypeFilter !== "all"
 
-  let emptyMessage = "No credentials found matching your criteria."
+  let emptyMessage = "No secrets found matching your criteria."
   if (scope === "custom" && allSecrets.length === 0) {
     emptyMessage =
-      "No credentials yet. Create one to store your own keys and tokens."
+      "No secrets yet. Create one to store your own keys and tokens."
   } else if (
     scope === "custom" &&
     credentialGroups.every((g) => g.isPrebuilt)
   ) {
     emptyMessage =
-      "No credentials yet. Built-in tool credentials are under Integrations."
+      "No secrets yet. Built-in tool credentials are under Integrations."
   }
 
   if (secretDefinitionsIsLoading || secretsIsLoading) {
@@ -271,7 +271,7 @@ export function WorkspaceCredentialsInventory({
         message={
           secretDefinitionsError?.message ||
           secretsError?.message ||
-          "Error loading credentials."
+          "Error loading secrets."
         }
       />
     )
@@ -294,14 +294,12 @@ export function WorkspaceCredentialsInventory({
                   actions={
                     <span className="text-xs text-muted-foreground">
                       {filteredGroups.length}{" "}
-                      {filteredGroups.length === 1
-                        ? "credential"
-                        : "credentials"}
+                      {filteredGroups.length === 1 ? "secret" : "secrets"}
                     </span>
                   }
                 >
                   <ListHeaderSearch
-                    placeholder="Search credentials..."
+                    placeholder="Search secrets..."
                     value={searchQuery}
                     onChange={(event) => setSearchQuery(event.target.value)}
                   />
@@ -405,7 +403,7 @@ export function WorkspaceCredentialsInventory({
                                   label={
                                     credentialSecretTypeLabels[
                                       group.secretType
-                                    ] ?? "Credential"
+                                    ] ?? "Secret"
                                   }
                                   environments={group.environments}
                                   isConnected={group.isConnected}
@@ -430,7 +428,7 @@ export function WorkspaceCredentialsInventory({
                                   label={
                                     credentialSecretTypeLabels[
                                       group.secretType
-                                    ] ?? "Credential"
+                                    ] ?? "Secret"
                                   }
                                   environments={group.environments}
                                   isConnected={group.isConnected}

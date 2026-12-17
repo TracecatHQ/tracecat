@@ -1182,7 +1182,7 @@ describe("GitSyncView connected", () => {
     // Optional: no dialog, no block, and pulling is already allowed.
     expect(
       await screen.findByText(
-        "Secret stores: 0 of 1 linked. Unlinked secrets import without a store and can be linked later in Credentials."
+        "Secret stores: 0 of 1 linked. Unlinked secrets import without a store and can be linked later in Secrets."
       )
     ).toBeInTheDocument()
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
