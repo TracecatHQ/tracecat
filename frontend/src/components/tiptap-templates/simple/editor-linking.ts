@@ -7,6 +7,19 @@ function createMarkedWithoutBareUrls(): typeof marked {
       url() {
         return undefined
       },
+      inlineText(src) {
+        const token = this.lexer.state.inLink
+          ? undefined
+          : marked.Tokenizer.prototype.url.call(this, src)
+        if (!token) {
+          return false
+        }
+        return {
+          type: "text",
+          raw: token.raw,
+          text: token.raw.replace(/\\([\\`*_[\]~])/g, "$1"),
+        }
+      },
     },
   })
 

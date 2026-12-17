@@ -68,6 +68,17 @@ test("keeps a pasted URL as plain text", () => {
   expect(editor.view.dom.querySelector("a")).toBeNull()
 })
 
+test("preserves underscores in a bare URL across loading and saving Markdown", () => {
+  const url = "https://indicator.example/_health_/status"
+  const editor = createEditor(`Indicator: ${url}`)
+  const reloadedEditor = createEditor(editor.getMarkdown())
+
+  for (const instance of [editor, reloadedEditor]) {
+    expect(instance.view.dom.textContent).toBe(`Indicator: ${url}`)
+    expect(instance.view.dom.querySelector("a, em")).toBeNull()
+  }
+})
+
 test("loads bare URLs as text while preserving explicit links and GFM", () => {
   const editor = createEditor(
     `Indicator: ${URL}\n\n[safe](https://docs.example)\n\n| Head |\n| --- |\n| Cell |\n\n- [x] task`
