@@ -16,9 +16,11 @@ from tracecat.agent.federation.exchange import (
     ANTHROPIC_AUDIENCE,
     AZURE_AUDIENCE,
     OPENAI_AUDIENCE,
+    OPENROUTER_AUDIENCE,
     exchange_anthropic,
     exchange_azure,
     exchange_openai,
+    exchange_openrouter,
 )
 from tracecat.agent.federation.issuer import mint_assertion
 from tracecat.agent.federation.schemas import FederatedCredentialsResponse
@@ -28,7 +30,9 @@ from tracecat.agent.federation.types import (
     ExchangedToken,
     FederationSettings,
     OpenAIFederation,
+    OpenRouterFederation,
 )
+from tracecat.agent.gateway_providers import parse_passthrough_flag
 from tracecat.agent.schemas import JwksPasteFormat, ProviderAuthMethod
 from tracecat.concurrency import KeyedSingleFlight
 from tracecat.identifiers import OrganizationID
@@ -170,6 +174,7 @@ type AnyFederatedProviderSpec = (
     FederatedProviderSpec[OpenAIFederation]
     | FederatedProviderSpec[AnthropicFederation]
     | FederatedProviderSpec[AzureFederation]
+    | FederatedProviderSpec[OpenRouterFederation]
 )
 
 
@@ -193,6 +198,18 @@ def _parse_azure(credentials: Mapping[str, str]) -> AzureFederation:
     return AzureFederation(
         tenant_id=credentials["AZURE_TENANT_ID"],
         client_id=credentials["AZURE_CLIENT_ID"],
+    )
+
+
+def _parse_openrouter(credentials: Mapping[str, str]) -> OpenRouterFederation:
+    # Passthrough calls skip the gateway, which is where the token is exchanged.
+    if parse_passthrough_flag(credentials.get("OPENROUTER_PASSTHROUGH")):
+        raise ProviderFederationSettingsError(
+            "OpenRouter workload identity cannot be combined with passthrough.",
+            field="OPENROUTER_PASSTHROUGH",
+        )
+    return OpenRouterFederation(
+        federation_policy_id=credentials["OPENROUTER_FEDERATION_POLICY_ID"],
     )
 
 
@@ -242,6 +259,20 @@ FEDERATED_PROVIDERS: dict[str, AnyFederatedProviderSpec] = {
     ),
     "azure_openai": _AZURE_SPEC,
     "azure_ai": _AZURE_SPEC,
+    "openrouter": FederatedProviderSpec(
+        required_fields=("OPENROUTER_FEDERATION_POLICY_ID",),
+        static_fields=("OPENROUTER_API_KEY",),
+        audience=OPENROUTER_AUDIENCE,
+        token_field="OPENROUTER_API_KEY",
+        parse_settings=_parse_openrouter,
+        exchange=exchange_openrouter,
+        jwks_paste_format="document",
+        registration_hint=(
+            "Available on OpenRouter Business and Enterprise plans. In OpenRouter, "
+            "open Settings › Workload identity, add this issuer, then a policy that "
+            "matches the subject and audience and acts as an inference API key."
+        ),
+    ),
 }
 
 

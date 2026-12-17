@@ -1632,6 +1632,7 @@ export type AgentProviderKeyUpdate = {
 export type AgentProviderKeyWorkloadIdentityRead = {
   issuer_url: string
   subject: string
+  audience: string
 }
 
 /**

@@ -48,6 +48,7 @@ class AgentProviderKeyWorkloadIdentityRead(BaseModel):
 
     issuer_url: str
     subject: str
+    audience: str
 
 
 class AgentProviderKeyRead(BaseModel):

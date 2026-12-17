@@ -5919,9 +5919,13 @@ export const $AgentProviderKeyWorkloadIdentityRead = {
       type: "string",
       title: "Subject",
     },
+    audience: {
+      type: "string",
+      title: "Audience",
+    },
   },
   type: "object",
-  required: ["issuer_url", "subject"],
+  required: ["issuer_url", "subject", "audience"],
   title: "AgentProviderKeyWorkloadIdentityRead",
   description:
     "What the provider's trust rule for a workload identity key must match.",
