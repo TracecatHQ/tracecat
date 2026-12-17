@@ -253,6 +253,9 @@ class SandboxAgentConfig(BaseModel):
     catalog_id: uuid.UUID | None = None
     base_url: str | None = None
     passthrough: bool = False
+    # Off the wire when None: the release before named keys drops only a set key.
+    preset_id: uuid.UUID | None = Field(default=None, exclude_if=lambda v: v is None)
+    """Preset whose bound provider key this agent's direct route uses."""
     # Set by the executor from the catalog row; unset in activity input.
     max_input_tokens: int | None = Field(default=None)
     """Context window of the model in tokens, when its catalog row has one."""
@@ -314,6 +317,7 @@ class SandboxAgentConfig(BaseModel):
                 "catalog_id": config.catalog_id,
                 "base_url": config.base_url,
                 "passthrough": config.passthrough,
+                "preset_id": config.preset_id,
                 "instructions": config.instructions,
                 "tool_approvals": config.tool_approvals,
                 "mcp_servers": config.mcp_servers,

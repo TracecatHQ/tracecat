@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from dataclasses import replace
 from datetime import timedelta
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, Mock, call, patch
 from uuid import UUID, uuid4
 
 import pytest
@@ -56,7 +56,13 @@ from tracecat.agent.control.schemas import (
 )
 from tracecat.agent.mcp.stdio_probe_types import StdioMCPProbeResult
 from tracecat.agent.mcp.stdio_runner import StdioMCPServer
+from tracecat.agent.preset.service import AgentPresetService
+from tracecat.agent.provider.types import (
+    ProviderCredentialSource,
+    ResolvedProviderCredentials,
+)
 from tracecat.agent.references.prompts import ARTIFACT_MENTION_PROMPT
+from tracecat.agent.service import AgentManagementService
 from tracecat.agent.session.activities import (
     CreateSessionInput,
     create_session_activity,
@@ -1701,6 +1707,78 @@ async def test_builtin_fork_copies_snapshot_without_mutating_parent():
     assert fork.work_dir_snapshot is not None
     fork.work_dir_snapshot["files"]["example.txt"] = "changed"
     assert ctx.session.work_dir_snapshot == {"files": {"example.txt": "original"}}
+
+
+@pytest.mark.anyio
+async def test_forked_reviewer_config_names_no_preset_on_either_runtime(
+    provider_credentials: AsyncMock,
+):
+    """A fork resolves like a no-preset run; its preset's unconfigured row is dropped."""
+    ctx = context()
+    source_preset_id = uuid4()
+    source = AgentSession(
+        id=uuid4(),
+        workspace_id=ctx.role.workspace_id,
+        title="Source",
+        entity_type=AgentSessionEntity.WORKFLOW.value,
+        entity_id=uuid4(),
+        agent_preset_id=source_preset_id,
+        backend_id="external",
+        harness_type="claude_code",
+    )
+    fork = AgentSession(
+        id=uuid4(),
+        workspace_id=ctx.role.workspace_id,
+        title="Source (continued)",
+        entity_type=AgentSessionEntity.WORKFLOW.value,
+        entity_id=source.entity_id,
+        agent_preset_id=None,
+        forked_from_session_id=source.id,
+        backend_id="external",
+        harness_type="claude_code",
+    )
+    catalog_id = uuid4()
+    preset_config = AgentConfig(
+        model_name="gpt-5",
+        model_provider="openai",
+        catalog_id=catalog_id,
+        preset_id=source_preset_id,
+    )
+    # Resolution drops a preset run's unconfigured row.
+    provider_credentials.return_value = ResolvedProviderCredentials(
+        source=ProviderCredentialSource.WORKSPACE_KEY,
+        provider="openai",
+        values={"OPENAI_API_KEY": "synthetic"},
+    )
+
+    service = AgentSessionService(ctx.db, ctx.role)
+    with (
+        patch.object(service, "get_session", AsyncMock(return_value=source)),
+        patch.object(
+            AgentPresetService,
+            "resolve_agent_preset_config",
+            AsyncMock(return_value=preset_config),
+        ),
+        patch.object(
+            AgentManagementService,
+            "with_preset_config",
+            Mock(side_effect=AssertionError("The fork never resolves preset keys")),
+        ),
+    ):
+        async with service._build_agent_config(fork) as config:
+            fork_config = config
+    snapshot = workflow_context(replace(ctx, session=fork, config=fork_config))
+    builtin_args = await DefaultBackend().build_workflow_args(snapshot)
+
+    assert (fork_config.preset_id, fork_config.catalog_id) == (None, None)
+    assert provider_credentials.await_args_list == [
+        call("openai", preset_id=None, catalog_id=catalog_id, preset_run=True)
+    ]
+    # The Pi runtime mints from the turn's preset; the built-in runtime from its input.
+    assert snapshot.agent_preset_id is None
+    assert builtin_args.agent_preset_id is None
+    assert builtin_args.agent_args.config is not None
+    assert builtin_args.agent_args.config.preset_id is None
 
 
 @pytest.mark.anyio

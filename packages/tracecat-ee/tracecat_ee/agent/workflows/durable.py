@@ -837,19 +837,24 @@ class DurableAgentWorkflow:
     def _config_source(
         self, args: AgentWorkflowArgs
     ) -> AgentPresetRef | AgentConfigPayload:
-        if args.agent_args.preset_slug:
+        if args.preset_run:
             if args.agent_preset_version_id is not None:
                 return AgentPresetRef(preset_version_id=args.agent_preset_version_id)
             return AgentPresetRef(
                 preset_slug=args.agent_args.preset_slug,
                 preset_version=args.agent_args.preset_version,
             )
-        if args.agent_args.config is not None:
-            return agent_config_to_payload(args.agent_args.config)
-        raise_application_error_from_classification(invalid_agent_configuration())
+        if (config := args.agent_args.config) is None:
+            raise_application_error_from_classification(invalid_agent_configuration())
+        payload = agent_config_to_payload(config)
+        if payload.preset_id is None:
+            # Legacy: inline configs built before named keys lack the preset id.
+            payload = payload.model_copy(update={"preset_id": args.agent_preset_id})
+        return payload
 
     async def _resolve_config(
-        self, source: AgentPresetRef | AgentConfigPayload
+        self,
+        source: AgentPresetRef | AgentConfigPayload,
     ) -> AgentConfig:
         if workflow.patched(DurableAgentWorkflowPatch.RESOLVE_AGENT_CONFIG):
             # Local: runs on this worker, so a rolling deploy never misses it.
@@ -2303,6 +2308,7 @@ class DurableAgentWorkflow:
             catalog_id=cfg.catalog_id,
             base_url=cfg.base_url,
             model_settings=cfg.model_settings,
+            preset_id=cfg.preset_id,
             routes=routes,
             usage=self._llm_usage_claim,
             ttl_seconds=ttl_seconds,

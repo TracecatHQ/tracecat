@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import gzip
 import ssl
 import subprocess
@@ -12,7 +13,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from typing import Any, Literal, cast
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import httpcore
 import httpx
@@ -26,6 +27,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
     InMemorySpanExporter,
 )
 from opentelemetry.trace import SpanKind, StatusCode
+from sqlalchemy.ext.asyncio import AsyncSession
 from tenacity import AsyncRetrying, RetryCallState
 
 from tracecat import config as app_config
@@ -37,10 +39,12 @@ from tracecat.agent.diagnostics import (
     LLMErrorDiagnostics,
     ProviderConfiguration,
 )
+from tracecat.agent.gateway_providers import GATEWAY_PROVIDER_SPECS
 from tracecat.agent.llm_routing import get_litellm_route_model
 from tracecat.agent.observability import LLMGatewayLoadTracker
 from tracecat.agent.preset.types import AgentPresetVersionRef
-from tracecat.agent.sandbox import llm_proxy
+from tracecat.agent.provider_key.resolution import provider_credentials_role
+from tracecat.agent.sandbox import llm_proxy, llm_routing
 from tracecat.agent.sandbox.llm_proxy import (
     LLMProxyError,
     LLMRoute,
@@ -64,6 +68,11 @@ from tracecat.agent.usage.types import (
     LLMCallTarget,
     LLMUsageAttribution,
     LLMUsageClaim,
+)
+from tracecat.auth.types import Role
+from tracecat.exceptions import (
+    AgentProviderCredentialsNotConfiguredError,
+    AgentProviderCredentialsNotFoundError,
 )
 from tracecat.observability.otel import (
     get_platform_tracing,
@@ -4603,6 +4612,130 @@ def _attribution_fallback_points(
     ]
 
 
+def _patch_credentials(
+    monkeypatch: pytest.MonkeyPatch, provider_credentials: AsyncMock
+) -> list[tuple[uuid.UUID | None, uuid.UUID | None]]:
+    """Resolve each route to a key and endpoint named after its preset."""
+    requests: list[tuple[uuid.UUID | None, uuid.UUID | None]] = []
+
+    async def resolve(
+        provider: str,
+        *,
+        preset_id: uuid.UUID | None,
+        catalog_id: uuid.UUID | None,
+        **_: object,
+    ) -> dict[str, str]:
+        requests.append((catalog_id, preset_id))
+        spec = GATEWAY_PROVIDER_SPECS[provider]
+        return {
+            spec.api_key_key: f"sk-{preset_id}",
+            spec.base_url_key: f"https://{preset_id}.example.com/v1",
+            spec.passthrough_key: "true",
+        }
+
+    @contextlib.asynccontextmanager
+    async def with_session(_role: Role) -> AsyncIterator[Any]:
+        yield SimpleNamespace(session=None, role=None)
+
+    monkeypatch.setattr(
+        llm_routing.AgentManagementService, "with_session", with_session
+    )
+    provider_credentials.side_effect = resolve
+    return requests
+
+
+def _direct_route_config(
+    provider: str, catalog_id: uuid.UUID | None, preset_id: uuid.UUID | None = None
+) -> SandboxAgentConfig:
+    return SandboxAgentConfig(
+        model_name="synthetic-root",
+        model_provider=provider,
+        catalog_id=catalog_id,
+        base_url="https://stale.example.com/v1",
+        passthrough=True,
+        preset_id=preset_id,
+    )
+
+
+_EXECUTOR_ROLE = Role(type="service", service_id="tracecat-agent-executor")
+
+
+@pytest.mark.anyio
+async def test_materialize_resolves_each_route_key_and_endpoint_for_its_preset(
+    provider_credentials: AsyncMock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root_catalog_id, child_catalog_id = uuid.uuid4(), uuid.uuid4()
+    root_preset_id, child_preset_id = uuid.uuid4(), uuid.uuid4()
+    subagents = [
+        SandboxSubagentConfig(
+            alias="synthetic-child",
+            description="Synthetic child",
+            prompt="Synthetic prompt",
+            model_route="synthetic-child-route",
+            config=_direct_route_config("litellm", child_catalog_id, child_preset_id),
+            mcp_auth_token="synthetic-token",
+        )
+    ]
+    requests = _patch_credentials(monkeypatch, provider_credentials)
+
+    plan = await materialize_routing_plan(
+        build_llm_routing_plan(
+            _direct_route_config("litellm", root_catalog_id, root_preset_id), subagents
+        ),
+        _EXECUTOR_ROLE,
+    )
+
+    assert sorted(requests, key=str) == sorted(
+        [(root_catalog_id, root_preset_id), (child_catalog_id, child_preset_id)],
+        key=str,
+    )
+    # A key rebound mid-run is sent only to its own endpoint.
+    for route_key, preset_id in (
+        ("synthetic-root", root_preset_id),
+        ("synthetic-child-route", child_preset_id),
+    ):
+        route = plan.direct_routes[route_key]
+        assert (route.base_url, route.authorization) == (
+            f"https://{preset_id}.example.com",
+            f"Bearer sk-{preset_id}",
+        )
+
+
+@pytest.mark.anyio
+async def test_materialize_sends_the_custom_provider_current_model_name(
+    monkeypatch: pytest.MonkeyPatch, provider_credentials: AsyncMock
+) -> None:
+    """A custom provider secret renaming its model applies on the next turn."""
+    provider_credentials.return_value = {
+        "CUSTOM_MODEL_PROVIDER_BASE_URL": "https://current.example.com/v1",
+        "CUSTOM_MODEL_PROVIDER_MODEL_NAME": "current-model",
+        "CUSTOM_MODEL_PROVIDER_PASSTHROUGH": "true",
+    }
+
+    @contextlib.asynccontextmanager
+    async def with_session(_role: Role) -> AsyncIterator[Any]:
+        yield SimpleNamespace(session=None, role=None)
+
+    monkeypatch.setattr(
+        llm_routing.AgentManagementService, "with_session", with_session
+    )
+    plan = build_llm_routing_plan(
+        _direct_route_config("custom-model-provider", None), []
+    )
+    plan.direct_routes["synthetic-root"] = replace(
+        plan.direct_routes["synthetic-root"], upstream_model_name="stale-model"
+    )
+
+    materialized = await materialize_routing_plan(plan, _EXECUTOR_ROLE)
+
+    route = materialized.direct_routes["synthetic-root"]
+    assert (route.base_url, route.upstream_model_name) == (
+        "https://current.example.com",
+        "current-model",
+    )
+
+
 @pytest.mark.anyio
 @pytest.mark.parametrize(
     ("authorization", "expected_attribution", "expected_preset", "expected_reason"),
@@ -4825,3 +4958,25 @@ async def test_forward_request_restates_reasoning_level_except_on_side_requests(
 
     [payload] = received
     assert {key: payload.get(key) for key in expected} == expected
+
+
+@pytest.mark.anyio
+async def test_direct_route_without_credentials_raises_instead_of_sending_no_key(
+    provider_credentials: AsyncMock,
+) -> None:
+    """A direct route with no catalog row and no key fails before any call is sent."""
+    resolve = provider_credentials
+    resolve.side_effect = AgentProviderCredentialsNotConfiguredError(
+        "No openai credentials"
+    )
+    route = LLMRoute(base_url="https://api.openai.com", model_provider="openai")
+
+    with pytest.raises(AgentProviderCredentialsNotFoundError):
+        await route.resolve_upstream(
+            Mock(spec=AsyncSession),
+            role=provider_credentials_role(
+                workspace_id=uuid.uuid4(), organization_id=uuid.uuid4()
+            ),
+        )
+    assert resolve.await_args is not None
+    assert resolve.await_args.kwargs["catalog_id"] is None

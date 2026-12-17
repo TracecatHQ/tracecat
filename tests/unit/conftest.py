@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import uuid
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from sqlalchemy import delete
+from sqlalchemy import delete, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from temporalio.api.workflowservice.v1 import StartWorkflowExecutionResponse
 from temporalio.client import Client
@@ -27,6 +28,12 @@ from tracecat.cases.durations.conversion import (
 )
 from tracecat.content_pack.manifest import load_manifest
 from tracecat.db.models import PlatformSetting, ServiceAccount, User, Workspace
+from tracecat.db.tenant_rls import (
+    enable_org_optional_workspace_table_rls,
+    enable_org_table_rls,
+    enable_workspace_special_rls,
+    enable_workspace_table_rls,
+)
 from tracecat.dsl._converter import get_data_converter
 from tracecat.storage import blob
 from tracecat.workflow.executions.service import WorkflowExecutionsService
@@ -198,3 +205,33 @@ async def upstream_requests(
 
     async with capture_upstream_requests(monkeypatch) as sent:
         yield sent
+
+
+@pytest.fixture
+async def enforced_db_role(
+    session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> str:
+    """Install the provider key policies, enforce RLS, and return a role they apply to."""
+    scripts = (
+        enable_workspace_special_rls(),
+        enable_workspace_table_rls("agent_preset"),
+        enable_org_table_rls("agent_provider_key"),
+        enable_org_optional_workspace_table_rls("agent_provider_key_binding"),
+    )
+    # Seeding left deferred FK checks queued; ALTER TABLE refuses to run past them.
+    await session.execute(text("SET CONSTRAINTS ALL IMMEDIATE"))
+    for script in scripts:
+        for statement in filter(str.strip, script.split(";")):
+            await session.execute(text(statement))
+    db_role = f"rls_provider_key_{uuid.uuid4().hex[:12]}"
+    await session.execute(text(f'CREATE ROLE "{db_role}" NOSUPERUSER NOBYPASSRLS'))
+    await session.execute(text(f'GRANT USAGE ON SCHEMA public TO "{db_role}"'))
+    await session.execute(
+        text(f'GRANT ALL ON ALL TABLES IN SCHEMA public TO "{db_role}"')
+    )
+    await session.execute(
+        text(f'GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO "{db_role}"')
+    )
+    await session.flush()
+    monkeypatch.setattr(config, "TRACECAT__RLS_MODE", config.RLSMode.ENFORCE)
+    return db_role

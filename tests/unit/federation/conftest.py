@@ -18,6 +18,10 @@ from tests.unit.test_agent_management_service import (
 )
 from tracecat.agent.federation import credentials, issuer, keys
 from tracecat.agent.federation.types import OpenAIFederation
+from tracecat.agent.provider.types import (
+    ProviderCredentialSource,
+    ResolvedProviderCredentials,
+)
 from tracecat.auth.types import InternalServiceID, Role
 from tracecat.concurrency import KeyedSingleFlight
 
@@ -28,6 +32,19 @@ OPENAI_FEDERATED: dict[str, str] = {
     "OPENAI_IDENTITY_PROVIDER_ID": "idp_1",
     "OPENAI_SERVICE_ACCOUNT_ID": "sa_1",
 }
+
+
+def resolved_credentials(
+    provider: str, values: dict[str, str]
+) -> ResolvedProviderCredentials:
+    """Org default credentials for a provider, as resolution returns them."""
+    return ResolvedProviderCredentials(
+        source=ProviderCredentialSource.ORG_DEFAULT,
+        provider=provider,
+        values=dict(values),
+    )
+
+
 OPENAI_SETTINGS = OpenAIFederation(
     identity_provider_id="idp_1", service_account_id="sa_1"
 )

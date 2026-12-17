@@ -64,6 +64,7 @@ async def test_gateway_client_returns_exchanged_fields_and_expires_in(
     assert orjson.loads(request.content) == {
         "provider": "openai",
         "catalog_id": str(catalog_id),
+        "preset_id": None,
     }
 
 

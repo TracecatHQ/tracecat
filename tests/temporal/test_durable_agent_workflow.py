@@ -114,7 +114,7 @@ from tracecat.agent.subagents import (
     ResolvedAgentsConfig,
     ResolvedAttachedSubagentRef,
 )
-from tracecat.agent.tokens import UserMCPServerClaim
+from tracecat.agent.tokens import UserMCPServerClaim, verify_llm_token
 from tracecat.agent.types import AgentConfig, ToolApproved, ToolDenied
 from tracecat.agent.workflow_config import agent_config_to_payload
 from tracecat.agent.workflow_schemas import AgentConfigPayload
@@ -854,6 +854,80 @@ async def test_agent_workflow_runs_preset_through_the_resolve_step(
     assert sources[0].source.preset_slug == "analyst"
     assert len(executor_inputs) == 1
     assert executor_inputs[0].config.model_name == "gpt-5.6-sol"
+
+
+@pytest.mark.anyio
+@pytest.mark.integration
+@pytest.mark.parametrize("recorded", ["payload", "main", "named-keys-draft"])
+async def test_agent_workflow_token_names_the_preset_prep_checked_and_replays(
+    temporal_client: Client,
+    agent_worker_factory,
+    agent_workflow_args: AgentWorkflowArgs,
+    mock_session_id: uuid.UUID,
+    recorded: str,
+) -> None:
+    """The token carries the payload's preset; older prep result shapes still replay."""
+    queue = f"test-agent-prep-preset-{mock_session_id}"
+    session_preset_id = uuid.uuid4()
+    executor_inputs: list[AgentExecutorInput] = []
+    preset_args = agent_workflow_args.model_copy(
+        update={
+            "agent_args": agent_workflow_args.agent_args.model_copy(
+                update={"preset_slug": "analyst", "config": None}
+            ),
+            "agent_preset_id": session_preset_id,
+        }
+    )
+
+    names_preset = recorded == "payload"
+
+    @activity.defn(name="prepare_agent_run_activity")
+    async def prepare_agent_run(input: PrepareAgentRunActivityInput) -> dict[str, Any]:
+        assert isinstance(input.source, AgentPresetRef)
+        result = PrepareAgentRunResult(
+            config=AgentConfigPayload(
+                model_name="gpt-5.6-sol",
+                model_provider="openai",
+                retries=3,
+                preset_id=session_preset_id if names_preset else None,
+            ),
+            session=LoadSessionResult(found=False),
+        ).model_dump(mode="json", exclude_none=not names_preset)
+        if recorded == "named-keys-draft":
+            # An earlier draft put the preset beside the payload, not in it.
+            result["preset_id"] = str(session_preset_id)
+        return result
+
+    def mock_executor(
+        call_count: int, input: AgentExecutorInput
+    ) -> AgentExecutorResult:
+        del call_count
+        executor_inputs.append(input)
+        return AgentExecutorResult(success=True)
+
+    async with agent_worker_factory(
+        temporal_client,
+        task_queue=queue,
+        custom_activities=[
+            *create_activities_with_mock_executor(mock_executor),
+            prepare_agent_run,
+        ],
+    ):
+        handle = await temporal_client.start_workflow(
+            DurableAgentWorkflow.run,
+            preset_args,
+            id=AgentWorkflowID(mock_session_id),
+            task_queue=queue,
+            retry_policy=RETRY_POLICIES["workflow:fail_fast"],
+            execution_timeout=timedelta(seconds=30),
+        )
+        await handle.result()
+        history = await handle.fetch_history()
+
+    claims = verify_llm_token(executor_inputs[0].llm_gateway_auth_token)
+    # Older prep results name no preset; their runs resolve the workspace key.
+    assert claims.preset_id == (session_preset_id if names_preset else None)
+    await replay_durable_agent_workflow_history(temporal_client, history)
 
 
 @pytest.mark.anyio
@@ -1910,6 +1984,7 @@ async def test_agent_workflow_routes_approved_tools_to_executor_and_reconciles_h
     test_user: User,
     monkeypatch: pytest.MonkeyPatch,
     threadpool,
+    provider_credentials: AsyncMock,
 ) -> None:
     del test_user
     agent_queue = f"test-agent-queue-{mock_session_id}"
@@ -1919,6 +1994,7 @@ async def test_agent_workflow_routes_approved_tools_to_executor_and_reconciles_h
     monkeypatch.setattr(config, "TRACECAT__AGENT_QUEUE", agent_queue)
     monkeypatch.setattr(config, "TRACECAT__AGENT_EXECUTOR_QUEUE", agent_executor_queue)
     monkeypatch.setattr(config, "TRACECAT__EXECUTOR_QUEUE", executor_queue)
+    provider_credentials.return_value = {"ANTHROPIC_API_KEY": "test-key"}
 
     approval_request_recorded = asyncio.Event()
     approval_done_emitted = asyncio.Event()

@@ -136,8 +136,24 @@ class AgentProviderCredentialsNotFoundError(TracecatNotFoundError):
     """Raised when an agent's model provider has no configured credentials."""
 
 
+class AgentProviderCredentialsNotConfiguredError(AgentProviderCredentialsNotFoundError):
+    """Raised when no source configures a provider's credentials for the run."""
+
+
+class AgentCatalogRowNotFoundError(AgentProviderCredentialsNotConfiguredError):
+    """Raised when a run's catalog row does not exist for its organization."""
+
+
+class AgentProviderKeyRequiredError(AgentProviderCredentialsNotFoundError):
+    """Raised when a binding without a key blocks the default credentials."""
+
+
 class PresetDefaultModelUnavailableError(TracecatValidationError):
     """Raised when a preset inherits the default model but none is usable."""
+
+
+class AgentProviderCredentialsWorkspaceRequiredError(TracecatAuthorizationError):
+    """Raised when provider credentials are resolved for a role without a workspace."""
 
 
 class WorkflowAliasResolutionError(TracecatNotFoundError):
