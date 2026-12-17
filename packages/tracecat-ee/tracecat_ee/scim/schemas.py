@@ -180,10 +180,11 @@ class ScimSchema(StrEnum):
 
 SCIM_CONTENT_TYPE = "application/scim+json"
 
-# Mirror the stored columns: external_user.external_id, external_group.external_id
-# and external_group.display_name are all String(255).
+# Mirror the stored columns: external_user.external_id, external_group.external_id,
+# external_group.display_name, user.first_name, and user.last_name are all String(255).
 EXTERNAL_ID_MAX_LENGTH = 255
 DISPLAY_NAME_MAX_LENGTH = 255
+USER_NAME_PART_MAX_LENGTH = 255
 # userName is stored as the account email, whose column is RFC 5321 sized.
 USER_NAME_MAX_LENGTH = 320
 
@@ -201,8 +202,18 @@ class ScimModel(BaseModel):
 class ScimName(ScimModel):
     """A user's name components as pushed by the provider."""
 
-    given_name: str | None = Field(default=None, alias="givenName")
-    family_name: str | None = Field(default=None, alias="familyName")
+    given_name: str | None = Field(
+        default=None,
+        alias="givenName",
+        serialization_alias="givenName",
+        max_length=USER_NAME_PART_MAX_LENGTH,
+    )
+    family_name: str | None = Field(
+        default=None,
+        alias="familyName",
+        serialization_alias="familyName",
+        max_length=USER_NAME_PART_MAX_LENGTH,
+    )
     formatted: str | None = Field(default=None)
 
 
@@ -226,9 +237,9 @@ class ScimMeta(ScimModel):
 class ScimUserRequest(ScimModel):
     """An inbound User resource on POST or PUT.
 
-    ``userName`` is the only attribute Tracecat stores as identity; the display
-    and name attributes are accepted so providers do not see a validation
-    failure, but nothing here maps onto a Tracecat column.
+    ``userName`` maps to ``User.email``. ``name.givenName`` and
+    ``name.familyName`` (falling back to ``name.formatted`` or ``displayName``)
+    map to ``User.first_name`` and ``User.last_name``.
     """
 
     schemas: list[str] = Field(default_factory=lambda: [ScimSchema.USER])  # ty: ignore[invalid-assignment]

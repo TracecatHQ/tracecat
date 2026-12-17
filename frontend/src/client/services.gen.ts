@@ -15476,7 +15476,7 @@ export const scimGetUser = (
 
 /**
  * Replace User
- * Replace the login, provider identifier, and active state of a user.
+ * Replace the login, profile names, provider identifier, and active state of a user.
  * @param data The data for the request.
  * @param data.resourceId
  * @param data.requestBody
@@ -15502,7 +15502,7 @@ export const scimReplaceUser = (
 
 /**
  * Patch User
- * Apply a PatchOp to the login, the provider identifier, or ``active``.
+ * Apply a PatchOp to the login, profile names, provider identifier, or ``active``.
  * @param data The data for the request.
  * @param data.resourceId
  * @param data.requestBody

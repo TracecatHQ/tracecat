@@ -1362,8 +1362,9 @@ async def test_user_rename_updates_the_account_email(
 
 
 @pytest.mark.anyio
-async def test_user_patch_updates_external_id_and_ignores_profile_fields(
+async def test_user_patch_updates_external_id_and_profile_fields(
     client: httpx.AsyncClient,
+    session: AsyncSession,
 ) -> None:
     """Providers reconcile identifiers and profile attributes through PATCH."""
     created = await _post_user(
@@ -1383,7 +1384,18 @@ async def test_user_patch_updates_external_id_and_ignores_profile_fields(
     )
 
     assert response.status_code == status.HTTP_200_OK
-    assert response.json()["externalId"] == "idp-after"
+    body = response.json()
+    assert body["externalId"] == "idp-after"
+    assert body["name"]["givenName"] == "Jane"
+    assert body["displayName"] == "Jane"
+    user_id = await session.scalar(
+        select(ExternalUser.user_id).where(ExternalUser.id == uuid.UUID(resource_id))
+    )
+    assert user_id is not None
+    user = await session.get(User, user_id)
+    assert user is not None
+    assert user.first_name == "Jane"
+    assert user.last_name is None
 
 
 @pytest.mark.anyio
@@ -1755,3 +1767,344 @@ async def test_user_update_accepts_unchanged_username_case_insensitively(
     )
     assert response.status_code == 200
     assert response.json()["userName"] == email
+
+
+@pytest.mark.anyio
+async def test_post_user_persists_structured_name_and_returns_it(
+    client: httpx.AsyncClient, session: AsyncSession
+) -> None:
+    """POST maps name.givenName/familyName onto User and renders them back."""
+    email = f"ada-{uuid.uuid4().hex[:8]}@tracecat.com"
+    created = await _post_user(
+        client,
+        email,
+        name={"givenName": "Ada", "familyName": "Lovelace"},
+        displayName="Lovelace, Ada",
+    )
+    assert created.status_code == status.HTTP_201_CREATED
+    body = created.json()
+    assert body["name"] == {
+        "givenName": "Ada",
+        "familyName": "Lovelace",
+        "formatted": "Ada Lovelace",
+    }
+    assert body["displayName"] == "Ada Lovelace"
+
+    user_id = await session.scalar(
+        select(ExternalUser.user_id).where(ExternalUser.id == uuid.UUID(body["id"]))
+    )
+    assert user_id is not None
+    user = await session.get(User, user_id)
+    assert user is not None
+    assert user.first_name == "Ada"
+    assert user.last_name == "Lovelace"
+
+    fetched = await client.get(f"/scim/v2/Users/{body['id']}")
+    assert fetched.status_code == status.HTTP_200_OK
+    assert fetched.json()["name"] == body["name"]
+    assert fetched.json()["displayName"] == "Ada Lovelace"
+
+    listed = await client.get(
+        "/scim/v2/Users", params={"filter": f'userName eq "{email}"'}
+    )
+    assert listed.status_code == status.HTTP_200_OK
+    assert listed.json()["Resources"][0]["name"] == body["name"]
+    assert listed.json()["Resources"][0]["displayName"] == "Ada Lovelace"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("extra", "expected_first", "expected_last"),
+    [
+        ({"displayName": "Grace Hopper"}, "Grace", "Hopper"),
+        ({"displayName": "Cher"}, "Cher", None),
+        ({"name": {"formatted": "Alan Turing"}}, "Alan", "Turing"),
+    ],
+)
+async def test_post_user_falls_back_to_display_or_formatted_name(
+    client: httpx.AsyncClient,
+    session: AsyncSession,
+    extra: dict[str, Any],
+    expected_first: str,
+    expected_last: str | None,
+) -> None:
+    """displayName or name.formatted populates names when structured parts are absent."""
+    email = f"fallback-{uuid.uuid4().hex[:8]}@tracecat.com"
+    created = await _post_user(client, email, **extra)
+    assert created.status_code == status.HTTP_201_CREATED
+    body = created.json()
+
+    user_id = await session.scalar(
+        select(ExternalUser.user_id).where(ExternalUser.id == uuid.UUID(body["id"]))
+    )
+    assert user_id is not None
+    user = await session.get(User, user_id)
+    assert user is not None
+    assert user.first_name == expected_first
+    assert user.last_name == expected_last
+
+
+@pytest.mark.anyio
+async def test_post_user_linking_existing_account_updates_or_preserves_names(
+    client: httpx.AsyncClient, session: AsyncSession
+) -> None:
+    """Linking an existing account updates names when supplied and preserves them when omitted."""
+    email = f"linked-{uuid.uuid4().hex[:8]}@tracecat.com"
+    existing = User(
+        id=uuid.uuid4(),
+        email=email,
+        hashed_password="x",
+        first_name="Existing",
+        last_name="Person",
+    )
+    session.add(existing)
+    await session.commit()
+
+    first = await _post_user(client, email)
+    assert first.status_code == status.HTTP_201_CREATED
+    await session.refresh(existing)
+    assert existing.first_name == "Existing"
+    assert existing.last_name == "Person"
+
+    second = await _post_user(
+        client,
+        email,
+        name={"givenName": "Updated", "familyName": "Profile"},
+    )
+    assert second.status_code == status.HTTP_201_CREATED
+    await session.refresh(existing)
+    assert existing.first_name == "Updated"
+    assert existing.last_name == "Profile"
+
+
+@pytest.mark.anyio
+async def test_put_user_updates_preserves_and_clears_profile_names(
+    client: httpx.AsyncClient, session: AsyncSession
+) -> None:
+    """PUT updates names when present, preserves when omitted, and clears on empty name."""
+    email = f"put-name-{uuid.uuid4().hex[:8]}@tracecat.com"
+    created = await _post_user(
+        client,
+        email,
+        name={"givenName": "Ada", "familyName": "Lovelace"},
+    )
+    resource_id = created.json()["id"]
+    user_id = await session.scalar(
+        select(ExternalUser.user_id).where(ExternalUser.id == uuid.UUID(resource_id))
+    )
+    assert user_id is not None
+
+    omitted = await client.put(
+        f"/scim/v2/Users/{resource_id}",
+        json={"userName": email, "active": True},
+    )
+    assert omitted.status_code == status.HTTP_200_OK
+    assert omitted.json()["displayName"] == "Ada Lovelace"
+
+    updated = await client.put(
+        f"/scim/v2/Users/{resource_id}",
+        json={
+            "userName": email,
+            "active": True,
+            "name": {"givenName": "Augusta", "familyName": "King"},
+        },
+    )
+    assert updated.status_code == status.HTTP_200_OK
+    assert updated.json()["name"] == {
+        "givenName": "Augusta",
+        "familyName": "King",
+        "formatted": "Augusta King",
+    }
+    user = await session.get(User, user_id)
+    assert user is not None
+    await session.refresh(user)
+    assert user.first_name == "Augusta"
+    assert user.last_name == "King"
+
+    cleared = await client.put(
+        f"/scim/v2/Users/{resource_id}",
+        json={"userName": email, "active": True, "name": {}},
+    )
+    assert cleared.status_code == status.HTTP_200_OK
+    assert cleared.json()["name"] is None
+    assert cleared.json()["displayName"] is None
+    await session.refresh(user)
+    assert user.first_name is None
+    assert user.last_name is None
+
+
+@pytest.mark.anyio
+async def test_patch_user_updates_and_removes_profile_names(
+    client: httpx.AsyncClient, session: AsyncSession
+) -> None:
+    """PATCH supports path, schema-qualified, object-value, displayName, and remove ops."""
+    email = f"patch-name-{uuid.uuid4().hex[:8]}@tracecat.com"
+    created = await _post_user(client, email)
+    resource_id = created.json()["id"]
+    user_id = await session.scalar(
+        select(ExternalUser.user_id).where(ExternalUser.id == uuid.UUID(resource_id))
+    )
+    assert user_id is not None
+    user = await session.get(User, user_id)
+    assert user is not None
+
+    # Object-value PATCH (Entra ID style)
+    obj_resp = await client.patch(
+        f"/scim/v2/Users/{resource_id}",
+        json={
+            "Operations": [
+                {
+                    "op": "replace",
+                    "value": {
+                        "name": {
+                            "givenName": "Grace",
+                            "familyName": "Hopper",
+                            "middleName": "Brewster",
+                        }
+                    },
+                }
+            ]
+        },
+    )
+    assert obj_resp.status_code == status.HTTP_200_OK
+    await session.refresh(user)
+    assert user.first_name == "Grace"
+    assert user.last_name == "Hopper"
+
+    # Partial update via schema-qualified path preserves the untouched field
+    partial_resp = await client.patch(
+        f"/scim/v2/Users/{resource_id}",
+        json={
+            "Operations": [
+                {
+                    "op": "replace",
+                    "path": f"{ScimSchema.USER}:name.familyName",
+                    "value": "Murray",
+                }
+            ]
+        },
+    )
+    assert partial_resp.status_code == status.HTTP_200_OK
+    await session.refresh(user)
+    assert user.first_name == "Grace"
+    assert user.last_name == "Murray"
+
+    # Remove single sub-attribute
+    remove_last = await client.patch(
+        f"/scim/v2/Users/{resource_id}",
+        json={"Operations": [{"op": "remove", "path": "name.familyName"}]},
+    )
+    assert remove_last.status_code == status.HTTP_200_OK
+    await session.refresh(user)
+    assert user.first_name == "Grace"
+    assert user.last_name is None
+
+    # displayName-only PATCH splits into first and last name
+    display_resp = await client.patch(
+        f"/scim/v2/Users/{resource_id}",
+        json={
+            "Operations": [
+                {"op": "replace", "path": "displayName", "value": "Katherine Johnson"}
+            ]
+        },
+    )
+    assert display_resp.status_code == status.HTTP_200_OK
+    await session.refresh(user)
+    assert user.first_name == "Katherine"
+    assert user.last_name == "Johnson"
+
+    # Remove entire name object
+    remove_all = await client.patch(
+        f"/scim/v2/Users/{resource_id}",
+        json={"Operations": [{"op": "remove", "path": "name"}]},
+    )
+    assert remove_all.status_code == status.HTTP_200_OK
+    await session.refresh(user)
+    assert user.first_name is None
+    assert user.last_name is None
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "operation",
+    [
+        {"op": "replace", "path": "name.givenName", "value": "x" * 256},
+        {"op": "replace", "path": "name.familyName", "value": 123},
+        {"op": "replace", "path": "name", "value": "not-an-object"},
+        {"op": "replace", "path": "displayName", "value": ["bad"]},
+    ],
+)
+async def test_patch_user_rejects_invalid_profile_names(
+    client: httpx.AsyncClient,
+    session: AsyncSession,
+    operation: dict[str, Any],
+) -> None:
+    """Malformed or oversized profile name patches return 400 invalidValue."""
+    email = f"bad-name-{uuid.uuid4().hex[:8]}@tracecat.com"
+    created = await _post_user(
+        client, email, name={"givenName": "Ada", "familyName": "Lovelace"}
+    )
+    resource_id = created.json()["id"]
+    response = await client.patch(
+        f"/scim/v2/Users/{resource_id}",
+        json={"Operations": [operation]},
+    )
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert response.json()["scimType"] == "invalidValue"
+    stored = (await client.get(f"/scim/v2/Users/{resource_id}")).json()
+    assert stored["displayName"] == "Ada Lovelace"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("method", ["PUT", "PATCH"])
+async def test_user_profile_update_rejects_superuser(
+    client: httpx.AsyncClient, session: AsyncSession, method: str
+) -> None:
+    """One org's IdP cannot mutate a platform superuser's profile name."""
+    email = f"super-profile-{uuid.uuid4().hex[:8]}@example.com"
+    created = await _post_user(
+        client, email, name={"givenName": "Original", "familyName": "Name"}
+    )
+    resource_id = created.json()["id"]
+    user = (
+        await session.execute(select(User).where(func.lower(User.email) == email))
+    ).scalar_one()
+    user.is_superuser = True
+    await session.commit()
+
+    payload = (
+        {
+            "userName": email,
+            "active": True,
+            "name": {"givenName": "Changed", "familyName": "Name"},
+        }
+        if method == "PUT"
+        else {
+            "Operations": [
+                {"op": "replace", "path": "name.givenName", "value": "Changed"}
+            ]
+        }
+    )
+    response = await client.request(
+        method, f"/scim/v2/Users/{resource_id}", json=payload
+    )
+    assert response.status_code == status.HTTP_403_FORBIDDEN
+    await session.refresh(user)
+    assert user.first_name == "Original"
+    assert user.last_name == "Name"
+
+
+@pytest.mark.anyio
+async def test_schemas_document_advertises_user_name_attributes(
+    client: httpx.AsyncClient,
+) -> None:
+    """GET /Schemas advertises name and displayName on the core User schema."""
+    response = await client.get("/scim/v2/Schemas")
+    assert response.status_code == status.HTTP_200_OK
+    user_schema = next(
+        schema
+        for schema in response.json()["Resources"]
+        if schema["id"] == ScimSchema.USER
+    )
+    attr_names = {attr["name"] for attr in user_schema["attributes"]}
+    assert {"userName", "name", "displayName", "active"}.issubset(attr_names)

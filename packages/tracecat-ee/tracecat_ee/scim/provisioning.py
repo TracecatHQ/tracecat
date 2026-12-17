@@ -52,9 +52,67 @@ from tracecat.exceptions import (
 )
 from tracecat.organization.domains import normalize_domain
 from tracecat.service import BaseOrgService
+from tracecat_ee.scim.schemas import USER_NAME_PART_MAX_LENGTH
 from tracecat_ee.scim.service import SCIMService
 
 _EMAIL = TypeAdapter(EmailStr)
+
+
+class UnsetType:
+    """Sentinel distinguishing an omitted profile field from an explicit clear."""
+
+
+UNSET = UnsetType()
+
+
+@dataclass(frozen=True, slots=True)
+class UserProfileUpdate:
+    """Profile name fields to apply to a Tracecat user.
+
+    ``None`` clears the column; ``UNSET`` leaves the existing value untouched.
+    """
+
+    first_name: str | None | UnsetType = UNSET
+    last_name: str | None | UnsetType = UNSET
+
+    @property
+    def is_empty(self) -> bool:
+        return isinstance(self.first_name, UnsetType) and isinstance(
+            self.last_name, UnsetType
+        )
+
+
+def _normalize_profile_name(value: str | None, *, field_name: str) -> str | None:
+    if value is None:
+        return None
+    stripped = value.strip()
+    if not stripped:
+        return None
+    if len(stripped) > USER_NAME_PART_MAX_LENGTH:
+        raise TracecatValidationError(
+            f"{field_name} exceeds {USER_NAME_PART_MAX_LENGTH} characters"
+        )
+    return stripped
+
+
+def _apply_profile_update(user: User, profile: UserProfileUpdate) -> bool:
+    """Apply validated name updates to ``user``; return whether any column changed."""
+    changed = False
+    if not isinstance(profile.first_name, UnsetType):
+        normalized_first = _normalize_profile_name(
+            profile.first_name, field_name="first_name"
+        )
+        if user.first_name != normalized_first:
+            user.first_name = normalized_first
+            changed = True
+    if not isinstance(profile.last_name, UnsetType):
+        normalized_last = _normalize_profile_name(
+            profile.last_name, field_name="last_name"
+        )
+        if user.last_name != normalized_last:
+            user.last_name = normalized_last
+            changed = True
+    return changed
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,7 +139,12 @@ class ScimProvisioningService(BaseOrgService):
         resource_id_attr="user_id",
     )
     async def provision_user(
-        self, *, external_id: str, email: str, active: bool = True
+        self,
+        *,
+        external_id: str,
+        email: str,
+        active: bool = True,
+        profile: UserProfileUpdate | None = None,
     ) -> ProvisionedUser:
         """Create or link the provider's user, then admit them to this org.
 
@@ -93,6 +156,8 @@ class ScimProvisioningService(BaseOrgService):
             email: The user's ``userName``, which Tracecat stores as the email.
             active: Whether the provider considers the user active. A user
                 pushed inactive is linked but not admitted.
+            profile: Optional name fields from the SCIM payload to apply to the
+                user's Tracecat profile.
 
         Returns:
             The provisioned user and whether the account was newly created.
@@ -127,6 +192,8 @@ class ScimProvisioningService(BaseOrgService):
 
         # Account creation may commit; acquire the directory lock afterwards.
         await lock_role_changes(self.session, self.organization_id)
+        if profile is not None and not profile.is_empty:
+            _apply_profile_update(user, profile)
         external_user = await self._link_external_user(
             user_id=user.id, external_id=external_id, active=active
         )
@@ -161,6 +228,18 @@ class ScimProvisioningService(BaseOrgService):
             raise TracecatConflictError("An external user already uses this externalId")
         external_user.external_id = external_id
         await self.session.flush()
+
+    async def update_user_profile(
+        self, *, user_id: UUID, profile: UserProfileUpdate
+    ) -> None:
+        """Update the account's name fields from the provider's profile."""
+        if profile.is_empty:
+            return
+        user = await self.session.get_one(User, user_id)
+        if user.is_superuser:
+            raise TracecatAuthorizationError("Cannot update superuser")
+        if _apply_profile_update(user, profile):
+            await self.session.flush()
 
     @audit_log(resource_type="scim_user", action="update", resource_id_attr="user_id")
     async def rename_user(self, *, user_id: UUID, email: str) -> None:
