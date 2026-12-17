@@ -23,6 +23,10 @@ from tracecat.exceptions import (
 )
 from tracecat.notifications.access import require_user_id, workspace_members
 from tracecat.notifications.builtin import MESSAGE, MessagePayload
+from tracecat.notifications.enums import (
+    NotificationResourceType,
+    NotificationStatus,
+)
 from tracecat.notifications.outbox import enqueue_notification
 from tracecat.notifications.registry import get_type, registered_types
 from tracecat.notifications.resources import WORKSPACE_READ_SCOPE
@@ -98,22 +102,49 @@ class NotificationInboxService(BaseOrgService):
         workspace_id: uuid.UUID | None = None,
         unread_only: bool = False,
         archived: bool = False,
+        status: NotificationStatus | None = None,
+        type_key: str | None = None,
+        resource_type: NotificationResourceType | None = None,
+        resource_id: uuid.UUID | None = None,
     ) -> CursorPaginatedResponse[NotificationRead]:
         """Page through the inbox, newest first.
 
         Args:
             page: Page size and continuation cursor.
             workspace_id: Only items from this workspace.
-            unread_only: Only items not yet read.
-            archived: List archived items instead of the inbox.
+            unread_only: Only items not yet read. Ignored when ``status`` is set.
+            archived: List archived items instead of the inbox. Ignored when
+                ``status`` is set.
+            status: Which items to list; replaces ``unread_only`` and
+                ``archived``.
+            type_key: Only items of this notification type.
+            resource_type: Only items about this kind of resource.
+            resource_id: Only items about this resource.
         """
         statement = select(Notification).where(*self._visible(workspace_id))
-        if unread_only:
-            statement = statement.where(Notification.read_at.is_(None))
-        if archived:
-            statement = statement.where(Notification.archived_at.is_not(None))
-        else:
-            statement = statement.where(Notification.archived_at.is_(None))
+        is_unread = Notification.read_at.is_(None)
+        is_archived = Notification.archived_at.is_not(None)
+        match status:
+            case None:
+                if unread_only:
+                    statement = statement.where(is_unread)
+                statement = statement.where(is_archived if archived else ~is_archived)
+            case NotificationStatus.INBOX:
+                statement = statement.where(~is_archived)
+            case NotificationStatus.UNREAD:
+                statement = statement.where(~is_archived, is_unread)
+            case NotificationStatus.READ:
+                statement = statement.where(~is_archived, ~is_unread)
+            case NotificationStatus.ARCHIVED:
+                statement = statement.where(is_archived)
+            case NotificationStatus.ALL:
+                pass
+        if type_key is not None:
+            statement = statement.where(Notification.type == type_key)
+        if resource_type is not None:
+            statement = statement.where(Notification.resource_type == resource_type)
+        if resource_id is not None:
+            statement = statement.where(Notification.resource_id == resource_id)
         result = await paginate(
             self.session,
             statement,

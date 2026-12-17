@@ -5,6 +5,8 @@ from __future__ import annotations
 import contextlib
 import uuid
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
+from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -41,6 +43,10 @@ from tracecat.exceptions import (
 from tracecat.notifications import dispatch
 from tracecat.notifications import service as notification_service
 from tracecat.notifications.builtin import MessagePayload
+from tracecat.notifications.enums import (
+    NotificationResourceType,
+    NotificationStatus,
+)
 from tracecat.notifications.resources import WORKSPACE_READ_SCOPE
 from tracecat.notifications.schemas import MessageCreate, NotificationUpdate
 from tracecat.notifications.service import (
@@ -206,6 +212,69 @@ async def test_read_archive_and_unread_count(
     assert unread.read_at is None
     assert await inbox.mark_all_read() == 2
     assert await inbox.unread_count() == 0
+
+
+@pytest.mark.anyio
+async def test_list_filters_by_status_type_and_resource(
+    session: AsyncSession, svc_workspace: Workspace
+) -> None:
+    recipient = await create_workspace_member(session, svc_workspace)
+    case_id = uuid.uuid4()
+    now = datetime.now(UTC)
+
+    def _item(title: str, **fields: Any) -> Notification:
+        return Notification(
+            workspace_id=svc_workspace.id,
+            user_id=recipient.id,
+            event_id=uuid.uuid4(),
+            actor_type=ChangeActorType.SYSTEM,
+            title=title,
+            **{"type": "message", **fields},
+        )
+
+    session.add_all(
+        [
+            _item("unread"),
+            _item("read", read_at=now),
+            _item("archived", archived_at=now),
+            _item(
+                "about a case",
+                type="synthetic.case_event",
+                resource_type=NotificationResourceType.CASE,
+                resource_id=case_id,
+            ),
+        ]
+    )
+    await session.flush()
+    inbox = _inbox(session, svc_workspace, recipient)
+
+    async def _titles(**filters: Any) -> set[str]:
+        page = await inbox.list_notifications(PageParams(limit=10), **filters)
+        return {item.title for item in page.items}
+
+    assert await _titles(status=NotificationStatus.INBOX) == {
+        "unread",
+        "read",
+        "about a case",
+    }
+    assert await _titles(status=NotificationStatus.UNREAD) == {"unread", "about a case"}
+    assert await _titles(status=NotificationStatus.READ) == {"read"}
+    assert await _titles(status=NotificationStatus.ARCHIVED) == {"archived"}
+    assert await _titles(status=NotificationStatus.ALL) == {
+        "unread",
+        "read",
+        "archived",
+        "about a case",
+    }
+    assert await _titles(
+        status=NotificationStatus.ALL, type_key="synthetic.case_event"
+    ) == {"about a case"}
+    assert await _titles(
+        resource_type=NotificationResourceType.CASE, resource_id=case_id
+    ) == {"about a case"}
+    assert await _titles(resource_id=uuid.uuid4()) == set()
+    # `status` wins over the older flags.
+    assert await _titles(status=NotificationStatus.READ, archived=True) == {"read"}
 
 
 @pytest.mark.anyio
