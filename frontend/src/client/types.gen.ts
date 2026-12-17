@@ -20140,9 +20140,9 @@ export type WorkloadIdentitySetupRead = {
     [key: string]: string
   }>
   /**
-   * Whether inline JWKS paste expects a JWKS document or bare keys array
+   * Whether inline JWKS paste expects a JWKS document or bare keys array; None when the provider only fetches keys from the issuer
    */
-  jwks_paste_format: JwksPasteFormat
+  jwks_paste_format: JwksPasteFormat | null
   /**
    * Provider-specific console instructions for registering this issuer
    */

@@ -154,6 +154,13 @@ def test_parse_federation_settings_single_runtime_gate(
         (
             "openrouter",
             "workload_identity",
+            {"OPENROUTER_FEDERATION_POLICY_ID": "policy-1"},
+            "OPENROUTER_FEDERATION_POLICY_ID",
+            "must be a UUID",
+        ),
+        (
+            "openrouter",
+            "workload_identity",
             {**OPENROUTER_FEDERATED, "OPENROUTER_PASSTHROUGH": "true"},
             "OPENROUTER_PASSTHROUGH",
             "cannot be combined with passthrough",
