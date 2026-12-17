@@ -8,6 +8,7 @@ through ``SessionMetadataDatabaseStrategy.read_token``.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Collection
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 
@@ -113,6 +114,28 @@ async def user_has_credentials(session: SupportsExecute, user_id: uuid.UUID) -> 
         select(exists().where(WebAuthnCredential.user_id == user_id))
     )
     return bool(result.scalar())
+
+
+async def users_with_credentials(
+    session: SupportsExecute, user_ids: Collection[uuid.UUID]
+) -> set[uuid.UUID]:
+    """Return user IDs with an enrolled WebAuthn security key.
+
+    Args:
+        session: Database session used to query WebAuthn credentials.
+        user_ids: User IDs to check.
+
+    Returns:
+        The subset of ``user_ids`` with at least one enrolled credential.
+    """
+    if not user_ids:
+        return set()
+    result = await session.execute(
+        select(WebAuthnCredential.user_id)
+        .where(WebAuthnCredential.user_id.in_(user_ids))
+        .distinct()
+    )
+    return set(result.scalars().all())
 
 
 async def get_session_mfa_state(

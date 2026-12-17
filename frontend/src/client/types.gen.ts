@@ -11503,6 +11503,10 @@ export type OrgMemberRead = {
   first_name?: string | null
   last_name?: string | null
   last_login_at?: string | null
+  /**
+   * Whether the member has a security key enrolled. Null for invitations and for callers who cannot manage members.
+   */
+  mfa_enabled?: boolean | null
   expires_at?: string | null
   created_at?: string | null
 }
@@ -20153,6 +20157,10 @@ export type WorkspaceMember = {
   email: string
   role_name: string
   via_group: boolean
+  /**
+   * Whether the workspace member has a security key enrolled. Null for callers who cannot manage workspace members.
+   */
+  mfa_enabled?: boolean | null
 }
 
 export type WorkspaceMembershipCreate = {

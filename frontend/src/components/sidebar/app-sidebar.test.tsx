@@ -260,21 +260,78 @@ describe("AppSidebar rail and panel", () => {
     expect(screen.getByRole("link", { name: "Members" })).toBeInTheDocument()
   })
 
-  it("lists General only for a user who can update the workspace", () => {
+  it("lists workspace settings only for a user who can update the workspace", () => {
     scopes["workspace:member:read"] = true
     scopes["workspace:read"] = true
     pathname = "/workspaces/workspace-1/members"
 
+    const getSettingsLink = (href: string) => {
+      const settingsPanel = screen.getByRole("heading", {
+        name: "Settings",
+      }).parentElement?.parentElement
+      return (
+        settingsPanel?.querySelector<HTMLAnchorElement>(`a[href="${href}"]`) ??
+        null
+      )
+    }
+
     const { unmount } = renderSidebar()
-    expect(screen.queryByRole("link", { name: "General" })).toBeNull()
+    for (const href of [
+      "/workspaces/workspace-1/general",
+      "/workspaces/workspace-1/general/workflows",
+      "/workspaces/workspace-1/general/cases",
+      "/workspaces/workspace-1/general/files",
+    ]) {
+      expect(getSettingsLink(href)).toBeNull()
+    }
     unmount()
 
     scopes["workspace:update"] = true
     renderSidebar()
-    expect(screen.getByRole("link", { name: "General" })).toHaveAttribute(
-      "href",
-      "/workspaces/workspace-1/general"
-    )
+    for (const [title, href] of [
+      ["Details", "/workspaces/workspace-1/general"],
+      ["Workflows", "/workspaces/workspace-1/general/workflows"],
+      ["Cases", "/workspaces/workspace-1/general/cases"],
+      ["Files", "/workspaces/workspace-1/general/files"],
+    ]) {
+      expect(getSettingsLink(href)).toHaveTextContent(title)
+    }
+  })
+
+  it("groups workspace settings by Access and General in the requested order", () => {
+    scopes["workspace:update"] = true
+    scopes["workspace:member:read"] = true
+    scopes["workspace:service_account:read"] = true
+    scopes["workspace:read"] = true
+    scopes["tunnel:read"] = true
+    entitlements = ["service_accounts"]
+    pathname = "/workspaces/workspace-1/general"
+
+    renderSidebar()
+
+    const settingsPanel = screen.getByRole("heading", {
+      name: "Settings",
+    }).parentElement?.parentElement
+    const labels = Array.from(
+      settingsPanel?.querySelectorAll('[data-sidebar="group-label"]') ?? []
+    ).map((el) => el.textContent)
+    expect(labels.slice(0, 3)).toEqual(["Workspace", "Access", "General"])
+
+    const workspaceSettingsLinks = Array.from(
+      settingsPanel?.querySelectorAll<HTMLAnchorElement>(
+        'a[href^="/workspaces/workspace-1/"]'
+      ) ?? []
+    ).map((link) => link.getAttribute("href"))
+    expect(workspaceSettingsLinks).toEqual([
+      "/workspaces/workspace-1/members",
+      "/workspaces/workspace-1/service-accounts",
+      "/workspaces/workspace-1/mcp",
+      "/workspaces/workspace-1/general",
+      "/workspaces/workspace-1/general/workflows",
+      "/workspaces/workspace-1/general/cases",
+      "/workspaces/workspace-1/general/files",
+      "/workspaces/workspace-1/tunnels",
+    ])
   })
 
   it("has no panel for a single-page section", () => {

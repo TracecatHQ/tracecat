@@ -49,6 +49,7 @@ import {
 import { toast } from "@/components/ui/use-toast"
 import { useAdminTiers } from "@/hooks/use-admin"
 import { useFeatureFlag } from "@/hooks/use-feature-flags"
+import { useTierLicenseGate } from "@/hooks/use-tier-license-gate"
 import {
   getEnabledTierEntitlements,
   TIER_ENTITLEMENT_GROUPS,
@@ -102,6 +103,7 @@ export function AdminTiersTable({
   const [editTierId, setEditTierId] = useState<string | null>(null)
   const [selectedTier, setSelectedTier] = useState<TierRead | null>(null)
   const { tiers, deleteTier } = useAdminTiers()
+  const isTierChangeBlocked = useTierLicenseGate()
   const { isFeatureEnabled, hasFeatureData } = useFeatureFlag()
 
   const showConcurrencyOffBanner =
@@ -187,6 +189,10 @@ export function AdminTiersTable({
 
   async function handleDeleteTier() {
     if (!selectedTier) {
+      return
+    }
+    if (isTierChangeBlocked()) {
+      setSelectedTier(null)
       return
     }
     try {

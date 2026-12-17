@@ -20397,6 +20397,7 @@ async def test_list_workspace_members_filters_and_requires_scope(
             email="ada@example.com",
             role_name="Editor",
             via_group=False,
+            mfa_enabled=True,
         ),
         WorkspaceMember(
             user_id=uuid.uuid4(),
@@ -20405,6 +20406,7 @@ async def test_list_workspace_members_filters_and_requires_scope(
             email="bob@example.com",
             role_name="Viewer",
             via_group=True,
+            mfa_enabled=False,
         ),
     ]
 
@@ -20428,6 +20430,7 @@ async def test_list_workspace_members_filters_and_requires_scope(
         "ada@example.com",
         "bob@example.com",
     ]
+    assert [member.mfa_enabled for member in everyone] == [True, False]
     assert "workspace_id" not in everyone[0].model_dump()
     matched = await _tool(mcp_server.list_workspace_members)(
         workspace_id=workspace_id, search="  EXAMPLE.com "

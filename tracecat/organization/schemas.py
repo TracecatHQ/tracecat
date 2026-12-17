@@ -58,6 +58,13 @@ class OrgMemberRead(BaseModel):
     first_name: str | None = None
     last_name: str | None = None
     last_login_at: datetime | None = None
+    mfa_enabled: bool | None = Field(
+        default=None,
+        description=(
+            "Whether the member has a security key enrolled. Null for invitations "
+            "and for callers who cannot manage members."
+        ),
+    )
     expires_at: datetime | None = None
     created_at: datetime | None = None
 

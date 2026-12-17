@@ -573,6 +573,12 @@ export function OrgMembersTable({ viewSwitcher }: OrgMembersTableProps) {
                               member.status === "active" ? "positive" : "muted"
                             }
                           />
+                          {typeof member.mfa_enabled === "boolean" ? (
+                            <RbacStatusBadge
+                              label={member.mfa_enabled ? "MFA" : "No MFA"}
+                              tone={member.mfa_enabled ? "positive" : "muted"}
+                            />
+                          ) : null}
                         </>
                       }
                       isExpanded={expandedMember === memberKey}
@@ -769,6 +775,11 @@ function MemberDetails({
           </RbacDetailRow>
         )
       })}
+      {typeof member.mfa_enabled === "boolean" ? (
+        <RbacDetailRow label="MFA">
+          {member.mfa_enabled ? "Security key enrolled" : "Not set up"}
+        </RbacDetailRow>
+      ) : null}
       <RbacDetailRow label="Last login">
         {member.last_login_at
           ? new Date(member.last_login_at).toLocaleString()
