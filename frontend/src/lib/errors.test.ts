@@ -179,6 +179,17 @@ describe("chainError", () => {
     expect(mockToast).not.toHaveBeenCalled()
   })
 
+  it("swallows missing organization membership errors without a toast", () => {
+    const error = Object.assign(new Error("Bad Request"), {
+      status: 400,
+      body: { detail: "User has no organization memberships" },
+    })
+
+    chainError()(error)
+
+    expect(mockToast).not.toHaveBeenCalled()
+  })
+
   it("shows the fallback when a mutation has no local handler", () => {
     const error = Object.assign(new Error("Internal Server Error"), {
       status: 500,
