@@ -45421,7 +45421,6 @@ export const $ScimName = {
       anyOf: [
         {
           type: "string",
-          maxLength: 255,
         },
         {
           type: "null",
@@ -45433,7 +45432,6 @@ export const $ScimName = {
       anyOf: [
         {
           type: "string",
-          maxLength: 255,
         },
         {
           type: "null",

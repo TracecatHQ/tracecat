@@ -206,15 +206,31 @@ class ScimName(ScimModel):
         default=None,
         alias="givenName",
         serialization_alias="givenName",
-        max_length=USER_NAME_PART_MAX_LENGTH,
     )
     family_name: str | None = Field(
         default=None,
         alias="familyName",
         serialization_alias="familyName",
-        max_length=USER_NAME_PART_MAX_LENGTH,
     )
     formatted: str | None = Field(default=None)
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_case_insensitive_keys(cls, data: object) -> object:
+        """Accept RFC 7643 case-insensitive sub-attribute names on inbound payloads."""
+        if not isinstance(data, dict):
+            return data
+        key_map = {
+            "givenname": "givenName",
+            "given_name": "given_name",
+            "familyname": "familyName",
+            "family_name": "family_name",
+            "formatted": "formatted",
+        }
+        return {
+            (key_map.get(k.lower(), k) if isinstance(k, str) else k): v
+            for k, v in data.items()
+        }
 
 
 class ScimEmail(ScimModel):

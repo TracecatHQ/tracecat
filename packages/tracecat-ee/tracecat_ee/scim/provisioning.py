@@ -238,6 +238,7 @@ class ScimProvisioningService(BaseOrgService):
         user = await self.session.get_one(User, user_id)
         if user.is_superuser:
             raise TracecatAuthorizationError("Cannot update superuser")
+        await self._require_owned_domain(user.email)
         if _apply_profile_update(user, profile):
             await self.session.flush()
 

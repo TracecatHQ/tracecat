@@ -487,7 +487,8 @@ def _profile_from_user_request(params: ScimUserRequest) -> UserProfileUpdate:
 
     Explicit ``name.givenName`` and ``name.familyName`` take precedence over
     ``name.formatted`` and ``displayName``. Omitting both ``name`` and
-    ``displayName`` leaves the existing profile untouched.
+    ``displayName`` leaves the existing profile untouched; explicitly sending
+    ``name: null`` or ``displayName: null`` clears the stored profile names.
     """
     if params.name is not None:
         has_structured = (
@@ -519,6 +520,8 @@ def _profile_from_user_request(params: ScimUserRequest) -> UserProfileUpdate:
             params.display_name, field_name="displayName"
         )
         return UserProfileUpdate(first_name=first_name, last_name=last_name)
+    if "name" in params.model_fields_set or "display_name" in params.model_fields_set:
+        return UserProfileUpdate(first_name=None, last_name=None)
     return UserProfileUpdate()
 
 
@@ -530,12 +533,14 @@ class _PatchProfileAccumulator:
         "fallback_name",
         "fallback_set",
         "first_name",
+        "has_explicit_structured",
         "last_name",
     )
 
     def __init__(self) -> None:
         self.first_name: str | None | UnsetType = UNSET
         self.last_name: str | None | UnsetType = UNSET
+        self.has_explicit_structured: bool = False
         self.fallback_name: str | None = None
         self.fallback_field: str = "displayName"
         self.fallback_set: bool = False
@@ -546,15 +551,21 @@ class _PatchProfileAccumulator:
                 return
             if value is not None and not isinstance(value, str):
                 raise TracecatValidationError("displayName must be a string")
-            self.fallback_name = value
-            self.fallback_field = "displayName"
-            self.fallback_set = True
+            if not self.has_explicit_structured:
+                self.first_name = UNSET
+                self.last_name = UNSET
+                self.fallback_name = value
+                self.fallback_field = "displayName"
+                self.fallback_set = True
             return
 
         if attribute == "name":
             if op == "remove" or value is None:
                 self.first_name = None
                 self.last_name = None
+                self.has_explicit_structured = False
+                self.fallback_name = None
+                self.fallback_set = False
                 return
             if not isinstance(value, dict):
                 raise TracecatValidationError("name must be an object")
@@ -574,27 +585,34 @@ class _PatchProfileAccumulator:
         if sub_attr == "givenname":
             if op == "remove":
                 self.first_name = None
+                self.has_explicit_structured = True
                 return
             if value is not None and not isinstance(value, str):
                 raise TracecatValidationError("name.givenName must be a string")
             self.first_name = _normalize_name_part(value, field_name="name.givenName")
+            self.has_explicit_structured = True
             return
         if sub_attr == "familyname":
             if op == "remove":
                 self.last_name = None
+                self.has_explicit_structured = True
                 return
             if value is not None and not isinstance(value, str):
                 raise TracecatValidationError("name.familyName must be a string")
             self.last_name = _normalize_name_part(value, field_name="name.familyName")
+            self.has_explicit_structured = True
             return
         if sub_attr == "formatted":
             if op == "remove":
                 return
             if value is not None and not isinstance(value, str):
                 raise TracecatValidationError("name.formatted must be a string")
-            self.fallback_name = value
-            self.fallback_field = "name.formatted"
-            self.fallback_set = True
+            if not self.has_explicit_structured:
+                self.first_name = UNSET
+                self.last_name = UNSET
+                self.fallback_name = value
+                self.fallback_field = "name.formatted"
+                self.fallback_set = True
 
     def to_update(self) -> UserProfileUpdate:
         if not isinstance(self.first_name, UnsetType) or not isinstance(

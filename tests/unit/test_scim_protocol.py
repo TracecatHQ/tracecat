@@ -2108,3 +2108,188 @@ async def test_schemas_document_advertises_user_name_attributes(
     )
     attr_names = {attr["name"] for attr in user_schema["attributes"]}
     assert {"userName", "name", "displayName", "active"}.issubset(attr_names)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("method", ["PUT", "PATCH"])
+async def test_user_profile_update_rejects_unowned_domain(
+    client: httpx.AsyncClient,
+    session: AsyncSession,
+    org: Organization,
+    method: str,
+) -> None:
+    """Profile writes fail once the organization no longer owns the user's domain."""
+    email = f"former-domain-{uuid.uuid4().hex[:8]}@outside.io"
+    user = User(
+        id=uuid.uuid4(),
+        email=email,
+        hashed_password="x",
+        first_name="Original",
+        last_name="Name",
+    )
+    session.add(user)
+    await session.flush()
+    ext = ExternalUser(
+        organization_id=org.id,
+        user_id=user.id,
+        external_id=f"ext-{uuid.uuid4().hex[:8]}",
+        active=True,
+    )
+    session.add(ext)
+    await session.commit()
+
+    payload = (
+        {
+            "userName": email,
+            "active": True,
+            "name": {"givenName": "Changed", "familyName": "Name"},
+        }
+        if method == "PUT"
+        else {
+            "Operations": [
+                {"op": "replace", "path": "name.givenName", "value": "Changed"}
+            ]
+        }
+    )
+    response = await client.request(method, f"/scim/v2/Users/{ext.id}", json=payload)
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert response.json()["scimType"] == "invalidValue"
+    await session.refresh(user)
+    assert user.first_name == "Original"
+    assert user.last_name == "Name"
+
+
+def test_user_resource_renders_preexisting_long_profile_names() -> None:
+    """Outbound SCIM rendering does not reject preexisting names exceeding 255 characters."""
+    from tracecat_ee.scim.protocol import _user_resource
+
+    long_first = "A" * 300
+    long_last = "B" * 300
+    user = User(
+        id=uuid.uuid4(),
+        email="long-stored@tracecat.com",
+        hashed_password="x",
+        first_name=long_first,
+        last_name=long_last,
+    )
+    ext = ExternalUser(
+        id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        user_id=user.id,
+        external_id="ext-long",
+        active=True,
+    )
+
+    resource = _user_resource(ext, user)
+    assert resource.name is not None
+    assert resource.name.given_name == long_first
+    assert resource.name.family_name == long_last
+    assert resource.display_name == f"{long_first} {long_last}"
+
+
+@pytest.mark.anyio
+async def test_post_and_put_accept_case_insensitive_scim_name_keys(
+    client: httpx.AsyncClient, session: AsyncSession
+) -> None:
+    """RFC 7643 case-insensitive sub-attribute names on name do not erase stored names."""
+    email = f"case-name-{uuid.uuid4().hex[:8]}@tracecat.com"
+    created = await _post_user(
+        client,
+        email,
+        name={"GivenName": "Ada", "FamilyName": "Lovelace"},
+    )
+    assert created.status_code == status.HTTP_201_CREATED
+    assert created.json()["name"] == {
+        "givenName": "Ada",
+        "familyName": "Lovelace",
+        "formatted": "Ada Lovelace",
+    }
+    resource_id = created.json()["id"]
+
+    updated = await client.put(
+        f"/scim/v2/Users/{resource_id}",
+        json={
+            "userName": email,
+            "active": True,
+            "name": {"GIVENNAME": "Grace", "FAMILYNAME": "Hopper"},
+        },
+    )
+    assert updated.status_code == status.HTTP_200_OK
+    assert updated.json()["name"] == {
+        "givenName": "Grace",
+        "familyName": "Hopper",
+        "formatted": "Grace Hopper",
+    }
+    user = (
+        await session.execute(select(User).where(func.lower(User.email) == email))
+    ).scalar_one()
+    await session.refresh(user)
+    assert user.first_name == "Grace"
+    assert user.last_name == "Hopper"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("clear_field", [{"name": None}, {"displayName": None}])
+async def test_put_user_explicit_null_profile_clears_stored_names(
+    client: httpx.AsyncClient,
+    session: AsyncSession,
+    clear_field: dict[str, None],
+) -> None:
+    """PUT with explicit name: null or displayName: null clears stored names."""
+    email = f"put-null-{uuid.uuid4().hex[:8]}@tracecat.com"
+    created = await _post_user(
+        client,
+        email,
+        name={"givenName": "Ada", "familyName": "Lovelace"},
+    )
+    resource_id = created.json()["id"]
+
+    cleared = await client.put(
+        f"/scim/v2/Users/{resource_id}",
+        json={"userName": email, "active": True, **clear_field},
+    )
+    assert cleared.status_code == status.HTTP_200_OK
+    assert cleared.json()["name"] is None
+    assert cleared.json()["displayName"] is None
+    user = (
+        await session.execute(select(User).where(func.lower(User.email) == email))
+    ).scalar_one()
+    await session.refresh(user)
+    assert user.first_name is None
+    assert user.last_name is None
+
+
+@pytest.mark.anyio
+async def test_patch_user_remove_name_then_replace_display_name_applies_replacement(
+    client: httpx.AsyncClient, session: AsyncSession
+) -> None:
+    """A batched PATCH removing name then replacing displayName persists the new name."""
+    email = f"patch-batch-{uuid.uuid4().hex[:8]}@tracecat.com"
+    created = await _post_user(
+        client,
+        email,
+        name={"givenName": "Ada", "familyName": "Lovelace"},
+    )
+    resource_id = created.json()["id"]
+
+    patched = await client.patch(
+        f"/scim/v2/Users/{resource_id}",
+        json={
+            "Operations": [
+                {"op": "remove", "path": "name"},
+                {"op": "replace", "path": "displayName", "value": "Grace Hopper"},
+            ]
+        },
+    )
+    assert patched.status_code == status.HTTP_200_OK
+    assert patched.json()["name"] == {
+        "givenName": "Grace",
+        "familyName": "Hopper",
+        "formatted": "Grace Hopper",
+    }
+    user = (
+        await session.execute(select(User).where(func.lower(User.email) == email))
+    ).scalar_one()
+    await session.refresh(user)
+    assert user.first_name == "Grace"
+    assert user.last_name == "Hopper"
