@@ -64,6 +64,17 @@ from tracecat.secrets.schemas import SecretKeyValue
         ("openrouter", {"OPENROUTER_API_KEY": "sk-or-1"}, None),
         (
             "openrouter",
+            {
+                "OPENROUTER_FEDERATION_POLICY_ID": (
+                    "urn:uuid:4B2F7D1E-8C3A-4E5F-9A6B-1C2D3E4F5A6B"
+                )
+            },
+            OpenRouterFederation(
+                federation_policy_id="4b2f7d1e-8c3a-4e5f-9a6b-1c2d3e4f5a6b"
+            ),
+        ),
+        (
+            "openrouter",
             OPENROUTER_FEDERATED,
             OpenRouterFederation(
                 federation_policy_id="4b2f7d1e-8c3a-4e5f-9a6b-1c2d3e4f5a6b"

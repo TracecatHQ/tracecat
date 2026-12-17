@@ -209,15 +209,15 @@ def _parse_openrouter(credentials: Mapping[str, str]) -> OpenRouterFederation:
             "OpenRouter workload identity cannot be combined with passthrough.",
             field="OPENROUTER_PASSTHROUGH",
         )
-    policy_id = credentials["OPENROUTER_FEDERATION_POLICY_ID"]
     try:
-        uuid.UUID(policy_id)
+        policy_id = uuid.UUID(credentials["OPENROUTER_FEDERATION_POLICY_ID"])
     except ValueError as exc:
         raise ProviderFederationSettingsError(
             "OpenRouter federation policy ID must be a UUID.",
             field="OPENROUTER_FEDERATION_POLICY_ID",
         ) from exc
-    return OpenRouterFederation(federation_policy_id=policy_id)
+    # Send the canonical form; uuid.UUID also accepts urn:, braced and unhyphenated forms.
+    return OpenRouterFederation(federation_policy_id=str(policy_id))
 
 
 _AZURE_SPEC = FederatedProviderSpec(

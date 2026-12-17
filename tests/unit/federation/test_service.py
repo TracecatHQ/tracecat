@@ -72,6 +72,7 @@ def _decrypt_catalog_config(row: AgentCatalog, encryption_key: str) -> dict[str,
         ("anthropic", exchange_module.ANTHROPIC_AUDIENCE, "keys_array"),
         ("azure_openai", exchange_module.AZURE_AUDIENCE, "document"),
         ("azure_ai", exchange_module.AZURE_AUDIENCE, "document"),
+        ("openrouter", exchange_module.OPENROUTER_AUDIENCE, None),
     ],
 )
 async def test_workload_identity_setup_matches_registry_and_assertions(
@@ -80,7 +81,7 @@ async def test_workload_identity_setup_matches_registry_and_assertions(
     svc_workspace: Workspace,
     provider: str,
     audience: str,
-    paste_format: JwksPasteFormat,
+    paste_format: JwksPasteFormat | None,
 ) -> None:
     setup = await _db_service(
         session, svc_organization, svc_workspace
