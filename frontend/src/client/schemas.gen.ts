@@ -5751,6 +5751,30 @@ export const $AgentProviderKeyBindingRead = {
     "A provider key's binding to a workspace, or to one agent preset in it.",
 } as const
 
+export const $AgentProviderKeyBindingUpdate = {
+  properties: {
+    key_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Key Id",
+      description:
+        "The new key, for the binding's provider. Null blocks the organization's default credentials for that provider instead.",
+    },
+  },
+  type: "object",
+  required: ["key_id"],
+  title: "AgentProviderKeyBindingUpdate",
+  description:
+    "Replace the key a binding uses, keeping its workspace or preset.",
+} as const
+
 export const $AgentProviderKeyCreate = {
   properties: {
     provider: {

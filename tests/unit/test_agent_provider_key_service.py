@@ -28,6 +28,7 @@ from tracecat.agent.provider_key import service as provider_key_service_module
 from tracecat.agent.provider_key.enums import ProviderKeyAuthMethod
 from tracecat.agent.provider_key.schemas import (
     AgentProviderKeyBindingCreate,
+    AgentProviderKeyBindingUpdate,
     AgentProviderKeyCreate,
     AgentProviderKeyRead,
     AgentProviderKeyUpdate,
@@ -599,6 +600,62 @@ async def test_target_holds_one_key_per_provider(
 
 
 @pytest.mark.anyio
+async def test_replacing_a_binding_key_keeps_its_target(
+    service: AgentProviderKeyService, session: AsyncSession, svc_workspace: Workspace
+) -> None:
+    preset = await _preset(session, svc_workspace)
+    first, second = await _key(service, "first"), await _key(service, "second")
+    claude = await _key(service, "claude", provider="anthropic")
+    binding = await service.create_binding(_bind_preset(first, preset))
+
+    replaced = await service.replace_binding_key(
+        binding.id, AgentProviderKeyBindingUpdate(key_id=second.id)
+    )
+
+    assert (replaced.id, replaced.key_id) == (binding.id, second.id)
+    assert (replaced.preset_id, replaced.workspace_id, replaced.provider) == (
+        preset.id,
+        svc_workspace.id,
+        "openai",
+    )
+    with pytest.raises(TracecatValidationError):
+        await service.replace_binding_key(
+            binding.id, AgentProviderKeyBindingUpdate(key_id=claude.id)
+        )
+    for binding_id, key_id in ((uuid.uuid4(), first.id), (binding.id, uuid.uuid4())):
+        with pytest.raises(TracecatNotFoundError):
+            await service.replace_binding_key(
+                binding_id, AgentProviderKeyBindingUpdate(key_id=key_id)
+            )
+    page = await service.list_bindings(PageParams(), preset_id=preset.id)
+    assert [(b.id, b.key_id) for b in page.items] == [(binding.id, second.id)]
+
+
+@pytest.mark.anyio
+async def test_replacing_a_binding_key_switches_between_key_and_block(
+    service: AgentProviderKeyService, session: AsyncSession, svc_workspace: Workspace
+) -> None:
+    key = await _key(service, "first")
+    binding = await service.create_binding(
+        AgentProviderKeyBindingCreate(key_id=key.id, workspace_id=svc_workspace.id)
+    )
+
+    blocked = await service.replace_binding_key(
+        binding.id, AgentProviderKeyBindingUpdate(key_id=None)
+    )
+    assert (blocked.id, blocked.key_id, blocked.provider) == (
+        binding.id,
+        None,
+        "openai",
+    )
+
+    rebound = await service.replace_binding_key(
+        binding.id, AgentProviderKeyBindingUpdate(key_id=key.id)
+    )
+    assert (rebound.id, rebound.key_id) == (binding.id, key.id)
+
+
+@pytest.mark.anyio
 async def test_preset_binds_only_when_live_in_the_given_workspace(
     service: AgentProviderKeyService,
     session: AsyncSession,
@@ -657,7 +714,7 @@ async def test_bind_maps_a_vanished_reference_to_not_found(
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
-    "operation", ["bind-workspace", "bind-preset", "unbind"], ids=str
+    "operation", ["bind-workspace", "bind-preset", "replace", "unbind"], ids=str
 )
 async def test_binding_requires_org_level_agent_update(
     service: AgentProviderKeyService,
@@ -677,6 +734,9 @@ async def test_binding_requires_org_level_agent_update(
             AgentProviderKeyBindingCreate(key_id=key.id, workspace_id=svc_workspace.id)
         ),
         "bind-preset": lambda: member.create_binding(_bind_preset(key, preset)),
+        "replace": lambda: member.replace_binding_key(
+            binding.id, AgentProviderKeyBindingUpdate(key_id=key.id)
+        ),
         "unbind": lambda: member.delete_binding(binding.id),
     }
 

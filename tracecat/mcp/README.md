@@ -125,6 +125,7 @@ and effective values. Writes need the `workspace:update` scope.
 - `update_workload_identity_agent_provider_key(key_id, settings, org_id=None)`
 - `list_agent_provider_key_bindings(org_id=None, key_id=None, preset_id=None, workspace_id=None, limit=20, cursor=None)`
 - `create_agent_provider_key_binding(workspace_id, key_id=None, provider=None, preset_id=None, org_id=None)`
+- `replace_agent_provider_key_binding_key(binding_id, key_id, org_id=None)`
 - `delete_agent_provider_key_binding(binding_id, org_id=None)`
 
 Named organization keys per provider, bound to a workspace or to one agent
@@ -136,7 +137,8 @@ settings in place; the create response names the issuer and subject the
 provider must trust. A binding created with `provider` and no `key_id` blocks
 the organization's default credentials for that provider on its target, so
 agents there running catalog models need a bound key; delete it to allow them
-again. Models not selected from the catalog never use the default credentials. Reads need `agent:read`; writes need organization-level
+again. `replace_agent_provider_key_binding_key` swaps a binding's key for
+another key of the same provider, or between a key and a block, in one call. Models not selected from the catalog never use the default credentials. Reads need `agent:read`; writes need organization-level
 `agent:update`. Deleting a preset removes its bindings. There is no delete-key
 tool.
 
