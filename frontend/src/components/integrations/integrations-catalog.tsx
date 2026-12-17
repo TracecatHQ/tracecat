@@ -477,7 +477,7 @@ export function IntegrationsCatalog() {
         {filteredVendors.length > 0 ? (
           <TooltipProvider delayDuration={250}>
             <ul
-              className="grid grid-cols-1 gap-x-10 gap-y-3 p-5 pb-10 lg:grid-cols-2 lg:px-7"
+              className="grid grid-cols-1 gap-x-10 gap-y-3 py-4 pb-10 pl-3 pr-4 lg:grid-cols-2"
               aria-label="Integrations"
             >
               {filteredVendors.map((vendor) => (
