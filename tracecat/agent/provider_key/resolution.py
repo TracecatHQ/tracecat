@@ -263,7 +263,8 @@ def _blocked(bound: BoundKeyLookup, provider: str) -> AgentProviderKeyRequiredEr
         if bound.bound_to_preset
         else ("workspace", "organization's default")
     )
-    label = PROVIDER_CREDENTIAL_CONFIGS[provider].label
+    config = PROVIDER_CREDENTIAL_CONFIGS.get(provider)
+    label = config.label if config is not None else provider
     return AgentProviderKeyRequiredError(
         f"This {target} blocks the {hidden} {label} credentials. Ask an "
         f"organization admin to bind a key for {label} to this {target}."
