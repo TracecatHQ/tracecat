@@ -79,6 +79,33 @@ test("preserves underscores in a bare URL across loading and saving Markdown", (
   }
 })
 
+test.each(["_", "~"])(
+  "preserves an escaped trailing %s in a bare URL across save and reload",
+  (character) => {
+    const url = "https://indicator.example/foo"
+    const markdown = `${url}\\${character}`
+    const editor = createEditor(markdown)
+    const reloadedEditor = createEditor(editor.getMarkdown())
+
+    for (const instance of [editor, reloadedEditor]) {
+      expect(instance.view.dom.textContent).toBe(`${url}${character}`)
+      expect(instance.view.dom.querySelector("a")).toBeNull()
+      expect(instance.getMarkdown()).toBe(markdown)
+    }
+  }
+)
+
+test("preserves an explicit Markdown link immediately after a bare URL", () => {
+  const url = "https://a.example"
+  const editor = createEditor(`${url}[docs](https://docs.example)`)
+
+  expect(editor.view.dom.textContent).toBe(`${url}docs`)
+  expect(editor.view.dom.querySelectorAll("a")).toHaveLength(1)
+  const link = editor.view.dom.querySelector("a")
+  expect(link).toHaveAttribute("href", "https://docs.example")
+  expect(link).toHaveTextContent("docs")
+})
+
 test("loads bare URLs as text while preserving explicit links and GFM", () => {
   const editor = createEditor(
     `Indicator: ${URL}\n\n[safe](https://docs.example)\n\n| Head |\n| --- |\n| Cell |\n\n- [x] task`

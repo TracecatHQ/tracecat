@@ -14,10 +14,18 @@ function createMarkedWithoutBareUrls(): typeof marked {
         if (!token) {
           return false
         }
+        let raw = token.raw
+        const linkStart = raw.search(/(?<!\\)\[[^\]]+\]\([^)]+\)/)
+        if (linkStart !== -1) {
+          raw = raw.slice(0, linkStart)
+        }
+        if (raw.endsWith("\\") && /[\\`*_[\]~]/.test(src.charAt(raw.length))) {
+          raw = raw.slice(0, -1)
+        }
         return {
           type: "text",
-          raw: token.raw,
-          text: token.raw.replace(/\\([\\`*_[\]~])/g, "$1"),
+          raw,
+          text: raw.replace(/\\([\\`*_[\]~])/g, "$1"),
         }
       },
     },
