@@ -1,0 +1,16 @@
+version: 1
+type: response_action
+ref: tc_aws_cognito_user_disable_and_sign_out
+workflow_alias: tc_aws_cognito_user_disable_and_sign_out
+icon: logo:tools.aws_boto3
+classification:
+  defend:
+  - D3-AL
+  - D3-ST
+revert:
+  workflow_alias: tc_aws_cognito_user_disable_and_sign_out_undo
+  args:
+    aws_resource_arn: ${{ TRIGGER.aws_resource_arn }}
+    aws_region: ${{ TRIGGER.aws_region }}
+    username: ${{ TRIGGER.username }}
+    undo_state: ${{ RUN.result.undo_state }}

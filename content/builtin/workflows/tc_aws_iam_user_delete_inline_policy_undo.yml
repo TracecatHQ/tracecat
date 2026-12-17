@@ -1,0 +1,152 @@
+type: workflow
+version: 1
+alias: tc_aws_iam_user_delete_inline_policy_undo
+definition:
+  title: 'Undo: Delete IAM user inline policy'
+  description: Undo for Delete IAM user inline policy. Puts the policy document saved in undo_state back on the user and checks
+    it.
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+      aws_principal_arn:
+        type: str
+        description: The IAM user ARN, for example arn:aws:iam::123456789012:user/path/name.
+        enum: null
+        optional: null
+      aws_region:
+        type: str
+        description: 'AWS region of the API calls (IAM is global). Example: us-east-2.'
+        enum: null
+        optional: null
+      policy_name:
+        type: str
+        description: 'The name of the inline policy that the delete run removed. Example: AppInlinePolicy.'
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+      undo_state:
+        type: dict[str, Any]
+        description: What the action run saved for this undo. Revert fills it from the result of that run. After a failed
+          action run, paste the result of its step save_policy_document_for_undo here.
+        enum: null
+        optional: null
+    expects_order:
+    - aws_principal_arn
+    - aws_region
+    - policy_name
+    - undo_state
+    - case_id
+    - task_id
+  actions:
+  - ref: stop_if_nothing_saved_for_policy_run_delete_inline_policy_first
+    description: Fails when undo_state has no entry for this user and policy. Run tc_aws_iam_user_delete_inline_policy first.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.lookup(FN.lookup(TRIGGER.undo_state, ('aws_ir_iam_user_delete_inline_policy:' + FN.regex_extract(':user/(?:[^/]+/)*([^/]+)',
+        TRIGGER.aws_principal_arn) + '/' + TRIGGER.policy_name)) || FN.zip_map(FN.range(0, 0), FN.range(0, 0)), 'before')
+        != None }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: list_inline_policies
+    description: Lists the inline policy names of the user. Fails when the user does not exist.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: list_user_policies
+      params:
+        UserName: ${{ FN.regex_extract(':user/(?:[^/]+/)*([^/]+)', TRIGGER.aws_principal_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: iam
+    depends_on:
+    - stop_if_nothing_saved_for_policy_run_delete_inline_policy_first
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: put_saved_policy_back
+    description: Puts the saved policy document back on the user. PutUserPolicy replaces a policy with the same name, so a
+      second run does no harm.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: put_user_policy
+      params:
+        PolicyDocument: ${{ FN.serialize_json(FN.lookup(FN.lookup(TRIGGER.undo_state, ('aws_ir_iam_user_delete_inline_policy:'
+          + FN.regex_extract(':user/(?:[^/]+/)*([^/]+)', TRIGGER.aws_principal_arn) + '/' + TRIGGER.policy_name)), 'before'))
+          }}
+        PolicyName: ${{ TRIGGER.policy_name }}
+        UserName: ${{ FN.regex_extract(':user/(?:[^/]+/)*([^/]+)', TRIGGER.aws_principal_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: iam
+    depends_on:
+    - list_inline_policies
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_policy_document_again
+    description: Waits 5 s, then reads the policy document.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: get_user_policy
+      params:
+        PolicyName: ${{ TRIGGER.policy_name }}
+        UserName: ${{ FN.regex_extract(':user/(?:[^/]+/)*([^/]+)', TRIGGER.aws_principal_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: iam
+    depends_on:
+    - put_saved_policy_back
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 5.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_policy_differs_from_saved_copy
+    description: Fails the run when the policy document does not equal the saved copy.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.read_policy_document_again.result.PolicyDocument == FN.lookup(FN.lookup(TRIGGER.undo_state, ('aws_ir_iam_user_delete_inline_policy:'
+        + FN.regex_extract(':user/(?:[^/]+/)*([^/]+)', TRIGGER.aws_principal_arn) + '/' + TRIGGER.policy_name)), 'before')
+        }}
+    depends_on:
+    - read_policy_document_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    after: ${{ ACTIONS.read_policy_document_again.result.PolicyDocument }}
+    before: ${{ ACTIONS.list_inline_policies.result.PolicyNames }}

@@ -1,0 +1,277 @@
+type: workflow
+version: 1
+alias: tc_aws_dns_firewall_block_domain
+definition:
+  title: Block domain in DNS Firewall
+  description: 'Blocks one domain in a Route 53 Resolver DNS Firewall rule group with a new BLOCK rule (NXDOMAIN) and domain
+    list named aws-ir-block-<first 16 hex of the SHA-256 of the domain>. The rule gets the lowest existing priority number
+    minus 1, so it runs before every existing rule; the other rules stay. Stops before any write when no priority of 1 or
+    more is free below the existing rules. Revert runs Undo: Block domain in DNS Firewall. If the run fails after the change,
+    the case offers no Revert: run Undo: Block domain in DNS Firewall by hand, with the result of the step save_current_rules_for_undo
+    from the failed run as undo_state.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+      firewall_rule_group_id:
+        type: str
+        description: 'The DNS Firewall rule group ID (rslvr-frg-...). Example: rslvr-frg-0123456789abcdef.'
+        enum: null
+        optional: null
+      domain:
+        type: str
+        description: The domain to block, for example evil.example. Case and a trailing dot do not matter.
+        enum: null
+        optional: null
+      aws_region:
+        type: str
+        description: 'AWS region of the rule group. Example: us-east-2.'
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+    expects_order:
+    - firewall_rule_group_id
+    - domain
+    - aws_region
+    - case_id
+    - task_id
+  actions:
+  - ref: read_current_firewall_rules
+    description: Reads the rules of the rule group. An empty group gives an empty list; the read does not fail.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: list_firewall_rules
+      params:
+        FirewallRuleGroupId: ${{ TRIGGER.firewall_rule_group_id }}
+        MaxResults: 100
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: route53resolver
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: find_lowest_rule_priority
+    description: Finds the lowest priority in the rule group, or None for an empty group. DNS Firewall evaluates the lowest
+      number first. FN.min takes no list, so one transform does it.
+    action: core.transform.map
+    args:
+      items: ${{ [ACTIONS.read_current_firewall_rules.result.FirewallRules || FN.range(0, 0)] }}
+      python_lambda: 'lambda rules: min([r[''Priority''] for r in rules] or [None])'
+    depends_on:
+    - read_current_firewall_rules
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: stop_if_no_free_priority_below_existing_rules_free_one_first
+    description: 'Stops before any write when the block rule cannot go below every existing rule: the lowest existing priority
+      minus 1 is under 1, the API minimum. Move the lowest rule to priority 2 or higher, then run again. An existing marker
+      rule for this domain keeps its priority and passes.'
+    action: core.require
+    args:
+      conditions:
+      - ${{ (ACTIONS.read_current_firewall_rules.result.FirewallRules && FN.lookup(FN.zip_map(ACTIONS.read_current_firewall_rules.result.FirewallRules[*].Name,
+        ACTIONS.read_current_firewall_rules.result.FirewallRules[*].Action), ('aws-ir-block-' + FN.slice(FN.hash_sha256(FN.regex_extract('^(.+?)[.]?$',
+        FN.lowercase(TRIGGER.domain))), 0, 16))) != None) || ACTIONS.find_lowest_rule_priority.result[0] == None || ACTIONS.find_lowest_rule_priority.result[0]
+        >= 2 }}
+    depends_on:
+    - find_lowest_rule_priority
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: save_current_rules_for_undo
+    description: Builds the state that the undo needs. The run returns it as undo_state. Saves no entry when the target is
+      already in the changed state, so the undo of that run stops and changes nothing.
+    action: core.transform.reshape
+    args:
+      value: ${{ FN.zip_map([('aws_ir_dns_firewall_block_domain:' + TRIGGER.firewall_rule_group_id + ':' + FN.regex_extract('^(.+?)[.]?$',
+        FN.lowercase(TRIGGER.domain)))], [(None if ((ACTIONS.read_current_firewall_rules.result.FirewallRules && FN.lookup(FN.zip_map(ACTIONS.read_current_firewall_rules.result.FirewallRules[*].Name,
+        ACTIONS.read_current_firewall_rules.result.FirewallRules[*].Action), ('aws-ir-block-' + FN.slice(FN.hash_sha256(FN.regex_extract('^(.+?)[.]?$',
+        FN.lowercase(TRIGGER.domain))), 0, 16))) != None)) else FN.zip_map(['before', 'time', 'marker', 'request_id'], [ACTIONS.read_current_firewall_rules.result.FirewallRules,
+        FN.to_isoformat(FN.utcnow()), ('aws-ir-block-' + FN.slice(FN.hash_sha256(FN.regex_extract('^(.+?)[.]?$', FN.lowercase(TRIGGER.domain))),
+        0, 16)), (FN.slice(FN.hash_sha256(ENV.workflow.execution_id), 0, 16))]))]) }}
+    depends_on:
+    - stop_if_no_free_priority_below_existing_rules_free_one_first
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: create_marker_domain_list
+    description: Creates the domain list aws-ir-block-<first 16 hex of SHA-256 of the domain>. On a second run CreatorRequestId
+      is the saved one, so AWS gives the same list back and creates no duplicate.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: create_firewall_domain_list
+      params:
+        CreatorRequestId: ${{ ('aws-ir-block-' + FN.slice(FN.hash_sha256(FN.regex_extract('^(.+?)[.]?$', FN.lowercase(TRIGGER.domain))),
+          0, 16)) + '-list-' + (FN.slice(FN.hash_sha256(ENV.workflow.execution_id), 0, 16)) }}
+        Name: ${{ ('aws-ir-block-' + FN.slice(FN.hash_sha256(FN.regex_extract('^(.+?)[.]?$', FN.lowercase(TRIGGER.domain))),
+          0, 16)) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: route53resolver
+    depends_on:
+    - save_current_rules_for_undo
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: add_domain_to_list
+    description: Sets the marker list to hold only this domain (Operation REPLACE). Safe to run twice.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: update_firewall_domains
+      params:
+        Domains:
+        - ${{ FN.regex_extract('^(.+?)[.]?$', FN.lowercase(TRIGGER.domain)) }}
+        FirewallDomainListId: ${{ ACTIONS.create_marker_domain_list.result.FirewallDomainList.Id }}
+        Operation: REPLACE
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: route53resolver
+    depends_on:
+    - create_marker_domain_list
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: create_block_rule
+    description: Creates the BLOCK rule (NXDOMAIN) with the marker name at the lowest existing priority minus 1, so it wins
+      over every existing rule. 100 for an empty group. An existing marker rule keeps its priority. On a second run CreatorRequestId
+      is the saved one, so no duplicate is created.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: create_firewall_rule
+      params:
+        Action: BLOCK
+        BlockResponse: NXDOMAIN
+        CreatorRequestId: ${{ ('aws-ir-block-' + FN.slice(FN.hash_sha256(FN.regex_extract('^(.+?)[.]?$', FN.lowercase(TRIGGER.domain))),
+          0, 16)) + '-rule-' + (FN.slice(FN.hash_sha256(ENV.workflow.execution_id), 0, 16)) }}
+        FirewallDomainListId: ${{ ACTIONS.create_marker_domain_list.result.FirewallDomainList.Id }}
+        FirewallRuleGroupId: ${{ TRIGGER.firewall_rule_group_id }}
+        Name: ${{ ('aws-ir-block-' + FN.slice(FN.hash_sha256(FN.regex_extract('^(.+?)[.]?$', FN.lowercase(TRIGGER.domain))),
+          0, 16)) }}
+        Priority: ${{ ((FN.lookup(FN.zip_map(ACTIONS.read_current_firewall_rules.result.FirewallRules[*].Name, ACTIONS.read_current_firewall_rules.result.FirewallRules[*].Priority),
+          ('aws-ir-block-' + FN.slice(FN.hash_sha256(FN.regex_extract('^(.+?)[.]?$', FN.lowercase(TRIGGER.domain))), 0, 16)))
+          if ACTIONS.read_current_firewall_rules.result.FirewallRules else None) || ((ACTIONS.find_lowest_rule_priority.result[0]
+          - 1) if ACTIONS.find_lowest_rule_priority.result[0] != None else 100)) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: route53resolver
+    depends_on:
+    - add_domain_to_list
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_firewall_rules_again
+    description: Reads the rules of the rule group again.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: list_firewall_rules
+      params:
+        FirewallRuleGroupId: ${{ TRIGGER.firewall_rule_group_id }}
+        MaxResults: 100
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: route53resolver
+    depends_on:
+    - create_block_rule
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_list_domains_again
+    description: Reads the domains of the marker list again.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: list_firewall_domains
+      params:
+        FirewallDomainListId: ${{ ACTIONS.create_marker_domain_list.result.FirewallDomainList.Id }}
+        MaxResults: 100
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: route53resolver
+    depends_on:
+    - read_firewall_rules_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: stop_if_domain_is_not_blocked_check_the_rule_group_by_hand
+    description: Fails the run when the marker rule is not BLOCK, is not at the planned priority (below every other rule),
+      when the domain is not in the marker list, or when a rule that was there before is missing.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.lookup(FN.zip_map(ACTIONS.read_firewall_rules_again.result.FirewallRules[*].Name, ACTIONS.read_firewall_rules_again.result.FirewallRules[*].Action),
+        ('aws-ir-block-' + FN.slice(FN.hash_sha256(FN.regex_extract('^(.+?)[.]?$', FN.lowercase(TRIGGER.domain))), 0, 16)))
+        == 'BLOCK' }}
+      - ${{ FN.is_in(FN.regex_extract('^(.+?)[.]?$', FN.lowercase(TRIGGER.domain)), ACTIONS.read_list_domains_again.result.Domains
+        || FN.range(0, 0)) || FN.is_in(FN.regex_extract('^(.+?)[.]?$', FN.lowercase(TRIGGER.domain)) + '.', ACTIONS.read_list_domains_again.result.Domains
+        || FN.range(0, 0)) }}
+      - ${{ FN.length(ACTIONS.read_firewall_rules_again.result.FirewallRules) == FN.length(ACTIONS.read_current_firewall_rules.result.FirewallRules
+        || FN.range(0, 0)) + (0 if (ACTIONS.read_current_firewall_rules.result.FirewallRules && FN.lookup(FN.zip_map(ACTIONS.read_current_firewall_rules.result.FirewallRules[*].Name,
+        ACTIONS.read_current_firewall_rules.result.FirewallRules[*].Action), ('aws-ir-block-' + FN.slice(FN.hash_sha256(FN.regex_extract('^(.+?)[.]?$',
+        FN.lowercase(TRIGGER.domain))), 0, 16))) != None) else 1) }}
+      - ${{ FN.lookup(FN.zip_map(ACTIONS.read_firewall_rules_again.result.FirewallRules[*].Name, ACTIONS.read_firewall_rules_again.result.FirewallRules[*].Priority),
+        ('aws-ir-block-' + FN.slice(FN.hash_sha256(FN.regex_extract('^(.+?)[.]?$', FN.lowercase(TRIGGER.domain))), 0, 16)))
+        == ((FN.lookup(FN.zip_map(ACTIONS.read_current_firewall_rules.result.FirewallRules[*].Name, ACTIONS.read_current_firewall_rules.result.FirewallRules[*].Priority),
+        ('aws-ir-block-' + FN.slice(FN.hash_sha256(FN.regex_extract('^(.+?)[.]?$', FN.lowercase(TRIGGER.domain))), 0, 16)))
+        if ACTIONS.read_current_firewall_rules.result.FirewallRules else None) || ((ACTIONS.find_lowest_rule_priority.result[0]
+        - 1) if ACTIONS.find_lowest_rule_priority.result[0] != None else 100)) }}
+    depends_on:
+    - read_list_domains_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    after: ${{ ACTIONS.read_firewall_rules_again.result.FirewallRules[*].Name }}
+    before: ${{ ACTIONS.read_current_firewall_rules.result.FirewallRules[*].Name }}
+    marker: ${{ ('aws-ir-block-' + FN.slice(FN.hash_sha256(FN.regex_extract('^(.+?)[.]?$', FN.lowercase(TRIGGER.domain))),
+      0, 16)) }}
+    domain_list_id: ${{ ACTIONS.create_marker_domain_list.result.FirewallDomainList.Id }}
+    undo_state: ${{ ACTIONS.save_current_rules_for_undo.result }}

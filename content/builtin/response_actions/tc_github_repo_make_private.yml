@@ -1,0 +1,14 @@
+version: 1
+type: response_action
+ref: tc_github_repo_make_private
+workflow_alias: tc_github_repo_make_private
+icon: logo:tools.github
+classification:
+  defend:
+  - D3-RFAM
+revert:
+  workflow_alias: tc_github_repo_make_private_undo
+  args:
+    github_org: ${{ TRIGGER.github_org }}
+    github_repo: ${{ TRIGGER.github_repo }}
+    undo_state: ${{ RUN.result.undo_state }}

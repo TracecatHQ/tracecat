@@ -1,0 +1,5 @@
+version: 1
+type: response_action
+ref: tc_runreveal_lookup_logs_domain_or_url
+workflow_alias: tc_runreveal_lookup_logs_domain_or_url
+icon: logo:tools.runreveal

@@ -1,0 +1,146 @@
+type: workflow
+version: 1
+alias: tc_okta_user_remove_app_assignment
+definition:
+  title: Unassign one Okta app
+  description: 'Remove the direct assignment of one Okta app (app_id) from one user, so the user loses access to that app
+    through Okta. An assignment that comes from a group does not change; the run then fails and names that cause. Revert runs
+    Undo: Unassign one Okta app. If the run fails after the change, the case offers no Revert: run Undo: Unassign one Okta
+    app by hand, with the result of the step save_app_assignment_for_undo from the failed run as undo_state.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+      okta_user_id:
+        type: str
+        description: The Okta user ID, for example 00u1abcd2EFGH3ijk4l5.
+        enum: null
+        optional: null
+      app_id:
+        type: str
+        description: The Okta app ID, for example 0oa1abcd2EFGH3ijk4l5.
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+    expects_order:
+    - okta_user_id
+    - app_id
+    - case_id
+    - task_id
+  actions:
+  - ref: read_app_assignment
+    description: Reads the app assignment of the user. HTTP 404 means no assignment and does not fail the step. Uses HTTP
+      because the Okta SDK action fails on 404.
+    action: core.http_request
+    args:
+      headers:
+        Accept: application/json
+        Authorization: SSWS ${{ SECRETS.okta.OKTA_API_TOKEN }}
+      ignore_status_codes:
+      - 404
+      method: GET
+      url: ${{ SECRETS.okta.OKTA_BASE_URL }}/api/v1/apps/${{ TRIGGER.app_id }}/users/${{ TRIGGER.okta_user_id }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: save_app_assignment_for_undo
+    description: Builds the state that the undo needs. The run returns it as undo_state. When the user is not assigned (a
+      second run), it keeps the existing entry. Keeps the other entries.
+    action: core.transform.reshape
+    args:
+      value: ${{ (FN.zip_map([('okta_ir_user_remove_app_assignment:' + TRIGGER.okta_user_id + ':' + TRIGGER.app_id)], [FN.zip_map(['before',
+        'time'], [FN.zip_map(['scope', 'credentials', 'profile'], [FN.lookup(ACTIONS.read_app_assignment.result.data, 'scope'),
+        FN.lookup(ACTIONS.read_app_assignment.result.data, 'credentials'), FN.lookup(ACTIONS.read_app_assignment.result.data,
+        'profile')]), FN.to_isoformat(FN.utcnow())])]) if (ACTIONS.read_app_assignment.result.status_code == 200 && FN.lookup(ACTIONS.read_app_assignment.result.data,
+        'scope') == 'USER') else FN.zip_map(FN.range(0, 0), FN.range(0, 0))) }}
+    depends_on:
+    - read_app_assignment
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: remove_app_assignment
+    description: Removes the direct app assignment. Runs once when the user is assigned directly, else not at all, so a second
+      run makes no Okta call.
+    action: tools.okta_sdk.call_method
+    args:
+      method_name: unassign_user_from_application
+      params:
+        app_id: ${{ var.app_id }}
+        user_id: ${{ TRIGGER.okta_user_id }}
+    depends_on:
+    - save_app_assignment_for_undo
+    for_each: ${{ for var.app_id in ([TRIGGER.app_id] if (ACTIONS.read_app_assignment.result.status_code == 200 && FN.lookup(ACTIONS.read_app_assignment.result.data,
+      'scope') == 'USER') else FN.range(0, 0)) }}
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_app_assignment_again
+    description: Waits 2 s, then reads the app assignment again.
+    action: core.http_request
+    args:
+      headers:
+        Accept: application/json
+        Authorization: SSWS ${{ SECRETS.okta.OKTA_API_TOKEN }}
+      ignore_status_codes:
+      - 404
+      method: GET
+      url: ${{ SECRETS.okta.OKTA_BASE_URL }}/api/v1/apps/${{ TRIGGER.app_id }}/users/${{ TRIGGER.okta_user_id }}
+    depends_on:
+    - remove_app_assignment
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 2.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_user_still_has_the_app_directly_or_through_a_group
+    description: Fails the run when Okta still shows an assignment. Scope GROUP means a group gives the app; remove the user
+      from that group instead.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.read_app_assignment_again.result.status_code == 404 }}
+    depends_on:
+    - read_app_assignment_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    user: ${{ TRIGGER.okta_user_id }}
+    app_id: ${{ TRIGGER.app_id }}
+    before_scope: ${{ FN.lookup(ACTIONS.read_app_assignment.result.data, 'scope') }}
+    after_status_code: ${{ ACTIONS.read_app_assignment_again.result.status_code }}
+    undo_state: ${{ ACTIONS.save_app_assignment_for_undo.result }}

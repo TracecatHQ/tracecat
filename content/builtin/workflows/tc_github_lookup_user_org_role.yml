@@ -1,0 +1,87 @@
+type: workflow
+version: 1
+alias: tc_github_lookup_user_org_role
+definition:
+  title: Get GitHub org role
+  description: 'Look up the membership of one GitHub user (github_login) in one organization (github_org): the role (admin
+    or member) and the state (active or pending). is_member is false when the user is not a member and has no open invitation.
+    Read only: it changes nothing.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+      github_org:
+        type: str
+        description: The GitHub organization login, for example my-org.
+        enum: null
+        optional: null
+      github_login:
+        type: str
+        description: The GitHub user login, for example octocat.
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+    expects_order:
+    - github_org
+    - github_login
+    - case_id
+    - task_id
+  actions:
+  - ref: look_up_org_membership
+    description: Reads the org membership of the user. HTTP 404 means not a member and does not fail the step. Uses HTTP because
+      tools.github has no action for org memberships.
+    action: core.http_request
+    args:
+      headers:
+        Accept: application/vnd.github+json
+        Authorization: Bearer ${{ SECRETS.github_app_oauth.GITHUB_APP_SERVICE_TOKEN }}
+        X-GitHub-Api-Version: '2022-11-28'
+      ignore_status_codes:
+      - 404
+      method: GET
+      url: https://api.github.com/orgs/${{ TRIGGER.github_org }}/memberships/${{ TRIGGER.github_login }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: check_the_lookup_worked
+    description: Fails the run when GitHub returns neither a membership nor 404.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.look_up_org_membership.result.status_code == 404 || ACTIONS.look_up_org_membership.result.data.role !=
+        None }}
+    depends_on:
+    - look_up_org_membership
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    is_member: ${{ ACTIONS.look_up_org_membership.result.status_code == 200 }}
+    github_org: ${{ TRIGGER.github_org }}
+    membership: ${{ ACTIONS.look_up_org_membership.result.data if ACTIONS.look_up_org_membership.result.status_code == 200
+      else None }}
+    github_login: ${{ TRIGGER.github_login }}

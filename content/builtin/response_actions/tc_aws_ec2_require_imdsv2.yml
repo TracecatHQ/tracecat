@@ -1,0 +1,14 @@
+version: 1
+type: response_action
+ref: tc_aws_ec2_require_imdsv2
+workflow_alias: tc_aws_ec2_require_imdsv2
+icon: logo:tools.aws_boto3
+classification:
+  defend:
+  - D3-ACH
+revert:
+  workflow_alias: tc_aws_ec2_require_imdsv2_undo
+  args:
+    aws_resource_arn: ${{ TRIGGER.aws_resource_arn }}
+    aws_region: ${{ TRIGGER.aws_region }}
+    undo_state: ${{ RUN.result.undo_state }}

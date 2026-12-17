@@ -1,0 +1,235 @@
+type: workflow
+version: 1
+alias: tc_aws_vpc_block_ip_range_in_subnet
+definition:
+  title: Block IP range in VPC subnet
+  description: 'Add a deny-all network ACL entry for one IPv4 CIDR at a given rule number and direction, on a subnet or a
+    network ACL (aws_resource_arn). Stops before any write when that rule number holds a different entry. The write step picks
+    its AWS call at run time, so a second run makes no change. Revert runs Undo: Block IP range in VPC subnet. If the run
+    fails after the change, the case offers no Revert: run Undo: Block IP range in VPC subnet by hand, with the result of
+    the step save_existing_entry_for_undo from the failed run as undo_state.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+      aws_resource_arn:
+        type: str
+        description: The subnet or network ACL ARN, for example arn:aws:ec2:us-east-2:123456789012:subnet/subnet-0123456789abcdef0.
+        enum: null
+        optional: null
+      aws_region:
+        type: str
+        description: 'AWS region of the resource. Example: us-east-2.'
+        enum: null
+        optional: null
+      aws_account_id:
+        type: str
+        description: 'AWS account of the resource. The run stops when the resource is in a different account. Example: 123456789012.'
+        enum: null
+        optional: null
+      cidr:
+        type: str
+        description: The IPv4 CIDR to deny, for example 203.0.113.7/32.
+        enum: null
+        optional: null
+      direction:
+        type: str
+        description: 'The traffic direction to deny: ingress or egress, for example ingress.'
+        enum:
+        - ingress
+        - egress
+        optional: null
+      rule_number:
+        type: int
+        description: The NACL rule number for the deny entry. Use a number lower than the allow rules, for example 50.
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+    expects_order:
+    - aws_resource_arn
+    - aws_region
+    - aws_account_id
+    - cidr
+    - direction
+    - rule_number
+    - case_id
+    - task_id
+  actions:
+  - ref: read_network_acl
+    description: Reads the network ACL of the target (a network ACL or a subnet) with an owner-id filter for the case account.
+      The list is empty when it is in another account.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: describe_network_acls
+      params:
+        Filters:
+        - Name: ${{ 'network-acl-id' if FN.regex_extract('^(acl-)', FN.regex_extract('(?:network-acl|subnet)/((?:acl|subnet)-[0-9a-f]+)',
+            TRIGGER.aws_resource_arn)) else 'association.subnet-id' }}
+          Values:
+          - ${{ FN.regex_extract('(?:network-acl|subnet)/((?:acl|subnet)-[0-9a-f]+)', TRIGGER.aws_resource_arn) }}
+        - Name: owner-id
+          Values:
+          - ${{ TRIGGER.aws_account_id }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: ec2
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: find_entry_at_rule_number
+    description: Finds the entry at the rule number and direction, and whether it is already the deny for cidr.
+    action: core.transform.apply
+    args:
+      python_lambda: 'lambda v: (lambda acls: (lambda es: {''found'': len(acls) == 1, ''network_acl_id'': acls[0][''NetworkAclId'']
+        if len(acls) == 1 else None, ''subnet_ids'': [a[''SubnetId''] for a in acls[0].get(''Associations'', [])] if len(acls)
+        == 1 else [], ''entry'': es[0] if es else None, ''match'': bool(es) and es[0][''RuleAction''] == ''deny'' and es[0].get(''CidrBlock'')
+        == v[''cidr'']})([e for e in (acls[0][''Entries''] if len(acls) == 1 else []) if e[''RuleNumber''] == int(v[''rule''])
+        and e[''Egress''] == (v[''direction''] == ''egress'')]))(v[''acls''] or [])'
+      value:
+        acls: ${{ ACTIONS.read_network_acl.result.NetworkAcls }}
+        cidr: ${{ TRIGGER.cidr }}
+        direction: ${{ TRIGGER.direction }}
+        rule: ${{ TRIGGER.rule_number }}
+    depends_on:
+    - read_network_acl
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: stop_if_network_acl_not_found_or_rule_number_is_taken_check_the_inputs
+    description: Fails before any change when no network ACL of the case account is found, or the rule number holds an entry
+      that is not the deny for cidr.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.regex_extract('(?:network-acl|subnet)/((?:acl|subnet)-[0-9a-f]+)', TRIGGER.aws_resource_arn) != None }}
+      - ${{ ACTIONS.find_entry_at_rule_number.result.found }}
+      - ${{ True if ACTIONS.find_entry_at_rule_number.result.entry == None else ACTIONS.find_entry_at_rule_number.result.match
+        }}
+    depends_on:
+    - find_entry_at_rule_number
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: save_existing_entry_for_undo
+    description: Builds the state that the undo needs. The run returns it as undo_state. Saves no entry when the target is
+      already in the changed state, so the undo of that run stops and changes nothing.
+    action: core.transform.reshape
+    args:
+      value: ${{ FN.zip_map([('aws_ir_vpc_block_ip_range_in_subnet:' + (FN.regex_extract('(?:network-acl|subnet)/((?:acl|subnet)-[0-9a-f]+)',
+        TRIGGER.aws_resource_arn) + '/' + TRIGGER.direction + '/' + FN.serialize_json(TRIGGER.rule_number)))], [(None if ((ACTIONS.find_entry_at_rule_number.result.entry
+        != None)) else FN.zip_map(['before', 'time'], [ACTIONS.find_entry_at_rule_number.result.entry, FN.to_isoformat(FN.utcnow())]))])
+        }}
+    depends_on:
+    - stop_if_network_acl_not_found_or_rule_number_is_taken_check_the_inputs
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: add_deny_entry_for_ip_range
+    description: 'One write. The AWS call is picked by an expression: create_network_acl_entry when the rule number is empty;
+      describe_network_acls (no change) when the same deny is already there. Safe to run twice.'
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: ${{ 'create_network_acl_entry' if ACTIONS.find_entry_at_rule_number.result.entry == None else 'describe_network_acls'
+        }}
+      params: '${{ {''NetworkAclId'': ACTIONS.find_entry_at_rule_number.result.network_acl_id, ''RuleNumber'': TRIGGER.rule_number,
+        ''Egress'': TRIGGER.direction == ''egress'', ''Protocol'': ''-1'', ''RuleAction'': ''deny'', ''CidrBlock'': TRIGGER.cidr}
+        if ACTIONS.find_entry_at_rule_number.result.entry == None else {''NetworkAclIds'': [ACTIONS.find_entry_at_rule_number.result.network_acl_id]}  }}'
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: ec2
+    depends_on:
+    - save_existing_entry_for_undo
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_network_acl_again
+    description: Reads the network ACL again.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: describe_network_acls
+      params:
+        NetworkAclIds:
+        - ${{ ACTIONS.find_entry_at_rule_number.result.network_acl_id }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: ec2
+    depends_on:
+    - add_deny_entry_for_ip_range
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: list_deny_entries_at_rule_number
+    description: Lists the CIDR of each deny entry at the rule number and direction.
+    action: core.transform.apply
+    args:
+      python_lambda: 'lambda v: [e.get(''CidrBlock'') for a in (v[''acls''] or []) for e in a[''Entries''] if e[''RuleNumber'']
+        == int(v[''rule'']) and e[''Egress''] == (v[''direction''] == ''egress'') and e[''RuleAction''] == ''deny'']'
+      value:
+        acls: ${{ ACTIONS.read_network_acl_again.result.NetworkAcls }}
+        direction: ${{ TRIGGER.direction }}
+        rule: ${{ TRIGGER.rule_number }}
+    depends_on:
+    - read_network_acl_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_ip_range_is_not_blocked
+    description: Fails when the network ACL has no deny entry for cidr at the rule number.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.is_in(TRIGGER.cidr, ACTIONS.list_deny_entries_at_rule_number.result) }}
+    depends_on:
+    - list_deny_entries_at_rule_number
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    after: ${{ ACTIONS.list_deny_entries_at_rule_number.result }}
+    before: ${{ ACTIONS.find_entry_at_rule_number.result.entry }}
+    undo_state: ${{ ACTIONS.save_existing_entry_for_undo.result }}

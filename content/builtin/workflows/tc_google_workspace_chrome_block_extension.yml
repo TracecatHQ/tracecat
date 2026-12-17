@@ -1,0 +1,172 @@
+type: workflow
+version: 1
+alias: tc_google_workspace_chrome_block_extension
+definition:
+  title: Block Chrome extension
+  description: 'Block one Chrome extension (chrome.users.apps.InstallType BLOCKED) for the user''s organisational unit. Blocking
+    removes the extension from managed browsers in that unit. The block reaches every user in that unit. Revert runs Undo:
+    Block Chrome extension. If the run fails after the change, the case offers no Revert: run Undo: Block Chrome extension
+    by hand, with the result of the step save_before_for_undo from the failed run as undo_state.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+      user_email:
+        type: str
+        description: The primary email address of the Google Workspace user, for example user@example.com.
+        enum: null
+        optional: null
+      extension_id:
+        type: str
+        description: 'The Chrome Web Store extension ID, 32 letters. Example: abcdefghijklmnopabcdefghijklmnop.'
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+    expects_order:
+    - user_email
+    - extension_id
+    - case_id
+    - task_id
+  actions:
+  - ref: check_target
+    description: Reads the user. Google fails the call when the user does not exist. Gives the organisational unit path.
+    action: tools.google_directory.get_user
+    args:
+      user_key: ${{ TRIGGER.user_email }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_target_org_unit
+    description: Reads the user's organisational unit. Gives its ID for the Chrome policy target.
+    action: tools.google_directory.get_orgunit
+    args:
+      org_unit_path: ${{ FN.slice(ACTIONS.check_target.result.orgUnitPath, 1, 500) }}
+    depends_on:
+    - check_target
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_before
+    description: Reads the resolved install setting of the extension in the organisational unit. Empty when nothing is set.
+    action: tools.google_chrome_policy.resolve_policies
+    args:
+      policy_schema_filter: chrome.users.apps.InstallType
+      policy_target_key:
+        additionalTargetKeys: '${{ {''app_id'': (''chrome:'' + TRIGGER.extension_id)} }}'
+        targetResource: ${{ ('orgunits/' + FN.slice(ACTIONS.read_target_org_unit.result.orgUnitId, 3, 100)) }}
+    depends_on:
+    - read_target_org_unit
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: save_before_for_undo
+    description: Builds the state that the undo needs. The run returns it as undo_state. Saves no entry when the target is
+      already in the changed state, so the undo of that run stops and changes nothing.
+    action: core.transform.reshape
+    args:
+      value: '${{ FN.zip_map([(''gws_ir_chrome_extension_block:'' + TRIGGER.user_email + '':'' + TRIGGER.extension_id)], [(None
+        if (FN.is_in(''BLOCKED'', ACTIONS.read_before.result.resolvedPolicies[*].value.value.appInstallType) && FN.is_in((''orgunits/''
+        + FN.slice(ACTIONS.read_target_org_unit.result.orgUnitId, 3, 100)), ACTIONS.read_before.result.resolvedPolicies[*].sourceKey.targetResource))
+        else {''before'': {''install_type'': (FN.at(ACTIONS.read_before.result.resolvedPolicies[*].value.value.appInstallType,
+        0) if FN.length(ACTIONS.read_before.result.resolvedPolicies[*].value.value.appInstallType) > 0 else None), ''set_here'':
+        FN.is_in((''orgunits/'' + FN.slice(ACTIONS.read_target_org_unit.result.orgUnitId, 3, 100)), ACTIONS.read_before.result.resolvedPolicies[*].sourceKey.targetResource)},
+        ''ou_id'': FN.slice(ACTIONS.read_target_org_unit.result.orgUnitId, 3, 100), ''ou_path'': ACTIONS.check_target.result.orgUnitPath,
+        ''status'': ''saved'', ''time'': FN.to_isoformat(FN.utcnow())})]) }}'
+    depends_on:
+    - read_before
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: apply_change
+    description: Sets the install setting of the extension to BLOCKED in the unit. Safe to run twice.
+    action: tools.google_chrome_policy.batch_modify_org_unit_policies
+    args:
+      requests:
+      - policyTargetKey:
+          additionalTargetKeys: '${{ {''app_id'': (''chrome:'' + TRIGGER.extension_id)} }}'
+          targetResource: ${{ ('orgunits/' + FN.slice(ACTIONS.read_target_org_unit.result.orgUnitId, 3, 100)) }}
+        policyValue:
+          policySchema: chrome.users.apps.InstallType
+          value:
+            appInstallType: BLOCKED
+        updateMask: appInstallType
+    depends_on:
+    - save_before_for_undo
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_after
+    description: Waits 5 s, then reads the install setting again.
+    action: tools.google_chrome_policy.resolve_policies
+    args:
+      policy_schema_filter: chrome.users.apps.InstallType
+      policy_target_key:
+        additionalTargetKeys: '${{ {''app_id'': (''chrome:'' + TRIGGER.extension_id)} }}'
+        targetResource: ${{ ('orgunits/' + FN.slice(ACTIONS.read_target_org_unit.result.orgUnitId, 3, 100)) }}
+    depends_on:
+    - apply_change
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 5.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: verify_state
+    description: Fails when the second read does not show BLOCKED.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.is_in('BLOCKED', ACTIONS.read_after.result.resolvedPolicies[*].value.value.appInstallType) }}
+    depends_on:
+    - read_after
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    after: ${{ FN.at(ACTIONS.read_after.result.resolvedPolicies[*].value.value.appInstallType, 0) }}
+    before: ${{ FN.at(ACTIONS.read_before.result.resolvedPolicies[*].value.value.appInstallType, 0) if FN.length(ACTIONS.read_before.result.resolvedPolicies[*].value.value.appInstallType)
+      > 0 else None }}
+    org_unit: ${{ ACTIONS.check_target.result.orgUnitPath }}
+    extension_id: ${{ TRIGGER.extension_id }}
+    undo_state: ${{ ACTIONS.save_before_for_undo.result }}

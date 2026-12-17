@@ -1,0 +1,5 @@
+version: 1
+type: response_action
+ref: tc_falcon_lookup_host_details
+workflow_alias: tc_crowdstrike_lookup_host_details
+icon: logo:tools.crowdstrike

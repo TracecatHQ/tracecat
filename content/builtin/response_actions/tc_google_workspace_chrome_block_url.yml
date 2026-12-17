@@ -1,0 +1,14 @@
+version: 1
+type: response_action
+ref: tc_google_workspace_chrome_block_url
+workflow_alias: tc_google_workspace_chrome_block_url
+icon: logo:tools.google_directory
+classification:
+  defend:
+  - D3-FRDDL
+revert:
+  workflow_alias: tc_google_workspace_chrome_block_url_undo
+  args:
+    user_email: ${{ TRIGGER.user_email }}
+    undo_state: ${{ RUN.result.undo_state }}
+    url: ${{ TRIGGER.url }}

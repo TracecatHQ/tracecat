@@ -1,0 +1,15 @@
+version: 1
+type: response_action
+ref: tc_aws_iam_user_deactivate_access_key
+workflow_alias: tc_aws_iam_user_deactivate_access_key
+icon: logo:tools.aws_boto3
+classification:
+  defend:
+  - D3-CR
+revert:
+  workflow_alias: tc_aws_iam_user_deactivate_access_key_undo
+  args:
+    aws_principal_arn: ${{ TRIGGER.aws_principal_arn }}
+    aws_region: ${{ TRIGGER.aws_region }}
+    access_key_id: ${{ TRIGGER.access_key_id }}
+    undo_state: ${{ RUN.result.undo_state }}

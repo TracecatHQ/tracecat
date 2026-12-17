@@ -1,0 +1,8 @@
+version: 1
+type: response_action
+ref: tc_aws_logs_delete_subscription_filter
+workflow_alias: tc_aws_logs_delete_subscription_filter
+icon: logo:tools.aws_boto3
+classification:
+  defend:
+  - D3-OE

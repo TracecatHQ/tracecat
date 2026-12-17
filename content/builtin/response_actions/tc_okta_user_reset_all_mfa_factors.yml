@@ -1,0 +1,8 @@
+version: 1
+type: response_action
+ref: tc_okta_user_reset_all_mfa_factors
+workflow_alias: tc_okta_user_reset_all_mfa_factors
+icon: logo:tools.okta
+classification:
+  defend:
+  - D3-CR

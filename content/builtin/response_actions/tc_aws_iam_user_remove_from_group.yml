@@ -1,0 +1,15 @@
+version: 1
+type: response_action
+ref: tc_aws_iam_user_remove_from_group
+workflow_alias: tc_aws_iam_user_remove_from_group
+icon: logo:tools.aws_boto3
+classification:
+  defend:
+  - D3-UGPH
+revert:
+  workflow_alias: tc_aws_iam_user_remove_from_group_undo
+  args:
+    aws_principal_arn: ${{ TRIGGER.aws_principal_arn }}
+    aws_region: ${{ TRIGGER.aws_region }}
+    group_name: ${{ TRIGGER.group_name }}
+    undo_state: ${{ RUN.result.undo_state }}

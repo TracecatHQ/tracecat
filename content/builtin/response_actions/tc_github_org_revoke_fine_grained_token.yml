@@ -1,0 +1,8 @@
+version: 1
+type: response_action
+ref: tc_github_org_revoke_fine_grained_token
+workflow_alias: tc_github_org_revoke_fine_grained_token
+icon: logo:tools.github
+classification:
+  defend:
+  - D3-CR

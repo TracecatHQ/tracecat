@@ -1,0 +1,13 @@
+version: 1
+type: response_action
+ref: tc_okta_user_deactivate
+workflow_alias: tc_okta_user_deactivate
+icon: logo:tools.okta
+classification:
+  defend:
+  - D3-AL
+revert:
+  workflow_alias: tc_okta_user_deactivate_undo
+  args:
+    okta_user_id: ${{ TRIGGER.okta_user_id }}
+    undo_state: ${{ RUN.result.undo_state }}

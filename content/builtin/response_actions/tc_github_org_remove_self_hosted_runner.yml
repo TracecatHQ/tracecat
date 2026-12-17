@@ -1,0 +1,8 @@
+version: 1
+type: response_action
+ref: tc_github_org_remove_self_hosted_runner
+workflow_alias: tc_github_org_remove_self_hosted_runner
+icon: logo:tools.github
+classification:
+  defend:
+  - D3-OE

@@ -1,0 +1,8 @@
+version: 1
+type: response_action
+ref: tc_aws_kms_cancel_key_deletion
+workflow_alias: tc_aws_kms_cancel_key_deletion
+icon: logo:tools.aws_boto3
+classification:
+  defend:
+  - D3-RO

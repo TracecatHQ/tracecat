@@ -1,0 +1,5 @@
+version: 1
+type: response_action
+ref: tc_okta_lookup_user_recent_sign_ins
+workflow_alias: tc_okta_lookup_user_recent_sign_ins
+icon: logo:tools.okta

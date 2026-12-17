@@ -1,0 +1,136 @@
+type: workflow
+version: 1
+alias: tc_aws_iam_role_limit_sessions_to_1_hour
+definition:
+  title: Cap IAM role sessions at 1h
+  description: 'Set the IAM role maximum session duration to 3600 seconds. New sessions last 1 hour or less; sessions that
+    already exist keep their expiry. Revert runs Undo: Cap IAM role sessions at 1h. If the run fails after the change, the
+    case offers no Revert: run Undo: Cap IAM role sessions at 1h by hand, with the result of the step save_current_session_limit_for_undo
+    from the failed run as undo_state.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+      aws_principal_arn:
+        type: str
+        description: The IAM role ARN or an assumed-role ARN, for example arn:aws:iam::123456789012:role/app-role.
+        enum: null
+        optional: null
+      aws_region:
+        type: str
+        description: 'AWS region of the API client. IAM is global. Example: us-east-2.'
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+    expects_order:
+    - aws_principal_arn
+    - aws_region
+    - case_id
+    - task_id
+  actions:
+  - ref: read_current_role_settings
+    description: Reads the role, with its maximum session duration.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: get_role
+      params:
+        RoleName: ${{ FN.regex_extract('(?:assumed-role/|:role/(?:[^/]+/)*)([^/]+)', TRIGGER.aws_principal_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: iam
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: save_current_session_limit_for_undo
+    description: Builds the state that the undo needs. The run returns it as undo_state. Saves no entry when the target is
+      already in the changed state, so the undo of that run stops and changes nothing.
+    action: core.transform.reshape
+    args:
+      value: ${{ FN.zip_map([('aws_ir_iam_role_limit_sessions_to_1_hour:' + FN.regex_extract('(?:assumed-role/|:role/(?:[^/]+/)*)([^/]+)',
+        TRIGGER.aws_principal_arn))], [(None if (ACTIONS.read_current_role_settings.result.Role.MaxSessionDuration == 3600)
+        else FN.zip_map(['before', 'time'], [ACTIONS.read_current_role_settings.result.Role.MaxSessionDuration, FN.to_isoformat(FN.utcnow())]))])
+        }}
+    depends_on:
+    - read_current_role_settings
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: set_session_limit_to_1_hour
+    description: Sets the maximum session duration to 3600 seconds. Safe to run twice.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: update_role
+      params:
+        MaxSessionDuration: 3600
+        RoleName: ${{ FN.regex_extract('(?:assumed-role/|:role/(?:[^/]+/)*)([^/]+)', TRIGGER.aws_principal_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: iam
+    depends_on:
+    - save_current_session_limit_for_undo
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_role_settings_again
+    description: Reads the role again.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: get_role
+      params:
+        RoleName: ${{ FN.regex_extract('(?:assumed-role/|:role/(?:[^/]+/)*)([^/]+)', TRIGGER.aws_principal_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: iam
+    depends_on:
+    - set_session_limit_to_1_hour
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_session_limit_is_not_1_hour
+    description: Fails the run when the maximum session duration is not 3600 seconds.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.read_role_settings_again.result.Role.MaxSessionDuration == 3600 }}
+    depends_on:
+    - read_role_settings_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    after: ${{ ACTIONS.read_role_settings_again.result.Role.MaxSessionDuration }}
+    before: ${{ ACTIONS.read_current_role_settings.result.Role.MaxSessionDuration }}
+    undo_state: ${{ ACTIONS.save_current_session_limit_for_undo.result }}
