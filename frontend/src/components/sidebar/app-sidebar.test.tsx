@@ -358,4 +358,62 @@ describe("AppSidebar rail and panel", () => {
     )
     expect(screen.queryByText("Organization")).toBeNull()
   })
+
+  it("groups organization settings into nested subgroups including Custom registry", () => {
+    scopes["org:update"] = true
+    scopes["org:member:read"] = true
+    scopes["org:settings:read"] = true
+    scopes["org:secret:read"] = true
+    scopes["org:vcs:read"] = true
+    scopes["org:scim:manage"] = true
+    pathname = "/organization/settings/custom-registry"
+
+    renderSidebar()
+
+    for (const heading of [
+      "Organization",
+      "Access",
+      "Security",
+      "General",
+      "Agent",
+      "Custom registry",
+    ]) {
+      expect(screen.getByText(heading)).toBeInTheDocument()
+    }
+    expect(screen.getByRole("link", { name: "Repository" })).toHaveAttribute(
+      "href",
+      "/organization/settings/custom-registry"
+    )
+    expect(screen.getByRole("link", { name: "Repository" })).toHaveAttribute(
+      "data-active",
+      "true"
+    )
+    expect(screen.getByRole("link", { name: "Versions" })).toHaveAttribute(
+      "href",
+      "/organization/settings/custom-registry/versions"
+    )
+    expect(screen.getByRole("link", { name: "Configuration" })).toHaveAttribute(
+      "href",
+      "/organization/settings/agent"
+    )
+    expect(screen.getByRole("link", { name: "Telemetry" })).toHaveAttribute(
+      "href",
+      "/organization/settings/agent/telemetry"
+    )
+  })
+
+  it("omits empty organization subgroups when scopes are missing", () => {
+    scopes["org:update"] = true
+    scopes["org:member:read"] = true
+    pathname = "/organization/members"
+
+    renderSidebar()
+
+    expect(screen.getByText("Organization")).toBeInTheDocument()
+    expect(screen.getByText("Access")).toBeInTheDocument()
+    expect(screen.queryByText("Security")).toBeNull()
+    expect(screen.queryByText("General")).toBeNull()
+    expect(screen.queryByText("Agent")).toBeNull()
+    expect(screen.queryByText("Custom registry")).toBeNull()
+  })
 })

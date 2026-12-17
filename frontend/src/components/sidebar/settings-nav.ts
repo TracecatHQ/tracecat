@@ -36,8 +36,12 @@ export type SettingsNavItem = {
   visible?: boolean
   /** Shows a lock; the page itself offers the upgrade. */
   locked?: boolean
-  /** Subheader rendered above this item when it starts a new group. */
+  /** Top-level section header rendered above this item (e.g. "Organization"). */
   heading?: string
+  /** Nested group header rendered beneath `heading` (e.g. "Custom registry"). */
+  subheading?: string
+  /** Parent label prepended to the breadcrumb when `title` is scoped to a subgroup. */
+  breadcrumbGroup?: string
   items?: {
     title: string
     url: string
@@ -84,6 +88,7 @@ export function useOrganizationSettingsNav(): SettingsNavItem[] {
       icon: UsersIcon,
       isActive: under("/organization/members"),
       visible: canAdministerOrg && canViewMembers,
+      subheading: "Access",
     },
     {
       title: "Sessions",
@@ -91,6 +96,7 @@ export function useOrganizationSettingsNav(): SettingsNavItem[] {
       icon: LogInIcon,
       isActive: under("/organization/sessions"),
       visible: canAdministerOrg && canViewMembers,
+      subheading: "Access",
     },
     {
       title: "Service accounts",
@@ -101,6 +107,7 @@ export function useOrganizationSettingsNav(): SettingsNavItem[] {
         canAdministerOrg &&
         canViewServiceAccounts &&
         hasEntitlement("service_accounts"),
+      subheading: "Access",
     },
     {
       title: "SAML (SSO)",
@@ -108,6 +115,7 @@ export function useOrganizationSettingsNav(): SettingsNavItem[] {
       icon: LockIcon,
       isActive: under("/organization/settings/sso"),
       visible: settingsVisible,
+      subheading: "Access",
     },
     {
       title: "Domains",
@@ -115,6 +123,7 @@ export function useOrganizationSettingsNav(): SettingsNavItem[] {
       icon: GlobeIcon,
       isActive: under("/organization/settings/domains"),
       visible: settingsVisible,
+      subheading: "Access",
     },
     {
       title: "SCIM",
@@ -123,6 +132,15 @@ export function useOrganizationSettingsNav(): SettingsNavItem[] {
       isActive: under("/organization/settings/scim"),
       visible: canManageScim,
       locked: lacks("rbac_addons"),
+      subheading: "Access",
+    },
+    {
+      title: "IP allowlist",
+      url: "/organization/settings/security",
+      icon: ShieldCheckIcon,
+      isActive: under("/organization/settings/security"),
+      visible: settingsVisible,
+      subheading: "Security",
     },
     {
       title: "Secret stores",
@@ -131,6 +149,15 @@ export function useOrganizationSettingsNav(): SettingsNavItem[] {
       isActive: under("/organization/settings/secret-stores"),
       visible: canAdministerOrg && canViewSecretStores,
       locked: lacks("external_secret_stores"),
+      subheading: "Security",
+    },
+    {
+      title: "Audit logs",
+      url: "/organization/settings/audit",
+      icon: LogsIcon,
+      isActive: under("/organization/settings/audit"),
+      visible: settingsVisible,
+      subheading: "Security",
     },
     {
       title: "Application",
@@ -138,6 +165,7 @@ export function useOrganizationSettingsNav(): SettingsNavItem[] {
       icon: Settings2,
       isActive: under("/organization/settings/app"),
       visible: settingsVisible,
+      subheading: "General",
     },
     {
       title: "Branding",
@@ -146,20 +174,7 @@ export function useOrganizationSettingsNav(): SettingsNavItem[] {
       isActive: under("/organization/settings/branding"),
       visible: settingsVisible,
       locked: lacks("custom_branding"),
-    },
-    {
-      title: "Audit logs",
-      url: "/organization/settings/audit",
-      icon: LogsIcon,
-      isActive: under("/organization/settings/audit"),
-      visible: settingsVisible,
-    },
-    {
-      title: "IP allowlist",
-      url: "/organization/settings/security",
-      icon: ShieldCheckIcon,
-      isActive: under("/organization/settings/security"),
-      visible: settingsVisible,
+      subheading: "General",
     },
     {
       title: "Git providers",
@@ -168,36 +183,45 @@ export function useOrganizationSettingsNav(): SettingsNavItem[] {
       isActive: under("/organization/vcs"),
       visible: canViewVcs,
       locked: lacks("git_sync"),
+      subheading: "General",
     },
     {
-      title: "Agent configuration",
+      title: "Configuration",
       url: "/organization/settings/agent",
       icon: MousePointerClickIcon,
       isActive: pathname === "/organization/settings/agent",
       visible: settingsVisible,
+      subheading: "Agent",
+      breadcrumbGroup: "Agent",
     },
     {
-      title: "Agent telemetry",
+      title: "Telemetry",
       url: "/organization/settings/agent/telemetry",
       icon: RadioTowerIcon,
       isActive: under("/organization/settings/agent/telemetry"),
       visible: settingsVisible,
+      subheading: "Agent",
+      breadcrumbGroup: "Agent",
     },
     {
-      title: "Custom registry",
+      title: "Repository",
       url: "/organization/settings/custom-registry",
       icon: BookOpenIcon,
       isActive: pathname === "/organization/settings/custom-registry",
       visible: settingsVisible,
       locked: lacks("custom_registry"),
+      subheading: "Custom registry",
+      breadcrumbGroup: "Custom registry",
     },
     {
-      title: "Registry versions",
+      title: "Versions",
       url: "/organization/settings/custom-registry/versions",
       icon: HistoryIcon,
       isActive: under("/organization/settings/custom-registry/versions"),
       visible: settingsVisible,
       locked: lacks("custom_registry"),
+      subheading: "Custom registry",
+      breadcrumbGroup: "Custom registry",
     },
   ]
   return items.map((item) => ({ ...item, heading: ORGANIZATION_HEADING }))

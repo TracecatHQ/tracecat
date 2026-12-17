@@ -20,6 +20,9 @@ function activeCrumbs(items: SettingsNavItem[]): ScopeCrumb[] {
       return [{ label: item.title, href: item.url }, { label: child.title }]
     }
     if (item.isActive) {
+      if (item.breadcrumbGroup) {
+        return [{ label: item.breadcrumbGroup }, { label: item.title }]
+      }
       return [{ label: item.title }]
     }
   }

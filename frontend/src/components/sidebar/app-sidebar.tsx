@@ -266,6 +266,7 @@ function SectionPanel({
     section.id === "settings" ||
     items.some((item) => item.heading === undefined) ||
     new Set(items.map((item) => item.heading)).size > 1
+  const hasSubheadings = items.some((item) => item.subheading !== undefined)
   return (
     <div className="flex min-w-0 flex-1 flex-col group-data-[collapsible=icon]:hidden">
       <div className="flex h-12 shrink-0 items-center justify-between pl-4 pr-2">
@@ -279,68 +280,97 @@ function SectionPanel({
           <SidebarGroup className="pt-0">
             <SidebarGroupContent>
               <SidebarMenu>
-                {items.map((item, index) => (
-                  <Fragment key={item.url}>
-                    {item.heading &&
+                {items.map((item, index) => {
+                  const prev = items[index - 1]
+                  const startsHeading =
+                    Boolean(item.heading) &&
                     showHeadings &&
-                    items[index - 1]?.heading !== item.heading ? (
-                      <SidebarGroupLabel className="mt-2 h-7 text-[11px] font-normal text-muted-foreground">
-                        {item.heading}
-                      </SidebarGroupLabel>
-                    ) : null}
-                    <SidebarMenuItem>
-                      <SidebarMenuButton
-                        asChild
-                        isActive={item.isActive}
-                        className={cn(
-                          "text-xs [&>svg]:size-3.5",
-                          item.badgeCount ? "pr-9" : undefined
-                        )}
-                      >
-                        <Link href={item.url}>
-                          <item.icon />
-                          <span>{item.title}</span>
-                          {item.tag ? (
-                            <span className="ml-auto shrink-0 rounded-full border px-1.5 py-px text-[10px] font-medium leading-none text-muted-foreground">
-                              {item.tag}
-                            </span>
-                          ) : null}
-                        </Link>
-                      </SidebarMenuButton>
-                      {item.badgeCount ? (
-                        <SidebarMenuBadge
-                          aria-label={item.badgeLabel}
-                          className="bg-violet-500/10 text-violet-700 dark:text-violet-300"
+                    prev?.heading !== item.heading
+                  const startsSubheading =
+                    Boolean(item.subheading) &&
+                    (startsHeading || prev?.subheading !== item.subheading)
+                  return (
+                    <Fragment key={item.url}>
+                      {startsHeading ? (
+                        <SidebarGroupLabel
+                          className={cn(
+                            hasSubheadings
+                              ? "h-auto py-1 text-xs font-medium text-sidebar-foreground/80"
+                              : "mt-2 h-7 text-[11px] font-normal text-muted-foreground",
+                            hasSubheadings &&
+                              index > 0 &&
+                              "mt-3 rounded-none border-t border-sidebar-border/60 pt-3"
+                          )}
                         >
-                          {formatPendingApprovalCount(item.badgeCount)}
-                        </SidebarMenuBadge>
+                          {item.heading}
+                        </SidebarGroupLabel>
                       ) : null}
-                      {item.locked ? (
-                        <SidebarMenuBadge>
-                          <LockIcon aria-hidden="true" className="size-3.5" />
-                          <span className="sr-only">Requires upgrade</span>
-                        </SidebarMenuBadge>
+                      {startsSubheading ? (
+                        <SidebarGroupLabel
+                          className={cn(
+                            "h-6 pl-4 text-[11px] font-normal text-muted-foreground/75",
+                            startsHeading ? "mt-0.5" : "mt-2"
+                          )}
+                        >
+                          {item.subheading}
+                        </SidebarGroupLabel>
                       ) : null}
-                      {item.items ? (
-                        <SidebarMenuSub>
-                          {item.items.map((subItem) => (
-                            <SidebarMenuSubItem key={subItem.url}>
-                              <SidebarMenuSubButton
-                                asChild
-                                isActive={subItem.isActive}
-                                className="text-xs"
-                              >
-                                <Link href={subItem.url}>
-                                  <span>{subItem.title}</span>
-                                </Link>
-                              </SidebarMenuSubButton>
-                            </SidebarMenuSubItem>
-                          ))}
-                        </SidebarMenuSub>
-                      ) : null}
-                    </SidebarMenuItem>
-                  </Fragment>
-                ))}
+                      <SidebarMenuItem
+                        className={item.subheading ? "pl-2" : undefined}
+                      >
+                        <SidebarMenuButton
+                          asChild
+                          isActive={item.isActive}
+                          className={cn(
+                            "text-xs [&>svg]:size-3.5",
+                            item.badgeCount ? "pr-9" : undefined
+                          )}
+                        >
+                          <Link href={item.url}>
+                            <item.icon />
+                            <span>{item.title}</span>
+                            {item.tag ? (
+                              <span className="ml-auto shrink-0 rounded-full border px-1.5 py-px text-[10px] font-medium leading-none text-muted-foreground">
+                                {item.tag}
+                              </span>
+                            ) : null}
+                          </Link>
+                        </SidebarMenuButton>
+                        {item.badgeCount ? (
+                          <SidebarMenuBadge
+                            aria-label={item.badgeLabel}
+                            className="bg-violet-500/10 text-violet-700 dark:text-violet-300"
+                          >
+                            {formatPendingApprovalCount(item.badgeCount)}
+                          </SidebarMenuBadge>
+                        ) : null}
+                        {item.locked ? (
+                          <SidebarMenuBadge>
+                            <LockIcon aria-hidden="true" className="size-3.5" />
+                            <span className="sr-only">Requires upgrade</span>
+                          </SidebarMenuBadge>
+                        ) : null}
+                        {item.items ? (
+                          <SidebarMenuSub>
+                            {item.items.map((subItem) => (
+                              <SidebarMenuSubItem key={subItem.url}>
+                                <SidebarMenuSubButton
+                                  asChild
+                                  isActive={subItem.isActive}
+                                  className="text-xs"
+                                >
+                                  <Link href={subItem.url}>
+                                    <span>{subItem.title}</span>
+                                  </Link>
+                                </SidebarMenuSubButton>
+                              </SidebarMenuSubItem>
+                            ))}
+                          </SidebarMenuSub>
+                        ) : null}
+                      </SidebarMenuItem>
+                    </Fragment>
+                  )
+                })}
               </SidebarMenu>
             </SidebarGroupContent>
           </SidebarGroup>
