@@ -10450,6 +10450,59 @@ async def test_export_csv_remote_returns_download_metadata(monkeypatch):
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("tool_name", "arguments", "scope", "service_name"),
+    [
+        (
+            "create_column_index",
+            {"table_id": uuid.uuid4(), "column_id": uuid.uuid4()},
+            "table:update",
+            "TablesService",
+        ),
+        (
+            "drop_column_index",
+            {"table_id": uuid.uuid4(), "column_id": uuid.uuid4()},
+            "table:update",
+            "TablesService",
+        ),
+        (
+            "update_case_comment",
+            {
+                "case_id": uuid.uuid4(),
+                "comment_id": uuid.uuid4(),
+                "content": "Updated",
+            },
+            "case:update",
+            "CasesService",
+        ),
+    ],
+)
+async def test_column_index_and_comment_update_match_route_scopes(
+    monkeypatch: pytest.MonkeyPatch,
+    tool_name: str,
+    arguments: dict[str, Any],
+    scope: str,
+    service_name: str,
+) -> None:
+    with_session = MagicMock()
+    monkeypatch.setattr(
+        mcp_server, service_name, SimpleNamespace(with_session=with_session)
+    )
+    workspace_id = uuid.uuid4()
+
+    async def _resolve(_workspace_id):
+        return workspace_id, SimpleNamespace(scopes=VIEWER_SCOPES)
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+
+    with pytest.raises(ToolError, match=f"Missing required scope: .*{scope}"):
+        await _tool(getattr(mcp_server, tool_name))(
+            workspace_id=str(workspace_id), **arguments
+        )
+    with_session.assert_not_called()
+
+
+@pytest.mark.anyio
 async def test_export_csv_requires_table_read_scope(monkeypatch):
     async def _resolve(_workspace_id):
         return uuid.uuid4(), SimpleNamespace(
@@ -18241,7 +18294,9 @@ async def test_column_index_tools_return_column_state(
             return column
 
     async def _resolve(ws_id: uuid.UUID) -> tuple[uuid.UUID, Any]:
-        return ws_id, SimpleNamespace(workspace_id=ws_id)
+        return ws_id, SimpleNamespace(
+            workspace_id=ws_id, scopes=frozenset({"table:update"})
+        )
 
     monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
     monkeypatch.setattr(

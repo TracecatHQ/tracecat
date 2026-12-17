@@ -10436,6 +10436,7 @@ async def update_case_comment(
         case_id = _coerce_uuid_arg(case_id, "case_id")
         comment_id = _coerce_uuid_arg(comment_id, "comment_id")
         _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "case:update")
         params = CaseCommentUpdate(content=content)
         async with CasesService.with_session(role=role) as svc:
             case = await svc.get_case(case_id)
@@ -14668,6 +14669,7 @@ async def _set_table_column_index(
     table_id = _coerce_uuid_arg(table_id, "table_id")
     column_id = _coerce_uuid_arg(column_id, "column_id")
     _, role = await _resolve_workspace_role(workspace_id)
+    check_scopes(role, "table:update")
     async with TablesService.with_session(role=role) as svc:
         column = await svc.get_column(table_id, column_id)
         await svc.update_column(column, TableColumnUpdate(is_index=is_index))
