@@ -1,0 +1,64 @@
+type: workflow
+version: 1
+alias: tc_google_workspace_lookup_user_oauth_apps
+definition:
+  title: Google Workspace Lookup — User OAuth Apps
+  description: 'Lookup only. Changes nothing. Look up the OAuth apps that one Google Workspace user (gws_user_email) gave
+    access to: the app name, the client ID, the scopes, and whether the app is native or anonymous. oauth_apps is None when
+    the user gave no app access. Read only: it makes no change and writes nothing to the case. A failed run stops at the failed
+    step.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case. The case task passes it in.
+        enum: null
+        optional: null
+      gws_user_email:
+        type: str
+        description: The case field gws_user_email. The primary email address of the Google Workspace user.
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: Added by run_case_task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: check_the_lookup_worked
+    description: Fails the run when Google returns no token list.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.look_up_oauth_apps.result.kind == "admin#directory#tokenList" }}
+    depends_on:
+    - look_up_oauth_apps
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: look_up_oauth_apps
+    description: Lists the OAuth tokens that the user gave to apps. The list has no items key when there are none. Google
+      fails the call when the user does not exist.
+    action: tools.google_directory.list_tokens
+    args:
+      user_key: ${{ TRIGGER.gws_user_email }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    oauth_apps: ${{ FN.lookup(ACTIONS.look_up_oauth_apps.result, "items") }}
+    user_email: ${{ TRIGGER.gws_user_email }}

@@ -1,0 +1,129 @@
+type: workflow
+version: 1
+alias: tc_okta_identity_provider_deactivate
+definition:
+  title: Okta Response — Identity Provider Deactivate
+  description: 'Deactivate one Okta identity provider (okta_idp_id), for example a rogue IdP that an attacker added to sign
+    in as other users. Users can no longer sign in through it. Returns the status as aws_response_state, for the undo. Undo:
+    Okta Response — Undo Identity Provider Deactivate, set as Revert. A failed run stops at the failed step. D3FEND D3-DTP.
+    If the run fails after the change, Revert is not offered: copy the result of the step save_identity_provider_status_for_undo
+    from the failed run and run Okta Response — Undo Identity Provider Deactivate with it as aws_response_state.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case. The case task passes it in.
+        enum: null
+        optional: null
+      okta_idp_id:
+        type: str
+        description: The Okta identity provider ID, for example 0oa1abcd2EFGH3ijk4l5. The System Log event system.idp.lifecycle.create
+          shows it.
+        enum: null
+        optional: null
+      aws_response_state:
+        type: dict[str, any] | None
+        description: Optional. An earlier aws_response_state to keep. The run returns it with this run's entry added, as aws_response_state.
+        enum: null
+        optional: null
+        default: null
+      task_id:
+        type: str | None
+        description: Added by run_case_task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: deactivate_identity_provider
+    description: Deactivates the identity provider. Runs once when the identity provider is active, else not at all, so a
+      second run makes no Okta call.
+    action: tools.okta_sdk.call_method
+    args:
+      method_name: deactivate_identity_provider
+      params:
+        idp_id: ${{ var.object_id }}
+    depends_on:
+    - save_identity_provider_status_for_undo
+    for_each: ${{ for var.object_id in ([TRIGGER.okta_idp_id] if ACTIONS.read_identity_provider.result.status == 'ACTIVE'
+      else FN.range(0, 0)) }}
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: true
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_idp_is_still_active
+    description: Fails the run when the second read does not show the status INACTIVE.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.read_identity_provider_again.result.status == 'INACTIVE' }}
+    depends_on:
+    - read_identity_provider_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_identity_provider
+    description: Reads the identity provider. Okta fails the call when the identity provider does not exist. Output is masked,
+      because Okta returns the IdP client secret.
+    action: tools.okta_sdk.call_method
+    args:
+      method_name: get_identity_provider
+      params:
+        idp_id: ${{ TRIGGER.okta_idp_id }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: true
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_identity_provider_again
+    description: Waits 2 s, then reads it again.
+    action: tools.okta_sdk.call_method
+    args:
+      method_name: get_identity_provider
+      params:
+        idp_id: ${{ TRIGGER.okta_idp_id }}
+    depends_on:
+    - deactivate_identity_provider
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 2.0
+    join_strategy: all
+    mask_output: true
+    unsafe_disable_secret_error_withholding: false
+  - ref: save_identity_provider_status_for_undo
+    description: Builds the state that the undo needs. The run returns it as aws_response_state. Saves no entry when the target
+      is already in the changed state, so the undo of that run stops and changes nothing.
+    action: core.transform.reshape
+    args:
+      value: ${{ FN.merge([(TRIGGER.aws_response_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), (FN.zip_map(FN.range(0,
+        0), FN.range(0, 0)) if (ACTIONS.read_identity_provider.result.status == 'INACTIVE') else FN.zip_map([('okta_ir_identity_provider_deactivate:'
+        + TRIGGER.okta_idp_id)], [FN.zip_map(['before', 'time'], [FN.zip_map(['status'], [ACTIONS.read_identity_provider.result.status]),
+        FN.to_isoformat(FN.utcnow())])]))]) }}
+    depends_on:
+    - read_identity_provider
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    after: ${{ ACTIONS.read_identity_provider_again.result.status }}
+    before: ${{ ACTIONS.read_identity_provider.result.status }}
+    okta_idp_id: ${{ TRIGGER.okta_idp_id }}
+    aws_response_state: ${{ ACTIONS.save_identity_provider_status_for_undo.result }}

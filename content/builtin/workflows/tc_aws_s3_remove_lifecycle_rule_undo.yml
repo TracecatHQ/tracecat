@@ -1,0 +1,129 @@
+type: workflow
+version: 1
+alias: tc_aws_s3_remove_lifecycle_rule_undo
+definition:
+  title: AWS Response — Undo S3 Remove Lifecycle Rule
+  description: 'Undo for AWS Response — S3 Remove Lifecycle Rule. Puts the saved lifecycle Rules list from aws_response_state
+    back, which also replaces the placeholder rule aws-ir-no-rules-placeholder, and checks it. Known risk: a rule that changed
+    after the remove is replaced by the saved list. Run it as a case task: the task passes the case ID and the case fields.
+    A failed run shows the failed step on the task.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case of the run. Passed by the case task.
+        enum: null
+        optional: null
+      aws_resource_arn:
+        type: str
+        description: The bucket ARN, for example arn:aws:s3:::my-bucket. The case task passes the case field aws_resource_arn.
+        enum: null
+        optional: null
+      aws_region:
+        type: str
+        description: AWS region of the bucket. The case task passes the case field aws_region.
+        enum: null
+        optional: null
+      aws_account_id:
+        type: str
+        description: AWS account that owns the bucket. It is sent as ExpectedBucketOwner, so AWS rejects a bucket of another
+          account before any change. The case task passes the case field aws_account_id.
+        enum: null
+        optional: null
+      aws_response_state:
+        type: dict[str, Any]
+        description: 'The state that the action saved. Revert mapping: RUN.result.aws_response_state.'
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: Added by the case task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: stop_if_nothing_saved_run_remove_lifecycle_rule_first
+    description: Fails when aws_response_state has no entry for this bucket. Run tc_aws_s3_remove_lifecycle_rule first.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.lookup(TRIGGER.aws_response_state, ('aws_ir_s3_remove_lifecycle_rule:' + FN.regex_extract('^arn:aws[a-z-]*:s3:::([^/]+)$',
+        TRIGGER.aws_resource_arn))) != None }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: put_saved_rules_back_on_bucket
+    description: Puts the whole saved Rules list back. The list is never empty, because the remove action saves it only from
+      a bucket with rules. This replaces any rule that changed after the remove, and the placeholder rule. Safe to run twice.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: put_bucket_lifecycle_configuration
+      params:
+        Bucket: ${{ FN.regex_extract('^arn:aws[a-z-]*:s3:::([^/]+)$', TRIGGER.aws_resource_arn) }}
+        ExpectedBucketOwner: ${{ TRIGGER.aws_account_id }}
+        LifecycleConfiguration:
+          Rules: ${{ FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('aws_ir_s3_remove_lifecycle_rule:' + FN.regex_extract('^arn:aws[a-z-]*:s3:::([^/]+)$',
+            TRIGGER.aws_resource_arn))), 'before') }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: s3
+    depends_on:
+    - stop_if_nothing_saved_run_remove_lifecycle_rule_first
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_bucket_rules_again
+    description: 'Waits 30 s, then reads the lifecycle rules again. S3 lifecycle reads are eventually consistent. The read
+      does not fail here: the put before it never leaves the bucket with zero rules.'
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: get_bucket_lifecycle_configuration
+      params:
+        Bucket: ${{ FN.regex_extract('^arn:aws[a-z-]*:s3:::([^/]+)$', TRIGGER.aws_resource_arn) }}
+        ExpectedBucketOwner: ${{ TRIGGER.aws_account_id }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: s3
+    depends_on:
+    - put_saved_rules_back_on_bucket
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 30.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_removed_rule_missing_or_rule_count_differs
+    description: Fails the run when the removed rule is missing or the rule count differs from the saved list.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.is_in(FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('aws_ir_s3_remove_lifecycle_rule:' + FN.regex_extract('^arn:aws[a-z-]*:s3:::([^/]+)$',
+        TRIGGER.aws_resource_arn))), 'rule_id'), ACTIONS.read_bucket_rules_again.result.Rules[*].ID) }}
+      - ${{ FN.length(ACTIONS.read_bucket_rules_again.result.Rules) == FN.length(FN.lookup(FN.lookup(TRIGGER.aws_response_state,
+        ('aws_ir_s3_remove_lifecycle_rule:' + FN.regex_extract('^arn:aws[a-z-]*:s3:::([^/]+)$', TRIGGER.aws_resource_arn))),
+        'before')) }}
+    depends_on:
+    - read_bucket_rules_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    after: ${{ ACTIONS.read_bucket_rules_again.result.Rules }}
+    before: ${{ FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('aws_ir_s3_remove_lifecycle_rule:' + FN.regex_extract('^arn:aws[a-z-]*:s3:::([^/]+)$',
+      TRIGGER.aws_resource_arn))), 'before') }}

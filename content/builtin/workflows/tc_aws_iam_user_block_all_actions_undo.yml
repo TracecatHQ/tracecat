@@ -1,0 +1,112 @@
+type: workflow
+version: 1
+alias: tc_aws_iam_user_block_all_actions_undo
+definition:
+  title: AWS Response — Undo IAM User Block All Actions
+  description: 'Undo for AWS Response — IAM User Block All Actions. Removes the inline policy AwsIrDenyAllUser from the user
+    and checks that it is gone. Needs no saved state. If that policy existed before the case, it removes it too. Run it as
+    a case task: the task passes the case ID and the case fields. A failed run shows the failed step on the task.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case of the run. Passed by the case task.
+        enum: null
+        optional: null
+      aws_principal_arn:
+        type: str
+        description: The IAM user ARN, for example arn:aws:iam::<account-id>:user/path/name. The case task passes the case
+          field aws_principal_arn.
+        enum: null
+        optional: null
+      aws_region:
+        type: str
+        description: AWS region of the API calls (IAM is global). The case task passes the case field aws_region.
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: Added by the case task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: list_user_inline_policies
+    description: Lists the inline policy names of the user. Fails when the user does not exist.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: list_user_policies
+      params:
+        UserName: ${{ FN.regex_extract(':user/(?:[^/]+/)*([^/]+)', TRIGGER.aws_principal_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: iam
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: remove_deny_all_policy
+    description: Deletes AwsIrDenyAllUser. Runs once when the user has the policy, else not at all, so a second run makes
+      no AWS call.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: delete_user_policy
+      params:
+        PolicyName: ${{ var.policy_name }}
+        UserName: ${{ FN.regex_extract(':user/(?:[^/]+/)*([^/]+)', TRIGGER.aws_principal_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: iam
+    depends_on:
+    - list_user_inline_policies
+    for_each: ${{ for var.policy_name in (['AwsIrDenyAllUser'] if FN.is_in('AwsIrDenyAllUser', ACTIONS.list_user_inline_policies.result.PolicyNames)
+      else []) }}
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: list_user_inline_policies_again
+    description: Lists the inline policy names of the user again.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: list_user_policies
+      params:
+        UserName: ${{ FN.regex_extract(':user/(?:[^/]+/)*([^/]+)', TRIGGER.aws_principal_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: iam
+    depends_on:
+    - remove_deny_all_policy
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_deny_all_policy_is_still_on_user
+    description: Fails the run when AwsIrDenyAllUser is still on the user.
+    action: core.require
+    args:
+      conditions:
+      - ${{ not FN.is_in('AwsIrDenyAllUser', ACTIONS.list_user_inline_policies_again.result.PolicyNames) }}
+    depends_on:
+    - list_user_inline_policies_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    after: ${{ ACTIONS.list_user_inline_policies_again.result.PolicyNames }}
+    before: ${{ ACTIONS.list_user_inline_policies.result.PolicyNames }}

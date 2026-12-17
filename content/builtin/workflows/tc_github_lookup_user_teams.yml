@@ -1,0 +1,81 @@
+type: workflow
+version: 1
+alias: tc_github_lookup_user_teams
+definition:
+  title: GitHub Lookup — User Teams
+  description: 'Lookup only. Changes nothing. Look up the teams of one GitHub user (github_login) in one organization (github_org),
+    up to 100: the team slug, the name, the privacy, the user role in the team and the parent team. An empty list means the
+    user is in no team. Read only: it makes no change and writes nothing to the case. A failed run stops at the failed step.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case. The case task passes it in.
+        enum: null
+        optional: null
+      github_org:
+        type: str
+        description: The case field github_org. The GitHub organization login, for example my-org.
+        enum: null
+        optional: null
+      github_login:
+        type: str
+        description: The case field github_login. The GitHub user login, for example octocat.
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: Added by run_case_task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: look_up_teams
+    description: Lists the org teams that have the user as a member (GraphQL teams with userLogins). Uses HTTP because the
+      REST API has no call for the teams of one user and tools.github has no GraphQL action.
+    action: core.http_request
+    args:
+      headers:
+        Authorization: Bearer ${{ SECRETS.github_app_oauth.GITHUB_APP_SERVICE_TOKEN }}
+      method: POST
+      payload:
+        query: 'query($org: String!, $login: String!) { organization(login: $org) { teams(first: 100, userLogins: [$login])
+          { totalCount nodes { slug name privacy parentTeam { slug } members(query: $login, first: 5) { edges { role node
+          { login } } } } } } }'
+        variables:
+          login: ${{ TRIGGER.github_login }}
+          org: ${{ TRIGGER.github_org }}
+      url: https://api.github.com/graphql
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: check_the_lookup_worked
+    description: Fails the run when GitHub returns an error or no team list.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.lookup(ACTIONS.look_up_teams.result.data, "errors") == None }}
+      - ${{ ACTIONS.look_up_teams.result.data.data.organization.teams.totalCount != None }}
+    depends_on:
+    - look_up_teams
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    teams: ${{ ACTIONS.look_up_teams.result.data.data.organization.teams.nodes }}
+    github_org: ${{ TRIGGER.github_org }}
+    team_count: ${{ ACTIONS.look_up_teams.result.data.data.organization.teams.totalCount }}
+    github_login: ${{ TRIGGER.github_login }}

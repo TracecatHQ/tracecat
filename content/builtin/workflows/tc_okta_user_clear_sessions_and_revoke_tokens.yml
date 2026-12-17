@@ -1,0 +1,49 @@
+type: workflow
+version: 1
+alias: tc_okta_user_clear_sessions_and_revoke_tokens
+definition:
+  title: Okta Response — User Clear Sessions and Revoke Tokens
+  description: 'End every Okta session of one user and revoke the OAuth access and refresh tokens that Okta issued to the
+    user. One-shot: there is no undo; the user signs in again. Okta gives no read-back of sessions, so the run relies on the
+    API success. The password and the factors do not change. A failed run stops at the failed step. D3FEND D3-ST, D3-CR.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case. The case task passes it in.
+        enum: null
+        optional: null
+      okta_user_id:
+        type: str
+        description: The case field okta_user_id. The Okta user ID, for example 00u1abcd2EFGH3ijk4l5.
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: Added by run_case_task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: clear_sessions_and_revoke_oauth_tokens
+    description: Ends all sessions of the user and revokes the OAuth tokens. Okta fails the call when the user does not exist.
+      Safe to run twice.
+    action: tools.okta_sdk.revoke_user_sessions
+    args:
+      oauth_tokens: true
+      user_id: ${{ TRIGGER.okta_user_id }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    user: ${{ TRIGGER.okta_user_id }}
+    sessions_cleared: true

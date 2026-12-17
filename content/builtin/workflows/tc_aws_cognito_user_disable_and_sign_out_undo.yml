@@ -1,0 +1,121 @@
+type: workflow
+version: 1
+alias: tc_aws_cognito_user_disable_and_sign_out_undo
+definition:
+  title: AWS Response — Undo Cognito User Disable and Sign Out
+  description: 'Undo for AWS Response — Cognito User Disable and Sign Out. Puts back the enabled state saved in aws_response_state,
+    and checks it. It does not restore sessions. Run it as a case task: the task passes the case ID and the case fields. A
+    failed run shows the failed step on the task.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case of the run. Passed by the case task.
+        enum: null
+        optional: null
+      aws_resource_arn:
+        type: str
+        description: The user pool ARN, for example arn:aws:cognito-idp:us-east-2:<account-id>:userpool/us-east-2_AbCdEf123.
+          The case task passes the case field aws_resource_arn.
+        enum: null
+        optional: null
+      aws_region:
+        type: str
+        description: AWS region of the user pool. The case task passes the case field aws_region.
+        enum: null
+        optional: null
+      username:
+        type: str
+        description: The Cognito user name in the user pool. No case field holds it.
+        enum: null
+        optional: null
+      aws_response_state:
+        type: dict[str, Any]
+        description: 'The state that the action saved. Revert mapping: RUN.result.aws_response_state.'
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: Added by the case task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: stop_if_nothing_saved_for_user_run_disable_first
+    description: Fails when aws_response_state has no entry for this user. Run the disable action first.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.lookup(TRIGGER.aws_response_state, ('aws_ir_cognito_user_disable_and_sign_out:' + FN.regex_extract(':userpool/([^/]+)$',
+        TRIGGER.aws_resource_arn) + '/' + TRIGGER.username)) != None }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: set_user_back_to_saved_state
+    description: Enables the user when the saved state is enabled. Disables the user when the user was already disabled before
+      the action (no change). Safe to run twice.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: ${{ 'admin_enable_user' if FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('aws_ir_cognito_user_disable_and_sign_out:'
+        + FN.regex_extract(':userpool/([^/]+)$', TRIGGER.aws_resource_arn) + '/' + TRIGGER.username)), 'before') == True else
+        'admin_disable_user' }}
+      params:
+        UserPoolId: ${{ FN.regex_extract(':userpool/([^/]+)$', TRIGGER.aws_resource_arn) }}
+        Username: ${{ TRIGGER.username }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: cognito-idp
+    depends_on:
+    - stop_if_nothing_saved_for_user_run_disable_first
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_the_user_again
+    description: Reads the user again.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: admin_get_user
+      params:
+        UserPoolId: ${{ FN.regex_extract(':userpool/([^/]+)$', TRIGGER.aws_resource_arn) }}
+        Username: ${{ TRIGGER.username }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: cognito-idp
+    depends_on:
+    - set_user_back_to_saved_state
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: stop_if_user_not_restored_check_user_in_cognito
+    description: Fails the run when Enabled differs from the saved state.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.read_the_user_again.result.Enabled == FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('aws_ir_cognito_user_disable_and_sign_out:'
+        + FN.regex_extract(':userpool/([^/]+)$', TRIGGER.aws_resource_arn) + '/' + TRIGGER.username)), 'before') }}
+    depends_on:
+    - read_the_user_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    after: ${{ ACTIONS.read_the_user_again.result.Enabled }}

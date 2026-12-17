@@ -1,0 +1,72 @@
+type: workflow
+version: 1
+alias: tc_github_lookup_audit_log_user_events
+definition:
+  title: GitHub Lookup — Audit Log User Events
+  description: 'Lookup only. Changes nothing. Search the audit log of one GitHub organization (github_org) for the events
+    that one user (github_login) did, newest first, up to 100 web events: the action, the time, the repository and the actor
+    IP when GitHub shows it. An empty list means no event. The audit log API needs GitHub Enterprise Cloud. Read only: it
+    makes no change and writes nothing to the case. A failed run stops at the failed step.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case. The case task passes it in.
+        enum: null
+        optional: null
+      github_org:
+        type: str
+        description: The case field github_org. The GitHub organization login, for example my-org.
+        enum: null
+        optional: null
+      github_login:
+        type: str
+        description: The case field github_login. The GitHub user login, for example octocat.
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: Added by run_case_task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: check_the_lookup_worked
+    description: Fails the run when GitHub returns no event list.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.look_up_audit_log_events.result.data != None }}
+    depends_on:
+    - look_up_audit_log_events
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: look_up_audit_log_events
+    description: Searches the org audit log with the phrase actor:<login>.
+    action: tools.github.get_organization_audit_log
+    args:
+      order: desc
+      org: ${{ TRIGGER.github_org }}
+      per_page: 100
+      phrase: actor:${{ TRIGGER.github_login }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    events: ${{ ACTIONS.look_up_audit_log_events.result.data }}
+    github_org: ${{ TRIGGER.github_org }}
+    github_login: ${{ TRIGGER.github_login }}

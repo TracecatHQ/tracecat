@@ -1,0 +1,74 @@
+type: workflow
+version: 1
+alias: tc_abuseipdb_lookup_ip_abuse_report
+definition:
+  title: AbuseIPDB Lookup — IP Abuse Report
+  description: 'Lookup only. Changes nothing. Look up one IP address (ip) in AbuseIPDB and return the abuse report of the
+    last 30 days: the abuse confidence score, the number of reports, the ISP, the usage type, the country, and the Tor and
+    allowlist flags. Read only: it makes no change, reports nothing to AbuseIPDB and writes nothing to the case. A failed
+    run stops at the failed step.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case. The case task passes it in.
+        enum: null
+        optional: null
+      ip:
+        type: str
+        description: The IPv4 or IPv6 address to look up, for example 8.8.8.8.
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: Added by run_case_task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: check_the_lookup_worked
+    description: Fails the run when AbuseIPDB returns no abuse confidence score.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.look_up_ip.result.data.abuseConfidenceScore != None }}
+    depends_on:
+    - look_up_ip
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: look_up_ip
+    description: Gets the AbuseIPDB report of the last 30 days for the IP address.
+    action: tools.abuseipdb.lookup_ip_address
+    args:
+      ip_address: ${{ TRIGGER.ip }}
+      max_age_in_days: 30
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    ip: ${{ TRIGGER.ip }}
+    isp: ${{ ACTIONS.look_up_ip.result.data.isp }}
+    domain: ${{ ACTIONS.look_up_ip.result.data.domain }}
+    is_tor: ${{ ACTIONS.look_up_ip.result.data.isTor }}
+    report_url: https://www.abuseipdb.com/check/${{ TRIGGER.ip }}
+    usage_type: ${{ ACTIONS.look_up_ip.result.data.usageType }}
+    country_code: ${{ ACTIONS.look_up_ip.result.data.countryCode }}
+    total_reports: ${{ ACTIONS.look_up_ip.result.data.totalReports }}
+    is_whitelisted: ${{ ACTIONS.look_up_ip.result.data.isWhitelisted }}
+    last_reported_at: ${{ ACTIONS.look_up_ip.result.data.lastReportedAt }}
+    num_distinct_users: ${{ ACTIONS.look_up_ip.result.data.numDistinctUsers }}
+    abuse_confidence_score: ${{ ACTIONS.look_up_ip.result.data.abuseConfidenceScore }}

@@ -1,0 +1,13 @@
+version: 1
+type: response_action
+ref: tc_aws_iam_role_limit_sessions_to_1_hour
+workflow_alias: tc_aws_iam_role_limit_sessions_to_1_hour
+classification:
+  defend:
+  - D3-ACH
+revert:
+  workflow_alias: tc_aws_iam_role_limit_sessions_to_1_hour_undo
+  args:
+    aws_principal_arn: ${{ TRIGGER.aws_principal_arn }}
+    aws_region: ${{ TRIGGER.aws_region }}
+    aws_response_state: ${{ RUN.result.aws_response_state }}

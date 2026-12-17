@@ -1,0 +1,147 @@
+type: workflow
+version: 1
+alias: tc_okta_user_remove_app_assignment
+definition:
+  title: Okta Response — User Remove App Assignment
+  description: 'Remove the direct assignment of one Okta app (app_id) from one user, so the user loses access to that app
+    through Okta. Returns the assignment (scope, user name, app profile) as aws_response_state, for the undo, only when the
+    user is assigned directly. An assignment that comes from a group does not change; the run then fails and names that cause.
+    Undo: Okta Response — Undo User Remove App Assignment, set as Revert. A failed run stops at the failed step. D3FEND D3-UAP.
+    If the run fails after the change, Revert is not offered: copy the result of the step save_app_assignment_for_undo from
+    the failed run and run Okta Response — Undo User Remove App Assignment with it as aws_response_state.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case. The case task passes it in.
+        enum: null
+        optional: null
+      okta_user_id:
+        type: str
+        description: The case field okta_user_id. The Okta user ID, for example 00u1abcd2EFGH3ijk4l5.
+        enum: null
+        optional: null
+      app_id:
+        type: str
+        description: The Okta app ID, for example 0oa1abcd2EFGH3ijk4l5.
+        enum: null
+        optional: null
+      aws_response_state:
+        type: dict[str, any] | None
+        description: Optional. An earlier aws_response_state to keep. The run returns it with this run's entry added, as aws_response_state.
+        enum: null
+        optional: null
+        default: null
+      task_id:
+        type: str | None
+        description: Added by run_case_task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: read_app_assignment
+    description: Reads the app assignment of the user. HTTP 404 means no assignment and does not fail the step. Uses HTTP
+      because the Okta SDK action fails on 404.
+    action: core.http_request
+    args:
+      headers:
+        Accept: application/json
+        Authorization: SSWS ${{ SECRETS.okta.OKTA_API_TOKEN }}
+      ignore_status_codes:
+      - 404
+      method: GET
+      url: ${{ SECRETS.okta.OKTA_BASE_URL }}/api/v1/apps/${{ TRIGGER.app_id }}/users/${{ TRIGGER.okta_user_id }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: save_app_assignment_for_undo
+    description: Builds the state that the undo needs. The run returns it as aws_response_state. When the user is not assigned
+      (a second run), it keeps the existing entry. Keeps the other entries.
+    action: core.transform.reshape
+    args:
+      value: ${{ FN.merge([(TRIGGER.aws_response_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), (FN.zip_map([('okta_ir_user_remove_app_assignment:'
+        + TRIGGER.okta_user_id + ':' + TRIGGER.app_id)], [FN.zip_map(['before', 'time'], [FN.zip_map(['scope', 'credentials',
+        'profile'], [FN.lookup(ACTIONS.read_app_assignment.result.data, 'scope'), FN.lookup(ACTIONS.read_app_assignment.result.data,
+        'credentials'), FN.lookup(ACTIONS.read_app_assignment.result.data, 'profile')]), FN.to_isoformat(FN.utcnow())])])
+        if (ACTIONS.read_app_assignment.result.status_code == 200 && FN.lookup(ACTIONS.read_app_assignment.result.data, 'scope')
+        == 'USER') else FN.zip_map(FN.range(0, 0), FN.range(0, 0)))]) }}
+    depends_on:
+    - read_app_assignment
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: remove_app_assignment
+    description: Removes the direct app assignment. Runs once when the user is assigned directly, else not at all, so a second
+      run makes no Okta call.
+    action: tools.okta_sdk.call_method
+    args:
+      method_name: unassign_user_from_application
+      params:
+        app_id: ${{ var.app_id }}
+        user_id: ${{ TRIGGER.okta_user_id }}
+    depends_on:
+    - save_app_assignment_for_undo
+    for_each: ${{ for var.app_id in ([TRIGGER.app_id] if (ACTIONS.read_app_assignment.result.status_code == 200 && FN.lookup(ACTIONS.read_app_assignment.result.data,
+      'scope') == 'USER') else FN.range(0, 0)) }}
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_app_assignment_again
+    description: Waits 2 s, then reads the app assignment again.
+    action: core.http_request
+    args:
+      headers:
+        Accept: application/json
+        Authorization: SSWS ${{ SECRETS.okta.OKTA_API_TOKEN }}
+      ignore_status_codes:
+      - 404
+      method: GET
+      url: ${{ SECRETS.okta.OKTA_BASE_URL }}/api/v1/apps/${{ TRIGGER.app_id }}/users/${{ TRIGGER.okta_user_id }}
+    depends_on:
+    - remove_app_assignment
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 2.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_user_still_has_the_app_directly_or_through_a_group
+    description: Fails the run when Okta still shows an assignment. Scope GROUP means a group gives the app; remove the user
+      from that group instead.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.read_app_assignment_again.result.status_code == 404 }}
+    depends_on:
+    - read_app_assignment_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    user: ${{ TRIGGER.okta_user_id }}
+    app_id: ${{ TRIGGER.app_id }}
+    before_scope: ${{ FN.lookup(ACTIONS.read_app_assignment.result.data, 'scope') }}
+    after_status_code: ${{ ACTIONS.read_app_assignment_again.result.status_code }}
+    aws_response_state: ${{ ACTIONS.save_app_assignment_for_undo.result }}

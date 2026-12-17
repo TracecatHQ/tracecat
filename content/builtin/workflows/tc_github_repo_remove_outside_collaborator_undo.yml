@@ -1,0 +1,129 @@
+type: workflow
+version: 1
+alias: tc_github_repo_remove_outside_collaborator_undo
+definition:
+  title: GitHub Response — Undo Repo Remove Outside Collaborator
+  description: Undo for GitHub Response — Repo Remove Outside Collaborator. Invites the user back to the repo with the saved
+    role. The user must accept the invitation. Safe to run twice.
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case. The case task passes it in.
+        enum: null
+        optional: null
+      github_org:
+        type: str
+        description: The case field github_org. The GitHub organization login, for example my-org.
+        enum: null
+        optional: null
+      github_repo:
+        type: str
+        description: The case field github_repo. The repository name without the organization, for example my-repo.
+        enum: null
+        optional: null
+      github_login:
+        type: str
+        description: The case field github_login. The GitHub login of the removed collaborator.
+        enum: null
+        optional: null
+      aws_response_state:
+        type: dict[str, any] | None
+        description: 'The state that the action saved. Revert mapping: RUN.result.aws_response_state.'
+        enum: null
+        optional: null
+        default: null
+      task_id:
+        type: str | None
+        description: Added by run_case_task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: stop_if_nothing_saved_run_github_ir_repo_remove_outside_collaborator_first
+    description: Fails when aws_response_state holds no saved entry for this user and repo. The action saves an entry only
+      when it removes the user.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.lookup((TRIGGER.aws_response_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), ('github_ir_repo_remove_outside_collaborator:'
+        + TRIGGER.github_org + '/' + TRIGGER.github_repo + '/' + TRIGGER.github_login)) != None }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: invite_user_back_with_saved_role
+    description: Invites the user with the saved role. GitHub names the roles read and write as pull and push in this call.
+      201 means invited. 204 means the user already has access.
+    action: core.http_request
+    args:
+      headers:
+        Accept: application/vnd.github+json
+        Authorization: Bearer ${{ SECRETS.github_app_oauth.GITHUB_APP_SERVICE_TOKEN }}
+        X-GitHub-Api-Version: '2022-11-28'
+      method: PUT
+      payload:
+        permission: ${{ FN.lookup(FN.zip_map(['read', 'write'], ['pull', 'push']), FN.lookup(FN.lookup(FN.lookup(TRIGGER.aws_response_state,
+          ('github_ir_repo_remove_outside_collaborator:' + TRIGGER.github_org + '/' + TRIGGER.github_repo + '/' + TRIGGER.github_login)),
+          'before'), 'role_name')) || FN.lookup(FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('github_ir_repo_remove_outside_collaborator:'
+          + TRIGGER.github_org + '/' + TRIGGER.github_repo + '/' + TRIGGER.github_login)), 'before'), 'role_name') }}
+      url: https://api.github.com/repos/${{ TRIGGER.github_org }}/${{ TRIGGER.github_repo }}/collaborators/${{ TRIGGER.github_login
+        }}
+    depends_on:
+    - stop_if_nothing_saved_run_github_ir_repo_remove_outside_collaborator_first
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_repo_invitations
+    description: Waits 2 s, then lists the open invitations of the repo (up to 100).
+    action: core.http_request
+    args:
+      headers:
+        Accept: application/vnd.github+json
+        Authorization: Bearer ${{ SECRETS.github_app_oauth.GITHUB_APP_SERVICE_TOKEN }}
+        X-GitHub-Api-Version: '2022-11-28'
+      method: GET
+      params:
+        per_page: 100
+      url: https://api.github.com/repos/${{ TRIGGER.github_org }}/${{ TRIGGER.github_repo }}/invitations
+    depends_on:
+    - invite_user_back_with_saved_role
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 2.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_user_has_no_access_or_invitation
+    description: Fails the run when the user has no open invitation and GitHub did not report access.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.invite_user_back_with_saved_role.result.status_code == 204 || FN.is_in(TRIGGER.github_login, (ACTIONS.read_repo_invitations.result.data[*].invitee.login
+        || FN.range(0, 0))) }}
+    depends_on:
+    - read_repo_invitations
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    repo: ${{ TRIGGER.github_org }}/${{ TRIGGER.github_repo }}
+    login: ${{ TRIGGER.github_login }}
+    invitation_status_code: ${{ ACTIONS.invite_user_back_with_saved_role.result.status_code }}

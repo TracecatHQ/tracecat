@@ -1,0 +1,65 @@
+type: workflow
+version: 1
+alias: tc_google_workspace_lookup_user_admin_roles
+definition:
+  title: Google Workspace Lookup — User Admin Roles
+  description: 'Lookup only. Changes nothing. Look up the admin role assignments of one Google Workspace user (gws_user_email),
+    direct and through a group: the role ID, the scope (the customer or one organisational unit) and the assignment ID of
+    each. role_assignments is None when the user has no admin role. Read only: it makes no change and writes nothing to the
+    case. A failed run stops at the failed step.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case. The case task passes it in.
+        enum: null
+        optional: null
+      gws_user_email:
+        type: str
+        description: The case field gws_user_email. The primary email address of the Google Workspace user.
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: Added by run_case_task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: check_the_lookup_worked
+    description: Fails the run when Google returns no role assignment list.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.look_up_admin_roles.result.kind == "admin#directory#roleAssignments" }}
+    depends_on:
+    - look_up_admin_roles
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: look_up_admin_roles
+    description: Lists the role assignments of the user, direct and through a group. Google fails the call when the user does
+      not exist.
+    action: tools.google_directory.list_role_assignments
+    args:
+      include_indirect_role_assignments: true
+      user_key: ${{ TRIGGER.gws_user_email }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    user_email: ${{ TRIGGER.gws_user_email }}
+    role_assignments: ${{ FN.lookup(ACTIONS.look_up_admin_roles.result, "items") }}

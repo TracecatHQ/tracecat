@@ -1,0 +1,66 @@
+type: workflow
+version: 1
+alias: tc_virustotal_lookup_ip_report
+definition:
+  title: VirusTotal Lookup — IP Report
+  description: 'Lookup only. Changes nothing. Look up one IP address (ip) in VirusTotal and return the reputation report:
+    the engine verdict counts, the community reputation, the network owner and the country. Read only: it makes no change
+    and writes nothing to the case. A failed run stops at the failed step.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case. The case task passes it in.
+        enum: null
+        optional: null
+      ip:
+        type: str
+        description: The IPv4 or IPv6 address to look up, for example 8.8.8.8.
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: Added by run_case_task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: look_up_ip
+    description: Gets the VirusTotal report for the IP address.
+    action: tools.virustotal.lookup_ip_address
+    args:
+      ip_address: ${{ TRIGGER.ip }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: check_the_lookup_worked
+    description: Fails the run when VirusTotal returns no report with verdict counts.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.look_up_ip.result.data.attributes.last_analysis_stats != None }}
+    depends_on:
+    - look_up_ip
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    ip: ${{ TRIGGER.ip }}
+    country: ${{ ACTIONS.look_up_ip.result.data.attributes.country }}
+    as_owner: ${{ ACTIONS.look_up_ip.result.data.attributes.as_owner }}
+    report_url: https://www.virustotal.com/gui/ip-address/${{ TRIGGER.ip }}
+    reputation: ${{ ACTIONS.look_up_ip.result.data.attributes.reputation }}
+    last_analysis_stats: ${{ ACTIONS.look_up_ip.result.data.attributes.last_analysis_stats }}

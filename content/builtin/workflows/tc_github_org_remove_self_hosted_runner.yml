@@ -1,0 +1,120 @@
+type: workflow
+version: 1
+alias: tc_github_org_remove_self_hosted_runner
+definition:
+  title: GitHub Response — Org Remove Self Hosted Runner
+  description: 'Remove one self-hosted runner (runner_id) from the GitHub organization (github_org). The runner gets no new
+    jobs and cannot connect again. A job that runs on it now can finish. Cannot be undone: the host must register again with
+    a new token. A failed run stops at the failed step. D3FEND D3-OE.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case. The case task passes it in.
+        enum: null
+        optional: null
+      github_org:
+        type: str
+        description: The case field github_org. The GitHub organization login, for example my-org.
+        enum: null
+        optional: null
+      runner_id:
+        type: int
+        description: The runner ID. Find it in the org settings, Actions, Runners (the number in the runner URL), or in the
+          audit log event org.register_self_hosted_runner.
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: Added by run_case_task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: read_runner
+    description: Reads the runner. 404 means that the org has no runner with this ID.
+    action: core.http_request
+    args:
+      headers:
+        Accept: application/vnd.github+json
+        Authorization: Bearer ${{ SECRETS.github_app_oauth.GITHUB_APP_SERVICE_TOKEN }}
+        X-GitHub-Api-Version: '2022-11-28'
+      ignore_status_codes:
+      - 404
+      method: GET
+      url: https://api.github.com/orgs/${{ TRIGGER.github_org }}/actions/runners/${{ TRIGGER.runner_id }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: remove_runner
+    description: Removes the runner from the org. Runs once when the runner exists, else not at all.
+    action: core.http_request
+    args:
+      headers:
+        Accept: application/vnd.github+json
+        Authorization: Bearer ${{ SECRETS.github_app_oauth.GITHUB_APP_SERVICE_TOKEN }}
+        X-GitHub-Api-Version: '2022-11-28'
+      method: DELETE
+      url: https://api.github.com/orgs/${{ TRIGGER.github_org }}/actions/runners/${{ var.runner_id }}
+    depends_on:
+    - read_runner
+    for_each: ${{ for var.runner_id in ([TRIGGER.runner_id] if ACTIONS.read_runner.result.status_code == 200 else FN.range(0,
+      0)) }}
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_runner_again
+    description: Waits 2 s, then reads the runner again.
+    action: core.http_request
+    args:
+      headers:
+        Accept: application/vnd.github+json
+        Authorization: Bearer ${{ SECRETS.github_app_oauth.GITHUB_APP_SERVICE_TOKEN }}
+        X-GitHub-Api-Version: '2022-11-28'
+      ignore_status_codes:
+      - 404
+      method: GET
+      url: https://api.github.com/orgs/${{ TRIGGER.github_org }}/actions/runners/${{ TRIGGER.runner_id }}
+    depends_on:
+    - remove_runner
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 2.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_runner_still_exists
+    description: Fails the run when the runner still exists.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.read_runner_again.result.status_code == 404 }}
+    depends_on:
+    - read_runner_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    org: ${{ TRIGGER.github_org }}
+    name: ${{ ACTIONS.read_runner.result.data.name }}
+    status: ${{ ACTIONS.read_runner.result.data.status }}
+    runner_id: ${{ TRIGGER.runner_id }}
+    was_found: ${{ ACTIONS.read_runner.result.status_code == 200 }}

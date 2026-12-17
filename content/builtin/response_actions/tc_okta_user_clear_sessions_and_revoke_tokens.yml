@@ -1,0 +1,8 @@
+version: 1
+type: response_action
+ref: tc_okta_user_clear_sessions_and_revoke_tokens
+workflow_alias: tc_okta_user_clear_sessions_and_revoke_tokens
+classification:
+  defend:
+  - D3-ST
+  - D3-CR

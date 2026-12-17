@@ -1,0 +1,145 @@
+type: workflow
+version: 1
+alias: tc_aws_iam_user_remove_managed_policy
+definition:
+  title: AWS Response — IAM User Remove Managed Policy
+  description: 'Detach one managed policy from an IAM user. Returns the policy ARN as aws_response_state, for the undo, only
+    when the policy is attached. Run it as a case task: the task passes the case ID and the case fields. A failed run shows
+    the failed step on the task. Undo: AWS Response — Undo IAM User Remove Managed Policy, set as Revert. D3FEND D3-UAP. If
+    the run fails after the change, Revert is not offered: copy the result of the step save_policy_for_undo from the failed
+    run and run AWS Response — Undo IAM User Remove Managed Policy with it as aws_response_state.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case of the run. Passed by the case task.
+        enum: null
+        optional: null
+      aws_principal_arn:
+        type: str
+        description: The IAM user ARN, for example arn:aws:iam::<account-id>:user/path/name. The case task passes the case
+          field aws_principal_arn.
+        enum: null
+        optional: null
+      aws_region:
+        type: str
+        description: AWS region of the API calls (IAM is global). The case task passes the case field aws_region.
+        enum: null
+        optional: null
+      policy_arn:
+        type: str
+        description: The ARN of the managed policy to detach.
+        enum: null
+        optional: null
+      aws_response_state:
+        type: dict[str, Any] | None
+        description: Optional. An earlier aws_response_state to keep. The run returns it with this run's entry added, as aws_response_state.
+        enum: null
+        optional: null
+        default: null
+      task_id:
+        type: str | None
+        description: Added by the case task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: read_attached_policies
+    description: Reads the attached managed policies of the user. Fails when the user does not exist. The read does not fail
+      when the list is empty.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: list_attached_user_policies
+      params:
+        UserName: ${{ FN.regex_extract(':user/(?:[^/]+/)*([^/]+)', TRIGGER.aws_principal_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: iam
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: save_policy_for_undo
+    description: Builds the state that the undo needs. The run returns it as aws_response_state. When the policy is already
+      detached (a second run), it keeps the existing entry.
+    action: core.transform.reshape
+    args:
+      value: ${{ FN.merge([(TRIGGER.aws_response_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), (FN.zip_map([('aws_ir_iam_user_remove_managed_policy:'
+        + FN.regex_extract(':user/(?:[^/]+/)*([^/]+)', TRIGGER.aws_principal_arn) + '/' + TRIGGER.policy_arn)], [FN.zip_map(['before',
+        'time'], [TRIGGER.policy_arn, FN.to_isoformat(FN.utcnow())])]) if FN.is_in(TRIGGER.policy_arn, ACTIONS.read_attached_policies.result.AttachedPolicies[*].PolicyArn)
+        else FN.zip_map(FN.range(0, 0), FN.range(0, 0)))]) }}
+    depends_on:
+    - read_attached_policies
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: detach_policy_from_user
+    description: Detaches the policy. Runs once when the policy is attached, else not at all, so a second run makes no AWS
+      call.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: detach_user_policy
+      params:
+        PolicyArn: ${{ var.policy_arn }}
+        UserName: ${{ FN.regex_extract(':user/(?:[^/]+/)*([^/]+)', TRIGGER.aws_principal_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: iam
+    depends_on:
+    - save_policy_for_undo
+    for_each: ${{ for var.policy_arn in ([TRIGGER.policy_arn] if FN.is_in(TRIGGER.policy_arn, ACTIONS.read_attached_policies.result.AttachedPolicies[*].PolicyArn)
+      else []) }}
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_attached_policies_again
+    description: Reads the attached managed policies of the user again.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: list_attached_user_policies
+      params:
+        UserName: ${{ FN.regex_extract(':user/(?:[^/]+/)*([^/]+)', TRIGGER.aws_principal_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: iam
+    depends_on:
+    - detach_policy_from_user
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_policy_is_still_attached
+    description: Fails the run when the read still shows the policy on the user.
+    action: core.require
+    args:
+      conditions:
+      - ${{ not FN.is_in(TRIGGER.policy_arn, ACTIONS.read_attached_policies_again.result.AttachedPolicies[*].PolicyArn) }}
+    depends_on:
+    - read_attached_policies_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    after: ${{ ACTIONS.read_attached_policies_again.result.AttachedPolicies[*].PolicyArn }}
+    before: ${{ ACTIONS.read_attached_policies.result.AttachedPolicies[*].PolicyArn }}
+    aws_response_state: ${{ ACTIONS.save_policy_for_undo.result }}

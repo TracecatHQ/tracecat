@@ -1,0 +1,157 @@
+type: workflow
+version: 1
+alias: tc_aws_s3_block_public_access_undo
+definition:
+  title: AWS Response — Undo S3 Block Public Access
+  description: 'Undo for AWS Response — S3 Block Public Access. Puts the four flags saved in aws_response_state back (all
+    four false when the bucket had no settings), and checks them. Run it as a case task: the task passes the case ID and the
+    case fields. A failed run shows the failed step on the task.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case of the run. Passed by the case task.
+        enum: null
+        optional: null
+      aws_resource_arn:
+        type: str
+        description: The bucket ARN, for example arn:aws:s3:::my-bucket. The case task passes the case field aws_resource_arn.
+        enum: null
+        optional: null
+      aws_region:
+        type: str
+        description: AWS region of the bucket. The case task passes the case field aws_region.
+        enum: null
+        optional: null
+      aws_account_id:
+        type: str
+        description: AWS account that owns the bucket. It is sent as ExpectedBucketOwner, so AWS rejects a bucket of another
+          account before any change. The case task passes the case field aws_account_id.
+        enum: null
+        optional: null
+      aws_response_state:
+        type: dict[str, Any]
+        description: 'The state that the action saved. Revert mapping: RUN.result.aws_response_state.'
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: Added by the case task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: stop_if_nothing_saved_for_bucket_run_block_public_access_first
+    description: Fails when aws_response_state has no entry for this bucket. Run tc_aws_s3_block_public_access first.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.lookup(TRIGGER.aws_response_state, ('aws_ir_s3_block_public_access:' + FN.regex_extract('^arn:aws[a-z-]*:s3:::([^/]+)$',
+        TRIGGER.aws_resource_arn))) != None }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: put_saved_settings_back
+    description: 'One write. Puts the four saved flags back. When the bucket had no settings before the block (saved value
+      none), it puts all four flags false: public access is the same as with no configuration, but a configuration now exists.
+      Safe to run twice.'
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: put_public_access_block
+      params:
+        Bucket: ${{ FN.regex_extract('^arn:aws[a-z-]*:s3:::([^/]+)$', TRIGGER.aws_resource_arn) }}
+        ExpectedBucketOwner: ${{ TRIGGER.aws_account_id }}
+        PublicAccessBlockConfiguration:
+          BlockPublicAcls: ${{ (FN.lookup((FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('aws_ir_s3_block_public_access:'
+            + FN.regex_extract('^arn:aws[a-z-]*:s3:::([^/]+)$', TRIGGER.aws_resource_arn))), 'before') if FN.lookup(FN.lookup(TRIGGER.aws_response_state,
+            ('aws_ir_s3_block_public_access:' + FN.regex_extract('^arn:aws[a-z-]*:s3:::([^/]+)$', TRIGGER.aws_resource_arn))),
+            'before') != 'none' else FN.zip_map(FN.range(0, 0), FN.range(0, 0))), 'BlockPublicAcls') == True) }}
+          BlockPublicPolicy: ${{ (FN.lookup((FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('aws_ir_s3_block_public_access:'
+            + FN.regex_extract('^arn:aws[a-z-]*:s3:::([^/]+)$', TRIGGER.aws_resource_arn))), 'before') if FN.lookup(FN.lookup(TRIGGER.aws_response_state,
+            ('aws_ir_s3_block_public_access:' + FN.regex_extract('^arn:aws[a-z-]*:s3:::([^/]+)$', TRIGGER.aws_resource_arn))),
+            'before') != 'none' else FN.zip_map(FN.range(0, 0), FN.range(0, 0))), 'BlockPublicPolicy') == True) }}
+          IgnorePublicAcls: ${{ (FN.lookup((FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('aws_ir_s3_block_public_access:'
+            + FN.regex_extract('^arn:aws[a-z-]*:s3:::([^/]+)$', TRIGGER.aws_resource_arn))), 'before') if FN.lookup(FN.lookup(TRIGGER.aws_response_state,
+            ('aws_ir_s3_block_public_access:' + FN.regex_extract('^arn:aws[a-z-]*:s3:::([^/]+)$', TRIGGER.aws_resource_arn))),
+            'before') != 'none' else FN.zip_map(FN.range(0, 0), FN.range(0, 0))), 'IgnorePublicAcls') == True) }}
+          RestrictPublicBuckets: ${{ (FN.lookup((FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('aws_ir_s3_block_public_access:'
+            + FN.regex_extract('^arn:aws[a-z-]*:s3:::([^/]+)$', TRIGGER.aws_resource_arn))), 'before') if FN.lookup(FN.lookup(TRIGGER.aws_response_state,
+            ('aws_ir_s3_block_public_access:' + FN.regex_extract('^arn:aws[a-z-]*:s3:::([^/]+)$', TRIGGER.aws_resource_arn))),
+            'before') != 'none' else FN.zip_map(FN.range(0, 0), FN.range(0, 0))), 'RestrictPublicBuckets') == True) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: s3
+    depends_on:
+    - stop_if_nothing_saved_for_bucket_run_block_public_access_first
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_bucket_settings_again
+    description: Waits 30 s, then reads the four flags again. S3 configuration reads are eventually consistent.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: get_public_access_block
+      params:
+        Bucket: ${{ FN.regex_extract('^arn:aws[a-z-]*:s3:::([^/]+)$', TRIGGER.aws_resource_arn) }}
+        ExpectedBucketOwner: ${{ TRIGGER.aws_account_id }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: s3
+    depends_on:
+    - put_saved_settings_back
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 30.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_settings_differ_from_saved
+    description: Fails the run when any flag differs from the saved flag (false for each flag when the saved value is none).
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.read_bucket_settings_again.result.PublicAccessBlockConfiguration.BlockPublicAcls == (FN.lookup((FN.lookup(FN.lookup(TRIGGER.aws_response_state,
+        ('aws_ir_s3_block_public_access:' + FN.regex_extract('^arn:aws[a-z-]*:s3:::([^/]+)$', TRIGGER.aws_resource_arn))),
+        'before') if FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('aws_ir_s3_block_public_access:' + FN.regex_extract('^arn:aws[a-z-]*:s3:::([^/]+)$',
+        TRIGGER.aws_resource_arn))), 'before') != 'none' else FN.zip_map(FN.range(0, 0), FN.range(0, 0))), 'BlockPublicAcls')
+        == True) }}
+      - ${{ ACTIONS.read_bucket_settings_again.result.PublicAccessBlockConfiguration.IgnorePublicAcls == (FN.lookup((FN.lookup(FN.lookup(TRIGGER.aws_response_state,
+        ('aws_ir_s3_block_public_access:' + FN.regex_extract('^arn:aws[a-z-]*:s3:::([^/]+)$', TRIGGER.aws_resource_arn))),
+        'before') if FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('aws_ir_s3_block_public_access:' + FN.regex_extract('^arn:aws[a-z-]*:s3:::([^/]+)$',
+        TRIGGER.aws_resource_arn))), 'before') != 'none' else FN.zip_map(FN.range(0, 0), FN.range(0, 0))), 'IgnorePublicAcls')
+        == True) }}
+      - ${{ ACTIONS.read_bucket_settings_again.result.PublicAccessBlockConfiguration.BlockPublicPolicy == (FN.lookup((FN.lookup(FN.lookup(TRIGGER.aws_response_state,
+        ('aws_ir_s3_block_public_access:' + FN.regex_extract('^arn:aws[a-z-]*:s3:::([^/]+)$', TRIGGER.aws_resource_arn))),
+        'before') if FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('aws_ir_s3_block_public_access:' + FN.regex_extract('^arn:aws[a-z-]*:s3:::([^/]+)$',
+        TRIGGER.aws_resource_arn))), 'before') != 'none' else FN.zip_map(FN.range(0, 0), FN.range(0, 0))), 'BlockPublicPolicy')
+        == True) }}
+      - ${{ ACTIONS.read_bucket_settings_again.result.PublicAccessBlockConfiguration.RestrictPublicBuckets == (FN.lookup((FN.lookup(FN.lookup(TRIGGER.aws_response_state,
+        ('aws_ir_s3_block_public_access:' + FN.regex_extract('^arn:aws[a-z-]*:s3:::([^/]+)$', TRIGGER.aws_resource_arn))),
+        'before') if FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('aws_ir_s3_block_public_access:' + FN.regex_extract('^arn:aws[a-z-]*:s3:::([^/]+)$',
+        TRIGGER.aws_resource_arn))), 'before') != 'none' else FN.zip_map(FN.range(0, 0), FN.range(0, 0))), 'RestrictPublicBuckets')
+        == True) }}
+    depends_on:
+    - read_bucket_settings_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    after: ${{ ACTIONS.read_bucket_settings_again.result.PublicAccessBlockConfiguration }}
+    before: ${{ FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('aws_ir_s3_block_public_access:' + FN.regex_extract('^arn:aws[a-z-]*:s3:::([^/]+)$',
+      TRIGGER.aws_resource_arn))), 'before') }}

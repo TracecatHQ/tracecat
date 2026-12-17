@@ -1,0 +1,172 @@
+type: workflow
+version: 1
+alias: tc_google_workspace_user_remove_admin_role
+definition:
+  title: Google Workspace Response — User Remove Admin Role
+  description: 'Remove every direct assignment of one admin role (role_id) from one Google Workspace user. Returns the assignments
+    as aws_response_state, for the undo. The delete runs in a scatter that is empty when the user has no such assignment,
+    so a second run makes no write. A role from a group and super admin status do not change. Undo: Google Workspace Response
+    — Undo User Remove Admin Role, set as Revert. A failed run stops at the failed step. D3FEND D3-UAP. If the run fails after
+    the change, Revert is not offered: copy the result of the step save_role_assignments_for_undo from the failed run and
+    run Google Workspace Response — Undo User Remove Admin Role with it as aws_response_state.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case. The case task passes it in.
+        enum: null
+        optional: null
+      user_email:
+        type: str
+        description: The case field gws_user_email. Use the primary email address.
+        enum: null
+        optional: null
+      role_id:
+        type: str
+        description: The admin role ID, as the Admin console or roles.list shows it.
+        enum: null
+        optional: null
+      aws_response_state:
+        type: dict[str, any] | None
+        description: Optional. An earlier aws_response_state to keep. The run returns it with this run's entry added, as aws_response_state.
+        enum: null
+        optional: null
+        default: null
+      task_id:
+        type: str | None
+        description: Added by run_case_task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: save_role_assignments_for_undo
+    description: Builds the state that the undo needs. The run returns it as aws_response_state. Saves no entry when the target
+      is already in the changed state, so the undo of that run stops and changes nothing.
+    action: core.transform.reshape
+    args:
+      value: '${{ FN.merge([TRIGGER.aws_response_state, FN.zip_map([(''gws_ir_user_remove_admin_role:'' + TRIGGER.user_email
+        + '':'' + TRIGGER.role_id)], [(FN.lookup(TRIGGER.aws_response_state, (''gws_ir_user_remove_admin_role:'' + TRIGGER.user_email
+        + '':'' + TRIGGER.role_id)) if (FN.length(ACTIONS.keep_only_this_role.result) == 0) else {''before'': ACTIONS.keep_only_this_role.result,
+        ''time'': FN.to_isoformat(FN.utcnow())})])]) if TRIGGER.aws_response_state else FN.zip_map([(''gws_ir_user_remove_admin_role:''
+        + TRIGGER.user_email + '':'' + TRIGGER.role_id)], [(None if FN.length(ACTIONS.keep_only_this_role.result) == 0 else
+        {''before'': ACTIONS.keep_only_this_role.result, ''time'': FN.to_isoformat(FN.utcnow())})]) }}'
+    depends_on:
+    - keep_only_this_role
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: for_each_role_assignment
+    description: One stream for each assignment of this role. No stream when the user has none.
+    action: core.transform.scatter
+    args:
+      collection: ${{ ACTIONS.keep_only_this_role.result }}
+    depends_on:
+    - save_role_assignments_for_undo
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: remove_role_assignment
+    description: Deletes one role assignment.
+    action: tools.google_directory.delete_role_assignment
+    args:
+      role_assignment_id: ${{ ACTIONS.for_each_role_assignment.result.roleAssignmentId }}
+    depends_on:
+    - for_each_role_assignment
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: collect_removed_role_assignments
+    description: Closes the streams. Fails the run when a delete failed. One item for each removed assignment ID.
+    action: core.transform.gather
+    args:
+      error_strategy: raise
+      items: ${{ ACTIONS.for_each_role_assignment.result.roleAssignmentId }}
+    depends_on:
+    - remove_role_assignment
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_role_assignments_again
+    description: Waits 5 s, then lists every direct role assignment of the user again.
+    action: tools.google_directory.list_role_assignments
+    args:
+      user_key: ${{ TRIGGER.user_email }}
+    depends_on:
+    - collect_removed_role_assignments
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 5.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_user_still_has_the_role
+    description: Fails the run when the second list still shows an assignment of this role.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.is_in(TRIGGER.role_id, ACTIONS.read_role_assignments_again.result.items[*].roleId) == False }}
+    depends_on:
+    - read_role_assignments_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_role_assignments
+    description: Lists every direct role assignment of the user. Google rejects roleId together with userKey (403), so the
+      next step keeps only this role. Google fails the call when the user does not exist.
+    action: tools.google_directory.list_role_assignments
+    args:
+      user_key: ${{ TRIGGER.user_email }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: keep_only_this_role
+    description: Keeps only the assignments of role_id. Gives an empty list when there are none.
+    action: core.transform.filter
+    args:
+      items: ${{ ACTIONS.read_role_assignments.result.items[*] }}
+      python_lambda: '${{ ''lambda x: x["roleId"] == '' + FN.serialize_json(TRIGGER.role_id) }}'
+    depends_on:
+    - read_role_assignments
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    user: ${{ TRIGGER.user_email }}
+    before: ${{ ACTIONS.keep_only_this_role.result }}
+    removed: ${{ ACTIONS.collect_removed_role_assignments.result }}
+    role_id: ${{ TRIGGER.role_id }}
+    aws_response_state: ${{ ACTIONS.save_role_assignments_for_undo.result }}

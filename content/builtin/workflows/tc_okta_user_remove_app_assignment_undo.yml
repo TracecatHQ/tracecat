@@ -1,0 +1,123 @@
+type: workflow
+version: 1
+alias: tc_okta_user_remove_app_assignment_undo
+definition:
+  title: Okta Response — Undo User Remove App Assignment
+  description: Undo for Okta Response — User Remove App Assignment. Assigns the app to the user again with the user name and
+    app profile saved in the aws_response_state input. Okta updates an existing assignment in place, so the undo is safe to
+    run twice. Okta does not return app passwords, so an app with a saved password needs a new one.
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case. The case task passes it in.
+        enum: null
+        optional: null
+      okta_user_id:
+        type: str
+        description: The case field okta_user_id. The Okta user ID, for example 00u1abcd2EFGH3ijk4l5.
+        enum: null
+        optional: null
+      app_id:
+        type: str
+        description: The Okta app ID that the remove action used.
+        enum: null
+        optional: null
+      aws_response_state:
+        type: dict[str, any] | None
+        description: 'The state that the action saved. Revert mapping: RUN.result.aws_response_state.'
+        enum: null
+        optional: null
+        default: null
+      task_id:
+        type: str | None
+        description: Added by run_case_task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: stop_if_nothing_saved_run_the_remove_action_first
+    description: Fails when aws_response_state holds no saved entry for this user and app. The remove action saves an entry
+      only when the user was assigned directly.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.lookup((TRIGGER.aws_response_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), ('okta_ir_user_remove_app_assignment:'
+        + TRIGGER.okta_user_id + ':' + TRIGGER.app_id)) != None }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: assign_app_back_to_user
+    description: Assigns the app to the user directly, with the saved user name and app profile.
+    action: tools.okta_sdk.call_method
+    args:
+      method_name: assign_user_to_application
+      params:
+        app_id: ${{ TRIGGER.app_id }}
+        app_user:
+          credentials: ${{ FN.lookup(FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('okta_ir_user_remove_app_assignment:'
+            + TRIGGER.okta_user_id + ':' + TRIGGER.app_id)), 'before'), 'credentials') || FN.zip_map(FN.range(0, 0), FN.range(0,
+            0)) }}
+          id: ${{ TRIGGER.okta_user_id }}
+          profile: ${{ FN.lookup(FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('okta_ir_user_remove_app_assignment:' +
+            TRIGGER.okta_user_id + ':' + TRIGGER.app_id)), 'before'), 'profile') || FN.zip_map(FN.range(0, 0), FN.range(0,
+            0)) }}
+          scope: USER
+    depends_on:
+    - stop_if_nothing_saved_run_the_remove_action_first
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_app_assignment
+    description: Waits 2 s, then reads the app assignment. HTTP 404 means no assignment and does not fail the step.
+    action: core.http_request
+    args:
+      headers:
+        Accept: application/json
+        Authorization: SSWS ${{ SECRETS.okta.OKTA_API_TOKEN }}
+      ignore_status_codes:
+      - 404
+      method: GET
+      url: ${{ SECRETS.okta.OKTA_BASE_URL }}/api/v1/apps/${{ TRIGGER.app_id }}/users/${{ TRIGGER.okta_user_id }}
+    depends_on:
+    - assign_app_back_to_user
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 2.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_user_does_not_have_the_app
+    description: Fails the run when Okta shows no direct assignment.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.read_app_assignment.result.status_code == 200 && FN.lookup(ACTIONS.read_app_assignment.result.data, 'scope')
+        == 'USER' }}
+    depends_on:
+    - read_app_assignment
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    user: ${{ TRIGGER.okta_user_id }}
+    app_id: ${{ TRIGGER.app_id }}
+    after_scope: ${{ FN.lookup(ACTIONS.read_app_assignment.result.data, 'scope') }}

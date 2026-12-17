@@ -1,0 +1,4 @@
+version: 1
+type: response_action
+ref: tc_sublime_lookup_messages_search
+workflow_alias: tc_sublime_lookup_messages_search

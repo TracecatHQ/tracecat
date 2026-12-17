@@ -1,0 +1,223 @@
+type: workflow
+version: 1
+alias: tc_aws_cognito_user_pool_remove_lambda_triggers_undo
+definition:
+  title: AWS Response — Undo Cognito User Pool Remove Lambda Triggers
+  description: 'Undo for AWS Response — Cognito User Pool Remove Lambda Triggers. Puts the LambdaConfig saved in aws_response_state
+    back, with every other setting unchanged, and checks it. Run it as a case task: the task passes the case ID and the case
+    fields. A failed run shows the failed step on the task.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case of the run. Passed by the case task.
+        enum: null
+        optional: null
+      aws_resource_arn:
+        type: str
+        description: The user pool ARN, for example arn:aws:cognito-idp:us-east-2:<account-id>:userpool/us-east-2_AbCdEf123.
+          The case task passes the case field aws_resource_arn.
+        enum: null
+        optional: null
+      aws_region:
+        type: str
+        description: AWS region of the user pool. The case task passes the case field aws_region.
+        enum: null
+        optional: null
+      aws_response_state:
+        type: dict[str, Any]
+        description: 'The state that the action saved. Revert mapping: RUN.result.aws_response_state.'
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: Added by the case task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: put_saved_lambda_triggers_back
+    description: Calls update_user_pool with the saved LambdaConfig (empty when the pool had no trigger). The call passes
+      every current setting from read_pool_settings again, so only LambdaConfig changes. Running it twice does no harm.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: update_user_pool
+      params: ${{ FN.merge([(FN.zip_map(['Policies'], [ACTIONS.read_pool_settings.result.UserPool.Policies]) if ACTIONS.read_pool_settings.result.UserPool.Policies
+        != None else FN.zip_map(FN.range(0, 0), FN.range(0, 0))), (FN.zip_map(['DeletionProtection'], [ACTIONS.read_pool_settings.result.UserPool.DeletionProtection])
+        if ACTIONS.read_pool_settings.result.UserPool.DeletionProtection != None else FN.zip_map(FN.range(0, 0), FN.range(0,
+        0))), (FN.zip_map(['AutoVerifiedAttributes'], [ACTIONS.read_pool_settings.result.UserPool.AutoVerifiedAttributes])
+        if ACTIONS.read_pool_settings.result.UserPool.AutoVerifiedAttributes != None else FN.zip_map(FN.range(0, 0), FN.range(0,
+        0))), (FN.zip_map(['SmsVerificationMessage'], [ACTIONS.read_pool_settings.result.UserPool.SmsVerificationMessage])
+        if ACTIONS.read_pool_settings.result.UserPool.SmsVerificationMessage != None else FN.zip_map(FN.range(0, 0), FN.range(0,
+        0))), (FN.zip_map(['EmailVerificationMessage'], [ACTIONS.read_pool_settings.result.UserPool.EmailVerificationMessage])
+        if ACTIONS.read_pool_settings.result.UserPool.EmailVerificationMessage != None else FN.zip_map(FN.range(0, 0), FN.range(0,
+        0))), (FN.zip_map(['EmailVerificationSubject'], [ACTIONS.read_pool_settings.result.UserPool.EmailVerificationSubject])
+        if ACTIONS.read_pool_settings.result.UserPool.EmailVerificationSubject != None else FN.zip_map(FN.range(0, 0), FN.range(0,
+        0))), (FN.zip_map(['VerificationMessageTemplate'], [ACTIONS.read_pool_settings.result.UserPool.VerificationMessageTemplate])
+        if ACTIONS.read_pool_settings.result.UserPool.VerificationMessageTemplate != None else FN.zip_map(FN.range(0, 0),
+        FN.range(0, 0))), (FN.zip_map(['SmsAuthenticationMessage'], [ACTIONS.read_pool_settings.result.UserPool.SmsAuthenticationMessage])
+        if ACTIONS.read_pool_settings.result.UserPool.SmsAuthenticationMessage != None else FN.zip_map(FN.range(0, 0), FN.range(0,
+        0))), (FN.zip_map(['UserAttributeUpdateSettings'], [ACTIONS.read_pool_settings.result.UserPool.UserAttributeUpdateSettings])
+        if ACTIONS.read_pool_settings.result.UserPool.UserAttributeUpdateSettings != None else FN.zip_map(FN.range(0, 0),
+        FN.range(0, 0))), (FN.zip_map(['MfaConfiguration'], [ACTIONS.read_pool_settings.result.UserPool.MfaConfiguration])
+        if ACTIONS.read_pool_settings.result.UserPool.MfaConfiguration != None else FN.zip_map(FN.range(0, 0), FN.range(0,
+        0))), (FN.zip_map(['DeviceConfiguration'], [ACTIONS.read_pool_settings.result.UserPool.DeviceConfiguration]) if ACTIONS.read_pool_settings.result.UserPool.DeviceConfiguration
+        != None else FN.zip_map(FN.range(0, 0), FN.range(0, 0))), (FN.zip_map(['EmailConfiguration'], [ACTIONS.read_pool_settings.result.UserPool.EmailConfiguration])
+        if ACTIONS.read_pool_settings.result.UserPool.EmailConfiguration != None else FN.zip_map(FN.range(0, 0), FN.range(0,
+        0))), (FN.zip_map(['SmsConfiguration'], [ACTIONS.read_pool_settings.result.UserPool.SmsConfiguration]) if ACTIONS.read_pool_settings.result.UserPool.SmsConfiguration
+        != None else FN.zip_map(FN.range(0, 0), FN.range(0, 0))), (FN.zip_map(['UserPoolTags'], [ACTIONS.read_pool_settings.result.UserPool.UserPoolTags])
+        if ACTIONS.read_pool_settings.result.UserPool.UserPoolTags != None else FN.zip_map(FN.range(0, 0), FN.range(0, 0))),
+        (FN.zip_map(['UserPoolAddOns'], [ACTIONS.read_pool_settings.result.UserPool.UserPoolAddOns]) if ACTIONS.read_pool_settings.result.UserPool.UserPoolAddOns
+        != None else FN.zip_map(FN.range(0, 0), FN.range(0, 0))), (FN.zip_map(['AccountRecoverySetting'], [ACTIONS.read_pool_settings.result.UserPool.AccountRecoverySetting])
+        if ACTIONS.read_pool_settings.result.UserPool.AccountRecoverySetting != None else FN.zip_map(FN.range(0, 0), FN.range(0,
+        0))), (FN.zip_map(['UserPoolTier'], [ACTIONS.read_pool_settings.result.UserPool.UserPoolTier]) if ACTIONS.read_pool_settings.result.UserPool.UserPoolTier
+        != None else FN.zip_map(FN.range(0, 0), FN.range(0, 0))), (FN.zip_map(['AdminCreateUserConfig'], [FN.merge([(FN.zip_map(['AllowAdminCreateUserOnly'],
+        [ACTIONS.read_pool_settings.result.UserPool.AdminCreateUserConfig.AllowAdminCreateUserOnly]) if ACTIONS.read_pool_settings.result.UserPool.AdminCreateUserConfig.AllowAdminCreateUserOnly
+        != None else FN.zip_map(FN.range(0, 0), FN.range(0, 0))), (FN.zip_map(['InviteMessageTemplate'], [ACTIONS.read_pool_settings.result.UserPool.AdminCreateUserConfig.InviteMessageTemplate])
+        if ACTIONS.read_pool_settings.result.UserPool.AdminCreateUserConfig.InviteMessageTemplate != None else FN.zip_map(FN.range(0,
+        0), FN.range(0, 0)))])]) if ACTIONS.read_pool_settings.result.UserPool.AdminCreateUserConfig != None else FN.zip_map(FN.range(0,
+        0), FN.range(0, 0))), FN.zip_map(['UserPoolId', 'PoolName', 'LambdaConfig'], [ACTIONS.read_pool_settings.result.UserPool.Id,
+        ACTIONS.read_pool_settings.result.UserPool.Name, (FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('aws_ir_cognito_user_pool_remove_lambda_triggers:'
+        + FN.regex_extract(':userpool/([^/]+)$', TRIGGER.aws_resource_arn))), 'before') || FN.zip_map(FN.range(0, 0), FN.range(0,
+        0)))])]) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: cognito-idp
+    depends_on:
+    - read_pool_settings
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_pool_settings
+    description: Reads every user pool setting. LambdaConfig is empty when the pool has no trigger; the read does not fail
+      in that case.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: describe_user_pool
+      params:
+        UserPoolId: ${{ FN.regex_extract(':userpool/([^/]+)$', TRIGGER.aws_resource_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: cognito-idp
+    depends_on:
+    - stop_if_nothing_saved_for_pool_run_remove_first
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_pool_settings_again
+    description: Reads every user pool setting again.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: describe_user_pool
+      params:
+        UserPoolId: ${{ FN.regex_extract(':userpool/([^/]+)$', TRIGGER.aws_resource_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: cognito-idp
+    depends_on:
+    - put_saved_lambda_triggers_back
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: stop_if_nothing_saved_for_pool_run_remove_first
+    description: Fails when aws_response_state has no entry for this pool. Run the remove action first.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.lookup(TRIGGER.aws_response_state, ('aws_ir_cognito_user_pool_remove_lambda_triggers:' + FN.regex_extract(':userpool/([^/]+)$',
+        TRIGGER.aws_resource_arn))) != None }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: stop_if_triggers_not_restored_or_settings_changed_check_pool
+    description: Fails the run when LambdaConfig differs from the saved value, or when any other setting differs from read_pool_settings.
+    action: core.require
+    args:
+      conditions:
+      - ${{ (ACTIONS.read_pool_settings_again.result.UserPool.LambdaConfig || None) == (FN.lookup(FN.lookup(TRIGGER.aws_response_state,
+        ('aws_ir_cognito_user_pool_remove_lambda_triggers:' + FN.regex_extract(':userpool/([^/]+)$', TRIGGER.aws_resource_arn))),
+        'before') || None) }}
+      - ${{ ACTIONS.read_pool_settings_again.result.UserPool.Policies == ACTIONS.read_pool_settings.result.UserPool.Policies
+        }}
+      - ${{ ACTIONS.read_pool_settings_again.result.UserPool.DeletionProtection == ACTIONS.read_pool_settings.result.UserPool.DeletionProtection
+        }}
+      - ${{ ACTIONS.read_pool_settings_again.result.UserPool.AutoVerifiedAttributes == ACTIONS.read_pool_settings.result.UserPool.AutoVerifiedAttributes
+        }}
+      - ${{ ACTIONS.read_pool_settings_again.result.UserPool.SmsVerificationMessage == ACTIONS.read_pool_settings.result.UserPool.SmsVerificationMessage
+        }}
+      - ${{ ACTIONS.read_pool_settings_again.result.UserPool.EmailVerificationMessage == ACTIONS.read_pool_settings.result.UserPool.EmailVerificationMessage
+        }}
+      - ${{ ACTIONS.read_pool_settings_again.result.UserPool.EmailVerificationSubject == ACTIONS.read_pool_settings.result.UserPool.EmailVerificationSubject
+        }}
+      - ${{ ACTIONS.read_pool_settings_again.result.UserPool.VerificationMessageTemplate == ACTIONS.read_pool_settings.result.UserPool.VerificationMessageTemplate
+        }}
+      - ${{ ACTIONS.read_pool_settings_again.result.UserPool.SmsAuthenticationMessage == ACTIONS.read_pool_settings.result.UserPool.SmsAuthenticationMessage
+        }}
+      - ${{ ACTIONS.read_pool_settings_again.result.UserPool.UserAttributeUpdateSettings == ACTIONS.read_pool_settings.result.UserPool.UserAttributeUpdateSettings
+        }}
+      - ${{ ACTIONS.read_pool_settings_again.result.UserPool.MfaConfiguration == ACTIONS.read_pool_settings.result.UserPool.MfaConfiguration
+        }}
+      - ${{ ACTIONS.read_pool_settings_again.result.UserPool.DeviceConfiguration == ACTIONS.read_pool_settings.result.UserPool.DeviceConfiguration
+        }}
+      - ${{ ACTIONS.read_pool_settings_again.result.UserPool.EmailConfiguration == ACTIONS.read_pool_settings.result.UserPool.EmailConfiguration
+        }}
+      - ${{ ACTIONS.read_pool_settings_again.result.UserPool.SmsConfiguration == ACTIONS.read_pool_settings.result.UserPool.SmsConfiguration
+        }}
+      - ${{ ACTIONS.read_pool_settings_again.result.UserPool.UserPoolTags == ACTIONS.read_pool_settings.result.UserPool.UserPoolTags
+        }}
+      - ${{ ACTIONS.read_pool_settings_again.result.UserPool.UserPoolAddOns == ACTIONS.read_pool_settings.result.UserPool.UserPoolAddOns
+        }}
+      - ${{ ACTIONS.read_pool_settings_again.result.UserPool.AccountRecoverySetting == ACTIONS.read_pool_settings.result.UserPool.AccountRecoverySetting
+        }}
+      - ${{ ACTIONS.read_pool_settings_again.result.UserPool.UserPoolTier == ACTIONS.read_pool_settings.result.UserPool.UserPoolTier
+        }}
+      - ${{ ACTIONS.read_pool_settings_again.result.UserPool.AdminCreateUserConfig == ACTIONS.read_pool_settings.result.UserPool.AdminCreateUserConfig
+        }}
+      - ${{ ACTIONS.read_pool_settings_again.result.UserPool.Name == ACTIONS.read_pool_settings.result.UserPool.Name }}
+      - ${{ ACTIONS.read_pool_settings_again.result.UserPool.SchemaAttributes == ACTIONS.read_pool_settings.result.UserPool.SchemaAttributes
+        }}
+      - ${{ ACTIONS.read_pool_settings_again.result.UserPool.UsernameAttributes == ACTIONS.read_pool_settings.result.UserPool.UsernameAttributes
+        }}
+      - ${{ ACTIONS.read_pool_settings_again.result.UserPool.AliasAttributes == ACTIONS.read_pool_settings.result.UserPool.AliasAttributes
+        }}
+      - ${{ ACTIONS.read_pool_settings_again.result.UserPool.KeyConfiguration == ACTIONS.read_pool_settings.result.UserPool.KeyConfiguration
+        }}
+      - ${{ ACTIONS.read_pool_settings_again.result.UserPool.IssuerConfiguration == ACTIONS.read_pool_settings.result.UserPool.IssuerConfiguration
+        }}
+      - ${{ ACTIONS.read_pool_settings_again.result.UserPool.AcrConfiguration == ACTIONS.read_pool_settings.result.UserPool.AcrConfiguration
+        }}
+      - ${{ ACTIONS.read_pool_settings_again.result.UserPool.DcrConfiguration == ACTIONS.read_pool_settings.result.UserPool.DcrConfiguration
+        }}
+      - ${{ ACTIONS.read_pool_settings_again.result.UserPool.Domain == ACTIONS.read_pool_settings.result.UserPool.Domain }}
+      - ${{ ACTIONS.read_pool_settings_again.result.UserPool.CustomDomain == ACTIONS.read_pool_settings.result.UserPool.CustomDomain
+        }}
+    depends_on:
+    - read_pool_settings_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    after: ${{ ACTIONS.read_pool_settings_again.result.UserPool.LambdaConfig }}
+    before: ${{ ACTIONS.read_pool_settings.result.UserPool.LambdaConfig }}

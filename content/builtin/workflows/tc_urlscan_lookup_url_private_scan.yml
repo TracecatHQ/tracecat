@@ -1,0 +1,71 @@
+type: workflow
+version: 1
+alias: tc_urlscan_lookup_url_private_scan
+definition:
+  title: urlscan.io Lookup — URL Private Scan
+  description: 'Lookup only. Changes nothing. Submit one URL (url) to urlscan.io as a private scan and return the result:
+    the report link, the urlscan verdict, the final page, and the domains, IPs, URLs and hashes that the page loaded. The
+    scan is private, so other urlscan users cannot see it. urlscan still visits the URL, so the site sees one visit from a
+    urlscan scanner. The run fails when urlscan returns an error or no finished scan.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        description: The case. The case task passes it in. Not used by a step.
+        enum: null
+        optional: null
+        default: null
+      url:
+        type: str
+        description: The full URL to scan, for example https://example.com/login.
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: Added by run_case_task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: check_the_lookup_worked
+    description: Fails the run when urlscan returned no finished scan with a page.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.look_up_url.result.task.uuid != None }}
+      - ${{ ACTIONS.look_up_url.result.page != None }}
+    depends_on:
+    - look_up_url
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: look_up_url
+    description: Submits the URL as a private urlscan scan and waits for the result.
+    action: tools.urlscan.lookup_url
+    args:
+      url: ${{ TRIGGER.url }}
+      visibility: private
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    url: ${{ TRIGGER.url }}
+    page: ${{ ACTIONS.look_up_url.result.page }}
+    lists: ${{ ACTIONS.look_up_url.result.lists }}
+    verdicts: ${{ ACTIONS.look_up_url.result.verdicts }}
+    report_url: ${{ ACTIONS.look_up_url.result.task.reportURL }}
+    visibility: ${{ ACTIONS.look_up_url.result.task.visibility }}
+    screenshot_url: ${{ ACTIONS.look_up_url.result.task.screenshotURL }}

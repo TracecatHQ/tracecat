@@ -1,0 +1,86 @@
+type: workflow
+version: 1
+alias: tc_sublime_lookup_messages_search
+definition:
+  title: Sublime Lookup — Messages Search
+  description: 'Lookup only. Changes nothing. Search the Sublime message groups by one of sender, subject or url. Returns
+    the count and up to 50 matching message groups. A count of 0 means no match. Read only: it makes no change and writes
+    nothing to the case. A failed run stops at the failed step.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case. The case task passes it in.
+        enum: null
+        optional: null
+      sender:
+        type: str | None
+        description: Part of the From address, for example attacker@example.com or example.com. Give only one of sender, subject
+          and url.
+        enum: null
+        optional: null
+        default: null
+      subject:
+        type: str | None
+        description: Part of the subject line. Give only one of sender, subject and url.
+        enum: null
+        optional: null
+        default: null
+      url:
+        type: str | None
+        description: A URL or a domain in the message. Give only one of sender, subject and url.
+        enum: null
+        optional: null
+        default: null
+      task_id:
+        type: str | None
+        description: Added by run_case_task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: check_the_lookup_worked
+    description: Fails the run when Sublime returns no message group list.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.look_up_messages.result.message_groups != None }}
+    depends_on:
+    - look_up_messages
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: look_up_messages
+    description: Searches the Sublime message groups of the last 30 days. Sublime refuses a search with no search value (HTTP
+      400), so an empty task fails here.
+    action: tools.sublime.search_message_groups
+    args:
+      any: ${{ TRIGGER.url || None }}
+      base_url: ${{ VARS.sublime.base_url }}
+      created_at_gte: ${{ FN.to_isoformat(FN.utcnow() - FN.days(30)) }}
+      limit: 50
+      sender: ${{ FN.format('*{}*', TRIGGER.sender) if TRIGGER.sender else None }}
+      subject: ${{ FN.format('*{}*', TRIGGER.subject) if TRIGGER.subject else None }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    url: ${{ TRIGGER.url }}
+    count: ${{ ACTIONS.look_up_messages.result.count }}
+    total: ${{ ACTIONS.look_up_messages.result.total }}
+    sender: ${{ TRIGGER.sender }}
+    subject: ${{ TRIGGER.subject }}
+    message_groups: ${{ ACTIONS.look_up_messages.result.message_groups }}

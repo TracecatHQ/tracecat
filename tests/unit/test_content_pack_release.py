@@ -9,14 +9,21 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any, cast
 
+import pytest
 import yaml
 
+from tracecat.common import UNSET
 from tracecat.content_pack.dependencies import (
     analyze_content_pack_workflows,
     validate_content_pack_workflow_dependencies,
 )
-from tracecat.content_pack.manifest import load_manifest
+from tracecat.content_pack.manifest import (
+    load_manifest,
+    load_response_action_spec,
+    load_workflow_spec,
+)
 
 RELEASED_PATH = Path(__file__).parents[1] / "data" / "content_pack_released.yml"
 
@@ -71,3 +78,103 @@ def test_released_identities_and_table_columns_are_kept() -> None:
                 f"Released column {released_column['name']!r} on table {name!r} "
                 "was removed or changed"
             )
+
+
+def test_response_action_reverts_read_saved_state_from_the_run_result() -> None:
+    """A revert that reads RUN.result.aws_response_state gets it from the target's
+    returns, built by a non-case step, and reads only required TRIGGER inputs, so
+    the revert of a completed run never misses a path."""
+    manifest = load_manifest()
+    by_alias = {wf.alias: load_workflow_spec(wf) for wf in manifest.workflows}
+    checked = 0
+    for item in manifest.response_actions:
+        spec = load_response_action_spec(item)
+        if spec.revert is None or spec.workflow_alias is None:
+            continue
+        args = spec.revert.args or {}
+        if not any("RUN.result.aws_response_state" in str(v) for v in args.values()):
+            continue
+        target = by_alias[spec.workflow_alias].definition
+        expects = target.entrypoint.expects or {}
+        for value in args.values():
+            if not isinstance(value, str) or "${{" not in value:
+                continue
+            if "RUN.result.aws_response_state" in value:
+                checked += 1
+                returns = cast(dict[str, Any], target.returns)
+                assert "aws_response_state" in returns, spec.ref
+                saved_by = (
+                    returns["aws_response_state"].split("ACTIONS.")[1].split(".")[0]
+                )
+                step = next(a for a in target.actions if a.ref == saved_by)
+                assert step.action == "core.transform.reshape", spec.ref
+            elif value.startswith("${{ TRIGGER."):
+                name = value.removeprefix("${{ TRIGGER.").removesuffix(" }}")
+                if name in ("case_id", "task_id"):
+                    # A case task always sends these
+                    continue
+                field = expects[name]
+                assert field.default is UNSET and not field.optional, (
+                    f"{spec.ref}: revert reads optional input {name}"
+                )
+        assert not any(a.action == "core.cases.update_case" for a in target.actions), (
+            f"{spec.ref}: writes a case field that a fresh install does not have"
+        )
+    assert checked > 0
+
+
+def _undo_state_expr(alias: str) -> tuple[str, str]:
+    definition = load_workflow_spec(
+        next(wf for wf in load_manifest().workflows if wf.alias == alias)
+    ).definition
+    step = next(a for a in definition.actions if a.ref.endswith("_for_undo"))
+    return step.ref, step.args["value"]
+
+
+def test_second_run_on_a_changed_target_saves_no_undo_entry() -> None:
+    """Run 2 on a user that run 1 already suspended saves nothing, so its revert
+    stops at the undo's "nothing saved" check instead of reporting a restore."""
+    from tracecat.expressions.eval import eval_templated_object
+
+    _, expr = _undo_state_expr("tc_okta_user_suspend")
+    key = "okta_ir_user_suspend:00u1"
+
+    def state(status: str) -> dict[str, Any]:
+        operand = {
+            "TRIGGER": {"okta_user_id": "00u1", "aws_response_state": None},
+            "ACTIONS": {"read_user_status": {"result": {"status": status}}},
+        }
+        return cast(dict[str, Any], eval_templated_object(expr, operand=operand))
+
+    assert state("ACTIVE")[key]["before"] == {"status": "ACTIVE"}
+    assert key not in state("SUSPENDED")
+
+
+def test_revert_refuses_a_run_that_returned_no_saved_state() -> None:
+    from tracecat.exceptions import TracecatValidationError
+    from tracecat.response_actions.calls import build_call_inputs
+    from tracecat.response_actions.enums import ResponseActionCallKind
+
+    item = next(
+        ra
+        for ra in load_manifest().response_actions
+        if ra.ref == "tc_okta_user_suspend"
+    )
+    revert = load_response_action_spec(item).revert
+    assert revert is not None
+    inputs = {"okta_user_id": "00u1", "case_id": "c1"}
+    saved = {"okta_ir_user_suspend:00u1": {"before": {"status": "ACTIVE"}}}
+    payload = build_call_inputs(
+        revert.args,
+        call=ResponseActionCallKind.REVERT,
+        inputs=inputs,
+        result={"aws_response_state": saved},
+    )
+    assert payload == {"okta_user_id": "00u1", "aws_response_state": saved}
+    with pytest.raises(TracecatValidationError):
+        build_call_inputs(
+            revert.args,
+            call=ResponseActionCallKind.REVERT,
+            inputs=inputs,
+            result={"before": "ACTIVE"},
+        )

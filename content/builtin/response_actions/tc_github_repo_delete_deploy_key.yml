@@ -1,0 +1,7 @@
+version: 1
+type: response_action
+ref: tc_github_repo_delete_deploy_key
+workflow_alias: tc_github_repo_delete_deploy_key
+classification:
+  defend:
+  - D3-CR

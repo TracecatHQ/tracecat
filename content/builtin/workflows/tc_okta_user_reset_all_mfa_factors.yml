@@ -1,0 +1,91 @@
+type: workflow
+version: 1
+alias: tc_okta_user_reset_all_mfa_factors
+definition:
+  title: Okta Response — User Reset All MFA Factors
+  description: 'Remove every enrolled MFA factor of one Okta user, so the user must enrol again at next sign-in. One-shot:
+    there is no undo; Okta cannot restore a factor. The run result keeps the list of factors before the reset. A failed run
+    stops at the failed step. D3FEND D3-CR.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case. The case task passes it in.
+        enum: null
+        optional: null
+      okta_user_id:
+        type: str
+        description: The case field okta_user_id. The Okta user ID, for example 00u1abcd2EFGH3ijk4l5.
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: Added by run_case_task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: read_enrolled_factors
+    description: Lists the enrolled factors. Okta fails the call when the user does not exist.
+    action: tools.okta_sdk.list_factors
+    args:
+      user_id: ${{ TRIGGER.okta_user_id }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: reset_all_mfa_factors
+    description: Removes every enrolled factor. Safe to run twice.
+    action: tools.okta_sdk.reset_factors
+    args:
+      user_id: ${{ TRIGGER.okta_user_id }}
+    depends_on:
+    - read_enrolled_factors
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_enrolled_factors_again
+    description: Waits 2 s, then lists the enrolled factors again.
+    action: tools.okta_sdk.list_factors
+    args:
+      user_id: ${{ TRIGGER.okta_user_id }}
+    depends_on:
+    - reset_all_mfa_factors
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 2.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_any_factor_is_still_enrolled
+    description: Fails the run when the second list is not empty.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.length(ACTIONS.read_enrolled_factors_again.result) == 0 }}
+    depends_on:
+    - read_enrolled_factors_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    user: ${{ TRIGGER.okta_user_id }}
+    after: ${{ ACTIONS.read_enrolled_factors_again.result }}
+    before: ${{ ACTIONS.read_enrolled_factors.result }}

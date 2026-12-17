@@ -1,0 +1,12 @@
+version: 1
+type: response_action
+ref: tc_google_workspace_user_suspend
+workflow_alias: tc_google_workspace_user_suspend
+classification:
+  defend:
+  - D3-AL
+revert:
+  workflow_alias: tc_google_workspace_user_suspend_undo
+  args:
+    user_email: ${{ TRIGGER.user_email }}
+    aws_response_state: ${{ RUN.result.aws_response_state }}

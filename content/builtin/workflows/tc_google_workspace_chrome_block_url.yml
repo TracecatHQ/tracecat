@@ -1,0 +1,185 @@
+type: workflow
+version: 1
+alias: tc_google_workspace_chrome_block_url
+definition:
+  title: Google Workspace Response — Chrome Block URL
+  description: 'Add one URL or domain to the Chrome URL blocklist (chrome.users.UrlBlocking) of the user''s organisational
+    unit. Returns the current blocklist as aws_response_state, for the undo. Keeps every other blocked URL and the allowlist.
+    The block reaches every user in that unit. Undo: Google Workspace Response — Undo Chrome Block URL, set as Revert. D3FEND
+    D3-FRDDL. If the run fails after the change, Revert is not offered: copy the result of the step save_before_for_undo from
+    the failed run and run Google Workspace Response — Undo Chrome Block URL with it as aws_response_state.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case. save_before_on_case writes the saved state to it.
+        enum: null
+        optional: null
+      user_email:
+        type: str
+        description: The case field gws_user_email. Use the primary email address.
+        enum: null
+        optional: null
+      aws_response_state:
+        type: dict[str, any] | None
+        description: Optional. An earlier aws_response_state to keep. The run returns it with this run's entry added, as aws_response_state.
+        enum: null
+        optional: null
+        default: null
+      url:
+        type: str
+        description: The URL or domain to block, in Chrome URL blocklist format, for example example.com.
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: Added by run_case_task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: check_target
+    description: Reads the user. Google fails the call when the user does not exist. Gives the organisational unit path.
+    action: tools.google_directory.get_user
+    args:
+      user_key: ${{ TRIGGER.user_email }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_target_org_unit
+    description: Reads the user's organisational unit. Gives its ID for the Chrome policy target.
+    action: tools.google_directory.get_orgunit
+    args:
+      org_unit_path: ${{ FN.slice(ACTIONS.check_target.result.orgUnitPath, 1, 500) }}
+    depends_on:
+    - check_target
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_before
+    description: Reads the resolved Chrome URL blocklist and allowlist of the organisational unit.
+    action: tools.google_chrome_policy.resolve_policies
+    args:
+      policy_schema_filter: chrome.users.UrlBlocking
+      policy_target_key:
+        targetResource: ${{ ('orgunits/' + FN.slice(ACTIONS.read_target_org_unit.result.orgUnitId, 3, 100)) }}
+    depends_on:
+    - read_target_org_unit
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: save_before_for_undo
+    description: Builds the state that the undo needs. The run returns it as aws_response_state. Saves no entry when the target
+      is already in the changed state, so the undo of that run stops and changes nothing.
+    action: core.transform.reshape
+    args:
+      value: '${{ FN.merge([TRIGGER.aws_response_state, FN.zip_map([(''gws_ir_chrome_url_block:'' + TRIGGER.user_email + '':''
+        + TRIGGER.url)], [(FN.lookup(TRIGGER.aws_response_state, (''gws_ir_chrome_url_block:'' + TRIGGER.user_email + '':''
+        + TRIGGER.url)) if FN.is_in((FN.lookup(FN.lookup(TRIGGER.aws_response_state, (''gws_ir_chrome_url_block:'' + TRIGGER.user_email
+        + '':'' + TRIGGER.url)), ''status'') if FN.lookup(TRIGGER.aws_response_state, (''gws_ir_chrome_url_block:'' + TRIGGER.user_email
+        + '':'' + TRIGGER.url)) else None), [''saved'', ''pending'', ''contained'']) else (None if (FN.is_in(TRIGGER.url,
+        FN.flatten(ACTIONS.read_before.result.resolvedPolicies[*].value.value.urlBlocklist)) && FN.is_in((''orgunits/'' +
+        FN.slice(ACTIONS.read_target_org_unit.result.orgUnitId, 3, 100)), ACTIONS.read_before.result.resolvedPolicies[*].sourceKey.targetResource))
+        else {''before'': {''url_blocklist'': FN.flatten(ACTIONS.read_before.result.resolvedPolicies[*].value.value.urlBlocklist),
+        ''set_here'': FN.is_in((''orgunits/'' + FN.slice(ACTIONS.read_target_org_unit.result.orgUnitId, 3, 100)), ACTIONS.read_before.result.resolvedPolicies[*].sourceKey.targetResource),
+        ''url_was_blocked'': FN.is_in(TRIGGER.url, FN.flatten(ACTIONS.read_before.result.resolvedPolicies[*].value.value.urlBlocklist))},
+        ''ou_id'': FN.slice(ACTIONS.read_target_org_unit.result.orgUnitId, 3, 100), ''ou_path'': ACTIONS.check_target.result.orgUnitPath,
+        ''status'': ''saved'', ''time'': FN.to_isoformat(FN.utcnow())}))])]) if TRIGGER.aws_response_state else FN.zip_map([(''gws_ir_chrome_url_block:''
+        + TRIGGER.user_email + '':'' + TRIGGER.url)], [(None if (FN.is_in(TRIGGER.url, FN.flatten(ACTIONS.read_before.result.resolvedPolicies[*].value.value.urlBlocklist))
+        && FN.is_in((''orgunits/'' + FN.slice(ACTIONS.read_target_org_unit.result.orgUnitId, 3, 100)), ACTIONS.read_before.result.resolvedPolicies[*].sourceKey.targetResource))
+        else {''before'': {''url_blocklist'': FN.flatten(ACTIONS.read_before.result.resolvedPolicies[*].value.value.urlBlocklist),
+        ''set_here'': FN.is_in((''orgunits/'' + FN.slice(ACTIONS.read_target_org_unit.result.orgUnitId, 3, 100)), ACTIONS.read_before.result.resolvedPolicies[*].sourceKey.targetResource),
+        ''url_was_blocked'': FN.is_in(TRIGGER.url, FN.flatten(ACTIONS.read_before.result.resolvedPolicies[*].value.value.urlBlocklist))},
+        ''ou_id'': FN.slice(ACTIONS.read_target_org_unit.result.orgUnitId, 3, 100), ''ou_path'': ACTIONS.check_target.result.orgUnitPath,
+        ''status'': ''saved'', ''time'': FN.to_isoformat(FN.utcnow())})]) }}'
+    depends_on:
+    - read_before
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: apply_change
+    description: Sets the blocklist to the current list plus the URL, and keeps the current allowlist. Safe to run twice.
+    action: tools.google_chrome_policy.batch_modify_org_unit_policies
+    args:
+      requests:
+      - policyTargetKey:
+          targetResource: ${{ ('orgunits/' + FN.slice(ACTIONS.read_target_org_unit.result.orgUnitId, 3, 100)) }}
+        policyValue:
+          policySchema: chrome.users.UrlBlocking
+          value:
+            urlAllowlist: ${{ FN.flatten(ACTIONS.read_before.result.resolvedPolicies[*].value.value.urlAllowlist) }}
+            urlBlocklist: ${{ (FN.flatten(ACTIONS.read_before.result.resolvedPolicies[*].value.value.urlBlocklist) if FN.is_in(TRIGGER.url,
+              FN.flatten(ACTIONS.read_before.result.resolvedPolicies[*].value.value.urlBlocklist)) else FN.flatten([FN.flatten(ACTIONS.read_before.result.resolvedPolicies[*].value.value.urlBlocklist),
+              [TRIGGER.url]])) }}
+        updateMask: urlBlocklist,urlAllowlist
+    depends_on:
+    - save_before_for_undo
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_after
+    description: Waits 5 s, then reads the blocklist again.
+    action: tools.google_chrome_policy.resolve_policies
+    args:
+      policy_schema_filter: chrome.users.UrlBlocking
+      policy_target_key:
+        targetResource: ${{ ('orgunits/' + FN.slice(ACTIONS.read_target_org_unit.result.orgUnitId, 3, 100)) }}
+    depends_on:
+    - apply_change
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 5.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: verify_state
+    description: Fails when the blocklist does not hold the URL, or when it lost another blocked URL.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.is_in(TRIGGER.url, FN.flatten(ACTIONS.read_after.result.resolvedPolicies[*].value.value.urlBlocklist)) }}
+      - ${{ FN.length(FN.flatten(ACTIONS.read_after.result.resolvedPolicies[*].value.value.urlBlocklist)) >= FN.length(FN.flatten(ACTIONS.read_before.result.resolvedPolicies[*].value.value.urlBlocklist))
+        }}
+    depends_on:
+    - read_after
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    url: ${{ TRIGGER.url }}
+    org_unit: ${{ ACTIONS.check_target.result.orgUnitPath }}
+    blocked_after: ${{ FN.length(FN.flatten(ACTIONS.read_after.result.resolvedPolicies[*].value.value.urlBlocklist)) }}
+    blocked_before: ${{ FN.length(FN.flatten(ACTIONS.read_before.result.resolvedPolicies[*].value.value.urlBlocklist)) }}
+    already_blocked: ${{ FN.is_in(TRIGGER.url, FN.flatten(ACTIONS.read_before.result.resolvedPolicies[*].value.value.urlBlocklist))
+      }}
+    aws_response_state: ${{ ACTIONS.save_before_for_undo.result }}

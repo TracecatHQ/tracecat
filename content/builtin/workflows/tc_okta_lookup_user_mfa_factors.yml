@@ -1,0 +1,63 @@
+type: workflow
+version: 1
+alias: tc_okta_lookup_user_mfa_factors
+definition:
+  title: Okta Lookup — User MFA Factors
+  description: 'Lookup only. Changes nothing. Look up the enrolled MFA factors of one Okta user (okta_user_id): the factor
+    type, the provider, the status, the device name and the enrol time of each factor. An empty list means the user has no
+    factor. Read only: it makes no change and writes nothing to the case. A failed run stops at the failed step.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case. The case task passes it in.
+        enum: null
+        optional: null
+      okta_user_id:
+        type: str
+        description: The case field okta_user_id. The Okta user ID (00u...) or the login.
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: Added by run_case_task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: look_up_factors
+    description: Lists the enrolled factors of the user. Okta fails the call when the user does not exist.
+    action: tools.okta_sdk.list_factors
+    args:
+      user_id: ${{ TRIGGER.okta_user_id }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: check_the_lookup_worked
+    description: Fails the run when Okta returns no factor list.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.look_up_factors.result != None }}
+    depends_on:
+    - look_up_factors
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    factors: ${{ ACTIONS.look_up_factors.result }}
+    factor_count: ${{ FN.length(ACTIONS.look_up_factors.result) }}
+    okta_user_id: ${{ TRIGGER.okta_user_id }}

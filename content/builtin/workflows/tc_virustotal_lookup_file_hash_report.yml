@@ -1,0 +1,68 @@
+type: workflow
+version: 1
+alias: tc_virustotal_lookup_file_hash_report
+definition:
+  title: VirusTotal Lookup — File Hash Report
+  description: 'Lookup only. Changes nothing. Look up one file hash (file_hash: MD5, SHA-1 or SHA-256) in VirusTotal and return
+    the report: the engine verdict counts, the community reputation, the file type, the name and the SHA-256. Read only: it
+    makes no change and writes nothing to the case. A hash that VirusTotal has never seen fails the run. A failed run stops
+    at the failed step.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case. The case task passes it in.
+        enum: null
+        optional: null
+      file_hash:
+        type: str
+        description: The MD5, SHA-1 or SHA-256 hash of the file to look up.
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: Added by run_case_task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: look_up_file_hash
+    description: Gets the VirusTotal report for the file hash.
+    action: tools.virustotal.lookup_file_hash
+    args:
+      file_hash: ${{ TRIGGER.file_hash }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: check_the_lookup_worked
+    description: Fails the run when VirusTotal returns no report with verdict counts.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.look_up_file_hash.result.data.attributes.last_analysis_stats != None }}
+    depends_on:
+    - look_up_file_hash
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    sha256: ${{ ACTIONS.look_up_file_hash.result.data.attributes.sha256 }}
+    file_hash: ${{ TRIGGER.file_hash }}
+    report_url: https://www.virustotal.com/gui/file/${{ TRIGGER.file_hash }}
+    reputation: ${{ ACTIONS.look_up_file_hash.result.data.attributes.reputation }}
+    meaningful_name: ${{ ACTIONS.look_up_file_hash.result.data.attributes.meaningful_name }}
+    type_description: ${{ ACTIONS.look_up_file_hash.result.data.attributes.type_description }}
+    last_analysis_stats: ${{ ACTIONS.look_up_file_hash.result.data.attributes.last_analysis_stats }}

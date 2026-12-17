@@ -1,0 +1,64 @@
+type: workflow
+version: 1
+alias: tc_okta_lookup_user_admin_roles
+definition:
+  title: Okta Lookup — User Admin Roles
+  description: 'Lookup only. Changes nothing. Look up the admin roles that are assigned to one Okta user (okta_user_id): the
+    role type, the label, the assignment type (user or group) and the status of each role. An empty list means the user is
+    not an admin. Read only: it makes no change and writes nothing to the case. A failed run stops at the failed step.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case. The case task passes it in.
+        enum: null
+        optional: null
+      okta_user_id:
+        type: str
+        description: The case field okta_user_id. The Okta user ID (00u...) or the login.
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: Added by run_case_task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: look_up_admin_roles
+    description: Lists the admin roles of the user. Okta fails the call when the user does not exist.
+    action: tools.okta_sdk.call_method
+    args:
+      method_name: list_assigned_roles_for_user
+      params:
+        user_id: ${{ TRIGGER.okta_user_id }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: check_the_lookup_worked
+    description: Fails the run when Okta returns no role list.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.look_up_admin_roles.result != None }}
+    depends_on:
+    - look_up_admin_roles
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    admin_roles: ${{ ACTIONS.look_up_admin_roles.result }}
+    okta_user_id: ${{ TRIGGER.okta_user_id }}

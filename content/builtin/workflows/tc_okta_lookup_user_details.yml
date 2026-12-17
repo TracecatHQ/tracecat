@@ -1,0 +1,71 @@
+type: workflow
+version: 1
+alias: tc_okta_lookup_user_details
+definition:
+  title: Okta Lookup — User Details
+  description: 'Lookup only. Changes nothing. Look up one Okta user (okta_user_id) and return the profile and the account
+    status: the login, the email, the name, the status, the created time, the last sign-in time and the last password change.
+    Read only: it makes no change and writes nothing to the case. A failed run stops at the failed step.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case. The case task passes it in.
+        enum: null
+        optional: null
+      okta_user_id:
+        type: str
+        description: The case field okta_user_id. The Okta user ID (00u...) or the login.
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: Added by run_case_task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: look_up_user
+    description: Gets the Okta user. Okta fails the call when the user does not exist.
+    action: tools.okta.get_user
+    args:
+      base_url: ${{ SECRETS.okta.OKTA_BASE_URL }}
+      user_id: ${{ TRIGGER.okta_user_id }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: check_the_lookup_worked
+    description: Fails the run when Okta returns no user ID and status.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.look_up_user.result.id != None }}
+      - ${{ ACTIONS.look_up_user.result.status != None }}
+    depends_on:
+    - look_up_user
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    name: ${{ ACTIONS.look_up_user.result.profile.firstName }} ${{ ACTIONS.look_up_user.result.profile.lastName }}
+    email: ${{ ACTIONS.look_up_user.result.profile.email }}
+    login: ${{ ACTIONS.look_up_user.result.profile.login }}
+    status: ${{ ACTIONS.look_up_user.result.status }}
+    created: ${{ ACTIONS.look_up_user.result.created }}
+    last_login: ${{ ACTIONS.look_up_user.result.lastLogin }}
+    okta_user_id: ${{ ACTIONS.look_up_user.result.id }}
+    status_changed: ${{ ACTIONS.look_up_user.result.statusChanged }}
+    password_changed: ${{ ACTIONS.look_up_user.result.passwordChanged }}

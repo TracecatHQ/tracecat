@@ -1,0 +1,120 @@
+type: workflow
+version: 1
+alias: tc_okta_app_deactivate
+definition:
+  title: Okta Response — App Deactivate
+  description: 'Deactivate one Okta app integration (app_id), for example a malicious or compromised app. No user can sign
+    in to the app through Okta, and Okta stops provisioning to it. The assignments stay. Returns the status as aws_response_state,
+    for the undo. Undo: Okta Response — Undo App Deactivate, set as Revert. A failed run stops at the failed step. D3FEND
+    D3-AMED. If the run fails after the change, Revert is not offered: copy the result of the step save_app_status_for_undo
+    from the failed run and run Okta Response — Undo App Deactivate with it as aws_response_state.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case. The case task passes it in.
+        enum: null
+        optional: null
+      app_id:
+        type: str
+        description: The Okta app ID, for example 0oa1abcd2EFGH3ijk4l5.
+        enum: null
+        optional: null
+      aws_response_state:
+        type: dict[str, any] | None
+        description: Optional. An earlier aws_response_state to keep. The run returns it with this run's entry added, as aws_response_state.
+        enum: null
+        optional: null
+        default: null
+      task_id:
+        type: str | None
+        description: Added by run_case_task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: read_app
+    description: Reads the app. Okta fails the call when the app does not exist.
+    action: tools.okta_sdk.get_application
+    args:
+      app_id: ${{ TRIGGER.app_id }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: save_app_status_for_undo
+    description: Builds the state that the undo needs. The run returns it as aws_response_state. Saves no entry when the target
+      is already in the changed state, so the undo of that run stops and changes nothing.
+    action: core.transform.reshape
+    args:
+      value: ${{ FN.merge([(TRIGGER.aws_response_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), (FN.zip_map(FN.range(0,
+        0), FN.range(0, 0)) if (ACTIONS.read_app.result.status == 'INACTIVE') else FN.zip_map([('okta_ir_app_deactivate:'
+        + TRIGGER.app_id)], [FN.zip_map(['before', 'time'], [FN.zip_map(['status'], [ACTIONS.read_app.result.status]), FN.to_isoformat(FN.utcnow())])]))])
+        }}
+    depends_on:
+    - read_app
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: deactivate_app
+    description: Deactivates the app. Runs once when the app is active, else not at all, so a second run makes no Okta call.
+    action: tools.okta_sdk.deactivate_application
+    args:
+      app_id: ${{ var.object_id }}
+    depends_on:
+    - save_app_status_for_undo
+    for_each: ${{ for var.object_id in ([TRIGGER.app_id] if ACTIONS.read_app.result.status == 'ACTIVE' else FN.range(0, 0))
+      }}
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_app_again
+    description: Waits 2 s, then reads it again.
+    action: tools.okta_sdk.get_application
+    args:
+      app_id: ${{ TRIGGER.app_id }}
+    depends_on:
+    - deactivate_app
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 2.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_app_is_still_active
+    description: Fails the run when the second read does not show the status INACTIVE.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.read_app_again.result.status == 'INACTIVE' }}
+    depends_on:
+    - read_app_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    after: ${{ ACTIONS.read_app_again.result.status }}
+    app_id: ${{ TRIGGER.app_id }}
+    before: ${{ ACTIONS.read_app.result.status }}
+    aws_response_state: ${{ ACTIONS.save_app_status_for_undo.result }}

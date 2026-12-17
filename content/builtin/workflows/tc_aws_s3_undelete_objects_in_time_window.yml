@@ -1,0 +1,202 @@
+type: workflow
+version: 1
+alias: tc_aws_s3_undelete_objects_in_time_window
+definition:
+  title: AWS Response — S3 Undelete Objects in Time Window
+  description: 'Recovery action. Remove the latest S3 delete markers under bucket/prefix that were created between start and
+    end, so the previous versions are readable again. The run result lists every removed delete marker. Stops with no write
+    when the window has no delete marker or the prefix holds more than 1000 versions and delete markers (TEMPORARY: one page
+    only). Run it as a case task: the task passes the case ID and the case fields. A failed run shows the failed step on the
+    task. No undo. D3FEND D3-RF.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case of the run. Passed by the case task.
+        enum: null
+        optional: null
+      aws_resource_arn:
+        type: str
+        description: The S3 bucket ARN, for example arn:aws:s3:::my-bucket. The case task passes the case field aws_resource_arn.
+        enum: null
+        optional: null
+      aws_region:
+        type: str
+        description: AWS region of the target. The case task passes the case field aws_region.
+        enum: null
+        optional: null
+      aws_account_id:
+        type: str
+        description: AWS account ID that owns the bucket. The case task passes the case field aws_account_id. Sent as ExpectedBucketOwner.
+        enum: null
+        optional: null
+      prefix:
+        type: str
+        description: The object key prefix to search.
+        enum: null
+        optional: null
+      start:
+        type: str
+        description: ISO 8601 UTC time, for example 2026-12-04T10:00:00Z. Start of the window, inclusive.
+        enum: null
+        optional: null
+      end:
+        type: str
+        description: ISO 8601 UTC time, for example 2026-12-04T11:00:00Z. End of the window, inclusive, to the second.
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: Added by the case task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: list_object_versions_under_prefix
+    description: TEMPORARY one page. MaxKeys 1000 counts versions and delete markers together.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: list_object_versions
+      params:
+        Bucket: ${{ FN.regex_extract(':s3:::([^/]+)', TRIGGER.aws_resource_arn) }}
+        ExpectedBucketOwner: ${{ TRIGGER.aws_account_id }}
+        MaxKeys: 1000
+        Prefix: ${{ TRIGGER.prefix }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: s3
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: find_delete_markers_in_window
+    description: Latest delete markers with LastModified in [start, end], to the second, UTC.
+    action: core.transform.filter
+    args:
+      items: ${{ ACTIONS.list_object_versions_under_prefix.result.DeleteMarkers if FN.lookup(ACTIONS.list_object_versions_under_prefix.result,
+        'DeleteMarkers') else FN.range(0, 0) }}
+      python_lambda: 'lambda m: m[''IsLatest''] and ''${{ FN.format_datetime(TRIGGER.start, "%Y-%m-%dT%H:%M:%S") }}'' <= str(m[''LastModified''])[:10]
+        + ''T'' + str(m[''LastModified''])[11:19] <= ''${{ FN.format_datetime(TRIGGER.end, "%Y-%m-%dT%H:%M:%S") }}'''
+    depends_on:
+    - list_object_versions_under_prefix
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: stop_if_nothing_deleted_in_window_or_over_1000_check_prefix_and_times
+    description: Fails with no write when the window has no delete marker, or when the prefix holds more than one page. A
+      second run stops here.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.length(ACTIONS.find_delete_markers_in_window.result) > 0 }}
+      - ${{ not ACTIONS.list_object_versions_under_prefix.result.IsTruncated }}
+    depends_on:
+    - find_delete_markers_in_window
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: split_delete_markers
+    description: One stream for each delete marker. The canvas stays one line.
+    action: core.transform.scatter
+    args:
+      collection: ${{ ACTIONS.find_delete_markers_in_window.result }}
+    depends_on:
+    - stop_if_nothing_deleted_in_window_or_over_1000_check_prefix_and_times
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: remove_delete_marker
+    description: Deletes the delete marker version. The previous version becomes the latest again.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: delete_object
+      params:
+        Bucket: ${{ FN.regex_extract(':s3:::([^/]+)', TRIGGER.aws_resource_arn) }}
+        ExpectedBucketOwner: ${{ TRIGGER.aws_account_id }}
+        Key: ${{ ACTIONS.split_delete_markers.result.Key }}
+        VersionId: ${{ ACTIONS.split_delete_markers.result.VersionId }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: s3
+    depends_on:
+    - split_delete_markers
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: collect_removed_markers
+    description: 'raise: a failed stream fails the run.'
+    action: core.transform.gather
+    args:
+      error_strategy: raise
+      items: ${{ ACTIONS.split_delete_markers.result.VersionId }}
+    depends_on:
+    - remove_delete_marker
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: list_object_versions_again
+    description: Reads the version list again.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: list_object_versions
+      params:
+        Bucket: ${{ FN.regex_extract(':s3:::([^/]+)', TRIGGER.aws_resource_arn) }}
+        ExpectedBucketOwner: ${{ TRIGGER.aws_account_id }}
+        MaxKeys: 1000
+        Prefix: ${{ TRIGGER.prefix }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: s3
+    depends_on:
+    - collect_removed_markers
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_a_delete_marker_remains
+    description: Fails the run when a removed delete marker is still listed.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.length(FN.intersection(ACTIONS.find_delete_markers_in_window.result[*].VersionId, ACTIONS.list_object_versions_again.result.DeleteMarkers[*].VersionId
+        if FN.lookup(ACTIONS.list_object_versions_again.result, 'DeleteMarkers') else FN.range(0, 0))) == 0 }}
+    depends_on:
+    - list_object_versions_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    after: ${{ ACTIONS.collect_removed_markers.result }}
+    before: ${{ ACTIONS.find_delete_markers_in_window.result }}

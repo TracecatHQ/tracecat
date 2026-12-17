@@ -1,0 +1,13 @@
+version: 1
+type: response_action
+ref: tc_okta_user_remove_admin_role
+workflow_alias: tc_okta_user_remove_admin_role
+classification:
+  defend:
+  - D3-UAP
+revert:
+  workflow_alias: tc_okta_user_remove_admin_role_undo
+  args:
+    okta_user_id: ${{ TRIGGER.okta_user_id }}
+    role_type: ${{ TRIGGER.role_type }}
+    aws_response_state: ${{ RUN.result.aws_response_state }}

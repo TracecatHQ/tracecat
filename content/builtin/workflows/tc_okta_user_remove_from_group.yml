@@ -1,0 +1,130 @@
+type: workflow
+version: 1
+alias: tc_okta_user_remove_from_group
+definition:
+  title: Okta Response — User Remove from Group
+  description: 'Remove one Okta user from one group (group_id). Returns the membership as aws_response_state, for the undo,
+    only when the user is in the group. Apps and roles that come from the group go with it. Undo: Okta Response — Undo User
+    Remove from Group, set as Revert. A failed run stops at the failed step. D3FEND D3-UGPH. If the run fails after the change,
+    Revert is not offered: copy the result of the step save_group_membership_for_undo from the failed run and run Okta Response
+    — Undo User Remove from Group with it as aws_response_state.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case. The case task passes it in.
+        enum: null
+        optional: null
+      okta_user_id:
+        type: str
+        description: The case field okta_user_id. The Okta user ID, for example 00u1abcd2EFGH3ijk4l5.
+        enum: null
+        optional: null
+      group_id:
+        type: str
+        description: The Okta group ID, for example 00g1abcd2EFGH3ijk4l5.
+        enum: null
+        optional: null
+      aws_response_state:
+        type: dict[str, any] | None
+        description: Optional. An earlier aws_response_state to keep. The run returns it with this run's entry added, as aws_response_state.
+        enum: null
+        optional: null
+        default: null
+      task_id:
+        type: str | None
+        description: Added by run_case_task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: read_groups_of_user
+    description: Lists the groups of the user (up to 200). Okta fails the call when the user does not exist.
+    action: tools.okta.get_groups_assigned_to_user
+    args:
+      base_url: ${{ SECRETS.okta.OKTA_BASE_URL }}
+      user_id: ${{ TRIGGER.okta_user_id }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: save_group_membership_for_undo
+    description: Builds the state that the undo needs. The run returns it as aws_response_state. When the user is already
+      out of the group (a second run), it keeps the existing entry. Keeps the other entries.
+    action: core.transform.reshape
+    args:
+      value: ${{ FN.merge([(TRIGGER.aws_response_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), (FN.zip_map([('okta_ir_user_remove_from_group:'
+        + TRIGGER.okta_user_id + ':' + TRIGGER.group_id)], [FN.zip_map(['before', 'time'], [FN.zip_map(['member'], [True]),
+        FN.to_isoformat(FN.utcnow())])]) if FN.is_in(TRIGGER.group_id, ACTIONS.read_groups_of_user.result[*].id) else FN.zip_map(FN.range(0,
+        0), FN.range(0, 0)))]) }}
+    depends_on:
+    - read_groups_of_user
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: remove_user_from_group
+    description: Removes the user from the group. Runs once when the user is in the group, else not at all, so a second run
+      makes no Okta call.
+    action: tools.okta.remove_from_group
+    args:
+      base_url: ${{ SECRETS.okta.OKTA_BASE_URL }}
+      group_id: ${{ var.group_id }}
+      user_id: ${{ TRIGGER.okta_user_id }}
+    depends_on:
+    - save_group_membership_for_undo
+    for_each: ${{ for var.group_id in ([TRIGGER.group_id] if FN.is_in(TRIGGER.group_id, ACTIONS.read_groups_of_user.result[*].id)
+      else FN.range(0, 0)) }}
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_groups_of_user_again
+    description: Waits 2 s, then lists the groups of the user again.
+    action: tools.okta.get_groups_assigned_to_user
+    args:
+      base_url: ${{ SECRETS.okta.OKTA_BASE_URL }}
+      user_id: ${{ TRIGGER.okta_user_id }}
+    depends_on:
+    - remove_user_from_group
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 2.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_user_is_still_in_group
+    description: Fails the run when the second list still shows the group. A group rule or a directory can add the user back.
+    action: core.require
+    args:
+      conditions:
+      - ${{ not FN.is_in(TRIGGER.group_id, ACTIONS.read_groups_of_user_again.result[*].id) }}
+    depends_on:
+    - read_groups_of_user_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    user: ${{ TRIGGER.okta_user_id }}
+    group_id: ${{ TRIGGER.group_id }}
+    was_member: ${{ FN.is_in(TRIGGER.group_id, ACTIONS.read_groups_of_user.result[*].id) }}
+    aws_response_state: ${{ ACTIONS.save_group_membership_for_undo.result }}

@@ -1,0 +1,122 @@
+type: workflow
+version: 1
+alias: tc_github_actions_turn_off_workflow_and_cancel_runs_undo
+definition:
+  title: GitHub Response — Undo Actions Turn Off Workflow and Cancel Runs
+  description: Undo for GitHub Response — Actions Turn Off Workflow and Cancel Runs. Turns the workflow back on when it was
+    on before the action. It does not restart the cancelled runs. Safe to run twice.
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case. The case task passes it in.
+        enum: null
+        optional: null
+      github_org:
+        type: str
+        description: The case field github_org. The GitHub organization login, for example my-org.
+        enum: null
+        optional: null
+      github_repo:
+        type: str
+        description: The case field github_repo. The repository name without the organization, for example my-repo.
+        enum: null
+        optional: null
+      actions_workflow_id:
+        type: str
+        description: 'The Actions workflow: its numeric ID or its file name, for example release.yml. The undo needs the same
+          value.'
+        enum: null
+        optional: null
+      aws_response_state:
+        type: dict[str, any] | None
+        description: 'The state that the action saved. Revert mapping: RUN.result.aws_response_state.'
+        enum: null
+        optional: null
+        default: null
+      task_id:
+        type: str | None
+        description: Added by run_case_task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: stop_if_nothing_saved_run_github_ir_actions_workflow_disable_and_cancel_runs_first
+    description: Fails when aws_response_state holds no saved entry for this workflow. The action saves an entry only when
+      it makes a change.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.lookup((TRIGGER.aws_response_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), ('github_ir_actions_workflow_disable_and_cancel_runs:'
+        + TRIGGER.github_org + '/' + TRIGGER.github_repo + ':' + TRIGGER.actions_workflow_id)) != None }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: turn_workflow_back_on
+    description: Turns the workflow on. Safe to run twice.
+    action: core.http_request
+    args:
+      headers:
+        Accept: application/vnd.github+json
+        Authorization: Bearer ${{ SECRETS.github_app_oauth.GITHUB_APP_SERVICE_TOKEN }}
+        X-GitHub-Api-Version: '2022-11-28'
+      method: PUT
+      url: https://api.github.com/repos/${{ TRIGGER.github_org }}/${{ TRIGGER.github_repo }}/actions/workflows/${{ TRIGGER.actions_workflow_id
+        }}/enable
+    depends_on:
+    - stop_if_nothing_saved_run_github_ir_actions_workflow_disable_and_cancel_runs_first
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_workflow_state
+    description: Waits 2 s, then reads the workflow.
+    action: core.http_request
+    args:
+      headers:
+        Accept: application/vnd.github+json
+        Authorization: Bearer ${{ SECRETS.github_app_oauth.GITHUB_APP_SERVICE_TOKEN }}
+        X-GitHub-Api-Version: '2022-11-28'
+      method: GET
+      url: https://api.github.com/repos/${{ TRIGGER.github_org }}/${{ TRIGGER.github_repo }}/actions/workflows/${{ TRIGGER.actions_workflow_id
+        }}
+    depends_on:
+    - turn_workflow_back_on
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 2.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_workflow_is_not_on
+    description: Fails the run when the workflow is not on.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.read_workflow_state.result.data.state == 'active' }}
+    depends_on:
+    - read_workflow_state
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    repo: ${{ TRIGGER.github_org }}/${{ TRIGGER.github_repo }}
+    state: ${{ ACTIONS.read_workflow_state.result.data.state }}
+    workflow: ${{ ACTIONS.read_workflow_state.result.data.path }}

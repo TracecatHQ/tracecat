@@ -1,0 +1,253 @@
+type: workflow
+version: 1
+alias: tc_aws_vpc_block_ip_range_in_subnet_undo
+definition:
+  title: AWS Response — Undo VPC Block IP Range in Subnet
+  description: 'Undo for AWS Response — VPC Block IP Range in Subnet. When aws_response_state shows that the rule number was
+    empty before the block, deletes the deny network ACL entry. When it holds the entry that was there before, writes that
+    entry back. Safe to run twice. Run it as a case task: the task passes the case ID and the case fields. A failed run shows
+    the failed step on the task.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case of the run. Passed by the case task.
+        enum: null
+        optional: null
+      aws_resource_arn:
+        type: str
+        description: The subnet or network ACL ARN, for example arn:aws:ec2:us-east-2:<account-id>:subnet/subnet-0123456789abcdef0.
+          The case task passes the case field aws_resource_arn.
+        enum: null
+        optional: null
+      aws_region:
+        type: str
+        description: AWS region of the resource. The case task passes the case field aws_region.
+        enum: null
+        optional: null
+      aws_account_id:
+        type: str
+        description: AWS account of the resource. The case task passes the case field aws_account_id. The run stops when the
+          resource is in a different account.
+        enum: null
+        optional: null
+      aws_response_state:
+        type: dict[str, Any]
+        description: 'The state that the action saved. Revert mapping: RUN.result.aws_response_state.'
+        enum: null
+        optional: null
+      cidr:
+        type: str
+        description: The IPv4 CIDR that tc_aws_vpc_block_ip_range_in_subnet denied.
+        enum: null
+        optional: null
+      direction:
+        type: str
+        description: ingress or egress.
+        enum:
+        - ingress
+        - egress
+        optional: null
+      rule_number:
+        type: int
+        description: The NACL rule number of the deny entry.
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: Added by the case task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: delete_deny_entry_or_put_saved_entry_back
+    description: 'When the block run saved no entry, deletes the deny entry for cidr if it is there. When the block run saved
+      an entry, writes it back: create when the rule number is empty, replace when it holds a different entry. Else (nothing
+      to delete, or the saved entry is already there) reads the network ACL and makes no change. Safe to run twice.'
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: ${{ (('delete_network_acl_entry' if ACTIONS.find_entry_at_rule_number.result.match else 'describe_network_acls')
+        if FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('aws_ir_vpc_block_ip_range_in_subnet:' + (FN.regex_extract('(?:network-acl|subnet)/((?:acl|subnet)-[0-9a-f]+)',
+        TRIGGER.aws_resource_arn) + '/' + TRIGGER.direction + '/' + FN.serialize_json(TRIGGER.rule_number)))), 'before') ==
+        None else ('describe_network_acls' if (ACTIONS.find_entry_at_rule_number.result.match && FN.lookup(FN.lookup(FN.lookup(TRIGGER.aws_response_state,
+        ('aws_ir_vpc_block_ip_range_in_subnet:' + (FN.regex_extract('(?:network-acl|subnet)/((?:acl|subnet)-[0-9a-f]+)', TRIGGER.aws_resource_arn)
+        + '/' + TRIGGER.direction + '/' + FN.serialize_json(TRIGGER.rule_number)))), 'before'), 'CidrBlock') == TRIGGER.cidr)
+        else ('replace_network_acl_entry' if ACTIONS.find_entry_at_rule_number.result.entry != None else 'create_network_acl_entry')))
+        }}
+      params: '${{ (({''NetworkAclId'': ACTIONS.find_entry_at_rule_number.result.network_acl_id, ''RuleNumber'': TRIGGER.rule_number,
+        ''Egress'': TRIGGER.direction == ''egress''} if ACTIONS.find_entry_at_rule_number.result.match else {''NetworkAclIds'':
+        [ACTIONS.find_entry_at_rule_number.result.network_acl_id]}) if FN.lookup(FN.lookup(TRIGGER.aws_response_state, (''aws_ir_vpc_block_ip_range_in_subnet:''
+        + (FN.regex_extract(''(?:network-acl|subnet)/((?:acl|subnet)-[0-9a-f]+)'', TRIGGER.aws_resource_arn) + ''/'' + TRIGGER.direction
+        + ''/'' + FN.serialize_json(TRIGGER.rule_number)))), ''before'') == None else ({''NetworkAclIds'': [ACTIONS.find_entry_at_rule_number.result.network_acl_id]}
+        if (ACTIONS.find_entry_at_rule_number.result.match && FN.lookup(FN.lookup(FN.lookup(TRIGGER.aws_response_state, (''aws_ir_vpc_block_ip_range_in_subnet:''
+        + (FN.regex_extract(''(?:network-acl|subnet)/((?:acl|subnet)-[0-9a-f]+)'', TRIGGER.aws_resource_arn) + ''/'' + TRIGGER.direction
+        + ''/'' + FN.serialize_json(TRIGGER.rule_number)))), ''before''), ''CidrBlock'') == TRIGGER.cidr) else FN.merge([{''NetworkAclId'':
+        ACTIONS.find_entry_at_rule_number.result.network_acl_id, ''RuleNumber'': TRIGGER.rule_number, ''Egress'': TRIGGER.direction
+        == ''egress''}, {''Protocol'': FN.lookup(FN.lookup(FN.lookup(TRIGGER.aws_response_state, (''aws_ir_vpc_block_ip_range_in_subnet:''
+        + (FN.regex_extract(''(?:network-acl|subnet)/((?:acl|subnet)-[0-9a-f]+)'', TRIGGER.aws_resource_arn) + ''/'' + TRIGGER.direction
+        + ''/'' + FN.serialize_json(TRIGGER.rule_number)))), ''before''), ''Protocol''), ''RuleAction'': FN.lookup(FN.lookup(FN.lookup(TRIGGER.aws_response_state,
+        (''aws_ir_vpc_block_ip_range_in_subnet:'' + (FN.regex_extract(''(?:network-acl|subnet)/((?:acl|subnet)-[0-9a-f]+)'',
+        TRIGGER.aws_resource_arn) + ''/'' + TRIGGER.direction + ''/'' + FN.serialize_json(TRIGGER.rule_number)))), ''before''),
+        ''RuleAction''), ''CidrBlock'': FN.lookup(FN.lookup(FN.lookup(TRIGGER.aws_response_state, (''aws_ir_vpc_block_ip_range_in_subnet:''
+        + (FN.regex_extract(''(?:network-acl|subnet)/((?:acl|subnet)-[0-9a-f]+)'', TRIGGER.aws_resource_arn) + ''/'' + TRIGGER.direction
+        + ''/'' + FN.serialize_json(TRIGGER.rule_number)))), ''before''), ''CidrBlock'')}, ({''PortRange'': FN.lookup(FN.lookup(FN.lookup(TRIGGER.aws_response_state,
+        (''aws_ir_vpc_block_ip_range_in_subnet:'' + (FN.regex_extract(''(?:network-acl|subnet)/((?:acl|subnet)-[0-9a-f]+)'',
+        TRIGGER.aws_resource_arn) + ''/'' + TRIGGER.direction + ''/'' + FN.serialize_json(TRIGGER.rule_number)))), ''before''),
+        ''PortRange'')} if FN.lookup(FN.lookup(FN.lookup(TRIGGER.aws_response_state, (''aws_ir_vpc_block_ip_range_in_subnet:''
+        + (FN.regex_extract(''(?:network-acl|subnet)/((?:acl|subnet)-[0-9a-f]+)'', TRIGGER.aws_resource_arn) + ''/'' + TRIGGER.direction
+        + ''/'' + FN.serialize_json(TRIGGER.rule_number)))), ''before''), ''PortRange'') else FN.zip_map(FN.range(0, 0), FN.range(0,
+        0))), ({''IcmpTypeCode'': FN.lookup(FN.lookup(FN.lookup(TRIGGER.aws_response_state, (''aws_ir_vpc_block_ip_range_in_subnet:''
+        + (FN.regex_extract(''(?:network-acl|subnet)/((?:acl|subnet)-[0-9a-f]+)'', TRIGGER.aws_resource_arn) + ''/'' + TRIGGER.direction
+        + ''/'' + FN.serialize_json(TRIGGER.rule_number)))), ''before''), ''IcmpTypeCode'')} if FN.lookup(FN.lookup(FN.lookup(TRIGGER.aws_response_state,
+        (''aws_ir_vpc_block_ip_range_in_subnet:'' + (FN.regex_extract(''(?:network-acl|subnet)/((?:acl|subnet)-[0-9a-f]+)'',
+        TRIGGER.aws_resource_arn) + ''/'' + TRIGGER.direction + ''/'' + FN.serialize_json(TRIGGER.rule_number)))), ''before''),
+        ''IcmpTypeCode'') else FN.zip_map(FN.range(0, 0), FN.range(0, 0)))]))) }}'
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: ec2
+    depends_on:
+    - find_entry_at_rule_number
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_rule_number_does_not_match_saved_state
+    description: Fails when an entry is still at the rule number although none was saved, or when the entry at the rule number
+      is not the saved entry (CIDR, action and protocol).
+    action: core.require
+    args:
+      conditions:
+      - ${{ (FN.length(ACTIONS.list_entries_at_rule_number.result) == 0) if FN.lookup(FN.lookup(TRIGGER.aws_response_state,
+        ('aws_ir_vpc_block_ip_range_in_subnet:' + (FN.regex_extract('(?:network-acl|subnet)/((?:acl|subnet)-[0-9a-f]+)', TRIGGER.aws_resource_arn)
+        + '/' + TRIGGER.direction + '/' + FN.serialize_json(TRIGGER.rule_number)))), 'before') == None else (FN.length(ACTIONS.list_entries_at_rule_number.result)
+        == 1 && FN.lookup(FN.at(ACTIONS.list_entries_at_rule_number.result, 0), 'CidrBlock') == FN.lookup(FN.lookup(FN.lookup(TRIGGER.aws_response_state,
+        ('aws_ir_vpc_block_ip_range_in_subnet:' + (FN.regex_extract('(?:network-acl|subnet)/((?:acl|subnet)-[0-9a-f]+)', TRIGGER.aws_resource_arn)
+        + '/' + TRIGGER.direction + '/' + FN.serialize_json(TRIGGER.rule_number)))), 'before'), 'CidrBlock') && FN.lookup(FN.at(ACTIONS.list_entries_at_rule_number.result,
+        0), 'RuleAction') == FN.lookup(FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('aws_ir_vpc_block_ip_range_in_subnet:'
+        + (FN.regex_extract('(?:network-acl|subnet)/((?:acl|subnet)-[0-9a-f]+)', TRIGGER.aws_resource_arn) + '/' + TRIGGER.direction
+        + '/' + FN.serialize_json(TRIGGER.rule_number)))), 'before'), 'RuleAction') && FN.lookup(FN.at(ACTIONS.list_entries_at_rule_number.result,
+        0), 'Protocol') == FN.lookup(FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('aws_ir_vpc_block_ip_range_in_subnet:'
+        + (FN.regex_extract('(?:network-acl|subnet)/((?:acl|subnet)-[0-9a-f]+)', TRIGGER.aws_resource_arn) + '/' + TRIGGER.direction
+        + '/' + FN.serialize_json(TRIGGER.rule_number)))), 'before'), 'Protocol')) }}
+    depends_on:
+    - list_entries_at_rule_number
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: find_entry_at_rule_number
+    description: Finds the entry at the rule number and direction, and whether it is already the deny for cidr.
+    action: core.transform.apply
+    args:
+      python_lambda: 'lambda v: (lambda acls: (lambda es: {''found'': len(acls) == 1, ''network_acl_id'': acls[0][''NetworkAclId'']
+        if len(acls) == 1 else None, ''subnet_ids'': [a[''SubnetId''] for a in acls[0].get(''Associations'', [])] if len(acls)
+        == 1 else [], ''entry'': es[0] if es else None, ''match'': bool(es) and es[0][''RuleAction''] == ''deny'' and es[0].get(''CidrBlock'')
+        == v[''cidr'']})([e for e in (acls[0][''Entries''] if len(acls) == 1 else []) if e[''RuleNumber''] == int(v[''rule''])
+        and e[''Egress''] == (v[''direction''] == ''egress'')]))(v[''acls''] or [])'
+      value:
+        acls: ${{ ACTIONS.read_network_acl.result.NetworkAcls }}
+        cidr: ${{ TRIGGER.cidr }}
+        direction: ${{ TRIGGER.direction }}
+        rule: ${{ TRIGGER.rule_number }}
+    depends_on:
+    - read_network_acl
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: list_entries_at_rule_number
+    description: Lists the entries at the rule number and direction.
+    action: core.transform.apply
+    args:
+      python_lambda: 'lambda v: [e for a in (v[''acls''] or []) for e in a[''Entries''] if e[''RuleNumber''] == int(v[''rule''])
+        and e[''Egress''] == (v[''direction''] == ''egress'')]'
+      value:
+        acls: ${{ ACTIONS.read_network_acl_again.result.NetworkAcls }}
+        direction: ${{ TRIGGER.direction }}
+        rule: ${{ TRIGGER.rule_number }}
+    depends_on:
+    - read_network_acl_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_network_acl
+    description: Reads the network ACL of the target (a network ACL or a subnet) with an owner-id filter for the case account.
+      The list is empty when it is in another account.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: describe_network_acls
+      params:
+        Filters:
+        - Name: ${{ 'network-acl-id' if FN.regex_extract('^(acl-)', FN.regex_extract('(?:network-acl|subnet)/((?:acl|subnet)-[0-9a-f]+)',
+            TRIGGER.aws_resource_arn)) else 'association.subnet-id' }}
+          Values:
+          - ${{ FN.regex_extract('(?:network-acl|subnet)/((?:acl|subnet)-[0-9a-f]+)', TRIGGER.aws_resource_arn) }}
+        - Name: owner-id
+          Values:
+          - ${{ TRIGGER.aws_account_id }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: ec2
+    depends_on:
+    - stop_if_nothing_saved_run_block_ip_range_first
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_network_acl_again
+    description: Reads the network ACL again.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: describe_network_acls
+      params:
+        NetworkAclIds:
+        - ${{ ACTIONS.find_entry_at_rule_number.result.network_acl_id }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: ec2
+    depends_on:
+    - delete_deny_entry_or_put_saved_entry_back
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: stop_if_nothing_saved_run_block_ip_range_first
+    description: Fails when aws_response_state has no entry for this target, direction and rule number. Run tc_aws_vpc_block_ip_range_in_subnet
+      first.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.lookup(TRIGGER.aws_response_state, ('aws_ir_vpc_block_ip_range_in_subnet:' + (FN.regex_extract('(?:network-acl|subnet)/((?:acl|subnet)-[0-9a-f]+)',
+        TRIGGER.aws_resource_arn) + '/' + TRIGGER.direction + '/' + FN.serialize_json(TRIGGER.rule_number)))) != None }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    after: ${{ ACTIONS.list_entries_at_rule_number.result }}
+    saved: ${{ FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('aws_ir_vpc_block_ip_range_in_subnet:' + (FN.regex_extract('(?:network-acl|subnet)/((?:acl|subnet)-[0-9a-f]+)',
+      TRIGGER.aws_resource_arn) + '/' + TRIGGER.direction + '/' + FN.serialize_json(TRIGGER.rule_number)))), 'before') }}

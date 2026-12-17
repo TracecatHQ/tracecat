@@ -1,0 +1,109 @@
+type: workflow
+version: 1
+alias: tc_google_workspace_user_remove_oauth_app_access
+definition:
+  title: Google Workspace Response — User Remove OAuth App Access
+  description: 'Delete every OAuth token that one Google Workspace user gave to one app (client_id), so the app loses access
+    to the user''s data. No undo: the user can grant the app again unless an admin blocks it. The write calls tokens.delete
+    when the app has a token, and tokens.list (no change) when it does not, so a second run is safe. D3FEND D3-CR.'
+  entrypoint:
+    expects:
+      user_email:
+        type: str
+        description: The case field gws_user_email. Use the primary email address.
+        enum: null
+        optional: null
+      client_id:
+        type: str
+        description: The OAuth client ID of the app, as the Admin console or the token audit log shows it.
+        enum: null
+        optional: null
+      case_id:
+        type: str | None
+        description: Added by the case task. Not used.
+        enum: null
+        optional: null
+        default: null
+      task_id:
+        type: str | None
+        description: Added by run_case_task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: read_before
+    description: Lists the apps that hold a token for the user. The list has no items key when there are none. Google fails
+      the call when the user does not exist.
+    action: tools.google_directory.list_tokens
+    args:
+      user_key: ${{ TRIGGER.user_email }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: apply_change
+    description: Calls tokens.delete for the app when the list shows it, else tokens.list with no change. Safe to run twice.
+    action: tools.google_api.call_api
+    args:
+      access_token: ${{ SECRETS.google_admin_oauth.GOOGLE_ADMIN_SERVICE_TOKEN }}
+      method_name: ${{ 'delete' if (FN.is_in(TRIGGER.client_id, ACTIONS.read_before.result.items[*].clientId) if FN.lookup(ACTIONS.read_before.result,
+        'items') else False) else 'list' }}
+      params: '${{ {''userKey'': TRIGGER.user_email, ''clientId'': TRIGGER.client_id} if (FN.is_in(TRIGGER.client_id, ACTIONS.read_before.result.items[*].clientId)
+        if FN.lookup(ACTIONS.read_before.result, ''items'') else False) else {''userKey'': TRIGGER.user_email} }}'
+      resource: tokens
+      service_name: admin
+      version: directory_v1
+    depends_on:
+    - read_before
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_after
+    description: Waits 5 s, then lists the apps again.
+    action: tools.google_directory.list_tokens
+    args:
+      user_key: ${{ TRIGGER.user_email }}
+    depends_on:
+    - apply_change
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 5.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: verify_state
+    description: Fails when the second list still shows the app.
+    action: core.require
+    args:
+      conditions:
+      - ${{ (FN.is_in(TRIGGER.client_id, ACTIONS.read_after.result.items[*].clientId) == False) if FN.lookup(ACTIONS.read_after.result,
+        'items') else True }}
+    depends_on:
+    - read_after
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    user: ${{ TRIGGER.user_email }}
+    client_id: ${{ TRIGGER.client_id }}
+    has_access_after: ${{ (FN.is_in(TRIGGER.client_id, ACTIONS.read_after.result.items[*].clientId) if FN.lookup(ACTIONS.read_after.result,
+      'items') else False) }}
+    had_access_before: ${{ (FN.is_in(TRIGGER.client_id, ACTIONS.read_before.result.items[*].clientId) if FN.lookup(ACTIONS.read_before.result,
+      'items') else False) }}

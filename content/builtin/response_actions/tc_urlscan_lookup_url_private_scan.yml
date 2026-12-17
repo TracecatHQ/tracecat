@@ -1,0 +1,4 @@
+version: 1
+type: response_action
+ref: tc_urlscan_lookup_url_private_scan
+workflow_alias: tc_urlscan_lookup_url_private_scan

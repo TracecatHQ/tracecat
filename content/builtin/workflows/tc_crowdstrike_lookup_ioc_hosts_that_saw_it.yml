@@ -1,0 +1,79 @@
+type: workflow
+version: 1
+alias: tc_crowdstrike_lookup_ioc_hosts_that_saw_it
+definition:
+  title: Endpoint Lookup — Falcon IOC Hosts That Saw It
+  description: 'Lookup only. Changes nothing. Find the Falcon hosts that observed one indicator (ioc_type and ioc_value):
+    a SHA-256 or MD5 hash, a domain, or an IP address. Returns the host IDs (AIDs) and the count. A count of 0 means that
+    no host observed it. Read only: it makes no change and writes nothing to the case. A failed run stops at the failed step.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case. The case task passes it in.
+        enum: null
+        optional: null
+      ioc_type:
+        type: str
+        description: 'The indicator type: sha256, md5, domain, ipv4 or ipv6.'
+        enum:
+        - sha256
+        - md5
+        - domain
+        - ipv4
+        - ipv6
+        optional: null
+      ioc_value:
+        type: str
+        description: The indicator, for example example.com or 8.8.8.8.
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: Added by run_case_task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: look_up_hosts_for_ioc
+    description: Gets the IDs of the Falcon hosts that observed the indicator. Falcon answers HTTP 404 when no host observed
+      it.
+    action: tools.crowdstrike.list_hosts_for_ioc
+    args:
+      limit: 100
+      type: ${{ TRIGGER.ioc_type }}
+      value: ${{ TRIGGER.ioc_value }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: check_the_lookup_worked
+    description: Fails the run when Falcon returns an error other than HTTP 404 (no host observed it).
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.look_up_hosts_for_ioc.result.status_code == 200 || ACTIONS.look_up_hosts_for_ioc.result.status_code ==
+        404 }}
+      - ${{ ACTIONS.look_up_hosts_for_ioc.result.body.resources != None }}
+    depends_on:
+    - look_up_hosts_for_ioc
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    host_ids: ${{ ACTIONS.look_up_hosts_for_ioc.result.body.resources }}
+    ioc_type: ${{ TRIGGER.ioc_type }}
+    ioc_value: ${{ TRIGGER.ioc_value }}
+    host_count: ${{ FN.length(ACTIONS.look_up_hosts_for_ioc.result.body.resources) }}

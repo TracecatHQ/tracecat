@@ -1,0 +1,7 @@
+version: 1
+type: response_action
+ref: tc_aws_agentcore_runtime_stop_session
+workflow_alias: tc_aws_agentcore_runtime_stop_session
+classification:
+  defend:
+  - D3-ST

@@ -1,0 +1,110 @@
+type: workflow
+version: 1
+alias: tc_aws_iam_role_block_existing_sessions_undo
+definition:
+  title: AWS Response — Undo IAM Role Block Existing Sessions
+  description: 'Undo for AWS Response — IAM Role Block Existing Sessions. Removes the inline policy AwsIrRevokeRoleSessions
+    and confirms that it is gone. Needs no saved state. Fails with no change when the role does not have the policy. Run it
+    as a case task: the task passes the case ID and the case fields. A failed run shows the failed step on the task.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case of the run. Passed by the case task.
+        enum: null
+        optional: null
+      aws_principal_arn:
+        type: str
+        description: The IAM role ARN or an assumed-role ARN. The case task passes the case field aws_principal_arn.
+        enum: null
+        optional: null
+      aws_region:
+        type: str
+        description: AWS region of the API client. IAM is global. The case task passes the case field aws_region.
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: Added by the case task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: read_deny_policy
+    description: Reads AwsIrRevokeRoleSessions. Fails with NoSuchEntity when the role does not have it, so there is nothing
+      to undo and AWS stays unchanged.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: get_role_policy
+      params:
+        PolicyName: AwsIrRevokeRoleSessions
+        RoleName: ${{ FN.regex_extract('(?:assumed-role/|:role/(?:[^/]+/)*)([^/]+)', TRIGGER.aws_principal_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: iam
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: delete_deny_policy_from_role
+    description: Deletes the inline policy AwsIrRevokeRoleSessions.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: delete_role_policy
+      params:
+        PolicyName: AwsIrRevokeRoleSessions
+        RoleName: ${{ FN.regex_extract('(?:assumed-role/|:role/(?:[^/]+/)*)([^/]+)', TRIGGER.aws_principal_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: iam
+    depends_on:
+    - read_deny_policy
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_inline_policies_again
+    description: Lists the inline policies of the role again.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: list_role_policies
+      params:
+        RoleName: ${{ FN.regex_extract('(?:assumed-role/|:role/(?:[^/]+/)*)([^/]+)', TRIGGER.aws_principal_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: iam
+    depends_on:
+    - delete_deny_policy_from_role
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_deny_policy_is_still_on_role
+    description: Fails the run when AwsIrRevokeRoleSessions is still on the role.
+    action: core.require
+    args:
+      conditions:
+      - ${{ not FN.is_in('AwsIrRevokeRoleSessions', ACTIONS.read_inline_policies_again.result.PolicyNames) }}
+    depends_on:
+    - read_inline_policies_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    after: ${{ ACTIONS.read_inline_policies_again.result.PolicyNames }}
+    before: ${{ ACTIONS.read_deny_policy.result.PolicyDocument }}

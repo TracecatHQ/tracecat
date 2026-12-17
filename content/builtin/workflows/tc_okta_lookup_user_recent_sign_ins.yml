@@ -1,0 +1,66 @@
+type: workflow
+version: 1
+alias: tc_okta_lookup_user_recent_sign_ins
+definition:
+  title: Okta Lookup — User Recent Sign Ins
+  description: 'Lookup only. Changes nothing. Look up the sign-ins of one Okta user (okta_user_id) in the last 7 days, newest
+    first, up to 100: the time, the outcome, the IP address, the location, the client and the authentication steps of each
+    sign-in. The source is the Okta System Log event user.session.start. An empty list means no sign-in in 7 days. Read only:
+    it makes no change and writes nothing to the case. A failed run stops at the failed step.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case. The case task passes it in.
+        enum: null
+        optional: null
+      okta_user_id:
+        type: str
+        description: The case field okta_user_id. The Okta user ID (00u...). A login does not match the System Log filter.
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: Added by run_case_task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: look_up_sign_ins
+    description: Lists the user.session.start events of the user in the System Log. Okta searches the last 7 days when no
+      start time is given.
+    action: tools.okta_sdk.list_log_events
+    args:
+      filter: actor.id eq "${{ TRIGGER.okta_user_id }}" and eventType eq "user.session.start"
+      limit: 100
+      sort_order: DESCENDING
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: check_the_lookup_worked
+    description: Fails the run when Okta returns no event list.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.look_up_sign_ins.result != None }}
+    depends_on:
+    - look_up_sign_ins
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    sign_ins: ${{ ACTIONS.look_up_sign_ins.result }}
+    okta_user_id: ${{ TRIGGER.okta_user_id }}

@@ -1,0 +1,17 @@
+version: 1
+type: response_action
+ref: tc_aws_vpc_block_ip_range_in_subnet
+workflow_alias: tc_aws_vpc_block_ip_range_in_subnet
+classification:
+  defend:
+  - D3-NTF
+revert:
+  workflow_alias: tc_aws_vpc_block_ip_range_in_subnet_undo
+  args:
+    aws_resource_arn: ${{ TRIGGER.aws_resource_arn }}
+    aws_region: ${{ TRIGGER.aws_region }}
+    aws_account_id: ${{ TRIGGER.aws_account_id }}
+    aws_response_state: ${{ RUN.result.aws_response_state }}
+    cidr: ${{ TRIGGER.cidr }}
+    direction: ${{ TRIGGER.direction }}
+    rule_number: ${{ TRIGGER.rule_number }}

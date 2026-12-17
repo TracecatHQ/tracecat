@@ -1,0 +1,158 @@
+type: workflow
+version: 1
+alias: tc_github_repo_remove_outside_collaborator
+definition:
+  title: GitHub Response — Repo Remove Outside Collaborator
+  description: 'Remove one outside collaborator (github_login) from one GitHub repository (github_org/github_repo). Acts only
+    on users who are not org members. Returns the role as aws_response_state, for the undo, only when the user is an outside
+    collaborator. Undo: GitHub Response — Undo Repo Remove Outside Collaborator, set as Revert. A failed run stops at the
+    failed step. D3FEND D3-UAP. If the run fails after the change, Revert is not offered: copy the result of the step save_role_for_undo
+    from the failed run and run GitHub Response — Undo Repo Remove Outside Collaborator with it as aws_response_state.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case. The case task passes it in.
+        enum: null
+        optional: null
+      github_org:
+        type: str
+        description: The case field github_org. The GitHub organization login, for example my-org.
+        enum: null
+        optional: null
+      github_repo:
+        type: str
+        description: The case field github_repo. The repository name without the organization, for example my-repo.
+        enum: null
+        optional: null
+      github_login:
+        type: str
+        description: The case field github_login. The exact GitHub login of the outside collaborator, as GitHub shows it.
+        enum: null
+        optional: null
+      aws_response_state:
+        type: dict[str, any] | None
+        description: Optional. An earlier aws_response_state to keep. The run returns it with this run's entry added, as aws_response_state.
+        enum: null
+        optional: null
+        default: null
+      task_id:
+        type: str | None
+        description: Added by run_case_task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: read_outside_collaborators_of_repo
+    description: Lists the outside collaborators of the repo (up to 100), with their role. Org members are not in this list,
+      so the action never removes an org member.
+    action: core.http_request
+    args:
+      headers:
+        Accept: application/vnd.github+json
+        Authorization: Bearer ${{ SECRETS.github_app_oauth.GITHUB_APP_SERVICE_TOKEN }}
+        X-GitHub-Api-Version: '2022-11-28'
+      method: GET
+      params:
+        affiliation: outside
+        per_page: 100
+      url: https://api.github.com/repos/${{ TRIGGER.github_org }}/${{ TRIGGER.github_repo }}/collaborators
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: save_role_for_undo
+    description: Builds the state that the undo needs. The run returns it as aws_response_state. Runs once when the user is
+      an outside collaborator, else not at all, so a second run never writes the case. Keeps the other entries.
+    action: core.transform.reshape
+    args:
+      value: ${{ FN.merge([(TRIGGER.aws_response_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), FN.zip_map([('github_ir_repo_remove_outside_collaborator:'
+        + TRIGGER.github_org + '/' + TRIGGER.github_repo + '/' + TRIGGER.github_login)], [FN.zip_map(['before', 'time'], [FN.zip_map(['role_name'],
+        [var.role]), FN.to_isoformat(FN.utcnow())])])]) }}
+    depends_on:
+    - read_outside_collaborators_of_repo
+    for_each: ${{ for var.role in ([FN.lookup(FN.zip_map((ACTIONS.read_outside_collaborators_of_repo.result.data[*].login
+      || FN.range(0, 0)), (ACTIONS.read_outside_collaborators_of_repo.result.data[*].role_name || FN.range(0, 0))), TRIGGER.github_login)]
+      if FN.is_in(TRIGGER.github_login, (ACTIONS.read_outside_collaborators_of_repo.result.data[*].login || FN.range(0, 0)))
+      else FN.range(0, 0)) }}
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: remove_collaborator_from_repo
+    description: Removes the user from the repo. Runs once when the user is an outside collaborator, else not at all.
+    action: core.http_request
+    args:
+      headers:
+        Accept: application/vnd.github+json
+        Authorization: Bearer ${{ SECRETS.github_app_oauth.GITHUB_APP_SERVICE_TOKEN }}
+        X-GitHub-Api-Version: '2022-11-28'
+      method: DELETE
+      url: https://api.github.com/repos/${{ TRIGGER.github_org }}/${{ TRIGGER.github_repo }}/collaborators/${{ var.login }}
+    depends_on:
+    - save_role_for_undo
+    for_each: ${{ for var.login in ([TRIGGER.github_login] if FN.is_in(TRIGGER.github_login, (ACTIONS.read_outside_collaborators_of_repo.result.data[*].login
+      || FN.range(0, 0))) else FN.range(0, 0)) }}
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_outside_collaborators_of_repo_again
+    description: Waits 2 s, then lists the outside collaborators again.
+    action: core.http_request
+    args:
+      headers:
+        Accept: application/vnd.github+json
+        Authorization: Bearer ${{ SECRETS.github_app_oauth.GITHUB_APP_SERVICE_TOKEN }}
+        X-GitHub-Api-Version: '2022-11-28'
+      method: GET
+      params:
+        affiliation: outside
+        per_page: 100
+      url: https://api.github.com/repos/${{ TRIGGER.github_org }}/${{ TRIGGER.github_repo }}/collaborators
+    depends_on:
+    - remove_collaborator_from_repo
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 2.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_user_is_still_a_collaborator
+    description: Fails the run when the second list still shows the user.
+    action: core.require
+    args:
+      conditions:
+      - ${{ not FN.is_in(TRIGGER.github_login, (ACTIONS.read_outside_collaborators_of_repo_again.result.data[*].login || FN.range(0,
+        0))) }}
+    depends_on:
+    - read_outside_collaborators_of_repo_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    repo: ${{ TRIGGER.github_org }}/${{ TRIGGER.github_repo }}
+    login: ${{ TRIGGER.github_login }}
+    was_found: ${{ FN.is_in(TRIGGER.github_login, (ACTIONS.read_outside_collaborators_of_repo.result.data[*].login || FN.range(0,
+      0))) }}
+    aws_response_state: ${{ ACTIONS.save_role_for_undo.result[0] if FN.length(ACTIONS.save_role_for_undo.result) > 0 else
+      None }}

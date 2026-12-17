@@ -1,0 +1,10 @@
+version: 1
+type: response_action
+ref: tc_aws_ec2_remove_from_auto_scaling_group
+workflow_alias: tc_aws_ec2_remove_from_auto_scaling_group
+revert:
+  workflow_alias: tc_aws_ec2_remove_from_auto_scaling_group_undo
+  args:
+    aws_resource_arn: ${{ TRIGGER.aws_resource_arn }}
+    aws_region: ${{ TRIGGER.aws_region }}
+    aws_response_state: ${{ RUN.result.aws_response_state }}

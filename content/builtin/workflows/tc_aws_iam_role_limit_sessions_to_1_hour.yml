@@ -1,0 +1,138 @@
+type: workflow
+version: 1
+alias: tc_aws_iam_role_limit_sessions_to_1_hour
+definition:
+  title: AWS Response — IAM Role Limit Sessions to 1 Hour
+  description: 'Set the IAM role maximum session duration to 3600 seconds. Returns the original value as aws_response_state,
+    for the undo. New sessions last 1 hour or less; sessions that already exist keep their expiry. Run it as a case task:
+    the task passes the case ID and the case fields. A failed run shows the failed step on the task. Undo: AWS Response —
+    Undo IAM Role Limit Sessions to 1 Hour, set as Revert. D3FEND D3-ACH. If the run fails after the change, Revert is not
+    offered: copy the result of the step save_current_session_limit_for_undo from the failed run and run AWS Response — Undo
+    IAM Role Limit Sessions to 1 Hour with it as aws_response_state.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case of the run. Passed by the case task.
+        enum: null
+        optional: null
+      aws_principal_arn:
+        type: str
+        description: The IAM role ARN or an assumed-role ARN, for example arn:aws:iam::<account-id>:role/app-role. The case
+          task passes the case field aws_principal_arn.
+        enum: null
+        optional: null
+      aws_region:
+        type: str
+        description: AWS region of the API client. IAM is global. The case task passes the case field aws_region.
+        enum: null
+        optional: null
+      aws_response_state:
+        type: dict[str, Any] | None
+        description: Optional. An earlier aws_response_state to keep. The run returns it with this run's entry added, as aws_response_state.
+        enum: null
+        optional: null
+        default: null
+      task_id:
+        type: str | None
+        description: Added by the case task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: read_current_role_settings
+    description: Reads the role, with its maximum session duration.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: get_role
+      params:
+        RoleName: ${{ FN.regex_extract('(?:assumed-role/|:role/(?:[^/]+/)*)([^/]+)', TRIGGER.aws_principal_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: iam
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: save_current_session_limit_for_undo
+    description: Builds the state that the undo needs. The run returns it as aws_response_state. Saves no entry when the target
+      is already in the changed state, so the undo of that run stops and changes nothing.
+    action: core.transform.reshape
+    args:
+      value: ${{ FN.merge([(TRIGGER.aws_response_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), FN.zip_map([('aws_ir_iam_role_limit_sessions_to_1_hour:'
+        + FN.regex_extract('(?:assumed-role/|:role/(?:[^/]+/)*)([^/]+)', TRIGGER.aws_principal_arn))], [(FN.lookup((TRIGGER.aws_response_state
+        || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), ('aws_ir_iam_role_limit_sessions_to_1_hour:' + FN.regex_extract('(?:assumed-role/|:role/(?:[^/]+/)*)([^/]+)',
+        TRIGGER.aws_principal_arn))) if (ACTIONS.read_current_role_settings.result.Role.MaxSessionDuration == 3600) else FN.zip_map(['before',
+        'time'], [ACTIONS.read_current_role_settings.result.Role.MaxSessionDuration, FN.to_isoformat(FN.utcnow())]))])]) }}
+    depends_on:
+    - read_current_role_settings
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: set_session_limit_to_1_hour
+    description: Sets the maximum session duration to 3600 seconds. Safe to run twice.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: update_role
+      params:
+        MaxSessionDuration: 3600
+        RoleName: ${{ FN.regex_extract('(?:assumed-role/|:role/(?:[^/]+/)*)([^/]+)', TRIGGER.aws_principal_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: iam
+    depends_on:
+    - save_current_session_limit_for_undo
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_role_settings_again
+    description: Reads the role again.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: get_role
+      params:
+        RoleName: ${{ FN.regex_extract('(?:assumed-role/|:role/(?:[^/]+/)*)([^/]+)', TRIGGER.aws_principal_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: iam
+    depends_on:
+    - set_session_limit_to_1_hour
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_session_limit_is_not_1_hour
+    description: Fails the run when the maximum session duration is not 3600 seconds.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.read_role_settings_again.result.Role.MaxSessionDuration == 3600 }}
+    depends_on:
+    - read_role_settings_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    after: ${{ ACTIONS.read_role_settings_again.result.Role.MaxSessionDuration }}
+    before: ${{ ACTIONS.read_current_role_settings.result.Role.MaxSessionDuration }}
+    aws_response_state: ${{ ACTIONS.save_current_session_limit_for_undo.result }}

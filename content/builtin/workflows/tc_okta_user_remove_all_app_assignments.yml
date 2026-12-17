@@ -1,0 +1,163 @@
+type: workflow
+version: 1
+alias: tc_okta_user_remove_all_app_assignments
+definition:
+  title: Okta Response — User Remove All App Assignments
+  description: 'Remove every direct app assignment of one Okta user, so the user loses access to those apps through Okta.
+    Assignments that come from a group stay; remove the user from the group for those. Returns the direct assignments (app,
+    user name, app profile) as aws_response_state, for the undo. Undo: Okta Response — Undo User Remove All App Assignments,
+    set as Revert. A failed run stops at the failed step. D3FEND D3-UAP. If the run fails after the change, Revert is not
+    offered: copy the result of the step save_app_assignments_for_undo from the failed run and run Okta Response — Undo User
+    Remove All App Assignments with it as aws_response_state.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case. The case task passes it in.
+        enum: null
+        optional: null
+      okta_user_id:
+        type: str
+        description: The case field okta_user_id. The Okta user ID, for example 00u1abcd2EFGH3ijk4l5.
+        enum: null
+        optional: null
+      aws_response_state:
+        type: dict[str, any] | None
+        description: Optional. An earlier aws_response_state to keep. The run returns it with this run's entry added, as aws_response_state.
+        enum: null
+        optional: null
+        default: null
+      task_id:
+        type: str | None
+        description: Added by run_case_task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: fail_if_user_still_has_a_direct_app_assignment
+    description: Fails the run when the second list still shows an app with scope USER, or when it holds 200 apps (the list
+      can be cut, so the check cannot prove the result). Apps with scope GROUP come from a group and stay.
+    action: core.require
+    args:
+      conditions:
+      - ${{ not FN.is_in('USER', (ACTIONS.read_apps_of_user_again.result.data[*]._embedded.user.scope || FN.range(0, 0)))
+        }}
+      - ${{ FN.length(ACTIONS.read_apps_of_user_again.result.data) < 200 }}
+    depends_on:
+    - read_apps_of_user_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: keep_only_direct_app_assignments
+    description: Keeps the apps that the user has directly (scope USER), with the app ID, label, user name and app profile.
+      Gives an empty list when there are none.
+    action: core.transform.apply
+    args:
+      python_lambda: 'lambda apps: [{"id": a["id"], "label": a.get("label"), "credentials": a["_embedded"]["user"].get("credentials")
+        or {}, "profile": a["_embedded"]["user"].get("profile") or {}} for a in apps if a["_embedded"]["user"]["scope"] ==
+        "USER"]'
+      value: ${{ ACTIONS.read_apps_of_user.result.data }}
+    depends_on:
+    - read_apps_of_user
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_apps_of_user
+    description: Lists the apps assigned to the user, with the assignment of the user in each app (up to 200 apps). Uses HTTP
+      because the Okta SDK action does not return the embedded assignment.
+    action: core.http_request
+    args:
+      headers:
+        Accept: application/json
+        Authorization: SSWS ${{ SECRETS.okta.OKTA_API_TOKEN }}
+      method: GET
+      params:
+        expand: user/${{ TRIGGER.okta_user_id }}
+        filter: user.id eq "${{ TRIGGER.okta_user_id }}"
+        limit: 200
+      url: ${{ SECRETS.okta.OKTA_BASE_URL }}/api/v1/apps
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_apps_of_user_again
+    description: Waits 2 s, then lists the apps of the user again.
+    action: core.http_request
+    args:
+      headers:
+        Accept: application/json
+        Authorization: SSWS ${{ SECRETS.okta.OKTA_API_TOKEN }}
+      method: GET
+      params:
+        expand: user/${{ TRIGGER.okta_user_id }}
+        filter: user.id eq "${{ TRIGGER.okta_user_id }}"
+        limit: 200
+      url: ${{ SECRETS.okta.OKTA_BASE_URL }}/api/v1/apps
+    depends_on:
+    - remove_each_direct_app_assignment
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 2.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: remove_each_direct_app_assignment
+    description: Removes each direct app assignment. Runs once for each app, else not at all, so a second run makes no Okta
+      call.
+    action: tools.okta_sdk.call_method
+    args:
+      method_name: unassign_user_from_application
+      params:
+        app_id: ${{ var.app.id }}
+        user_id: ${{ TRIGGER.okta_user_id }}
+    depends_on:
+    - save_app_assignments_for_undo
+    for_each: ${{ for var.app in ACTIONS.keep_only_direct_app_assignments.result }}
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: save_app_assignments_for_undo
+    description: Builds the state that the undo needs. The run returns it as aws_response_state. A second run, also after
+      a partial failure, keeps the first entry, so the undo restores every app. Keeps the other entries.
+    action: core.transform.reshape
+    args:
+      value: ${{ FN.merge([(TRIGGER.aws_response_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), (FN.zip_map([('okta_ir_user_remove_all_app_assignments:'
+        + TRIGGER.okta_user_id)], [FN.zip_map(['before', 'time'], [ACTIONS.keep_only_direct_app_assignments.result, FN.to_isoformat(FN.utcnow())])])
+        if (FN.length(ACTIONS.keep_only_direct_app_assignments.result) > 0 && FN.lookup((TRIGGER.aws_response_state || FN.zip_map(FN.range(0,
+        0), FN.range(0, 0))), ('okta_ir_user_remove_all_app_assignments:' + TRIGGER.okta_user_id)) == None) else FN.zip_map(FN.range(0,
+        0), FN.range(0, 0)))]) }}
+    depends_on:
+    - keep_only_direct_app_assignments
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    user: ${{ TRIGGER.okta_user_id }}
+    removed: ${{ ACTIONS.keep_only_direct_app_assignments.result }}
+    apps_left_from_groups: ${{ ACTIONS.read_apps_of_user_again.result.data[*].id }}
+    aws_response_state: ${{ ACTIONS.save_app_assignments_for_undo.result }}

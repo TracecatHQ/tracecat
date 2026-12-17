@@ -1,0 +1,144 @@
+type: workflow
+version: 1
+alias: tc_crowdstrike_macos_kill_process
+definition:
+  title: Endpoint Response — Falcon macOS Kill Process
+  description: Kills one process on a macOS host with Falcon Real Time Response, only when the PID runs the named program.
+    One-shot, no undo. A failed run stops at the failed step. D3FEND D3-PT.
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case. The case task passes it in.
+        enum: null
+        optional: null
+      crowdstrike_aid:
+        type: str
+        description: The case field crowdstrike_aid. The Falcon host ID (AID), 32 hex characters.
+        enum: null
+        optional: null
+      process_id:
+        type: int
+        description: The process ID (PID).
+        enum: null
+        optional: null
+      process_name:
+        type: str
+        description: The program name that the PID must run, for example sleep or evil.exe. The kill is refused when the name
+          differs.
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: Added by run_case_task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: open_rtr_session_on_host
+    description: Opens a Real Time Response session on the host. Does not queue for an offline host.
+    action: tools.crowdstrike.start_rtr_batch_session
+    args:
+      host_ids:
+      - ${{ TRIGGER.crowdstrike_aid }}
+      queue_offline: false
+      timeout: 60
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: kill_process_if_name_matches
+    description: Kills the PID only when its program name equals process_name. A PID that is gone counts as done. Prints the
+      state before the kill.
+    action: tools.crowdstrike.run_rtr_batch_admin_command
+    args:
+      base_command: runscript
+      batch_id: ${{ ACTIONS.open_rtr_session_on_host.result.body.batch_id }}
+      command_string: 'runscript -Raw=```N=$(echo ''${{ FN.to_base64(TRIGGER.process_name) }}'' | /usr/bin/base64 -D)
+
+        if [ "$(uname)" != Darwin ]; then echo "TRACECAT_APPLY refused not_macos ;"; echo "TRACECAT_BEFORE refused ;"; echo
+        "TRACECAT_AFTER refused ;"; exit 0; fi
+
+        P=''${{ TRIGGER.process_id }}''
+
+        c=$(ps -p "$P" -o comm= 2>/dev/null); c=${c##*/}; n="$N"
+
+        case "$N" in ""|*/*) echo "TRACECAT_APPLY refused bad_name ;"; exit 0;; esac
+
+        if [ "$P" -le 1 ]; then echo "TRACECAT_APPLY refused bad_pid ;"
+
+        elif [ -z "$c" ]; then echo "TRACECAT_BEFORE absent ;"; echo "TRACECAT_APPLY skipped ;"
+
+        elif [ "$c" != "$n" ]; then echo "TRACECAT_BEFORE running $c ;"; echo "TRACECAT_APPLY refused name_mismatch ;"
+
+        else echo "TRACECAT_BEFORE running $c ;"; kill -9 "$P" && echo "TRACECAT_APPLY killed ;" || echo "TRACECAT_APPLY failed
+        ;"; fi``` -Timeout=60'
+      timeout: 90
+    depends_on:
+    - open_rtr_session_on_host
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_process_again
+    description: Waits 3 s, then checks whether the PID still runs the named program.
+    action: tools.crowdstrike.run_rtr_batch_admin_command
+    args:
+      base_command: runscript
+      batch_id: ${{ ACTIONS.open_rtr_session_on_host.result.body.batch_id }}
+      command_string: 'runscript -Raw=```N=$(echo ''${{ FN.to_base64(TRIGGER.process_name) }}'' | /usr/bin/base64 -D)
+
+        if [ "$(uname)" != Darwin ]; then echo "TRACECAT_APPLY refused not_macos ;"; echo "TRACECAT_BEFORE refused ;"; echo
+        "TRACECAT_AFTER refused ;"; exit 0; fi
+
+        P=''${{ TRIGGER.process_id }}''
+
+        c=$(ps -p "$P" -o comm= 2>/dev/null); c=${c##*/}; n="$N"
+
+        if [ -n "$c" ] && [ "$c" = "$n" ]; then echo "TRACECAT_AFTER running ;"; else echo "TRACECAT_AFTER absent ;"; fi```
+        -Timeout=60'
+      timeout: 90
+    depends_on:
+    - kill_process_if_name_matches
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 3.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_change_was_refused_or_process_still_runs
+    description: Fails when the kill was refused (wrong OS, wrong program name, bad PID), the host did not answer, or the
+      process still runs.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.regex_extract('TRACECAT_APPLY ([a-z_]+)', (FN.lookup(FN.lookup(ACTIONS.kill_process_if_name_matches.result.body.combined.resources,
+        TRIGGER.crowdstrike_aid), 'stdout') || '')) != 'refused' && FN.regex_extract('TRACECAT_AFTER ([a-z_]+)', (FN.lookup(FN.lookup(ACTIONS.read_process_again.result.body.combined.resources,
+        TRIGGER.crowdstrike_aid), 'stdout') || '')) == 'absent' }}
+    depends_on:
+    - read_process_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    host: ${{ TRIGGER.crowdstrike_aid }}
+    after: ${{ FN.lookup(FN.lookup(ACTIONS.read_process_again.result.body.combined.resources, TRIGGER.crowdstrike_aid), 'stdout')
+      }}
+    change: ${{ FN.lookup(FN.lookup(ACTIONS.kill_process_if_name_matches.result.body.combined.resources, TRIGGER.crowdstrike_aid),
+      'stdout') }}

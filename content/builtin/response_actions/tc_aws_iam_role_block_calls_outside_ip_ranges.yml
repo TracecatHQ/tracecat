@@ -1,0 +1,12 @@
+version: 1
+type: response_action
+ref: tc_aws_iam_role_block_calls_outside_ip_ranges
+workflow_alias: tc_aws_iam_role_block_calls_outside_ip_ranges
+classification:
+  defend:
+  - D3-UAP
+revert:
+  workflow_alias: tc_aws_iam_role_block_calls_outside_ip_ranges_undo
+  args:
+    aws_principal_arn: ${{ TRIGGER.aws_principal_arn }}
+    aws_region: ${{ TRIGGER.aws_region }}

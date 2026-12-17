@@ -1,0 +1,48 @@
+type: workflow
+version: 1
+alias: tc_google_workspace_user_sign_out_all_sessions
+definition:
+  title: Google Workspace Response — User Sign Out All Sessions
+  description: 'Sign one Google Workspace user out of all web and device sessions and reset the sign-in cookies. One-shot:
+    there is no undo, and Google gives no read-back of sessions. The sign-out does not change the password. A failed run stops
+    at the failed step. D3FEND D3-ST.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case. The case task passes it in.
+        enum: null
+        optional: null
+      user_email:
+        type: str
+        description: The case field gws_user_email. Use the primary email address.
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: Added by run_case_task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: sign_out_the_user
+    description: Signs the user out of every session. Google fails the call when the user does not exist. Running it twice
+      does no harm.
+    action: tools.google_directory.sign_out_user
+    args:
+      user_key: ${{ TRIGGER.user_email }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    user: ${{ TRIGGER.user_email }}
+    status: signed_out

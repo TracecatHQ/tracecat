@@ -1,0 +1,4 @@
+version: 1
+type: response_action
+ref: tc_urlscan_lookup_domain_past_scans
+workflow_alias: tc_urlscan_lookup_domain_past_scans

@@ -1,0 +1,333 @@
+type: workflow
+version: 1
+alias: tc_aws_ec2_protect_from_termination
+definition:
+  title: AWS Response — EC2 Protect from Termination
+  description: 'Turn on termination protection, set shutdown behaviour to stop, keep every EBS volume on termination, and
+    tag Status=Quarantine. Returns the previous values as aws_response_state, for the undo. Run it as a case task: the task
+    passes the case ID and the case fields. A failed run shows the failed step on the task. Undo: AWS Response — Undo EC2
+    Protect from Termination, set as Revert. If the run fails after the change, Revert is not offered: copy the result of
+    the step save_current_settings_for_undo from the failed run and run AWS Response — Undo EC2 Protect from Termination with
+    it as aws_response_state.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case of the run. Passed by the case task.
+        enum: null
+        optional: null
+      aws_resource_arn:
+        type: str
+        description: The EC2 instance ARN, for example arn:aws:ec2:us-east-2:<account-id>:instance/i-0123456789abcdef0. The
+          case task passes the case field aws_resource_arn.
+        enum: null
+        optional: null
+      aws_region:
+        type: str
+        description: AWS region of the resource. The case task passes the case field aws_region.
+        enum: null
+        optional: null
+      aws_account_id:
+        type: str
+        description: AWS account of the resource. The case task passes the case field aws_account_id. The run stops when the
+          resource is in a different account.
+        enum: null
+        optional: null
+      aws_response_state:
+        type: dict[str, Any] | None
+        description: Optional. An earlier aws_response_state to keep. The run returns it with this run's entry added, as aws_response_state.
+        enum: null
+        optional: null
+        default: null
+      task_id:
+        type: str | None
+        description: Added by the case task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: read_instance
+    description: 'Reads the instance: owner account, EBS volumes and tags.'
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: describe_instances
+      params:
+        InstanceIds:
+        - ${{ FN.regex_extract('instance/(i-[0-9a-f]+)', TRIGGER.aws_resource_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: ec2
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: stop_if_instance_is_in_another_account_fix_the_case_fields
+    description: Fails before any change when the instance owner is not the case account aws_account_id.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.read_instance.result.Reservations[0].OwnerId == TRIGGER.aws_account_id }}
+    depends_on:
+    - read_instance
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_termination_protection
+    description: Reads termination protection.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: describe_instance_attribute
+      params:
+        Attribute: disableApiTermination
+        InstanceId: ${{ FN.regex_extract('instance/(i-[0-9a-f]+)', TRIGGER.aws_resource_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: ec2
+    depends_on:
+    - stop_if_instance_is_in_another_account_fix_the_case_fields
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_shutdown_behaviour
+    description: Reads the shutdown behaviour.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: describe_instance_attribute
+      params:
+        Attribute: instanceInitiatedShutdownBehavior
+        InstanceId: ${{ FN.regex_extract('instance/(i-[0-9a-f]+)', TRIGGER.aws_resource_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: ec2
+    depends_on:
+    - read_termination_protection
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: list_volumes_and_status_tag
+    description: Builds the EBS mappings for the write and for the saved state, and reads the Status tag.
+    action: core.transform.map
+    args:
+      items: ${{ ACTIONS.read_instance.result.Reservations[0].Instances }}
+      python_lambda: 'lambda i: {"devices": [{"DeviceName": d["DeviceName"], "Ebs": {"DeleteOnTermination": False}} for d
+        in i.get("BlockDeviceMappings", []) if "Ebs" in d], "before_devices": [{"DeviceName": d["DeviceName"], "Ebs": {"DeleteOnTermination":
+        d["Ebs"]["DeleteOnTermination"]}} for d in i.get("BlockDeviceMappings", []) if "Ebs" in d], "before_dot": [d["Ebs"]["DeleteOnTermination"]
+        for d in i.get("BlockDeviceMappings", []) if "Ebs" in d], "ebs_clean": True not in [d["Ebs"]["DeleteOnTermination"]
+        for d in i.get("BlockDeviceMappings", []) if "Ebs" in d], "status_tag": ([t["Value"] for t in i.get("Tags", []) if
+        t["Key"] == "Status"] + [None])[0]}'
+    depends_on:
+    - read_shutdown_behaviour
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: save_current_settings_for_undo
+    description: Builds the state that the undo needs. The run returns it as aws_response_state. Saves no entry when the target
+      is already in the changed state, so the undo of that run stops and changes nothing.
+    action: core.transform.reshape
+    args:
+      value: '${{ FN.merge([(TRIGGER.aws_response_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), FN.zip_map([(''aws_ir_ec2_protect_from_termination:''
+        + FN.regex_extract(''instance/(i-[0-9a-f]+)'', TRIGGER.aws_resource_arn))], [(FN.lookup((TRIGGER.aws_response_state
+        || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), (''aws_ir_ec2_protect_from_termination:'' + FN.regex_extract(''instance/(i-[0-9a-f]+)'',
+        TRIGGER.aws_resource_arn))) if ((ACTIONS.read_termination_protection.result.DisableApiTermination.Value == True &&
+        ACTIONS.read_shutdown_behaviour.result.InstanceInitiatedShutdownBehavior.Value == ''stop'' && ACTIONS.list_volumes_and_status_tag.result[0].ebs_clean
+        == True && ACTIONS.list_volumes_and_status_tag.result[0].status_tag == ''Quarantine'')) else FN.zip_map([''before'',
+        ''time''], [{''block_device_mappings'': ACTIONS.list_volumes_and_status_tag.result[0].before_devices, ''delete_on_termination'':
+        ACTIONS.list_volumes_and_status_tag.result[0].before_dot, ''disable_api_termination'': ACTIONS.read_termination_protection.result.DisableApiTermination.Value,
+        ''instance_initiated_shutdown_behavior'': ACTIONS.read_shutdown_behaviour.result.InstanceInitiatedShutdownBehavior.Value,
+        ''status_tag'': ACTIONS.list_volumes_and_status_tag.result[0].status_tag}, FN.to_isoformat(FN.utcnow())]))])]) }}'
+    depends_on:
+    - list_volumes_and_status_tag
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: turn_on_termination_protection
+    description: Safe to run twice.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: modify_instance_attribute
+      params:
+        DisableApiTermination:
+          Value: true
+        InstanceId: ${{ FN.regex_extract('instance/(i-[0-9a-f]+)', TRIGGER.aws_resource_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: ec2
+    depends_on:
+    - save_current_settings_for_undo
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: set_shutdown_behaviour_to_stop
+    description: Safe to run twice.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: modify_instance_attribute
+      params:
+        InstanceId: ${{ FN.regex_extract('instance/(i-[0-9a-f]+)', TRIGGER.aws_resource_arn) }}
+        InstanceInitiatedShutdownBehavior:
+          Value: stop
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: ec2
+    depends_on:
+    - turn_on_termination_protection
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: keep_volumes_on_termination
+    description: Sets DeleteOnTermination false on every EBS volume. Safe to run twice.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: modify_instance_attribute
+      params:
+        BlockDeviceMappings: ${{ ACTIONS.list_volumes_and_status_tag.result[0].devices }}
+        InstanceId: ${{ FN.regex_extract('instance/(i-[0-9a-f]+)', TRIGGER.aws_resource_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: ec2
+    depends_on:
+    - set_shutdown_behaviour_to_stop
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: tag_instance_as_quarantine
+    description: Sets the tag Status=Quarantine. Safe to run twice.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: create_tags
+      params:
+        Resources:
+        - ${{ FN.regex_extract('instance/(i-[0-9a-f]+)', TRIGGER.aws_resource_arn) }}
+        Tags:
+        - Key: Status
+          Value: Quarantine
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: ec2
+    depends_on:
+    - keep_volumes_on_termination
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_instance_again
+    description: Reads the instance again. Returns no reservation when the Status=Quarantine tag is missing.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: describe_instances
+      params:
+        Filters:
+        - Name: tag:Status
+          Values:
+          - Quarantine
+        InstanceIds:
+        - ${{ FN.regex_extract('instance/(i-[0-9a-f]+)', TRIGGER.aws_resource_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: ec2
+    depends_on:
+    - tag_instance_as_quarantine
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_termination_protection_again
+    description: Reads termination protection again.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: describe_instance_attribute
+      params:
+        Attribute: disableApiTermination
+        InstanceId: ${{ FN.regex_extract('instance/(i-[0-9a-f]+)', TRIGGER.aws_resource_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: ec2
+    depends_on:
+    - read_instance_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_shutdown_behaviour_again
+    description: Reads the shutdown behaviour again.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: describe_instance_attribute
+      params:
+        Attribute: instanceInitiatedShutdownBehavior
+        InstanceId: ${{ FN.regex_extract('instance/(i-[0-9a-f]+)', TRIGGER.aws_resource_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: ec2
+    depends_on:
+    - read_termination_protection_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_instance_is_not_protected
+    description: Fails when the reads do not show termination protection on, shutdown behaviour stop, DeleteOnTermination
+      false on every EBS volume, and the Status=Quarantine tag.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.length(ACTIONS.read_instance_again.result.Reservations) == 1 }}
+      - ${{ not FN.is_in(True, ACTIONS.read_instance_again.result.Reservations[0].Instances[0].BlockDeviceMappings[*].Ebs.DeleteOnTermination)
+        }}
+      - ${{ ACTIONS.read_termination_protection_again.result.DisableApiTermination.Value == True }}
+      - ${{ ACTIONS.read_shutdown_behaviour_again.result.InstanceInitiatedShutdownBehavior.Value == 'stop' }}
+    depends_on:
+    - read_shutdown_behaviour_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    before: ${{ ACTIONS.list_volumes_and_status_tag.result[0] }}
+    after_termination_protection: ${{ ACTIONS.read_termination_protection_again.result.DisableApiTermination.Value }}
+    aws_response_state: ${{ ACTIONS.save_current_settings_for_undo.result }}

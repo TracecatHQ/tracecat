@@ -1,0 +1,90 @@
+type: workflow
+version: 1
+alias: tc_aws_agentcore_runtime_stop_session
+definition:
+  title: AWS Response — AgentCore Runtime Stop Session
+  description: 'Stop one session of an AgentCore agent runtime. One-shot: there is no undo, and a client can start a new session.
+    A second stop on the same session fails. Run it as a case task: the task passes the case ID and the case fields. A failed
+    run shows the failed step on the task. D3FEND D3-ST.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case of the run. Passed by the case task.
+        enum: null
+        optional: null
+      aws_region:
+        type: str
+        description: AWS region of the API calls. The case task passes the case field aws_region.
+        enum: null
+        optional: null
+      aws_resource_arn:
+        type: str
+        description: The agent runtime ARN, or a runtime endpoint ARN. The case task passes the case field aws_resource_arn.
+        enum: null
+        optional: null
+      runtime_session_id:
+        type: str
+        description: The runtime session ID to stop (33 to 256 characters).
+        enum: null
+        optional: null
+      qualifier:
+        type: str | None
+        description: Optional. The runtime endpoint name. Default is the endpoint name in a runtime endpoint ARN, else DEFAULT.
+        enum: null
+        optional: null
+        default: null
+      task_id:
+        type: str | None
+        description: Added by the case task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: stop_runtime_session
+    description: 'Stops the runtime session. This cannot be undone. AWS fails the call when the session is not active or the
+      runtime does not exist. There is no read step: AgentCore has no read API for a runtime session.'
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: stop_runtime_session
+      params:
+        agentRuntimeArn: ${{ FN.regex_extract('^(arn:aws[a-z-]*:bedrock-agentcore:[a-z0-9-]+:[0-9]{12}:runtime/[A-Za-z0-9_-]+)',
+          TRIGGER.aws_resource_arn) }}
+        qualifier: ${{ (TRIGGER.qualifier || FN.regex_extract('runtime-endpoint/([A-Za-z0-9_-]+)', TRIGGER.aws_resource_arn)
+          || 'DEFAULT') }}
+        runtimeSessionId: ${{ TRIGGER.runtime_session_id }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: bedrock-agentcore
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_aws_did_not_accept_the_stop
+    description: Fails the run when the stop response does not show HTTP 200 or does not echo the session ID.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.stop_runtime_session.result.statusCode == 200 }}
+      - ${{ ACTIONS.stop_runtime_session.result.runtimeSessionId == TRIGGER.runtime_session_id }}
+    depends_on:
+    - stop_runtime_session
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    status: stopped
+    runtime_arn: ${{ FN.regex_extract('^(arn:aws[a-z-]*:bedrock-agentcore:[a-z0-9-]+:[0-9]{12}:runtime/[A-Za-z0-9_-]+)', TRIGGER.aws_resource_arn)
+      }}
+    runtime_session_id: ${{ TRIGGER.runtime_session_id }}

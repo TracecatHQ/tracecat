@@ -1,0 +1,140 @@
+type: workflow
+version: 1
+alias: tc_aws_iam_user_remove_from_group_undo
+definition:
+  title: AWS Response — Undo IAM User Remove from Group
+  description: 'Undo for AWS Response — IAM User Remove from Group. Adds the user back to the group saved in aws_response_state
+    and checks it. Run it as a case task: the task passes the case ID and the case fields. A failed run shows the failed step
+    on the task.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case of the run. Passed by the case task.
+        enum: null
+        optional: null
+      aws_principal_arn:
+        type: str
+        description: The IAM user ARN, for example arn:aws:iam::<account-id>:user/path/name. The case task passes the case
+          field aws_principal_arn.
+        enum: null
+        optional: null
+      aws_region:
+        type: str
+        description: AWS region of the API calls (IAM is global). The case task passes the case field aws_region.
+        enum: null
+        optional: null
+      group_name:
+        type: str
+        description: The name of the IAM group that the remove run removed the user from. Part of the state key.
+        enum: null
+        optional: null
+      aws_response_state:
+        type: dict[str, Any]
+        description: 'The state that the action saved. Revert mapping: RUN.result.aws_response_state.'
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: Added by the case task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: stop_if_nothing_saved_for_group_run_remove_from_group_first
+    description: Fails when aws_response_state has no entry for this user and group. Run tc_aws_iam_user_remove_from_group
+      first.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.lookup(TRIGGER.aws_response_state, ('aws_ir_iam_user_remove_from_group:' + FN.regex_extract(':user/(?:[^/]+/)*([^/]+)',
+        TRIGGER.aws_principal_arn) + '/' + TRIGGER.group_name)) != None }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_groups_of_user
+    description: Reads the groups of the user. Fails when the user does not exist.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: list_groups_for_user
+      params:
+        UserName: ${{ FN.regex_extract(':user/(?:[^/]+/)*([^/]+)', TRIGGER.aws_principal_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: iam
+    depends_on:
+    - stop_if_nothing_saved_for_group_run_remove_from_group_first
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: add_user_back_to_group
+    description: Adds the user to the saved group. AddUserToGroup does no harm when the user is already in the group, so a
+      second run is safe.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: add_user_to_group
+      params:
+        GroupName: ${{ FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('aws_ir_iam_user_remove_from_group:' + FN.regex_extract(':user/(?:[^/]+/)*([^/]+)',
+          TRIGGER.aws_principal_arn) + '/' + TRIGGER.group_name)), 'before') }}
+        UserName: ${{ FN.regex_extract(':user/(?:[^/]+/)*([^/]+)', TRIGGER.aws_principal_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: iam
+    depends_on:
+    - read_groups_of_user
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_groups_of_user_again
+    description: Reads the groups of the user again.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: list_groups_for_user
+      params:
+        UserName: ${{ FN.regex_extract(':user/(?:[^/]+/)*([^/]+)', TRIGGER.aws_principal_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: iam
+    depends_on:
+    - add_user_back_to_group
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_user_is_not_back_in_group
+    description: Fails the run when the read does not show the user in the saved group.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.is_in(FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('aws_ir_iam_user_remove_from_group:' + FN.regex_extract(':user/(?:[^/]+/)*([^/]+)',
+        TRIGGER.aws_principal_arn) + '/' + TRIGGER.group_name)), 'before'), ACTIONS.read_groups_of_user_again.result.Groups[*].GroupName)
+        }}
+    depends_on:
+    - read_groups_of_user_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    after: ${{ ACTIONS.read_groups_of_user_again.result.Groups[*].GroupName }}
+    before: ${{ ACTIONS.read_groups_of_user.result.Groups[*].GroupName }}

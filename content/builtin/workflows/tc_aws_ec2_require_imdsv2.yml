@@ -1,0 +1,174 @@
+type: workflow
+version: 1
+alias: tc_aws_ec2_require_imdsv2
+definition:
+  title: AWS Response — EC2 Require IMDSv2
+  description: 'Require IMDSv2 tokens, set hop limit 1 and keep the metadata endpoint enabled on one EC2 instance. Returns
+    the metadata options as aws_response_state, for the undo. Run it as a case task: the task passes the case ID and the case
+    fields. A failed run shows the failed step on the task. Undo: AWS Response — Undo EC2 Require IMDSv2, set as Revert. D3FEND
+    D3-ACH. If the run fails after the change, Revert is not offered: copy the result of the step save_current_metadata_options_for_undo
+    from the failed run and run AWS Response — Undo EC2 Require IMDSv2 with it as aws_response_state.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case of the run. Passed by the case task.
+        enum: null
+        optional: null
+      aws_resource_arn:
+        type: str
+        description: The EC2 instance ARN, for example arn:aws:ec2:us-east-2:<account-id>:instance/i-0123456789abcdef0. The
+          case task passes the case field aws_resource_arn.
+        enum: null
+        optional: null
+      aws_region:
+        type: str
+        description: AWS region of the resource. The case task passes the case field aws_region.
+        enum: null
+        optional: null
+      aws_account_id:
+        type: str
+        description: AWS account of the resource. The case task passes the case field aws_account_id. The run stops when the
+          resource is in a different account.
+        enum: null
+        optional: null
+      aws_response_state:
+        type: dict[str, Any] | None
+        description: Optional. An earlier aws_response_state to keep. The run returns it with this run's entry added, as aws_response_state.
+        enum: null
+        optional: null
+        default: null
+      task_id:
+        type: str | None
+        description: Added by the case task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: read_metadata_options
+    description: 'Reads the instance: metadata options and owner account.'
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: describe_instances
+      params:
+        InstanceIds:
+        - ${{ FN.regex_extract('instance/(i-[0-9a-f]+)', TRIGGER.aws_resource_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: ec2
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: stop_if_instance_is_in_another_account_fix_the_case_fields
+    description: Fails before any change when the instance owner is not the case account aws_account_id.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.read_metadata_options.result.Reservations[0].OwnerId == TRIGGER.aws_account_id }}
+    depends_on:
+    - read_metadata_options
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: save_current_metadata_options_for_undo
+    description: Builds the state that the undo needs. The run returns it as aws_response_state. Saves no entry when the target
+      is already in the changed state, so the undo of that run stops and changes nothing.
+    action: core.transform.reshape
+    args:
+      value: '${{ FN.merge([(TRIGGER.aws_response_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), FN.zip_map([(''aws_ir_ec2_require_imdsv2:''
+        + FN.regex_extract(''instance/(i-[0-9a-f]+)'', TRIGGER.aws_resource_arn))], [(FN.lookup((TRIGGER.aws_response_state
+        || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), (''aws_ir_ec2_require_imdsv2:'' + FN.regex_extract(''instance/(i-[0-9a-f]+)'',
+        TRIGGER.aws_resource_arn))) if ((ACTIONS.read_metadata_options.result.Reservations[0].Instances[0].MetadataOptions.HttpTokens
+        == ''required'' && ACTIONS.read_metadata_options.result.Reservations[0].Instances[0].MetadataOptions.HttpPutResponseHopLimit
+        == 1 && ACTIONS.read_metadata_options.result.Reservations[0].Instances[0].MetadataOptions.HttpEndpoint == ''enabled''))
+        else FN.zip_map([''before'', ''time''], [{''HttpTokens'': ACTIONS.read_metadata_options.result.Reservations[0].Instances[0].MetadataOptions.HttpTokens,
+        ''HttpPutResponseHopLimit'': ACTIONS.read_metadata_options.result.Reservations[0].Instances[0].MetadataOptions.HttpPutResponseHopLimit,
+        ''HttpEndpoint'': ACTIONS.read_metadata_options.result.Reservations[0].Instances[0].MetadataOptions.HttpEndpoint,
+        ''HttpProtocolIpv6'': ACTIONS.read_metadata_options.result.Reservations[0].Instances[0].MetadataOptions.HttpProtocolIpv6,
+        ''InstanceMetadataTags'': ACTIONS.read_metadata_options.result.Reservations[0].Instances[0].MetadataOptions.InstanceMetadataTags},
+        FN.to_isoformat(FN.utcnow())]))])]) }}'
+    depends_on:
+    - stop_if_instance_is_in_another_account_fix_the_case_fields
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: require_imdsv2_on_instance
+    description: Sets HttpTokens required, hop limit 1, endpoint enabled. Safe to run twice.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: modify_instance_metadata_options
+      params:
+        HttpEndpoint: enabled
+        HttpPutResponseHopLimit: 1
+        HttpTokens: required
+        InstanceId: ${{ FN.regex_extract('instance/(i-[0-9a-f]+)', TRIGGER.aws_resource_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: ec2
+    depends_on:
+    - save_current_metadata_options_for_undo
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_metadata_options_again
+    description: Reads the instance again.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: describe_instances
+      params:
+        InstanceIds:
+        - ${{ FN.regex_extract('instance/(i-[0-9a-f]+)', TRIGGER.aws_resource_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: ec2
+    depends_on:
+    - require_imdsv2_on_instance
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_imdsv2_is_not_required
+    description: Fails when the read does not show HttpTokens required, hop limit 1 and endpoint enabled.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.read_metadata_options_again.result.Reservations[0].Instances[0].MetadataOptions.HttpTokens == 'required'
+        }}
+      - ${{ ACTIONS.read_metadata_options_again.result.Reservations[0].Instances[0].MetadataOptions.HttpPutResponseHopLimit
+        == 1 }}
+      - ${{ ACTIONS.read_metadata_options_again.result.Reservations[0].Instances[0].MetadataOptions.HttpEndpoint == 'enabled'
+        }}
+    depends_on:
+    - read_metadata_options_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    after: ${{ ACTIONS.read_metadata_options_again.result.Reservations[0].Instances[0].MetadataOptions }}
+    before: ${{ ACTIONS.read_metadata_options.result.Reservations[0].Instances[0].MetadataOptions }}
+    aws_response_state: ${{ ACTIONS.save_current_metadata_options_for_undo.result }}

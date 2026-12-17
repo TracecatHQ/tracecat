@@ -1,0 +1,104 @@
+type: workflow
+version: 1
+alias: tc_google_workspace_user_suspend_undo
+definition:
+  title: Google Workspace Response — Undo User Suspend
+  description: Undo for Google Workspace Response — User Suspend. Reads the saved suspended flag from the aws_response_state
+    input and puts it back. Safe to run twice.
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case. The case task passes it in.
+        enum: null
+        optional: null
+      user_email:
+        type: str
+        description: The case field gws_user_email. Use the primary email address.
+        enum: null
+        optional: null
+      aws_response_state:
+        type: dict[str, any] | None
+        description: 'The state that the action saved. Revert mapping: RUN.result.aws_response_state.'
+        enum: null
+        optional: null
+        default: null
+      task_id:
+        type: str | None
+        description: Added by run_case_task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: stop_if_nothing_saved_run_the_suspend_action_first
+    description: Fails when aws_response_state holds no saved entry for this user. Run the action first.
+    action: core.require
+    args:
+      conditions:
+      - ${{ (FN.lookup((FN.lookup(TRIGGER.aws_response_state, ('gws_ir_user_suspend:' + TRIGGER.user_email)) if TRIGGER.aws_response_state
+        else None), 'before') if (FN.lookup(TRIGGER.aws_response_state, ('gws_ir_user_suspend:' + TRIGGER.user_email)) if
+        TRIGGER.aws_response_state else None) else None) != None }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: put_saved_user_suspension_back
+    description: Puts the saved suspended value back. Safe to run twice.
+    action: tools.google_directory.patch_user
+    args:
+      body:
+        suspended: ${{ FN.lookup(FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('gws_ir_user_suspend:' + TRIGGER.user_email)),
+          'before'), 'suspended') }}
+      user_key: ${{ TRIGGER.user_email }}
+    depends_on:
+    - stop_if_nothing_saved_run_the_suspend_action_first
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_user_suspension_again
+    description: Waits 5 s, then reads the user again.
+    action: tools.google_directory.get_user
+    args:
+      user_key: ${{ TRIGGER.user_email }}
+    depends_on:
+    - put_saved_user_suspension_back
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 5.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_user_suspension_differs_from_saved
+    description: Fails when suspended differs from the saved value.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.read_user_suspension_again.result.suspended == FN.lookup(FN.lookup(FN.lookup(TRIGGER.aws_response_state,
+        ('gws_ir_user_suspend:' + TRIGGER.user_email)), 'before'), 'suspended') }}
+    depends_on:
+    - read_user_suspension_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    user: ${{ TRIGGER.user_email }}
+    after: ${{ ACTIONS.read_user_suspension_again.result.suspended }}
+    saved: ${{ FN.lookup(FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('gws_ir_user_suspend:' + TRIGGER.user_email)), 'before'),
+      'suspended') }}

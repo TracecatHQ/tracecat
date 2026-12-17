@@ -1,0 +1,66 @@
+type: workflow
+version: 1
+alias: tc_virustotal_lookup_domain_report
+definition:
+  title: VirusTotal Lookup — Domain Report
+  description: 'Lookup only. Changes nothing. Look up one domain (domain) in VirusTotal and return the reputation report:
+    the engine verdict counts, the community reputation, the registrar and the categories. Read only: it makes no change and
+    writes nothing to the case. A failed run stops at the failed step.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case. The case task passes it in.
+        enum: null
+        optional: null
+      domain:
+        type: str
+        description: The domain to look up, for example example.com. Do not add a scheme or a path.
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: Added by run_case_task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: look_up_domain
+    description: Gets the VirusTotal report for the domain.
+    action: tools.virustotal.lookup_domain
+    args:
+      domain: ${{ TRIGGER.domain }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: check_the_lookup_worked
+    description: Fails the run when VirusTotal returns no report with verdict counts.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.look_up_domain.result.data.attributes.last_analysis_stats != None }}
+    depends_on:
+    - look_up_domain
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    domain: ${{ TRIGGER.domain }}
+    registrar: ${{ ACTIONS.look_up_domain.result.data.attributes.registrar }}
+    categories: ${{ ACTIONS.look_up_domain.result.data.attributes.categories }}
+    report_url: https://www.virustotal.com/gui/domain/${{ TRIGGER.domain }}
+    reputation: ${{ ACTIONS.look_up_domain.result.data.attributes.reputation }}
+    last_analysis_stats: ${{ ACTIONS.look_up_domain.result.data.attributes.last_analysis_stats }}

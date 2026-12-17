@@ -1,0 +1,76 @@
+type: workflow
+version: 1
+alias: tc_aws_lookup_iam_principal_attached_policies
+definition:
+  title: AWS Lookup — IAM Principal Attached Policies
+  description: Lookup only. Changes nothing. Lists the managed policies attached to one IAM role or IAM user. An assumed-role
+    ARN reads its role. It does not list inline policies or group policies. A failed run shows the failed step on the task.
+  entrypoint:
+    expects:
+      aws_principal_arn:
+        type: str
+        description: 'The case field aws_principal_arn: an IAM role, assumed-role or IAM user ARN, for example arn:aws:iam::<account-id>:role/app-role.'
+        enum: null
+        optional: null
+      aws_region:
+        type: str
+        description: The case field aws_region. The region of the API client. IAM is global.
+        enum: null
+        optional: null
+      case_id:
+        type: str | None
+        description: Added by the case task. Not used.
+        enum: null
+        optional: null
+        default: null
+      task_id:
+        type: str | None
+        description: Added by the case task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: look_up_attached_policies
+    description: Calls list_attached_role_policies for a role or assumed-role ARN, else list_attached_user_policies for a
+      user ARN.
+    action: tools.aws_boto3.call_api
+    args:
+      service_name: iam
+      region_name: ${{ TRIGGER.aws_region }}
+      method_name: ${{ 'list_attached_role_policies' if FN.regex_extract('(?:assumed-role/|:role/(?:[^/]+/)*)([^/]+)', TRIGGER.aws_principal_arn)
+        != None else 'list_attached_user_policies' }}
+      params: ${{ FN.zip_map(['RoleName'], [FN.regex_extract('(?:assumed-role/|:role/(?:[^/]+/)*)([^/]+)', TRIGGER.aws_principal_arn)])
+        if FN.regex_extract('(?:assumed-role/|:role/(?:[^/]+/)*)([^/]+)', TRIGGER.aws_principal_arn) != None else FN.zip_map(['UserName'],
+        [FN.regex_extract(':user/(?:[^/]+/)*([^/]+)$', TRIGGER.aws_principal_arn)]) }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: check_the_lookup_worked
+    description: 'Fails when AWS returns no AttachedPolicies list. An empty list is a valid answer: the principal has no attached
+      managed policy.'
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.look_up_attached_policies.result.AttachedPolicies != None }}
+    depends_on:
+    - look_up_attached_policies
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    aws_principal_arn: ${{ TRIGGER.aws_principal_arn }}
+    policies: ${{ ACTIONS.look_up_attached_policies.result.AttachedPolicies }}
+    truncated: ${{ ACTIONS.look_up_attached_policies.result.IsTruncated }}

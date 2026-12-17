@@ -1,0 +1,13 @@
+version: 1
+type: response_action
+ref: tc_aws_cognito_user_pool_remove_lambda_triggers
+workflow_alias: tc_aws_cognito_user_pool_remove_lambda_triggers
+classification:
+  defend:
+  - D3-ACH
+revert:
+  workflow_alias: tc_aws_cognito_user_pool_remove_lambda_triggers_undo
+  args:
+    aws_resource_arn: ${{ TRIGGER.aws_resource_arn }}
+    aws_region: ${{ TRIGGER.aws_region }}
+    aws_response_state: ${{ RUN.result.aws_response_state }}

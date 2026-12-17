@@ -1,0 +1,126 @@
+type: workflow
+version: 1
+alias: tc_okta_identity_provider_deactivate_undo
+definition:
+  title: Okta Response — Undo Identity Provider Deactivate
+  description: Undo for Okta Response — Identity Provider Deactivate. Reads the saved status from the aws_response_state input.
+    Activates the identity provider again only when it was active before the action. Safe to run twice.
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case. The case task passes it in.
+        enum: null
+        optional: null
+      okta_idp_id:
+        type: str
+        description: The Okta identity provider ID, for example 0oa1abcd2EFGH3ijk4l5. The System Log event system.idp.lifecycle.create
+          shows it.
+        enum: null
+        optional: null
+      aws_response_state:
+        type: dict[str, any] | None
+        description: 'The state that the action saved. Revert mapping: RUN.result.aws_response_state.'
+        enum: null
+        optional: null
+        default: null
+      task_id:
+        type: str | None
+        description: Added by run_case_task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: activate_identity_provider
+    description: Activates the identity provider. Runs once when it is inactive now and was active before the action, else
+      not at all.
+    action: tools.okta_sdk.call_method
+    args:
+      method_name: activate_identity_provider
+      params:
+        idp_id: ${{ var.object_id }}
+    depends_on:
+    - read_identity_provider
+    for_each: ${{ for var.object_id in ([TRIGGER.okta_idp_id] if (ACTIONS.read_identity_provider.result.status == 'INACTIVE'
+      && FN.lookup(FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('okta_ir_identity_provider_deactivate:' + TRIGGER.okta_idp_id)),
+      'before'), 'status') == 'ACTIVE') else FN.range(0, 0)) }}
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: true
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_idp_status_differs_from_saved
+    description: Fails when the status after the undo is not the saved status.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.read_identity_provider_again.result.status == FN.lookup(FN.lookup(FN.lookup(TRIGGER.aws_response_state,
+        ('okta_ir_identity_provider_deactivate:' + TRIGGER.okta_idp_id)), 'before'), 'status') }}
+    depends_on:
+    - read_identity_provider_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_identity_provider
+    description: Reads the identity provider. Output is masked, because Okta returns the IdP client secret.
+    action: tools.okta_sdk.call_method
+    args:
+      method_name: get_identity_provider
+      params:
+        idp_id: ${{ TRIGGER.okta_idp_id }}
+    depends_on:
+    - stop_if_nothing_saved_run_the_deactivate_action_first
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: true
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_identity_provider_again
+    description: Waits 2 s, then reads it again.
+    action: tools.okta_sdk.call_method
+    args:
+      method_name: get_identity_provider
+      params:
+        idp_id: ${{ TRIGGER.okta_idp_id }}
+    depends_on:
+    - activate_identity_provider
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 2.0
+    join_strategy: all
+    mask_output: true
+    unsafe_disable_secret_error_withholding: false
+  - ref: stop_if_nothing_saved_run_the_deactivate_action_first
+    description: Fails when aws_response_state holds no saved entry for this identity provider. Run tc_okta_identity_provider_deactivate
+      first.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.lookup((TRIGGER.aws_response_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), ('okta_ir_identity_provider_deactivate:'
+        + TRIGGER.okta_idp_id)) != None }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    after: ${{ ACTIONS.read_identity_provider_again.result.status }}
+    saved: ${{ FN.lookup(FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('okta_ir_identity_provider_deactivate:' + TRIGGER.okta_idp_id)),
+      'before'), 'status') }}
+    okta_idp_id: ${{ TRIGGER.okta_idp_id }}

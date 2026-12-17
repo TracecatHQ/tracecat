@@ -1,0 +1,7 @@
+version: 1
+type: response_action
+ref: tc_falcon_macos_delete_file
+workflow_alias: tc_crowdstrike_macos_delete_file
+classification:
+  defend:
+  - D3-FEV

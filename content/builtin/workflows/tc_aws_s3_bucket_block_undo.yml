@@ -1,0 +1,220 @@
+type: workflow
+version: 1
+alias: tc_aws_s3_bucket_block_undo
+definition:
+  title: AWS Response — Undo S3 Bucket Block
+  description: 'Undo for AWS Response — S3 Block Principal from Bucket, AWS Response — S3 Allow Only Listed Principals, AWS
+    Response — S3 Block Object Deletes and AWS Response — S3 Block SSE-C Uploads. Reads the live policy and removes only the
+    statement with the marker Sid of that action; deletes the policy when no statement remains. Needs no saved state on the
+    case. Run it as a case task: the task passes the case ID and the case fields. A failed run shows the failed step on the
+    task.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case of the run. Passed by the case task.
+        enum: null
+        optional: null
+      aws_resource_arn:
+        type: str
+        description: The bucket ARN, for example arn:aws:s3:::my-bucket. The case task passes the case field aws_resource_arn.
+        enum: null
+        optional: null
+      aws_region:
+        type: str
+        description: AWS region of the bucket. The case task passes the case field aws_region.
+        enum: null
+        optional: null
+      aws_account_id:
+        type: str
+        description: AWS account that owns the bucket. It is sent as ExpectedBucketOwner, so AWS rejects a bucket of another
+          account before any change. The case task passes the case field aws_account_id.
+        enum: null
+        optional: null
+      contained_by:
+        type: str
+        description: The block action to undo.
+        enum:
+        - aws_ir_s3_block_principal_from_bucket
+        - aws_ir_s3_allow_only_listed_principals
+        - aws_ir_s3_block_object_deletes
+        - aws_ir_s3_block_sse_c_uploads
+        optional: null
+      aws_principal_arn:
+        type: str | None
+        description: 'For tc_aws_s3_block_principal_from_bucket only: the same principal as the block run. The case task passes
+          the case field aws_principal_arn.'
+        enum: null
+        optional: null
+        default: null
+      task_id:
+        type: str | None
+        description: Added by the case task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: stop_if_principal_missing_give_the_principal_of_the_block
+    description: Fails when contained_by is tc_aws_s3_block_principal_from_bucket and aws_principal_arn is empty. The marker
+      Sid of that action needs the principal.
+    action: core.require
+    args:
+      conditions:
+      - ${{ (FN.concat('AwsIrDenyPrincipal', FN.hash_sha256(TRIGGER.aws_principal_arn)) if TRIGGER.contained_by == 'aws_ir_s3_block_principal_from_bucket'
+        && TRIGGER.aws_principal_arn else 'AwsIrLockdown' if TRIGGER.contained_by == 'aws_ir_s3_allow_only_listed_principals'
+        else 'AwsIrDenyDeletes' if TRIGGER.contained_by == 'aws_ir_s3_block_object_deletes' else 'AwsIrDenySseC' if TRIGGER.contained_by
+        == 'aws_ir_s3_block_sse_c_uploads' else None) != None }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_current_bucket_policy
+    description: Reads the current bucket policy. A bucket with no policy fails with NoSuchBucketPolicy; the error edge then
+      goes to the next step, which treats it as no policy. This is the one approved side line.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: get_bucket_policy
+      params:
+        Bucket: ${{ FN.regex_extract('^arn:aws[a-z-]*:s3:::([^/]+)$', TRIGGER.aws_resource_arn) }}
+        ExpectedBucketOwner: ${{ TRIGGER.aws_account_id }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: s3
+    depends_on:
+    - stop_if_principal_missing_give_the_principal_of_the_block
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: list_statements_without_this_deny
+    description: The current statements without the statement whose Sid is the marker of this action. An empty list when the
+      bucket has no policy, or when the read failed (the next step then stops the run).
+    action: core.transform.filter
+    args:
+      items: ${{ (FN.lookup(FN.deserialize_json(ACTIONS.read_current_bucket_policy.result.Policy), 'Statement') if ACTIONS.read_current_bucket_policy.result
+        else FN.range(0, 0)) }}
+      python_lambda: 'lambda s: s.get(''Sid'') != ''${{ (FN.concat(''AwsIrDenyPrincipal'', FN.hash_sha256(TRIGGER.aws_principal_arn))
+        if TRIGGER.contained_by == ''aws_ir_s3_block_principal_from_bucket'' && TRIGGER.aws_principal_arn else ''AwsIrLockdown''
+        if TRIGGER.contained_by == ''aws_ir_s3_allow_only_listed_principals'' else ''AwsIrDenyDeletes'' if TRIGGER.contained_by
+        == ''aws_ir_s3_block_object_deletes'' else ''AwsIrDenySseC'' if TRIGGER.contained_by == ''aws_ir_s3_block_sse_c_uploads''
+        else None) }}'''
+    depends_on:
+    - read_current_bucket_policy
+    - read_current_bucket_policy.error
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: any
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: stop_if_policy_unreadable_or_shows_masked_role_arn
+    description: 'Passes when the read returned a policy or failed with NoSuchBucketPolicy (no policy). Any other read error,
+      such as AccessDenied for a wrong account, fails the run here. It also fails when a statement that is written back contains
+      ***: Tracecat masks the value of the secret aws (the role ARN) in results, so writing it back would change the policy.
+      Edit the policy by hand then. No AWS change was made.'
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.read_current_bucket_policy.result != None || FN.regex_extract('NoSuchBucketPolicy', FN.serialize_json(ACTIONS.read_current_bucket_policy.error))
+        != None }}
+      - ${{ FN.regex_extract('[*][*][*]', FN.serialize_json(ACTIONS.list_statements_without_this_deny.result)) == None }}
+    depends_on:
+    - list_statements_without_this_deny
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: remove_deny_statement_from_bucket_policy
+    description: One write. When no other statement remains it calls delete_bucket_policy, because S3 rejects a policy with
+      no statement. Otherwise it puts the policy with every other statement, the Version and the Id kept. Without the marker
+      statement (a second undo) it writes the same statements back, or deletes a policy that does not exist, which S3 accepts.
+      Safe to run twice.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: ${{ ('delete_bucket_policy' if (FN.length(ACTIONS.list_statements_without_this_deny.result) == 0) else
+        'put_bucket_policy') }}
+      params: '${{ ({''Bucket'': FN.regex_extract(''^arn:aws[a-z-]*:s3:::([^/]+)$'', TRIGGER.aws_resource_arn), ''ExpectedBucketOwner'':
+        TRIGGER.aws_account_id} if (FN.length(ACTIONS.list_statements_without_this_deny.result) == 0) else FN.merge([{''Bucket'':
+        FN.regex_extract(''^arn:aws[a-z-]*:s3:::([^/]+)$'', TRIGGER.aws_resource_arn), ''ExpectedBucketOwner'': TRIGGER.aws_account_id},
+        {''Policy'': FN.serialize_json(FN.merge([(FN.deserialize_json(ACTIONS.read_current_bucket_policy.result.Policy) if
+        ACTIONS.read_current_bucket_policy.result else {''Version'': ''2012-10-17''}), {''Statement'': ACTIONS.list_statements_without_this_deny.result}]))}]))
+        }}'
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: s3
+    depends_on:
+    - stop_if_policy_unreadable_or_shows_masked_role_arn
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_bucket_policy_again
+    description: Waits 30 s, then reads the policy again (S3 configuration reads are eventually consistent). After a delete
+      the policy read would fail, so this step reads the bucket versioning status instead, and the next step checks the delete
+      response.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: ${{ ('get_bucket_versioning' if (FN.length(ACTIONS.list_statements_without_this_deny.result) == 0) else
+        'get_bucket_policy') }}
+      params:
+        Bucket: ${{ FN.regex_extract('^arn:aws[a-z-]*:s3:::([^/]+)$', TRIGGER.aws_resource_arn) }}
+        ExpectedBucketOwner: ${{ TRIGGER.aws_account_id }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: s3
+    depends_on:
+    - remove_deny_statement_from_bucket_policy
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 30.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_deny_statement_still_present_or_other_statements_lost
+    description: 'When statements remain: fails when the marker Sid is still in the policy or another statement is missing.
+      When none remain: fails unless S3 answered the delete with HTTP 204.'
+    action: core.require
+    args:
+      conditions:
+      - '${{ (ACTIONS.remove_deny_statement_from_bucket_policy.result.ResponseMetadata.HTTPStatusCode == 204) if (FN.length(ACTIONS.list_statements_without_this_deny.result)
+        == 0) else (FN.regex_extract(FN.concat(''"Sid": ?"'', (FN.concat(''AwsIrDenyPrincipal'', FN.hash_sha256(TRIGGER.aws_principal_arn))
+        if TRIGGER.contained_by == ''aws_ir_s3_block_principal_from_bucket'' && TRIGGER.aws_principal_arn else ''AwsIrLockdown''
+        if TRIGGER.contained_by == ''aws_ir_s3_allow_only_listed_principals'' else ''AwsIrDenyDeletes'' if TRIGGER.contained_by
+        == ''aws_ir_s3_block_object_deletes'' else ''AwsIrDenySseC'' if TRIGGER.contained_by == ''aws_ir_s3_block_sse_c_uploads''
+        else None), ''"''), FN.serialize_json(FN.deserialize_json(ACTIONS.read_bucket_policy_again.result.Policy))) == None
+        && FN.length(FN.lookup(FN.deserialize_json(ACTIONS.read_bucket_policy_again.result.Policy), ''Statement'')) == FN.length(ACTIONS.list_statements_without_this_deny.result))
+        }}'
+    depends_on:
+    - read_bucket_policy_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    sid: ${{ (FN.concat('AwsIrDenyPrincipal', FN.hash_sha256(TRIGGER.aws_principal_arn)) if TRIGGER.contained_by == 'aws_ir_s3_block_principal_from_bucket'
+      && TRIGGER.aws_principal_arn else 'AwsIrLockdown' if TRIGGER.contained_by == 'aws_ir_s3_allow_only_listed_principals'
+      else 'AwsIrDenyDeletes' if TRIGGER.contained_by == 'aws_ir_s3_block_object_deletes' else 'AwsIrDenySseC' if TRIGGER.contained_by
+      == 'aws_ir_s3_block_sse_c_uploads' else None) }}
+    after: ${{ (None if (FN.length(ACTIONS.list_statements_without_this_deny.result) == 0) else FN.deserialize_json(ACTIONS.read_bucket_policy_again.result.Policy))
+      }}
+    before: '${{ (FN.deserialize_json(ACTIONS.read_current_bucket_policy.result.Policy) if ACTIONS.read_current_bucket_policy.result
+      else {''Version'': ''2012-10-17''}) }}'

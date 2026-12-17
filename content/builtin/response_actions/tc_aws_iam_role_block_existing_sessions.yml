@@ -1,0 +1,12 @@
+version: 1
+type: response_action
+ref: tc_aws_iam_role_block_existing_sessions
+workflow_alias: tc_aws_iam_role_block_existing_sessions
+classification:
+  defend:
+  - D3-ST
+revert:
+  workflow_alias: tc_aws_iam_role_block_existing_sessions_undo
+  args:
+    aws_principal_arn: ${{ TRIGGER.aws_principal_arn }}
+    aws_region: ${{ TRIGGER.aws_region }}

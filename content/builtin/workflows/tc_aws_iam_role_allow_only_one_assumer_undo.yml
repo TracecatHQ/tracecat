@@ -1,0 +1,140 @@
+type: workflow
+version: 1
+alias: tc_aws_iam_role_allow_only_one_assumer_undo
+definition:
+  title: AWS Response — Undo IAM Role Allow Only One Assumer
+  description: 'Undo for AWS Response — IAM Role Allow Only One Assumer. Writes the trust policy saved in aws_response_state
+    back on the role and checks that the deny statements are gone. Safe to run twice. Run it as a case task: the task passes
+    the case ID and the case fields. A failed run shows the failed step on the task.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case of the run. Passed by the case task.
+        enum: null
+        optional: null
+      aws_principal_arn:
+        type: str
+        description: The IAM role ARN or an assumed-role ARN, for example arn:aws:iam::<account-id>:role/app-role. The case
+          task passes the case field aws_principal_arn.
+        enum: null
+        optional: null
+      aws_region:
+        type: str
+        description: AWS region of the API client. IAM is global. The case task passes the case field aws_region.
+        enum: null
+        optional: null
+      aws_response_state:
+        type: dict[str, Any]
+        description: 'The state that the action saved. Revert mapping: RUN.result.aws_response_state.'
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: Added by the case task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: put_saved_trust_policy_back
+    description: Writes the saved trust policy back on the role. Safe to run twice.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: update_assume_role_policy
+      params:
+        PolicyDocument: ${{ FN.serialize_json(FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('aws_ir_iam_role_allow_only_one_assumer:'
+          + FN.regex_extract('(?:assumed-role/|:role/(?:[^/]+/)*)([^/]+)', TRIGGER.aws_principal_arn))), 'before')) }}
+        RoleName: ${{ FN.regex_extract('(?:assumed-role/|:role/(?:[^/]+/)*)([^/]+)', TRIGGER.aws_principal_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: iam
+    depends_on:
+    - read_current_trust_policy
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_current_trust_policy
+    description: Reads the role, with its trust policy.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: get_role
+      params:
+        RoleName: ${{ FN.regex_extract('(?:assumed-role/|:role/(?:[^/]+/)*)([^/]+)', TRIGGER.aws_principal_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: iam
+    depends_on:
+    - stop_if_nothing_saved_for_role_run_allow_only_one_assumer_first
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_trust_policy_again
+    description: Reads the role again.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: get_role
+      params:
+        RoleName: ${{ FN.regex_extract('(?:assumed-role/|:role/(?:[^/]+/)*)([^/]+)', TRIGGER.aws_principal_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: iam
+    depends_on:
+    - put_saved_trust_policy_back
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: stop_if_nothing_saved_for_role_run_allow_only_one_assumer_first
+    description: Fails when aws_response_state has no saved trust policy for this role. Run tc_aws_iam_role_allow_only_one_assumer
+      first.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.lookup(TRIGGER.aws_response_state, ('aws_ir_iam_role_allow_only_one_assumer:' + FN.regex_extract('(?:assumed-role/|:role/(?:[^/]+/)*)([^/]+)',
+        TRIGGER.aws_principal_arn))) != None }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_trust_policy_is_still_locked_or_differs_from_saved_copy
+    description: 'Fails the run when the trust policy still has AwsIrLockRoleTrust or AwsIrLockRoleTrustFederated, or when
+      its statement count differs from the saved copy. It does not compare the whole document: AWS can return the principals
+      of a statement in a different order.'
+    action: core.require
+    args:
+      conditions:
+      - ${{ not FN.is_in('AwsIrLockRoleTrust', ACTIONS.read_trust_policy_again.result.Role.AssumeRolePolicyDocument.Statement[*].Sid)
+        }}
+      - ${{ not FN.is_in('AwsIrLockRoleTrustFederated', ACTIONS.read_trust_policy_again.result.Role.AssumeRolePolicyDocument.Statement[*].Sid)
+        }}
+      - ${{ FN.length(ACTIONS.read_trust_policy_again.result.Role.AssumeRolePolicyDocument.Statement) == FN.length(FN.lookup(FN.lookup(FN.lookup(TRIGGER.aws_response_state,
+        ('aws_ir_iam_role_allow_only_one_assumer:' + FN.regex_extract('(?:assumed-role/|:role/(?:[^/]+/)*)([^/]+)', TRIGGER.aws_principal_arn))),
+        'before'), 'Statement')) }}
+    depends_on:
+    - read_trust_policy_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    after: ${{ ACTIONS.read_trust_policy_again.result.Role.AssumeRolePolicyDocument }}
+    before: ${{ ACTIONS.read_current_trust_policy.result.Role.AssumeRolePolicyDocument }}

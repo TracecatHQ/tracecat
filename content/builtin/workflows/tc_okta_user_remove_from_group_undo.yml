@@ -1,0 +1,106 @@
+type: workflow
+version: 1
+alias: tc_okta_user_remove_from_group_undo
+definition:
+  title: Okta Response — Undo User Remove from Group
+  description: Undo for Okta Response — User Remove from Group. Adds the user back to the group saved in the aws_response_state
+    input. Okta adds a member only once, so the undo is safe to run twice.
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case. The case task passes it in.
+        enum: null
+        optional: null
+      okta_user_id:
+        type: str
+        description: The case field okta_user_id. The Okta user ID, for example 00u1abcd2EFGH3ijk4l5.
+        enum: null
+        optional: null
+      group_id:
+        type: str
+        description: The Okta group ID that the remove action used.
+        enum: null
+        optional: null
+      aws_response_state:
+        type: dict[str, any] | None
+        description: 'The state that the action saved. Revert mapping: RUN.result.aws_response_state.'
+        enum: null
+        optional: null
+        default: null
+      task_id:
+        type: str | None
+        description: Added by run_case_task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: stop_if_nothing_saved_run_the_remove_action_first
+    description: Fails when aws_response_state holds no saved entry for this user and group. The remove action saves an entry
+      only when the user was in the group.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.lookup((TRIGGER.aws_response_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), ('okta_ir_user_remove_from_group:'
+        + TRIGGER.okta_user_id + ':' + TRIGGER.group_id)) != None }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: add_user_back_to_group
+    description: Adds the user to the group. Safe to run twice.
+    action: tools.okta.add_to_group
+    args:
+      base_url: ${{ SECRETS.okta.OKTA_BASE_URL }}
+      group_id: ${{ TRIGGER.group_id }}
+      user_id: ${{ TRIGGER.okta_user_id }}
+    depends_on:
+    - stop_if_nothing_saved_run_the_remove_action_first
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_groups_of_user
+    description: Waits 2 s, then lists the groups of the user.
+    action: tools.okta.get_groups_assigned_to_user
+    args:
+      base_url: ${{ SECRETS.okta.OKTA_BASE_URL }}
+      user_id: ${{ TRIGGER.okta_user_id }}
+    depends_on:
+    - add_user_back_to_group
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 2.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_user_is_not_in_group
+    description: Fails the run when the list does not show the group.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.is_in(TRIGGER.group_id, ACTIONS.read_groups_of_user.result[*].id) }}
+    depends_on:
+    - read_groups_of_user
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    user: ${{ TRIGGER.okta_user_id }}
+    group_id: ${{ TRIGGER.group_id }}

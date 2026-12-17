@@ -1,0 +1,200 @@
+type: workflow
+version: 1
+alias: tc_crowdstrike_macos_remove_launchd_plist
+definition:
+  title: Endpoint Response — Falcon macOS Remove Launchd Plist
+  description: 'Deletes the plist file only. It does not unload the job: a running process keeps running (use the kill action).
+    The undo writes the saved file back; launchd loads it at the next login or start. Returns the plist as aws_response_state,
+    for the undo. Undo: Endpoint Response — Undo Falcon macOS Remove Launchd Plist, set as Revert. A failed run stops at the
+    failed step. D3FEND D3-FEV. If the run fails after the change, Revert is not offered: copy the result of the step save_plist_for_undo
+    from the failed run and run Endpoint Response — Undo Falcon macOS Remove Launchd Plist with it as aws_response_state.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case. The case task passes it in.
+        enum: null
+        optional: null
+      crowdstrike_aid:
+        type: str
+        description: The case field crowdstrike_aid. The Falcon host ID (AID), 32 hex characters.
+        enum: null
+        optional: null
+      plist_path:
+        type: str
+        description: 'The full path of the plist: /Library/LaunchAgents/*.plist, /Library/LaunchDaemons/*.plist or /Users/<user>/Library/LaunchAgents/*.plist.'
+        enum: null
+        optional: null
+      aws_response_state:
+        type: dict[str, any] | None
+        description: Optional. An earlier aws_response_state to keep. The run returns it with this run's entry added, as aws_response_state.
+        enum: null
+        optional: null
+        default: null
+      task_id:
+        type: str | None
+        description: Added by run_case_task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: open_rtr_session_on_host
+    description: Opens a Real Time Response session on the host. Does not queue for an offline host.
+    action: tools.crowdstrike.start_rtr_batch_session
+    args:
+      host_ids:
+      - ${{ TRIGGER.crowdstrike_aid }}
+      queue_offline: false
+      timeout: 60
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_plist
+    description: Reads the plist and prints its content as base64 with its SHA-256. Refuses a path outside the allowed folders,
+      a link, or a file over 64 KB.
+    action: tools.crowdstrike.run_rtr_batch_admin_command
+    args:
+      base_command: runscript
+      batch_id: ${{ ACTIONS.open_rtr_session_on_host.result.body.batch_id }}
+      command_string: 'runscript -Raw=```T=$(echo ''${{ FN.to_base64(TRIGGER.plist_path) }}'' | /usr/bin/base64 -D)
+
+        if [ "$(uname)" != Darwin ]; then echo "TRACECAT_APPLY refused not_macos ;"; echo "TRACECAT_BEFORE refused ;"; echo
+        "TRACECAT_AFTER refused ;"; exit 0; fi
+
+        echo "$T" | grep -Eq ''^(/Library/LaunchAgents|/Library/LaunchDaemons|/Users/[A-Za-z0-9._-]+/Library/LaunchAgents)/[A-Za-z0-9._-]+[.]plist$''
+        || { echo "TRACECAT_BEFORE refused ;"; echo "TRACECAT_APPLY refused bad_path ;"; exit 0; }
+
+        if [ -L "$T" ]; then echo "TRACECAT_BEFORE refused ;"; echo "TRACECAT_APPLY refused not_regular_file ;"
+
+        elif [ ! -e "$T" ]; then echo "TRACECAT_BEFORE absent ;"
+
+        elif [ ! -f "$T" ]; then echo "TRACECAT_BEFORE refused ;"; echo "TRACECAT_APPLY refused not_regular_file ;"
+
+        elif [ "$(stat -f %z "$T")" -gt 65536 ]; then echo "TRACECAT_BEFORE refused ;"; echo "TRACECAT_APPLY refused too_large
+        ;"
+
+        else echo "TRACECAT_BEFORE present ;"; echo "TRACECAT_SHA256 $(shasum -a 256 "$T" | cut -d" " -f1) ;"; echo "TRACECAT_MODE
+        $(stat -f %Lp "$T") ;"; echo "TRACECAT_OWNER $(stat -f %u:%g "$T") ;"; echo "TRACECAT_CONTENT $(/usr/bin/base64 -i
+        "$T" | tr -d "\n") ;"; fi``` -Timeout=60'
+      timeout: 90
+    depends_on:
+    - open_rtr_session_on_host
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: save_plist_for_undo
+    description: Builds the state that the undo needs. The run returns it as aws_response_state. When it is already gone (a
+      second run), keeps the saved entry. Keeps the other entries.
+    action: core.transform.reshape
+    args:
+      value: ${{ FN.merge([(TRIGGER.aws_response_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), (FN.zip_map([('crowdstrike_ir_macos_remove_launchd_plist:'
+        + TRIGGER.crowdstrike_aid + ':' + TRIGGER.plist_path)], [FN.zip_map(['before', 'time'], [FN.zip_map(['sha256', 'mode',
+        'owner', 'content'], [FN.regex_extract('TRACECAT_SHA256 ([0-9a-f]{64})', (FN.lookup(FN.lookup(ACTIONS.read_plist.result.body.combined.resources,
+        TRIGGER.crowdstrike_aid), 'stdout') || '')), FN.regex_extract('TRACECAT_MODE ([0-7]{3,4})', (FN.lookup(FN.lookup(ACTIONS.read_plist.result.body.combined.resources,
+        TRIGGER.crowdstrike_aid), 'stdout') || '')), FN.regex_extract('TRACECAT_OWNER ([0-9]+:[0-9]+)', (FN.lookup(FN.lookup(ACTIONS.read_plist.result.body.combined.resources,
+        TRIGGER.crowdstrike_aid), 'stdout') || '')), FN.regex_extract('TRACECAT_CONTENT ([A-Za-z0-9+/=]+)', (FN.lookup(FN.lookup(ACTIONS.read_plist.result.body.combined.resources,
+        TRIGGER.crowdstrike_aid), 'stdout') || ''))]), FN.to_isoformat(FN.utcnow())])]) if FN.regex_extract('TRACECAT_BEFORE
+        ([a-z_]+)', (FN.lookup(FN.lookup(ACTIONS.read_plist.result.body.combined.resources, TRIGGER.crowdstrike_aid), 'stdout')
+        || '')) == 'present' else FN.zip_map(FN.range(0, 0), FN.range(0, 0)))]) }}
+    depends_on:
+    - read_plist
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: delete_plist
+    description: Deletes the plist. Skips it when it is already gone.
+    action: tools.crowdstrike.run_rtr_batch_admin_command
+    args:
+      base_command: runscript
+      batch_id: ${{ ACTIONS.open_rtr_session_on_host.result.body.batch_id }}
+      command_string: 'runscript -Raw=```T=$(echo ''${{ FN.to_base64(TRIGGER.plist_path) }}'' | /usr/bin/base64 -D)
+
+        if [ "$(uname)" != Darwin ]; then echo "TRACECAT_APPLY refused not_macos ;"; echo "TRACECAT_BEFORE refused ;"; echo
+        "TRACECAT_AFTER refused ;"; exit 0; fi
+
+        echo "$T" | grep -Eq ''^(/Library/LaunchAgents|/Library/LaunchDaemons|/Users/[A-Za-z0-9._-]+/Library/LaunchAgents)/[A-Za-z0-9._-]+[.]plist$''
+        || { echo "TRACECAT_BEFORE refused ;"; echo "TRACECAT_APPLY refused bad_path ;"; exit 0; }
+
+        if [ -L "$T" ] || { [ -e "$T" ] && [ ! -f "$T" ]; }; then echo "TRACECAT_APPLY refused not_regular_file ;"
+
+        elif [ ! -e "$T" ]; then echo "TRACECAT_APPLY skipped ;"
+
+        elif [ "$(stat -f %z "$T")" -gt 65536 ]; then echo "TRACECAT_APPLY refused too_large ;"
+
+        else rm -f -- "$T" && echo "TRACECAT_APPLY deleted ;" || echo "TRACECAT_APPLY failed ;"; fi``` -Timeout=60'
+      timeout: 90
+    depends_on:
+    - save_plist_for_undo
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_plist_again
+    description: Checks whether the plist still exists.
+    action: tools.crowdstrike.run_rtr_batch_admin_command
+    args:
+      base_command: runscript
+      batch_id: ${{ ACTIONS.open_rtr_session_on_host.result.body.batch_id }}
+      command_string: 'runscript -Raw=```T=$(echo ''${{ FN.to_base64(TRIGGER.plist_path) }}'' | /usr/bin/base64 -D)
+
+        if [ "$(uname)" != Darwin ]; then echo "TRACECAT_APPLY refused not_macos ;"; echo "TRACECAT_BEFORE refused ;"; echo
+        "TRACECAT_AFTER refused ;"; exit 0; fi
+
+        if [ -e "$T" ] || [ -L "$T" ]; then echo "TRACECAT_AFTER present ;"; echo "TRACECAT_SHA256 $(shasum -a 256 "$T" |
+        cut -d" " -f1) ;"; else echo "TRACECAT_AFTER absent ;"; fi``` -Timeout=60'
+      timeout: 90
+    depends_on:
+    - delete_plist
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_change_was_refused_or_plist_still_exists
+    description: Fails when the change was refused, the host did not answer, or the plist still exists.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.regex_extract('TRACECAT_APPLY ([a-z_]+)', (FN.lookup(FN.lookup(ACTIONS.delete_plist.result.body.combined.resources,
+        TRIGGER.crowdstrike_aid), 'stdout') || '')) != 'refused' && FN.regex_extract('TRACECAT_AFTER ([a-z_]+)', (FN.lookup(FN.lookup(ACTIONS.read_plist_again.result.body.combined.resources,
+        TRIGGER.crowdstrike_aid), 'stdout') || '')) == 'absent' }}
+    depends_on:
+    - read_plist_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    host: ${{ TRIGGER.crowdstrike_aid }}
+    after: ${{ FN.lookup(FN.lookup(ACTIONS.read_plist_again.result.body.combined.resources, TRIGGER.crowdstrike_aid), 'stdout')
+      }}
+    before: ${{ FN.lookup(FN.lookup(ACTIONS.read_plist.result.body.combined.resources, TRIGGER.crowdstrike_aid), 'stdout')
+      }}
+    change: ${{ FN.lookup(FN.lookup(ACTIONS.delete_plist.result.body.combined.resources, TRIGGER.crowdstrike_aid), 'stdout')
+      }}
+    aws_response_state: ${{ ACTIONS.save_plist_for_undo.result }}

@@ -1,0 +1,7 @@
+version: 1
+type: response_action
+ref: tc_okta_api_token_revoke
+workflow_alias: tc_okta_api_token_revoke
+classification:
+  defend:
+  - D3-CR

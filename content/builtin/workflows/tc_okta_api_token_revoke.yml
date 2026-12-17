@@ -1,0 +1,110 @@
+type: workflow
+version: 1
+alias: tc_okta_api_token_revoke
+definition:
+  title: Okta Response — API Token Revoke
+  description: 'Revoke one Okta admin API token (okta_api_token_id), for example a token that leaked. Every call with that
+    token fails from then on. One-shot: there is no undo; a revoked token cannot come back. The run result keeps the token
+    metadata (name, owner, created); Okta never returns the token value. Do not pass the token that the Tracecat secret okta
+    uses: the run would revoke it and every Okta action would stop. A failed run stops at the failed step. D3FEND D3-CR.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case. The case task passes it in.
+        enum: null
+        optional: null
+      okta_api_token_id:
+        type: str
+        description: The Okta API token ID, for example 00T1abcd2EFGH3ijk4l5. Admin Console > Security > API > Tokens, or
+          the System Log event system.api_token.create, shows it.
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: Added by run_case_task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: read_api_token
+    description: Reads the token metadata. HTTP 404 means the token is gone and does not fail the step. Uses HTTP because
+      the Okta SDK action fails on 404.
+    action: core.http_request
+    args:
+      headers:
+        Accept: application/json
+        Authorization: SSWS ${{ SECRETS.okta.OKTA_API_TOKEN }}
+      ignore_status_codes:
+      - 404
+      method: GET
+      url: ${{ SECRETS.okta.OKTA_BASE_URL }}/api/v1/api-tokens/${{ TRIGGER.okta_api_token_id }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: revoke_api_token
+    description: Revokes the token. Runs once when the token exists, else not at all, so a second run makes no Okta call.
+    action: tools.okta_sdk.call_method
+    args:
+      method_name: revoke_api_token
+      params:
+        api_token_id: ${{ var.token_id }}
+    depends_on:
+    - read_api_token
+    for_each: ${{ for var.token_id in ([TRIGGER.okta_api_token_id] if ACTIONS.read_api_token.result.status_code == 200 else
+      FN.range(0, 0)) }}
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_api_token_again
+    description: Waits 2 s, then reads the token again.
+    action: core.http_request
+    args:
+      headers:
+        Accept: application/json
+        Authorization: SSWS ${{ SECRETS.okta.OKTA_API_TOKEN }}
+      ignore_status_codes:
+      - 404
+      method: GET
+      url: ${{ SECRETS.okta.OKTA_BASE_URL }}/api/v1/api-tokens/${{ TRIGGER.okta_api_token_id }}
+    depends_on:
+    - revoke_api_token
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 2.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_token_still_exists
+    description: Fails the run when Okta still returns the token.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.read_api_token_again.result.status_code == 404 }}
+    depends_on:
+    - read_api_token_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    before: ${{ ACTIONS.read_api_token.result.data if ACTIONS.read_api_token.result.status_code == 200 else None }}
+    api_token_id: ${{ TRIGGER.okta_api_token_id }}
+    after_status_code: ${{ ACTIONS.read_api_token_again.result.status_code }}

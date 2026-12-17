@@ -1,0 +1,200 @@
+type: workflow
+version: 1
+alias: tc_aws_agentcore_stop_code_interpreter_and_browser_sessions
+definition:
+  title: AWS Response — AgentCore Stop Code Interpreter and Browser Sessions
+  description: 'Stop the READY sessions of an AgentCore code interpreter, a browser, or both. Stops the listed session IDs,
+    or every READY session when no ID is given. One-shot: there is no undo. TEMPORARY: one page only (100 sessions for each
+    identifier). Run it as a case task: the task passes the case ID and the case fields. A failed run shows the failed step
+    on the task. D3FEND D3-ST.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case of the run. Passed by the case task.
+        enum: null
+        optional: null
+      aws_region:
+        type: str
+        description: AWS region of the API calls. The case task passes the case field aws_region.
+        enum: null
+        optional: null
+      code_interpreter_identifier:
+        type: str | None
+        description: Optional. The code interpreter ID, for example aws.codeinterpreter.v1 or a custom ID. Give this, browser_identifier,
+          or both.
+        enum: null
+        optional: null
+        default: null
+      browser_identifier:
+        type: str | None
+        description: Optional. The browser ID, for example aws.browser.v1 or a custom ID. Give this, code_interpreter_identifier,
+          or both.
+        enum: null
+        optional: null
+        default: null
+      session_ids:
+        type: list[str] | None
+        description: Optional. The session IDs to stop. Each one must be READY on a given identifier. Empty stops every READY
+          session of the given identifiers.
+        enum: null
+        optional: null
+        default: null
+      task_id:
+        type: str | None
+        description: Added by the case task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: stop_if_no_code_interpreter_or_browser_given
+    description: Fails the run when the task input gives no code interpreter and no browser identifier.
+    action: core.require
+    args:
+      conditions:
+      - ${{ (TRIGGER.code_interpreter_identifier || TRIGGER.browser_identifier) != None }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: choose_sandboxes_to_check
+    description: 'Makes one entry for each identifier in the task input: the code interpreter, the browser, or both. The list
+      steps run once for each entry.'
+    action: core.transform.reshape
+    args:
+      value: '${{ FN.flatten([([{''kind'': ''code interpreter'', ''identifier'': TRIGGER.code_interpreter_identifier, ''key'':
+        ''codeInterpreterIdentifier'', ''list'': ''list_code_interpreter_sessions''}] if TRIGGER.code_interpreter_identifier
+        else FN.range(0, 0)), ([{''kind'': ''browser'', ''identifier'': TRIGGER.browser_identifier, ''key'': ''browserIdentifier'',
+        ''list'': ''list_browser_sessions''}] if TRIGGER.browser_identifier else FN.range(0, 0))]) }}'
+    depends_on:
+    - stop_if_no_code_interpreter_or_browser_given
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: list_ready_sessions
+    description: 'Lists the READY sessions of each given identifier. TEMPORARY: one page of 100 for each identifier.'
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: ${{ var.side.list }}
+      params: ${{ FN.zip_map([var.side.key, 'status', 'maxResults'], [var.side.identifier, 'READY', 100]) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: bedrock-agentcore
+    depends_on:
+    - choose_sandboxes_to_check
+    for_each: ${{ for var.side in ACTIONS.choose_sandboxes_to_check.result }}
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: pick_sessions_to_stop
+    description: Every READY session, or only the READY sessions in session_ids. The list can be empty.
+    action: core.transform.filter
+    args:
+      items: ${{ FN.flatten(ACTIONS.list_ready_sessions.result[*].items) }}
+      python_lambda: 'lambda s: s.get(''status'') == ''READY'' and (len(${{ FN.serialize_json(TRIGGER.session_ids if TRIGGER.session_ids
+        else FN.range(0, 0)) }}) == 0 or s.get(''sessionId'') in ${{ FN.serialize_json(TRIGGER.session_ids if TRIGGER.session_ids
+        else FN.range(0, 0)) }})'
+    depends_on:
+    - list_ready_sessions
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: stop_if_a_given_session_is_not_ready
+    description: Fails the run when a session ID in session_ids is not READY on a given identifier. A second run with the
+      same session_ids stops here. With no session_ids, this step always passes.
+    action: core.require
+    args:
+      conditions:
+      - ${{ (FN.length(ACTIONS.pick_sessions_to_stop.result) == FN.length(FN.unique(TRIGGER.session_ids))) if TRIGGER.session_ids
+        else True }}
+    depends_on:
+    - pick_sessions_to_stop
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: stop_sessions
+    description: Stops each picked session. With no picked session, it does nothing. The method and the identifier key come
+      from the session summary. This cannot be undone.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: ${{ 'stop_code_interpreter_session' if FN.lookup(var.s, 'codeInterpreterIdentifier') else 'stop_browser_session'
+        }}
+      params: '${{ {''codeInterpreterIdentifier'': FN.lookup(var.s, ''codeInterpreterIdentifier''), ''sessionId'': var.s.sessionId}
+        if FN.lookup(var.s, ''codeInterpreterIdentifier'') else {''browserIdentifier'': FN.lookup(var.s, ''browserIdentifier''),
+        ''sessionId'': var.s.sessionId} }}'
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: bedrock-agentcore
+    depends_on:
+    - stop_if_a_given_session_is_not_ready
+    for_each: ${{ for var.s in ACTIONS.pick_sessions_to_stop.result }}
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: list_ready_sessions_again
+    description: Waits 5 s, then lists the READY sessions of each given identifier again.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: ${{ var.side.list }}
+      params: ${{ FN.zip_map([var.side.key, 'status', 'maxResults'], [var.side.identifier, 'READY', 100]) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: bedrock-agentcore
+    depends_on:
+    - stop_sessions
+    for_each: ${{ for var.side in ACTIONS.choose_sandboxes_to_check.result }}
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 5.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_a_stopped_session_is_still_ready
+    description: Fails the run when a stopped session is still READY. The two ID lists have no common ID when the count of
+      the joined unique list is the sum of the two counts.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.length(FN.unique(FN.flatten([(ACTIONS.pick_sessions_to_stop.result[*].sessionId if FN.length(ACTIONS.pick_sessions_to_stop.result)
+        > 0 else FN.range(0, 0)), (ACTIONS.list_ready_sessions_again.result[*].items[*].sessionId if FN.flatten(ACTIONS.list_ready_sessions_again.result[*].items)
+        else FN.range(0, 0))]))) == FN.length(FN.unique((ACTIONS.pick_sessions_to_stop.result[*].sessionId if FN.length(ACTIONS.pick_sessions_to_stop.result)
+        > 0 else FN.range(0, 0)))) + FN.length(FN.unique((ACTIONS.list_ready_sessions_again.result[*].items[*].sessionId if
+        FN.flatten(ACTIONS.list_ready_sessions_again.result[*].items) else FN.range(0, 0)))) }}
+    depends_on:
+    - list_ready_sessions_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    status: ${{ 'no change' if FN.length(ACTIONS.pick_sessions_to_stop.result) == 0 else 'stopped' }}
+    stopped: ${{ ACTIONS.pick_sessions_to_stop.result }}

@@ -1,0 +1,13 @@
+version: 1
+type: response_action
+ref: tc_github_repo_make_private
+workflow_alias: tc_github_repo_make_private
+classification:
+  defend:
+  - D3-RFAM
+revert:
+  workflow_alias: tc_github_repo_make_private_undo
+  args:
+    github_org: ${{ TRIGGER.github_org }}
+    github_repo: ${{ TRIGGER.github_repo }}
+    aws_response_state: ${{ RUN.result.aws_response_state }}

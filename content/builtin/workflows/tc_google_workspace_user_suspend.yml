@@ -1,0 +1,122 @@
+type: workflow
+version: 1
+alias: tc_google_workspace_user_suspend
+definition:
+  title: Google Workspace Response — User Suspend
+  description: 'Suspend one Google Workspace user. Returns the suspended flag as aws_response_state, for the undo. Undo: Google
+    Workspace Response — Undo User Suspend, set as Revert. A failed run stops at the failed step. D3FEND D3-AL. If the run
+    fails after the change, Revert is not offered: copy the result of the step save_user_suspension_for_undo from the failed
+    run and run Google Workspace Response — Undo User Suspend with it as aws_response_state.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case. The case task passes it in.
+        enum: null
+        optional: null
+      user_email:
+        type: str
+        description: The case field gws_user_email. Use the primary email address.
+        enum: null
+        optional: null
+      aws_response_state:
+        type: dict[str, any] | None
+        description: Optional. An earlier aws_response_state to keep. The run returns it with this run's entry added, as aws_response_state.
+        enum: null
+        optional: null
+        default: null
+      task_id:
+        type: str | None
+        description: Added by run_case_task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: read_user_suspension
+    description: Reads the user. Google fails the call when the user does not exist.
+    action: tools.google_directory.get_user
+    args:
+      user_key: ${{ TRIGGER.user_email }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: save_user_suspension_for_undo
+    description: Builds the state that the undo needs. The run returns it as aws_response_state. Saves no entry when the target
+      is already in the changed state, so the undo of that run stops and changes nothing.
+    action: core.transform.reshape
+    args:
+      value: '${{ FN.merge([TRIGGER.aws_response_state, FN.zip_map([(''gws_ir_user_suspend:'' + ACTIONS.read_user_suspension.result.primaryEmail)],
+        [(FN.lookup(TRIGGER.aws_response_state, (''gws_ir_user_suspend:'' + ACTIONS.read_user_suspension.result.primaryEmail))
+        if (ACTIONS.read_user_suspension.result.suspended == True) else {''before'': {''suspended'': ACTIONS.read_user_suspension.result.suspended},
+        ''time'': FN.to_isoformat(FN.utcnow())})])]) if TRIGGER.aws_response_state else FN.zip_map([(''gws_ir_user_suspend:''
+        + ACTIONS.read_user_suspension.result.primaryEmail)], [(None if ACTIONS.read_user_suspension.result.suspended == True
+        else {''before'': {''suspended'': ACTIONS.read_user_suspension.result.suspended}, ''time'': FN.to_isoformat(FN.utcnow())})])
+        }}'
+    depends_on:
+    - read_user_suspension
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: suspend_the_user
+    description: Sets suspended to true. Running it twice does no harm.
+    action: tools.google_directory.patch_user
+    args:
+      body:
+        suspended: true
+      user_key: ${{ ACTIONS.read_user_suspension.result.primaryEmail }}
+    depends_on:
+    - save_user_suspension_for_undo
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_user_suspension_again
+    description: Waits 5 s, then reads the user again.
+    action: tools.google_directory.get_user
+    args:
+      user_key: ${{ ACTIONS.read_user_suspension.result.primaryEmail }}
+    depends_on:
+    - suspend_the_user
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 5.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_user_is_not_suspended
+    description: Fails the run when the second read does not show suspended true.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.read_user_suspension_again.result.suspended == True }}
+    depends_on:
+    - read_user_suspension_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    user: ${{ ACTIONS.read_user_suspension.result.primaryEmail }}
+    after: ${{ ACTIONS.read_user_suspension_again.result.suspended }}
+    before: ${{ ACTIONS.read_user_suspension.result.suspended }}
+    aws_response_state: ${{ ACTIONS.save_user_suspension_for_undo.result }}

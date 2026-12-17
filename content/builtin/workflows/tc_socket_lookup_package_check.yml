@@ -1,0 +1,71 @@
+type: workflow
+version: 1
+alias: tc_socket_lookup_package_check
+definition:
+  title: Socket Lookup — Package Check
+  description: Lookup only. Changes nothing. Look up one open source package version (package_purl, for example pkg:npm/lodash@4.17.21)
+    in Socket. Returns the Socket alerts for it, such as malware, install scripts, typosquatting or a known CVE, each with
+    its severity and the action that your Socket policy sets. Read only. The run fails when Socket returns an error, does
+    not know the package version, or has not scanned it yet. Uses the variable socket.org_slug.
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        description: The case. The case task passes it in. Not used by a step.
+        enum: null
+        optional: null
+        default: null
+      package_purl:
+        type: str
+        description: The package URL (purl) with a version, for example pkg:npm/lodash@4.17.21 or pkg:pypi/requests@2.32.3.
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: Added by run_case_task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: check_the_lookup_worked
+    description: Fails the run when Socket returns an error, a purlError (package not found or not scanned yet), or no package.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.look_up_package.result.status_code == 200 }}
+      - ${{ FN.length(FN.split(ACTIONS.look_up_package.result.data, '"_type":"purlError"')) == 1 }}
+      - ${{ FN.length(FN.split(ACTIONS.look_up_package.result.data, '"name":')) > 1 }}
+    depends_on:
+    - look_up_package
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: look_up_package
+    description: Fetches the Socket alerts for the package version (compact metadata).
+    action: tools.socket.fetch_packages_by_purl
+    args:
+      alerts: true
+      compact: true
+      components:
+      - purl: ${{ TRIGGER.package_purl }}
+      org_slug: ${{ VARS.socket.org_slug }}
+      purlErrors: true
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    package: ${{ FN.deserialize_json(ACTIONS.look_up_package.result.data) }}
+    package_purl: ${{ TRIGGER.package_purl }}

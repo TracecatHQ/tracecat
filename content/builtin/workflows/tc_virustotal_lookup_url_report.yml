@@ -1,0 +1,67 @@
+type: workflow
+version: 1
+alias: tc_virustotal_lookup_url_report
+definition:
+  title: VirusTotal Lookup — URL Report
+  description: 'Lookup only. Changes nothing. Look up one URL (url) in VirusTotal and return the last report: the engine verdict
+    counts, the community reputation, the final URL after redirects and the page title. Read only: it makes no change, does
+    not submit the URL for a new scan, and writes nothing to the case. A URL that VirusTotal has never scanned fails the run.
+    A failed run stops at the failed step.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case. The case task passes it in.
+        enum: null
+        optional: null
+      url:
+        type: str
+        description: The full URL to look up, with the scheme, for example https://example.com/.
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: Added by run_case_task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: look_up_url
+    description: Gets the last VirusTotal report for the URL.
+    action: tools.virustotal.lookup_url
+    args:
+      url: ${{ TRIGGER.url }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: check_the_lookup_worked
+    description: Fails the run when VirusTotal returns no report with verdict counts.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.look_up_url.result.data.attributes.last_analysis_stats != None }}
+    depends_on:
+    - look_up_url
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    url: ${{ TRIGGER.url }}
+    title: ${{ ACTIONS.look_up_url.result.data.attributes.title }}
+    report_url: https://www.virustotal.com/gui/url/${{ ACTIONS.look_up_url.result.data.id }}
+    reputation: ${{ ACTIONS.look_up_url.result.data.attributes.reputation }}
+    last_final_url: ${{ ACTIONS.look_up_url.result.data.attributes.last_final_url }}
+    last_analysis_stats: ${{ ACTIONS.look_up_url.result.data.attributes.last_analysis_stats }}

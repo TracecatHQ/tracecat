@@ -1,0 +1,14 @@
+version: 1
+type: response_action
+ref: tc_aws_s3_block_public_access
+workflow_alias: tc_aws_s3_block_public_access
+classification:
+  defend:
+  - D3-RFAM
+revert:
+  workflow_alias: tc_aws_s3_block_public_access_undo
+  args:
+    aws_resource_arn: ${{ TRIGGER.aws_resource_arn }}
+    aws_region: ${{ TRIGGER.aws_region }}
+    aws_account_id: ${{ TRIGGER.aws_account_id }}
+    aws_response_state: ${{ RUN.result.aws_response_state }}

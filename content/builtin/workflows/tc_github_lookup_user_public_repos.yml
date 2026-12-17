@@ -1,0 +1,77 @@
+type: workflow
+version: 1
+alias: tc_github_lookup_user_public_repos
+definition:
+  title: GitHub Lookup — User Public Repos
+  description: 'Lookup only. Changes nothing. Look up the public repositories that one GitHub user (github_login) owns in
+    the personal account, newest push first, up to 100: the full name, the fork flag, the created time and the last push time.
+    Use it to check for code copied out of the organization. Private repositories of the user do not show. Read only: it makes
+    no change and writes nothing to the case. A failed run stops at the failed step.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case. The case task passes it in.
+        enum: null
+        optional: null
+      github_login:
+        type: str
+        description: The case field github_login. The GitHub user login, for example octocat.
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: Added by run_case_task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: check_the_lookup_worked
+    description: Fails the run when GitHub returns no repository list.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.look_up_repositories.result.status_code == 200 }}
+      - ${{ ACTIONS.look_up_repositories.result.data != None }}
+    depends_on:
+    - look_up_repositories
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: look_up_repositories
+    description: Lists the public repositories that the user owns, newest push first. Uses HTTP because tools.github has no
+      action for the repositories of a user, and repository search with the GitHub App token fails with 422 for a personal
+      account.
+    action: core.http_request
+    args:
+      headers:
+        Accept: application/vnd.github+json
+        Authorization: Bearer ${{ SECRETS.github_app_oauth.GITHUB_APP_SERVICE_TOKEN }}
+        X-GitHub-Api-Version: '2022-11-28'
+      method: GET
+      params:
+        direction: desc
+        per_page: 100
+        sort: pushed
+        type: owner
+      url: https://api.github.com/users/${{ TRIGGER.github_login }}/repos
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    github_login: ${{ TRIGGER.github_login }}
+    repositories: ${{ ACTIONS.look_up_repositories.result.data }}
+    repository_count: ${{ FN.length(ACTIONS.look_up_repositories.result.data) }}

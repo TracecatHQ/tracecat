@@ -1,0 +1,153 @@
+type: workflow
+version: 1
+alias: tc_aws_ec2_remove_from_load_balancers_undo
+definition:
+  title: AWS Response — Undo EC2 Remove from Load Balancers
+  description: 'Undo for AWS Response — EC2 Remove from Load Balancers. Registers the instance again in each target group
+    and port saved in aws_response_state, and checks it. Safe to run twice. Run it as a case task: the task passes the case
+    ID and the case fields. A failed run shows the failed step on the task.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case of the run. Passed by the case task.
+        enum: null
+        optional: null
+      aws_resource_arn:
+        type: str
+        description: The EC2 instance ARN, for example arn:aws:ec2:us-east-2:<account-id>:instance/i-0123456789abcdef0. The
+          case task passes the case field aws_resource_arn.
+        enum: null
+        optional: null
+      aws_region:
+        type: str
+        description: AWS region of the resource. The case task passes the case field aws_region.
+        enum: null
+        optional: null
+      aws_response_state:
+        type: dict[str, Any]
+        description: 'The state that the action saved. Revert mapping: RUN.result.aws_response_state.'
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: Added by the case task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: stop_if_nothing_saved_run_remove_from_load_balancers_first
+    description: Fails when aws_response_state has no entry for this instance. Run tc_aws_ec2_remove_from_load_balancers first.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.lookup(TRIGGER.aws_response_state, ('aws_ir_ec2_remove_from_load_balancers:' + FN.regex_extract('instance/(i-[0-9a-f]+)',
+        TRIGGER.aws_resource_arn))) != None }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: for_each_saved_registration
+    description: One stream for each saved target group and port.
+    action: core.transform.scatter
+    args:
+      collection: ${{ FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('aws_ir_ec2_remove_from_load_balancers:' + FN.regex_extract('instance/(i-[0-9a-f]+)',
+        TRIGGER.aws_resource_arn))), 'before') }}
+    depends_on:
+    - stop_if_nothing_saved_run_remove_from_load_balancers_first
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: register_instance_in_target_group
+    description: Registers the instance at the saved port. Safe to run twice.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: register_targets
+      params:
+        TargetGroupArn: ${{ ACTIONS.for_each_saved_registration.result.target_group_arn }}
+        Targets:
+        - Id: ${{ FN.regex_extract('instance/(i-[0-9a-f]+)', TRIGGER.aws_resource_arn) }}
+          Port: ${{ ACTIONS.for_each_saved_registration.result.port }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: elbv2
+    depends_on:
+    - for_each_saved_registration
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_target_health_after_register
+    description: Reads the target again.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: describe_target_health
+      params:
+        TargetGroupArn: ${{ ACTIONS.for_each_saved_registration.result.target_group_arn }}
+        Targets:
+        - Id: ${{ FN.regex_extract('instance/(i-[0-9a-f]+)', TRIGGER.aws_resource_arn) }}
+          Port: ${{ ACTIONS.for_each_saved_registration.result.port }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: elbv2
+    depends_on:
+    - register_instance_in_target_group
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: collect_target_states
+    description: Closes the streams. True for each target that is registered and not draining. unused with Target.NotInUse
+      counts as registered.
+    action: core.transform.gather
+    args:
+      drop_nulls: true
+      error_strategy: raise
+      items: ${{ (ACTIONS.read_target_health_after_register.result.TargetHealthDescriptions[0].TargetHealth.State != 'draining'
+        && FN.lookup(ACTIONS.read_target_health_after_register.result.TargetHealthDescriptions[0].TargetHealth, 'Reason')
+        != 'Target.NotRegistered') }}
+    depends_on:
+    - read_target_health_after_register
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_instance_not_registered
+    description: Fails when a saved target is not registered again.
+    action: core.require
+    args:
+      conditions:
+      - ${{ (FN.is_in(False, ACTIONS.collect_target_states.result) == False) if ACTIONS.collect_target_states.result else
+        True }}
+    depends_on:
+    - collect_target_states
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    after: ${{ ACTIONS.collect_target_states.result }}
+    saved: ${{ FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('aws_ir_ec2_remove_from_load_balancers:' + FN.regex_extract('instance/(i-[0-9a-f]+)',
+      TRIGGER.aws_resource_arn))), 'before') }}

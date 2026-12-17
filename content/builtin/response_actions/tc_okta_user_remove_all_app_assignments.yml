@@ -1,0 +1,12 @@
+version: 1
+type: response_action
+ref: tc_okta_user_remove_all_app_assignments
+workflow_alias: tc_okta_user_remove_all_app_assignments
+classification:
+  defend:
+  - D3-UAP
+revert:
+  workflow_alias: tc_okta_user_remove_all_app_assignments_undo
+  args:
+    okta_user_id: ${{ TRIGGER.okta_user_id }}
+    aws_response_state: ${{ RUN.result.aws_response_state }}

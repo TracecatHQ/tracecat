@@ -1,0 +1,67 @@
+type: workflow
+version: 1
+alias: tc_urlscan_lookup_domain_past_scans
+definition:
+  title: urlscan.io Lookup — Domain Past Scans
+  description: 'Lookup only. Changes nothing. Search urlscan.io for past scans of one domain (domain). Read only: it does
+    not submit a scan, so the site sees nothing. Returns up to 20 of the newest scans that your urlscan key can see. The run
+    fails when urlscan returns an error. No past scans is a valid answer, not a failure.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        description: The case. The case task passes it in. Not used by a step.
+        enum: null
+        optional: null
+        default: null
+      domain:
+        type: str
+        description: The domain, for example example.com.
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: Added by run_case_task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: look_up_domain_scans
+    description: Searches urlscan for past scans of the domain.
+    action: tools.urlscan.search_scans
+    args:
+      query: page.domain:"${{ TRIGGER.domain }}"
+      size: 20
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: check_the_lookup_worked
+    description: Fails the run when urlscan returns an error or no results list. An empty list passes.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.look_up_domain_scans.result.status_code == 200 }}
+      - ${{ ACTIONS.look_up_domain_scans.result.data.results != None }}
+    depends_on:
+    - look_up_domain_scans
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    scans: ${{ ACTIONS.look_up_domain_scans.result.data.results }}
+    total: ${{ ACTIONS.look_up_domain_scans.result.data.total }}
+    domain: ${{ TRIGGER.domain }}
+    has_more: ${{ ACTIONS.look_up_domain_scans.result.data.has_more }}

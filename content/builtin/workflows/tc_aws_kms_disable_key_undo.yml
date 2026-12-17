@@ -1,0 +1,130 @@
+type: workflow
+version: 1
+alias: tc_aws_kms_disable_key_undo
+definition:
+  title: AWS Response — Undo KMS Disable Key
+  description: 'Undo for AWS Response — KMS Disable Key. Enables the key when aws_response_state saved the state Enabled for
+    it, and checks it. A key that was already Disabled before the disable run stays Disabled. Run it as a case task: the task
+    passes the case ID and the case fields. A failed run shows the failed step on the task.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case of the run. Passed by the case task.
+        enum: null
+        optional: null
+      aws_resource_arn:
+        type: str
+        description: The KMS key ARN, for example arn:aws:kms:us-east-2:<account-id>:key/1234abcd-12ab-34cd-56ef-1234567890ab.
+          The case task passes the case field aws_resource_arn.
+        enum: null
+        optional: null
+      aws_region:
+        type: str
+        description: AWS region of the target. The case task passes the case field aws_region.
+        enum: null
+        optional: null
+      aws_response_state:
+        type: dict[str, Any]
+        description: 'The state that the action saved. Revert mapping: RUN.result.aws_response_state.'
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: Added by the case task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: stop_if_no_saved_enabled_state_run_disable_key_first
+    description: Fails with no write when aws_response_state has no entry for this key, or when the key was not Enabled before
+      the disable run. Run tc_aws_kms_disable_key first.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.lookup((FN.lookup(TRIGGER.aws_response_state, ('aws_ir_kms_disable_key:' + FN.regex_extract(':key/([^/]+)$',
+        TRIGGER.aws_resource_arn))) || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), 'before') == 'Enabled' }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_key_state
+    description: Reads the key state.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: describe_key
+      params:
+        KeyId: ${{ TRIGGER.aws_resource_arn }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: kms
+    depends_on:
+    - stop_if_no_saved_enabled_state_run_disable_key_first
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: enable_the_key
+    description: Enables the key. Safe to run twice.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: enable_key
+      params:
+        KeyId: ${{ ACTIONS.read_key_state.result.KeyMetadata.KeyId }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: kms
+    depends_on:
+    - read_key_state
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_key_state_again
+    description: Reads the key state again.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: describe_key
+      params:
+        KeyId: ${{ TRIGGER.aws_resource_arn }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: kms
+    depends_on:
+    - enable_the_key
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_key_is_not_enabled
+    description: Fails the run when the key state is not Enabled.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.read_key_state_again.result.KeyMetadata.KeyState == 'Enabled' }}
+    depends_on:
+    - read_key_state_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    after: ${{ ACTIONS.read_key_state_again.result.KeyMetadata.KeyState }}
+    before: ${{ ACTIONS.read_key_state.result.KeyMetadata.KeyState }}

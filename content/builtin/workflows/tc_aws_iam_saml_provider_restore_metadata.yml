@@ -1,0 +1,178 @@
+type: workflow
+version: 1
+alias: tc_aws_iam_saml_provider_restore_metadata
+definition:
+  title: AWS Response — IAM SAML Provider Restore Metadata
+  description: 'Write known-good metadata to one IAM SAML provider, so that the identity provider of an attacker can no longer
+    sign in. Returns the replaced metadata as aws_response_state, for the undo. Run it as a case task: the task passes the
+    case ID and the case fields. A failed run shows the failed step on the task. Undo: AWS Response — Undo IAM SAML Provider
+    Restore Metadata, set as Revert. D3FEND D3-RC. If the run fails after the change, Revert is not offered: copy the result
+    of the step save_current_metadata_for_undo from the failed run and run AWS Response — Undo IAM SAML Provider Restore Metadata
+    with it as aws_response_state.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case of the run. Passed by the case task.
+        enum: null
+        optional: null
+      aws_resource_arn:
+        type: str
+        description: The IAM SAML provider ARN, for example arn:aws:iam::<account-id>:saml-provider/MyIdP. The case task passes
+          the case field aws_resource_arn.
+        enum: null
+        optional: null
+      aws_account_id:
+        type: str
+        description: The AWS account of the case. The run stops when the ARN is in a different account. The case task passes
+          the case field aws_account_id.
+        enum: null
+        optional: null
+      aws_region:
+        type: str
+        description: AWS region of the API calls (IAM is global). The case task passes the case field aws_region.
+        enum: null
+        optional: null
+      saml_metadata_document:
+        type: str
+        description: The known-good SAML metadata XML of the identity provider (at least 1000 characters). It must have an
+          entityID and a signing X509Certificate.
+        enum: null
+        optional: null
+      aws_response_state:
+        type: dict[str, Any] | None
+        description: Optional. An earlier aws_response_state to keep. The run returns it with this run's entry added, as aws_response_state.
+        enum: null
+        optional: null
+        default: null
+      task_id:
+        type: str | None
+        description: Added by the case task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: stop_if_provider_is_awssso_or_not_in_case_account_or_metadata_is_bad_check_inputs
+    description: Fails before any AWS call when the target is not an IAM SAML provider ARN, when the provider name starts
+      with AWSSSO_ in any case (IAM Identity Center owns it), or when the ARN account is not the case account (IAM takes no
+      account parameter). Also fails when the input metadata has no entityID, no signing certificate, or fewer than 1000 characters.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.regex_extract('^arn:aws[a-z-]*:iam::[0-9]{12}:saml-provider/([A-Za-z0-9._-]+)$', TRIGGER.aws_resource_arn)
+        != None }}
+      - ${{ FN.regex_extract('(?i)^(awssso_)', FN.regex_extract('^arn:aws[a-z-]*:iam::[0-9]{12}:saml-provider/([A-Za-z0-9._-]+)$',
+        TRIGGER.aws_resource_arn) || '') == None }}
+      - ${{ FN.regex_extract('^arn:aws[a-z-]*:iam::([0-9]{12}):saml-provider/', TRIGGER.aws_resource_arn) == TRIGGER.aws_account_id
+        }}
+      - ${{ FN.regex_extract('entityID=[\x22\x27]([^\x22\x27]+)', TRIGGER.saml_metadata_document || '') != None && FN.regex_extract('X509Certificate>([^<]+)<',
+        TRIGGER.saml_metadata_document || '') != None && FN.length(TRIGGER.saml_metadata_document || '') >= 1000 }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_current_metadata
+    description: Reads the current metadata document of the provider. It can be attacker metadata.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: get_saml_provider
+      params:
+        SAMLProviderArn: ${{ TRIGGER.aws_resource_arn }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: iam
+    depends_on:
+    - stop_if_provider_is_awssso_or_not_in_case_account_or_metadata_is_bad_check_inputs
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: save_current_metadata_for_undo
+    description: Builds the state that the undo needs. The run returns it as aws_response_state. Saves no entry when the target
+      is already in the changed state, so the undo of that run stops and changes nothing.
+    action: core.transform.reshape
+    args:
+      value: ${{ FN.merge([(TRIGGER.aws_response_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), FN.zip_map([('aws_ir_iam_saml_provider_restore_metadata:'
+        + FN.regex_extract('^arn:aws[a-z-]*:iam::[0-9]{12}:saml-provider/([A-Za-z0-9._-]+)$', TRIGGER.aws_resource_arn))],
+        [(FN.lookup((TRIGGER.aws_response_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), ('aws_ir_iam_saml_provider_restore_metadata:'
+        + FN.regex_extract('^arn:aws[a-z-]*:iam::[0-9]{12}:saml-provider/([A-Za-z0-9._-]+)$', TRIGGER.aws_resource_arn)))
+        if (ACTIONS.read_current_metadata.result.SAMLMetadataDocument == TRIGGER.saml_metadata_document) else FN.zip_map(['before',
+        'time'], [FN.zip_map(['SAMLMetadataDocument', 'ValidUntil'], [ACTIONS.read_current_metadata.result.SAMLMetadataDocument,
+        ACTIONS.read_current_metadata.result.ValidUntil]), FN.to_isoformat(FN.utcnow())]))])]) }}
+    depends_on:
+    - read_current_metadata
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: write_known_good_metadata
+    description: Writes the known-good metadata. Running it twice does no harm.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: update_saml_provider
+      params:
+        SAMLMetadataDocument: ${{ TRIGGER.saml_metadata_document }}
+        SAMLProviderArn: ${{ TRIGGER.aws_resource_arn }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: iam
+    depends_on:
+    - save_current_metadata_for_undo
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_metadata_again
+    description: Reads the provider again.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: get_saml_provider
+      params:
+        SAMLProviderArn: ${{ TRIGGER.aws_resource_arn }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: iam
+    depends_on:
+    - write_known_good_metadata
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: stop_if_known_good_metadata_is_not_live_check_the_provider_in_aws
+    description: Fails the run when the live metadata document is not exactly the input.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.read_metadata_again.result.SAMLMetadataDocument == TRIGGER.saml_metadata_document }}
+    depends_on:
+    - read_metadata_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    after_entity_id: ${{ FN.regex_extract('entityID=[\x22\x27]([^\x22\x27]+)', ACTIONS.read_metadata_again.result.SAMLMetadataDocument
+      || '') }}
+    before_entity_id: ${{ FN.regex_extract('entityID=[\x22\x27]([^\x22\x27]+)', ACTIONS.read_current_metadata.result.SAMLMetadataDocument
+      || '') }}
+    aws_response_state: ${{ ACTIONS.save_current_metadata_for_undo.result }}

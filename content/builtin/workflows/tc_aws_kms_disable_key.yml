@@ -1,0 +1,138 @@
+type: workflow
+version: 1
+alias: tc_aws_kms_disable_key
+definition:
+  title: AWS Response — KMS Disable Key
+  description: 'Disable a customer managed KMS key so that new Decrypt and Encrypt calls fail. Returns the key state as aws_response_state,
+    for the undo. Run it as a case task: the task passes the case ID and the case fields. A failed run shows the failed step
+    on the task. Undo: AWS Response — Undo KMS Disable Key, set as Revert. D3FEND D3-CR. If the run fails after the change,
+    Revert is not offered: copy the result of the step save_key_state_for_undo from the failed run and run AWS Response —
+    Undo KMS Disable Key with it as aws_response_state.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case of the run. Passed by the case task.
+        enum: null
+        optional: null
+      aws_resource_arn:
+        type: str
+        description: The KMS key ARN, for example arn:aws:kms:us-east-2:<account-id>:key/1234abcd-12ab-34cd-56ef-1234567890ab.
+          The case task passes the case field aws_resource_arn.
+        enum: null
+        optional: null
+      aws_region:
+        type: str
+        description: AWS region of the target. The case task passes the case field aws_region.
+        enum: null
+        optional: null
+      aws_response_state:
+        type: dict[str, Any] | None
+        description: Optional. An earlier aws_response_state to keep. The run returns it with this run's entry added, as aws_response_state.
+        enum: null
+        optional: null
+        default: null
+      task_id:
+        type: str | None
+        description: Added by the case task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: read_key_state
+    description: Reads the key state. Fails when the key does not exist.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: describe_key
+      params:
+        KeyId: ${{ TRIGGER.aws_resource_arn }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: kms
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: save_key_state_for_undo
+    description: Builds the state that the undo needs. The run returns it as aws_response_state. When the key is already Disabled
+      and an entry exists (a second run), it keeps that entry, so the original state stays saved.
+    action: core.transform.reshape
+    args:
+      value: ${{ FN.merge([(TRIGGER.aws_response_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), FN.zip_map([('aws_ir_kms_disable_key:'
+        + FN.regex_extract(':key/([^/]+)$', TRIGGER.aws_resource_arn))], [(FN.lookup((TRIGGER.aws_response_state || FN.zip_map(FN.range(0,
+        0), FN.range(0, 0))), ('aws_ir_kms_disable_key:' + FN.regex_extract(':key/([^/]+)$', TRIGGER.aws_resource_arn))) if
+        (FN.lookup((TRIGGER.aws_response_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), ('aws_ir_kms_disable_key:'
+        + FN.regex_extract(':key/([^/]+)$', TRIGGER.aws_resource_arn))) && ACTIONS.read_key_state.result.KeyMetadata.KeyState
+        == 'Disabled') else FN.zip_map(['before', 'time'], [ACTIONS.read_key_state.result.KeyMetadata.KeyState, FN.to_isoformat(FN.utcnow())]))])])
+        }}
+    depends_on:
+    - read_key_state
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: disable_the_key
+    description: Disables the key. Safe to run twice. AWS fails the call for a key that is pending deletion or AWS managed.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: disable_key
+      params:
+        KeyId: ${{ ACTIONS.read_key_state.result.KeyMetadata.KeyId }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: kms
+    depends_on:
+    - save_key_state_for_undo
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_key_state_again
+    description: Reads the key state again.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: describe_key
+      params:
+        KeyId: ${{ TRIGGER.aws_resource_arn }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: kms
+    depends_on:
+    - disable_the_key
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_key_is_not_disabled
+    description: Fails the run when the key state is not Disabled.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.read_key_state_again.result.KeyMetadata.KeyState == 'Disabled' }}
+    depends_on:
+    - read_key_state_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    after: ${{ ACTIONS.read_key_state_again.result.KeyMetadata.KeyState }}
+    before: ${{ ACTIONS.read_key_state.result.KeyMetadata.KeyState }}
+    aws_response_state: ${{ ACTIONS.save_key_state_for_undo.result }}

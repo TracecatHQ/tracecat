@@ -1,0 +1,13 @@
+version: 1
+type: response_action
+ref: tc_google_workspace_user_remove_admin_role
+workflow_alias: tc_google_workspace_user_remove_admin_role
+classification:
+  defend:
+  - D3-UAP
+revert:
+  workflow_alias: tc_google_workspace_user_remove_admin_role_undo
+  args:
+    user_email: ${{ TRIGGER.user_email }}
+    role_id: ${{ TRIGGER.role_id }}
+    aws_response_state: ${{ RUN.result.aws_response_state }}

@@ -1,0 +1,12 @@
+version: 1
+type: response_action
+ref: tc_okta_user_suspend
+workflow_alias: tc_okta_user_suspend
+classification:
+  defend:
+  - D3-AL
+revert:
+  workflow_alias: tc_okta_user_suspend_undo
+  args:
+    okta_user_id: ${{ TRIGGER.okta_user_id }}
+    aws_response_state: ${{ RUN.result.aws_response_state }}

@@ -1,0 +1,195 @@
+type: workflow
+version: 1
+alias: tc_aws_agentcore_gateway_delete_target
+definition:
+  title: AWS Response — AgentCore Gateway Delete Target
+  description: 'Delete one target of an AgentCore gateway. One-way: there is no undo. Before the delete, a case comment saves
+    the full target configuration as JSON, with no secret values. Run it as a case task: the task passes the case ID and the
+    case fields. A failed run shows the failed step on the task. D3FEND D3-OE.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case of the run. Passed by the case task.
+        enum: null
+        optional: null
+      aws_region:
+        type: str
+        description: AWS region of the API calls. The case task passes the case field aws_region.
+        enum: null
+        optional: null
+      aws_resource_arn:
+        type: str
+        description: The AgentCore gateway ARN. The case task passes the case field aws_resource_arn.
+        enum: null
+        optional: null
+      target_id:
+        type: str
+        description: The ID of the gateway target to delete.
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: Added by the case task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: read_target_configuration
+    description: Reads the full configuration of the target before the delete. Fails when the target does not exist, so a
+      second run stops here with no write.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: get_gateway_target
+      params:
+        gatewayIdentifier: ${{ FN.regex_extract(':bedrock-agentcore:[^:]*:[^:]*:gateway/([^/]+)', TRIGGER.aws_resource_arn)
+          }}
+        targetId: ${{ TRIGGER.target_id }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: bedrock-agentcore-control
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: stop_if_target_is_already_being_deleted
+    description: Fails when the target status is DELETING. A run during the AWS delete does not send a second delete.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.read_target_configuration.result.status != 'DELETING' }}
+    depends_on:
+    - read_target_configuration
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: copy_target_configuration_without_secrets
+    description: Copies the target configuration for the comment. Removes ResponseMetadata. Replaces the values of OAuth custom
+      parameters and static query parameters with NOT SHOWN and keeps their keys.
+    action: core.transform.apply
+    args:
+      python_lambda: 'lambda t: (lambda h: {**{k: v for k, v in t.items() if k != ''ResponseMetadata''}, ''credentialProviderConfigurations'':
+        [{**c, ''credentialProvider'': {**c[''credentialProvider''], ''oauthCredentialProvider'': {**c[''credentialProvider''][''oauthCredentialProvider''],
+        ''customParameters'': h(c[''credentialProvider''][''oauthCredentialProvider''][''customParameters''])}}} if ''customParameters''
+        in ((c.get(''credentialProvider'') or {}).get(''oauthCredentialProvider'') or {}) else c for c in t.get(''credentialProviderConfigurations'')
+        or []], ''targetConfiguration'': {**t[''targetConfiguration''], ''http'': {**t[''targetConfiguration''][''http''],
+        ''passthrough'': {**t[''targetConfiguration''][''http''][''passthrough''], ''staticQueryParameters'': h(t[''targetConfiguration''][''http''][''passthrough''][''staticQueryParameters''])}}}
+        if ''staticQueryParameters'' in (((t.get(''targetConfiguration'') or {}).get(''http'') or {}).get(''passthrough'')
+        or {}) else t.get(''targetConfiguration'')})(lambda d: {k: ''NOT SHOWN'' for k in (d or {})})'
+      value: ${{ ACTIONS.read_target_configuration.result }}
+    depends_on:
+    - stop_if_target_is_already_being_deleted
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: save_target_configuration_on_case
+    description: Posts the full target configuration on the case before the delete, as evidence for the analyst and so a person
+      can create it again. The delete has no undo, so this comment is the only copy.
+    action: core.cases.create_comment
+    args:
+      case_id: ${{ TRIGGER.case_id }}
+      content: '**AWS IR - AgentCore gateway: Delete one target (cannot be undone)** (`aws_ir_agentcore_gateway_delete_target`)
+
+        Saved before the delete: target `${{ TRIGGER.target_id }}` (`${{ ACTIONS.read_target_configuration.result.name }}`,
+        status ${{ ACTIONS.read_target_configuration.result.status }}) of gateway `${{ FN.regex_extract('':bedrock-agentcore:[^:]*:[^:]*:gateway/([^/]+)'',
+        TRIGGER.aws_resource_arn) }}`, region `${{ TRIGGER.aws_region }}`.
+
+        The full configuration (the get_gateway_target output) is below. Use it to create the target again. The values of
+        OAuth custom parameters and static query parameters are not shown.
+
+        ```json
+
+        ${{ FN.serialize_json(ACTIONS.copy_target_configuration_without_secrets.result) }}
+
+        ```
+
+        The next step deletes the target. The task run shows if the delete passed.
+
+        '
+    depends_on:
+    - copy_target_configuration_without_secrets
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: delete_gateway_target
+    description: Deletes the gateway target. This cannot be undone.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: delete_gateway_target
+      params:
+        gatewayIdentifier: ${{ FN.regex_extract(':bedrock-agentcore:[^:]*:[^:]*:gateway/([^/]+)', TRIGGER.aws_resource_arn)
+          }}
+        targetId: ${{ TRIGGER.target_id }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: bedrock-agentcore-control
+    depends_on:
+    - save_target_configuration_on_case
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_gateway_targets_again
+    description: Lists the targets of the gateway. This read does not fail when the target is gone.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: list_gateway_targets
+      params:
+        gatewayIdentifier: ${{ FN.regex_extract(':bedrock-agentcore:[^:]*:[^:]*:gateway/([^/]+)', TRIGGER.aws_resource_arn)
+          }}
+        maxResults: 1000
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: bedrock-agentcore-control
+    depends_on:
+    - delete_gateway_target
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_target_still_listed_and_not_deleting
+    description: Fails the run when the target is still listed with a status other than DELETING.
+    action: core.require
+    args:
+      conditions:
+      - ${{ (FN.lookup(FN.zip_map(ACTIONS.read_gateway_targets_again.result.items[*].targetId, ACTIONS.read_gateway_targets_again.result.items[*].status),
+        TRIGGER.target_id) if ACTIONS.read_gateway_targets_again.result.items else None) == None || (FN.lookup(FN.zip_map(ACTIONS.read_gateway_targets_again.result.items[*].targetId,
+        ACTIONS.read_gateway_targets_again.result.items[*].status), TRIGGER.target_id) if ACTIONS.read_gateway_targets_again.result.items
+        else None) == 'DELETING' }}
+    depends_on:
+    - read_gateway_targets_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    after: ${{ (FN.lookup(FN.zip_map(ACTIONS.read_gateway_targets_again.result.items[*].targetId, ACTIONS.read_gateway_targets_again.result.items[*].status),
+      TRIGGER.target_id) if ACTIONS.read_gateway_targets_again.result.items else None) || 'not listed' }}
+    before: ${{ ACTIONS.read_target_configuration.result.status }}
+    status: deleted

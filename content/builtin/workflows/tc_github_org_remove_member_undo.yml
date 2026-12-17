@@ -1,0 +1,148 @@
+type: workflow
+version: 1
+alias: tc_github_org_remove_member_undo
+definition:
+  title: GitHub Response — Undo Org Remove Member
+  description: Undo for GitHub Response — Org Remove Member. Invites the user back to the org with the saved role, and adds
+    the user back to the saved teams. The user must accept the invitation. Safe to run twice.
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case. The case task passes it in.
+        enum: null
+        optional: null
+      github_org:
+        type: str
+        description: The case field github_org. The GitHub organization login, for example my-org.
+        enum: null
+        optional: null
+      github_login:
+        type: str
+        description: The case field github_login. The GitHub user login, for example octocat.
+        enum: null
+        optional: null
+      aws_response_state:
+        type: dict[str, any] | None
+        description: 'The state that the action saved. Revert mapping: RUN.result.aws_response_state.'
+        enum: null
+        optional: null
+        default: null
+      task_id:
+        type: str | None
+        description: Added by run_case_task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: stop_if_nothing_saved_run_github_ir_org_remove_member_first
+    description: Fails when aws_response_state holds no saved entry for this user. The action saves an entry only when it
+      makes a change.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.lookup((TRIGGER.aws_response_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), ('github_ir_org_remove_member:'
+        + TRIGGER.github_org + '/' + TRIGGER.github_login)) != None }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: invite_user_back_with_saved_role
+    description: Sets the org membership with the saved role. GitHub sends an invitation when the user is not a member. Safe
+      to run twice.
+    action: core.http_request
+    args:
+      headers:
+        Accept: application/vnd.github+json
+        Authorization: Bearer ${{ SECRETS.github_app_oauth.GITHUB_APP_SERVICE_TOKEN }}
+        X-GitHub-Api-Version: '2022-11-28'
+      method: PUT
+      payload:
+        role: ${{ FN.lookup(FN.lookup(FN.lookup((TRIGGER.aws_response_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))),
+          ('github_ir_org_remove_member:' + TRIGGER.github_org + '/' + TRIGGER.github_login)), 'before'), 'role') }}
+      url: https://api.github.com/orgs/${{ TRIGGER.github_org }}/memberships/${{ TRIGGER.github_login }}
+    depends_on:
+    - stop_if_nothing_saved_run_github_ir_org_remove_member_first
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: add_user_back_to_saved_teams
+    description: Adds the user to each saved team as a member. Runs once for each saved team. Safe to run twice.
+    action: core.http_request
+    args:
+      headers:
+        Accept: application/vnd.github+json
+        Authorization: Bearer ${{ SECRETS.github_app_oauth.GITHUB_APP_SERVICE_TOKEN }}
+        X-GitHub-Api-Version: '2022-11-28'
+      method: PUT
+      payload:
+        role: member
+      url: https://api.github.com/orgs/${{ TRIGGER.github_org }}/teams/${{ var.team }}/memberships/${{ TRIGGER.github_login
+        }}
+    depends_on:
+    - invite_user_back_with_saved_role
+    for_each: ${{ for var.team in (FN.lookup(FN.lookup(FN.lookup((TRIGGER.aws_response_state || FN.zip_map(FN.range(0, 0),
+      FN.range(0, 0))), ('github_ir_org_remove_member:' + TRIGGER.github_org + '/' + TRIGGER.github_login)), 'before'), 'teams')
+      || FN.range(0, 0)) }}
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_org_membership
+    description: Waits 2 s, then reads the org membership.
+    action: core.http_request
+    args:
+      headers:
+        Accept: application/vnd.github+json
+        Authorization: Bearer ${{ SECRETS.github_app_oauth.GITHUB_APP_SERVICE_TOKEN }}
+        X-GitHub-Api-Version: '2022-11-28'
+      ignore_status_codes:
+      - 404
+      method: GET
+      url: https://api.github.com/orgs/${{ TRIGGER.github_org }}/memberships/${{ TRIGGER.github_login }}
+    depends_on:
+    - add_user_back_to_saved_teams
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 2.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_user_is_not_invited_or_a_member_with_the_saved_role
+    description: Fails the run when the user is not a member or invited, or has a different role.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.read_org_membership.result.status_code == 200 && ACTIONS.read_org_membership.result.data.role == FN.lookup(FN.lookup(FN.lookup((TRIGGER.aws_response_state
+        || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), ('github_ir_org_remove_member:' + TRIGGER.github_org + '/' + TRIGGER.github_login)),
+        'before'), 'role') }}
+    depends_on:
+    - read_org_membership
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    org: ${{ TRIGGER.github_org }}
+    role: ${{ ACTIONS.read_org_membership.result.data.role }}
+    login: ${{ TRIGGER.github_login }}
+    state: ${{ ACTIONS.read_org_membership.result.data.state }}

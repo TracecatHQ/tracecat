@@ -1,0 +1,75 @@
+type: workflow
+version: 1
+alias: tc_google_workspace_lookup_user_details
+definition:
+  title: Google Workspace Lookup — User Details
+  description: 'Lookup only. Changes nothing. Look up one Google Workspace user (gws_user_email) and return the profile and
+    the security state: the name, the suspended flag, the organisational unit, the created time, the last sign-in time, 2-step
+    verification enrolled and enforced, and the super admin and delegated admin flags. Read only: it makes no change and writes
+    nothing to the case. A failed run stops at the failed step.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case. The case task passes it in.
+        enum: null
+        optional: null
+      gws_user_email:
+        type: str
+        description: The case field gws_user_email. The primary email address of the Google Workspace user.
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: Added by run_case_task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: look_up_user
+    description: Gets the Google Workspace user. Google fails the call when the user does not exist.
+    action: tools.google_directory.get_user
+    args:
+      user_key: ${{ TRIGGER.gws_user_email }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: check_the_lookup_worked
+    description: Fails the run when Google returns no user ID and email.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.look_up_user.result.id != None }}
+      - ${{ ACTIONS.look_up_user.result.primaryEmail != None }}
+    depends_on:
+    - look_up_user
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    name: ${{ ACTIONS.look_up_user.result.name.fullName }}
+    user_id: ${{ ACTIONS.look_up_user.result.id }}
+    is_admin: ${{ ACTIONS.look_up_user.result.isAdmin }}
+    suspended: ${{ ACTIONS.look_up_user.result.suspended }}
+    user_email: ${{ ACTIONS.look_up_user.result.primaryEmail }}
+    creation_time: ${{ ACTIONS.look_up_user.result.creationTime }}
+    org_unit_path: ${{ ACTIONS.look_up_user.result.orgUnitPath }}
+    last_login_time: ${{ ACTIONS.look_up_user.result.lastLoginTime }}
+    suspension_reason: ${{ ACTIONS.look_up_user.result.suspensionReason }}
+    is_delegated_admin: ${{ ACTIONS.look_up_user.result.isDelegatedAdmin }}
+    is_enforced_in_2sv: ${{ ACTIONS.look_up_user.result.isEnforcedIn2Sv }}
+    is_enrolled_in_2sv: ${{ ACTIONS.look_up_user.result.isEnrolledIn2Sv }}
+    change_password_at_next_login: ${{ ACTIONS.look_up_user.result.changePasswordAtNextLogin }}

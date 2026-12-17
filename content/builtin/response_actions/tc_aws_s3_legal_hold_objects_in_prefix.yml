@@ -1,0 +1,15 @@
+version: 1
+type: response_action
+ref: tc_aws_s3_legal_hold_objects_in_prefix
+workflow_alias: tc_aws_s3_legal_hold_objects_in_prefix
+classification:
+  defend:
+  - D3-RFAM
+revert:
+  workflow_alias: tc_aws_s3_legal_hold_objects_in_prefix_undo
+  args:
+    aws_resource_arn: ${{ TRIGGER.aws_resource_arn }}
+    aws_region: ${{ TRIGGER.aws_region }}
+    aws_account_id: ${{ TRIGGER.aws_account_id }}
+    prefix: ${{ TRIGGER.prefix }}
+    aws_response_state: ${{ RUN.result.aws_response_state }}

@@ -1,0 +1,89 @@
+type: workflow
+version: 1
+alias: tc_runreveal_lookup_logs_ip
+definition:
+  title: RunReveal Lookup — Logs IP
+  description: Lookup only. Changes nothing. Searches every RunReveal log source for one IP address as the source or the destination.
+    Returns one row for each source, event and actor, with the event count and the first and last time seen. Zero rows means
+    RunReveal has no matching event in the window. A failed run shows the failed step on the task.
+  entrypoint:
+    expects:
+      ip:
+        type: str
+        description: The IP address to search for, for example 8.8.8.8.
+        enum: null
+        optional: null
+      days:
+        type: int
+        description: How many days back to search. Default 7.
+        enum: null
+        optional: null
+        default: 7
+      case_id:
+        type: str | None
+        description: Added by the case task. Not used.
+        enum: null
+        optional: null
+        default: null
+      task_id:
+        type: str | None
+        description: Added by the case task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: look_up_ip_in_logs
+    description: Queries the RunReveal Logs API (no RunReveal integration action exists). Matches srcIP or dstIP in the logs
+      table.
+    action: core.http_request
+    args:
+      method: POST
+      url: https://api.runreveal.com/logs/query/v2
+      headers:
+        Authorization: Basic ${{ SECRETS.runreveal.RUNREVEAL_API_TOKEN }}
+        Content-Type: application/json
+      payload:
+        query: SELECT sourceType, eventName, actor['email'] AS actor_email, actor['username'] AS actor_username, srcIP, dstIP,
+          count() AS events, min(eventTime) AS first_seen, max(eventTime) AS last_seen FROM logs WHERE receivedAt >= now()
+          - toIntervalDay({days:UInt32}) AND (srcIP = {ip:String} OR dstIP = {ip:String}) GROUP BY sourceType, eventName,
+          actor_email, actor_username, srcIP, dstIP ORDER BY last_seen DESC LIMIT 100
+        source: api
+        limit: 100
+        parameters:
+          ip: ${{ TRIGGER.ip }}
+          days: ${{ TRIGGER.days -> str }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: check_the_lookup_worked
+    description: 'Fails when RunReveal returns a query error or no result. Zero rows is a valid answer: RunReveal has no matching
+      event in the window.'
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.look_up_ip_in_logs.result.data.success == True && ACTIONS.look_up_ip_in_logs.result.data.result.error
+        == '' && ACTIONS.look_up_ip_in_logs.result.data.result.rows != None }}
+    depends_on:
+    - look_up_ip_in_logs
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    ip: ${{ TRIGGER.ip }}
+    days: ${{ TRIGGER.days }}
+    events_found: ${{ ACTIONS.look_up_ip_in_logs.result.data.result.resultCount }}
+    columns: ${{ ACTIONS.look_up_ip_in_logs.result.data.result.columns }}
+    rows: ${{ ACTIONS.look_up_ip_in_logs.result.data.result.rows }}

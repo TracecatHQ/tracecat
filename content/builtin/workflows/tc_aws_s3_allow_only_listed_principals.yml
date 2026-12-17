@@ -1,0 +1,192 @@
+type: workflow
+version: 1
+alias: tc_aws_s3_allow_only_listed_principals
+definition:
+  title: AWS Response — S3 Allow Only Listed Principals
+  description: 'Merges one deny statement (Sid AwsIrLockdown) into the bucket policy. It denies every S3 action except the
+    bucket policy actions to each principal not in allowed_principal_arns. Run it as a case task: the task passes the case
+    ID and the case fields. A failed run shows the failed step on the task. Undo with AWS Response — Undo S3 Bucket Block,
+    which removes only that statement from the live policy. Saves no state on the case. D3FEND D3-RFAM.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case of the run. Passed by the case task.
+        enum: null
+        optional: null
+      aws_resource_arn:
+        type: str
+        description: The bucket ARN, for example arn:aws:s3:::my-bucket. The case task passes the case field aws_resource_arn.
+        enum: null
+        optional: null
+      aws_region:
+        type: str
+        description: AWS region of the bucket. The case task passes the case field aws_region.
+        enum: null
+        optional: null
+      aws_account_id:
+        type: str
+        description: AWS account that owns the bucket. It is sent as ExpectedBucketOwner, so AWS rejects a bucket of another
+          account before any change. The case task passes the case field aws_account_id.
+        enum: null
+        optional: null
+      allowed_principal_arns:
+        type: list[str]
+        description: IAM principal ARNs that keep access. Wildcards are allowed (ArnNotLike). Add each IR role that must still
+          read or write objects.
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: Added by the case task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: stop_if_no_allowed_principals_list_the_roles_that_keep_access
+    description: Fails when allowed_principal_arns is empty. An empty list would deny every principal.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.length(TRIGGER.allowed_principal_arns || FN.range(0, 0)) > 0 }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_current_bucket_policy
+    description: Reads the current bucket policy. A bucket with no policy fails with NoSuchBucketPolicy; the error edge then
+      goes to the next step, which treats it as no policy. This is the one approved side line.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: get_bucket_policy
+      params:
+        Bucket: ${{ FN.regex_extract('^arn:aws[a-z-]*:s3:::([^/]+)$', TRIGGER.aws_resource_arn) }}
+        ExpectedBucketOwner: ${{ TRIGGER.aws_account_id }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: s3
+    depends_on:
+    - stop_if_no_allowed_principals_list_the_roles_that_keep_access
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: list_statements_without_this_deny
+    description: The current statements without the statement whose Sid is the marker of this action. An empty list when the
+      bucket has no policy, or when the read failed (the next step then stops the run).
+    action: core.transform.filter
+    args:
+      items: ${{ (FN.lookup(FN.deserialize_json(ACTIONS.read_current_bucket_policy.result.Policy), 'Statement') if ACTIONS.read_current_bucket_policy.result
+        else FN.range(0, 0)) }}
+      python_lambda: 'lambda s: s.get(''Sid'') != ''AwsIrLockdown'''
+    depends_on:
+    - read_current_bucket_policy
+    - read_current_bucket_policy.error
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: any
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: stop_if_policy_unreadable_or_shows_masked_role_arn
+    description: 'Passes when the read returned a policy or failed with NoSuchBucketPolicy (no policy). Any other read error,
+      such as AccessDenied for a wrong account, fails the run here. It also fails when a statement that is written back contains
+      ***: Tracecat masks the value of the secret aws (the role ARN) in results, so writing it back would change the policy.
+      Edit the policy by hand then. No AWS change was made.'
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.read_current_bucket_policy.result != None || FN.regex_extract('NoSuchBucketPolicy', FN.serialize_json(ACTIONS.read_current_bucket_policy.error))
+        != None }}
+      - ${{ FN.regex_extract('[*][*][*]', FN.serialize_json(ACTIONS.list_statements_without_this_deny.result)) == None }}
+    depends_on:
+    - list_statements_without_this_deny
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: add_deny_statement_to_bucket_policy
+    description: NotAction keeps GetBucketPolicy, PutBucketPolicy, DeleteBucketPolicy and GetBucketPolicyStatus out of the
+      deny. Puts the current policy with every other statement, the Version and the Id kept, plus this deny. A statement with
+      the same Sid is replaced, not added again, so a second run does not duplicate it.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: put_bucket_policy
+      params:
+        Bucket: ${{ FN.regex_extract('^arn:aws[a-z-]*:s3:::([^/]+)$', TRIGGER.aws_resource_arn) }}
+        ExpectedBucketOwner: ${{ TRIGGER.aws_account_id }}
+        Policy: '${{ FN.serialize_json(FN.merge([(FN.deserialize_json(ACTIONS.read_current_bucket_policy.result.Policy) if
+          ACTIONS.read_current_bucket_policy.result else {''Version'': ''2012-10-17''}), {''Statement'': FN.flatten([ACTIONS.list_statements_without_this_deny.result,
+          [{''Sid'': ''AwsIrLockdown'', ''Effect'': ''Deny'', ''Principal'': ''*'', ''NotAction'': [''s3:GetBucketPolicy'',
+          ''s3:PutBucketPolicy'', ''s3:DeleteBucketPolicy'', ''s3:GetBucketPolicyStatus''], ''Resource'': [''arn:'' + (FN.regex_extract(''^arn:(aws[a-z-]*):'',
+          TRIGGER.aws_resource_arn) || ''aws'') + '':s3:::'' + FN.regex_extract(''^arn:aws[a-z-]*:s3:::([^/]+)$'', TRIGGER.aws_resource_arn),
+          ''arn:'' + (FN.regex_extract(''^arn:(aws[a-z-]*):'', TRIGGER.aws_resource_arn) || ''aws'') + '':s3:::'' + FN.regex_extract(''^arn:aws[a-z-]*:s3:::([^/]+)$'',
+          TRIGGER.aws_resource_arn) + ''/*''], ''Condition'': {''ArnNotLike'': {''aws:PrincipalArn'': TRIGGER.allowed_principal_arns}
+          } }]])}])) }}'
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: s3
+    depends_on:
+    - stop_if_policy_unreadable_or_shows_masked_role_arn
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_bucket_policy_again
+    description: Waits 30 s, then reads the policy again. S3 configuration reads are eventually consistent.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: get_bucket_policy
+      params:
+        Bucket: ${{ FN.regex_extract('^arn:aws[a-z-]*:s3:::([^/]+)$', TRIGGER.aws_resource_arn) }}
+        ExpectedBucketOwner: ${{ TRIGGER.aws_account_id }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: s3
+    depends_on:
+    - add_deny_statement_to_bucket_policy
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 30.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_deny_statement_missing_or_other_statements_lost
+    description: Fails the run when the policy has no statement with the marker Sid, or when another statement is missing.
+    action: core.require
+    args:
+      conditions:
+      - '${{ FN.regex_extract(FN.concat(''"Sid": ?"'', ''AwsIrLockdown'', ''"''), FN.serialize_json(FN.deserialize_json(ACTIONS.read_bucket_policy_again.result.Policy)))
+        != None }}'
+      - ${{ FN.length(FN.lookup(FN.deserialize_json(ACTIONS.read_bucket_policy_again.result.Policy), 'Statement')) == FN.length(ACTIONS.list_statements_without_this_deny.result)
+        + 1 }}
+    depends_on:
+    - read_bucket_policy_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    sid: ${{ 'AwsIrLockdown' }}
+    after: ${{ FN.deserialize_json(ACTIONS.read_bucket_policy_again.result.Policy) }}
+    before: '${{ (FN.deserialize_json(ACTIONS.read_current_bucket_policy.result.Policy) if ACTIONS.read_current_bucket_policy.result
+      else {''Version'': ''2012-10-17''}) }}'

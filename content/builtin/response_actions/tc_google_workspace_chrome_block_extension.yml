@@ -1,0 +1,13 @@
+version: 1
+type: response_action
+ref: tc_google_workspace_chrome_block_extension
+workflow_alias: tc_google_workspace_chrome_block_extension
+classification:
+  defend:
+  - D3-EDL
+revert:
+  workflow_alias: tc_google_workspace_chrome_block_extension_undo
+  args:
+    user_email: ${{ TRIGGER.user_email }}
+    aws_response_state: ${{ RUN.result.aws_response_state }}
+    extension_id: ${{ TRIGGER.extension_id }}

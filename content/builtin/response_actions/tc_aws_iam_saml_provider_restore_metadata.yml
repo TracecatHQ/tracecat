@@ -1,0 +1,13 @@
+version: 1
+type: response_action
+ref: tc_aws_iam_saml_provider_restore_metadata
+workflow_alias: tc_aws_iam_saml_provider_restore_metadata
+classification:
+  defend:
+  - D3-RC
+revert:
+  workflow_alias: tc_aws_iam_saml_provider_restore_metadata_undo
+  args:
+    aws_resource_arn: ${{ TRIGGER.aws_resource_arn }}
+    aws_region: ${{ TRIGGER.aws_region }}
+    aws_response_state: ${{ RUN.result.aws_response_state }}

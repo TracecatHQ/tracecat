@@ -1,0 +1,76 @@
+type: workflow
+version: 1
+alias: tc_crowdstrike_lookup_host_details
+definition:
+  title: Endpoint Lookup — Falcon Host Details
+  description: 'Lookup only. Changes nothing. Look up one Falcon host (crowdstrike_aid) and return its details: the hostname,
+    the platform and OS, the sensor version, the last seen time, the IP addresses, the last user and the containment status.
+    Read only: it makes no change and writes nothing to the case. A failed run stops at the failed step.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case. The case task passes it in.
+        enum: null
+        optional: null
+      crowdstrike_aid:
+        type: str
+        description: The case field crowdstrike_aid. The Falcon host ID (AID), 32 hex characters.
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: Added by run_case_task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: check_the_lookup_worked
+    description: Fails the run when Falcon returns an error or no host for the ID.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.look_up_host.result.status_code == 200 }}
+      - ${{ FN.length(ACTIONS.look_up_host.result.body.resources) == 1 }}
+    depends_on:
+    - look_up_host
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: look_up_host
+    description: Gets the Falcon details of the host.
+    action: tools.crowdstrike.get_hosts
+    args:
+      ids:
+      - ${{ TRIGGER.crowdstrike_aid }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    tags: ${{ ACTIONS.look_up_host.result.body.resources[0].tags }}
+    hostname: ${{ ACTIONS.look_up_host.result.body.resources[0].hostname }}
+    local_ip: ${{ ACTIONS.look_up_host.result.body.resources[0].local_ip }}
+    last_seen: ${{ ACTIONS.look_up_host.result.body.resources[0].last_seen }}
+    rtr_state: ${{ ACTIONS.look_up_host.result.body.resources[0].rtr_state }}
+    first_seen: ${{ ACTIONS.look_up_host.result.body.resources[0].first_seen }}
+    os_version: ${{ ACTIONS.look_up_host.result.body.resources[0].os_version }}
+    external_ip: ${{ ACTIONS.look_up_host.result.body.resources[0].external_ip }}
+    product_type: ${{ ACTIONS.look_up_host.result.body.resources[0].product_type_desc }}
+    agent_version: ${{ ACTIONS.look_up_host.result.body.resources[0].agent_version }}
+    platform_name: ${{ ACTIONS.look_up_host.result.body.resources[0].platform_name }}
+    crowdstrike_aid: ${{ ACTIONS.look_up_host.result.body.resources[0].device_id }}
+    last_login_user: ${{ ACTIONS.look_up_host.result.body.resources[0].last_login_user }}
+    containment_status: ${{ ACTIONS.look_up_host.result.body.resources[0].status }}

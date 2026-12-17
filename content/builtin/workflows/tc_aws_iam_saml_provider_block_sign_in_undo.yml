@@ -1,0 +1,139 @@
+type: workflow
+version: 1
+alias: tc_aws_iam_saml_provider_block_sign_in_undo
+definition:
+  title: AWS Response — Undo IAM SAML Provider Block Sign in
+  description: 'Undo for AWS Response — IAM SAML Provider Block Sign in. Writes the metadata saved in aws_response_state back
+    to the SAML provider and checks that it equals the saved document. Run it as a case task: the task passes the case ID
+    and the case fields. A failed run shows the failed step on the task.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case of the run. Passed by the case task.
+        enum: null
+        optional: null
+      aws_resource_arn:
+        type: str
+        description: The IAM SAML provider ARN, for example arn:aws:iam::<account-id>:saml-provider/MyIdP. The case task passes
+          the case field aws_resource_arn.
+        enum: null
+        optional: null
+      aws_region:
+        type: str
+        description: AWS region of the API calls (IAM is global). The case task passes the case field aws_region.
+        enum: null
+        optional: null
+      aws_response_state:
+        type: dict[str, Any]
+        description: 'The state that the action saved. Revert mapping: RUN.result.aws_response_state.'
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: Added by the case task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: stop_if_nothing_saved_for_provider_run_block_sign_in_first
+    description: Fails before any AWS call when aws_response_state has no saved metadata (1000 characters or more) for this
+      provider. Run tc_aws_iam_saml_provider_block_sign_in first.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.length(FN.lookup(FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('aws_ir_iam_saml_provider_block_sign_in:'
+        + FN.regex_extract('^arn:aws[a-z-]*:iam::[0-9]{12}:saml-provider/([A-Za-z0-9._-]+)$', TRIGGER.aws_resource_arn)))
+        || FN.zip_map(FN.range(0, 0), FN.range(0, 0)), 'before') || FN.zip_map(FN.range(0, 0), FN.range(0, 0)), 'SAMLMetadataDocument')
+        || '') >= 1000 }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_current_metadata
+    description: Reads the metadata that the undo replaces.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: get_saml_provider
+      params:
+        SAMLProviderArn: ${{ TRIGGER.aws_resource_arn }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: iam
+    depends_on:
+    - stop_if_nothing_saved_for_provider_run_block_sign_in_first
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: write_saved_metadata_back
+    description: Writes the saved metadata document back. Running it twice does no harm.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: update_saml_provider
+      params:
+        SAMLMetadataDocument: ${{ FN.lookup(FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('aws_ir_iam_saml_provider_block_sign_in:'
+          + FN.regex_extract('^arn:aws[a-z-]*:iam::[0-9]{12}:saml-provider/([A-Za-z0-9._-]+)$', TRIGGER.aws_resource_arn))),
+          'before'), 'SAMLMetadataDocument') }}
+        SAMLProviderArn: ${{ TRIGGER.aws_resource_arn }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: iam
+    depends_on:
+    - read_current_metadata
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_metadata_again
+    description: Reads the provider again.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: get_saml_provider
+      params:
+        SAMLProviderArn: ${{ TRIGGER.aws_resource_arn }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: iam
+    depends_on:
+    - write_saved_metadata_back
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: stop_if_saved_metadata_is_not_live_check_the_provider_in_aws
+    description: Fails the run when the live metadata document is not exactly the saved document.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.read_metadata_again.result.SAMLMetadataDocument == FN.lookup(FN.lookup(FN.lookup(TRIGGER.aws_response_state,
+        ('aws_ir_iam_saml_provider_block_sign_in:' + FN.regex_extract('^arn:aws[a-z-]*:iam::[0-9]{12}:saml-provider/([A-Za-z0-9._-]+)$',
+        TRIGGER.aws_resource_arn))), 'before'), 'SAMLMetadataDocument') }}
+    depends_on:
+    - read_metadata_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    after_entity_id: ${{ FN.regex_extract('entityID=[\x22\x27]([^\x22\x27]+)', ACTIONS.read_metadata_again.result.SAMLMetadataDocument
+      || '') }}
+    before_entity_id: ${{ FN.regex_extract('entityID=[\x22\x27]([^\x22\x27]+)', ACTIONS.read_current_metadata.result.SAMLMetadataDocument
+      || '') }}

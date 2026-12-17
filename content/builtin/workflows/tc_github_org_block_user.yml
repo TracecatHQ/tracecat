@@ -1,0 +1,148 @@
+type: workflow
+version: 1
+alias: tc_github_org_block_user
+definition:
+  title: GitHub Response — Org Block User
+  description: 'Block one user (github_login) from the GitHub organization (github_org). A blocked user cannot open issues,
+    pull requests or comments in the org, and loses repo collaborator access. GitHub refuses to block an org member. Returns
+    the state as aws_response_state, for the undo, only when the user is not blocked. Undo: GitHub Response — Undo Org Block
+    User, set as Revert. A failed run stops at the failed step. D3FEND D3-AL. If the run fails after the change, Revert is
+    not offered: copy the result of the step save_block_status_for_undo from the failed run and run GitHub Response — Undo
+    Org Block User with it as aws_response_state.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case. The case task passes it in.
+        enum: null
+        optional: null
+      github_org:
+        type: str
+        description: The case field github_org. The GitHub organization login, for example my-org.
+        enum: null
+        optional: null
+      github_login:
+        type: str
+        description: The case field github_login. The GitHub login of the user to block.
+        enum: null
+        optional: null
+      aws_response_state:
+        type: dict[str, any] | None
+        description: Optional. An earlier aws_response_state to keep. The run returns it with this run's entry added, as aws_response_state.
+        enum: null
+        optional: null
+        default: null
+      task_id:
+        type: str | None
+        description: Added by run_case_task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: read_block_status
+    description: Reads the block status. 204 means blocked. 404 means not blocked.
+    action: core.http_request
+    args:
+      headers:
+        Accept: application/vnd.github+json
+        Authorization: Bearer ${{ SECRETS.github_app_oauth.GITHUB_APP_SERVICE_TOKEN }}
+        X-GitHub-Api-Version: '2022-11-28'
+      ignore_status_codes:
+      - 404
+      method: GET
+      url: https://api.github.com/orgs/${{ TRIGGER.github_org }}/blocks/${{ TRIGGER.github_login }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: save_block_status_for_undo
+    description: Builds the state that the undo needs. The run returns it as aws_response_state. Runs once when the user is
+      not blocked, else not at all, so a second run never writes the case. Keeps the other entries.
+    action: core.transform.reshape
+    args:
+      value: ${{ FN.merge([(TRIGGER.aws_response_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), FN.zip_map([('github_ir_org_block_user:'
+        + TRIGGER.github_org + '/' + TRIGGER.github_login)], [FN.zip_map(['before', 'time'], [FN.zip_map(['blocked'], [var.blocked]),
+        FN.to_isoformat(FN.utcnow())])])]) }}
+    depends_on:
+    - read_block_status
+    for_each: ${{ for var.blocked in ([False] if ACTIONS.read_block_status.result.status_code == 404 else FN.range(0, 0))
+      }}
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: block_user
+    description: Blocks the user. Runs once when the user is not blocked, else not at all.
+    action: core.http_request
+    args:
+      headers:
+        Accept: application/vnd.github+json
+        Authorization: Bearer ${{ SECRETS.github_app_oauth.GITHUB_APP_SERVICE_TOKEN }}
+        X-GitHub-Api-Version: '2022-11-28'
+      method: PUT
+      url: https://api.github.com/orgs/${{ TRIGGER.github_org }}/blocks/${{ var.login }}
+    depends_on:
+    - save_block_status_for_undo
+    for_each: ${{ for var.login in ([TRIGGER.github_login] if ACTIONS.read_block_status.result.status_code == 404 else FN.range(0,
+      0)) }}
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_block_status_again
+    description: Waits 2 s, then reads the block status again.
+    action: core.http_request
+    args:
+      headers:
+        Accept: application/vnd.github+json
+        Authorization: Bearer ${{ SECRETS.github_app_oauth.GITHUB_APP_SERVICE_TOKEN }}
+        X-GitHub-Api-Version: '2022-11-28'
+      ignore_status_codes:
+      - 404
+      method: GET
+      url: https://api.github.com/orgs/${{ TRIGGER.github_org }}/blocks/${{ TRIGGER.github_login }}
+    depends_on:
+    - block_user
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 2.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_user_is_not_blocked
+    description: Fails the run when the user is not blocked.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.read_block_status_again.result.status_code == 204 }}
+    depends_on:
+    - read_block_status_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    org: ${{ TRIGGER.github_org }}
+    login: ${{ TRIGGER.github_login }}
+    is_blocked: ${{ ACTIONS.read_block_status_again.result.status_code == 204 }}
+    was_blocked_before: ${{ ACTIONS.read_block_status.result.status_code == 204 }}
+    aws_response_state: ${{ ACTIONS.save_block_status_for_undo.result[0] if FN.length(ACTIONS.save_block_status_for_undo.result)
+      > 0 else None }}

@@ -1,0 +1,238 @@
+type: workflow
+version: 1
+alias: tc_aws_s3_legal_hold_objects_in_prefix
+definition:
+  title: AWS Response — S3 Legal Hold Objects in Prefix
+  description: 'Set S3 Object Lock legal hold ON for each object version under bucket/prefix. Then saves the versions that
+    this run turned ON in aws_response_state, so the undo does not touch older holds. Stops with no write when the prefix
+    has no versions or more than 1000 (TEMPORARY: one page only). Run it as a case task: the task passes the case ID and the
+    case fields. A failed run shows the failed step on the task. Undo: AWS Response — Undo S3 Legal Hold Objects in Prefix,
+    set as Revert. D3FEND D3-RFAM. If the run fails after the change, Revert is not offered: copy the result of the step save_versions_this_run_held_for_undo
+    from the failed run and run AWS Response — Undo S3 Legal Hold Objects in Prefix with it as aws_response_state.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case of the run. Passed by the case task.
+        enum: null
+        optional: null
+      aws_resource_arn:
+        type: str
+        description: The S3 bucket ARN, for example arn:aws:s3:::my-bucket. The case task passes the case field aws_resource_arn.
+        enum: null
+        optional: null
+      aws_region:
+        type: str
+        description: AWS region of the target. The case task passes the case field aws_region.
+        enum: null
+        optional: null
+      aws_account_id:
+        type: str
+        description: AWS account ID that owns the bucket. The case task passes the case field aws_account_id. Sent as ExpectedBucketOwner.
+        enum: null
+        optional: null
+      prefix:
+        type: str
+        description: The object key prefix. Every object version under it gets a legal hold.
+        enum: null
+        optional: null
+      aws_response_state:
+        type: dict[str, Any] | None
+        description: Optional. An earlier aws_response_state to keep. The run returns it with this run's entry added, as aws_response_state.
+        enum: null
+        optional: null
+        default: null
+      task_id:
+        type: str | None
+        description: Added by the case task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: list_object_versions_under_prefix
+    description: 'TEMPORARY one page: at most 1000 object versions.'
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: list_object_versions
+      params:
+        Bucket: ${{ FN.regex_extract(':s3:::([^/]+)', TRIGGER.aws_resource_arn) }}
+        ExpectedBucketOwner: ${{ TRIGGER.aws_account_id }}
+        MaxKeys: 1000
+        Prefix: ${{ TRIGGER.prefix }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: s3
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: stop_if_no_versions_or_over_1000_use_another_prefix
+    description: Fails with no write when the prefix has no object versions, or more than one page (1000).
+    action: core.require
+    args:
+      conditions:
+      - ${{ (FN.length(ACTIONS.list_object_versions_under_prefix.result.Versions) if FN.lookup(ACTIONS.list_object_versions_under_prefix.result,
+        'Versions') else 0) > 0 }}
+      - ${{ not ACTIONS.list_object_versions_under_prefix.result.IsTruncated }}
+    depends_on:
+    - list_object_versions_under_prefix
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: split_object_versions
+    description: One stream for each object version. The canvas stays one line.
+    action: core.transform.scatter
+    args:
+      collection: ${{ ACTIONS.list_object_versions_under_prefix.result.Versions }}
+    depends_on:
+    - stop_if_no_versions_or_over_1000_use_another_prefix
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_legal_hold_before
+    description: head_object returns ObjectLockLegalHoldStatus only when a hold was ever set. It does not fail when none is
+      set.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: head_object
+      params:
+        Bucket: ${{ FN.regex_extract(':s3:::([^/]+)', TRIGGER.aws_resource_arn) }}
+        ExpectedBucketOwner: ${{ TRIGGER.aws_account_id }}
+        Key: ${{ ACTIONS.split_object_versions.result.Key }}
+        VersionId: ${{ ACTIONS.split_object_versions.result.VersionId }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: s3
+    depends_on:
+    - split_object_versions
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: turn_on_legal_hold
+    description: Sets legal hold ON for the version. Safe to run twice.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: put_object_legal_hold
+      params:
+        Bucket: ${{ FN.regex_extract(':s3:::([^/]+)', TRIGGER.aws_resource_arn) }}
+        ExpectedBucketOwner: ${{ TRIGGER.aws_account_id }}
+        Key: ${{ ACTIONS.split_object_versions.result.Key }}
+        LegalHold:
+          Status: 'ON'
+        VersionId: ${{ ACTIONS.split_object_versions.result.VersionId }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: s3
+    depends_on:
+    - read_legal_hold_before
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_legal_hold_again
+    description: Reads the hold of the version again.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: get_object_legal_hold
+      params:
+        Bucket: ${{ FN.regex_extract(':s3:::([^/]+)', TRIGGER.aws_resource_arn) }}
+        ExpectedBucketOwner: ${{ TRIGGER.aws_account_id }}
+        Key: ${{ ACTIONS.split_object_versions.result.Key }}
+        VersionId: ${{ ACTIONS.split_object_versions.result.VersionId }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: s3
+    depends_on:
+    - turn_on_legal_hold
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: collect_versions_this_run_held
+    description: 'One item for each version that was not ON before, or that does not read ON now. raise: a failed stream fails
+      the run.'
+    action: core.transform.gather
+    args:
+      drop_nulls: true
+      error_strategy: raise
+      items: ${{ None if ((FN.lookup(ACTIONS.read_legal_hold_before.result, 'ObjectLockLegalHoldStatus') == 'ON') && ACTIONS.read_legal_hold_again.result.LegalHold.Status
+        == 'ON') else FN.zip_map(['Key', 'VersionId', 'before', 'after'], [ACTIONS.split_object_versions.result.Key, ACTIONS.split_object_versions.result.VersionId,
+        FN.lookup(ACTIONS.read_legal_hold_before.result, 'ObjectLockLegalHoldStatus') || 'NONE', ACTIONS.read_legal_hold_again.result.LegalHold.Status])
+        }}
+    depends_on:
+    - read_legal_hold_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: save_versions_this_run_held_for_undo
+    description: 'Builds the state that the undo needs. The run returns it as aws_response_state. Writes aws_response_state
+      back with the entry <alias>:<bucket>/<prefix> = {before: versions that hold runs turned ON, time}. Adds this run''s
+      versions to an existing entry. When this run turned nothing ON and an entry exists (a second run), it keeps that entry.
+      A crash before this step leaves the holds ON and not saved: the evidence stays protected.'
+    action: core.transform.reshape
+    args:
+      value: ${{ FN.merge([(TRIGGER.aws_response_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), FN.zip_map([('aws_ir_s3_legal_hold_objects_in_prefix:'
+        + FN.regex_extract(':s3:::([^/]+)', TRIGGER.aws_resource_arn) + '/' + TRIGGER.prefix)], [(FN.lookup((TRIGGER.aws_response_state
+        || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), ('aws_ir_s3_legal_hold_objects_in_prefix:' + FN.regex_extract(':s3:::([^/]+)',
+        TRIGGER.aws_resource_arn) + '/' + TRIGGER.prefix)) if (FN.lookup((TRIGGER.aws_response_state || FN.zip_map(FN.range(0,
+        0), FN.range(0, 0))), ('aws_ir_s3_legal_hold_objects_in_prefix:' + FN.regex_extract(':s3:::([^/]+)', TRIGGER.aws_resource_arn)
+        + '/' + TRIGGER.prefix)) && FN.length((ACTIONS.collect_versions_this_run_held.result || FN.range(0, 0))) == 0) else
+        FN.zip_map(['before', 'time'], [FN.flatten([(FN.lookup((FN.lookup((TRIGGER.aws_response_state || FN.zip_map(FN.range(0,
+        0), FN.range(0, 0))), ('aws_ir_s3_legal_hold_objects_in_prefix:' + FN.regex_extract(':s3:::([^/]+)', TRIGGER.aws_resource_arn)
+        + '/' + TRIGGER.prefix)) || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), 'before') || FN.range(0, 0)), (ACTIONS.collect_versions_this_run_held.result
+        || FN.range(0, 0))]), FN.to_isoformat(FN.utcnow())]))])]) }}
+    depends_on:
+    - collect_versions_this_run_held
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_a_version_is_not_held
+    description: Fails the run when a version that this run changed does not read ON.
+    action: core.require
+    args:
+      conditions:
+      - ${{ (not FN.is_in('OFF', ACTIONS.collect_versions_this_run_held.result[*].after) && not FN.is_in(None, ACTIONS.collect_versions_this_run_held.result[*].after))
+        if ACTIONS.collect_versions_this_run_held.result else True }}
+    depends_on:
+    - save_versions_this_run_held_for_undo
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    after: ${{ ACTIONS.collect_versions_this_run_held.result }}
+    before: ${{ FN.length(ACTIONS.list_object_versions_under_prefix.result.Versions) }}
+    aws_response_state: ${{ ACTIONS.save_versions_this_run_held_for_undo.result }}

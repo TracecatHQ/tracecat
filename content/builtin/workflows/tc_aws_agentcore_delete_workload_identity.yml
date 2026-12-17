@@ -1,0 +1,156 @@
+type: workflow
+version: 1
+alias: tc_aws_agentcore_delete_workload_identity
+definition:
+  title: AWS Response — AgentCore Delete Workload Identity
+  description: 'Delete one AgentCore workload identity. One-way: there is no undo. Before the delete, a case comment saves
+    the full configuration as JSON, so a person can create it again. Run it as a case task: the task passes the case ID and
+    the case fields. A failed run shows the failed step on the task. D3FEND D3-CR.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case of the run. Passed by the case task.
+        enum: null
+        optional: null
+      aws_region:
+        type: str
+        description: AWS region of the API calls. The case task passes the case field aws_region.
+        enum: null
+        optional: null
+      aws_resource_arn:
+        type: str
+        description: The AgentCore workload identity ARN. The case task passes the case field aws_resource_arn.
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: Added by the case task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: read_workload_identity
+    description: Reads the full configuration before the delete. Fails when the workload identity does not exist, so a second
+      run makes no AWS write.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: get_workload_identity
+      params:
+        name: ${{ FN.regex_extract(':workload-identity-directory/[^/]+/workload-identity/([^/]+)$', TRIGGER.aws_resource_arn)
+          }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: bedrock-agentcore-control
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: copy_config_without_response_metadata
+    description: Copies the configuration for the comment without the AWS ResponseMetadata.
+    action: core.transform.apply
+    args:
+      python_lambda: 'lambda t: {k: v for k, v in t.items() if k != ''ResponseMetadata''}'
+      value: ${{ ACTIONS.read_workload_identity.result }}
+    depends_on:
+    - read_workload_identity
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: save_workload_identity_configuration_on_case
+    description: Posts the full workload identity configuration on the case before the delete, as evidence for the analyst
+      and so a person can create it again. The delete has no undo, so this comment is the only copy.
+    action: core.cases.create_comment
+    args:
+      case_id: ${{ TRIGGER.case_id }}
+      content: '**AWS IR - AgentCore identity: Delete one workload identity (cannot be undone)** (`aws_ir_agentcore_delete_workload_identity`)
+
+        Saved before the delete: workload identity `${{ FN.regex_extract('':workload-identity-directory/[^/]+/workload-identity/([^/]+)$'',
+        TRIGGER.aws_resource_arn) }}`, region `${{ TRIGGER.aws_region }}`.
+
+        The full configuration (the get_workload_identity output) is below. Use it to create the workload identity again.
+
+        ```json
+
+        ${{ FN.serialize_json(ACTIONS.copy_config_without_response_metadata.result) }}
+
+        ```
+
+        The next step deletes the workload identity. The task run shows if the delete passed.
+
+        '
+    depends_on:
+    - copy_config_without_response_metadata
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: delete_workload_identity
+    description: Deletes the workload identity. This cannot be undone.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: delete_workload_identity
+      params:
+        name: ${{ FN.regex_extract(':workload-identity-directory/[^/]+/workload-identity/([^/]+)$', TRIGGER.aws_resource_arn)
+          }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: bedrock-agentcore-control
+    depends_on:
+    - save_workload_identity_configuration_on_case
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: list_workload_identities_again
+    description: Lists all workload identities after the delete. A list does not fail when the item is gone.
+    action: tools.aws_boto3.call_paginated_api
+    args:
+      paginator_name: list_workload_identities
+      params: {}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: bedrock-agentcore-control
+    depends_on:
+    - delete_workload_identity
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_workload_identity_still_listed
+    description: Fails the run when the list still holds the workload identity.
+    action: core.require
+    args:
+      conditions:
+      - '${{ FN.regex_extract(''"name": ?"'' + FN.regex_extract('':workload-identity-directory/[^/]+/workload-identity/([^/]+)$'',
+        TRIGGER.aws_resource_arn) + ''"'', FN.serialize_json(ACTIONS.list_workload_identities_again.result)) == None }}'
+    depends_on:
+    - list_workload_identities_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    before: ${{ ACTIONS.copy_config_without_response_metadata.result }}
+    status: deleted

@@ -1,0 +1,161 @@
+type: workflow
+version: 1
+alias: tc_aws_iam_user_deactivate_access_key_undo
+definition:
+  title: AWS Response — Undo IAM User Deactivate Access Key
+  description: 'Undo for AWS Response — IAM User Deactivate Access Key. Sets the access key back to the status saved in aws_response_state
+    and checks it. The key becomes Active only when it was Active before. Run it as a case task: the task passes the case
+    ID and the case fields. A failed run shows the failed step on the task.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case of the run. Passed by the case task.
+        enum: null
+        optional: null
+      aws_principal_arn:
+        type: str
+        description: The IAM user ARN, for example arn:aws:iam::<account-id>:user/path/name. The case task passes the case
+          field aws_principal_arn.
+        enum: null
+        optional: null
+      aws_region:
+        type: str
+        description: AWS region of the API calls (IAM is global). The case task passes the case field aws_region.
+        enum: null
+        optional: null
+      access_key_id:
+        type: str
+        description: The access key ID that the deactivate run changed. Part of the state key.
+        enum: null
+        optional: null
+      aws_response_state:
+        type: dict[str, Any]
+        description: 'The state that the action saved. Revert mapping: RUN.result.aws_response_state.'
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: Added by the case task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: stop_if_nothing_saved_for_key_run_deactivate_access_key_first
+    description: Fails when aws_response_state has no saved status for this user and key. Run tc_aws_iam_user_deactivate_access_key
+      first.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('aws_ir_iam_user_deactivate_access_key:' + FN.regex_extract(':user/(?:[^/]+/)*([^/]+)',
+        TRIGGER.aws_principal_arn) + '/' + TRIGGER.access_key_id)) || FN.zip_map(FN.range(0, 0), FN.range(0, 0)), 'before')
+        != None }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_access_key_status
+    description: Lists the access keys of the user. Fails when the user does not exist.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: list_access_keys
+      params:
+        UserName: ${{ FN.regex_extract(':user/(?:[^/]+/)*([^/]+)', TRIGGER.aws_principal_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: iam
+    depends_on:
+    - stop_if_nothing_saved_for_key_run_deactivate_access_key_first
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: stop_if_key_is_not_on_user
+    description: Fails the run before the write when the access key is no longer on the user, for example after a delete.
+      An IAM error for a missing key would show the full key ID.
+    action: core.require
+    args:
+      conditions:
+      - ${{ (FN.lookup(FN.zip_map(ACTIONS.read_access_key_status.result.AccessKeyMetadata[*].AccessKeyId, ACTIONS.read_access_key_status.result.AccessKeyMetadata[*].Status),
+        TRIGGER.access_key_id) if ACTIONS.read_access_key_status.result.AccessKeyMetadata else None) != None }}
+    depends_on:
+    - read_access_key_status
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: set_key_to_saved_status
+    description: Sets the access key to the saved status. Running it twice does no harm.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: update_access_key
+      params:
+        AccessKeyId: ${{ TRIGGER.access_key_id }}
+        Status: ${{ FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('aws_ir_iam_user_deactivate_access_key:' + FN.regex_extract(':user/(?:[^/]+/)*([^/]+)',
+          TRIGGER.aws_principal_arn) + '/' + TRIGGER.access_key_id)), 'before') }}
+        UserName: ${{ FN.regex_extract(':user/(?:[^/]+/)*([^/]+)', TRIGGER.aws_principal_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: iam
+    depends_on:
+    - stop_if_key_is_not_on_user
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_access_key_status_again
+    description: Waits 5 s, then lists the access keys of the user again.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: list_access_keys
+      params:
+        UserName: ${{ FN.regex_extract(':user/(?:[^/]+/)*([^/]+)', TRIGGER.aws_principal_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: iam
+    depends_on:
+    - set_key_to_saved_status
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 5.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_key_status_differs_from_saved
+    description: Fails the run when the read does not show the saved status.
+    action: core.require
+    args:
+      conditions:
+      - ${{ (FN.lookup(FN.zip_map(ACTIONS.read_access_key_status_again.result.AccessKeyMetadata[*].AccessKeyId, ACTIONS.read_access_key_status_again.result.AccessKeyMetadata[*].Status),
+        TRIGGER.access_key_id) if ACTIONS.read_access_key_status_again.result.AccessKeyMetadata else None) == FN.lookup(FN.lookup(TRIGGER.aws_response_state,
+        ('aws_ir_iam_user_deactivate_access_key:' + FN.regex_extract(':user/(?:[^/]+/)*([^/]+)', TRIGGER.aws_principal_arn)
+        + '/' + TRIGGER.access_key_id)), 'before') }}
+    depends_on:
+    - read_access_key_status_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    after: ${{ (FN.lookup(FN.zip_map(ACTIONS.read_access_key_status_again.result.AccessKeyMetadata[*].AccessKeyId, ACTIONS.read_access_key_status_again.result.AccessKeyMetadata[*].Status),
+      TRIGGER.access_key_id) if ACTIONS.read_access_key_status_again.result.AccessKeyMetadata else None) }}
+    before: ${{ (FN.lookup(FN.zip_map(ACTIONS.read_access_key_status.result.AccessKeyMetadata[*].AccessKeyId, ACTIONS.read_access_key_status.result.AccessKeyMetadata[*].Status),
+      TRIGGER.access_key_id) if ACTIONS.read_access_key_status.result.AccessKeyMetadata else None) }}

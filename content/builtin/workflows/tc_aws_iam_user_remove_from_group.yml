@@ -1,0 +1,145 @@
+type: workflow
+version: 1
+alias: tc_aws_iam_user_remove_from_group
+definition:
+  title: AWS Response — IAM User Remove from Group
+  description: 'Remove an IAM user from one group. Returns the group name as aws_response_state, for the undo, only when the
+    user is in the group. Run it as a case task: the task passes the case ID and the case fields. A failed run shows the failed
+    step on the task. Undo: AWS Response — Undo IAM User Remove from Group, set as Revert. D3FEND D3-UGPH. If the run fails
+    after the change, Revert is not offered: copy the result of the step save_group_for_undo from the failed run and run AWS
+    Response — Undo IAM User Remove from Group with it as aws_response_state.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case of the run. Passed by the case task.
+        enum: null
+        optional: null
+      aws_principal_arn:
+        type: str
+        description: The IAM user ARN, for example arn:aws:iam::<account-id>:user/path/name. The case task passes the case
+          field aws_principal_arn.
+        enum: null
+        optional: null
+      aws_region:
+        type: str
+        description: AWS region of the API calls (IAM is global). The case task passes the case field aws_region.
+        enum: null
+        optional: null
+      group_name:
+        type: str
+        description: The name of the IAM group to remove the user from.
+        enum: null
+        optional: null
+      aws_response_state:
+        type: dict[str, Any] | None
+        description: Optional. An earlier aws_response_state to keep. The run returns it with this run's entry added, as aws_response_state.
+        enum: null
+        optional: null
+        default: null
+      task_id:
+        type: str | None
+        description: Added by the case task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: read_groups_of_user
+    description: Reads the groups of the user. Fails when the user does not exist. The read does not fail when the list is
+      empty.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: list_groups_for_user
+      params:
+        UserName: ${{ FN.regex_extract(':user/(?:[^/]+/)*([^/]+)', TRIGGER.aws_principal_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: iam
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: save_group_for_undo
+    description: Builds the state that the undo needs. The run returns it as aws_response_state. When the user is already
+      out of the group (a second run), it keeps the existing entry.
+    action: core.transform.reshape
+    args:
+      value: ${{ FN.merge([(TRIGGER.aws_response_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), (FN.zip_map([('aws_ir_iam_user_remove_from_group:'
+        + FN.regex_extract(':user/(?:[^/]+/)*([^/]+)', TRIGGER.aws_principal_arn) + '/' + TRIGGER.group_name)], [FN.zip_map(['before',
+        'time'], [TRIGGER.group_name, FN.to_isoformat(FN.utcnow())])]) if FN.is_in(TRIGGER.group_name, ACTIONS.read_groups_of_user.result.Groups[*].GroupName)
+        else FN.zip_map(FN.range(0, 0), FN.range(0, 0)))]) }}
+    depends_on:
+    - read_groups_of_user
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: remove_user_from_group
+    description: Removes the user from the group. Runs once when the user is in the group, else not at all, so a second run
+      makes no AWS call.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: remove_user_from_group
+      params:
+        GroupName: ${{ var.group_name }}
+        UserName: ${{ FN.regex_extract(':user/(?:[^/]+/)*([^/]+)', TRIGGER.aws_principal_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: iam
+    depends_on:
+    - save_group_for_undo
+    for_each: ${{ for var.group_name in ([TRIGGER.group_name] if FN.is_in(TRIGGER.group_name, ACTIONS.read_groups_of_user.result.Groups[*].GroupName)
+      else []) }}
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_groups_of_user_again
+    description: Reads the groups of the user again.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: list_groups_for_user
+      params:
+        UserName: ${{ FN.regex_extract(':user/(?:[^/]+/)*([^/]+)', TRIGGER.aws_principal_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: iam
+    depends_on:
+    - remove_user_from_group
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_user_is_still_in_group
+    description: Fails the run when the read still shows the user in the group.
+    action: core.require
+    args:
+      conditions:
+      - ${{ not FN.is_in(TRIGGER.group_name, ACTIONS.read_groups_of_user_again.result.Groups[*].GroupName) }}
+    depends_on:
+    - read_groups_of_user_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    after: ${{ ACTIONS.read_groups_of_user_again.result.Groups[*].GroupName }}
+    before: ${{ ACTIONS.read_groups_of_user.result.Groups[*].GroupName }}
+    aws_response_state: ${{ ACTIONS.save_group_for_undo.result }}

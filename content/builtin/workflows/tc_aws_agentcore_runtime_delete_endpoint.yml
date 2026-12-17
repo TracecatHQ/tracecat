@@ -1,0 +1,183 @@
+type: workflow
+version: 1
+alias: tc_aws_agentcore_runtime_delete_endpoint
+definition:
+  title: AWS Response — AgentCore Runtime Delete Endpoint
+  description: 'Delete one endpoint of an AgentCore runtime. One-way: there is no undo. Refuses the DEFAULT endpoint. Before
+    the delete, a case comment saves the full endpoint configuration as JSON. Run it as a case task: the task passes the case
+    ID and the case fields. A failed run shows the failed step on the task. D3FEND D3-OE.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case of the run. Passed by the case task.
+        enum: null
+        optional: null
+      aws_region:
+        type: str
+        description: AWS region of the API calls. The case task passes the case field aws_region.
+        enum: null
+        optional: null
+      aws_resource_arn:
+        type: str
+        description: The AgentCore runtime ARN, or a runtime endpoint ARN. The case task passes the case field aws_resource_arn.
+        enum: null
+        optional: null
+      endpoint_name:
+        type: str | None
+        description: The name of the runtime endpoint to delete. Required unless aws_resource_arn is a runtime endpoint ARN.
+          The DEFAULT endpoint is refused.
+        enum: null
+        optional: null
+        default: null
+      task_id:
+        type: str | None
+        description: Added by the case task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: read_endpoint_configuration
+    description: Reads the full configuration of the endpoint before the delete. Fails when the endpoint does not exist, so
+      a second run stops here with no write.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: get_agent_runtime_endpoint
+      params:
+        agentRuntimeId: ${{ FN.regex_extract(':bedrock-agentcore:[^:]*:[^:]*:runtime/([^/]+)', TRIGGER.aws_resource_arn) }}
+        endpointName: ${{ (TRIGGER.endpoint_name || FN.regex_extract(':runtime/[^/]+/runtime-endpoint/([^/]+)$', TRIGGER.aws_resource_arn))
+          }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: bedrock-agentcore-control
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: stop_if_endpoint_is_default_or_already_being_deleted
+    description: Refuses the DEFAULT endpoint (AWS deletes it only with the runtime), and an endpoint with status DELETING,
+      with no write.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.read_endpoint_configuration.result.name != 'DEFAULT' }}
+      - ${{ ACTIONS.read_endpoint_configuration.result.status != 'DELETING' }}
+    depends_on:
+    - read_endpoint_configuration
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: save_endpoint_configuration_on_case
+    description: Posts the full endpoint configuration on the case before the delete, as evidence for the analyst and so a
+      person can create it again. The delete has no undo, so this comment is the only copy.
+    action: core.cases.create_comment
+    args:
+      case_id: ${{ TRIGGER.case_id }}
+      content: '**AWS IR - AgentCore runtime: Delete one endpoint (cannot be undone)** (`aws_ir_agentcore_runtime_delete_endpoint`)
+
+        Saved before the delete: endpoint `${{ ACTIONS.read_endpoint_configuration.result.name }}` of runtime `${{ FN.regex_extract('':bedrock-agentcore:[^:]*:[^:]*:runtime/([^/]+)'',
+        TRIGGER.aws_resource_arn) }}`, region `${{ TRIGGER.aws_region }}`. Status ${{ ACTIONS.read_endpoint_configuration.result.status
+        }}, live version ${{ ACTIONS.read_endpoint_configuration.result.liveVersion || ''none'' }}, target version ${{ ACTIONS.read_endpoint_configuration.result.targetVersion
+        || ''none'' }}.
+
+        The full configuration (the get_agent_runtime_endpoint output) is below. Use it to create the endpoint again.
+
+        ```json
+
+        ${{ FN.serialize_json({''name'': ACTIONS.read_endpoint_configuration.result.name, ''id'': ACTIONS.read_endpoint_configuration.result.id,
+        ''agentRuntimeArn'': ACTIONS.read_endpoint_configuration.result.agentRuntimeArn, ''agentRuntimeEndpointArn'': ACTIONS.read_endpoint_configuration.result.agentRuntimeEndpointArn,
+        ''targetVersion'': ACTIONS.read_endpoint_configuration.result.targetVersion, ''liveVersion'': ACTIONS.read_endpoint_configuration.result.liveVersion,
+        ''description'': ACTIONS.read_endpoint_configuration.result.description, ''status'': ACTIONS.read_endpoint_configuration.result.status,
+        ''createdAt'': ACTIONS.read_endpoint_configuration.result.createdAt, ''lastUpdatedAt'': ACTIONS.read_endpoint_configuration.result.lastUpdatedAt,
+        ''failureReason'': ACTIONS.read_endpoint_configuration.result.failureReason, ''quarantineStatus'': ACTIONS.read_endpoint_configuration.result.quarantineStatus})
+        }}
+
+        ```
+
+        The next step deletes the endpoint. The task run shows if the delete passed.
+
+        '
+    depends_on:
+    - stop_if_endpoint_is_default_or_already_being_deleted
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: delete_runtime_endpoint
+    description: Deletes the runtime endpoint. This cannot be undone.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: delete_agent_runtime_endpoint
+      params:
+        agentRuntimeId: ${{ FN.regex_extract(':bedrock-agentcore:[^:]*:[^:]*:runtime/([^/]+)', TRIGGER.aws_resource_arn) }}
+        endpointName: ${{ (TRIGGER.endpoint_name || FN.regex_extract(':runtime/[^/]+/runtime-endpoint/([^/]+)$', TRIGGER.aws_resource_arn))
+          }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: bedrock-agentcore-control
+    depends_on:
+    - save_endpoint_configuration_on_case
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_runtime_endpoints_again
+    description: Lists the endpoints of the runtime. This read does not fail when the endpoint is gone.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: list_agent_runtime_endpoints
+      params:
+        agentRuntimeId: ${{ FN.regex_extract(':bedrock-agentcore:[^:]*:[^:]*:runtime/([^/]+)', TRIGGER.aws_resource_arn) }}
+        maxResults: 100
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: bedrock-agentcore-control
+    depends_on:
+    - delete_runtime_endpoint
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_endpoint_still_listed_and_not_deleting
+    description: Fails the run when the endpoint is still listed with a status other than DELETING.
+    action: core.require
+    args:
+      conditions:
+      - ${{ (FN.lookup(FN.zip_map(ACTIONS.read_runtime_endpoints_again.result.runtimeEndpoints[*].name, ACTIONS.read_runtime_endpoints_again.result.runtimeEndpoints[*].status),
+        ACTIONS.read_endpoint_configuration.result.name) if ACTIONS.read_runtime_endpoints_again.result.runtimeEndpoints else
+        None) == None || (FN.lookup(FN.zip_map(ACTIONS.read_runtime_endpoints_again.result.runtimeEndpoints[*].name, ACTIONS.read_runtime_endpoints_again.result.runtimeEndpoints[*].status),
+        ACTIONS.read_endpoint_configuration.result.name) if ACTIONS.read_runtime_endpoints_again.result.runtimeEndpoints else
+        None) == 'DELETING' }}
+    depends_on:
+    - read_runtime_endpoints_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    after: ${{ (FN.lookup(FN.zip_map(ACTIONS.read_runtime_endpoints_again.result.runtimeEndpoints[*].name, ACTIONS.read_runtime_endpoints_again.result.runtimeEndpoints[*].status),
+      ACTIONS.read_endpoint_configuration.result.name) if ACTIONS.read_runtime_endpoints_again.result.runtimeEndpoints else
+      None) || 'not listed' }}
+    before: ${{ ACTIONS.read_endpoint_configuration.result.status }}
+    status: deleted

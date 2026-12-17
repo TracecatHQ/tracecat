@@ -1,0 +1,7 @@
+version: 1
+type: response_action
+ref: tc_google_workspace_user_remove_oauth_app_access
+workflow_alias: tc_google_workspace_user_remove_oauth_app_access
+classification:
+  defend:
+  - D3-CR

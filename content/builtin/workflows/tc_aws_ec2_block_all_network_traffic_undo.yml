@@ -1,0 +1,123 @@
+type: workflow
+version: 1
+alias: tc_aws_ec2_block_all_network_traffic_undo
+definition:
+  title: AWS Response — Undo EC2 Block All Network Traffic
+  description: 'Undo for AWS Response — EC2 Block All Network Traffic. Puts back the security groups saved in aws_response_state
+    and checks them. Safe to run twice. The isolation group stays in the VPC. Run it as a case task: the task passes the case
+    ID and the case fields. A failed run shows the failed step on the task.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The case of the run. Passed by the case task.
+        enum: null
+        optional: null
+      aws_resource_arn:
+        type: str
+        description: The EC2 instance ARN, for example arn:aws:ec2:us-east-2:<account-id>:instance/i-0123456789abcdef0. The
+          case task passes the case field aws_resource_arn.
+        enum: null
+        optional: null
+      aws_region:
+        type: str
+        description: AWS region of the resource. The case task passes the case field aws_region.
+        enum: null
+        optional: null
+      aws_response_state:
+        type: dict[str, Any]
+        description: 'The state that the action saved. Revert mapping: RUN.result.aws_response_state.'
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: Added by the case task. Not used.
+        enum: null
+        optional: null
+        default: null
+  actions:
+  - ref: stop_if_nothing_saved_run_block_all_network_traffic_first
+    description: Fails when aws_response_state has no saved groups for this instance. Run tc_aws_ec2_block_all_network_traffic
+      first.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.lookup(TRIGGER.aws_response_state, ('aws_ir_ec2_block_all_network_traffic:' + FN.regex_extract('instance/(i-[0-9a-f]+)',
+        TRIGGER.aws_resource_arn))) != None }}
+      - ${{ FN.length(FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('aws_ir_ec2_block_all_network_traffic:' + FN.regex_extract('instance/(i-[0-9a-f]+)',
+        TRIGGER.aws_resource_arn))), 'before')) > 0 }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: put_back_saved_security_groups
+    description: Sets the saved security groups on the instance. Safe to run twice. The isolation group stays in the VPC.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: modify_instance_attribute
+      params:
+        Groups: ${{ FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('aws_ir_ec2_block_all_network_traffic:' + FN.regex_extract('instance/(i-[0-9a-f]+)',
+          TRIGGER.aws_resource_arn))), 'before') }}
+        InstanceId: ${{ FN.regex_extract('instance/(i-[0-9a-f]+)', TRIGGER.aws_resource_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: ec2
+    depends_on:
+    - stop_if_nothing_saved_run_block_all_network_traffic_first
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_instance_again
+    description: Reads the instance again.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: describe_instances
+      params:
+        InstanceIds:
+        - ${{ FN.regex_extract('instance/(i-[0-9a-f]+)', TRIGGER.aws_resource_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: ec2
+    depends_on:
+    - put_back_saved_security_groups
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_saved_groups_not_restored
+    description: Fails when the security groups of the instance differ from the saved list.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.length(ACTIONS.read_instance_again.result.Reservations[0].Instances[0].SecurityGroups) == FN.length(FN.lookup(FN.lookup(TRIGGER.aws_response_state,
+        ('aws_ir_ec2_block_all_network_traffic:' + FN.regex_extract('instance/(i-[0-9a-f]+)', TRIGGER.aws_resource_arn))),
+        'before')) }}
+      - ${{ FN.length(FN.difference(FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('aws_ir_ec2_block_all_network_traffic:'
+        + FN.regex_extract('instance/(i-[0-9a-f]+)', TRIGGER.aws_resource_arn))), 'before'), ACTIONS.read_instance_again.result.Reservations[0].Instances[0].SecurityGroups[*].GroupId))
+        == 0 }}
+    depends_on:
+    - read_instance_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    after: ${{ ACTIONS.read_instance_again.result.Reservations[0].Instances[0].SecurityGroups }}
+    saved: ${{ FN.lookup(FN.lookup(TRIGGER.aws_response_state, ('aws_ir_ec2_block_all_network_traffic:' + FN.regex_extract('instance/(i-[0-9a-f]+)',
+      TRIGGER.aws_resource_arn))), 'before') }}

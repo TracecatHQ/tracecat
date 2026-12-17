@@ -1,0 +1,7 @@
+version: 1
+type: response_action
+ref: tc_aws_agentcore_delete_workload_identity
+workflow_alias: tc_aws_agentcore_delete_workload_identity
+classification:
+  defend:
+  - D3-CR

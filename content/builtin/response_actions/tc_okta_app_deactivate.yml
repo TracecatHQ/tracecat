@@ -1,0 +1,12 @@
+version: 1
+type: response_action
+ref: tc_okta_app_deactivate
+workflow_alias: tc_okta_app_deactivate
+classification:
+  defend:
+  - D3-AMED
+revert:
+  workflow_alias: tc_okta_app_deactivate_undo
+  args:
+    app_id: ${{ TRIGGER.app_id }}
+    aws_response_state: ${{ RUN.result.aws_response_state }}
