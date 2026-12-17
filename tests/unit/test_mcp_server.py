@@ -21245,24 +21245,49 @@ async def test_binding_tool_without_a_key_blocks_the_default_credentials(
     assert bound.key_id == key.id
 
 
+@pytest.mark.anyio
+@pytest.mark.usefixtures("db")
 async def test_provider_key_write_tools_commit(
     provider_key_tools: Role,
     session: AsyncSession,
     svc_workspace: Any,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The tool session closes without committing, so each write commits itself."""
-    key = await _create_provider_key(session, provider_key_tools, "SOC budget")
-    commit = AsyncMock()
-    monkeypatch.setattr(session, "commit", commit)
+    """Each tool call gets its own session, which rolls back unless the tool commits."""
+    from tracecat.db.models import AgentProviderKey, AgentProviderKeyBinding
 
-    await _tool(mcp_server.rename_agent_provider_key)(key_id=key.id, name="SOC")
+    key = await _create_provider_key(session, provider_key_tools, "SOC budget")
+    key_id, workspace_id = key.id, svc_workspace.id
+    monkeypatch.setattr(
+        mcp_server,
+        "get_async_session_context_manager",
+        lambda: AsyncSession(
+            bind=session.bind,
+            expire_on_commit=False,
+            join_transaction_mode="create_savepoint",
+        ),
+    )
+
+    await _tool(mcp_server.rename_agent_provider_key)(key_id=key_id, name="SOC")
     blocked = await _tool(mcp_server.create_agent_provider_key_binding)(
-        provider="anthropic", workspace_id=svc_workspace.id
+        provider="anthropic", workspace_id=workspace_id
+    )
+    kept = await _tool(mcp_server.create_agent_provider_key_binding)(
+        key_id=key_id, workspace_id=workspace_id
     )
     await _tool(mcp_server.delete_agent_provider_key_binding)(binding_id=blocked.id)
 
-    assert commit.await_count == 3
+    session.expire_all()
+    renamed = await session.get(AgentProviderKey, key_id)
+    bindings = (
+        await session.scalars(
+            select(AgentProviderKeyBinding.id).where(
+                AgentProviderKeyBinding.workspace_id == workspace_id
+            )
+        )
+    ).all()
+    assert renamed is not None and renamed.name == "SOC"
+    assert bindings == [kept.id]
 
 
 def _schema_property_names(schema: Any) -> set[str]:
