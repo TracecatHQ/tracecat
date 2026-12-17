@@ -21245,6 +21245,26 @@ async def test_binding_tool_without_a_key_blocks_the_default_credentials(
     assert bound.key_id == key.id
 
 
+async def test_provider_key_write_tools_commit(
+    provider_key_tools: Role,
+    session: AsyncSession,
+    svc_workspace: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The tool session closes without committing, so each write commits itself."""
+    key = await _create_provider_key(session, provider_key_tools, "SOC budget")
+    commit = AsyncMock()
+    monkeypatch.setattr(session, "commit", commit)
+
+    await _tool(mcp_server.rename_agent_provider_key)(key_id=key.id, name="SOC")
+    blocked = await _tool(mcp_server.create_agent_provider_key_binding)(
+        provider="anthropic", workspace_id=svc_workspace.id
+    )
+    await _tool(mcp_server.delete_agent_provider_key_binding)(binding_id=blocked.id)
+
+    assert commit.await_count == 3
+
+
 def _schema_property_names(schema: Any) -> set[str]:
     """Collect every property name in a JSON schema, including nested definitions."""
     if isinstance(schema, list):

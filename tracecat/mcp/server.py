@@ -3898,22 +3898,11 @@ async def _call_provider_key_service[T](
         role = await _resolve_org_role(org_id)
         _role_organization_id(role)
         async with get_async_session_context_manager() as session:
-            return await call(AgentProviderKeyService(session, role=role))
-    except ToolError:
-        raise
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except (
-        TracecatNotFoundError,
-        TracecatConflictError,
-        TracecatValidationError,
-        ValidationError,
-    ) as e:
-        raise ToolError(str(e)) from e
+            result = await call(AgentProviderKeyService(session, role=role))
+            await session.commit()
+            return result
     except Exception as e:
-        logger.error(f"Failed to {action}", error=str(e))
-        raise ToolError(f"Failed to {action}: {e}") from None
+        raise _service_tool_error(e, action) from e
 
 
 def _provider_key_page[T](page: Page[T]) -> MCPPaginatedResponse[T]:
@@ -4104,16 +4093,17 @@ async def create_agent_provider_key_binding(
     holds one binding per provider; delete it to undo either. Requires
     organization-level `agent:update`.
     """
-    params = AgentProviderKeyBindingCreate(
-        key_id=key_id,
-        provider=provider,
-        workspace_id=workspace_id,
-        preset_id=preset_id,
-    )
     return await _call_provider_key_service(
         org_id,
         "create provider key binding",
-        lambda service: service.create_binding(params),
+        lambda service: service.create_binding(
+            AgentProviderKeyBindingCreate(
+                key_id=key_id,
+                provider=provider,
+                workspace_id=workspace_id,
+                preset_id=preset_id,
+            )
+        ),
     )
 
 
