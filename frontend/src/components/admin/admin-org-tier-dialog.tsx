@@ -35,7 +35,7 @@ import {
   useAdminOrgTier,
   useAdminTiers,
 } from "@/hooks/use-admin"
-import { useTierLicenseNotice } from "@/hooks/use-tier-license-notice"
+import { useTierLicenseGate } from "@/hooks/use-tier-license-gate"
 import { getApiErrorDetail } from "@/lib/errors"
 import {
   formatTierLimit,
@@ -254,10 +254,12 @@ export function AdminOrgTierDialog({
     setOverrideDrafts(buildInitialOverrides(null))
   }
 
-  const notifyTierLicense = useTierLicenseNotice()
+  const isTierChangeBlocked = useTierLicenseGate()
 
   async function handleSave() {
-    notifyTierLicense()
+    if (isTierChangeBlocked()) {
+      return
+    }
     const payload: OrganizationTierUpdate = {}
     const invalidLabels: string[] = []
 

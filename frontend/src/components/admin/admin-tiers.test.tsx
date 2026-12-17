@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event"
 import type { ReactNode } from "react"
 import {
   adminCreateTier,
+  adminDeleteTier,
   adminGetOrganization,
   adminGetOrgTier,
   adminGetTier,
@@ -18,6 +19,7 @@ import { AdminOrgTierDialog } from "@/components/admin/admin-org-tier-dialog"
 import { AdminTierEditDialog } from "@/components/admin/admin-tier-edit-dialog"
 import { AdminTiersTable } from "@/components/admin/admin-tiers-table"
 import { CreateTierDialog } from "@/components/admin/create-tier-dialog"
+import { toast } from "@/components/ui/use-toast"
 import { QueryClient, QueryClientProvider } from "@/lib/query"
 
 jest.mock("@/client", () => {
@@ -36,11 +38,24 @@ jest.mock("@/client", () => {
   }
 })
 
+let mockMultiTenant = true
+
+jest.mock("@/lib/hooks", () => ({
+  ...jest.requireActual("@/lib/hooks"),
+  useAppInfo: () => ({ appInfo: { ee_multi_tenant: mockMultiTenant } }),
+}))
+
+jest.mock("@/components/ui/use-toast", () => ({
+  ...jest.requireActual("@/components/ui/use-toast"),
+  toast: jest.fn(),
+}))
+
 const api = {
   listTiers: jest.mocked(adminListTiers),
   getTier: jest.mocked(adminGetTier),
   createTier: jest.mocked(adminCreateTier),
   updateTier: jest.mocked(adminUpdateTier),
+  deleteTier: jest.mocked(adminDeleteTier),
   getOrg: jest.mocked(adminGetOrganization),
   getOrgTier: jest.mocked(adminGetOrgTier),
   updateOrgTier: jest.mocked(adminUpdateOrgTier),
@@ -130,6 +145,7 @@ function renderWithQuery(ui: ReactNode) {
 
 beforeEach(() => {
   jest.clearAllMocks()
+  mockMultiTenant = true
 })
 
 describe("AdminTiersTable", () => {
@@ -502,5 +518,93 @@ describe("AdminOrgTierDialog", () => {
     })
 
     expect(screen.getByLabelText("Concurrent actions override")).toHaveValue(99)
+  })
+})
+
+describe("tier changes without multi-tenancy", () => {
+  beforeEach(() => {
+    mockMultiTenant = false
+  })
+
+  function expectLicenseToast() {
+    expect(toast).toHaveBeenCalledTimes(1)
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Enterprise license required" })
+    )
+  }
+
+  it("does not create a tier", async () => {
+    api.listTiers.mockResolvedValue([ENTERPRISE_TIER])
+
+    renderWithQuery(<CreateTierDialog />)
+
+    await userEvent.click(screen.getByRole("button", { name: "Create tier" }))
+    await userEvent.type(
+      await screen.findByPlaceholderText("Enterprise"),
+      "Pro"
+    )
+    await userEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Create tier",
+      })
+    )
+
+    await waitFor(expectLicenseToast)
+    expect(api.createTier).not.toHaveBeenCalled()
+  })
+
+  it("does not update a tier", async () => {
+    api.getTier.mockResolvedValue(ENTERPRISE_TIER)
+
+    renderWithQuery(
+      <AdminTierEditDialog tierId={ENTERPRISE_TIER.id} orgCount={4} open />
+    )
+
+    const toolCallsInput = await screen.findByLabelText("Concurrent tool calls")
+    await userEvent.clear(toolCallsInput)
+    await userEvent.type(toolCallsInput, "75")
+    await userEvent.click(screen.getByRole("button", { name: "Save changes" }))
+
+    await waitFor(expectLicenseToast)
+    expect(api.updateTier).not.toHaveBeenCalled()
+  })
+
+  it("does not delete a tier", async () => {
+    api.listTiers.mockResolvedValue([ENTERPRISE_TIER, STARTER_TIER])
+    api.getFeatureFlags.mockResolvedValue({ enabled_features: [] })
+
+    renderWithQuery(<AdminTiersTable />)
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Open menu for Enterprise" })
+    )
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: "Delete" })
+    )
+    await userEvent.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", {
+        name: "Delete",
+      })
+    )
+
+    await waitFor(expectLicenseToast)
+    expect(api.deleteTier).not.toHaveBeenCalled()
+  })
+
+  it("does not update an organization's tier or overrides", async () => {
+    api.getOrg.mockResolvedValue(ORG_ALPHA)
+    api.getOrgTier.mockResolvedValue(ORG_ALPHA_TIER)
+    api.listTiers.mockResolvedValue([STARTER_TIER])
+
+    renderWithQuery(<AdminOrgTierDialog orgId={ORG_ALPHA.id} open />)
+
+    await screen.findByText("2 overrides on this organization.")
+    await userEvent.click(
+      screen.getByRole("button", { name: "Reset all to tier" })
+    )
+    await userEvent.click(screen.getByRole("button", { name: "Save changes" }))
+
+    await waitFor(expectLicenseToast)
+    expect(api.updateOrgTier).not.toHaveBeenCalled()
   })
 })
