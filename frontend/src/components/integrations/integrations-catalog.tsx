@@ -621,11 +621,11 @@ function VendorTile({
       onClick={onOpen}
       aria-label={`Open ${vendor.name}`}
       className={cn(
-        "group flex w-full items-center gap-3.5 rounded-xl px-3 py-2.5 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+        "group flex w-full items-center gap-3.5 rounded-lg px-3 py-2.5 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
         selected && "bg-muted/60 ring-1 ring-inset ring-border"
       )}
     >
-      <span className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-border/60 bg-background">
+      <span className="flex size-11 shrink-0 items-center justify-center rounded-md border border-border/60 bg-background">
         <VendorIcon vendor={vendor} className="size-6 rounded-sm" />
       </span>
       <span className="flex min-w-0 flex-1 flex-col">
@@ -686,7 +686,7 @@ function VendorTile({
           </Tooltip>
         ) : (
           <span
-            className="flex size-8 items-center justify-center rounded-lg border border-border/70 bg-background text-muted-foreground transition-colors group-hover:border-foreground/30 group-hover:text-foreground"
+            className="flex size-8 items-center justify-center rounded-md border border-border/70 bg-background text-muted-foreground transition-colors group-hover:border-foreground/30 group-hover:text-foreground"
             aria-hidden="true"
           >
             <Plus className="size-4" />
