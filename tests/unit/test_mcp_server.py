@@ -21034,6 +21034,13 @@ async def test_workload_identity_key_tool_creates_a_key_without_a_secret(
             "OPENAI_SERVICE_ACCOUNT_ID": "sa_1",
         },
     )
+    openrouter = await _tool(mcp_server.create_workload_identity_agent_provider_key)(
+        provider="openrouter",
+        name="Federated",
+        settings={
+            "OPENROUTER_FEDERATION_POLICY_ID": "4b2f7d1e-8c3a-4e5f-9a6b-1c2d3e4f5a6b"
+        },
+    )
     with pytest.raises(ToolError, match="does not support workload identity"):
         await _tool(mcp_server.create_workload_identity_agent_provider_key)(
             provider="gemini", name="Nope", settings={"GEMINI_API_KEY": "x"}
@@ -21057,6 +21064,9 @@ async def test_workload_identity_key_tool_creates_a_key_without_a_secret(
     assert created.workload_identity.subject == (
         f"organization:{svc_workspace.organization_id}"
     )
+    assert openrouter.credential_keys == ["OPENROUTER_FEDERATION_POLICY_ID"]
+    assert openrouter.workload_identity is not None
+    assert openrouter.workload_identity.audience == "https://openrouter.ai"
 
 
 @pytest.mark.anyio

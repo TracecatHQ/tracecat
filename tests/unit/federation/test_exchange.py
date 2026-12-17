@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+import urllib.parse
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -19,6 +20,7 @@ from tests.unit.federation.conftest import (
     AZURE_FEDERATED,
     OPENAI_FEDERATED,
     OPENAI_SETTINGS,
+    OPENROUTER_FEDERATED,
     ORG_ID,
     decode_assertion,
 )
@@ -29,7 +31,11 @@ from tracecat.agent.exceptions import (
 from tracecat.agent.federation import credentials as credentials_module
 from tracecat.agent.federation import exchange as exchange_module
 from tracecat.agent.federation.schemas import FederatedCredentialsResponse
-from tracecat.agent.federation.types import AnthropicFederation, ExchangedToken
+from tracecat.agent.federation.types import (
+    AnthropicFederation,
+    ExchangedToken,
+    OpenRouterFederation,
+)
 from tracecat.network import DisallowedUrlError
 
 pytestmark = pytest.mark.usefixtures("db")
@@ -131,6 +137,26 @@ async def test_anthropic_exchange_posts_jwt_bearer_request(
 
 
 @pytest.mark.anyio
+async def test_openrouter_exchange_posts_form_encoded_rfc8693_request(
+    token_endpoint: _TokenEndpoint,
+) -> None:
+    settings = OpenRouterFederation(federation_policy_id="policy-1")
+    resolved = await exchange_module.exchange_openrouter(settings, "jwt")
+
+    assert resolved == ExchangedToken(token="exchanged", expires_in=600)
+    [request] = token_endpoint.requests
+    assert str(request.url) == "https://openrouter.ai/api/v1/oauth/token"
+    assert request.headers["content-type"] == "application/x-www-form-urlencoded"
+    assert dict(urllib.parse.parse_qsl(request.content.decode())) == {
+        "grant_type": "urn:ietf:params:oauth:grant-type:token-exchange",
+        "subject_token": "jwt",
+        "subject_token_type": "urn:ietf:params:oauth:token-type:jwt",
+        "federation_policy_id": "policy-1",
+        "scope": "inference",
+    }
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize(
     ("response", "match", "retryable"),
     [
@@ -205,7 +231,7 @@ async def test_static_credentials_are_not_exchanged(
 
 
 @pytest.mark.anyio
-async def test_openai_and_anthropic_resolve_via_registry(
+async def test_federated_providers_resolve_via_registry(
     token_endpoint: _TokenEndpoint,
 ) -> None:
     openai_res = await credentials_module.require_federated_provider("openai").resolve(
@@ -227,6 +253,20 @@ async def test_openai_and_anthropic_resolve_via_registry(
     assert anthropic_res == FederatedCredentialsResponse(
         credentials={"ANTHROPIC_API_KEY": "exchanged"}, expires_in=600
     )
+
+    openrouter_res = await credentials_module.require_federated_provider(
+        "openrouter"
+    ).resolve(
+        "openrouter",
+        {**OPENROUTER_FEDERATED, "OPENROUTER_PASSTHROUGH": "false"},
+        organization_id=ORG_ID,
+    )
+    assert openrouter_res == FederatedCredentialsResponse(
+        credentials={"OPENROUTER_API_KEY": "exchanged"}, expires_in=600
+    )
+    form = dict(urllib.parse.parse_qsl(token_endpoint.requests[-1].content.decode()))
+    claims = await decode_assertion(form["subject_token"], "https://openrouter.ai")
+    assert claims["sub"] == f"organization:{ORG_ID}"
 
 
 @pytest.mark.anyio

@@ -5919,9 +5919,13 @@ export const $AgentProviderKeyWorkloadIdentityRead = {
       type: "string",
       title: "Subject",
     },
+    audience: {
+      type: "string",
+      title: "Audience",
+    },
   },
   type: "object",
-  required: ["issuer_url", "subject"],
+  required: ["issuer_url", "subject", "audience"],
   title: "AgentProviderKeyWorkloadIdentityRead",
   description:
     "What the provider's trust rule for a workload identity key must match.",
@@ -63838,9 +63842,16 @@ export const $WorkloadIdentitySetupRead = {
       description: "Public signing keys, without the JWKS wrapper",
     },
     jwks_paste_format: {
-      $ref: "#/components/schemas/JwksPasteFormat",
+      anyOf: [
+        {
+          $ref: "#/components/schemas/JwksPasteFormat",
+        },
+        {
+          type: "null",
+        },
+      ],
       description:
-        "Whether inline JWKS paste expects a JWKS document or bare keys array",
+        "Whether inline JWKS paste expects a JWKS document or bare keys array; None when the provider only fetches keys from the issuer",
     },
     registration_hint: {
       type: "string",

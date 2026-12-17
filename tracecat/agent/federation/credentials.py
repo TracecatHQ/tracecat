@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Final
@@ -16,9 +17,11 @@ from tracecat.agent.federation.exchange import (
     ANTHROPIC_AUDIENCE,
     AZURE_AUDIENCE,
     OPENAI_AUDIENCE,
+    OPENROUTER_AUDIENCE,
     exchange_anthropic,
     exchange_azure,
     exchange_openai,
+    exchange_openrouter,
 )
 from tracecat.agent.federation.issuer import mint_assertion
 from tracecat.agent.federation.schemas import FederatedCredentialsResponse
@@ -28,7 +31,9 @@ from tracecat.agent.federation.types import (
     ExchangedToken,
     FederationSettings,
     OpenAIFederation,
+    OpenRouterFederation,
 )
+from tracecat.agent.gateway_providers import parse_passthrough_flag
 from tracecat.agent.schemas import JwksPasteFormat, ProviderAuthMethod
 from tracecat.concurrency import KeyedSingleFlight
 from tracecat.identifiers import OrganizationID
@@ -64,7 +69,7 @@ class FederatedProviderSpec[S: FederationSettings]:
     token_field: str
     parse_settings: Callable[[Mapping[str, str]], S]
     exchange: Callable[[S, str], Awaitable[ExchangedToken]]
-    jwks_paste_format: JwksPasteFormat
+    jwks_paste_format: JwksPasteFormat | None
     registration_hint: str
     flag_field: str | None = None
     optional_fields: tuple[str, ...] = ()
@@ -170,6 +175,7 @@ type AnyFederatedProviderSpec = (
     FederatedProviderSpec[OpenAIFederation]
     | FederatedProviderSpec[AnthropicFederation]
     | FederatedProviderSpec[AzureFederation]
+    | FederatedProviderSpec[OpenRouterFederation]
 )
 
 
@@ -194,6 +200,24 @@ def _parse_azure(credentials: Mapping[str, str]) -> AzureFederation:
         tenant_id=credentials["AZURE_TENANT_ID"],
         client_id=credentials["AZURE_CLIENT_ID"],
     )
+
+
+def _parse_openrouter(credentials: Mapping[str, str]) -> OpenRouterFederation:
+    # Passthrough calls skip the gateway, which is where the token is exchanged.
+    if parse_passthrough_flag(credentials.get("OPENROUTER_PASSTHROUGH")):
+        raise ProviderFederationSettingsError(
+            "OpenRouter workload identity cannot be combined with passthrough.",
+            field="OPENROUTER_PASSTHROUGH",
+        )
+    try:
+        policy_id = uuid.UUID(credentials["OPENROUTER_FEDERATION_POLICY_ID"])
+    except ValueError as exc:
+        raise ProviderFederationSettingsError(
+            "OpenRouter federation policy ID must be a UUID.",
+            field="OPENROUTER_FEDERATION_POLICY_ID",
+        ) from exc
+    # Send the canonical form; uuid.UUID also accepts urn:, braced and unhyphenated forms.
+    return OpenRouterFederation(federation_policy_id=str(policy_id))
 
 
 _AZURE_SPEC = FederatedProviderSpec(
@@ -242,6 +266,23 @@ FEDERATED_PROVIDERS: dict[str, AnyFederatedProviderSpec] = {
     ),
     "azure_openai": _AZURE_SPEC,
     "azure_ai": _AZURE_SPEC,
+    "openrouter": FederatedProviderSpec(
+        required_fields=("OPENROUTER_FEDERATION_POLICY_ID",),
+        static_fields=("OPENROUTER_API_KEY",),
+        audience=OPENROUTER_AUDIENCE,
+        token_field="OPENROUTER_API_KEY",
+        parse_settings=_parse_openrouter,
+        exchange=exchange_openrouter,
+        jwks_paste_format=None,
+        registration_hint=(
+            "Available on OpenRouter Business and Enterprise plans. OpenRouter fetches "
+            "keys from the issuer URL, so this deployment must be reachable from the "
+            "internet. In OpenRouter, open Settings › Workload identity, add this "
+            "issuer, then a policy that acts as an inference API key, with this "
+            "audience and Subject set to exactly this subject. Never rely on a "
+            "Condition alone: other Tracecat organizations share this issuer."
+        ),
+    ),
 }
 
 
