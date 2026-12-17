@@ -1006,7 +1006,10 @@ def _layout_inputs_from_statements(
     actions: Sequence[ActionStatement],
 ) -> list[WorkflowActionLayoutInput]:
     return [
-        WorkflowActionLayoutInput(ref=action.ref, depends_on=list(action.depends_on))
+        WorkflowActionLayoutInput(
+            ref=action.ref,
+            depends_on=[dep.removesuffix(".success") for dep in action.depends_on],
+        )
         for action in actions
     ]
 

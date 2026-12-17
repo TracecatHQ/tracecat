@@ -1322,6 +1322,7 @@ async def test_import_update_preserves_saved_positions_when_graph_unchanged(
         **updated.definition.actions[0].args,
         "value": "updated_value",
     }
+    updated.definition.actions[1].depends_on = ["test_action.success"]
 
     await import_service.import_workflows([updated], sync_schedules=False)
     await session.commit()
