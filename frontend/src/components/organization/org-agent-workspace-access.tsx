@@ -2,7 +2,6 @@
 
 import { useMemo, useState } from "react"
 import {
-  setAgentProviderKeyWorkspaceFallback,
   updateWorkspaceModelAccess,
   type WorkspaceAgentModelAccessRead,
   type WorkspaceAgentModelCandidate,
@@ -21,16 +20,6 @@ import {
   useProviderKeyData,
 } from "@/components/organization/org-agent-provider-keys-panel"
 import { getProviderIconId } from "@/components/organization/org-settings-agent-utils"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import {
@@ -43,13 +32,9 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
-import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { toast } from "@/components/ui/use-toast"
 import {
-  PROVIDER_KEY_QUERY_KEYS,
-  useAgentProviderKeyWorkspaceFallback,
   useWorkspaceModelAccess,
   workspaceModelAccessQueryKey,
 } from "@/hooks/use-agent-provider-keys"
@@ -178,8 +163,6 @@ function WorkspaceAccessDetail({
 }) {
   const { modelAccess, modelAccessLoading, modelAccessError } =
     useWorkspaceModelAccess(workspace.id)
-  const { fallback, fallbackLoading, fallbackError } =
-    useAgentProviderKeyWorkspaceFallback(workspace.id)
   const { providersStatus } = useModelProvidersStatus()
   const { providerConfigs } = useProviderCredentialConfigs()
   const [expanded, setExpanded] = useState<string[]>([])
@@ -188,9 +171,6 @@ function WorkspaceAccessDetail({
   const { hasEntitlement } = useEntitlements()
   // Workspace model subsets are a paid add-on; the backend checks scopes only.
   const canEditModels = hasEntitlement("agent_addons")
-  const [confirmingFallback, setConfirmingFallback] = useState(false)
-
-  const allowsDefault = fallback?.allow_default_provider_credentials ?? true
   const labels = useMemo(
     () =>
       new Map(
@@ -227,7 +207,6 @@ function WorkspaceAccessDetail({
         keysById: data.keysById,
         target: { workspaceId: workspace.id, presetId: null },
         provider,
-        allowsDefault,
         defaultConfigured: providersStatus?.[provider] ?? false,
       })
       const presetBound = data.bindings
@@ -237,8 +216,12 @@ function WorkspaceAccessDetail({
             binding.provider === provider &&
             binding.preset_id
         )
-        .map((binding) => data.keysById.get(binding.key_id))
-      const presetKeys = presetBound.map((key) => key?.name ?? "")
+        .map((binding) =>
+          binding.key_id ? data.keysById.get(binding.key_id) : null
+        )
+      const presetKeys = presetBound.map((key) =>
+        key === null ? "Default blocked" : (key?.name ?? "")
+      )
       const presetRepairs = presetBound.filter(
         (key) => key?.is_corrupted
       ).length
@@ -249,15 +232,17 @@ function WorkspaceAccessDetail({
         key,
         presetKeys,
         presetRepairs,
-        missing: models.length > 0 && key.source === "missing",
+        missing:
+          models.length > 0 &&
+          (key.source === "missing" || key.source === "blocked"),
       }
     })
     .sort((a, b) => a.label.localeCompare(b.label))
 
-  if (modelAccessLoading || fallbackLoading) {
+  if (modelAccessLoading) {
     return <CenteredSpinner />
   }
-  const error = modelAccessError ?? fallbackError
+  const error = modelAccessError
   if (error || !modelAccess) {
     return (
       <AlertNotification
@@ -322,22 +307,6 @@ function WorkspaceAccessDetail({
             Edit models
           </Button>
         ) : null}
-      </div>
-
-      <div className="flex items-center justify-between gap-4 rounded-md border px-3 py-2.5">
-        <div className="space-y-0.5">
-          <Label htmlFor="allow-default-keys">Allow default keys</Label>
-          <p className="text-xs text-muted-foreground">
-            {allowsDefault
-              ? "Providers without a workspace or preset key use the organization's credentials."
-              : "Runs without a workspace or preset key fail. Custom sources use their own credentials."}
-          </p>
-        </div>
-        <Switch
-          id="allow-default-keys"
-          checked={allowsDefault}
-          onCheckedChange={() => setConfirmingFallback(true)}
-        />
       </div>
 
       <div className="divide-y rounded-md border">
@@ -452,7 +421,8 @@ function WorkspaceAccessDetail({
       </div>
       <div className="flex items-center justify-between gap-4">
         <p className="text-xs text-muted-foreground">
-          Select a provider to edit its workspace and preset keys.
+          Select a provider to set its workspace and preset keys, or to block
+          the organization&apos;s credentials there.
         </p>
         {expanded.length ? (
           <Button size="sm" variant="ghost" onClick={() => setExpanded([])}>
@@ -474,7 +444,6 @@ function WorkspaceAccessDetail({
             (key) => key.provider === routeDialog.provider
           )}
           keysById={data.keysById}
-          allowsDefault={allowsDefault}
           defaultConfigured={providersStatus?.[routeDialog.provider] ?? false}
         />
       ) : null}
@@ -487,18 +456,6 @@ function WorkspaceAccessDetail({
           labelOf={labelOf}
         />
       ) : null}
-      <FallbackConfirmDialog
-        open={confirmingFallback}
-        onOpenChange={setConfirmingFallback}
-        workspace={workspace}
-        allowsDefault={allowsDefault}
-        affected={routes.filter(
-          (route) =>
-            route.models.length &&
-            route.key.source !== "workspace" &&
-            route.key.source !== "repair"
-        )}
-      />
     </div>
   )
 }
@@ -540,9 +497,22 @@ function RouteKey({ route }: { route: ProviderRoute }) {
     )
   }
   if (route.missing) {
+    let label = "Missing key"
+    if (key.source === "blocked") {
+      label = "Default blocked"
+    } else if (route.presetKeys.length) {
+      label = "Preset keys only"
+    }
     return (
       <span className="truncate text-xs font-medium text-amber-700 dark:text-amber-400">
-        {route.presetKeys.length ? "Preset keys only" : "Missing key"}
+        {label}
+      </span>
+    )
+  }
+  if (key.source === "blocked") {
+    return (
+      <span className="truncate text-xs text-muted-foreground">
+        Default blocked
       </span>
     )
   }
@@ -557,95 +527,6 @@ function RouteKey({ route }: { route: ProviderRoute }) {
     )
   }
   return <span className="text-xs text-muted-foreground">Unset</span>
-}
-
-function FallbackConfirmDialog({
-  open,
-  onOpenChange,
-  workspace,
-  allowsDefault,
-  affected,
-}: {
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  workspace: WorkspaceReadMinimal
-  allowsDefault: boolean
-  affected: readonly ProviderRoute[]
-}) {
-  const queryClient = useQueryClient()
-  const [pending, setPending] = useState(false)
-  const next = !allowsDefault
-
-  async function handleConfirm() {
-    setPending(true)
-    try {
-      await setAgentProviderKeyWorkspaceFallback({
-        workspaceId: workspace.id,
-        requestBody: { allow_default_provider_credentials: next },
-      })
-      await queryClient.invalidateQueries({
-        queryKey: [...PROVIDER_KEY_QUERY_KEYS.fallback, workspace.id],
-      })
-      toast({ title: next ? "Default keys allowed" : "Default keys off" })
-      onOpenChange(false)
-    } catch (error) {
-      toast({
-        title: "Failed to update default keys",
-        description: getApiErrorDetail(error) ?? "Unable to save the setting.",
-        variant: "destructive",
-      })
-    } finally {
-      setPending(false)
-    }
-  }
-
-  return (
-    <AlertDialog open={open} onOpenChange={onOpenChange}>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>
-            {next ? "Allow" : "Turn off"} default keys in {workspace.name}?
-          </AlertDialogTitle>
-          <AlertDialogDescription>
-            {next
-              ? "Providers without a workspace or preset key will use the organization's credentials."
-              : "Runs on providers without a workspace or preset key will fail. Assigned keys, custom source credentials and model access stay the same."}
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        {affected.length ? (
-          <ul className="max-h-48 space-y-1 overflow-auto rounded-md border p-2 text-sm">
-            {affected.map((route) => (
-              <li key={route.provider} className="flex justify-between gap-4">
-                <span className="truncate">{route.label}</span>
-                <span
-                  className={cn(
-                    "shrink-0 text-xs",
-                    next
-                      ? "text-muted-foreground"
-                      : "text-amber-700 dark:text-amber-400"
-                  )}
-                >
-                  {next ? ORG_CREDENTIALS : "No workspace key"}
-                </span>
-              </li>
-            ))}
-          </ul>
-        ) : null}
-        <AlertDialogFooter>
-          <AlertDialogCancel disabled={pending}>Cancel</AlertDialogCancel>
-          <AlertDialogAction
-            disabled={pending}
-            onClick={(event) => {
-              event.preventDefault()
-              void handleConfirm()
-            }}
-          >
-            {next ? "Allow defaults" : "Turn off defaults"}
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
-  )
 }
 
 function WorkspaceModelsDialog({

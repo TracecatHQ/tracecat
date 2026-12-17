@@ -632,6 +632,30 @@ async def test_replacing_a_binding_key_keeps_its_target(
 
 
 @pytest.mark.anyio
+async def test_replacing_a_binding_key_switches_between_key_and_block(
+    service: AgentProviderKeyService, session: AsyncSession, svc_workspace: Workspace
+) -> None:
+    key = await _key(service, "first")
+    binding = await service.create_binding(
+        AgentProviderKeyBindingCreate(key_id=key.id, workspace_id=svc_workspace.id)
+    )
+
+    blocked = await service.replace_binding_key(
+        binding.id, AgentProviderKeyBindingUpdate(key_id=None)
+    )
+    assert (blocked.id, blocked.key_id, blocked.provider) == (
+        binding.id,
+        None,
+        "openai",
+    )
+
+    rebound = await service.replace_binding_key(
+        binding.id, AgentProviderKeyBindingUpdate(key_id=key.id)
+    )
+    assert (rebound.id, rebound.key_id) == (binding.id, key.id)
+
+
+@pytest.mark.anyio
 async def test_preset_binds_only_when_live_in_the_given_workspace(
     service: AgentProviderKeyService,
     session: AsyncSession,

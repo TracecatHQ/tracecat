@@ -31,40 +31,61 @@ export function findBinding(
   )
 }
 
+/** A choice that blocks the organization's default credentials. */
+export const BLOCK_DEFAULT = "__block__"
+
+/** A key ID, {@link BLOCK_DEFAULT}, or null to inherit. */
+export type KeyChoice = string | null
+
+/** Return a target's current choice for a provider. */
+export function targetChoice(
+  bindings: readonly AgentProviderKeyBindingRead[],
+  target: KeyTarget,
+  provider: string
+): KeyChoice {
+  const binding = findBinding(bindings, target, provider)
+  if (!binding) {
+    return null
+  }
+  return binding.key_id ?? BLOCK_DEFAULT
+}
+
 /**
- * Give a target the key for a provider, or none, with one write: create a
- * binding, swap its key, or delete it.
+ * Give a target a key, a block on the default credentials, or nothing for a
+ * provider, with one write: create a binding, swap it, or delete it.
  */
 export async function setTargetKey(
   bindings: readonly AgentProviderKeyBindingRead[],
   target: KeyTarget,
   provider: string,
-  keyId: string | null
+  choice: KeyChoice
 ): Promise<void> {
   const binding = findBinding(bindings, target, provider)
-  if (binding?.key_id === keyId) {
+  if (targetChoice(bindings, target, provider) === choice) {
     return
   }
-  if (!binding) {
-    if (keyId) {
-      await createAgentProviderKeyBinding({
-        requestBody: {
-          key_id: keyId,
-          workspace_id: target.workspaceId,
-          preset_id: target.presetId,
-        },
-      })
+  if (choice === null) {
+    if (binding) {
+      await deleteAgentProviderKeyBinding({ bindingId: binding.id })
     }
     return
   }
-  if (keyId) {
+  const keyId = choice === BLOCK_DEFAULT ? null : choice
+  if (binding) {
     await replaceAgentProviderKeyBindingKey({
       bindingId: binding.id,
       requestBody: { key_id: keyId },
     })
     return
   }
-  await deleteAgentProviderKeyBinding({ bindingId: binding.id })
+  await createAgentProviderKeyBinding({
+    requestBody: {
+      key_id: keyId,
+      provider,
+      workspace_id: target.workspaceId,
+      preset_id: target.presetId,
+    },
+  })
 }
 
 /** Names the assignment views show for workspaces and presets. */
@@ -124,6 +145,7 @@ export type ResolvedKeySource =
   | "preset"
   | "workspace"
   | "default"
+  | "blocked"
   | "missing"
   | "repair"
 
@@ -132,46 +154,52 @@ export interface ResolvedKey {
   source: ResolvedKeySource
   /** Set for preset and workspace keys, including one that needs repair. */
   key?: AgentProviderKeyRead
+  /** Whether the binding that decided it is the preset's, not the workspace's. */
+  fromPreset?: boolean
 }
 
 /**
- * Resolve the key a run would use, as the platform does: the preset's key,
- * else the workspace's, else the organization's credentials when the
- * workspace allows them. A bound key that cannot be decrypted needs repair.
+ * Resolve the key a run would use, as the platform does: the preset's
+ * binding, else the workspace's, decides; a binding without a key blocks the
+ * organization's credentials. With no binding, the organization's credentials
+ * apply. A bound key that cannot be decrypted needs repair.
  */
 export function resolveKey({
   bindings,
   keysById,
   target,
   provider,
-  allowsDefault,
   defaultConfigured,
 }: {
   bindings: readonly AgentProviderKeyBindingRead[]
   keysById: ReadonlyMap<string, AgentProviderKeyRead>
   target: KeyTarget
   provider: string
-  allowsDefault: boolean
   defaultConfigured: boolean
 }): ResolvedKey {
   const presetBinding = target.presetId
     ? findBinding(bindings, target, provider)
     : undefined
-  const workspaceBinding = findBinding(
-    bindings,
-    { workspaceId: target.workspaceId, presetId: null },
-    provider
-  )
-  const binding = presetBinding ?? workspaceBinding
-  const key = binding ? keysById.get(binding.key_id) : undefined
-  if (key) {
-    if (key.is_corrupted) {
-      return { source: "repair", key }
+  const binding =
+    presetBinding ??
+    findBinding(
+      bindings,
+      { workspaceId: target.workspaceId, presetId: null },
+      provider
+    )
+  const fromPreset = Boolean(presetBinding)
+  if (binding) {
+    if (!binding.key_id) {
+      return { source: "blocked", fromPreset }
     }
-    return { source: presetBinding ? "preset" : "workspace", key }
+    const key = keysById.get(binding.key_id)
+    if (!key) {
+      return { source: "missing", fromPreset }
+    }
+    if (key.is_corrupted) {
+      return { source: "repair", key, fromPreset }
+    }
+    return { source: fromPreset ? "preset" : "workspace", key, fromPreset }
   }
-  if (allowsDefault && defaultConfigured) {
-    return { source: "default" }
-  }
-  return { source: "missing" }
+  return { source: defaultConfigured ? "default" : "missing" }
 }
