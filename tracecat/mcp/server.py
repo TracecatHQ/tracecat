@@ -4228,7 +4228,9 @@ async def rename_agent_provider_key(
 async def create_workload_identity_agent_provider_key(
     provider: Annotated[
         str,
-        Field(description="`openai`, `anthropic`, `azure_openai` or `azure_ai`."),
+        Field(
+            description="`openai`, `anthropic`, `azure_openai`, `azure_ai` or `openrouter`."
+        ),
     ],
     name: Annotated[
         str, Field(description="Key name, unique per provider in the organization.")
@@ -4240,7 +4242,7 @@ async def create_workload_identity_agent_provider_key(
 
     Its LLM calls exchange a Tracecat-issued assertion for a short-lived
     token; configure the provider to trust the returned `workload_identity`
-    issuer and subject. API keys cannot be set through MCP. Requires
+    issuer, subject and audience. API keys cannot be set through MCP. Requires
     organization-level `agent:update`.
     """
     return await _call_provider_key_service(

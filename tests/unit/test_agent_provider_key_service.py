@@ -23,6 +23,7 @@ from tracecat.agent.exceptions import (
     ProviderKeyCheckErrorCode,
     ProviderKeyNameTakenError,
 )
+from tracecat.agent.federation.credentials import FEDERATED_PROVIDERS
 from tracecat.agent.preset.service import AgentPresetService
 from tracecat.agent.provider_key import service as provider_key_service_module
 from tracecat.agent.provider_key.enums import ProviderKeyAuthMethod
@@ -331,6 +332,11 @@ WORKLOAD_IDENTITY_SETTINGS: dict[str, dict[str, str]] = {
         "AZURE_TENANT_ID": "tenant",
         "AZURE_CLIENT_ID": "client",
     },
+    "openrouter": {
+        "OPENROUTER_FEDERATION_POLICY_ID": "policy-1",
+        "OPENROUTER_BASE_URL": "https://openrouter.ai/api/v1",
+        "OPENROUTER_PASSTHROUGH": "false",
+    },
 }
 
 
@@ -370,6 +376,7 @@ async def test_workload_identity_key_stores_settings_and_binds(
     assert created.workload_identity.subject == (
         f"organization:{svc_workspace.organization_id}"
     )
+    assert created.workload_identity.audience == FEDERATED_PROVIDERS[provider].audience
     assert binding.key_id == created.id
     # Settings are not secrets, so the provider is not called to check them.
     assert CHECKED_KEYS == []
