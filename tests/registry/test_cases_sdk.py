@@ -104,6 +104,31 @@ async def test_relationship_sort_uses_gateway_query(
 
 
 @pytest.mark.anyio
+async def test_create_case_serializes_tags(
+    cases_client: CasesClient, mock_tracecat_client: MagicMock
+) -> None:
+    await cases_client.create_case(
+        summary="Case summary",
+        description="Case description",
+        tags=["triage"],
+        create_missing_tags=True,
+    )
+
+    mock_tracecat_client.post.assert_awaited_once_with(
+        "/cases",
+        json={
+            "summary": "Case summary",
+            "description": "Case description",
+            "status": "new",
+            "priority": "medium",
+            "severity": "medium",
+            "tags": ["triage"],
+            "create_missing_tags": True,
+        },
+    )
+
+
+@pytest.mark.anyio
 async def test_create_case_serializes_dropdown_uuid_values(
     cases_client: CasesClient, mock_tracecat_client: MagicMock
 ) -> None:

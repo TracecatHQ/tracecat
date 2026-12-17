@@ -1791,6 +1791,7 @@ function CasesSelectionActionsBar({ enabled = true }: { enabled?: boolean }) {
             <SimpleEditor
               value={appendText}
               onChange={setAppendText}
+              disableAutoLink
               placeholder="Enter text to append..."
               className="min-h-[150px]"
             />
