@@ -17244,6 +17244,8 @@ async def add_skill_tag(
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
+        # Resolving a tag by ref is unscoped in the service; check first.
+        check_scopes(role, "agent:update")
         async with SkillTagsService.with_session(role=role) as svc:
             db_tag = await _resolve_skill_tag(svc, tag)
             await svc.add_skill_tag(skill_id, db_tag.id)
@@ -17266,6 +17268,8 @@ async def remove_skill_tag(
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
+        # Resolving a tag by ref is unscoped in the service; check first.
+        check_scopes(role, "agent:update")
         async with SkillTagsService.with_session(role=role) as svc:
             db_tag = await _resolve_skill_tag(svc, tag)
             link = await svc.get_skill_tag(skill_id, db_tag.id)

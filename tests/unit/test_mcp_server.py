@@ -20521,6 +20521,13 @@ async def test_skill_tag_tools(monkeypatch: pytest.MonkeyPatch) -> None:
             workspace_id=workspace_id, skill_id=skill_id, tag="unknown"
         )
 
+    # Without `agent:update`, a known and an unknown ref fail the same way.
+    _scoped_workspace(monkeypatch, "agent:read")
+    for tool in (mcp_server.add_skill_tag, mcp_server.remove_skill_tag):
+        for ref in ("phishing", "unknown"):
+            with pytest.raises(ToolError, match="agent:update"):
+                await _tool(tool)(workspace_id=workspace_id, skill_id=skill_id, tag=ref)
+
 
 _TOOLS_LIST_BUDGET_CHARS = 400_000
 _TOOL_BUDGET_CHARS = 12_000
