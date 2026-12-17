@@ -19,7 +19,13 @@ import {
   UserIcon,
 } from "lucide-react"
 import Link from "next/link"
-import { type ReactNode, useEffect, useMemo, useState } from "react"
+import {
+  type MouseEvent,
+  type ReactNode,
+  useEffect,
+  useMemo,
+  useState,
+} from "react"
 import type {
   CaseDropdownDefinitionRead,
   CaseDurationDefinitionRead,
@@ -196,6 +202,19 @@ export function CaseItem({
 }: CaseItemProps) {
   const isColumns = layout === "columns"
   const workspaceId = useWorkspaceId()
+  const href = caseHref(workspaceId, caseData.id)
+  const handleLinkClick = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey ||
+      event.button !== 0
+    ) {
+      return
+    }
+    onClick?.()
+  }
   const queryClient = useQueryClient()
   // Refetch the list and, if this case is open in a panel, the case itself
   // with its events and durations. Closing or resolving it can also close its
@@ -1032,9 +1051,9 @@ export function CaseItem({
               {checkbox}
             </div>
             <TooltipProvider delayDuration={0} skipDelayDuration={0}>
-              <button
-                type="button"
-                onClick={onClick}
+              <Link
+                href={href}
+                onClick={handleLinkClick}
                 className="col-[2/-1] grid items-center bg-transparent py-1.5 text-left"
                 style={{ gridTemplateColumns: "subgrid" }}
               >
@@ -1105,7 +1124,7 @@ export function CaseItem({
                 <ColumnCell>
                   <CreatedAtTimestamp createdAt={caseData.created_at} />
                 </ColumnCell>
-              </button>
+              </Link>
             </TooltipProvider>
           </div>
         </ContextMenuTrigger>
@@ -1129,9 +1148,9 @@ export function CaseItem({
 
           {/* Case ID + Summary + Badges */}
           <TooltipProvider delayDuration={0} skipDelayDuration={0}>
-            <button
-              type="button"
-              onClick={onClick}
+            <Link
+              href={href}
+              onClick={handleLinkClick}
               className="flex min-w-0 flex-1 items-center gap-3 bg-transparent p-0 text-left"
             >
               <div className="min-w-0 flex-1">
@@ -1192,7 +1211,7 @@ export function CaseItem({
                 createdAt={caseData.created_at}
                 updatedAt={caseData.updated_at}
               />
-            </button>
+            </Link>
           </TooltipProvider>
         </div>
       </ContextMenuTrigger>
