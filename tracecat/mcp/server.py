@@ -114,6 +114,15 @@ from tracecat.agent.preset.schemas import (
     AgentPresetUpdate,
 )
 from tracecat.agent.preset.service import AgentPresetService
+from tracecat.agent.provider_key.enums import ProviderKeyAuthMethod
+from tracecat.agent.provider_key.schemas import (
+    AgentProviderKeyBindingCreate,
+    AgentProviderKeyBindingRead,
+    AgentProviderKeyCreate,
+    AgentProviderKeyRead,
+    AgentProviderKeyUpdate,
+)
+from tracecat.agent.provider_key.service import AgentProviderKeyService
 from tracecat.agent.service import AgentManagementService
 from tracecat.agent.session.builtin_views import BuiltinAgentSessionViewsService
 from tracecat.agent.session.schemas import AgentSessionCreate
@@ -3847,6 +3856,287 @@ async def update_workspace_attachment_types(
     except Exception as e:
         logger.error("Failed to update workspace attachment types", error=str(e))
         raise ToolError(f"Failed to update workspace attachment types: {e}") from None
+
+
+_ProviderKeyOrgId = Annotated[
+    uuid.UUID | None,
+    Field(
+        description=(
+            "Required when the connection spans several organizations; "
+            "use an `org_id` from list_workspaces."
+        )
+    ),
+]
+_ProviderKeyId = Annotated[
+    uuid.UUID, Field(description="A key `id` from list_agent_provider_keys.")
+]
+_ProviderKeyPageLimit = Annotated[
+    int, Field(description="Items per page; default 20, clamped to 1-200.")
+]
+_ProviderKeyCursor = Annotated[
+    str | None, Field(description="`next_cursor` or `prev_cursor` of a prior page.")
+]
+_ProviderKeySettings = Annotated[
+    dict[str, str],
+    Field(
+        description=(
+            "Federation settings keyed by the provider's credential field keys,"
+            " such as `OPENAI_IDENTITY_PROVIDER_ID` and"
+            " `OPENAI_SERVICE_ACCOUNT_ID`, plus a base URL field where needed."
+        )
+    ),
+]
+
+
+async def _call_provider_key_service[T](
+    org_id: uuid.UUID | None,
+    action: str,
+    call: Callable[[AgentProviderKeyService], Awaitable[T]],
+) -> T:
+    """Run a provider key service call for the caller's organization."""
+    try:
+        role = await _resolve_org_role(org_id)
+        _role_organization_id(role)
+        async with get_async_session_context_manager() as session:
+            return await call(AgentProviderKeyService(session, role=role))
+    except ToolError:
+        raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
+    except (
+        TracecatNotFoundError,
+        TracecatConflictError,
+        TracecatValidationError,
+        ValidationError,
+    ) as e:
+        raise ToolError(str(e)) from e
+    except Exception as e:
+        logger.error(f"Failed to {action}", error=str(e))
+        raise ToolError(f"Failed to {action}: {e}") from None
+
+
+def _provider_key_page[T](page: Page[T]) -> MCPPaginatedResponse[T]:
+    return MCPPaginatedResponse[T](
+        items=page.items,
+        next_cursor=page.next_cursor,
+        prev_cursor=page.prev_cursor,
+        has_more=page.has_more,
+        has_previous=page.has_previous,
+    )
+
+
+@mcp.tool(annotations=_READ_ONLY)
+async def list_agent_provider_keys(
+    org_id: _ProviderKeyOrgId = None,
+    provider: Annotated[
+        str | None, Field(description="Only this provider, such as `openai`.")
+    ] = None,
+    limit: _ProviderKeyPageLimit = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: _ProviderKeyCursor = None,
+) -> MCPPaginatedResponse[AgentProviderKeyRead]:
+    """List the organization's named LLM provider keys, newest first.
+
+    Key values are never returned; `credential_keys` lists the stored field
+    names. Requires `agent:read`.
+    """
+    page = await _call_provider_key_service(
+        org_id,
+        "list provider keys",
+        lambda service: service.list_keys(
+            _view_page_params(limit, cursor), provider=provider
+        ),
+    )
+    return _provider_key_page(page)
+
+
+@mcp.tool(annotations=_IDEMPOTENT)
+async def rename_agent_provider_key(
+    key_id: _ProviderKeyId,
+    name: Annotated[
+        str, Field(description="New name, unique per provider in the organization.")
+    ],
+    org_id: _ProviderKeyOrgId = None,
+) -> AgentProviderKeyRead:
+    """Rename an LLM provider key; its values and bindings are unchanged.
+
+    Key values cannot be set through MCP. Requires organization-level
+    `agent:update`.
+    """
+    return await _call_provider_key_service(
+        org_id,
+        "rename provider key",
+        lambda service: service.update_key(key_id, AgentProviderKeyUpdate(name=name)),
+    )
+
+
+@mcp.tool(annotations=_ADDITIVE)
+async def create_workload_identity_agent_provider_key(
+    provider: Annotated[
+        str,
+        Field(description="`openai`, `anthropic`, `azure_openai` or `azure_ai`."),
+    ],
+    name: Annotated[
+        str, Field(description="Key name, unique per provider in the organization.")
+    ],
+    settings: _ProviderKeySettings,
+    org_id: _ProviderKeyOrgId = None,
+) -> AgentProviderKeyRead:
+    """Create a workload identity LLM provider key, which stores no secret.
+
+    Its LLM calls exchange a Tracecat-issued assertion for a short-lived
+    token; configure the provider to trust the returned `workload_identity`
+    issuer and subject. API keys cannot be set through MCP. Requires
+    organization-level `agent:update`.
+    """
+    return await _call_provider_key_service(
+        org_id,
+        "create workload identity provider key",
+        # Validate inside the call so bad settings surface as a ToolError.
+        lambda service: service.create_key(
+            AgentProviderKeyCreate.model_validate(
+                {
+                    "provider": provider,
+                    "name": name,
+                    "auth_method": ProviderKeyAuthMethod.WORKLOAD_IDENTITY,
+                    "credentials": settings,
+                }
+            )
+        ),
+    )
+
+
+@mcp.tool(annotations=_IDEMPOTENT)
+async def update_workload_identity_agent_provider_key(
+    key_id: _ProviderKeyId,
+    settings: Annotated[
+        dict[str, str],
+        Field(
+            description=(
+                "The full set of federation settings to store, keyed as in"
+                " create_workload_identity_agent_provider_key. A blank value"
+                " keeps the stored value; an omitted field is removed."
+            )
+        ),
+    ],
+    org_id: _ProviderKeyOrgId = None,
+) -> AgentProviderKeyRead:
+    """Replace a workload identity LLM provider key's settings in place.
+
+    The key keeps its ID and bindings. Rejects API keys, whose values cannot
+    be set through MCP. Requires organization-level `agent:update`.
+    """
+    return await _call_provider_key_service(
+        org_id,
+        "update workload identity provider key",
+        # Validate inside the call so bad settings surface as a ToolError.
+        lambda service: service.update_key(
+            key_id,
+            AgentProviderKeyUpdate.model_validate({"credentials": settings}),
+            expected_auth_method=ProviderKeyAuthMethod.WORKLOAD_IDENTITY,
+        ),
+    )
+
+
+@mcp.tool(annotations=_READ_ONLY)
+async def list_agent_provider_key_bindings(
+    org_id: _ProviderKeyOrgId = None,
+    key_id: Annotated[
+        uuid.UUID | None, Field(description="Only this key's bindings.")
+    ] = None,
+    preset_id: Annotated[
+        uuid.UUID | None, Field(description="Only this agent preset's bindings.")
+    ] = None,
+    workspace_id: Annotated[
+        uuid.UUID | None,
+        Field(description="Only bindings in this workspace, its presets' included."),
+    ] = None,
+    limit: _ProviderKeyPageLimit = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: _ProviderKeyCursor = None,
+) -> MCPPaginatedResponse[AgentProviderKeyBindingRead]:
+    """List provider key bindings, newest first.
+
+    Each binding ties one key to a workspace, or to one agent preset in it. A
+    binding with a null `key_id` blocks the organization's default
+    credentials for its provider there. Requires `agent:read`.
+    """
+    page = await _call_provider_key_service(
+        org_id,
+        "list provider key bindings",
+        lambda service: service.list_bindings(
+            _view_page_params(limit, cursor),
+            key_id=key_id,
+            preset_id=preset_id,
+            workspace_id=workspace_id,
+        ),
+    )
+    return _provider_key_page(page)
+
+
+@mcp.tool(annotations=_ADDITIVE)
+async def create_agent_provider_key_binding(
+    workspace_id: Annotated[
+        uuid.UUID, Field(description="The workspace, or the preset's workspace.")
+    ],
+    key_id: Annotated[
+        uuid.UUID | None,
+        Field(description="The key to bind. Omit to block the default credentials."),
+    ] = None,
+    provider: Annotated[
+        str | None,
+        Field(
+            description=(
+                "Provider to block the default credentials for. Required"
+                " without `key_id`; with it, must be the key's provider."
+            )
+        ),
+    ] = None,
+    preset_id: Annotated[
+        uuid.UUID | None,
+        Field(description="Bind this agent preset instead of the whole workspace."),
+    ] = None,
+    org_id: _ProviderKeyOrgId = None,
+) -> AgentProviderKeyBindingRead:
+    """Bind a provider key to a workspace, or to one agent preset in it.
+
+    Without `key_id`, the binding blocks the organization's default
+    credentials for `provider` there; agents then need a bound key. A target
+    holds one binding per provider; delete it to undo either. Requires
+    organization-level `agent:update`.
+    """
+    params = AgentProviderKeyBindingCreate(
+        key_id=key_id,
+        provider=provider,
+        workspace_id=workspace_id,
+        preset_id=preset_id,
+    )
+    return await _call_provider_key_service(
+        org_id,
+        "create provider key binding",
+        lambda service: service.create_binding(params),
+    )
+
+
+@mcp.tool(annotations=_DESTRUCTIVE)
+async def delete_agent_provider_key_binding(
+    binding_id: Annotated[
+        uuid.UUID,
+        Field(description="A binding `id` from list_agent_provider_key_bindings."),
+    ],
+    org_id: _ProviderKeyOrgId = None,
+) -> MCPMessageResponse:
+    """Delete a provider key binding.
+
+    The key itself is kept and can be bound again; deleting a binding without
+    a key allows the default credentials again. Requires organization-level
+    `agent:update`.
+    """
+    await _call_provider_key_service(
+        org_id,
+        "delete provider key binding",
+        lambda service: service.delete_binding(binding_id),
+    )
+    return MCPMessageResponse(message=f"Provider key binding {binding_id} deleted")
 
 
 @mcp.tool(annotations=_ADDITIVE)

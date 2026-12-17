@@ -26,6 +26,48 @@
   `allowed_*` is the workspace override (null when using system defaults); `effective_*` is what uploads are checked against.
 </ResponseField>
 
+<ResponseField name="list_agent_provider_keys" type="tool">
+  List the organization's named LLM provider keys, newest first.
+
+  Key values are never returned; `credential_keys` lists the stored field names. Requires `agent:read`.
+</ResponseField>
+
+<ResponseField name="rename_agent_provider_key" type="tool">
+  Rename an LLM provider key; its values and bindings are unchanged.
+
+  Key values cannot be set through MCP. Requires organization-level `agent:update`.
+</ResponseField>
+
+<ResponseField name="create_workload_identity_agent_provider_key" type="tool">
+  Create a workload identity LLM provider key, which stores no secret.
+
+  Its LLM calls exchange a Tracecat-issued assertion for a short-lived token; configure the provider to trust the returned `workload_identity` issuer and subject. API keys cannot be set through MCP. Requires organization-level `agent:update`.
+</ResponseField>
+
+<ResponseField name="update_workload_identity_agent_provider_key" type="tool">
+  Replace a workload identity LLM provider key's settings in place.
+
+  The key keeps its ID and bindings. Rejects API keys, whose values cannot be set through MCP. Requires organization-level `agent:update`.
+</ResponseField>
+
+<ResponseField name="list_agent_provider_key_bindings" type="tool">
+  List provider key bindings, newest first.
+
+  Each binding ties one key to a workspace, or to one agent preset in it. A binding with a null `key_id` blocks the organization's default credentials for its provider there. Requires `agent:read`.
+</ResponseField>
+
+<ResponseField name="create_agent_provider_key_binding" type="tool">
+  Bind a provider key to a workspace, or to one agent preset in it.
+
+  Without `key_id`, the binding blocks the organization's default credentials for `provider` there; agents then need a bound key. A target holds one binding per provider; delete it to undo either. Requires organization-level `agent:update`.
+</ResponseField>
+
+<ResponseField name="delete_agent_provider_key_binding" type="tool">
+  Delete a provider key binding.
+
+  The key itself is kept and can be bound again; deleting a binding without a key allows the default credentials again. Requires organization-level `agent:update`.
+</ResponseField>
+
 <ResponseField name="create_workflow" type="tool">
   Create a workflow, empty or from inline YAML.
 
