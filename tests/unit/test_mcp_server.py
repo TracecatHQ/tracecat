@@ -21349,16 +21349,84 @@ async def test_provider_key_tools_carry_their_annotations() -> None:
 
 def test_agent_budget_and_usage_mcp_tools_registered() -> None:
     """Budget and usage MCP tools are registered and expose no delete tool."""
-    expected = (
-        "get_organization_agent_usage",
-        "get_workspace_agent_usage",
-        "get_agent_session_usage",
-        "list_agent_budgets",
-        "set_agent_budget",
-    )
+    expected = ("get_agent_usage", "list_agent_budgets", "set_agent_budget")
     for name in expected:
         assert callable(_tool(getattr(mcp_server, name)))
     assert not hasattr(mcp_server, "delete_agent_budget")
+
+
+@pytest.mark.anyio
+async def test_get_agent_usage_routes_by_scope_and_flattens_rows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from contextlib import asynccontextmanager
+    from decimal import Decimal
+
+    from tracecat.agent.usage.schemas import (
+        AgentUsageModelBreakdown,
+        AgentUsageTotals,
+        SessionAgentUsageRead,
+    )
+
+    workspace_id = uuid.uuid4()
+    session_id = uuid.uuid4()
+    catalog_id = uuid.uuid4()
+    role = SimpleNamespace(workspace_id=workspace_id, scopes=frozenset({"agent:read"}))
+    own = AgentUsageTotals(input_tokens=10, output_tokens=5, cost_usd=Decimal("0.25"))
+    sub = AgentUsageTotals(input_tokens=4, output_tokens=1, cost_usd=Decimal("0.05"))
+
+    class _Reporting:
+        async def get_session_usage(
+            self, ws_id: uuid.UUID, sess_id: uuid.UUID
+        ) -> SessionAgentUsageRead:
+            assert (ws_id, sess_id) == (workspace_id, session_id)
+            return SessionAgentUsageRead(
+                session_id=sess_id,
+                workspace_id=ws_id,
+                observed_at=datetime.now(UTC),
+                totals=own + sub,
+                own_totals=own,
+                subagent_totals=sub,
+                by_model=[
+                    AgentUsageModelBreakdown(
+                        model_provider="openai",
+                        model_name="gpt-5",
+                        catalog_id=catalog_id,
+                        totals=own + sub,
+                    )
+                ],
+            )
+
+    @asynccontextmanager
+    async def _with_session(*, role: Any):
+        yield _Reporting()
+
+    async def _resolve(_workspace_id: Any) -> tuple[uuid.UUID, Any]:
+        return workspace_id, role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.AgentUsageReportingService, "with_session", _with_session
+    )
+    get_usage = _tool(mcp_server.get_agent_usage)
+
+    with pytest.raises(ToolError, match="workspace_id is required"):
+        await get_usage(scope="workspace")
+    with pytest.raises(ToolError, match="session_id is required"):
+        await get_usage(scope="session", workspace_id=workspace_id)
+
+    usage = await get_usage(
+        scope="session", workspace_id=workspace_id, session_id=session_id
+    )
+    assert usage.totals.total_tokens == 20
+    assert usage.totals.cost_usd == pytest.approx(0.30)
+    assert [
+        (row.group, row.id, row.name, row.total_tokens) for row in usage.breakdown
+    ] == [
+        ("own", session_id, None, 15),
+        ("subagents", None, None, 5),
+        ("model", catalog_id, "openai/gpt-5", 20),
+    ]
 
 
 @pytest.mark.anyio
@@ -21367,9 +21435,7 @@ async def test_agent_budget_and_usage_tools_carry_their_annotations() -> None:
         tool.name: tool.to_mcp_tool() for tool in await mcp_server.mcp.list_tools()
     }
     expected = {
-        "get_organization_agent_usage": mcp_server._READ_ONLY,
-        "get_workspace_agent_usage": mcp_server._READ_ONLY,
-        "get_agent_session_usage": mcp_server._READ_ONLY,
+        "get_agent_usage": mcp_server._READ_ONLY,
         "list_agent_budgets": mcp_server._READ_ONLY,
         "set_agent_budget": mcp_server._IDEMPOTENT,
     }

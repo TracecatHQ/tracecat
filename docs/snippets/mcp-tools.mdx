@@ -1354,26 +1354,14 @@
   Every call returns a different code and invalidates any unused earlier one, so do not repeat it once a code has been handed out. The running agent keeps working until a site enrolls with the new code, which revokes the earlier agent's certificate. The code and install commands (null under the same conditions as in `create_native_tunnel`) are shown only here. Requires `tunnel:update` and the tunnels entitlement.
 </ResponseField>
 
-<ResponseField name="get_organization_agent_usage" type="tool">
-  Read organization LLM usage totals, active org budgets, and breakdowns by workspace, key, preset, and model. Requires `org:settings:read`.
-</ResponseField>
-
-<ResponseField name="get_workspace_agent_usage" type="tool">
-  Read workspace LLM usage totals, active workspace budgets, and breakdowns by key, preset, and model. Requires `agent:read` or `org:settings:read`.
-</ResponseField>
-
-<ResponseField name="get_agent_session_usage" type="tool">
-  Read an agent session's cumulative LLM usage, including every subagent it spawned. Requires `agent:read`.
+<ResponseField name="get_agent_usage" type="tool">
+  Read LLM usage totals, active budgets, and per-workspace, key, preset, and model breakdowns. Organization needs `org:settings:read`; workspace and session need `agent:read`.
 </ResponseField>
 
 <ResponseField name="list_agent_budgets" type="tool">
-  List agent LLM budgets with current-period spend and remaining headroom.
-
-  With `workspace_id` requires `agent:read` (organization-scope budgets always require `org:settings:read`); without it requires `org:settings:read`.
+  List LLM budgets with current-period spend and headroom. Needs `agent:read` with `workspace_id`, else `org:settings:read`.
 </ResponseField>
 
 <ResponseField name="set_agent_budget" type="tool">
-  Create or update an agent LLM spend or token budget; whichever cap is hit first applies.
-
-  Subagent spend counts against the root session and its preset. Returns the saved budget and `unpriced_models` that would fail closed under a USD cap. Organization-level writes require `org:settings:update`. Workspace-level writes (preset or session scope) require `agent:update` and cannot change organization-level rows.
+  Create or update an LLM budget; the first cap hit applies. Org-level needs `org:settings:update`; workspace-level needs `agent:update` and cannot change org-level rows.
 </ResponseField>

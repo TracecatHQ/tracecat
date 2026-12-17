@@ -414,14 +414,14 @@ async def test_author_level_isolation_routes_and_mcp(
         Callable[..., Coroutine[Any, Any, Any]], mcp_server.set_agent_budget
     )
     mcp_res = await set_budget_tool(
-        scope_type=AgentBudgetScope.AGENT_PRESET,
+        scope_type="agent_preset",
         scope_id=preset_id,
-        period=AgentBudgetPeriod.MONTHLY,
-        cap_usd=Decimal("2.00"),
+        period="monthly",
+        cap_usd=2.0,
         enabled=True,
         workspace_id=ws1_id,
     )
-    assert mcp_res.budget.author_level is AgentBudgetAuthorLevel.WORKSPACE
+    assert mcp_res.budget.author_level == AgentBudgetAuthorLevel.WORKSPACE.value
     assert mcp_res.budget.id == ws_created.budget.id
 
     # 5) Workspace editor can delete its own workspace-level row while org row stays intact.
