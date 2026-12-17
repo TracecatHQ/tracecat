@@ -123,6 +123,9 @@ type NavSection = {
   listsChatSessions?: boolean
 }
 
+const RAIL_CLASS = "flex h-full w-12 shrink-0 flex-col items-center gap-1 py-2"
+const RAIL_WITH_PANEL_CLASS =
+  "w-10 pl-2 group-data-[collapsible=icon]:w-12 group-data-[collapsible=icon]:pl-0"
 const RAIL_BUTTON_CLASS =
   "relative flex size-8 items-center justify-center rounded-md text-sidebar-foreground/70 outline-none transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-sidebar-ring disabled:pointer-events-none disabled:opacity-50 [&>svg]:size-4"
 const RAIL_BUTTON_ACTIVE_CLASS =
@@ -899,7 +902,7 @@ export function AppSidebar({
       <div className="flex size-full min-h-0 flex-row">
         <nav
           aria-label="Sections"
-          className="flex h-full w-12 shrink-0 flex-col items-center gap-1 py-2"
+          className={cn(RAIL_CLASS, showPanel && RAIL_WITH_PANEL_CLASS)}
         >
           <AppMenu workspaceId={workspaceId} />
           <div className="mt-1 flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto no-scrollbar">
@@ -983,7 +986,7 @@ export function SettingsSidebar(props: React.ComponentProps<typeof Sidebar>) {
       <div className="flex size-full min-h-0 flex-row">
         <nav
           aria-label="Sections"
-          className="flex h-full w-12 shrink-0 flex-col items-center gap-1 py-2"
+          className={cn(RAIL_CLASS, showPanel && RAIL_WITH_PANEL_CLASS)}
         >
           <Link
             href="/workspaces"
