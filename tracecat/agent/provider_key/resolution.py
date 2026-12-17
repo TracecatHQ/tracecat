@@ -9,6 +9,7 @@ from dataclasses import replace
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from tracecat.agent.config import PROVIDER_CREDENTIAL_CONFIGS
 from tracecat.agent.gateway_credentials import (
     augment_runtime_provider_credentials,
     catalog_runtime_target_credentials,
@@ -202,15 +203,16 @@ async def _resolve_with_row(
     # 2. The row's config or the organization's default credentials.
     if bound.blocks_default_credentials:
         # A preset's block also hides the workspace's key.
-        blocked = (
-            "workspace's and organization's"
+        target, blocked = (
+            ("agent preset", "workspace's and the organization's")
             if bound.bound_to_preset
-            else "organization's default"
+            else ("workspace", "organization's default")
         )
-        target = "agent preset" if bound.bound_to_preset else "workspace"
+        config = PROVIDER_CREDENTIAL_CONFIGS.get(provider)
+        label = config.label if config is not None else provider
         raise AgentProviderKeyRequiredError(
-            f"This {target} blocks the {blocked} {provider} credentials. "
-            f"Ask an organization admin to bind a {provider} key."
+            f"This {target} blocks the {blocked} {label} credentials. Ask an "
+            f"organization admin to bind a key for {label} to this {target}."
         )
     return await _load_runtime_credentials(
         ProviderCredentialSource.ORG_DEFAULT,
