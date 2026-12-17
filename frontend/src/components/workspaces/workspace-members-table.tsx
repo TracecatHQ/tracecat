@@ -15,6 +15,7 @@ import {
   RbacDetailRow,
   RbacListContainer,
   RbacListItem,
+  RbacStatusBadge,
 } from "@/components/organization/rbac-list-item"
 import { PageToolbar } from "@/components/page-toolbar"
 import {
@@ -123,6 +124,12 @@ export function WorkspaceMembersTable({
                 {member.via_group ? (
                   <RbacBadge variant="preset">Via group</RbacBadge>
                 ) : null}
+                {typeof member.mfa_enabled === "boolean" ? (
+                  <RbacStatusBadge
+                    label={member.mfa_enabled ? "MFA" : "No MFA"}
+                    tone={member.mfa_enabled ? "positive" : "muted"}
+                  />
+                ) : null}
               </>
             }
             isExpanded={expandedMember === member.user_id}
@@ -173,6 +180,11 @@ export function WorkspaceMembersTable({
               <RbacDetailRow label="Access">
                 {member.via_group ? "Granted through a group" : "Direct"}
               </RbacDetailRow>
+              {typeof member.mfa_enabled === "boolean" ? (
+                <RbacDetailRow label="MFA">
+                  {member.mfa_enabled ? "Security key enrolled" : "Not set up"}
+                </RbacDetailRow>
+              ) : null}
             </div>
           </RbacListItem>
         ))}

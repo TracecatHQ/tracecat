@@ -10273,6 +10273,13 @@ class MCPWorkspaceMember(BaseModel):
     last_name: str | None = Field(default=None)
     role_name: str
     via_group: bool = Field(description="Role comes from a group, not a direct grant.")
+    mfa_enabled: bool | None = Field(
+        default=None,
+        description=(
+            "Whether the member has a security key enrolled; null unless you can "
+            "manage workspace members."
+        ),
+    )
 
 
 @mcp.tool(annotations=_READ_ONLY)
@@ -10305,6 +10312,7 @@ async def list_workspace_members(
                 last_name=member.last_name,
                 role_name=member.role_name,
                 via_group=member.via_group,
+                mfa_enabled=member.mfa_enabled,
             )
             for member in members
             if not needle

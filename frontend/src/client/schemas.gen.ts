@@ -36266,6 +36266,19 @@ export const $OrgMemberRead = {
       ],
       title: "Last Login At",
     },
+    mfa_enabled: {
+      anyOf: [
+        {
+          type: "boolean",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Mfa Enabled",
+      description:
+        "Whether the member has a security key enrolled. Null for invitations and for callers who cannot manage members.",
+    },
     expires_at: {
       anyOf: [
         {
@@ -64026,6 +64039,19 @@ export const $WorkspaceMember = {
     via_group: {
       type: "boolean",
       title: "Via Group",
+    },
+    mfa_enabled: {
+      anyOf: [
+        {
+          type: "boolean",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Mfa Enabled",
+      description:
+        "Whether the workspace member has a security key enrolled. Null for callers who cannot manage workspace members.",
     },
   },
   type: "object",
