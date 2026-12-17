@@ -36,6 +36,9 @@ ANTHROPIC_FEDERATED: dict[str, str] = {
     "ANTHROPIC_FEDERATION_RULE_ID": "fdrl_1",
     "ANTHROPIC_SERVICE_ACCOUNT_ID": "svac_1",
 }
+OPENROUTER_FEDERATED: dict[str, str] = {
+    "OPENROUTER_FEDERATION_POLICY_ID": "4b2f7d1e-8c3a-4e5f-9a6b-1c2d3e4f5a6b",
+}
 AZURE_FEDERATED: dict[str, str] = {
     "AZURE_USE_WORKLOAD_IDENTITY": "true",
     "AZURE_TENANT_ID": "tenant",

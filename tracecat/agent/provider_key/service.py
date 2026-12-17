@@ -24,6 +24,7 @@ from tracecat.agent.exceptions import (
 )
 from tracecat.agent.federation.credentials import (
     prepare_credentials_for_save,
+    require_federated_provider,
     stored_auth_method,
 )
 from tracecat.agent.federation.issuer import build_subject, get_issuer_url
@@ -177,7 +178,9 @@ def _key_read(key: AgentProviderKey) -> AgentProviderKeyRead:
         )
     workload_identity = (
         AgentProviderKeyWorkloadIdentityRead(
-            issuer_url=get_issuer_url(), subject=build_subject(key.organization_id)
+            issuer_url=get_issuer_url(),
+            subject=build_subject(key.organization_id),
+            audience=require_federated_provider(key.provider).audience,
         )
         if key.auth_method == ProviderKeyAuthMethod.WORKLOAD_IDENTITY
         else None

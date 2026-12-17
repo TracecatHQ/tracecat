@@ -1656,14 +1656,16 @@ async def test_throttling_callback_uses_safe_message_without_provider_response(
     assert b"synthetic-sensitive-detail" not in wire_body
 
 
-def _federation_hook_auth(base_url: str | None) -> UserAPIKeyAuth:
+def _federation_hook_auth(
+    base_url: str | None, provider: str = "openai"
+) -> UserAPIKeyAuth:
     return UserAPIKeyAuth(
         api_key="llm-token",
         metadata={
             "workspace_id": "00000000-0000-0000-0000-000000000001",
             "organization_id": "00000000-0000-0000-0000-000000000002",
             "model": "gpt-5",
-            "provider": "openai",
+            "provider": provider,
             "base_url": base_url,
             "use_workspace_credentials": False,
         },
@@ -1701,6 +1703,45 @@ async def test_pre_call_hook_pins_federated_tokens_to_official_host(
 
     if allowed:
         assert (await call)["api_base"] == base_url
+        return
+    with pytest.raises(ProxyException) as exc_info:
+        await call
+    assert exc_info.value.type == "config_error"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("stored_base_url", "allowed"),
+    [
+        ("https://gateway.example.invalid/api/v1", False),
+        ("https://openrouter.ai/api/v1", True),
+    ],
+)
+async def test_pre_call_hook_pins_federated_openrouter_tokens_to_official_host(
+    monkeypatch: pytest.MonkeyPatch, stored_base_url: str, allowed: bool
+) -> None:
+    async def mock_get_provider_credentials(**_: object) -> dict[str, str]:
+        return {
+            "OPENROUTER_FEDERATION_POLICY_ID": "policy-1",
+            "OPENROUTER_BASE_URL": stored_base_url,
+            "OPENROUTER_API_KEY": "exchanged",
+        }
+
+    monkeypatch.setattr(
+        "tracecat.agent.gateway.get_provider_credentials",
+        mock_get_provider_credentials,
+    )
+    call = TracecatCallbackHandler().async_pre_call_hook(
+        user_api_key_dict=_federation_hook_auth(None, provider="openrouter"),
+        cache=cast(DualCache, object()),
+        data={"model": "anthropic/claude-sonnet-4.5"},
+        call_type="completion",
+    )
+
+    if allowed:
+        data = await call
+        assert data["api_base"] == stored_base_url
+        assert data["api_key"] == "exchanged"
         return
     with pytest.raises(ProxyException) as exc_info:
         await call
