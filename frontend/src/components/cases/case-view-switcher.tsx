@@ -4,7 +4,6 @@ import {
   AlertTriangleIcon,
   CheckIcon,
   CopyPlusIcon,
-  FunnelXIcon,
   LayersIcon,
   LayersPlusIcon,
   LinkIcon,
@@ -26,6 +25,7 @@ import {
   useState,
 } from "react"
 import type { CaseViewRead, CaseViewVisibility } from "@/client"
+import { FilterResetButton } from "@/components/dashboard/list-controls"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -660,15 +660,9 @@ export function CaseViewActions({
   )
 }
 
-/** Icon button that clears the applied case filters. */
+/** Text button that resets the applied case filters. */
 export function CaseClearFiltersButton({ onClick }: { onClick: () => void }) {
-  return (
-    <ViewActionIconButton
-      label="Clear filters"
-      icon={<FunnelXIcon className="size-3.5" />}
-      onClick={onClick}
-    />
-  )
+  return <FilterResetButton onReset={onClick} />
 }
 
 function ViewActionIconButton({

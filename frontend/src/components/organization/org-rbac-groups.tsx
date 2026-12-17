@@ -18,15 +18,19 @@ import type {
   OrgMemberRead,
 } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
+import {
+  FilterResetButton,
+  ListCount,
+} from "@/components/dashboard/list-controls"
 import { ListHeaderSearch } from "@/components/list-header-search"
 import { HeaderActionsPortal } from "@/components/nav/header-actions-slot"
 import { AbbreviatedBadgeList } from "@/components/organization/abbreviated-badge-list"
 import {
   RbacListContainer,
   RbacListEmpty,
-  RbacListHeader,
   RbacListItem,
 } from "@/components/organization/rbac-list-item"
+import { PageFilterBar, PageToolbar } from "@/components/page-toolbar"
 import {
   Accordion,
   AccordionContent,
@@ -296,16 +300,32 @@ export function OrgRbacGroups({ viewSwitcher }: OrgRbacGroupsProps) {
               </Button>
             </HeaderActionsPortal>
           ) : null}
-          <RbacListHeader
-            viewSwitcher={viewSwitcher}
-            left={
-              <ListHeaderSearch
-                placeholder="Search groups..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
+          <PageToolbar
+            actions={
+              <ListCount
+                count={filteredGroups.length}
+                label={filteredGroups.length === 1 ? "group" : "groups"}
               />
             }
-          />
+          >
+            <ListHeaderSearch
+              placeholder="Search groups..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+          </PageToolbar>
+          {viewSwitcher || searchQuery.trim().length > 0 ? (
+            <PageFilterBar
+              className="flex-nowrap items-start"
+              trailing={
+                searchQuery.trim().length > 0 ? (
+                  <FilterResetButton onReset={() => setSearchQuery("")} />
+                ) : undefined
+              }
+            >
+              {viewSwitcher}
+            </PageFilterBar>
+          ) : null}
 
           <RbacListContainer>{renderGroups()}</RbacListContainer>
         </div>

@@ -582,7 +582,7 @@ export function WorkspaceTriggers() {
                 className="h-7"
                 onClick={clearFilters}
               >
-                Clear filters
+                Reset
               </Button>
             ) : null}
           </ListEmptyState>

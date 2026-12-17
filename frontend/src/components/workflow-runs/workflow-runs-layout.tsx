@@ -873,7 +873,7 @@ function TimeFilterForm({ value, onChange, onDone }: TimeFilterFormProps) {
             className="h-7 gap-1 px-2 text-xs"
             onClick={handleClear}
           >
-            Clear
+            Reset
             <Cross2Icon className="size-3" />
           </Button>
           <Button size="sm" className="h-7 px-2 text-xs" onClick={handleApply}>
@@ -985,7 +985,7 @@ function DurationFilterForm({
           className="h-7 gap-1 px-2 text-xs"
           onClick={() => onChange({ minSeconds: null, maxSeconds: null })}
         >
-          Clear
+          Reset
           <Cross2Icon className="size-3" />
         </Button>
       </div>

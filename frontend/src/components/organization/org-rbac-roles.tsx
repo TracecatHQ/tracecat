@@ -28,9 +28,9 @@ import {
   RbacDetailRow,
   RbacListContainer,
   RbacListEmpty,
-  RbacListHeader,
   RbacListItem,
 } from "@/components/organization/rbac-list-item"
+import { PageFilterBar, PageToolbar } from "@/components/page-toolbar"
 import { RoleFormDialog } from "@/components/rbac/role-form-dialog"
 import {
   AlertDialog,
@@ -200,83 +200,87 @@ export function OrgRbacRoles({ viewSwitcher }: OrgRbacRolesProps) {
               </Button>
             </HeaderActionsPortal>
           ) : null}
-          <RbacListHeader
-            viewSwitcher={viewSwitcher}
-            filters={
-              <>
-                {isMultiFilterActive(typeFilter) ? (
-                  <CaseMultiFilterChip
-                    label="Type"
-                    noun="type"
-                    icon={
-                      <ShieldIcon className="size-3.5 text-muted-foreground" />
-                    }
-                    options={[...ROLE_TYPE_OPTIONS]}
-                    value={typeFilter.values}
-                    onChange={(values) =>
-                      setTypeFilter((prev) => ({
-                        ...prev,
-                        values: values.filter(
-                          (v): v is RoleTypeValue =>
-                            v === "preset" || v === "custom"
-                        ),
-                      }))
-                    }
-                    mode={typeFilter.mode}
-                    onModeChange={(mode) =>
-                      setTypeFilter((prev) => ({ ...prev, mode }))
-                    }
-                  />
-                ) : null}
-                <CaseAddFilterMenu
-                  properties={
-                    [
-                      {
-                        kind: "multi",
-                        key: "type",
-                        label: "Type",
-                        icon: (
-                          <ShieldIcon className="size-3.5 text-muted-foreground" />
-                        ),
-                        options: [...ROLE_TYPE_OPTIONS],
-                        value: typeFilter.values,
-                        onChange: (values) =>
-                          setTypeFilter((prev) => ({
-                            ...prev,
-                            values: values.filter(
-                              (v): v is RoleTypeValue =>
-                                v === "preset" || v === "custom"
-                            ),
-                          })),
-                      },
-                    ] satisfies CaseFilterProperty[]
-                  }
-                  showLabel={!isMultiFilterActive(typeFilter)}
-                />
-                {isFiltered ? (
-                  <FilterResetButton
-                    onReset={() => {
-                      setSearchQuery("")
-                      setTypeFilter(createEmptyMultiFilter())
-                    }}
-                  />
-                ) : null}
-              </>
-            }
-            left={
-              <ListHeaderSearch
-                placeholder="Search roles..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-              />
-            }
-            right={
+          <PageToolbar
+            actions={
               <ListCount
                 count={filteredRoles.length}
                 label={filteredRoles.length === 1 ? "role" : "roles"}
               />
             }
-          />
+          >
+            <ListHeaderSearch
+              placeholder="Search roles..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+          </PageToolbar>
+          <PageFilterBar
+            className="flex-nowrap items-start"
+            trailing={
+              isFiltered ? (
+                <FilterResetButton
+                  onReset={() => {
+                    setSearchQuery("")
+                    setTypeFilter(createEmptyMultiFilter())
+                  }}
+                />
+              ) : undefined
+            }
+          >
+            <fieldset className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+              <legend className="sr-only">Role filters</legend>
+              {viewSwitcher}
+              {isMultiFilterActive(typeFilter) ? (
+                <CaseMultiFilterChip
+                  label="Type"
+                  noun="type"
+                  icon={
+                    <ShieldIcon className="size-3.5 text-muted-foreground" />
+                  }
+                  options={[...ROLE_TYPE_OPTIONS]}
+                  value={typeFilter.values}
+                  onChange={(values) =>
+                    setTypeFilter((prev) => ({
+                      ...prev,
+                      values: values.filter(
+                        (v): v is RoleTypeValue =>
+                          v === "preset" || v === "custom"
+                      ),
+                    }))
+                  }
+                  mode={typeFilter.mode}
+                  onModeChange={(mode) =>
+                    setTypeFilter((prev) => ({ ...prev, mode }))
+                  }
+                />
+              ) : null}
+              <CaseAddFilterMenu
+                properties={
+                  [
+                    {
+                      kind: "multi",
+                      key: "type",
+                      label: "Type",
+                      icon: (
+                        <ShieldIcon className="size-3.5 text-muted-foreground" />
+                      ),
+                      options: [...ROLE_TYPE_OPTIONS],
+                      value: typeFilter.values,
+                      onChange: (values) =>
+                        setTypeFilter((prev) => ({
+                          ...prev,
+                          values: values.filter(
+                            (v): v is RoleTypeValue =>
+                              v === "preset" || v === "custom"
+                          ),
+                        })),
+                    },
+                  ] satisfies CaseFilterProperty[]
+                }
+                showLabel={!isMultiFilterActive(typeFilter)}
+              />
+            </fieldset>
+          </PageFilterBar>
 
           {isLoading ? (
             <RbacListContainer>

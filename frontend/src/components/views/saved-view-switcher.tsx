@@ -4,7 +4,6 @@ import {
   AlertTriangleIcon,
   CheckIcon,
   CopyPlusIcon,
-  FunnelXIcon,
   LayersIcon,
   LayersPlusIcon,
   LinkIcon,
@@ -26,6 +25,7 @@ import {
   useState,
 } from "react"
 import type { ViewVisibility } from "@/client"
+import { FilterResetButton } from "@/components/dashboard/list-controls"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -713,15 +713,9 @@ export function SavedViewActions({
   )
 }
 
-/** Icon button that clears the applied filters. */
+/** Text button that resets the applied filters. */
 export function ClearFiltersButton({ onClick }: { onClick: () => void }) {
-  return (
-    <ViewActionIconButton
-      label="Clear filters"
-      icon={<FunnelXIcon className="size-3.5" />}
-      onClick={onClick}
-    />
-  )
+  return <FilterResetButton onReset={onClick} />
 }
 
 function ViewActionIconButton({

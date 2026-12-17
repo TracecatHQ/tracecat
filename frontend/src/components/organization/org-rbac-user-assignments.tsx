@@ -5,15 +5,19 @@ import { FolderIcon, GlobeIcon, PlusIcon, UserIcon } from "lucide-react"
 import type { ReactNode } from "react"
 import { useMemo, useState } from "react"
 import type { UserRoleAssignmentReadWithDetails } from "@/client"
+import {
+  FilterResetButton,
+  ListCount,
+} from "@/components/dashboard/list-controls"
 import { ListHeaderSearch } from "@/components/list-header-search"
 import { HeaderActionsPortal } from "@/components/nav/header-actions-slot"
 import {
   RbacDetailRow,
   RbacListContainer,
   RbacListEmpty,
-  RbacListHeader,
   RbacListItem,
 } from "@/components/organization/rbac-list-item"
+import { PageFilterBar, PageToolbar } from "@/components/page-toolbar"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -176,16 +180,36 @@ export function OrgRbacUserAssignments({
               Create assignment
             </Button>
           </HeaderActionsPortal>
-          <RbacListHeader
-            viewSwitcher={viewSwitcher}
-            left={
-              <ListHeaderSearch
-                placeholder="Search user assignments..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
+          <PageToolbar
+            actions={
+              <ListCount
+                count={filteredAssignments.length}
+                label={
+                  filteredAssignments.length === 1
+                    ? "assignment"
+                    : "assignments"
+                }
               />
             }
-          />
+          >
+            <ListHeaderSearch
+              placeholder="Search user assignments..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+          </PageToolbar>
+          {viewSwitcher || searchQuery.trim().length > 0 ? (
+            <PageFilterBar
+              className="flex-nowrap items-start"
+              trailing={
+                searchQuery.trim().length > 0 ? (
+                  <FilterResetButton onReset={() => setSearchQuery("")} />
+                ) : undefined
+              }
+            >
+              {viewSwitcher}
+            </PageFilterBar>
+          ) : null}
 
           {isLoading ? (
             <RbacListContainer>
