@@ -78,6 +78,9 @@ interface DataTableProps<TData, TValue> {
   clearSelectionTrigger?: number
 }
 
+/** Page size of a table that shows every row at once. */
+const UNPAGINATED_PAGE_SIZE = 10_000
+
 export function DataTable<TData, TValue>({
   columns,
   data,
@@ -148,7 +151,9 @@ export function DataTable<TData, TValue>({
     },
     initialState: {
       pagination: {
-        pageSize: serverSidePagination?.pageSize ?? 10,
+        pageSize:
+          serverSidePagination?.pageSize ??
+          (toolbarProps?.paginate === false ? UNPAGINATED_PAGE_SIZE : 10),
         pageIndex: serverSidePagination?.currentPage ?? 0,
       },
     },

@@ -1,15 +1,11 @@
 "use client"
 
 import { DotsHorizontalIcon } from "@radix-ui/react-icons"
-import { ShieldIcon, UserIcon, UsersIcon } from "lucide-react"
+import { UserIcon, UsersIcon } from "lucide-react"
 import { useMemo, useState } from "react"
 import type { WorkspaceMember, WorkspaceRead } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
-import {
-  FilterResetButton,
-  IconFilterSelect,
-  ListCount,
-} from "@/components/dashboard/list-controls"
+import { ListCount } from "@/components/dashboard/list-controls"
 import { ListEmptyState } from "@/components/list-empty-state"
 import { ListHeaderSearch } from "@/components/list-header-search"
 import { CenteredSpinner } from "@/components/loading/spinner"
@@ -20,7 +16,7 @@ import {
   RbacListContainer,
   RbacListItem,
 } from "@/components/organization/rbac-list-item"
-import { PageFilterBar, PageToolbar } from "@/components/page-toolbar"
+import { PageToolbar } from "@/components/page-toolbar"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -46,8 +42,6 @@ import {
 } from "@/hooks/use-workspace"
 import { getApiErrorDetail } from "@/lib/errors"
 
-const ALL_ROLES = "all"
-
 function memberName(member: WorkspaceMember): string {
   return [member.first_name, member.last_name].filter(Boolean).join(" ")
 }
@@ -62,36 +56,23 @@ export function WorkspaceMembersTable({
   const [selectedUser, setSelectedUser] = useState<WorkspaceMember | null>(null)
   const [searchQuery, setSearchQuery] = useState("")
   const [expandedMember, setExpandedMember] = useState<string | null>(null)
-  const [roleFilter, setRoleFilter] = useState(ALL_ROLES)
   const { removeMember } = useWorkspaceMutations()
   const { members, membersLoading, membersError } = useWorkspaceMembers(
     workspace.id
   )
 
-  const roleOptions = useMemo(
-    () => [
-      { value: ALL_ROLES, label: "All" },
-      ...[...new Set((members ?? []).map((member) => member.role_name))]
-        .sort((a, b) => a.localeCompare(b))
-        .map((role) => ({ value: role, label: role })),
-    ],
-    [members]
-  )
-  const isFiltered = searchQuery.trim().length > 0 || roleFilter !== ALL_ROLES
+  const isFiltered = searchQuery.trim().length > 0
   const visibleMembers = useMemo(() => {
     const query = searchQuery.trim().toLowerCase()
     return (members ?? [])
       .filter((member) => {
-        if (
-          query &&
-          !`${member.email} ${memberName(member)}`.toLowerCase().includes(query)
-        ) {
-          return false
-        }
-        return roleFilter === ALL_ROLES || member.role_name === roleFilter
+        return (
+          !query ||
+          `${member.email} ${memberName(member)}`.toLowerCase().includes(query)
+        )
       })
       .sort((a, b) => a.email.localeCompare(b.email))
-  }, [members, searchQuery, roleFilter])
+  }, [members, searchQuery])
 
   function renderRows() {
     if (membersLoading) {
@@ -221,23 +202,6 @@ export function WorkspaceMembersTable({
           onChange={(event) => setSearchQuery(event.target.value)}
         />
       </PageToolbar>
-      <PageFilterBar>
-        <IconFilterSelect
-          label="Role"
-          icon={ShieldIcon}
-          value={roleFilter}
-          options={roleOptions}
-          onChange={setRoleFilter}
-        />
-        {isFiltered ? (
-          <FilterResetButton
-            onReset={() => {
-              setSearchQuery("")
-              setRoleFilter(ALL_ROLES)
-            }}
-          />
-        ) : null}
-      </PageFilterBar>
       {renderRows()}
       <AlertDialogContent>
         <AlertDialogHeader>

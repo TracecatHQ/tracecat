@@ -145,6 +145,10 @@ export function OrgMembersTable({ viewSwitcher }: OrgMembersTableProps) {
     ],
     [canReadRbac, canReadGroups]
   )
+  // Roles stay on the rows but are not offered as a filter.
+  const filterColumns = accessColumns.filter(
+    (column) => column.id !== ROLES_COLUMN.id
+  )
   const handleRemoveMember = async () => {
     if (
       selectedMember?.user_id &&
@@ -407,7 +411,7 @@ export function OrgMembersTable({ viewSwitcher }: OrgMembersTableProps) {
                 options={STATUS_FILTERS}
                 onChange={setStatusFilter}
               />
-              {accessColumns.map((column) => (
+              {filterColumns.map((column) => (
                 <IconFilterSelect
                   key={column.id}
                   label={column.filterTitle}

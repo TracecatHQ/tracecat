@@ -28,6 +28,8 @@ interface DataTablePaginationProps<TData> {
   table: Table<TData>
   showSelectedRows?: boolean
   serverSide?: ServerSidePaginationProps
+  /** Set to `false` to show the row count alone. */
+  paginate?: boolean
 }
 
 const PAGE_SIZE_OPTIONS: readonly number[] = [10, 20, 50, 75, 100]
@@ -44,6 +46,7 @@ export function DataTablePageControls<TData>({
   table,
   showSelectedRows,
   serverSide,
+  paginate = true,
 }: DataTablePaginationProps<TData>) {
   const filteredCount = table.getFilteredRowModel().rows.length
   let count = (
@@ -74,6 +77,10 @@ export function DataTablePageControls<TData>({
         label={rowLabel(serverSide.totalEstimate)}
       />
     )
+  }
+
+  if (!paginate) {
+    return count
   }
 
   return (

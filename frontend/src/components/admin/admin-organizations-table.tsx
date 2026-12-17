@@ -87,25 +87,17 @@ export function AdminOrganizationsTable({
     )
   }, [tierDataReady, organizations, orgTiers, tiers])
 
-  const toolbarProps = useMemo<DataTableToolbarProps<OrgRead>>(() => {
-    const tierOptions = tierDataReady
-      ? (tiers ?? []).map((tier) => ({
-          label: tier.display_name,
-          value: tier.id,
-        }))
-      : []
-    return {
+  const toolbarProps = useMemo<DataTableToolbarProps<OrgRead>>(
+    () => ({
       filterProps: {
         placeholder: "Search organizations...",
         column: "name",
       },
-      fields:
-        tierOptions.length > 0
-          ? [{ column: "tier", title: "Tier", options: tierOptions }]
-          : undefined,
       actions,
-    }
-  }, [actions, tierDataReady, tiers])
+      paginate: false,
+    }),
+    [actions]
+  )
 
   return (
     <>
