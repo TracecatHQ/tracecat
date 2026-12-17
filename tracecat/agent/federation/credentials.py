@@ -278,8 +278,9 @@ FEDERATED_PROVIDERS: dict[str, AnyFederatedProviderSpec] = {
             "Available on OpenRouter Business and Enterprise plans. OpenRouter fetches "
             "keys from the issuer URL, so this deployment must be reachable from the "
             "internet. In OpenRouter, open Settings › Workload identity, add this "
-            "issuer, then a policy that matches the subject and audience and acts as "
-            "an inference API key."
+            "issuer, then a policy that acts as an inference API key, with this "
+            "audience and Subject set to exactly this subject. Never rely on a "
+            "Condition alone: other Tracecat organizations share this issuer."
         ),
     ),
 }
