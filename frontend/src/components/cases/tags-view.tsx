@@ -69,7 +69,7 @@ export function TagsView() {
       <CaseSettingsEmptyState
         icon={<TagIcon className="size-6" />}
         title="No tags defined yet"
-        description="Tags label cases so they are easy to filter. Create your first one from the top bar."
+        description="Tags label cases so they are easy to filter."
       />
     )
   }

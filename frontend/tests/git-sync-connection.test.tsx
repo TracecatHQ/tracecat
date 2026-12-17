@@ -804,9 +804,7 @@ describe("GitSyncView connection", () => {
     expect(screen.getByText("No repository connected")).toBeInTheDocument()
     expect(screen.getByTestId("sync-operation-status")).toBeInTheDocument()
     expect(
-      screen.getByText(
-        "Ask a workspace admin to connect one. Once it's connected, you can push and pull here."
-      )
+      screen.getByText("Ask a workspace admin to connect one.")
     ).toBeInTheDocument()
     expect(useGitHubAppRepositories).not.toHaveBeenCalled()
   })

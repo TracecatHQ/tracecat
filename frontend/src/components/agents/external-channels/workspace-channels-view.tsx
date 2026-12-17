@@ -21,6 +21,7 @@ import {
 } from "@/components/agents/external-channels/workspace-channels-rows"
 import { WorkspaceChannelsTable } from "@/components/agents/external-channels/workspace-channels-table"
 import { useScopeCheck } from "@/components/auth/scope-guard"
+import { EntitlementRequiredEmptyState } from "@/components/entitlement-required-empty-state"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { PageToolbar, TablePage } from "@/components/page-toolbar"
 import {
@@ -34,7 +35,7 @@ import {
 } from "@/hooks/use-agent-channel-bots"
 import { useAgentPresets } from "@/hooks/use-agent-presets"
 import { useEntitlements } from "@/hooks/use-entitlements"
-import { getApiErrorDetail } from "@/lib/errors"
+import { getApiErrorDetail, isEntitlementRequiredError } from "@/lib/errors"
 
 /** What the right-hand sheet shows: a bot to manage, or a way to add one. */
 type SheetTarget =
@@ -208,6 +209,15 @@ export function WorkspaceChannelsView({
     installFailure === "slack_workspace_claimed" ||
     Boolean(slackPlatformError) ||
     !entitled
+
+  if (
+    isEntitlementRequiredError(botsError) ||
+    isEntitlementRequiredError(slackPlatformError)
+  ) {
+    return (
+      <EntitlementRequiredEmptyState description="Channels are unavailable on your current plan." />
+    )
+  }
 
   return (
     <div className="flex size-full">

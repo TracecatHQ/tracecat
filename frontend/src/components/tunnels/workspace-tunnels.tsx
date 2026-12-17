@@ -1,7 +1,6 @@
 "use client"
 
 import {
-  ArrowUpRight,
   KeyRoundIcon,
   MoreHorizontal,
   NetworkIcon,
@@ -230,8 +229,9 @@ export function WorkspaceTunnels() {
     issueEnrollCode,
     issueEnrollCodePending,
   } = useTunnels(workspaceId, { enabled: tunnelsEnabled })
-  const { available: tunnelsAvailable, reason: unavailableReason } =
-    useTunnelAvailability(workspaceId, { enabled: tunnelsEnabled })
+  const { available: tunnelsAvailable } = useTunnelAvailability(workspaceId, {
+    enabled: tunnelsEnabled,
+  })
   const [enrollment, setEnrollment] = useState<NativeTunnelEnrollment | null>(
     null
   )
@@ -268,25 +268,7 @@ export function WorkspaceTunnels() {
   } else if (!tunnelsEnabled) {
     body = (
       <div className="flex flex-1 p-6">
-        <EntitlementRequiredEmptyState
-          title="Upgrade required"
-          description="Tunnels are unavailable on your current plan."
-        >
-          <Button
-            variant="link"
-            asChild
-            className="text-muted-foreground"
-            size="sm"
-          >
-            <a
-              href="https://tracecat.com"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Learn more <ArrowUpRight className="size-4" />
-            </a>
-          </Button>
-        </EntitlementRequiredEmptyState>
+        <EntitlementRequiredEmptyState description="Tunnels are unavailable on your current plan." />
       </div>
     )
   } else if (error) {
@@ -313,7 +295,9 @@ export function WorkspaceTunnels() {
               <NetworkIcon className="size-5 text-muted-foreground/60" />
             </EmptyMedia>
             <EmptyTitle>Tunnels are not set up</EmptyTitle>
-            <EmptyDescription>{unavailableReason}</EmptyDescription>
+            <EmptyDescription>
+              Ask your administrator to turn on tunnels.
+            </EmptyDescription>
           </EmptyHeader>
         </Empty>
       </div>
@@ -527,7 +511,7 @@ export function WorkspaceTunnels() {
         <div className="border-b p-3">
           <AlertNotification
             level="warning"
-            message={`Tunnels are not set up. ${unavailableReason ?? ""}`}
+            message="Tunnels are not set up. Ask your administrator to turn them on."
           />
         </div>
         {body}
@@ -756,7 +740,7 @@ export function SiteAgentInstallDialog({
                   />
                 ) : (
                   <p className="text-xs text-muted-foreground">
-                    No agent image is configured for this deployment.
+                    Not available. Ask your administrator.
                   </p>
                 )}
               </div>
@@ -776,7 +760,7 @@ export function SiteAgentInstallDialog({
                   </>
                 ) : (
                   <p className="text-xs text-muted-foreground">
-                    No agent image is configured for this deployment.
+                    Not available. Ask your administrator.
                   </p>
                 )}
               </div>

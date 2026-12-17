@@ -1,6 +1,6 @@
 "use client"
 
-import { AlertTriangleIcon, ArrowUpRight } from "lucide-react"
+import { AlertTriangleIcon } from "lucide-react"
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import { EntitlementRequiredEmptyState } from "@/components/entitlement-required-empty-state"
 import { CenteredSpinner } from "@/components/loading/spinner"
@@ -75,25 +75,7 @@ export default function WorkspaceGitSyncPage() {
     return (
       <div className="flex h-full flex-col">
         <div className="flex flex-1 items-center justify-center">
-          <EntitlementRequiredEmptyState
-            title="Upgrade required"
-            description="Git sync is unavailable on your current plan."
-          >
-            <Button
-              variant="link"
-              asChild
-              className="text-muted-foreground"
-              size="sm"
-            >
-              <a
-                href="https://tracecat.com"
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                Learn more <ArrowUpRight className="size-4" />
-              </a>
-            </Button>
-          </EntitlementRequiredEmptyState>
+          <EntitlementRequiredEmptyState description="Git sync is unavailable on your current plan." />
         </div>
       </div>
     )

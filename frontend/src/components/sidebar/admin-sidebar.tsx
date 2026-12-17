@@ -65,13 +65,13 @@ export function AdminSidebar({
 
   const navPlatformAfterAgent = [
     {
-      title: "Managed Workspaces",
+      title: "Managed workspaces",
       url: "/admin/managed-package",
       icon: PackageIcon,
       isActive: pathname?.includes("/admin/managed-package"),
     },
     {
-      title: "Audit Logs",
+      title: "Audit logs",
       url: "/admin/audit",
       icon: LogsIcon,
       isActive: pathname?.includes("/admin/audit"),
@@ -103,7 +103,7 @@ export function AdminSidebar({
       isActive: pathname === "/admin/agent",
     },
     {
-      title: "Slack App",
+      title: "Slack app",
       url: "/admin/agent/slack",
       isActive: pathname?.includes("/admin/agent/slack"),
     },

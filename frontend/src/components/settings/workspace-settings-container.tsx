@@ -1,11 +1,10 @@
 "use client"
 
-import { ArrowUpRight, Loader2 } from "lucide-react"
+import { Loader2 } from "lucide-react"
 import { workspacesGetWorkspace } from "@/client"
 import { EntitlementRequiredEmptyState } from "@/components/entitlement-required-empty-state"
 import type { SettingsSection } from "@/components/settings/settings-modal-context"
 import { WorkspaceModelSettings } from "@/components/settings/workspace-model-settings"
-import { Button } from "@/components/ui/button"
 import { useEntitlements } from "@/hooks/use-entitlements"
 import { useQuery } from "@/lib/query"
 
@@ -59,25 +58,7 @@ export function WorkspaceSettingsContainer({
 function UpgradeRequired({ description }: { description: string }) {
   return (
     <div className="flex flex-1 items-center justify-center py-12">
-      <EntitlementRequiredEmptyState
-        title="Upgrade required"
-        description={description}
-      >
-        <Button
-          variant="link"
-          asChild
-          className="text-muted-foreground"
-          size="sm"
-        >
-          <a
-            href="https://tracecat.com"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Learn more <ArrowUpRight className="size-4" />
-          </a>
-        </Button>
-      </EntitlementRequiredEmptyState>
+      <EntitlementRequiredEmptyState description={description} />
     </div>
   )
 }

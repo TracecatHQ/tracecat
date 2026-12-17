@@ -102,8 +102,9 @@ export function CreateOrganizationDialog() {
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
         <Button
+          variant="outline"
           size="sm"
-          className="h-7 text-xs"
+          className="h-7 bg-background text-xs"
           disabled={createDisabled}
           title={
             createDisabled

@@ -305,7 +305,7 @@ export function ResponseActionsDashboard() {
             <EmptyDescription>
               {hasFilters
                 ? "No response actions match your criteria."
-                : "Add workflows or actions here to run them from case tasks and comment commands."}
+                : "Add a workflow or action to run it from case tasks."}
             </EmptyDescription>
           </EmptyHeader>
         </Empty>

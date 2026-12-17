@@ -69,7 +69,7 @@ export function CaseTypesView() {
         <CaseSettingsEmptyState
           icon={<ShapesIcon className="size-6" />}
           title="No case types defined yet"
-          description="Case types set the fields and layout a case starts with. Create your first one from the top bar."
+          description="Case types set the fields and layout a case starts with."
         />
       ) : (
         <TablePage>

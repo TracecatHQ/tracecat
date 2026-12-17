@@ -176,8 +176,9 @@ export function OrgRbacUserAssignments({
             right={
               <DialogTrigger asChild>
                 <Button
+                  variant="outline"
                   size="sm"
-                  className="h-7 text-xs"
+                  className="h-7 bg-background text-xs"
                   onClick={() => setIsCreateOpen(true)}
                 >
                   <PlusIcon className="mr-1 size-3.5" />

@@ -299,8 +299,7 @@ export function OrgSettingsScimConnection({
             </EmptyMedia>
             <EmptyTitle>SCIM is not configured</EmptyTitle>
             <EmptyDescription>
-              Generate a token, then paste it along with the SCIM base URL into
-              your identity provider.
+              Generate a token to connect your identity provider.
             </EmptyDescription>
           </EmptyHeader>
           <EmptyContent>

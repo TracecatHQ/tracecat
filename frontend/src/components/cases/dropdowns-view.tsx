@@ -43,7 +43,7 @@ export function DropdownsView() {
   // Show enterprise-only message if feature is not enabled
   if (!caseAddonsEnabled) {
     return (
-      <CaseSettingsEntitlementState description="Case dropdowns are only available on enterprise plans." />
+      <CaseSettingsEntitlementState description="Case dropdowns are unavailable on your current plan." />
     )
   }
 
@@ -78,7 +78,7 @@ export function DropdownsView() {
       <CaseSettingsEmptyState
         icon={<ListIcon className="size-6" />}
         title="No dropdowns defined yet"
-        description="Dropdowns add single-select properties to every case. Create your first one from the top bar."
+        description="Dropdowns add single-select properties to every case."
       />
     )
   }

@@ -19,7 +19,10 @@ import type {
   GitCommitInfo,
   tracecat__registry__repositories__schemas__RegistryVersionRead,
 } from "@/client"
-import { DataTablePagination } from "@/components/data-table/pagination"
+import {
+  DataTableLimitSelect,
+  DataTablePageControls,
+} from "@/components/data-table/pagination"
 import { Spinner } from "@/components/loading/spinner"
 import { shortCommitSha, shortVersion } from "@/components/registry/utils"
 import { Badge } from "@/components/ui/badge"
@@ -126,7 +129,11 @@ export function OrgRegistryVersionsTable({
   )
 
   return (
-    <div className="flex flex-col gap-3 pb-3">
+    <div className="flex flex-col">
+      <div className="flex h-10 shrink-0 items-center justify-end gap-2 border-b pl-3 pr-4">
+        <DataTablePageControls table={table} />
+        <DataTableLimitSelect table={table} />
+      </div>
       <div className="border-b border-border/50">
         <Table>
           <TableHeader>
@@ -165,7 +172,6 @@ export function OrgRegistryVersionsTable({
           </TableBody>
         </Table>
       </div>
-      <DataTablePagination table={table} />
     </div>
   )
 }

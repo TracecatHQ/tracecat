@@ -257,7 +257,7 @@ export function WorkspaceCredentialsInventory({
     credentialGroups.every((g) => g.isPrebuilt)
   ) {
     emptyMessage =
-      "No credentials of your own yet. Credentials for built-in tools are under Integrations."
+      "No credentials yet. Built-in tool credentials are under Integrations."
   }
 
   if (secretDefinitionsIsLoading || secretsIsLoading) {

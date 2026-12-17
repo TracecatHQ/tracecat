@@ -24,7 +24,6 @@ import AuxClickMenu, {
   type AuxClickMenuOptionProps,
 } from "@/components/aux-click-menu"
 import {
-  DataTablePagination,
   DataTableToolbar,
   type ServerSidePaginationProps,
 } from "@/components/data-table"
@@ -214,6 +213,8 @@ export function DataTable<TData, TValue>({
             table={table}
             {...toolbarProps}
             onDeleteRows={onDeleteRows}
+            showSelectedRows={showSelectedRows}
+            serverSidePagination={serverSidePagination}
           />
         )}
         <div className="w-full border-b border-border/50">
@@ -238,7 +239,7 @@ export function DataTable<TData, TValue>({
                         <TableHead
                           colSpan={header.colSpan}
                           className={cn(
-                            "h-9 px-3 text-xs",
+                            "h-9 px-3 text-xs first:pl-[18px]",
                             header.column.id?.toString().toLowerCase() ===
                               "actions" && "text-right",
                             columnMeta?.headerClassName
@@ -279,11 +280,6 @@ export function DataTable<TData, TValue>({
             </TableBody>
           </Table>
         </div>
-        <DataTablePagination
-          table={table}
-          showSelectedRows={showSelectedRows}
-          serverSide={serverSidePagination}
-        />
       </div>
     </div>
   )
@@ -379,14 +375,17 @@ function TableContents<TData>({
               (href || onClickRow) && "cursor-pointer"
             )}
           >
-            {row.getVisibleCells().map((cell) => {
+            {row.getVisibleCells().map((cell, cellIndex) => {
               const columnId = cell.column.id?.toString().toLowerCase()
               const isActionsCol = columnId === "actions"
               const isSelectCol = columnId === "select"
               const columnMeta = cell.column.columnDef.meta as
                 | ColumnMeta
                 | undefined
-              const cellClassName = cn("px-3 py-2", columnMeta?.cellClassName)
+              const cellClassName = cn(
+                "px-3 py-2 first:pl-[18px]",
+                columnMeta?.cellClassName
+              )
 
               const content = flexRender(
                 cell.column.columnDef.cell,
@@ -420,7 +419,10 @@ function TableContents<TData>({
                   <Link
                     href={href}
                     prefetch={false}
-                    className="-mx-3 -my-2 block px-3 py-2"
+                    className={cn(
+                      "-mx-3 -my-2 block px-3 py-2",
+                      cellIndex === 0 && "-ml-[18px] pl-[18px]"
+                    )}
                   >
                     {content}
                   </Link>

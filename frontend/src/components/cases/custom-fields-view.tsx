@@ -99,7 +99,7 @@ export function CustomFieldsView() {
       <CaseSettingsEmptyState
         icon={<DatabaseIcon className="size-6" />}
         title="No custom fields defined yet"
-        description="Custom fields add your own columns to every case. Create your first one from the top bar."
+        description="Custom fields add your own columns to every case."
       />
     )
   }

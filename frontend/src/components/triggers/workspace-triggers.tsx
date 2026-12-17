@@ -425,10 +425,9 @@ export function WorkspaceTriggers() {
             </EmptyMedia>
             <EmptyTitle>No triggers yet</EmptyTitle>
             <EmptyDescription>
-              A trigger starts workflows and agents: on a schedule, on a request
-              to a webhook, on a case event, or when an outside event arrives,
-              such as a new file in object storage.
-              {canCreate === true ? " Create one with Create trigger." : ""}
+              {canCreate === true
+                ? "Create a trigger to start workflows and agents automatically."
+                : "Triggers start workflows and agents automatically."}
             </EmptyDescription>
           </EmptyHeader>
           <LockedTriggersNote locked={locked} />

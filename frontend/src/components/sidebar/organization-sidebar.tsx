@@ -137,7 +137,7 @@ export function OrganizationSidebar({
       locked: !customBrandingEnabled,
     },
     {
-      title: "Audit Logs",
+      title: "Audit logs",
       url: "/organization/settings/audit",
       icon: LogsIcon,
       isActive: pathname?.includes("/organization/settings/audit"),

@@ -1,12 +1,10 @@
 "use client"
 
-import { ArrowUpRight } from "lucide-react"
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import { EntitlementRequiredEmptyState } from "@/components/entitlement-required-empty-state"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { OrgVCSSettings } from "@/components/organization/org-vcs-settings"
 import { SettingsPage } from "@/components/settings/settings-layout"
-import { Button } from "@/components/ui/button"
 import { useEntitlements } from "@/hooks/use-entitlements"
 
 export default function VCSSettingsPage() {
@@ -31,25 +29,7 @@ export default function VCSSettingsPage() {
         <OrgVCSSettings />
       ) : (
         <div className="flex flex-1 items-center justify-center pb-8">
-          <EntitlementRequiredEmptyState
-            title="Upgrade required"
-            description="Git sync is unavailable on your current plan."
-          >
-            <Button
-              variant="link"
-              asChild
-              className="text-muted-foreground"
-              size="sm"
-            >
-              <a
-                href="https://tracecat.com"
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                Learn more <ArrowUpRight className="size-4" />
-              </a>
-            </Button>
-          </EntitlementRequiredEmptyState>
+          <EntitlementRequiredEmptyState description="Git sync is unavailable on your current plan." />
         </div>
       )}
     </SettingsPage>

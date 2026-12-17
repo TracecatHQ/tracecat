@@ -47,7 +47,9 @@ describe("FormsRouteLayout", () => {
     renderLayout()
 
     expect(screen.getByTestId("workspace-shell")).toBeInTheDocument()
-    expect(screen.getByText("Forms aren't available")).toBeInTheDocument()
+    expect(
+      screen.getByText("Forms are unavailable on your current plan.")
+    ).toBeInTheDocument()
     expect(screen.queryByRole("status")).not.toBeInTheDocument()
   })
 

@@ -343,7 +343,7 @@ describe("WorkspaceTriggers", () => {
 
     expect(await screen.findByText("No triggers yet")).toBeInTheDocument()
     expect(
-      screen.getByText(/A trigger starts workflows and agents/)
+      screen.getByText(/start workflows and agents automatically/)
     ).toBeInTheDocument()
   })
 

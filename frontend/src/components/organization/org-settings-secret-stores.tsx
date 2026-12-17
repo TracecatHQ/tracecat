@@ -124,10 +124,7 @@ export function OrgSettingsSecretStores() {
             </EmptyMedia>
             <EmptyTitle>No secret stores yet</EmptyTitle>
             <EmptyDescription>
-              Connect a secret manager so workspaces can reference its secrets.
-              Tracecat reads secret values from your secret manager when needed;
-              values are never stored in Tracecat. Use Add store to choose a
-              provider.
+              Add a store so workspaces can reference its secrets.
             </EmptyDescription>
           </EmptyHeader>
         </Empty>

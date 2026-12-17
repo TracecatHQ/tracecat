@@ -751,8 +751,7 @@ export function WorkspaceMcpAccess() {
             </EmptyMedia>
             <EmptyTitle>No active MCP access</EmptyTitle>
             <EmptyDescription>
-              Users appear here after they create an MCP token or connect an MCP
-              client with OAuth.
+              Users appear here once they connect an MCP client.
             </EmptyDescription>
           </EmptyHeader>
         </Empty>

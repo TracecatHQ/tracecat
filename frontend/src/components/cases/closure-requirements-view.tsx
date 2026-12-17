@@ -152,7 +152,7 @@ export function ClosureRequirementsView() {
 
   if (!caseAddonsEnabled) {
     return (
-      <CaseSettingsEntitlementState description="Closure requirements are only available on enterprise plans." />
+      <CaseSettingsEntitlementState description="Closure requirements are unavailable on your current plan." />
     )
   }
 
@@ -215,7 +215,7 @@ export function ClosureRequirementsView() {
       <CaseSettingsEmptyState
         icon={<ShieldCheck className="size-6" />}
         title="No fields or dropdowns defined yet"
-        description="Create custom fields or dropdowns first, then choose which ones are required before a case can be closed or resolved."
+        description="Create a custom field or dropdown to require it on closure."
       />
     )
   }

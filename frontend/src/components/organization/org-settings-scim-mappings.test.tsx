@@ -536,11 +536,15 @@ test("unknown plan access shows an error instead of an upgrade denial", () => {
     "Unable to check plan access"
   )
   expect(screen.getByRole("button", { name: "Reload" })).toBeEnabled()
-  expect(screen.queryByText("Not available on your plan")).toBeNull()
+  expect(
+    screen.queryByText("SCIM provisioning is unavailable on your current plan.")
+  ).toBeNull()
   expect(readConnection).not.toHaveBeenCalled()
   hasEntitlementData = true
   rerender(<ScimSettingsPage />)
-  expect(screen.getByText("Not available on your plan")).toBeInTheDocument()
+  expect(
+    screen.getByText("SCIM provisioning is unavailable on your current plan.")
+  ).toBeInTheDocument()
   entitled = true
   rerender(<ScimSettingsPage />)
   expect(screen.getByText("Pending")).toBeInTheDocument()

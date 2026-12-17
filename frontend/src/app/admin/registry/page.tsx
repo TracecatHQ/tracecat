@@ -38,8 +38,9 @@ export default function AdminRegistryPage() {
           <>
             <PlatformRegistryStatus status={status} isLoading={isLoading} />
             <Button
+              variant="outline"
               size="sm"
-              className="h-7 text-xs"
+              className="h-7 bg-background text-xs"
               onClick={handleSyncAll}
               disabled={syncAllPending}
             >

@@ -102,7 +102,11 @@ export function CreateTierDialog() {
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogTrigger asChild>
-        <Button size="sm" className="h-7 text-xs">
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-7 bg-background text-xs"
+        >
           <PlusIcon className="mr-1 size-3.5" />
           Create tier
         </Button>

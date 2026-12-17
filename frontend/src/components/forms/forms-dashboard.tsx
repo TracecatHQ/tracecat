@@ -303,7 +303,7 @@ export function FormsDashboard() {
                 <EmptyDescription>
                   {search
                     ? "No forms match your search."
-                    : "Create a form to let people start a workflow by filling in its inputs."}
+                    : "Create a form to let people start a workflow."}
                 </EmptyDescription>
               </EmptyHeader>
             </Empty>

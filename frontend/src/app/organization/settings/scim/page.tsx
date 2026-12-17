@@ -52,10 +52,7 @@ export default function ScimSettingsPage() {
   if (!hasEntitlement("rbac_addons")) {
     return (
       <PageShell>
-        <EntitlementRequiredEmptyState
-          title="Not available on your plan"
-          description="SCIM provisioning requires the access control add-on. Contact your Tracecat account team to enable it."
-        />
+        <EntitlementRequiredEmptyState description="SCIM provisioning is unavailable on your current plan." />
       </PageShell>
     )
   }

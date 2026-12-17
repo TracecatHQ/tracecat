@@ -301,8 +301,7 @@ function GitSyncConnectionEmptyState() {
         </EmptyMedia>
         <EmptyTitle>No repository connected</EmptyTitle>
         <EmptyDescription>
-          Ask a workspace admin to connect one. Once it&apos;s connected, you
-          can push and pull here.
+          Ask a workspace admin to connect one.
         </EmptyDescription>
       </EmptyHeader>
     </Empty>

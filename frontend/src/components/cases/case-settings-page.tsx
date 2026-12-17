@@ -1,10 +1,8 @@
 "use client"
 
-import { ArrowUpRight } from "lucide-react"
 import type { ReactNode } from "react"
 import { EntitlementRequiredEmptyState } from "@/components/entitlement-required-empty-state"
 import { TablePage } from "@/components/page-toolbar"
-import { Button } from "@/components/ui/button"
 import {
   Empty,
   EmptyDescription,
@@ -53,25 +51,7 @@ export function CaseSettingsEntitlementState({
   return (
     <TablePage>
       <div className="flex flex-1 items-center justify-center p-6">
-        <EntitlementRequiredEmptyState
-          title="Enterprise only"
-          description={description}
-        >
-          <Button
-            variant="link"
-            asChild
-            className="text-muted-foreground"
-            size="sm"
-          >
-            <a
-              href="https://tracecat.com"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Learn more <ArrowUpRight className="size-4" />
-            </a>
-          </Button>
-        </EntitlementRequiredEmptyState>
+        <EntitlementRequiredEmptyState description={description} />
       </div>
     </TablePage>
   )

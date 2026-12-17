@@ -4,7 +4,7 @@ import { DotsHorizontalIcon } from "@radix-ui/react-icons"
 import { ChevronRightIcon } from "lucide-react"
 import type { ReactNode } from "react"
 import { ListEmptyState } from "@/components/list-empty-state"
-import { PageToolbar } from "@/components/page-toolbar"
+import { PageFilterBar, PageToolbar } from "@/components/page-toolbar"
 import { Button } from "@/components/ui/button"
 import {
   Collapsible,
@@ -24,8 +24,15 @@ interface RbacListItemProps {
   onExpandedChange?: (expanded: boolean) => void
   className?: string
   reserveExpandSpace?: boolean
+  /** Counts and a short note at the end of the row, before the menu. */
+  trailing?: ReactNode
 }
 
+/**
+ * One row of an access list (roles, groups, members, MCP access): a chevron,
+ * an icon, the title and its badges, then optional counts at the end. The row
+ * expands in place to show its details.
+ */
 export function RbacListItem({
   title,
   subtitle,
@@ -37,6 +44,7 @@ export function RbacListItem({
   onExpandedChange,
   className,
   reserveExpandSpace = true,
+  trailing,
 }: RbacListItemProps) {
   const hasExpandableContent = Boolean(children)
 
@@ -48,14 +56,19 @@ export function RbacListItem({
           className
         )}
       >
-        <div className="flex items-center gap-3 px-3 py-2.5">
+        <div
+          className={cn(
+            "flex items-center gap-3 px-3 py-2 transition-colors hover:bg-muted/50",
+            isExpanded && "bg-muted/30"
+          )}
+        >
           {/* Expand chevron */}
           {hasExpandableContent ? (
             <CollapsibleTrigger asChild>
               <Button
                 variant="ghost"
                 size="sm"
-                className="size-6 p-0 hover:bg-muted/50"
+                className="size-7 shrink-0 p-0 hover:bg-transparent"
               >
                 <ChevronRightIcon
                   className={cn(
@@ -66,7 +79,7 @@ export function RbacListItem({
               </Button>
             </CollapsibleTrigger>
           ) : reserveExpandSpace ? (
-            <div className="size-6" />
+            <div className="size-7 shrink-0" />
           ) : null}
 
           {/* Icon */}
@@ -85,7 +98,7 @@ export function RbacListItem({
             >
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
-                  <span className="truncate text-sm font-medium">{title}</span>
+                  <span className="truncate text-xs font-medium">{title}</span>
                   {badges}
                 </div>
                 {subtitle && (
@@ -94,6 +107,11 @@ export function RbacListItem({
                   </div>
                 )}
               </div>
+              {trailing ? (
+                <div className="flex shrink-0 items-center gap-2">
+                  {trailing}
+                </div>
+              ) : null}
             </button>
           </CollapsibleTrigger>
 
@@ -112,13 +130,71 @@ export function RbacListItem({
         {/* Expanded content */}
         {hasExpandableContent && (
           <CollapsibleContent>
-            <div className="border-t border-border/30 bg-muted/20 px-3 py-3 pl-12">
+            <div className="border-t border-border/30 py-3 pl-[52px] pr-3">
               {children}
             </div>
           </CollapsibleContent>
         )}
       </div>
     </Collapsible>
+  )
+}
+
+/** Props for {@link RbacStatusBadge}. */
+export interface RbacStatusBadgeProps {
+  label: string
+  /** `positive` shows a green dot; `muted` a grey one. */
+  tone?: "positive" | "muted"
+}
+
+/** The small dot-and-label status badge of an access list row. */
+export function RbacStatusBadge({
+  label,
+  tone = "muted",
+}: RbacStatusBadgeProps) {
+  return (
+    <span
+      className={cn(
+        "inline-flex h-5 shrink-0 items-center gap-1.5 rounded-md bg-secondary px-1.5 text-[10px]",
+        tone === "positive"
+          ? "text-green-700 dark:text-green-400"
+          : "text-muted-foreground"
+      )}
+    >
+      <span
+        className={cn(
+          "size-1.5 shrink-0 rounded-full",
+          tone === "positive" ? "bg-green-500" : "bg-muted-foreground"
+        )}
+      />
+      {label}
+    </span>
+  )
+}
+
+/** Props for {@link RbacCountBadge}. */
+export interface RbacCountBadgeProps {
+  /** What is counted, used for the tooltip: "3 roles". */
+  label: string
+  count: number
+  /** A `size-3` icon for the kind of thing counted. */
+  children: ReactNode
+}
+
+/** An icon and a count, such as the number of roles a member holds. */
+export function RbacCountBadge({
+  label,
+  count,
+  children,
+}: RbacCountBadgeProps) {
+  return (
+    <span
+      title={`${count} ${label}`}
+      className="inline-flex h-5 shrink-0 items-center gap-1 rounded-md bg-secondary px-1.5 text-[10px] text-secondary-foreground"
+    >
+      {children}
+      {count}
+    </span>
   )
 }
 
@@ -145,30 +221,34 @@ interface RbacListHeaderProps {
   right?: ReactNode
   /** Control that switches between the tables sharing this page. */
   viewSwitcher?: ReactNode
+  /** `h-6` filter selects shown after the view switcher. */
+  filters?: ReactNode
   className?: string
 }
 
-/** Toolbar band of an RBAC table: search left, view and create actions right. */
+/**
+ * The bands above an access list: search and create actions first, then the
+ * view switcher and any filters, the same two rows list pages have.
+ */
 export function RbacListHeader({
   left,
   right,
   viewSwitcher,
+  filters,
   className,
 }: RbacListHeaderProps) {
   return (
-    <PageToolbar
-      className={className}
-      actions={
-        viewSwitcher || right ? (
-          <>
-            {viewSwitcher}
-            {right}
-          </>
-        ) : null
-      }
-    >
-      {left}
-    </PageToolbar>
+    <>
+      <PageToolbar className={className} actions={right}>
+        {left}
+      </PageToolbar>
+      {viewSwitcher || filters ? (
+        <PageFilterBar>
+          {viewSwitcher}
+          {filters}
+        </PageFilterBar>
+      ) : null}
+    </>
   )
 }
 
@@ -204,7 +284,7 @@ export function RbacActionMenu({ children }: RbacActionMenuProps) {
   return (
     <Button
       variant="ghost"
-      className="size-8 p-0 opacity-0 transition-opacity group-hover:opacity-100 data-[state=open]:opacity-100"
+      className="size-7 p-0 opacity-0 transition-opacity group-hover:opacity-100 data-[state=open]:opacity-100"
     >
       <span className="sr-only">Open menu</span>
       <DotsHorizontalIcon className="size-4" />
@@ -247,7 +327,7 @@ export function RbacBadge({
   return (
     <span
       className={cn(
-        "inline-flex items-center rounded-md px-2 py-0.5 text-[10px] font-medium",
+        "inline-flex h-5 shrink-0 items-center rounded-md px-1.5 text-[10px]",
         variant === "preset" && "bg-muted text-muted-foreground",
         variant === "custom" && "bg-primary/10 text-primary",
         variant === "default" && "bg-secondary text-secondary-foreground",

@@ -6,8 +6,14 @@ import { Trash2Icon } from "lucide-react"
 import { useState } from "react"
 import { DataTableViewOptions } from "@/components/data-table"
 import { DataTableFacetedFilter } from "@/components/data-table/faceted-filter"
+import {
+  DataTableLimitSelect,
+  DataTablePageControls,
+  type ServerSidePaginationProps,
+} from "@/components/data-table/pagination"
 import { ListHeaderSearch } from "@/components/list-header-search"
 import { Spinner } from "@/components/loading/spinner"
+import { PageFilterBar, PageToolbar } from "@/components/page-toolbar"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -46,14 +52,23 @@ interface DataTableToolbarField {
 interface InternalDataTableToolbarProps<TData>
   extends DataTableToolbarProps<TData> {
   table: Table<TData>
+  showSelectedRows?: boolean
+  serverSidePagination?: ServerSidePaginationProps
 }
 
+/**
+ * The two bands above a data table, laid out like the workflows and cases
+ * pages: search, row count, paging and actions first, then filters and the
+ * page size.
+ */
 export function DataTableToolbar<TData>({
   filterProps,
   fields,
   table,
   onDeleteRows,
   actions,
+  showSelectedRows,
+  serverSidePagination,
 }: InternalDataTableToolbarProps<TData>) {
   const isFiltered = table.getState().columnFilters.length > 0
   const hasSelection = Object.keys(table.getState().rowSelection).length > 0
@@ -63,8 +78,20 @@ export function DataTableToolbar<TData>({
     : undefined
   const searchValue = typeof rawSearchValue === "string" ? rawSearchValue : ""
   return (
-    <header className="flex h-10 shrink-0 items-center gap-3 border-b pl-3 pr-4">
-      <div className="flex min-w-0 flex-1 items-center gap-2">
+    <>
+      <PageToolbar
+        actions={
+          <>
+            <DataTablePageControls
+              table={table}
+              showSelectedRows={showSelectedRows}
+              serverSide={serverSidePagination}
+            />
+            <DataTableViewOptions table={table} />
+            {actions}
+          </>
+        }
+      >
         {filterProps ? (
           <ListHeaderSearch
             placeholder={filterProps.placeholder ?? "Search..."}
@@ -75,9 +102,16 @@ export function DataTableToolbar<TData>({
                 ?.setFilterValue(event.target.value)
             }
           />
-        ) : (
-          <div className="flex-1" />
-        )}
+        ) : null}
+      </PageToolbar>
+      <PageFilterBar
+        trailing={
+          <DataTableLimitSelect
+            table={table}
+            serverSide={serverSidePagination}
+          />
+        }
+      >
         {fields?.map((field) => (
           <DataTableFacetedFilter
             key={field.column}
@@ -149,11 +183,7 @@ export function DataTableToolbar<TData>({
             </AlertDialogContent>
           </AlertDialog>
         )}
-      </div>
-      <div className="ml-auto flex shrink-0 items-center gap-2">
-        <DataTableViewOptions table={table} />
-        {actions}
-      </div>
-    </header>
+      </PageFilterBar>
+    </>
   )
 }

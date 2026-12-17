@@ -169,8 +169,7 @@ export function OrgSettingsScimMappings({
             </EmptyMedia>
             <EmptyTitle>Connect SCIM first</EmptyTitle>
             <EmptyDescription>
-              Generate a connection token above, then configure Tracecat in your
-              identity provider. Groups you push appear here and can be mapped.
+              Groups pushed by your identity provider appear here.
             </EmptyDescription>
           </EmptyHeader>
         </Empty>
@@ -255,8 +254,7 @@ export function OrgSettingsScimMappings({
             </EmptyMedia>
             <EmptyTitle>No synced groups yet</EmptyTitle>
             <EmptyDescription>
-              Assign groups to the Tracecat application in your identity
-              provider. They appear here once it pushes them.
+              Groups pushed by your identity provider appear here.
             </EmptyDescription>
           </EmptyHeader>
         </Empty>

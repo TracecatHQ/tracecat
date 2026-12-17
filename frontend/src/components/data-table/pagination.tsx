@@ -1,19 +1,9 @@
-import {
-  ChevronLeftIcon,
-  ChevronRightIcon,
-  DoubleArrowLeftIcon,
-  DoubleArrowRightIcon,
-} from "@radix-ui/react-icons"
 import type { Table } from "@tanstack/react-table"
-
-import { Button } from "@/components/ui/button"
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
+  ListCount,
+  ListLimitSelect,
+  ListPagination,
+} from "@/components/dashboard/list-controls"
 
 export interface ServerSidePaginationProps {
   currentPage: number
@@ -40,155 +30,99 @@ interface DataTablePaginationProps<TData> {
   serverSide?: ServerSidePaginationProps
 }
 
-export function DataTablePagination<TData>({
+const PAGE_SIZE_OPTIONS: readonly number[] = [10, 20, 50, 75, 100]
+
+function rowLabel(count: number): string {
+  return count === 1 ? "row" : "rows"
+}
+
+/**
+ * The row count and Prev / Next pair of a data table. It sits at the right of
+ * the table's toolbar, the same place list pages keep theirs.
+ */
+export function DataTablePageControls<TData>({
   table,
   showSelectedRows,
   serverSide,
 }: DataTablePaginationProps<TData>) {
-  const isServerSide = !!serverSide
+  const filteredCount = table.getFilteredRowModel().rows.length
+  let count = (
+    <ListCount count={filteredCount} label={rowLabel(filteredCount)} />
+  )
+  if (showSelectedRows) {
+    count = (
+      <span className="whitespace-nowrap text-xs text-muted-foreground">
+        {table.getFilteredSelectedRowModel().rows.length} of {filteredCount}{" "}
+        selected
+      </span>
+    )
+  } else if (
+    serverSide?.startItem &&
+    serverSide.endItem &&
+    serverSide.totalEstimate
+  ) {
+    count = (
+      <span className="whitespace-nowrap text-xs text-muted-foreground">
+        {serverSide.startItem}-{serverSide.endItem} of{" "}
+        {serverSide.totalEstimate}
+      </span>
+    )
+  } else if (serverSide?.totalEstimate) {
+    count = (
+      <ListCount
+        count={serverSide.totalEstimate}
+        label={rowLabel(serverSide.totalEstimate)}
+      />
+    )
+  }
 
-  // Use server-side values when available, otherwise use table values
-  const currentPageSize = isServerSide
-    ? serverSide.pageSize
-    : table.getState().pagination.pageSize
-  const currentPageIndex = isServerSide
-    ? serverSide.currentPage
-    : table.getState().pagination.pageIndex
-  const canPreviousPage = isServerSide
-    ? serverSide.hasPreviousPage
-    : table.getCanPreviousPage()
-  const canNextPage = isServerSide
-    ? serverSide.hasNextPage
-    : table.getCanNextPage()
-  const totalPages = isServerSide
-    ? serverSide.totalEstimate
-      ? Math.ceil(serverSide.totalEstimate / serverSide.pageSize)
-      : serverSide.hasNextPage
-        ? "..."
-        : currentPageIndex + 1
-    : Math.max(table.getPageCount(), 1)
-  const isLoading = isServerSide ? serverSide.isLoading : false
   return (
-    <div className="flex items-center justify-between px-2">
-      <div className="flex-1 text-xs text-muted-foreground">
-        {showSelectedRows ? (
-          <p>
-            {table.getFilteredSelectedRowModel().rows.length} of{" "}
-            {table.getFilteredRowModel().rows.length} row(s) selected.
-          </p>
-        ) : isServerSide &&
-          serverSide.startItem &&
-          serverSide.endItem &&
-          serverSide.totalEstimate ? (
-          <p className="text-xs text-muted-foreground">
-            Showing {serverSide.startItem}-{serverSide.endItem} of{" "}
-            {serverSide.totalEstimate}
-          </p>
-        ) : null}
-      </div>
-      <div className="flex items-center space-x-6 lg:space-x-8">
-        <div className="flex items-center space-x-2">
-          <p className="text-xs font-medium text-foreground/70">
-            Rows per page
-          </p>
-          <Select
-            value={`${currentPageSize}`}
-            onValueChange={(value) => {
-              const newPageSize = Number(value)
-              if (isServerSide) {
-                serverSide.onPageSizeChange(newPageSize)
-              } else {
-                table.setPageSize(newPageSize)
-              }
-            }}
-            disabled={isLoading}
-          >
-            <SelectTrigger className="h-8 w-[70px]">
-              <SelectValue placeholder={currentPageSize} />
-            </SelectTrigger>
-            <SelectContent side="top">
-              {[10, 20, 50, 75, 100].map((pageSize) => (
-                <SelectItem key={pageSize} value={`${pageSize}`}>
-                  <p className="text-xs">{pageSize}</p>
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        <div className="flex w-[100px] items-center justify-center text-xs font-medium text-foreground/70">
-          {isServerSide ? (
-            serverSide.totalEstimate ? (
-              <span>
-                Page {currentPageIndex + 1} of {totalPages}
-              </span>
-            ) : (
-              <span>Page {currentPageIndex + 1}</span>
-            )
-          ) : (
-            <span>
-              Page {currentPageIndex + 1} of {totalPages}
-            </span>
-          )}
-        </div>
-        <div className="flex items-center space-x-2">
-          <Button
-            variant="outline"
-            className="hidden size-8 p-0 lg:flex"
-            onClick={() => {
-              if (isServerSide) {
-                serverSide.onFirstPage()
-              } else {
-                table.setPageIndex(0)
-              }
-            }}
-            disabled={!canPreviousPage || isLoading}
-          >
-            <span className="sr-only">Go to first page</span>
-            <DoubleArrowLeftIcon className="size-4" />
-          </Button>
-          <Button
-            variant="outline"
-            className="size-8 p-0"
-            onClick={() => {
-              if (isServerSide) {
-                serverSide.onPreviousPage()
-              } else {
-                table.previousPage()
-              }
-            }}
-            disabled={!canPreviousPage || isLoading}
-          >
-            <span className="sr-only">Go to previous page</span>
-            <ChevronLeftIcon className="size-4" />
-          </Button>
-          <Button
-            variant="outline"
-            className="size-8 p-0"
-            onClick={() => {
-              if (isServerSide) {
-                serverSide.onNextPage()
-              } else {
-                table.nextPage()
-              }
-            }}
-            disabled={!canNextPage || isLoading}
-          >
-            <span className="sr-only">Go to next page</span>
-            <ChevronRightIcon className="size-4" />
-          </Button>
-          {!isServerSide && (
-            <Button
-              variant="outline"
-              className="hidden size-8 p-0 lg:flex"
-              onClick={() => table.setPageIndex(table.getPageCount() - 1)}
-              disabled={!canNextPage || isLoading}
-            >
-              <span className="sr-only">Go to last page</span>
-              <DoubleArrowRightIcon className="size-4" />
-            </Button>
-          )}
-        </div>
-      </div>
-    </div>
+    <>
+      {count}
+      <ListPagination
+        hasPreviousPage={
+          serverSide ? serverSide.hasPreviousPage : table.getCanPreviousPage()
+        }
+        hasNextPage={
+          serverSide ? serverSide.hasNextPage : table.getCanNextPage()
+        }
+        onPreviousPage={() => {
+          if (serverSide) {
+            serverSide.onPreviousPage()
+          } else {
+            table.previousPage()
+          }
+        }}
+        onNextPage={() => {
+          if (serverSide) {
+            serverSide.onNextPage()
+          } else {
+            table.nextPage()
+          }
+        }}
+        isLoading={serverSide?.isLoading}
+      />
+    </>
+  )
+}
+
+/** The page-size select at the trailing end of a data table's filter row. */
+export function DataTableLimitSelect<TData>({
+  table,
+  serverSide,
+}: Omit<DataTablePaginationProps<TData>, "showSelectedRows">) {
+  return (
+    <ListLimitSelect
+      value={serverSide?.pageSize ?? table.getState().pagination.pageSize}
+      onChange={(pageSize) => {
+        if (serverSide) {
+          serverSide.onPageSizeChange(pageSize)
+        } else {
+          table.setPageSize(pageSize)
+        }
+      }}
+      options={PAGE_SIZE_OPTIONS}
+      disabled={serverSide?.isLoading}
+    />
   )
 }

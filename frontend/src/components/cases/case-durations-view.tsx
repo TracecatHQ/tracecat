@@ -134,7 +134,7 @@ export function CaseDurationsView() {
   // This shows immediately after feature flags load (~200ms)
   if (!caseAddonsEnabled) {
     return (
-      <CaseSettingsEntitlementState description="Case durations are only available on enterprise plans." />
+      <CaseSettingsEntitlementState description="Case durations are unavailable on your current plan." />
     )
   }
 
@@ -170,7 +170,7 @@ export function CaseDurationsView() {
       <CaseSettingsEmptyState
         icon={<Timer className="size-6" />}
         title="No durations defined yet"
-        description="Durations measure the time between two case events. Create your first one from the top bar."
+        description="Durations measure the time between two case events."
       />
     )
   }
