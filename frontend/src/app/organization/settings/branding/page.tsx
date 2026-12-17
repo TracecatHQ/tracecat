@@ -19,10 +19,7 @@ export default function BrandingSettingsPage() {
       scope="org:settings:read"
       fallback={<p>You do not have permission to view branding settings.</p>}
     >
-      <SettingsPage
-        title="Branding"
-        description="Set your organization's logo, primary colors, and sign-in page notice."
-      >
+      <SettingsPage title="Branding">
         {hasEntitlement("custom_branding") ? (
           <OrgSettingsBrandingForm />
         ) : (

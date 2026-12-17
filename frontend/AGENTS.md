@@ -152,7 +152,7 @@ New and migrated settings pages use the components in
 page (`app/workspaces/[workspaceId]/general/page.tsx`) is the reference look.
 
 ```tsx
-<SettingsPage title="General" description="One line on what this page is.">
+<SettingsPage title="General">
   <SettingsSection title="Workflows">
     <SettingsCard>
       <SettingsRow label="Unlimited timeout" description="What it does.">

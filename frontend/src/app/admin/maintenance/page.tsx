@@ -106,10 +106,7 @@ export default function AdminMaintenancePage() {
     : 0
 
   return (
-    <SettingsPage
-      title="Maintenance"
-      description="Run platform-wide data maintenance operations."
-    >
+    <SettingsPage title="Maintenance">
       <Item variant="outline" className="p-6">
         <ItemMedia variant="icon">
           <DatabaseIcon />

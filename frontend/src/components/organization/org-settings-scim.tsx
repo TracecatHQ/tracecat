@@ -23,9 +23,6 @@ import {
   useScimMappings,
 } from "@/hooks/use-scim"
 
-/** One-line description shown under the SCIM settings page title. */
-export const SCIM_DESCRIPTION =
-  "Sync users and groups from your identity provider."
 // The review and apply endpoints each accept at most this many changes.
 const MAX_MAPPING_CHANGES = 100
 

@@ -9,8 +9,7 @@ export const SETTINGS_ROW_CLASS_NAME =
 export interface SettingsPageProps {
   /** Names the page for callers; the top bar's breadcrumb displays it. */
   title: string
-  description?: ReactNode
-  /** Controls shown at the right of the description, such as a create button. */
+  /** Controls shown at the right of the page content, such as a create button. */
   actions?: ReactNode
   /** `wide` is for pages whose main content is a table. */
   width?: "default" | "wide"
@@ -22,7 +21,6 @@ export interface SettingsPageProps {
  * not repeated here because the top bar's breadcrumb already shows it.
  */
 export function SettingsPage({
-  description,
   actions,
   width = "default",
   children,
@@ -31,17 +29,12 @@ export function SettingsPage({
     <div className="size-full overflow-auto">
       <div
         className={cn(
-          "mx-auto flex w-full flex-col gap-8 px-6 py-8 has-[>[data-fill-page]:only-child]:max-w-none has-[>[data-fill-page]:only-child]:p-0",
+          "mx-auto flex w-full flex-col gap-8 px-6 pb-12 pt-16 has-[>[data-fill-page]:only-child]:max-w-none has-[>[data-fill-page]:only-child]:p-0",
           width === "wide" ? "max-w-[1000px]" : "max-w-[720px]"
         )}
       >
-        {description || actions ? (
-          <div className="flex w-full items-center justify-between gap-4 px-1">
-            <p className="min-w-0 text-sm text-muted-foreground">
-              {description}
-            </p>
-            {actions ? <div className="shrink-0">{actions}</div> : null}
-          </div>
+        {actions ? (
+          <div className="flex w-full justify-end px-1">{actions}</div>
         ) : null}
         {children}
       </div>

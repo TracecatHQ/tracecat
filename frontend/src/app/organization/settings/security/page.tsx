@@ -9,10 +9,7 @@ import {
 
 export default function SecuritySettingsPage() {
   return (
-    <SettingsPage
-      title="Security"
-      description="Sign-in and network restrictions for this organization."
-    >
+    <SettingsPage title="Security">
       <SettingsSection
         title="Multi-factor authentication"
         description="Require members to verify with a hardware security key or passkey at every sign-in."

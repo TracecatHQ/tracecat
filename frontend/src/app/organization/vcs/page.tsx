@@ -17,10 +17,7 @@ export default function VCSSettingsPage() {
   }
 
   return (
-    <SettingsPage
-      title="Git sync"
-      description="Sync workflows to and from your private Git repository."
-    >
+    <SettingsPage title="Git sync">
       {!canViewVcs ? (
         <div className="flex flex-1 items-center justify-center pb-8 text-sm text-muted-foreground">
           You don&apos;t have permission to view Git provider credentials.

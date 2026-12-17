@@ -10,10 +10,7 @@ import {
 
 export default function AdminSecuritySettingsPage() {
   return (
-    <SettingsPage
-      title="Security"
-      description="Sign-in and network restrictions for platform admins."
-    >
+    <SettingsPage title="Security">
       <SettingsSection
         title="Multi-factor authentication"
         description="Once you register a security key, privileged platform admin actions, such as deleting organizations or inviting users, ask you to verify with it if you haven't in the last 5 minutes."

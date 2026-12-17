@@ -4,10 +4,7 @@ import type { ReactNode } from "react"
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import { EntitlementRequiredEmptyState } from "@/components/entitlement-required-empty-state"
 import { CenteredSpinner } from "@/components/loading/spinner"
-import {
-  OrgSettingsScim,
-  SCIM_DESCRIPTION,
-} from "@/components/organization/org-settings-scim"
+import { OrgSettingsScim } from "@/components/organization/org-settings-scim"
 import { SettingsPage } from "@/components/settings/settings-layout"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
@@ -15,11 +12,7 @@ import { useEntitlements } from "@/hooks/use-entitlements"
 
 function PageShell({ children }: { children: ReactNode }) {
   return (
-    <SettingsPage
-      title="SCIM provisioning"
-      description={SCIM_DESCRIPTION}
-      width="wide"
-    >
+    <SettingsPage title="SCIM provisioning" width="wide">
       {children}
     </SettingsPage>
   )

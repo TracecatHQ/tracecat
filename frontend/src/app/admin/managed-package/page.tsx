@@ -37,11 +37,7 @@ export default function AdminManagedPackagePage() {
   const candidateQuery = useReleaseCandidate({ enabled: hasSource })
 
   return (
-    <SettingsPage
-      title="Managed Workspaces"
-      description="Three separate steps: publish the package from the source workspace, cut a release tag, then deploy that tag to customer workspaces. Customers change only at the last step."
-      width="wide"
-    >
+    <SettingsPage title="Managed Workspaces" width="wide">
       {hasSource && (
         <ReleaseSteps
           candidate={candidateQuery.candidate}

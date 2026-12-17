@@ -5,10 +5,7 @@ import { SettingsPage } from "@/components/settings/settings-layout"
 
 export default function AuditSettingsPage() {
   return (
-    <SettingsPage
-      title="Audit logging"
-      description="Send audit logs to your logs collector endpoint."
-    >
+    <SettingsPage title="Audit logging">
       <OrgSettingsAuditForm />
     </SettingsPage>
   )

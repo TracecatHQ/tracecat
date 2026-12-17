@@ -28,10 +28,7 @@ export default function WorkspaceGeneralSettingsPage() {
   }
 
   return (
-    <SettingsPage
-      title="General"
-      description="Manage this workspace's name and defaults."
-    >
+    <SettingsPage title="General">
       {workspaceError || !workspace ? (
         <AlertNotification
           level="error"

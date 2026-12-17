@@ -13,11 +13,7 @@ export default function CustomRegistrySettingsPage() {
   if (isLoading) return <CenteredSpinner />
 
   return (
-    <SettingsPage
-      title="Repository"
-      description="Connect the Git repository that hosts your organization's custom actions."
-      width="wide"
-    >
+    <SettingsPage title="Repository" width="wide">
       {customRegistryEnabled ? (
         <OrgSettingsCustomRegistryForm />
       ) : (
