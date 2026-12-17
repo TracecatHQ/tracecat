@@ -121,6 +121,27 @@ production, so MCP coverage is part of the definition of done.
 - If a change genuinely has no MCP surface (UI-only polish, internal
   refactors), say so explicitly in the PR body instead of skipping silently.
 
+### MCP authorization review
+
+Missing scope checks in MCP tools have caused several security advisories.
+Review every added or changed `@mcp.tool()` against this list before opening
+the PR:
+
+- Find the REST route for the same operation and require the same scopes. If
+  the service method the tool calls has no `@require_scope`, the tool must call
+  `check_scopes(role, ...)` itself. Never assume the service enforces it.
+- Call `check_scopes` straight after `_resolve_workspace_role`, before any
+  lookup, so a caller without the scope cannot tell whether a resource exists.
+- A tool that starts something else needs that scope too: running a case task
+  needs `workflow:execute`, running a preset needs `agent:execute`.
+- Shared helpers that write (for example `_set_table_column_index`) carry the
+  check themselves, so every tool that uses them is covered.
+- Identify the caller by the token's `sub` user ID, never by email.
+- Add a test per tool that a role with only `VIEWER_SCOPES` (or no scopes for
+  a read) gets `Missing required scope` and that no service method ran.
+- State the scope in the tool description (`Requires \`table:update\`.`), and
+  make sure the code enforces what the description says.
+
 ## Registry UDF coverage
 
 Not every feature needs a registry UDF (`core.*` action). Add UDFs only for
