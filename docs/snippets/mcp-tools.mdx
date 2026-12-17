@@ -605,7 +605,7 @@
 <ResponseField name="run_case_task" type="tool">
   Run the response action or workflow attached to a case task, and return once the run has started.
 
-  The task needs a `response_action_id` or `workflow_id` (set one with update_case_task). A workflow runs its latest published version with the merged inputs plus `case_id` and `task_id`, validated against its trigger schema. A registry action or an agent runs as a one-step workflow and needs `workflow:execute`. Follow the run with get_workflow_execution and the returned `execution_id`.
+  The task needs a `response_action_id` or `workflow_id` (set one with update_case_task). A workflow runs its latest published version with the merged inputs plus `case_id` and `task_id`, validated against its trigger schema. Both paths need `case:read` and `workflow:execute`. Follow the run with get_workflow_execution and the returned `execution_id`.
 </ResponseField>
 
 <ResponseField name="list_case_events" type="tool">

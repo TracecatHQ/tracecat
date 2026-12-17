@@ -106,6 +106,7 @@ from tracecat.agent.subagents import AttachedSubagentRef
 from tracecat.audit.service import AuditService
 from tracecat.auth.schemas import UserRead, UserRole
 from tracecat.auth.types import Role
+from tracecat.authz.scopes import VIEWER_SCOPES
 from tracecat.case_types.schemas import CaseTypePreviewRead, CaseTypeRead
 from tracecat.cases.durations.conversion import CHANGE_ANCHORS_UNAVAILABLE
 from tracecat.cases.durations.schemas import (
@@ -4989,6 +4990,14 @@ async def test_case_tag_tools_call_service(monkeypatch):
         SimpleNamespace(with_session=lambda role: _AsyncContext(_Service())),
     )
     workspace_id = str(uuid.uuid4())
+    tag_role = SimpleNamespace(
+        scopes=frozenset({"case:read", "case:create", "case:update", "case:delete"})
+    )
+
+    async def _resolve(_workspace_id):
+        return uuid.UUID(workspace_id), tag_role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
     case_id = uuid.uuid4()
     expected = {"id": str(tag.id), "name": "Phishing", "ref": "phishing", "color": None}
 
@@ -5036,6 +5045,111 @@ async def test_case_tag_tools_call_service(monkeypatch):
         with pytest.raises(ToolError, match="list_case_tags"):
             await _tool(tool)(workspace_id=workspace_id, tag_id="missing")
     assert calls == {}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("tool_name", "arguments", "scope", "method_name"),
+    [
+        ("list_case_tags", {}, "case:read", "list_workspace_tags"),
+        (
+            "list_tags_for_case",
+            {"case_id": uuid.uuid4()},
+            "case:read",
+            "list_tags_for_case",
+        ),
+        (
+            "create_case_tag",
+            {"name": "Example"},
+            "case:create",
+            "create_tag",
+        ),
+        (
+            "update_case_tag",
+            {"tag_id": "example", "name": "Updated"},
+            "case:update",
+            "update_tag",
+        ),
+        (
+            "delete_case_tag",
+            {"tag_id": "example"},
+            "case:delete",
+            "delete_tag",
+        ),
+        (
+            "add_case_tag",
+            {"case_id": uuid.uuid4(), "tag_identifier": "example"},
+            "case:update",
+            "add_case_tag",
+        ),
+        (
+            "remove_case_tag",
+            {"case_id": uuid.uuid4(), "tag_identifier": "example"},
+            "case:update",
+            "remove_case_tag",
+        ),
+        ("get_case", {"case_id": uuid.uuid4()}, "case:read", "get_case"),
+    ],
+)
+async def test_case_tag_and_get_case_tools_match_route_scopes(
+    monkeypatch: pytest.MonkeyPatch,
+    tool_name: str,
+    arguments: dict[str, Any],
+    scope: str,
+    method_name: str,
+) -> None:
+    tag = SimpleNamespace(id=uuid.uuid4(), name="Example", ref="example", color=None)
+    methods = {
+        "list_workspace_tags": AsyncMock(return_value=[tag]),
+        "list_tags_for_case": AsyncMock(return_value=[tag]),
+        "create_tag": AsyncMock(return_value=tag),
+        "get_tag_by_ref_or_id": AsyncMock(return_value=tag),
+        "update_tag": AsyncMock(return_value=tag),
+        "delete_tag": AsyncMock(),
+        "add_case_tag": AsyncMock(return_value=tag),
+        "remove_case_tag": AsyncMock(),
+    }
+    tag_service = SimpleNamespace(**methods)
+    case_service = SimpleNamespace(get_case=AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        mcp_server,
+        "CaseTagsService",
+        SimpleNamespace(
+            with_session=lambda role: _AsyncContext(tag_service),
+        ),
+    )
+    monkeypatch.setattr(
+        mcp_server,
+        "CasesService",
+        SimpleNamespace(
+            with_session=lambda role: _AsyncContext(case_service),
+        ),
+    )
+    workspace_id = uuid.uuid4()
+    role = SimpleNamespace(
+        scopes=frozenset() if scope == "case:read" else VIEWER_SCOPES
+    )
+
+    async def _resolve(_workspace_id):
+        return workspace_id, role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    invoke = _tool(getattr(mcp_server, tool_name))
+    tool_arguments = {"workspace_id": str(workspace_id), **arguments}
+
+    with pytest.raises(ToolError, match=f"Missing required scope: {scope}"):
+        await invoke(**tool_arguments)
+    assert all(method.await_count == 0 for method in methods.values())
+    case_service.get_case.assert_not_awaited()
+
+    role.scopes = frozenset({scope})
+    if tool_name == "get_case":
+        with pytest.raises(ToolError):
+            await invoke(**tool_arguments)
+        case_service.get_case.assert_awaited_once()
+    else:
+        await invoke(**tool_arguments)
+        methods[method_name].assert_awaited()
 
 
 _CASE_CONFIG_TOOL_ANNOTATIONS = {
@@ -6503,7 +6617,7 @@ async def test_get_case(monkeypatch):
     ws_id = uuid.uuid4()
 
     async def _resolve(_workspace_id):
-        return ws_id, SimpleNamespace()
+        return ws_id, SimpleNamespace(scopes=frozenset({"case:read"}))
 
     case_id = uuid.uuid4()
     now = datetime.now(UTC)
@@ -6612,7 +6726,7 @@ async def test_get_case_includes_hierarchy(monkeypatch):
     )
 
     async def _resolve(_workspace_id):
-        return uuid.uuid4(), SimpleNamespace()
+        return uuid.uuid4(), SimpleNamespace(scopes=frozenset({"case:read"}))
 
     async def _get_case(_case_id, **_kwargs):
         return case
@@ -7112,9 +7226,10 @@ async def test_update_case_task_wrong_case(monkeypatch):
 @pytest.mark.anyio
 async def test_run_case_task(monkeypatch):
     ws_id = uuid.uuid4()
+    role = SimpleNamespace(scopes=frozenset({"case:read", "workflow:execute"}))
 
     async def _resolve(_workspace_id):
-        return ws_id, SimpleNamespace()
+        return ws_id, role
 
     case_id = uuid.uuid4()
     task_id = uuid.uuid4()
@@ -7197,6 +7312,63 @@ async def test_run_case_task(monkeypatch):
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("path", ["workflow", "response_action"])
+async def test_run_case_task_requires_scopes_before_dispatch(
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+) -> None:
+    workspace_id = uuid.uuid4()
+    case_id = uuid.uuid4()
+    task_id = uuid.uuid4()
+    role = SimpleNamespace(scopes=VIEWER_SCOPES)
+    task = SimpleNamespace(
+        id=task_id,
+        case_id=case_id,
+        workflow_id=uuid.uuid4() if path == "workflow" else None,
+        response_action=(
+            SimpleNamespace(workflow_id=None) if path == "response_action" else None
+        ),
+        default_trigger_values=None,
+    )
+    get_task = AsyncMock(return_value=task)
+    with_session = MagicMock(
+        return_value=_AsyncContext(SimpleNamespace(get_task=get_task))
+    )
+    monkeypatch.setattr(
+        mcp_server,
+        "_resolve_workspace_role",
+        AsyncMock(return_value=(workspace_id, role)),
+    )
+    monkeypatch.setattr(
+        mcp_server,
+        "CaseTasksService",
+        SimpleNamespace(with_session=with_session),
+    )
+    create_execution = AsyncMock()
+    connect = AsyncMock(
+        return_value=SimpleNamespace(
+            create_workflow_execution_wait_for_start=create_execution
+        )
+    )
+    start_run = AsyncMock()
+    monkeypatch.setattr(mcp_server.WorkflowExecutionsService, "connect", connect)
+    monkeypatch.setattr(mcp_server, "start_run", start_run)
+
+    with pytest.raises(ToolError, match="Missing required scope"):
+        await _tool(mcp_server.run_case_task)(
+            workspace_id=str(workspace_id),
+            case_id=str(case_id),
+            task_id=str(task_id),
+        )
+
+    with_session.assert_not_called()
+    get_task.assert_not_awaited()
+    connect.assert_not_awaited()
+    create_execution.assert_not_awaited()
+    start_run.assert_not_awaited()
+
+
+@pytest.mark.anyio
 async def test_run_case_task_runs_registry_action(monkeypatch):
     """A task attached to a response action that runs a registry action runs it as a one-step workflow."""
     ws_id = uuid.uuid4()
@@ -7211,6 +7383,7 @@ async def test_run_case_task_runs_registry_action(monkeypatch):
         workflow_id=None,
         agent_preset_id=uuid.uuid4(),
     )
+    role = SimpleNamespace(scopes=frozenset({"case:read", "workflow:execute"}))
     existing_task = SimpleNamespace(
         position=None,
         id=task_id,
@@ -7221,7 +7394,7 @@ async def test_run_case_task_runs_registry_action(monkeypatch):
     )
 
     async def _resolve(_workspace_id):
-        return ws_id, SimpleNamespace()
+        return ws_id, role
 
     async def _get_task(parsed_task_id):
         return existing_task
@@ -7281,10 +7454,6 @@ async def test_run_case_task_runs_registry_action(monkeypatch):
     )
     monkeypatch.setattr(mcp_server, "ResponseActionsService", _ResponseActions)
     monkeypatch.setattr(mcp_server.WorkflowExecutionsService, "connect", _connect)
-    required_scopes: list[str] = []
-    monkeypatch.setattr(
-        mcp_server, "check_scopes", lambda _role, scope: required_scopes.append(scope)
-    )
 
     result = await _tool(mcp_server.run_case_task)(
         workspace_id=str(ws_id),
@@ -7292,8 +7461,6 @@ async def test_run_case_task_runs_registry_action(monkeypatch):
         task_id=str(task_id),
         inputs={"value": "override"},
     )
-    assert required_scopes == ["workflow:execute"]
-
     payload = _payload(result)
     assert payload["execution_id"] == execution_id
     # Run inputs reach the action through TRIGGER, never as its arguments
@@ -7778,6 +7945,12 @@ async def test_run_case_task_wrong_case(monkeypatch):
         "CaseTasksService",
         SimpleNamespace(with_session=lambda role: _AsyncContext(task_service)),
     )
+    role = SimpleNamespace(scopes=VIEWER_SCOPES | frozenset({"workflow:execute"}))
+
+    async def _resolve(_workspace_id):
+        return uuid.uuid4(), role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
 
     with pytest.raises(ToolError, match="Task not found in the specified case"):
         await _tool(mcp_server.run_case_task)(
@@ -10295,7 +10468,9 @@ async def test_run_agent_preset_uses_session_stream_cursor(
     expected_start_id: str,
 ) -> None:
     workspace_id = uuid.uuid4()
-    role = SimpleNamespace(workspace_id=workspace_id)
+    role = SimpleNamespace(
+        workspace_id=workspace_id, scopes=frozenset({"agent:execute"})
+    )
     preset = SimpleNamespace(id=uuid.uuid4())
     version = SimpleNamespace(id=uuid.uuid4())
     session = SimpleNamespace(id=uuid.uuid4(), last_stream_id=last_stream_id)
@@ -10376,6 +10551,45 @@ async def test_run_agent_preset_uses_session_stream_cursor(
     # Producer (run_turn) and consumer (_collect) must share the minted id.
     assert captured["stream_id"] is not None
     assert captured["stream_id"] == captured["active_stream_id"]
+
+
+@pytest.mark.anyio
+async def test_run_agent_preset_requires_agent_execute(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = uuid.uuid4()
+    role = SimpleNamespace(workspace_id=workspace_id, scopes=VIEWER_SCOPES)
+    create_session = AsyncMock()
+    run_turn = AsyncMock()
+    session_service = SimpleNamespace(
+        create_session=create_session,
+        run_turn=run_turn,
+    )
+    preset_with_session = MagicMock(return_value=_AsyncContext(SimpleNamespace()))
+    session_with_session = MagicMock(return_value=_AsyncContext(session_service))
+    monkeypatch.setattr(
+        mcp_server,
+        "_resolve_workspace_role",
+        AsyncMock(return_value=(workspace_id, role)),
+    )
+    monkeypatch.setattr(
+        mcp_server.AgentPresetService, "with_session", preset_with_session
+    )
+    monkeypatch.setattr(
+        mcp_server.AgentSessionService, "with_session", session_with_session
+    )
+
+    with pytest.raises(ToolError, match="Missing required scope: agent:execute"):
+        await _tool(mcp_server.run_agent_preset)(
+            workspace_id=str(workspace_id),
+            preset_slug="triage",
+            prompt="check alerts",
+        )
+
+    preset_with_session.assert_not_called()
+    session_with_session.assert_not_called()
+    create_session.assert_not_awaited()
+    run_turn.assert_not_awaited()
 
 
 @pytest.mark.anyio

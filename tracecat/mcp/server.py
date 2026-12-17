@@ -9786,6 +9786,7 @@ async def get_case(
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "case:read")
         async with CasesService.with_session(role=role) as svc:
             case = await svc.get_case(case_id)
             if case is None:
@@ -10704,15 +10705,15 @@ async def run_case_task(
     The task needs a `response_action_id` or `workflow_id` (set one with
     update_case_task). A workflow runs its latest published version with the
     merged inputs plus `case_id` and `task_id`, validated against its trigger
-    schema. A registry action or an agent runs as a one-step workflow and
-    needs `workflow:execute`. Follow the run with get_workflow_execution and
-    the returned `execution_id`.
+    schema. Both paths need `case:read` and `workflow:execute`. Follow the run
+    with get_workflow_execution and the returned `execution_id`.
     """
 
     try:
         case_id = _coerce_uuid_arg(case_id, "case_id")
         task_id = _coerce_uuid_arg(task_id, "task_id")
         ws_id, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "case:read", "workflow:execute")
         # Fetch the task and validate it belongs to the case
         async with CaseTasksService.with_session(role=role) as svc:
             task = await svc.get_task(task_id)
@@ -10721,8 +10722,6 @@ async def run_case_task(
             if (
                 response_action := task.response_action
             ) and response_action.workflow_id is None:
-                # A registry action or an agent runs as a one-step workflow
-                check_scopes(role, "workflow:execute")
                 response = await start_run(
                     ResponseActionsService(svc.session, role=role),
                     await WorkflowExecutionsService.connect(role=role),
@@ -11955,6 +11954,7 @@ async def list_case_tags(
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "case:read")
         async with CaseTagsService.with_session(role=role) as svc:
             tags = await svc.list_workspace_tags()
             page = _paginate_items(
@@ -11984,6 +11984,7 @@ async def create_case_tag(
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "case:create")
         async with CaseTagsService.with_session(role=role) as svc:
             tag = await svc.create_tag(TagCreate(name=name, color=color))
             return _case_tag_payload(tag)
@@ -12005,6 +12006,7 @@ async def update_case_tag(
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "case:update")
         async with CaseTagsService.with_session(role=role) as svc:
             tag = await svc.get_tag_by_ref_or_id(tag_id)
             updated = await svc.update_tag(
@@ -12030,6 +12032,7 @@ async def delete_case_tag(
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "case:delete")
         async with CaseTagsService.with_session(role=role) as svc:
             tag = await svc.get_tag_by_ref_or_id(tag_id)
             await svc.delete_tag(tag)
@@ -12053,6 +12056,7 @@ async def list_tags_for_case(
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "case:read")
         async with CaseTagsService.with_session(role=role) as svc:
             tags = await svc.list_tags_for_case(case_id)
             page = _paginate_items(
@@ -12086,6 +12090,7 @@ async def add_case_tag(
     try:
         case_id = _coerce_uuid_arg(case_id, "case_id")
         _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "case:update")
         async with CaseTagsService.with_session(role=role) as svc:
             tag = await svc.add_case_tag(case_id, tag_identifier)
             return _case_tag_payload(tag)
@@ -12107,6 +12112,7 @@ async def remove_case_tag(
     try:
         case_id = _coerce_uuid_arg(case_id, "case_id")
         _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "case:update")
         async with CaseTagsService.with_session(role=role) as svc:
             await svc.remove_case_tag(case_id, tag_identifier)
             return MCPMessageResponse(
@@ -18270,6 +18276,7 @@ async def run_agent_preset(
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "agent:execute")
         timeout = min(max(timeout_seconds, 10), 300)
 
         # Resolve preset
@@ -18314,6 +18321,10 @@ async def run_agent_preset(
         )
     except ToolError:
         raise
+    except ScopeDeniedError as e:
+        raise ToolError(
+            f"Missing required scope: {', '.join(e.required_scopes)}"
+        ) from None
     except Exception as e:
         logger.error("Failed to run agent preset", error=str(e))
         raise ToolError(f"Failed to run agent preset: {e}") from None
