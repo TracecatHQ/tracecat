@@ -2023,6 +2023,19 @@ if TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE < 1:
     )
 
 # === File limits === #
+# === Case export and import === #
+TRACECAT__CASE_TRANSFER_MAX_CASES = int(
+    os.environ.get("TRACECAT__CASE_TRANSFER_MAX_CASES") or 100_000
+)
+"""Most cases one export or import job may hold. A larger export fails instead
+of being cut short; split it into several jobs by creation date."""
+
+TRACECAT__CASE_TRANSFER_MAX_BUNDLE_BYTES = int(
+    os.environ.get("TRACECAT__CASE_TRANSFER_MAX_BUNDLE_BYTES") or 10 * 1024**3
+)
+"""Largest case bundle, in bytes, that is written or accepted. The background
+worker holds one bundle on local disk while a job runs."""
+
 TRACECAT__MAX_ATTACHMENT_SIZE_BYTES = int(
     os.environ.get("TRACECAT__MAX_ATTACHMENT_SIZE_BYTES") or 20 * 1024 * 1024
 )

@@ -10442,6 +10442,11 @@ export const $BuiltinCaseViewId = {
   const: "assigned_to_me",
 } as const
 
+export const $BundleFormat = {
+  type: "string",
+  enum: ["parquet", "csv"],
+} as const
+
 export const $CaseAgentSessionBackfillStatus = {
   type: "string",
   enum: ["running", "completed", "failed"],
@@ -13786,6 +13791,258 @@ export const $CaseEventsWithUsers = {
   title: "CaseEventsWithUsers",
 } as const
 
+export const $CaseExportDownload = {
+  properties: {
+    url: {
+      type: "string",
+      title: "Url",
+    },
+    file_name: {
+      type: "string",
+      title: "File Name",
+    },
+    expires_in: {
+      type: "integer",
+      title: "Expires In",
+      description: "Seconds until the link stops working.",
+    },
+  },
+  type: "object",
+  required: ["url", "file_name", "expires_in"],
+  title: "CaseExportDownload",
+  description: "A short-lived link to an export bundle.",
+} as const
+
+export const $CaseExportJobCreate = {
+  properties: {
+    created_after: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Created After",
+      description: "Only cases created at or after this time.",
+    },
+    created_before: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Created Before",
+      description: "Only cases created before this time.",
+    },
+    format: {
+      $ref: "#/components/schemas/BundleFormat",
+      description:
+        "Parquet bundles can be imported. CSV bundles are export-only.",
+      default: "parquet",
+    },
+    include_sessions: {
+      type: "boolean",
+      title: "Include Sessions",
+      description:
+        "Include agent chat sessions of the cases. Tool output in a session can hold sensitive data.",
+      default: false,
+    },
+    include_attachment_bytes: {
+      type: "boolean",
+      title: "Include Attachment Bytes",
+      description:
+        "Include attachment contents, not only their names and hashes.",
+      default: true,
+    },
+    retention_days: {
+      type: "integer",
+      maximum: 7,
+      minimum: 1,
+      title: "Retention Days",
+      description: "Days the finished bundle stays downloadable.",
+      default: 3,
+    },
+  },
+  type: "object",
+  title: "CaseExportJobCreate",
+  description: "Which cases to export and what to put in the bundle.",
+} as const
+
+export const $CaseExportJobRead = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    status: {
+      $ref: "#/components/schemas/TransferStatus",
+    },
+    params: {
+      $ref: "#/components/schemas/CaseExportJobCreate",
+    },
+    progress: {
+      $ref: "#/components/schemas/CaseExportProgress",
+    },
+    result: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseExportResult",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    error: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Error",
+    },
+    created_by: {
+      type: "string",
+      format: "uuid",
+      title: "Created By",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+    },
+    started_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Started At",
+    },
+    finished_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Finished At",
+    },
+    expires_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Expires At",
+      description: "When the bundle is deleted.",
+    },
+    can_download: {
+      type: "boolean",
+      title: "Can Download",
+      default: false,
+    },
+  },
+  type: "object",
+  required: ["id", "status", "params", "progress", "created_by", "created_at"],
+  title: "CaseExportJobRead",
+  description: "An export job.",
+} as const
+
+export const $CaseExportProgress = {
+  properties: {
+    total_cases: {
+      type: "integer",
+      title: "Total Cases",
+      default: 0,
+    },
+    exported_cases: {
+      type: "integer",
+      title: "Exported Cases",
+      default: 0,
+    },
+  },
+  type: "object",
+  title: "CaseExportProgress",
+  description: "How far an export has got.",
+} as const
+
+export const $CaseExportResult = {
+  properties: {
+    cases: {
+      type: "integer",
+      title: "Cases",
+      default: 0,
+    },
+    rows: {
+      additionalProperties: {
+        type: "integer",
+      },
+      type: "object",
+      title: "Rows",
+    },
+    attachment_files: {
+      type: "integer",
+      title: "Attachment Files",
+      default: 0,
+    },
+    attachment_bytes: {
+      type: "integer",
+      title: "Attachment Bytes",
+      default: 0,
+    },
+    missing_attachments: {
+      type: "integer",
+      title: "Missing Attachments",
+      description: "Attachments whose contents were not in storage.",
+      default: 0,
+    },
+    size: {
+      type: "integer",
+      title: "Size",
+      description: "Bundle size in bytes.",
+      default: 0,
+    },
+    sha256: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Sha256",
+      description: "SHA-256 of the bundle.",
+    },
+  },
+  type: "object",
+  title: "CaseExportResult",
+  description: "What a finished export bundle holds.",
+} as const
+
 export const $CaseFieldCreate = {
   properties: {
     name: {
@@ -14279,6 +14536,321 @@ export const $CaseFilterMetadata = {
   description: "Discoverable filter fields and shared query limits.",
 } as const
 
+export const $CaseImportIssue = {
+  properties: {
+    code: {
+      type: "string",
+      enum: [
+        "user_unmatched",
+        "case_number_conflict",
+        "case_exists",
+        "case_type_unmatched",
+        "parent_unresolved",
+        "mention_dropped",
+        "tag_created",
+        "dropdown_unmatched",
+        "field_unmatched",
+        "field_value_rejected",
+        "workflow_unlinked",
+        "response_action_unlinked",
+        "linked_row_unresolved",
+        "attachment_bytes_missing",
+        "attachment_rejected",
+        "agent_preset_unlinked",
+      ],
+      title: "Code",
+    },
+    message: {
+      type: "string",
+      title: "Message",
+    },
+    count: {
+      type: "integer",
+      title: "Count",
+      default: 1,
+    },
+    examples: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Examples",
+    },
+  },
+  type: "object",
+  required: ["code", "message"],
+  title: "CaseImportIssue",
+  description:
+    "One line of the migration log: something that was not carried over as is.",
+} as const
+
+export const $CaseImportJobCreate = {
+  properties: {
+    upload_id: {
+      type: "string",
+      format: "uuid",
+      title: "Upload Id",
+      description: "ID returned by the bundle upload.",
+    },
+    dry_run: {
+      type: "boolean",
+      title: "Dry Run",
+      description:
+        "Validate the bundle and report what would happen; write nothing.",
+      default: true,
+    },
+    on_case_number_conflict: {
+      $ref: "#/components/schemas/CaseNumberConflict",
+      description:
+        "When a case number is already used in this workspace: `fail` the job before writing, or `renumber` the imported case.",
+      default: "fail",
+    },
+    file_name: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "File Name",
+    },
+  },
+  type: "object",
+  required: ["upload_id"],
+  title: "CaseImportJobCreate",
+  description: "Start a dry run or an import of an uploaded bundle.",
+} as const
+
+export const $CaseImportJobRead = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    status: {
+      $ref: "#/components/schemas/TransferStatus",
+    },
+    dry_run: {
+      type: "boolean",
+      title: "Dry Run",
+    },
+    on_case_number_conflict: {
+      $ref: "#/components/schemas/CaseNumberConflict",
+    },
+    file_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "File Name",
+    },
+    progress: {
+      $ref: "#/components/schemas/CaseImportProgress",
+    },
+    report: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseImportReport",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    error: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Error",
+    },
+    created_by: {
+      type: "string",
+      format: "uuid",
+      title: "Created By",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+    },
+    started_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Started At",
+    },
+    finished_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Finished At",
+    },
+    can_undo: {
+      type: "boolean",
+      title: "Can Undo",
+      default: false,
+    },
+  },
+  type: "object",
+  required: [
+    "id",
+    "status",
+    "dry_run",
+    "on_case_number_conflict",
+    "progress",
+    "created_by",
+    "created_at",
+  ],
+  title: "CaseImportJobRead",
+  description: "An import job.",
+} as const
+
+export const $CaseImportProgress = {
+  properties: {
+    stage: {
+      type: "string",
+      title: "Stage",
+      default: "queued",
+    },
+    total_cases: {
+      type: "integer",
+      title: "Total Cases",
+      default: 0,
+    },
+    imported_cases: {
+      type: "integer",
+      title: "Imported Cases",
+      default: 0,
+    },
+  },
+  type: "object",
+  title: "CaseImportProgress",
+  description: "How far an import has got.",
+} as const
+
+export const $CaseImportReport = {
+  properties: {
+    dry_run: {
+      type: "boolean",
+      title: "Dry Run",
+    },
+    source_workspace_id: {
+      type: "string",
+      format: "uuid",
+      title: "Source Workspace Id",
+    },
+    source_exported_at: {
+      type: "string",
+      format: "date-time",
+      title: "Source Exported At",
+    },
+    cases_in_bundle: {
+      type: "integer",
+      title: "Cases In Bundle",
+      default: 0,
+    },
+    cases_imported: {
+      type: "integer",
+      title: "Cases Imported",
+      default: 0,
+    },
+    cases_skipped: {
+      type: "integer",
+      title: "Cases Skipped",
+      description: "Cases already imported from the same source.",
+      default: 0,
+    },
+    cases_renumbered: {
+      type: "integer",
+      title: "Cases Renumbered",
+      default: 0,
+    },
+    rows: {
+      additionalProperties: {
+        type: "integer",
+      },
+      type: "object",
+      title: "Rows",
+      description: "Rows per bundle table.",
+    },
+    users_matched: {
+      type: "integer",
+      title: "Users Matched",
+      default: 0,
+    },
+    users_unmatched: {
+      type: "integer",
+      title: "Users Unmatched",
+      default: 0,
+    },
+    sessions_imported: {
+      type: "integer",
+      title: "Sessions Imported",
+      default: 0,
+    },
+    blocking: {
+      type: "boolean",
+      title: "Blocking",
+      description: "True when the import cannot run as configured.",
+      default: false,
+    },
+    issues: {
+      items: {
+        $ref: "#/components/schemas/CaseImportIssue",
+      },
+      type: "array",
+      title: "Issues",
+    },
+  },
+  type: "object",
+  required: ["dry_run", "source_workspace_id", "source_exported_at"],
+  title: "CaseImportReport",
+  description: "Result of a dry run or an import.",
+} as const
+
+export const $CaseImportUploadRead = {
+  properties: {
+    upload_id: {
+      type: "string",
+      format: "uuid",
+      title: "Upload Id",
+    },
+    size: {
+      type: "integer",
+      title: "Size",
+    },
+  },
+  type: "object",
+  required: ["upload_id", "size"],
+  title: "CaseImportUploadRead",
+  description: "An uploaded bundle, ready to be imported.",
+} as const
+
 export const $CaseLinkedTableRead = {
   properties: {
     table_id: {
@@ -14327,6 +14899,11 @@ export const $CaseListLayout = {
   enum: ["minimal", "columns"],
   title: "CaseListLayout",
   description: "How the cases page lays out the case list.",
+} as const
+
+export const $CaseNumberConflict = {
+  type: "string",
+  enum: ["fail", "renumber"],
 } as const
 
 export const $CaseParentRead = {
@@ -16909,6 +17486,19 @@ export const $CaseTaskUpdate = {
   },
   type: "object",
   title: "CaseTaskUpdate",
+} as const
+
+export const $CaseTransferError = {
+  properties: {
+    detail: {
+      type: "string",
+      title: "Detail",
+    },
+  },
+  type: "object",
+  required: ["detail"],
+  title: "CaseTransferError",
+  description: "Error body of the case export and import endpoints.",
 } as const
 
 export const $CaseTriggerConfig = {
@@ -25744,6 +26334,13 @@ export const $EffectiveEntitlements = {
         "Whether users may save custom views of workflow runs and agent sessions",
       default: false,
     },
+    case_import_export: {
+      type: "boolean",
+      title: "Case import and export",
+      description:
+        "Whether workspace admins may export cases to a bundle and import a bundle into a workspace",
+      default: false,
+    },
   },
   type: "object",
   title: "EffectiveEntitlements",
@@ -25929,6 +26526,7 @@ export const $Entitlement = {
     "table_triggers",
     "custom_branding",
     "custom_views",
+    "case_import_export",
   ],
   title: "Entitlement",
   description: "Available feature entitlements.",
@@ -26055,6 +26653,12 @@ export const $EntitlementsDict = {
       title: "Custom views",
       description:
         "Whether users may save custom views of workflow runs and agent sessions",
+    },
+    case_import_export: {
+      type: "boolean",
+      title: "Case import and export",
+      description:
+        "Whether workspace admins may export cases to a bundle and import a bundle into a workspace",
     },
   },
   type: "object",
@@ -37625,6 +38229,84 @@ export const $Page_AgentPeerGroupRead_ = {
   type: "object",
   required: ["items"],
   title: "Page[AgentPeerGroupRead]",
+} as const
+
+export const $Page_CaseExportJobRead_ = {
+  properties: {
+    items: {
+      items: {
+        $ref: "#/components/schemas/CaseExportJobRead",
+      },
+      type: "array",
+      title: "Items",
+    },
+    next_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Next Cursor",
+      description: "Next-page cursor",
+    },
+    prev_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prev Cursor",
+      description: "Previous-page cursor",
+    },
+  },
+  type: "object",
+  required: ["items"],
+  title: "Page[CaseExportJobRead]",
+} as const
+
+export const $Page_CaseImportJobRead_ = {
+  properties: {
+    items: {
+      items: {
+        $ref: "#/components/schemas/CaseImportJobRead",
+      },
+      type: "array",
+      title: "Items",
+    },
+    next_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Next Cursor",
+      description: "Next-page cursor",
+    },
+    prev_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prev Cursor",
+      description: "Previous-page cursor",
+    },
+  },
+  type: "object",
+  required: ["items"],
+  title: "Page[CaseImportJobRead]",
 } as const
 
 export const $Page_CaseTypeReadMinimal_ = {
@@ -55193,6 +55875,19 @@ export const $ToolUseBlock = {
   type: "object",
   required: ["id", "name", "input"],
   title: "ToolUseBlock",
+} as const
+
+export const $TransferStatus = {
+  type: "string",
+  enum: [
+    "queued",
+    "running",
+    "completed",
+    "failed",
+    "undoing",
+    "undone",
+    "expired",
+  ],
 } as const
 
 export const $Trigger = {

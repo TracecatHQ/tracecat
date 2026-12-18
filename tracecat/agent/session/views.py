@@ -23,7 +23,12 @@ def build_session_read(
     """
     available = agent_backend_available(session.backend_id, session.harness_type)
     backend = find_agent_backend(session.backend_id) if available else None
-    blocked = readonly or session.spawned_by_session_id is not None or not available
+    blocked = (
+        readonly
+        or session.spawned_by_session_id is not None
+        or session.imported_at is not None
+        or not available
+    )
     return AgentSessionRead(
         id=session.id,
         workspace_id=session.workspace_id,

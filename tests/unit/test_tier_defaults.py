@@ -30,6 +30,7 @@ _FALSE_BY_DEFAULT = {
     "table_triggers": False,
     "custom_branding": False,
     "custom_views": False,
+    "case_import_export": False,
 }
 
 

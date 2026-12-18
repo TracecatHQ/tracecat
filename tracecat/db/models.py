@@ -3741,6 +3741,38 @@ class CaseTag(WorkspaceModel):
     )
 
 
+class CaseTransferJob(WorkspaceModel):
+    """One case export or import run; the bundle itself lives in object storage."""
+
+    __tablename__ = "case_transfer_job"
+    __table_args__ = (
+        Index(
+            "ix_case_transfer_job_workspace_kind_created",
+            "workspace_id",
+            "kind",
+            "created_at",
+            "id",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID, default=uuid.uuid4, nullable=False, unique=True, index=True
+    )
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    actor_id: Mapped[uuid.UUID] = mapped_column(UUID, nullable=False)
+    # Pydantic contracts validate these JSON documents at every read/write boundary.
+    actor: Mapped[dict[str, JsonValue]] = mapped_column(JSONB, nullable=False)
+    params: Mapped[dict[str, JsonValue]] = mapped_column(JSONB, nullable=False)
+    progress: Mapped[dict[str, JsonValue] | None] = mapped_column(JSONB)
+    result: Mapped[dict[str, JsonValue] | None] = mapped_column(JSONB)
+    error: Mapped[str | None] = mapped_column(Text)
+    artifact_key: Mapped[str | None] = mapped_column(Text)
+    expires_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+    started_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+
+
 class CaseView(WorkspaceModel):
     """A saved, named case search with its sort order and visible columns.
 
@@ -4550,6 +4582,12 @@ class Case(WorkspaceModel):
             "case_type_version_id",
             postgresql_where=text("case_type_version_id IS NOT NULL"),
         ),
+        # Serves undoing an import, which deletes the cases one job created.
+        Index(
+            "ix_case_import_job_id",
+            "import_job_id",
+            postgresql_where=text("import_job_id IS NOT NULL"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -4623,6 +4661,16 @@ class Case(WorkspaceModel):
         ForeignKey("case_type_version.id", ondelete="RESTRICT"),
         nullable=True,
         doc="Case type version the case was created with. Null is the default type.",
+    )
+    import_job_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        nullable=True,
+        doc="Import job that created the case. Null for cases created here.",
+    )
+    source_case_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        nullable=True,
+        doc="ID the case had in the instance it was exported from.",
     )
     comments: Mapped[list[CaseComment]] = relationship(
         "CaseComment",
@@ -6464,6 +6512,11 @@ class AgentSession(WorkspaceModel):
         String(255),
         nullable=True,
         doc="Native source identity captured at fork creation",
+    )
+    imported_at: Mapped[datetime | None] = mapped_column(
+        TIMESTAMP(timezone=True),
+        nullable=True,
+        doc="Set when the session came from a case import. Such a session is read-only.",
     )
 
     # Relationships

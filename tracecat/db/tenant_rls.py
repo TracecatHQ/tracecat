@@ -111,6 +111,7 @@ POST_RLS_WORKSPACE_SCOPED_TABLES = (
     "managed_detached_copy",
     "case_trigger_outbox",
     "case_view",
+    "case_transfer_job",
     "case_view_pin",
     "agent_session_view",
     "agent_session_view_pin",

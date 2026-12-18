@@ -2,6 +2,7 @@
 
 import {
   ActivityIcon,
+  ArrowDownUpIcon,
   BlocksIcon,
   BookText,
   BotIcon,
@@ -466,6 +467,8 @@ export function AppSidebar({
   const formsVisible = formsAccess !== "loading"
   const canViewTunnels = useScopeCheck("tunnel:read")
   const canUpdateWorkspace = useScopeCheck("workspace:update")
+  const canExportCases = useScopeCheck("case:export")
+  const canImportCases = useScopeCheck("case:import")
   const canViewTriggers = useScopeCheck("trigger:read")
   const channelsHref = useAgentsChannelsHref(workspaceId)
   const canConfigureSetup = useScopeCheck(undefined, [
@@ -588,6 +591,7 @@ export function AppSidebar({
     "/cases/closure-requirements",
     "/cases/durations",
     "/cases/case-types",
+    "/cases/export-import",
   ]
   const chatLocked = entitlementsKnown && !workspaceChatEnabled
 
@@ -673,6 +677,14 @@ export function AppSidebar({
           icon: ShapesIcon,
           isActive: under("/cases/case-types"),
           visible: canViewCases === true,
+          heading: "Settings",
+        },
+        {
+          title: "Export and import",
+          url: `${basePath}/cases/export-import`,
+          icon: ArrowDownUpIcon,
+          isActive: under("/cases/export-import"),
+          visible: canExportCases === true || canImportCases === true,
           heading: "Settings",
         },
       ],

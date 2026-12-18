@@ -69,6 +69,7 @@ def _agent_session_row(
         last_stream_id=None,
         parent_session_id=None,
         spawned_by_session_id=spawned_by_session_id,
+        imported_at=None,
         forked_from_session_id=None,
         created_at=now,
         updated_at=now,

@@ -1,0 +1,452 @@
+"""Export cases from one workspace and import them into another."""
+
+import uuid
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+import sqlalchemy as sa
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from tracecat_ee.cases.transfer import tables as t
+from tracecat_ee.cases.transfer.bundle import (
+    BundleManifest,
+    BundleReader,
+    BundleSelection,
+    BundleWriter,
+)
+from tracecat_ee.cases.transfer.exporter import CaseExporter, ExportState
+from tracecat_ee.cases.transfer.importer import CaseImporter, undo_import
+from tracecat_ee.cases.transfer.schemas import (
+    CaseExportJobCreate,
+    CaseImportJobCreate,
+    CaseImportReport,
+)
+from tracecat_ee.cases.transfer.types import BUNDLE_SCHEMA_VERSION, BundleError
+
+from tracecat.agent.session.types import AgentSessionEntity
+from tracecat.auth.types import Role
+from tracecat.authz.scopes import ADMIN_SCOPES
+from tracecat.cases.enums import CasePriority, CaseSeverity, CaseStatus
+from tracecat.cases.schemas import CaseCommentCreate, CaseCreate, CaseTaskCreate
+from tracecat.cases.service import CaseCommentsService, CasesService, CaseTasksService
+from tracecat.cases.tags.service import CaseTagsService
+from tracecat.db.models import (
+    AgentSession,
+    AgentSessionHistory,
+    Base,
+    Case,
+    CaseComment,
+    CaseEvent,
+    CaseTag,
+    CaseTask,
+    OrganizationMembership,
+    User,
+    Workspace,
+)
+
+pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("db")]
+
+CREATED = datetime(2023, 5, 4, 3, 2, 1, 123456, tzinfo=UTC)
+UPDATED = datetime(2024, 6, 7, 8, 9, 10, 654321, tzinfo=UTC)
+MAX_BYTES = 10 * 1024 * 1024
+
+
+@pytest.fixture
+async def target_role(session: AsyncSession, svc_workspace: Workspace) -> Role:
+    workspace = Workspace(
+        name="import-target", organization_id=svc_workspace.organization_id
+    )
+    session.add(workspace)
+    await session.commit()
+    return Role(
+        type="user",
+        workspace_id=workspace.id,
+        organization_id=workspace.organization_id,
+        user_id=uuid.uuid4(),
+        service_id="tracecat-api",
+        scopes=ADMIN_SCOPES,
+    )
+
+
+async def _backdate(
+    session: AsyncSession, model: type[Base], row_id: uuid.UUID
+) -> None:
+    table = sa.table(
+        model.__tablename__,
+        sa.column("id"),
+        sa.column("created_at"),
+        sa.column("updated_at"),
+    )
+    await session.execute(
+        sa.update(table)
+        .where(table.c.id == row_id)
+        .values(created_at=CREATED, updated_at=UPDATED)
+    )
+
+
+@pytest.fixture
+async def source_case(session: AsyncSession, svc_role: Role) -> Case:
+    """A case with a comment, a task and a tag, all dated in the past."""
+    case = await CasesService(session, svc_role).create_case(
+        CaseCreate(
+            summary="Suspicious login",
+            description="Sign-in from a new country",
+            status=CaseStatus.NEW,
+            priority=CasePriority.HIGH,
+            severity=CaseSeverity.MEDIUM,
+        )
+    )
+    comment = await CaseCommentsService(session, svc_role).create_comment(
+        case, CaseCommentCreate(content="Confirmed with the user")
+    )
+    task = await CaseTasksService(session, svc_role).create_task(
+        case.id, CaseTaskCreate(title="Reset credentials")
+    )
+    await CaseTagsService(session, svc_role).add_case_tag(
+        case.id, "phishing", create_if_missing=True
+    )
+    for model, row_id in (
+        (Case, case.id),
+        (CaseComment, comment.id),
+        (CaseTask, task.id),
+    ):
+        await _backdate(session, model, row_id)
+    await session.commit()
+    await session.refresh(case)
+    return case
+
+
+async def _export(
+    session: AsyncSession, role: Role, directory: Path, *, sessions: bool = False
+) -> Path:
+    params = CaseExportJobCreate(
+        include_attachment_bytes=False, include_sessions=sessions
+    )
+    cutoff = datetime.now(UTC)
+    exporter = CaseExporter(session, role)
+    tables = [table for table in t.TABLES if sessions or table not in t.SESSION_TABLES]
+    writer = BundleWriter(directory / "export", format="parquet", tables=tables)
+    state = ExportState()
+    while await exporter.export_batch(writer, params, cutoff, state):
+        pass
+    await exporter.write_definitions(writer, state)
+    assert state.cases == 1
+    assert role.organization_id is not None
+    assert role.workspace_id is not None
+    output = directory / "bundle.zip"
+    writer.finish(
+        output,
+        BundleManifest(
+            schema_version=BUNDLE_SCHEMA_VERSION,
+            format="parquet",
+            tracecat_version="test",
+            source_organization_id=role.organization_id,
+            source_workspace_id=role.workspace_id,
+            export_job_id=uuid.uuid4(),
+            exported_by=role.user_id,
+            exported_at=cutoff,
+            selection=BundleSelection(cutoff=cutoff),
+            include_sessions=sessions,
+            include_attachment_bytes=False,
+            files={},
+        ),
+    )
+    return output
+
+
+@pytest.fixture
+async def bundle(
+    session: AsyncSession, svc_role: Role, source_case: Case, tmp_path: Path
+) -> Path:
+    return await _export(session, svc_role, tmp_path)
+
+
+@pytest.fixture
+async def reader(bundle: Path, tmp_path: Path) -> AsyncIterator[BundleReader]:
+    work = tmp_path / "import"
+    work.mkdir()
+    with BundleReader(bundle, work, max_bytes=MAX_BYTES) as opened:
+        yield opened
+
+
+async def _import(
+    session: AsyncSession,
+    role: Role,
+    reader: BundleReader,
+    job_id: uuid.UUID,
+    **params: object,
+) -> CaseImportReport:
+    async def progress(stage: str, cases: int) -> None:
+        return None
+
+    importer = CaseImporter(
+        session,
+        role,
+        reader=reader,
+        job_id=job_id,
+        params=CaseImportJobCreate.model_validate(
+            {"upload_id": uuid.uuid4(), "dry_run": False, **params}
+        ),
+        progress=progress,
+    )
+    report = await importer.run()
+    await session.flush()
+    return report
+
+
+async def _cases(session: AsyncSession, role: Role) -> list[Case]:
+    result = await session.scalars(
+        select(Case)
+        .where(Case.workspace_id == role.workspace_id)
+        .execution_options(populate_existing=True)
+    )
+    return list(result.all())
+
+
+async def test_import_keeps_timestamps_and_everything_the_case_owns(
+    session: AsyncSession, target_role: Role, source_case: Case, reader: BundleReader
+) -> None:
+    job_id = uuid.uuid4()
+
+    report = await _import(session, target_role, reader, job_id)
+
+    [case] = await _cases(session, target_role)
+    assert report.cases_imported == 1
+    assert case.id != source_case.id
+    assert case.source_case_id == source_case.id
+    assert case.import_job_id == job_id
+    assert case.case_number == source_case.case_number
+    assert case.summary == "Suspicious login"
+    assert case.created_at == CREATED
+    assert case.updated_at == UPDATED
+
+    [comment] = (
+        await session.scalars(select(CaseComment).where(CaseComment.case_id == case.id))
+    ).all()
+    assert comment.content == "Confirmed with the user"
+    assert (comment.created_at, comment.updated_at) == (CREATED, UPDATED)
+    [task] = (
+        await session.scalars(select(CaseTask).where(CaseTask.case_id == case.id))
+    ).all()
+    assert task.title == "Reset credentials"
+    assert (task.created_at, task.updated_at) == (CREATED, UPDATED)
+
+    source_events = (
+        await session.execute(
+            select(CaseEvent.type, CaseEvent.created_at)
+            .where(CaseEvent.case_id == source_case.id)
+            .order_by(CaseEvent.created_at, CaseEvent.type)
+        )
+    ).all()
+    events = (
+        await session.execute(
+            select(CaseEvent.type, CaseEvent.created_at)
+            .where(CaseEvent.case_id == case.id)
+            .order_by(CaseEvent.created_at, CaseEvent.type)
+        )
+    ).all()
+    assert source_events
+    assert events == source_events
+
+    tags = (
+        await session.scalars(
+            select(CaseTag.name).where(CaseTag.workspace_id == target_role.workspace_id)
+        )
+    ).all()
+    assert tags == ["phishing"]
+
+
+async def test_dry_run_reports_without_writing(
+    session: AsyncSession, target_role: Role, reader: BundleReader
+) -> None:
+    report = await _import(session, target_role, reader, uuid.uuid4(), dry_run=True)
+
+    assert report.dry_run
+    assert report.cases_in_bundle == 1
+    assert report.cases_imported == 1
+    assert await _cases(session, target_role) == []
+
+
+async def test_importing_the_same_bundle_twice_adds_nothing(
+    session: AsyncSession, target_role: Role, reader: BundleReader
+) -> None:
+    await _import(session, target_role, reader, uuid.uuid4())
+
+    again = await _import(session, target_role, reader, uuid.uuid4())
+
+    assert again.cases_imported == 0
+    assert again.cases_skipped == 1
+    assert len(await _cases(session, target_role)) == 1
+
+
+async def test_case_number_clash_fails_unless_renumbering(
+    session: AsyncSession, svc_role: Role, source_case: Case, reader: BundleReader
+) -> None:
+    # Importing back into the source workspace: the number is taken there.
+    with pytest.raises(BundleError, match="Case numbers"):
+        async with session.begin_nested():
+            await _import(session, svc_role, reader, uuid.uuid4())
+
+    report = await _import(
+        session, svc_role, reader, uuid.uuid4(), on_case_number_conflict="renumber"
+    )
+
+    assert report.cases_imported == 1
+    assert report.cases_renumbered == 1
+    numbers = sorted(case.case_number for case in await _cases(session, svc_role))
+    assert len(set(numbers)) == 2
+    assert source_case.case_number in numbers
+
+
+async def test_undo_deletes_only_the_cases_the_import_created(
+    session: AsyncSession,
+    svc_role: Role,
+    target_role: Role,
+    source_case: Case,
+    reader: BundleReader,
+) -> None:
+    assert target_role.workspace_id is not None
+    job_id = uuid.uuid4()
+    await _import(session, target_role, reader, job_id)
+
+    deleted = await undo_import(session, target_role.workspace_id, job_id)
+
+    assert deleted == 1
+    assert await _cases(session, target_role) == []
+    assert [case.id for case in await _cases(session, svc_role)] == [source_case.id]
+    assert await undo_import(session, target_role.workspace_id, job_id) == 0
+
+
+async def test_imported_chat_sessions_keep_their_history_and_are_locked(
+    session: AsyncSession,
+    svc_role: Role,
+    target_role: Role,
+    source_case: Case,
+    tmp_path: Path,
+) -> None:
+    chat = AgentSession(
+        workspace_id=svc_role.workspace_id,
+        title="Triage chat",
+        entity_type=AgentSessionEntity.CASE.value,
+        entity_id=source_case.id,
+        harness_type="claude_code",
+        # Runtime state that must not travel with the bundle.
+        curr_run_id=uuid.uuid4(),
+        last_stream_id="1-0",
+    )
+    session.add(chat)
+    await session.flush()
+    for text in ("Is this login malicious?", "It matches a known VPN range."):
+        session.add(
+            AgentSessionHistory(
+                workspace_id=svc_role.workspace_id,
+                session_id=chat.id,
+                content={"text": text},
+                kind="chat-message",
+            )
+        )
+        await session.flush()
+    await _backdate(session, AgentSession, chat.id)
+    await session.commit()
+    work = tmp_path / "import"
+    work.mkdir()
+    bundle = await _export(session, svc_role, tmp_path, sessions=True)
+
+    with BundleReader(bundle, work, max_bytes=MAX_BYTES) as opened:
+        report = await _import(session, target_role, opened, uuid.uuid4())
+
+    assert report.sessions_imported == 1
+    [imported] = (
+        await session.scalars(
+            select(AgentSession).where(
+                AgentSession.workspace_id == target_role.workspace_id
+            )
+        )
+    ).all()
+    assert imported.title == "Triage chat"
+    assert imported.imported_at is not None
+    assert imported.curr_run_id is None
+    assert imported.last_stream_id is None
+    assert (imported.created_at, imported.updated_at) == (CREATED, UPDATED)
+    history = (
+        await session.scalars(
+            select(AgentSessionHistory.content)
+            .where(AgentSessionHistory.session_id == imported.id)
+            .order_by(AgentSessionHistory.surrogate_id)
+        )
+    ).all()
+    assert history == [
+        {"text": "Is this login malicious?"},
+        {"text": "It matches a known VPN range."},
+    ]
+
+
+async def test_authors_match_organization_members_without_workspace_membership(
+    session: AsyncSession,
+    svc_role: Role,
+    target_role: Role,
+    source_case: Case,
+    tmp_path: Path,
+) -> None:
+    assert svc_role.organization_id is not None
+    member = User(
+        id=uuid.uuid4(),
+        email=f"owner-{uuid.uuid4().hex[:8]}@example.com",
+        hashed_password="unused",
+        is_active=True,
+        is_verified=True,
+        is_superuser=False,
+        last_login_at=None,
+    )
+    outsider = User(
+        id=uuid.uuid4(),
+        email=f"former-{uuid.uuid4().hex[:8]}@example.com",
+        hashed_password="unused",
+        is_active=True,
+        is_verified=True,
+        is_superuser=False,
+        last_login_at=None,
+    )
+    session.add_all([member, outsider])
+    await session.flush()
+    # In the organization, but in no workspace.
+    session.add(
+        OrganizationMembership(
+            user_id=member.id, organization_id=svc_role.organization_id
+        )
+    )
+    [comment] = (
+        await session.scalars(
+            select(CaseComment).where(CaseComment.case_id == source_case.id)
+        )
+    ).all()
+    await session.execute(
+        sa.update(Case)
+        .where(Case.id == source_case.id)
+        .values(assignee_id=outsider.id, updated_at=UPDATED)
+    )
+    await session.execute(
+        sa.update(CaseComment)
+        .where(CaseComment.id == comment.id)
+        .values(user_id=member.id, updated_at=UPDATED)
+    )
+    await session.commit()
+    work = tmp_path / "import"
+    work.mkdir()
+    bundle = await _export(session, svc_role, tmp_path)
+
+    with BundleReader(bundle, work, max_bytes=MAX_BYTES) as opened:
+        report = await _import(session, target_role, opened, uuid.uuid4())
+
+    [imported_case] = await _cases(session, target_role)
+    [imported_comment] = (
+        await session.scalars(
+            select(CaseComment).where(CaseComment.case_id == imported_case.id)
+        )
+    ).all()
+    assert imported_comment.user_id == member.id
+    assert imported_case.assignee_id is None
+    assert report.users_unmatched == 1
+    assert any(issue.code == "user_unmatched" for issue in report.issues)
