@@ -381,7 +381,7 @@ function ChangeRow({
       </span>
     </>
   )
-  const rowClassName = "flex h-10 w-full items-center gap-2.5 pl-[74px] pr-5"
+  const rowClassName = "flex h-10 w-full items-center gap-2.5 pl-11 pr-5"
 
   if (diffs.length === 0) {
     return (
@@ -418,7 +418,7 @@ function ChangeRow({
             diff={diff}
             showPath={diffs.length > 1 || diff.source_path !== item.path}
             source={source}
-            className="mb-2.5 ml-[74px] mr-5"
+            className="mb-2.5 ml-11 mr-5"
           />
         ))}
     </li>
