@@ -665,6 +665,7 @@ export function SimpleEditor({
         hardBreak: false,
         horizontalRule: false,
         codeBlock: false,
+        trailingNode: false,
         link: {
           openOnClick: false,
           enableClickSelection: true,
