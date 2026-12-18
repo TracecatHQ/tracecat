@@ -682,7 +682,12 @@ export function ScheduleFormFields({
                     return
                   }
                   setIntervalUnit(unit)
-                  setSingleUnitInterval(unit, intervalAmount)
+                  setSingleUnitInterval(
+                    unit,
+                    intervalUnit === CUSTOM_INTERVAL
+                      ? Number(duration?.[unit] ?? 0)
+                      : intervalAmount
+                  )
                 }}
               >
                 <SelectTrigger

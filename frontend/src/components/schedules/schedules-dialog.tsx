@@ -280,7 +280,6 @@ export function SchedulesDialog({
     footer = canCreateSchedule ? (
       <Button
         size="sm"
-        disabled={!canCreate}
         onClick={() => {
           if (!canCreate) {
             toast({

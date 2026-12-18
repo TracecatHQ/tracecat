@@ -146,17 +146,6 @@ const extractApiErrorMessage = (error: unknown, fallback: string): string => {
   return fallback
 }
 
-const _formatScheduleDate = (value?: string | null) => {
-  if (!value) {
-    return "None"
-  }
-  const parsed = new Date(value)
-  if (Number.isNaN(parsed.getTime())) {
-    return "Invalid date"
-  }
-  return parsed.toLocaleString()
-}
-
 export function TriggerPanel({ workflow }: { workflow: WorkflowRead }) {
   const { triggerPanelTab, setTriggerPanelTab } = useWorkflowBuilder()
   // Managed workflows keep the webhook switch, schedules and form switch.
@@ -1139,6 +1128,7 @@ export function ScheduleControls({ workflowId }: { workflowId: string }) {
     useSchedules(workflowId)
   const { workflow } = useWorkflow()
   const [dialogOpen, setDialogOpen] = useState(false)
+  const canCreateSchedule = useScopeCheck("schedule:create") === true
 
   if (schedulesIsLoading) {
     return <CenteredSpinner />
@@ -1147,6 +1137,12 @@ export function ScheduleControls({ workflowId }: { workflowId: string }) {
     return (
       <AlertNotification level="error" message="Failed to load schedules." />
     )
+  }
+
+  let scheduleButtonLabel = "View schedules"
+  if (canCreateSchedule) {
+    scheduleButtonLabel =
+      schedules.length > 0 ? "Manage schedules" : "Add schedule"
   }
 
   return (
@@ -1159,7 +1155,7 @@ export function ScheduleControls({ workflowId }: { workflowId: string }) {
         onClick={() => setDialogOpen(true)}
       >
         <CalendarClockIcon className="mr-2 size-4" />
-        {schedules.length > 0 ? "Manage schedules" : "Add schedule"}
+        {scheduleButtonLabel}
       </Button>
       {schedules.length > 0 ? (
         <ul className="divide-y rounded-md border">
