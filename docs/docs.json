@@ -378,6 +378,7 @@
               "tools/microsoft_teams",
               "tools/minio",
               "tools/misp",
+              "tools/netapi",
               "tools/okta",
               "tools/okta_oar",
               "tools/okta_sdk",
