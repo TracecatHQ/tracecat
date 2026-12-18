@@ -3,6 +3,7 @@
 from typing import cast
 
 import orjson
+from cryptography.fernet import InvalidToken
 
 from tracecat.auth.sandbox import AuthSandbox
 from tracecat.auth.secrets import get_db_encryption_key
@@ -76,7 +77,7 @@ def stored_header_names(encrypted_headers: bytes | None) -> list[str]:
         parsed = orjson.loads(
             decrypt_value(encrypted_headers, key=get_db_encryption_key())
         )
-    except (orjson.JSONDecodeError, UnicodeDecodeError, ValueError):
+    except (InvalidToken, orjson.JSONDecodeError, UnicodeDecodeError, ValueError):
         return []
     if not isinstance(parsed, dict):
         return []
