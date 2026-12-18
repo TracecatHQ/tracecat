@@ -2302,7 +2302,7 @@ class WorkspaceSyncService(SyncMappingService):
             if legacy_requirements:
                 policy = (
                     await CASE_CLOSURE_REQUIREMENTS_RESOURCE_ADAPTER.project(self)
-                ).specs.get("settings")
+                ).specs.get("_all")
                 if isinstance(policy, CaseClosureRequirementsResourceSpec):
                     current_spec = _with_legacy_closure_flags(
                         current_spec,

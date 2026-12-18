@@ -51,13 +51,13 @@ class CaseClosureRequirementsAdapter(FlatManifestAdapter):
         self.dropdowns = dropdowns
 
     def path_key(self, source_id: str, spec: BaseModel) -> str:
-        return "settings"
+        return "_all"
 
     def path_key_from_path(
         self, path: str, roots: WorkspaceManifestResources
     ) -> str | None:
-        expected = [*path_parts(roots.case_closure_requirements), "settings.yml"]
-        return "settings" if path_parts(path) == expected else None
+        expected = [*path_parts(roots.case_closure_requirements), "_all.yml"]
+        return "_all" if path_parts(path) == expected else None
 
     async def _field_source_ids(
         self, service: SyncMappingService, fields: CaseFields | None
@@ -126,7 +126,7 @@ class CaseClosureRequirementsAdapter(FlatManifestAdapter):
     ) -> list[ImportedResource]:
         """Replace the policy after the definition adapters record their mappings."""
         service = workspace_service
-        spec = workspace_spec.case_closure_requirements.get("settings")
+        spec = workspace_spec.case_closure_requirements.get("_all")
         if spec is None:
             return []
         check_scopes(service.role, "workspace:update", "case:update")

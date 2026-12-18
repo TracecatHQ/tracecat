@@ -677,7 +677,7 @@ class CaseClosureRequirementsResourceSpec(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    id: Literal["settings"] = Field(default="settings")
+    id: Literal["_all"] = Field(default="_all", exclude=True)
     properties: list[CaseClosureProperty] = Field(default_factory=list)
     fields: list[str] = Field(default_factory=list)
     dropdowns: list[str] = Field(default_factory=list)

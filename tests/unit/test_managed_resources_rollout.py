@@ -110,16 +110,14 @@ pytestmark = pytest.mark.usefixtures("db")
 
 def test_managed_rollout_excludes_workspace_closure_requirements() -> None:
     resource_type = SyncResourceType.CASE_CLOSURE_REQUIREMENTS
-    path = "case_closure_requirements/settings.yml"
+    path = "case_closure_requirements/_all.yml"
     snapshot = WorkspaceRemoteSnapshot(
         commit_sha="a" * 40,
         spec=WorkspaceSpec(
-            case_closure_requirements={
-                "settings": CaseClosureRequirementsResourceSpec()
-            },
+            case_closure_requirements={"_all": CaseClosureRequirementsResourceSpec()},
         ),
         files={path: "properties: []", "tracecat.json": "{}"},
-        paths={resource_type: {"settings": path}},
+        paths={resource_type: {"_all": path}},
     )
 
     filtered = _without_customer_owned_resources(snapshot)

@@ -7542,9 +7542,9 @@ async def test_case_field_sync_preserves_select_options(
     assert field_spec["options"] == ["low", "medium", "high"]
     assert "required_on_closure" not in field_spec
     closure = yaml.safe_load(
-        projection.files[f"{CASE_CLOSURE_REQUIREMENTS_ROOT}/settings.yml"]
+        projection.files[f"{CASE_CLOSURE_REQUIREMENTS_ROOT}/_all.yml"]
     )
-    assert closure["fields"] == ["severity_band"]
+    assert closure == {"properties": [], "fields": ["severity_band"], "dropdowns": []}
 
 
 @pytest.mark.anyio
@@ -7559,7 +7559,7 @@ async def test_closure_requirements_sync_round_trip_and_selective_push(
     )
     service = WorkspaceSyncService(session=session, role=svc_role)
     target = WorkspaceSyncService(session=session, role=role)
-    path = f"{CASE_CLOSURE_REQUIREMENTS_ROOT}/settings.yml"
+    path = f"{CASE_CLOSURE_REQUIREMENTS_ROOT}/_all.yml"
     files = {
         MANIFEST_FILENAME: canonical_json_text(WorkspaceManifest()),
         f"{CASE_FIELD_ROOT}/old_name.yml": _yaml(
@@ -7656,9 +7656,7 @@ async def test_closure_requirements_sync_round_trip_and_selective_push(
     imported = await target._import_snapshot(
         clearing,
         sync_schedules=False,
-        changed_resources={
-            (SyncResourceType.CASE_CLOSURE_REQUIREMENTS.value, "settings")
-        },
+        changed_resources={(SyncResourceType.CASE_CLOSURE_REQUIREMENTS.value, "_all")},
     )
     assert imported.success, imported.diagnostics
     assert workspace.settings == {**renamed, "case_closure_required_properties": []}
@@ -7677,7 +7675,7 @@ async def test_closure_requirements_sync_rolls_back_missing_references(
         {
             MANIFEST_FILENAME: canonical_json_text(WorkspaceManifest()),
             f"{CASE_DROPDOWN_ROOT}/new.yml": _yaml({"id": "new", "name": "New"}),
-            f"{CASE_CLOSURE_REQUIREMENTS_ROOT}/settings.yml": _yaml(
+            f"{CASE_CLOSURE_REQUIREMENTS_ROOT}/_all.yml": _yaml(
                 {"properties": ["verdict"], "dropdowns": ["missing"]}
             ),
         },
@@ -7706,7 +7704,7 @@ async def test_closure_requirements_clearing_respects_definition_ownership(
     service = WorkspaceSyncService(session=session, role=svc_role)
     field_path = f"{CASE_FIELD_ROOT}/note.yml"
     dropdown_path = f"{CASE_DROPDOWN_ROOT}/disposition.yml"
-    policy_path = f"{CASE_CLOSURE_REQUIREMENTS_ROOT}/settings.yml"
+    policy_path = f"{CASE_CLOSURE_REQUIREMENTS_ROOT}/_all.yml"
     field = {"id": "note", "name": "note", "field_type": "text"}
     dropdown = {"id": "disposition", "name": "Disposition"}
     manifest = {MANIFEST_FILENAME: canonical_json_text(WorkspaceManifest())}
@@ -7774,9 +7772,7 @@ async def test_closure_requirements_clearing_respects_definition_ownership(
         (diff.resource_type, diff.source_id) for diff in prepared.preview.resource_diffs
     }
     if with_settings:
-        assert changes == {
-            (SyncResourceType.CASE_CLOSURE_REQUIREMENTS.value, "settings")
-        }
+        assert changes == {(SyncResourceType.CASE_CLOSURE_REQUIREMENTS.value, "_all")}
         assert set(prepared.preview.skipped_managed) == {field_path, dropdown_path}
     else:
         assert changes == {
