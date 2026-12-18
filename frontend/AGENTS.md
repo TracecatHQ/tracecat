@@ -217,7 +217,7 @@ page (`app/workspaces/[workspaceId]/general/page.tsx`) is the reference look.
   <SettingsSection title="Workflows">
     <SettingsCard>
       <SettingsRow label="Unlimited timeout" description="What it does.">
-        <Switch />
+        <Switch checked={unlimitedTimeout} onCheckedChange={saveTimeout} />
       </SettingsRow>
     </SettingsCard>
   </SettingsSection>
@@ -232,8 +232,15 @@ page (`app/workspaces/[workspaceId]/general/page.tsx`) is the reference look.
   give each setting its own bordered box.
 - For `react-hook-form` fields, pass `SETTINGS_ROW_CLASS_NAME` to `FormItem`
   instead of `SettingsRow`, so label and control stay linked.
-- Put a section's Save button right-aligned under its card. Outline
-  irreversible actions with `variant="destructive"` on the card.
+- Auto-save changed, valid text, number and URL fields on Enter or blur, not
+  on each keystroke. Escape discards edits. Use `AutoSaveInput` from
+  `components/settings/auto-save-input.tsx` for these fields.
+- Save switches, selects and color pickers on change. Show errors inline or
+  with an error toast and restore the last saved value. Use a quiet success
+  toast or none when the page already reflects the change.
+- Do not add Save or Update settings buttons. Keep buttons for explicit
+  actions such as uploading, connecting or deleting. Outline irreversible
+  actions with `variant="destructive"` on the card.
 - If the page has a back link, place it above the header row.
 - Pages not yet migrated keep the older hand-written wrapper
   (`container max-w-[1000px] space-y-12`); migrate them when you touch them.

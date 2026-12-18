@@ -93,7 +93,17 @@ function SettingsModalContent() {
   }
 
   return (
-    <DialogContent className="h-[720px] max-w-[1080px] grid-rows-[100%] gap-0 overflow-hidden p-0">
+    <DialogContent
+      className="h-[720px] max-w-[1080px] grid-rows-[100%] gap-0 overflow-hidden p-0"
+      onEscapeKeyDown={(event) => {
+        if (
+          event.target instanceof HTMLElement &&
+          event.target.hasAttribute("data-auto-save-draft")
+        ) {
+          event.preventDefault()
+        }
+      }}
+    >
       <TooltipProvider>
         <DialogTitle className="sr-only">Settings</DialogTitle>
         <DialogDescription className="sr-only">

@@ -1,11 +1,11 @@
 "use client"
 
-import { useRef, useState } from "react"
 import { CopyButton } from "@/components/copy-button"
-import { Input } from "@/components/ui/input"
+import { AutoSaveInput } from "@/components/settings/auto-save-input"
 import UserAvatar from "@/components/user-avatar"
 import { userDefaults } from "@/config/user"
 import { useAuth } from "@/hooks/use-auth"
+import { getDisplayName } from "@/lib/auth"
 import { useUserManager } from "@/lib/hooks"
 
 export interface ProfileNameUpdate {
@@ -38,24 +38,6 @@ export function ProfileSettings() {
   const { user } = useAuth()
   const { updateCurrentUser } = useUserManager()
   const displayName = user ? user.getDisplayName() : userDefaults.name
-  const [name, setName] = useState<string | null>(null)
-  const inputRef = useRef<HTMLInputElement>(null)
-
-  const currentName = name ?? displayName
-
-  function handleNameBlur() {
-    const update = getProfileNameUpdate(displayName, name)
-    if (update) {
-      updateCurrentUser(update)
-    }
-    setName(null)
-  }
-
-  function handleKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
-    if (e.key === "Enter") {
-      inputRef.current?.blur()
-    }
-  }
 
   return (
     <div className="grid gap-4">
@@ -76,13 +58,17 @@ export function ProfileSettings() {
           >
             Name
           </label>
-          <Input
-            ref={inputRef}
+          <AutoSaveInput
             id="settings-name"
-            value={currentName}
-            onChange={(e) => setName(e.target.value)}
-            onBlur={handleNameBlur}
-            onKeyDown={handleKeyDown}
+            value={displayName}
+            normalize={(name) => name.trim().replace(/\s+/g, " ")}
+            onSave={async (name) => {
+              const update = getProfileNameUpdate(displayName, name)
+              if (update) {
+                return getDisplayName(await updateCurrentUser(update))
+              }
+              return displayName
+            }}
             className="max-w-lg"
           />
         </div>
