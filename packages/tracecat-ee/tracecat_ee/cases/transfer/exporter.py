@@ -63,6 +63,8 @@ class ExportState:
     user_ids: set[uuid.UUID] = field(default_factory=set)
     case_type_version_ids: set[uuid.UUID] = field(default_factory=set)
     missing_attachments: int = 0
+    attachment_bytes: int = 0
+    max_attachment_bytes: int | None = None
 
 
 def _window(
@@ -433,6 +435,18 @@ class CaseExporter(BaseWorkspaceService):
                 # The record stays in the bundle; only its bytes are absent.
                 path.unlink(missing_ok=True)
                 state.missing_attachments += 1
+                continue
+            # Checked per file: one batch of cases can hold far more than the
+            # bundle limit, and the caller only sees sizes between batches.
+            state.attachment_bytes += path.stat().st_size
+            if (
+                state.max_attachment_bytes is not None
+                and state.attachment_bytes > state.max_attachment_bytes
+            ):
+                raise BundleError(
+                    "The bundle is larger than the export limit. Narrow the"
+                    " creation date range or leave out attachment contents."
+                )
                 continue
             writer.add_attachment(sha256)
 

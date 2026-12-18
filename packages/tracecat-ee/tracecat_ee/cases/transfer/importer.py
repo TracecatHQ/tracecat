@@ -29,12 +29,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from tracecat import config
 from tracecat.agent.session.types import AgentSessionEntity
 from tracecat.auth.types import Role
+from tracecat.cases.enums import CaseAgentSessionInteractionOperation
 from tracecat.cases.service import CaseFieldsService
 from tracecat.db.models import (
     AgentPreset,
     AgentSession,
     AgentSessionHistory,
     Case,
+    CaseAgentSessionInteraction,
     CaseAttachment,
     CaseComment,
     CaseCommentMention,
@@ -57,6 +59,7 @@ from tracecat.db.models import (
     Table,
     User,
     Workflow,
+    Workspace,
 )
 from tracecat.exceptions import TracecatException
 from tracecat.service import BaseWorkspaceService
@@ -265,6 +268,28 @@ class CaseImporter(BaseWorkspaceService):
         )
         type_versions = {(ref, number): id for ref, number, id in versions.tuples()}
         renumber = self._params.on_case_number_conflict == "renumber"
+        if renumber and not self._dry:
+            # Numbers the database allocates must not land on a number a later
+            # case in the bundle keeps, so start allocating above all of them.
+            highest = max(
+                (
+                    row["case_number"]
+                    for batch in self._reader.read(t.CASES.name, batch_size=_BATCH)
+                    for row in batch
+                    if row["case_number"] is not None
+                ),
+                default=0,
+            )
+            workspace = Workspace.__table__.c
+            await self.session.execute(
+                sa.update(Workspace)
+                .where(workspace.id == self.workspace_id)
+                .values(
+                    last_case_number=sa.func.greatest(
+                        workspace.last_case_number, highest
+                    )
+                )
+            )
         parents: list[dict[str, uuid.UUID]] = []
         for batch in self._reader.read(t.CASES.name):
             self._bundle_cases.update(row["id"] for row in batch)
@@ -401,12 +426,29 @@ class CaseImporter(BaseWorkspaceService):
                         " their values were not imported.",
                         name,
                     )
-                if self._dry or not values:
+                # Each value is checked alone, in the check as well, so one
+                # rejected value is reported and does not drop the others.
+                normalized: Row = {}
+                try:
+                    normalized = await fields.normalize_field_values(values)
+                except (TracecatException, ValueError):
+                    for name, value in values.items():
+                        try:
+                            normalized.update(
+                                await fields.normalize_field_values({name: value})
+                            )
+                        except (TracecatException, ValueError):
+                            self._issues.add(
+                                "field_value_rejected",
+                                "Custom field values that this workspace's field"
+                                " types do not accept were not imported.",
+                                name,
+                            )
+                if self._dry or not normalized:
                     continue
                 try:
-                    # A savepoint keeps one bad value from failing the import.
+                    # A savepoint keeps one bad row from failing the import.
                     async with self.session.begin_nested():
-                        normalized = await fields.normalize_field_values(values)
                         row_id = await fields.ensure_workspace_row(
                             self._new_id(row["case_id"])
                         )
@@ -702,13 +744,28 @@ class CaseImporter(BaseWorkspaceService):
         bucket = config.TRACECAT__BLOB_STORAGE_BUCKET_ATTACHMENTS
         key = f"attachments/{sha256}"
         if not self._reader.has_attachment(sha256):
-            # Same instance: the bytes are already stored under their hash.
+            # Storage is shared by content hash across workspaces, so a hash
+            # alone proves nothing: this workspace must already hold the file.
+            held = await self.session.scalar(
+                select(File.id)
+                .where(
+                    File.workspace_id == self.workspace_id,
+                    File.sha256 == sha256,
+                    File.deleted_at.is_(None),
+                )
+                .limit(1)
+            )
+            if held is None:
+                return False
             return await blob.file_exists(key, bucket, redact_log_identifiers=True)
         if self._dry:
             return True
         path = directory / sha256
         try:
-            self._reader.extract_attachment(sha256, path)
+            size = self._reader.extract_attachment(sha256, path)
+            # The declared size is the bundle's claim; the bytes decide.
+            if size != row["size"] or size > config.TRACECAT__MAX_ATTACHMENT_SIZE_BYTES:
+                return False
             await blob.upload_file_from_path(path, key, bucket, row["content_type"])
         finally:
             path.unlink(missing_ok=True)
@@ -739,7 +796,8 @@ class CaseImporter(BaseWorkspaceService):
                         if not stored[sha256]:
                             self._issues.add(
                                 "attachment_bytes_missing",
-                                "Attachments whose contents are not in the bundle"
+                                "Attachments whose contents are missing from the"
+                                " bundle, or do not match their recorded size,"
                                 " were not imported.",
                                 row["name"],
                             )
@@ -837,6 +895,22 @@ class CaseImporter(BaseWorkspaceService):
                     }
                 )
             await self._insert(AgentSession, values)
+            # The case chat panel lists sessions through this association.
+            await self._insert(
+                CaseAgentSessionInteraction,
+                [
+                    {
+                        "id": uuid.uuid5(value["id"], "case-interaction"),
+                        "workspace_id": self.workspace_id,
+                        "case_id": value["entity_id"],
+                        "agent_session_id": value["id"],
+                        "operation": CaseAgentSessionInteractionOperation.UPDATE.value,
+                        "created_at": value["created_at"],
+                        "updated_at": value["updated_at"],
+                    }
+                    for value in values
+                ],
+            )
             report.sessions_imported += len(values)
         by_session: defaultdict[uuid.UUID, int] = defaultdict(int)
         for batch in self._reader.read(
@@ -917,9 +991,14 @@ async def undo_import(
     await session.execute(sa.delete(Case).where(Case.id.in_(case_ids)))
     if file_ids:
         # Stored bytes are shared by content hash, so only the records go.
+        # A file another case still links to is kept.
         await session.execute(
             sa.delete(File).where(
-                File.workspace_id == workspace_id, File.id.in_(file_ids)
+                File.workspace_id == workspace_id,
+                File.id.in_(file_ids),
+                ~select(CaseAttachment.id)
+                .where(CaseAttachment.file_id == File.id)
+                .exists(),
             )
         )
     return len(case_ids)

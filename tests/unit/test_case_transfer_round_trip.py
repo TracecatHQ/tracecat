@@ -37,6 +37,7 @@ from tracecat.db.models import (
     AgentSessionHistory,
     Base,
     Case,
+    CaseAgentSessionInteraction,
     CaseComment,
     CaseEvent,
     CaseTag,
@@ -381,6 +382,15 @@ async def test_imported_chat_sessions_keep_their_history_and_are_locked(
         {"text": "Is this login malicious?"},
         {"text": "It matches a known VPN range."},
     ]
+    # The case chat panel finds sessions through this association.
+    [linked_case_id] = (
+        await session.scalars(
+            select(CaseAgentSessionInteraction.case_id).where(
+                CaseAgentSessionInteraction.agent_session_id == imported.id
+            )
+        )
+    ).all()
+    assert linked_case_id == imported.entity_id
 
 
 async def test_authors_match_organization_members_without_workspace_membership(

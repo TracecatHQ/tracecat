@@ -183,7 +183,7 @@ async def _run_export(ref: TransferRef, job_id: uuid.UUID) -> int:
                 if params.include_sessions or table not in SESSION_TABLES
             ]
             writer = BundleWriter(work / "tables", format=params.format, tables=tables)
-            state = ExportState()
+            state = ExportState(max_attachment_bytes=limit)
             await _update(
                 ref,
                 progress=json_document(
@@ -339,6 +339,8 @@ async def _run_import(ref: TransferRef, job_id: uuid.UUID) -> int:
 async def _run_undo(ref: TransferRef, job_id: uuid.UUID) -> int:
     while True:
         async with _job_service(ref, "case:import") as service:
+            if not has_scope(service.role.scopes or frozenset(), "case:delete"):
+                raise TracecatAuthorizationError("Missing required scope")
             deleted = await undo_import(service.session, service.workspace_id, job_id)
             await service.session.commit()
         activity.heartbeat()

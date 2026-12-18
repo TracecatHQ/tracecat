@@ -123,10 +123,18 @@ class CaseTransferService(BaseWorkspaceService):
         return job
 
     async def start_workflow(
-        self, job: CaseTransferJob, phase: TransferPhase = "run"
+        self,
+        job: CaseTransferJob,
+        phase: TransferPhase = "run",
+        *,
+        role: Role | None = None,
     ) -> None:
-        """Start the job's workflow. Starting the same ID twice is harmless."""
-        role = Role.model_validate(job.actor)
+        """Start the job's workflow. Starting the same ID twice is harmless.
+
+        Args:
+            role: Who the workflow acts as; the job's creator when not given.
+        """
+        role = role or Role.model_validate(job.actor)
         try:
             client = await get_temporal_client()
             await client.start_workflow(
@@ -354,7 +362,8 @@ class CaseTransferService(BaseWorkspaceService):
             raise TransferConflictError("This import cannot be undone")
         job.status = "undoing"
         await self.session.commit()
-        await self.start_workflow(job, "undo")
+        # Undo runs as whoever asked for it, not as the importer.
+        await self.start_workflow(job, "undo", role=self.role)
         await emit_audit_event(
             resource_type="case_import_job",
             action="delete",

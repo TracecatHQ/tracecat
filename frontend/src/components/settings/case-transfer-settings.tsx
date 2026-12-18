@@ -9,6 +9,7 @@ import type {
   CaseNumberConflict,
   TransferStatus,
 } from "@/client"
+import { useScopeCheck } from "@/components/auth/scope-guard"
 import {
   SettingsCard,
   SettingsRow,
@@ -358,6 +359,8 @@ function CaseImportSettings({ workspaceId }: { workspaceId: string }) {
   const [conflict, setConflict] = useState<CaseNumberConflict>("fail")
   const [checked, setChecked] = useState<CheckedUpload | null>(null)
   const [undoJobId, setUndoJobId] = useState<string | null>(null)
+  // Undo deletes cases, so it needs the delete permission as well.
+  const canDeleteCases = useScopeCheck("case:delete")
 
   const dryRun = importJobs?.find((job) => job.id === checked?.dryRunJobId)
   const importRunning = importJobs?.some(
@@ -521,7 +524,9 @@ function CaseImportSettings({ workspaceId }: { workspaceId: string }) {
                 }
                 description={`${formatTime(job.created_at)} · ${importSummary(job)}`}
               >
-                {job.can_undo && job.report?.cases_imported !== 0 ? (
+                {canDeleteCases === true &&
+                job.can_undo &&
+                job.report?.cases_imported !== 0 ? (
                   <Button
                     size="sm"
                     variant="outline"

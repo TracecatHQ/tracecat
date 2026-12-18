@@ -191,7 +191,7 @@ async def get_case_import_job(
     status_code=status.HTTP_202_ACCEPTED,
     responses=_ERRORS,
 )
-@require_scope("case:import")
+@require_scope("case:import", "case:delete")
 async def undo_case_import_job(
     *, role: WorkspaceActorRouteRole, session: AsyncDBSession, job_id: uuid.UUID
 ) -> CaseImportJobRead:
