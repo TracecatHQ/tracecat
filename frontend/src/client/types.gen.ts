@@ -2452,16 +2452,27 @@ export type AttachmentDeletedEventRead = {
 }
 
 /**
+ * Explicitly revealed custom JSON payload for an audit webhook.
+ */
+export type AuditCustomPayloadReveal = {
+  audit_webhook_custom_payload?: {
+    [key: string]: unknown
+  } | null
+}
+
+/**
  * Settings for audit logging.
  */
 export type AuditSettingsRead = {
   audit_webhook_url: string | null
-  audit_webhook_custom_headers?: {
-    [key: string]: string
-  } | null
-  audit_webhook_custom_payload?: {
-    [key: string]: unknown
-  } | null
+  /**
+   * Names of the stored custom HTTP headers (values are not exposed).
+   */
+  audit_webhook_custom_header_names?: Array<string>
+  /**
+   * Top-level keys of the stored custom JSON payload (values are not exposed).
+   */
+  audit_webhook_custom_payload_keys?: Array<string>
   audit_webhook_payload_attribute?: string | null
   audit_webhook_verify_ssl?: boolean
   /**
@@ -2484,6 +2495,10 @@ export type AuditSettingsUpdate = {
   audit_webhook_custom_headers?: {
     [key: string]: string
   } | null
+  /**
+   * Per-header changes merged into the stored headers; unnamed headers keep their stored values. Mutually exclusive with audit_webhook_custom_headers.
+   */
+  audit_webhook_custom_header_patch?: HeaderPatch | null
   /**
    * Custom JSON fields merged into streamed audit event payloads. Canonical audit event fields take precedence; conflicting custom keys are ignored.
    */
@@ -9622,6 +9637,26 @@ export type HTTPValidationError = {
   detail?: Array<ValidationError>
 }
 
+/**
+ * Per-header changes merged into stored HTTP headers server-side.
+ *
+ * Stored header values are write-only, so an editor cannot round-trip them.
+ * Headers omitted from the patch keep their stored values. Header names match
+ * case-insensitively.
+ */
+export type HeaderPatch = {
+  /**
+   * Headers to add or replace, as header name to new value
+   */
+  set?: {
+    [key: string]: string
+  }
+  /**
+   * Names of stored headers to delete
+   */
+  remove?: Array<string>
+}
+
 export type HealthResponse = {
   status: string
 }
@@ -10198,6 +10233,22 @@ export type MCPHTTPOAuth2ConnectionSpec = {
 }
 
 /**
+ * Per-header changes to the stored MCP custom headers.
+ */
+export type MCPHeaderPatch = {
+  /**
+   * Headers to add or replace, as header name to new value
+   */
+  set?: {
+    [key: string]: string
+  }
+  /**
+   * Names of stored headers to delete
+   */
+  remove?: Array<string>
+}
+
+/**
  * Request model for creating an HTTP MCP integration.
  */
 export type MCPHttpIntegrationCreate = {
@@ -10259,6 +10310,10 @@ export type MCPHttpIntegrationTestConnectionRequest = {
    * JSON object of custom headers; falls back to stored headers when omitted
    */
   custom_credentials?: string | null
+  /**
+   * Unsaved per-header changes, merged into the stored headers of mcp_integration_id. Mutually exclusive with custom_credentials.
+   */
+  custom_header_patch?: MCPHeaderPatch | null
 }
 
 /**
@@ -10325,6 +10380,7 @@ export type MCPIntegrationRead = {
   stdio_command: string | null
   stdio_args: Array<string> | null
   has_stdio_env?: boolean
+  custom_header_names?: Array<string>
   timeout: number | null
   tools?: Array<MCPToolSummary> | null
   created_at: string
@@ -10374,6 +10430,10 @@ export type MCPIntegrationUpdate = {
    * Custom credentials as JSON headers. Required for custom auth type; optional additional headers for OAuth2 auth type.
    */
   custom_credentials?: string | null
+  /**
+   * Per-header changes merged into the stored headers; unnamed headers keep their stored values. Mutually exclusive with custom_credentials.
+   */
+  custom_header_patch?: MCPHeaderPatch | null
   /**
    * Stdio command to run for stdio-type servers (e.g., 'npx')
    */
@@ -12139,12 +12199,14 @@ export type PersistedApprovalDecision =
  */
 export type PlatformAuditSettingsRead = {
   audit_webhook_url: string | null
-  audit_webhook_custom_headers?: {
-    [key: string]: string
-  } | null
-  audit_webhook_custom_payload?: {
-    [key: string]: unknown
-  } | null
+  /**
+   * Names of the stored custom HTTP headers (values are not exposed).
+   */
+  audit_webhook_custom_header_names?: Array<string>
+  /**
+   * Top-level keys of the stored custom JSON payload (values are not exposed).
+   */
+  audit_webhook_custom_payload_keys?: Array<string>
   audit_webhook_payload_attribute?: string | null
   audit_webhook_verify_ssl?: boolean
   /**
@@ -12167,6 +12229,10 @@ export type PlatformAuditSettingsUpdate = {
   audit_webhook_custom_headers?: {
     [key: string]: string
   } | null
+  /**
+   * Per-header changes merged into the stored headers; unnamed headers keep their stored values. Mutually exclusive with audit_webhook_custom_headers.
+   */
+  audit_webhook_custom_header_patch?: HeaderPatch | null
   /**
    * Custom JSON fields merged into streamed audit event payloads. Canonical audit event fields take precedence; conflicting custom keys are ignored.
    */
@@ -20962,6 +21028,8 @@ export type AdminUpdateAuditSettingsData = {
 
 export type AdminUpdateAuditSettingsResponse = PlatformAuditSettingsRead
 
+export type AdminRevealAuditCustomPayloadResponse = AuditCustomPayloadReveal
+
 export type AdminTestAuditWebhookData = {
   requestBody: PlatformAuditSettingsUpdate
 }
@@ -25463,6 +25531,8 @@ export type SettingsUpdateAuditSettingsData = {
 
 export type SettingsUpdateAuditSettingsResponse = void
 
+export type SettingsRevealAuditCustomPayloadResponse = AuditCustomPayloadReveal
+
 export type SettingsGetSecuritySettingsResponse = SecuritySettingsRead
 
 export type SettingsUpdateSecuritySettingsData = {
@@ -27666,6 +27736,16 @@ export type $OpenApiTs = {
          * Validation Error
          */
         422: HTTPValidationError
+      }
+    }
+  }
+  "/admin/settings/audit/custom-payload/reveal": {
+    post: {
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AuditCustomPayloadReveal
       }
     }
   }
@@ -35729,6 +35809,16 @@ export type $OpenApiTs = {
          * Validation Error
          */
         422: HTTPValidationError
+      }
+    }
+  }
+  "/settings/audit/custom-payload/reveal": {
+    post: {
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AuditCustomPayloadReveal
       }
     }
   }

@@ -24,6 +24,7 @@ from pydantic import (
 )
 
 from tracecat.expressions.patterns import STANDALONE_TEMPLATE
+from tracecat.headers import HeaderPatch
 from tracecat.identifiers import UserID, WorkspaceID
 from tracecat.integrations.enums import IntegrationStatus, MCPAuthType, OAuthGrantType
 from tracecat.integrations.types import MCPServerType
@@ -547,6 +548,19 @@ type MCPIntegrationCreate = Annotated[
 ]
 
 
+class MCPHeaderPatch(HeaderPatch):
+    """Per-header changes to the stored MCP custom headers."""
+
+
+def _reject_credentials_with_header_patch(
+    custom_credentials: SecretStr | None, custom_header_patch: MCPHeaderPatch | None
+) -> None:
+    if custom_credentials is not None and custom_header_patch is not None:
+        raise ValueError(
+            "Send either custom_credentials or custom_header_patch, not both"
+        )
+
+
 class MCPIntegrationUpdate(BaseModel):
     """Request model for updating an MCP integration."""
 
@@ -569,6 +583,13 @@ class MCPIntegrationUpdate(BaseModel):
         description=(
             "Custom credentials as JSON headers. Required for custom auth type; "
             "optional additional headers for OAuth2 auth type."
+        ),
+    )
+    custom_header_patch: MCPHeaderPatch | None = Field(
+        default=None,
+        description=(
+            "Per-header changes merged into the stored headers; unnamed headers "
+            "keep their stored values. Mutually exclusive with custom_credentials."
         ),
     )
     # Stdio-type server fields
@@ -612,6 +633,13 @@ class MCPIntegrationUpdate(BaseModel):
             raise ValueError("Server URI must use HTTP or HTTPS")
 
         return value
+
+    @model_validator(mode="after")
+    def _validate_header_inputs(self) -> Self:
+        _reject_credentials_with_header_patch(
+            self.custom_credentials, self.custom_header_patch
+        )
+        return self
 
 
 MCPIntegrationSource = Literal["platform", "workspace"]
@@ -954,6 +982,10 @@ class MCPIntegrationRead(BaseModel):
     # NOTE: stdio_env is write-only to avoid exposing secrets in API responses
     has_stdio_env: bool = False
     """Whether stdio_env is configured (actual values are not exposed)."""
+    # NOTE: header values are write-only; only the names are returned so an
+    # editor can show what is stored and change one header at a time.
+    custom_header_names: list[str] = Field(default_factory=list)
+    """Names of the stored custom HTTP headers (values are not exposed)."""
     # General fields
     timeout: int | None
     tools: list[MCPToolSummary] | None = None
@@ -993,6 +1025,21 @@ class MCPHttpIntegrationTestConnectionRequest(_MCPIntegrationTestConnectionReque
         default=None,
         description="JSON object of custom headers; falls back to stored headers when omitted",
     )
+
+    custom_header_patch: MCPHeaderPatch | None = Field(
+        default=None,
+        description=(
+            "Unsaved per-header changes, merged into the stored headers of "
+            "mcp_integration_id. Mutually exclusive with custom_credentials."
+        ),
+    )
+
+    @model_validator(mode="after")
+    def _validate_header_inputs(self) -> Self:
+        _reject_credentials_with_header_patch(
+            self.custom_credentials, self.custom_header_patch
+        )
+        return self
 
     @field_validator("server_uri", mode="before")
     @classmethod

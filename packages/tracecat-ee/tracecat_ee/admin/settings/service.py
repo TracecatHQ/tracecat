@@ -25,9 +25,15 @@ from tracecat.auth.secrets import get_db_encryption_key
 from tracecat.auth.types import PlatformRole
 from tracecat.db.models import PlatformSetting
 from tracecat.exceptions import TracecatValidationError
+from tracecat.headers import header_names_from_mapping
 from tracecat.secrets.encryption import decrypt_value, encrypt_value
 from tracecat.service import BasePlatformService
-from tracecat.settings.schemas import AuditSettingsUpdate, parse_stored_ip_allowlists
+from tracecat.settings.schemas import (
+    AuditSettingsUpdate,
+    parse_stored_ip_allowlists,
+    payload_keys_from_mapping,
+)
+from tracecat.settings.service import resolve_audit_webhook_header_patch
 from tracecat_ee.admin.settings.schemas import (
     PlatformAuditSettingsRead,
     PlatformAuditSettingsUpdate,
@@ -138,6 +144,34 @@ class AdminSettingsService(BasePlatformService):
             )
             self.session.add(setting)
 
+    async def get_stored_audit_webhook_secrets(
+        self,
+    ) -> tuple[dict[str, str] | None, bool, dict[str, Any] | None]:
+        """Return decrypted platform audit webhook headers, status, and custom payload."""
+        settings, failed = await self._get_settings_with_decryption_fallback(
+            {"audit_webhook_custom_headers", "audit_webhook_custom_payload"}
+        )
+        raw_headers = settings.get("audit_webhook_custom_headers")
+        headers = (
+            {
+                name: value
+                for name, value in raw_headers.items()
+                if isinstance(name, str) and isinstance(value, str)
+            }
+            if isinstance(raw_headers, dict)
+            else None
+        )
+        raw_payload = settings.get("audit_webhook_custom_payload")
+        payload = raw_payload if isinstance(raw_payload, dict) else None
+        return headers, "audit_webhook_custom_headers" in failed, payload
+
+    async def get_stored_audit_webhook_headers(
+        self,
+    ) -> tuple[dict[str, str] | None, bool]:
+        """Return decrypted platform audit webhook headers and decryption status."""
+        headers, failed, _ = await self.get_stored_audit_webhook_secrets()
+        return headers, failed
+
     async def get_audit_settings(self) -> PlatformAuditSettingsRead:
         """Get platform audit settings."""
         (
@@ -146,8 +180,12 @@ class AdminSettingsService(BasePlatformService):
         ) = await self._get_settings_with_decryption_fallback(AUDIT_SETTINGS_KEYS)
         return PlatformAuditSettingsRead(
             audit_webhook_url=settings.get("audit_webhook_url"),
-            audit_webhook_custom_headers=settings.get("audit_webhook_custom_headers"),
-            audit_webhook_custom_payload=settings.get("audit_webhook_custom_payload"),
+            audit_webhook_custom_header_names=header_names_from_mapping(
+                settings.get("audit_webhook_custom_headers")
+            ),
+            audit_webhook_custom_payload_keys=payload_keys_from_mapping(
+                settings.get("audit_webhook_custom_payload")
+            ),
             audit_webhook_payload_attribute=settings.get(
                 "audit_webhook_payload_attribute"
             ),
@@ -160,7 +198,19 @@ class AdminSettingsService(BasePlatformService):
         self, params: PlatformAuditSettingsUpdate
     ) -> PlatformAuditSettingsRead:
         """Update platform audit settings."""
-        for key, value in params.model_dump(exclude_unset=True).items():
+        updates = params.model_dump(
+            exclude_unset=True, exclude={"audit_webhook_custom_header_patch"}
+        )
+        if params.audit_webhook_custom_header_patch is not None:
+            stored_headers, failed = await self.get_stored_audit_webhook_headers()
+            updates["audit_webhook_custom_headers"] = (
+                resolve_audit_webhook_header_patch(
+                    stored_headers,
+                    params.audit_webhook_custom_header_patch,
+                    decryption_failed=failed,
+                )
+            )
+        for key, value in updates.items():
             await self._upsert_setting(key, value)
         await self.session.commit()
         clear_audit_setting_cache()

@@ -8675,6 +8675,26 @@ export const $AttachmentDeletedEventRead = {
   description: "Event for when an attachment is deleted from a case.",
 } as const
 
+export const $AuditCustomPayloadReveal = {
+  properties: {
+    audit_webhook_custom_payload: {
+      anyOf: [
+        {
+          additionalProperties: true,
+          type: "object",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Audit Webhook Custom Payload",
+    },
+  },
+  type: "object",
+  title: "AuditCustomPayloadReveal",
+  description: "Explicitly revealed custom JSON payload for an audit webhook.",
+} as const
+
 export const $AuditSettingsRead = {
   properties: {
     audit_webhook_url: {
@@ -8688,31 +8708,23 @@ export const $AuditSettingsRead = {
       ],
       title: "Audit Webhook Url",
     },
-    audit_webhook_custom_headers: {
-      anyOf: [
-        {
-          additionalProperties: {
-            type: "string",
-          },
-          type: "object",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Audit Webhook Custom Headers",
+    audit_webhook_custom_header_names: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Audit Webhook Custom Header Names",
+      description:
+        "Names of the stored custom HTTP headers (values are not exposed).",
     },
-    audit_webhook_custom_payload: {
-      anyOf: [
-        {
-          additionalProperties: true,
-          type: "object",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Audit Webhook Custom Payload",
+    audit_webhook_custom_payload_keys: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Audit Webhook Custom Payload Keys",
+      description:
+        "Top-level keys of the stored custom JSON payload (values are not exposed).",
     },
     audit_webhook_payload_attribute: {
       anyOf: [
@@ -8776,6 +8788,18 @@ export const $AuditSettingsUpdate = {
       title: "Audit Webhook Custom Headers",
       description:
         "Custom headers to include in audit webhook requests. Header names are case-insensitive.",
+    },
+    audit_webhook_custom_header_patch: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/HeaderPatch",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Per-header changes merged into the stored headers; unnamed headers keep their stored values. Mutually exclusive with audit_webhook_custom_headers.",
     },
     audit_webhook_custom_payload: {
       anyOf: [
@@ -30187,6 +30211,37 @@ export const $HTTPValidationError = {
   title: "HTTPValidationError",
 } as const
 
+export const $HeaderPatch = {
+  properties: {
+    set: {
+      additionalProperties: {
+        type: "string",
+        format: "password",
+        writeOnly: true,
+      },
+      type: "object",
+      title: "Set",
+      description: "Headers to add or replace, as header name to new value",
+    },
+    remove: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Remove",
+      description: "Names of stored headers to delete",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  title: "HeaderPatch",
+  description: `Per-header changes merged into stored HTTP headers server-side.
+
+Stored header values are write-only, so an editor cannot round-trip them.
+Headers omitted from the patch keep their stored values. Header names match
+case-insensitively.`,
+} as const
+
 export const $HealthResponse = {
   properties: {
     status: {
@@ -32026,6 +32081,33 @@ export const $MCPHTTPOAuth2ConnectionSpec = {
   description: "HTTP MCP server using MCP OAuth.",
 } as const
 
+export const $MCPHeaderPatch = {
+  properties: {
+    set: {
+      additionalProperties: {
+        type: "string",
+        format: "password",
+        writeOnly: true,
+      },
+      type: "object",
+      title: "Set",
+      description: "Headers to add or replace, as header name to new value",
+    },
+    remove: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Remove",
+      description: "Names of stored headers to delete",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  title: "MCPHeaderPatch",
+  description: "Per-header changes to the stored MCP custom headers.",
+} as const
+
 export const $MCPHttpIntegrationCreate = {
   properties: {
     name: {
@@ -32238,6 +32320,18 @@ export const $MCPHttpIntegrationTestConnectionRequest = {
       title: "Custom Credentials",
       description:
         "JSON object of custom headers; falls back to stored headers when omitted",
+    },
+    custom_header_patch: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/MCPHeaderPatch",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Unsaved per-header changes, merged into the stored headers of mcp_integration_id. Mutually exclusive with custom_credentials.",
     },
   },
   type: "object",
@@ -32457,6 +32551,13 @@ export const $MCPIntegrationRead = {
       type: "boolean",
       title: "Has Stdio Env",
       default: false,
+    },
+    custom_header_names: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Custom Header Names",
     },
     timeout: {
       anyOf: [
@@ -32681,6 +32782,18 @@ export const $MCPIntegrationUpdate = {
       title: "Custom Credentials",
       description:
         "Custom credentials as JSON headers. Required for custom auth type; optional additional headers for OAuth2 auth type.",
+    },
+    custom_header_patch: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/MCPHeaderPatch",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Per-header changes merged into the stored headers; unnamed headers keep their stored values. Mutually exclusive with custom_credentials.",
     },
     stdio_command: {
       anyOf: [
@@ -38400,31 +38513,23 @@ export const $PlatformAuditSettingsRead = {
       ],
       title: "Audit Webhook Url",
     },
-    audit_webhook_custom_headers: {
-      anyOf: [
-        {
-          additionalProperties: {
-            type: "string",
-          },
-          type: "object",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Audit Webhook Custom Headers",
+    audit_webhook_custom_header_names: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Audit Webhook Custom Header Names",
+      description:
+        "Names of the stored custom HTTP headers (values are not exposed).",
     },
-    audit_webhook_custom_payload: {
-      anyOf: [
-        {
-          additionalProperties: true,
-          type: "object",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Audit Webhook Custom Payload",
+    audit_webhook_custom_payload_keys: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Audit Webhook Custom Payload Keys",
+      description:
+        "Top-level keys of the stored custom JSON payload (values are not exposed).",
     },
     audit_webhook_payload_attribute: {
       anyOf: [
@@ -38488,6 +38593,18 @@ export const $PlatformAuditSettingsUpdate = {
       title: "Audit Webhook Custom Headers",
       description:
         "Custom headers to include in audit webhook requests. Header names are case-insensitive.",
+    },
+    audit_webhook_custom_header_patch: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/HeaderPatch",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Per-header changes merged into the stored headers; unnamed headers keep their stored values. Mutually exclusive with audit_webhook_custom_headers.",
     },
     audit_webhook_custom_payload: {
       anyOf: [

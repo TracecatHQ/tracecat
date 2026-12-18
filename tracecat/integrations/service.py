@@ -65,6 +65,7 @@ from tracecat.exceptions import (
     TracecatNotFoundError,
     TracecatValidationError,
 )
+from tracecat.headers import merge_header_patch
 from tracecat.identifiers import UserID
 from tracecat.integrations.catalog.loader import (
     get_platform_mcp_catalog_entries,
@@ -124,6 +125,7 @@ from tracecat.integrations.schemas import (
     CustomOAuthProviderCreate,
     IntegrationOAuthConnect,
     MCPConnectionSpec,
+    MCPHeaderPatch,
     MCPHttpIntegrationCreate,
     MCPHttpIntegrationTestConnectionRequest,
     MCPHTTPOAuth2ConnectionSpec,
@@ -4333,6 +4335,27 @@ class IntegrationService(BaseWorkspaceService):
         )
         reusable = existing if can_reuse_stored_secrets else None
 
+        if params.custom_header_patch is not None:
+            try:
+                merged_credentials = self._resolve_mcp_header_patch(
+                    params.custom_header_patch,
+                    stored=reusable
+                    if reusable is not None and reusable.server_type == "http"
+                    else None,
+                )
+            except ValueError as e:
+                return MCPIntegrationTestConnectionResponse(
+                    success=False,
+                    mcp_integration_id=params.mcp_integration_id,
+                    message="Failed to connect to the MCP server",
+                    error=str(e),
+                )
+            params = params.model_copy(
+                update={
+                    "custom_credentials": merged_credentials,
+                    "custom_header_patch": None,
+                }
+            )
         if params.custom_credentials is not None:
             # An explicit empty string means "test without stored headers"
             # (the user cleared the credentials editor) — mirror the update
@@ -4627,6 +4650,38 @@ class IntegrationService(BaseWorkspaceService):
             )
         return cast(dict[str, str], parsed)
 
+    def _resolve_mcp_header_patch(
+        self,
+        patch: MCPHeaderPatch,
+        *,
+        stored: MCPIntegration | None,
+    ) -> SecretStr:
+        """Merge a per-header patch into stored headers as ``custom_credentials``.
+
+        ``stored`` is the row whose headers the patch applies to, or ``None``
+        when there are none to keep. The result is the full headers JSON, or an
+        empty string when no header remains (which clears the stored headers).
+
+        Raises:
+            ValueError: If the stored headers are malformed.
+        """
+        base: dict[str, str] = {}
+        if stored is not None and stored.encrypted_headers:
+            try:
+                base = self._decrypt_mcp_custom_headers(stored)
+            except MCPConfigurationError as e:
+                raise ValueError(
+                    "Stored headers cannot be read; replace them with custom_credentials"
+                ) from e
+        merged = merge_header_patch(
+            base,
+            set_headers={
+                name: value.get_secret_value() for name, value in patch.set.items()
+            },
+            remove=patch.remove,
+        )
+        return SecretStr(orjson.dumps(merged).decode() if merged else "")
+
     async def resolve_mcp_http_server_config(
         self, mcp_integration: MCPIntegration
     ) -> MCPHttpServerConfig:
@@ -4835,6 +4890,29 @@ class IntegrationService(BaseWorkspaceService):
             mcp_integration.catalog_slug if binding_is_current else None
         )
         target_server_type = params.server_type or previous_server_type
+        if params.custom_header_patch is not None:
+            # Stored headers are only a merge base when this update would have
+            # kept them; mirror the auth-type clearing rules applied below.
+            keeps_stored_headers = (
+                previous_server_type == "http"
+                and target_server_type == "http"
+                and params.auth_type != MCPAuthType.NONE
+                and not (
+                    previous_auth_type == MCPAuthType.CUSTOM
+                    and params.auth_type == MCPAuthType.OAUTH2
+                )
+            )
+            params = params.model_copy(
+                update={
+                    "custom_credentials": None
+                    if params.auth_type == MCPAuthType.NONE
+                    else self._resolve_mcp_header_patch(
+                        params.custom_header_patch,
+                        stored=mcp_integration if keeps_stored_headers else None,
+                    ),
+                    "custom_header_patch": None,
+                }
+            )
         server_type_changed = (
             params.server_type is not None
             and params.server_type != previous_server_type

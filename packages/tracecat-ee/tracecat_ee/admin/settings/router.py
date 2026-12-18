@@ -18,12 +18,15 @@ from tracecat.auth.ip_allowlist_enforcement import (
 from tracecat.auth.mfa.policy import clear_mfa_policy_cache
 from tracecat.auth.mfa.schemas import MfaPolicyRead, MfaPolicyUpdate
 from tracecat.db.dependencies import AsyncDBSessionBypass
+from tracecat.db.engine import get_async_session_bypass_rls_context_manager
 from tracecat.exceptions import TracecatValidationError
 from tracecat.settings.schemas import (
+    AuditCustomPayloadReveal,
     AuditWebhookTestResult,
     IPAllowlistCheckRequest,
     IPAllowlistCheckResult,
 )
+from tracecat.settings.service import resolve_audit_webhook_header_patch
 from tracecat_ee.admin.settings.schemas import (
     PlatformAuditSettingsRead,
     PlatformAuditSettingsUpdate,
@@ -58,18 +61,62 @@ async def update_audit_settings(
     return await service.update_audit_settings(params)
 
 
+@router.post("/audit/custom-payload/reveal", response_model=AuditCustomPayloadReveal)
+async def reveal_audit_custom_payload(
+    role: SuperuserStepUpRole,
+    session: AsyncDBSessionBypass,
+) -> AuditCustomPayloadReveal:
+    """Explicitly reveal the stored platform audit webhook custom JSON payload."""
+    service = AdminSettingsService(session, role)
+    _, _, payload = await service.get_stored_audit_webhook_secrets()
+    return AuditCustomPayloadReveal(audit_webhook_custom_payload=payload)
+
+
 @router.post("/audit/test", response_model=AuditWebhookTestResult)
 async def test_audit_webhook(
     role: SuperuserStepUpRole,
     params: PlatformAuditSettingsUpdate,
 ) -> AuditWebhookTestResult:
     """Probe the submitted platform audit webhook configuration."""
+    if not (params.audit_webhook_url or "").strip():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Audit webhook is not configured",
+        )
+    resolved = params
+    needs_stored_headers = "audit_webhook_custom_headers" not in params.model_fields_set
+    needs_stored_payload = "audit_webhook_custom_payload" not in params.model_fields_set
+    if needs_stored_headers or needs_stored_payload:
+        # Read stored secrets in a short-lived session and release it before
+        # starting the outbound HTTP probe.
+        async with get_async_session_bypass_rls_context_manager() as session:
+            service = AdminSettingsService(session, role)
+            (
+                stored_headers,
+                failed,
+                stored_payload,
+            ) = await service.get_stored_audit_webhook_secrets()
+        updates: dict[str, object] = {}
+        if needs_stored_headers:
+            updates["audit_webhook_custom_headers"] = (
+                resolve_audit_webhook_header_patch(
+                    stored_headers,
+                    params.audit_webhook_custom_header_patch,
+                    decryption_failed=failed,
+                )
+                if params.audit_webhook_custom_header_patch is not None
+                else stored_headers
+            )
+            updates["audit_webhook_custom_header_patch"] = None
+        if needs_stored_payload:
+            updates["audit_webhook_custom_payload"] = stored_payload
+        resolved = params.model_copy(update=updates)
     try:
         return await AuditService.probe_webhook(
             sink="platform",
             organization_id=None,
             role=role,
-            settings=params,
+            settings=resolved,
         )
     except AuditWebhookNotConfiguredError as exc:
         raise HTTPException(

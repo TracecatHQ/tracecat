@@ -28,7 +28,8 @@ from tracecat.db.engine import (
 from tracecat.db.errors import is_unique_violation
 from tracecat.db.models import OrganizationMembership, OrganizationSetting
 from tracecat.db.rls import set_rls_context_from_role
-from tracecat.exceptions import TracecatConflictError
+from tracecat.exceptions import TracecatConflictError, TracecatValidationError
+from tracecat.headers import HeaderPatch, merge_header_patch
 from tracecat.identifiers import OrganizationID, WorkspaceID
 from tracecat.logger import logger
 from tracecat.network import DisallowedUrlError, validate_url_resolves_public_async
@@ -49,7 +50,44 @@ from tracecat.settings.schemas import (
     SettingUpdate,
 )
 
-AUDIT_SETTINGS_KEYS = frozenset(AuditSettingsUpdate.keys())
+AUDIT_SETTINGS_KEYS = frozenset(
+    AuditSettingsUpdate.keys(exclude={"audit_webhook_custom_header_patch"})
+)
+
+
+def resolve_audit_webhook_header_patch(
+    stored: object,
+    patch: HeaderPatch,
+    *,
+    decryption_failed: bool = False,
+) -> dict[str, str] | None:
+    """Merge a per-header patch into stored audit webhook headers.
+
+    Raises:
+        TracecatValidationError: If stored headers could not be decrypted.
+    """
+    if decryption_failed:
+        raise TracecatValidationError(
+            "Stored headers cannot be read; replace them with "
+            "audit_webhook_custom_headers"
+        )
+    base = (
+        {
+            name: value
+            for name, value in stored.items()
+            if isinstance(name, str) and isinstance(value, str)
+        }
+        if isinstance(stored, dict)
+        else {}
+    )
+    merged = merge_header_patch(
+        base,
+        set_headers={
+            name: value.get_secret_value() for name, value in patch.set.items()
+        },
+        remove=patch.remove,
+    )
+    return merged or None
 
 
 class AgentOtelEndpointNotAllowedError(Exception):
@@ -104,7 +142,10 @@ class SettingsService(BaseOrgService):
     async def init_default_settings(self) -> None:
         """Insert missing defaults without overwriting settings from concurrent callers."""
         for cls in self.groups:
+            persisted_keys = cls.keys()
             for key, value in cls():
+                if key not in persisted_keys:
+                    continue
                 params = SettingCreate(
                     key=key,
                     value=value,
@@ -352,10 +393,66 @@ class SettingsService(BaseOrgService):
         await self._update_grouped_settings(saml_settings, params)
 
     @require_scope("org:settings:update")
+    async def get_stored_audit_webhook_secrets(
+        self,
+    ) -> tuple[dict[str, str] | None, bool, dict[str, Any] | None]:
+        """Return decrypted audit webhook headers, header decrypt status, and custom payload."""
+        settings = await self.list_org_settings(
+            keys={"audit_webhook_custom_headers", "audit_webhook_custom_payload"}
+        )
+        values, failed = self.get_values_with_decryption_fallback(settings)
+        raw_headers = values.get("audit_webhook_custom_headers")
+        headers = (
+            {
+                name: value
+                for name, value in raw_headers.items()
+                if isinstance(name, str) and isinstance(value, str)
+            }
+            if isinstance(raw_headers, dict)
+            else None
+        )
+        raw_payload = values.get("audit_webhook_custom_payload")
+        payload = raw_payload if isinstance(raw_payload, dict) else None
+        return headers, "audit_webhook_custom_headers" in failed, payload
+
+    @require_scope("org:settings:update")
+    async def get_stored_audit_webhook_headers(
+        self,
+    ) -> tuple[dict[str, str] | None, bool]:
+        """Return decrypted audit webhook headers and whether decryption failed."""
+        headers, failed, _ = await self.get_stored_audit_webhook_secrets()
+        return headers, failed
+
+    @require_scope("org:settings:update")
+    @audit_log(resource_type="organization_setting", action="read")
+    async def reveal_audit_webhook_custom_payload(self) -> dict[str, Any] | None:
+        """Return decrypted audit webhook custom payload on explicit reveal."""
+        _, _, payload = await self.get_stored_audit_webhook_secrets()
+        return payload
+
+    @require_scope("org:settings:update")
     @audit_log(resource_type="organization_setting", action="update")
     async def update_audit_settings(self, params: AuditSettingsUpdate) -> None:
         audit_settings = await self.list_org_settings(keys=AUDIT_SETTINGS_KEYS)
-        await self._update_grouped_settings(audit_settings, params)
+        resolved = params
+        if params.audit_webhook_custom_header_patch is not None:
+            values, failed = self.get_values_with_decryption_fallback(audit_settings)
+            merged = resolve_audit_webhook_header_patch(
+                values.get("audit_webhook_custom_headers"),
+                params.audit_webhook_custom_header_patch,
+                decryption_failed="audit_webhook_custom_headers" in failed,
+            )
+            update_data = params.model_dump(
+                exclude_unset=True, exclude={"audit_webhook_custom_header_patch"}
+            )
+            update_data["audit_webhook_custom_headers"] = merged
+            resolved = AuditSettingsUpdate.model_validate(update_data)
+        elif "audit_webhook_custom_header_patch" in params.model_fields_set:
+            update_data = params.model_dump(
+                exclude_unset=True, exclude={"audit_webhook_custom_header_patch"}
+            )
+            resolved = AuditSettingsUpdate.model_validate(update_data)
+        await self._update_grouped_settings(audit_settings, resolved)
         clear_audit_setting_cache()
 
     @require_scope("org:settings:update")

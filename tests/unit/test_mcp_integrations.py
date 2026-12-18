@@ -63,6 +63,7 @@ from tracecat.integrations.catalog.resolver import (
 from tracecat.integrations.catalog.service import PlatformMCPCatalogService
 from tracecat.integrations.catalog.types import PlatformMCPCatalogEntry
 from tracecat.integrations.enums import IntegrationStatus, MCPAuthType, OAuthGrantType
+from tracecat.integrations.mcp_headers import stored_header_names
 from tracecat.integrations.mcp_validation import (
     MCPConfigurationError,
     MCPConnectionVerificationError,
@@ -84,6 +85,7 @@ from tracecat.integrations.schemas import (
     CustomOAuthProviderCreate,
     MCPConnectionOption,
     MCPConnectionSpec,
+    MCPHeaderPatch,
     MCPHttpIntegrationCreate,
     MCPHttpIntegrationTestConnectionRequest,
     MCPHTTPOAuth2ConnectionSpec,
@@ -3811,6 +3813,165 @@ class TestMCPIntegrationAuthTypeSwapping:
         assert updated is not None
         assert updated.auth_type == MCPAuthType.OAUTH2
         assert updated.encrypted_headers is None
+
+    async def test_header_patch_merges_into_stored_headers(
+        self,
+        integration_service: IntegrationService,
+    ) -> None:
+        """A patch changes only the headers it names; the rest keep stored values."""
+        created = await integration_service.create_mcp_integration(
+            params=MCPHttpIntegrationCreate(
+                name="Test MCP",
+                server_uri="https://api.example.com/mcp",
+                auth_type=MCPAuthType.CUSTOM,
+                custom_credentials=SecretStr(
+                    '{"X-Api-Key": "old-key", "X-Tenant": "acme", "X-Drop": "gone"}'
+                ),
+            )
+        )
+
+        updated = await integration_service.update_mcp_integration(
+            mcp_integration_id=created.id,
+            params=MCPIntegrationUpdate(
+                custom_header_patch=MCPHeaderPatch(
+                    set={
+                        "x-api-key": SecretStr("new-key"),
+                        "X-Extra": SecretStr("extra"),
+                    },
+                    remove=["x-drop"],
+                )
+            ),
+        )
+
+        assert updated is not None
+        assert integration_service._decrypt_mcp_custom_headers(updated) == {
+            "x-api-key": "new-key",
+            "X-Tenant": "acme",
+            "X-Extra": "extra",
+        }
+        assert stored_header_names(updated.encrypted_headers) == [
+            "x-api-key",
+            "X-Tenant",
+            "X-Extra",
+        ]
+
+    async def test_header_patch_removing_every_header_clears_stored_headers(
+        self,
+        integration_service: IntegrationService,
+    ) -> None:
+        created = await integration_service.create_mcp_integration(
+            params=MCPHttpIntegrationCreate(
+                name="Test MCP",
+                server_uri="https://api.example.com/mcp",
+                auth_type=MCPAuthType.CUSTOM,
+                custom_credentials=SecretStr('{"X-Api-Key": "old-key"}'),
+            )
+        )
+
+        updated = await integration_service.update_mcp_integration(
+            mcp_integration_id=created.id,
+            params=MCPIntegrationUpdate(
+                custom_header_patch=MCPHeaderPatch(remove=["X-Api-Key"])
+            ),
+        )
+
+        assert updated is not None
+        assert updated.encrypted_headers is None
+        assert stored_header_names(updated.encrypted_headers) == []
+
+    async def test_header_patch_does_not_carry_custom_headers_into_oauth2(
+        self,
+        integration_service: IntegrationService,
+        oauth_integration: OAuthIntegration,
+    ) -> None:
+        """Switching CUSTOM to OAUTH2 drops stored headers before the patch applies."""
+        created = await integration_service.create_mcp_integration(
+            params=MCPHttpIntegrationCreate(
+                name="Test MCP",
+                server_uri="https://api.example.com/mcp",
+                auth_type=MCPAuthType.CUSTOM,
+                custom_credentials=SecretStr('{"Authorization": "Bearer old"}'),
+            )
+        )
+
+        updated = await integration_service.update_mcp_integration(
+            mcp_integration_id=created.id,
+            params=MCPIntegrationUpdate(
+                auth_type=MCPAuthType.OAUTH2,
+                oauth_integration_id=oauth_integration.id,
+                custom_header_patch=MCPHeaderPatch(set={"X-Tenant": SecretStr("acme")}),
+            ),
+        )
+
+        assert updated is not None
+        assert integration_service._decrypt_mcp_custom_headers(updated) == {
+            "X-Tenant": "acme"
+        }
+
+    async def test_header_patch_is_merged_for_connection_tests(
+        self,
+        integration_service: IntegrationService,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """An unsaved patch is probed on top of stored headers without persisting."""
+        created = await integration_service.create_mcp_integration(
+            params=MCPHttpIntegrationCreate(
+                name="Test MCP",
+                server_uri="https://api.example.com/mcp",
+                auth_type=MCPAuthType.CUSTOM,
+                custom_credentials=SecretStr(
+                    '{"X-Api-Key": "old-key", "X-Tenant": "acme"}'
+                ),
+            )
+        )
+        original_encrypted_headers = created.encrypted_headers
+        probed: list[dict[str, str]] = []
+
+        async def _probe(transient: MCPIntegration) -> list[MCPToolSummary]:
+            probed.append(integration_service._decrypt_mcp_custom_headers(transient))
+            return []
+
+        monkeypatch.setattr(integration_service, "_probe_mcp_http_server", _probe)
+
+        result = await integration_service.test_mcp_http_connection(
+            params=MCPHttpIntegrationTestConnectionRequest(
+                mcp_integration_id=created.id,
+                server_uri="https://api.example.com/mcp",
+                auth_type=MCPAuthType.CUSTOM,
+                custom_header_patch=MCPHeaderPatch(
+                    set={"X-Api-Key": SecretStr("new-key")}
+                ),
+            )
+        )
+
+        assert result.success is True
+        assert probed == [{"X-Api-Key": "new-key", "X-Tenant": "acme"}]
+        await integration_service.session.refresh(created)
+        assert created.encrypted_headers == original_encrypted_headers
+
+    def test_header_patch_rejects_ambiguous_input(self) -> None:
+        with pytest.raises(ValueError, match="both set and removed"):
+            MCPHeaderPatch(set={"X-Api-Key": SecretStr("v")}, remove=["x-api-key"])
+        with pytest.raises(ValueError, match="must be unique"):
+            MCPHeaderPatch(
+                set={"X-Api-Key": SecretStr("a"), "x-api-key": SecretStr("b")}
+            )
+        with pytest.raises(ValueError, match="values must not be empty"):
+            MCPHeaderPatch(set={"X-Api-Key": SecretStr(" ")})
+        with pytest.raises(ValueError, match="not both"):
+            MCPIntegrationUpdate(
+                custom_credentials=SecretStr("{}"),
+                custom_header_patch=MCPHeaderPatch(remove=["X-Api-Key"]),
+            )
+
+    async def test_stored_header_names_never_include_values(
+        self,
+        integration_service: IntegrationService,
+    ) -> None:
+        encrypted = integration_service._encrypt_token('{"X-Api-Key": "super-secret"}')
+        assert stored_header_names(encrypted) == ["X-Api-Key"]
+        assert stored_header_names(None) == []
+        assert stored_header_names(integration_service._encrypt_token("nope")) == []
 
 
 @pytest.mark.anyio

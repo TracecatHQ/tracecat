@@ -10937,6 +10937,7 @@ async def test_list_mcp_integrations_and_oauth_providers(
         oauth_integration_id=None,
         tunnel_id=None,
         timeout=30,
+        encrypted_headers=b"encrypted",
     )
     custom_provider = SimpleNamespace(
         provider_id="custom-crm",
@@ -10971,6 +10972,9 @@ async def test_list_mcp_integrations_and_oauth_providers(
     monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
     monkeypatch.setattr(mcp_server, "all_providers", lambda: [_SlackProvider])
     monkeypatch.setattr(
+        mcp_server, "stored_header_names", lambda _encrypted: ["X-Api-Key"]
+    )
+    monkeypatch.setattr(
         mcp_server.IntegrationService,
         "with_session",
         lambda role: _AsyncContext(_IntegrationService()),
@@ -10984,6 +10988,8 @@ async def test_list_mcp_integrations_and_oauth_providers(
     assert mcp_items[0]["slug"] == "github-mcp"
     assert mcp_items[0]["auth_type"] == MCPAuthType.NONE.value
     assert mcp_items[0]["timeout"] == 30
+    # Header names are listed; values never leave the service.
+    assert mcp_items[0]["custom_header_names"] == ["X-Api-Key"]
 
     mcp_filtered = _payload(
         await _tool(mcp_server.list_mcp_integrations)(

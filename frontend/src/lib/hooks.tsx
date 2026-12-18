@@ -250,6 +250,7 @@ import {
   settingsGetAuditSettings,
   settingsGetGitSettings,
   settingsGetSamlSettings,
+  settingsRevealAuditCustomPayload,
   settingsTestAuditWebhook,
   settingsUpdateAgentSettings,
   settingsUpdateAppSettings,
@@ -3420,6 +3421,22 @@ export function useOrgAuditSettings() {
       },
     })
 
+  const {
+    mutateAsync: revealCustomPayload,
+    isPending: revealCustomPayloadIsPending,
+  } = useMutation({
+    mutationFn: async () => {
+      const result = await settingsRevealAuditCustomPayload()
+      return result.audit_webhook_custom_payload ?? null
+    },
+    onError: (error: TracecatApiError) => {
+      toast({
+        title: "Failed to reveal custom payload",
+        description: getApiErrorDetail(error) ?? "Please try again.",
+      })
+    },
+  })
+
   return {
     // Get
     auditSettings,
@@ -3429,6 +3446,9 @@ export function useOrgAuditSettings() {
     updateAuditSettings,
     updateAuditSettingsIsPending,
     updateAuditSettingsError,
+    // Reveal custom payload
+    revealCustomPayload,
+    revealCustomPayloadIsPending,
     // Test
     testAuditWebhook,
     testAuditWebhookIsPending,

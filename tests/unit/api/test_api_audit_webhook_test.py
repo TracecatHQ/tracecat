@@ -401,3 +401,52 @@ async def test_platform_audit_webhook_test_posts_platform_event(
     assert event["resource_type"] == "platform_setting"
     assert event["resource_id"] is None
     assert event["data"] == {"test": True}
+
+
+@pytest.mark.anyio
+async def test_org_audit_webhook_test_merges_header_patch_over_stored_headers(
+    client: TestClient,
+    test_admin_role: Role,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Probing with a header patch merges over stored headers in a short-lived session."""
+    del test_admin_role
+    monkeypatch.setattr(
+        "tracecat.audit.service.httpx.AsyncClient", FakeAuditWebhookClient
+    )
+
+    class _FakeSettingsService:
+        async def get_stored_audit_webhook_secrets(
+            self,
+        ) -> tuple[dict[str, str] | None, bool, dict[str, object] | None]:
+            return (
+                {"Authorization": "Bearer stored-secret", "X-Tenant": "acme"},
+                False,
+                {"source": "stored-payload-value"},
+            )
+
+    @asynccontextmanager
+    async def _fake_with_session(*, role: Role) -> AsyncIterator[_FakeSettingsService]:
+        yield _FakeSettingsService()
+
+    monkeypatch.setattr(
+        settings_router.SettingsService, "with_session", _fake_with_session
+    )
+
+    test_resp = client.post(
+        "/settings/audit/test",
+        json={
+            "audit_webhook_url": "https://audit.example.test/ingest",
+            "audit_webhook_custom_header_patch": {
+                "set": {"X-Extra": "new-val"},
+                "remove": ["X-Tenant"],
+            },
+        },
+    )
+    assert test_resp.status_code == status.HTTP_200_OK
+    assert len(FakeAuditWebhookClient.calls) == 1
+    sent_headers = FakeAuditWebhookClient.calls[0]["headers"]
+    assert sent_headers["Authorization"] == "Bearer stored-secret"
+    assert sent_headers["X-Extra"] == "new-val"
+    assert "X-Tenant" not in sent_headers
+    assert FakeAuditWebhookClient.calls[0]["json"]["source"] == "stored-payload-value"

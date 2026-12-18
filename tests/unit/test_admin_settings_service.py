@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import orjson
 import pytest
+from pydantic import SecretStr
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from tracecat_ee.admin.settings import service as admin_settings_service_module
@@ -20,6 +21,7 @@ from tracecat.audit.service import AuditService
 from tracecat.auth import ip_allowlist_enforcement
 from tracecat.auth.types import PlatformRole
 from tracecat.db.models import OrganizationSetting, PlatformSetting
+from tracecat.headers import HeaderPatch
 from tracecat.settings.schemas import IPAllowlist
 
 pytestmark = pytest.mark.usefixtures("db")
@@ -67,8 +69,8 @@ async def test_platform_audit_settings_default_to_disconnected(
     settings = await service.get_audit_settings()
 
     assert settings.audit_webhook_url is None
-    assert settings.audit_webhook_custom_headers is None
-    assert settings.audit_webhook_custom_payload is None
+    assert settings.audit_webhook_custom_header_names == []
+    assert settings.audit_webhook_custom_payload_keys == []
     assert settings.audit_webhook_payload_attribute is None
     assert settings.audit_webhook_verify_ssl is True
     assert settings.decryption_failed_keys == []
@@ -101,11 +103,14 @@ async def test_platform_audit_settings_encrypt_sensitive_values(
     )
 
     assert settings.audit_webhook_url == "https://example.com/platform-audit"
-    assert settings.audit_webhook_custom_headers == custom_headers
-    assert settings.audit_webhook_custom_payload == custom_payload
+    assert settings.audit_webhook_custom_header_names == ["Authorization"]
+    assert settings.audit_webhook_custom_payload_keys == ["source"]
     assert settings.audit_webhook_payload_attribute == "event"
     assert settings.audit_webhook_verify_ssl is False
     clear_audit_cache.assert_called_once_with()
+
+    _, _, stored_payload = await service.get_stored_audit_webhook_secrets()
+    assert stored_payload == custom_payload
 
     rows = (await session.execute(select(PlatformSetting))).scalars().all()
     settings_by_key = {setting.key: setting for setting in rows}
@@ -136,6 +141,52 @@ async def test_platform_audit_settings_can_clear(
     )
 
     assert settings.audit_webhook_url is None
+
+
+@pytest.mark.anyio
+async def test_platform_audit_settings_header_patch_merges_and_clears(
+    session: AsyncSession,
+    platform_role: PlatformRole,
+) -> None:
+    """Header patches merge into stored headers without exposing values."""
+    service = AdminSettingsService(session, platform_role)
+    await service.update_audit_settings(
+        PlatformAuditSettingsUpdate(
+            audit_webhook_url="https://example.com/platform-audit",
+            audit_webhook_custom_headers={
+                "Authorization": "Bearer old",
+                "X-Tenant": "acme",
+            },
+        )
+    )
+
+    updated = await service.update_audit_settings(
+        PlatformAuditSettingsUpdate(
+            audit_webhook_custom_header_patch=HeaderPatch(
+                set={
+                    "authorization": SecretStr("Bearer new"),
+                    "X-Env": SecretStr("prod"),
+                },
+                remove=["x-tenant"],
+            )
+        )
+    )
+
+    assert updated.audit_webhook_custom_header_names == ["X-Env", "authorization"]
+    stored, failed = await service.get_stored_audit_webhook_headers()
+    assert failed is False
+    assert stored == {"authorization": "Bearer new", "X-Env": "prod"}
+
+    cleared = await service.update_audit_settings(
+        PlatformAuditSettingsUpdate(
+            audit_webhook_custom_header_patch=HeaderPatch(
+                remove=["authorization", "X-Env"]
+            )
+        )
+    )
+    assert cleared.audit_webhook_custom_header_names == []
+    stored_after, _ = await service.get_stored_audit_webhook_headers()
+    assert stored_after is None
 
 
 @pytest.mark.anyio
