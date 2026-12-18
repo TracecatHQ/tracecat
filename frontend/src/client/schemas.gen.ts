@@ -48157,6 +48157,52 @@ export const $SessionMfaState = {
   title: "SessionMfaState",
 } as const
 
+export const $SessionPolicyRead = {
+  properties: {
+    session_max_age_seconds: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Session Max Age Seconds",
+    },
+    platform_max_age_seconds: {
+      type: "integer",
+      title: "Platform Max Age Seconds",
+    },
+  },
+  type: "object",
+  required: ["session_max_age_seconds", "platform_max_age_seconds"],
+  title: "SessionPolicyRead",
+  description: "How long members of the organization stay signed in.",
+} as const
+
+export const $SessionPolicyUpdate = {
+  properties: {
+    session_max_age_seconds: {
+      anyOf: [
+        {
+          type: "integer",
+          minimum: 300,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Session Max Age Seconds",
+      description:
+        "Sign members out this many seconds after they sign in. Cannot exceed the platform limit. Null removes the organization limit.",
+    },
+  },
+  type: "object",
+  required: ["session_max_age_seconds"],
+  title: "SessionPolicyUpdate",
+} as const
+
 export const $SessionRead = {
   properties: {
     id: {

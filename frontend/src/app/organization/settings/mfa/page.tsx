@@ -1,6 +1,7 @@
 "use client"
 
 import { MfaPolicyCard } from "@/components/settings/mfa-policy-card"
+import { SessionPolicyCard } from "@/components/settings/session-policy-card"
 import {
   SettingsCard,
   SettingsPage,
@@ -16,6 +17,11 @@ export default function MfaSettingsPage() {
             scope="organization"
             description="Require a security key or passkey at every sign-in. Register your own key before enabling this policy."
           />
+        </SettingsCard>
+      </SettingsSection>
+      <SettingsSection title="Sign-in sessions">
+        <SettingsCard>
+          <SessionPolicyCard />
         </SettingsCard>
       </SettingsSection>
     </SettingsPage>

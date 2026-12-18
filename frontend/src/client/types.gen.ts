@@ -15265,6 +15265,21 @@ export type SessionMfaState =
   | "challenge_required"
   | "enrollment_required"
 
+/**
+ * How long members of the organization stay signed in.
+ */
+export type SessionPolicyRead = {
+  session_max_age_seconds: number | null
+  platform_max_age_seconds: number
+}
+
+export type SessionPolicyUpdate = {
+  /**
+   * Sign members out this many seconds after they sign in. Cannot exceed the platform limit. Null removes the organization limit.
+   */
+  session_max_age_seconds: number | null
+}
+
 export type SessionRead = {
   id: string
   created_at: string
@@ -25586,6 +25601,14 @@ export type SettingsUpdateMfaPolicyData = {
 
 export type SettingsUpdateMfaPolicyResponse = MfaPolicyRead
 
+export type SettingsGetSessionPolicyResponse = SessionPolicyRead
+
+export type SettingsUpdateSessionPolicyData = {
+  requestBody: SessionPolicyUpdate
+}
+
+export type SettingsUpdateSessionPolicyResponse = SessionPolicyRead
+
 export type SettingsCheckIpAllowlistData = {
   requestBody: IPAllowlistCheckRequest
 }
@@ -35898,6 +35921,29 @@ export type $OpenApiTs = {
          * Successful Response
          */
         200: MfaPolicyRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/settings/security/session-policy": {
+    get: {
+      res: {
+        /**
+         * Successful Response
+         */
+        200: SessionPolicyRead
+      }
+    }
+    patch: {
+      req: SettingsUpdateSessionPolicyData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: SessionPolicyRead
         /**
          * Validation Error
          */

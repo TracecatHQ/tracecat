@@ -28,6 +28,7 @@ from tracecat.auth.mfa.policy import (
     platform_admin_mfa_bypassed,
     user_has_credentials,
 )
+from tracecat.auth.session_policy import session_exceeds_org_max_age
 from tracecat.auth.users import cookie_transport
 from tracecat.db.engine import get_async_session
 from tracecat.db.models import AccessToken, User
@@ -51,7 +52,7 @@ async def _load_mfa_session(request: Request, db: AsyncSession) -> MfaSession:
     access_token = await SQLAlchemyAccessTokenDatabase(db, AccessToken).get_by_token(
         token, max_age
     )
-    if access_token is None:
+    if access_token is None or await session_exceeds_org_max_age(access_token):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail="Unauthorized")
     user = await db.get(User, access_token.user_id)
     if user is None or not user.is_active:
