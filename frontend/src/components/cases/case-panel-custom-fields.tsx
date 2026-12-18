@@ -53,7 +53,6 @@ import { Separator } from "@/components/ui/separator"
 import { useOverflowBadges } from "@/hooks/use-overflow-badges"
 import {
   getCaseFieldEditorValue,
-  LONG_TEXT_PREVIEW_MAX_CHARS,
   truncateLongTextPreview,
 } from "@/lib/case-field-display"
 import { cn, linearStyles } from "@/lib/utils"
@@ -240,8 +239,7 @@ function LongTextCustomField({
               </div>
               {previewResult.truncated && (
                 <p className="mt-2 border-t pt-1.5 text-[11px] text-muted-foreground">
-                  Showing first {LONG_TEXT_PREVIEW_MAX_CHARS} characters. Click
-                  to view full text.
+                  Preview truncated. Click to view full text.
                 </p>
               )}
             </HoverCardContent>

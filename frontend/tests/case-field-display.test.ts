@@ -141,4 +141,13 @@ describe("truncateLongTextPreview", () => {
     expect(result.truncated).toBe(true)
     expect(result.preview).toBe('```json\n{"a": 1}\n```\n…')
   })
+
+  it("caps line-dense markdown by maxLines even when under maxChars", () => {
+    const lines = Array.from({ length: 30 }, (_, i) => `line ${i + 1}`)
+    const text = `\`\`\`\n${lines.join("\n")}\n\`\`\``
+    const result = truncateLongTextPreview(text, 500, 10)
+    expect(result.truncated).toBe(true)
+    expect(result.preview.split("\n")).toHaveLength(11)
+    expect(result.preview.endsWith("\n```")).toBe(true)
+  })
 })
