@@ -50859,6 +50859,7 @@ export const $SyncResourceType = {
     "case_tag",
     "case_field",
     "case_dropdown",
+    "case_closure_requirements",
     "case_duration",
     "variable",
     "secret_metadata",

@@ -85,7 +85,6 @@ class CaseDropdownAdapter(FlatManifestAdapter):
                 is_ordered=dropdown.is_ordered,
                 icon_name=dropdown.icon_name,
                 position=dropdown.position,
-                required_on_closure=dropdown.required_on_closure,
             )
             resources.append(self.projected_resource(source_id, dropdown.id))
         return ResourceProjection(specs=specs, resources=resources)
@@ -131,6 +130,13 @@ class CaseDropdownAdapter(FlatManifestAdapter):
         )
         imported: list[ImportedResource] = []
         for source_id, spec in sorted(dropdowns.items()):
+            required_on_closure = (
+                None
+                if (
+                    workspace_service.commit_spec or workspace_spec
+                ).case_closure_requirements
+                else spec.required_on_closure
+            )
             # Match the existing definition by mapping first, then by ref.
             dropdown = await self._dropdown_for_import(
                 workspace_service,
@@ -146,7 +152,7 @@ class CaseDropdownAdapter(FlatManifestAdapter):
                     is_ordered=spec.is_ordered,
                     icon_name=spec.icon_name,
                     position=spec.position,
-                    required_on_closure=spec.required_on_closure,
+                    required_on_closure=bool(required_on_closure),
                 )
                 workspace_service.session.add(dropdown)
                 await workspace_service.session.flush()
@@ -159,7 +165,8 @@ class CaseDropdownAdapter(FlatManifestAdapter):
                 dropdown.is_ordered = spec.is_ordered
                 dropdown.icon_name = spec.icon_name
                 dropdown.position = spec.position
-                dropdown.required_on_closure = spec.required_on_closure
+                if required_on_closure is not None:
+                    dropdown.required_on_closure = required_on_closure
                 existing_options = {option.ref: option for option in dropdown.options}
 
             # Reconcile options against the spec, tracking which refs survive.

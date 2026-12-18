@@ -154,6 +154,7 @@ from tracecat.workspace_sync.schemas import (
     AgentPresetResourceSpec,
     AgentPresetSkillBinding,
     AgentPresetSubagentRef,
+    CaseClosureRequirementsResourceSpec,
     ResourceRef,
     WorkflowExportDiagnostic,
     WorkflowResourceSpec,
@@ -2101,6 +2102,18 @@ class WorkspaceSyncService(SyncMappingService):
                             for source_id, spec in adapter.specs(snapshot.spec).items()
                             if (adapter.resource_type.value, source_id)
                             in changed_resources
+                            or (
+                                adapter.resource_type
+                                == SyncResourceType.CASE_CLOSURE_REQUIREMENTS
+                                and any(
+                                    kind
+                                    in (
+                                        SyncResourceType.CASE_FIELD.value,
+                                        SyncResourceType.CASE_DROPDOWN.value,
+                                    )
+                                    for kind, _ in changed_resources
+                                )
+                            )
                         }
                         for adapter in NON_WORKFLOW_RESOURCE_ADAPTERS
                     },
@@ -2147,6 +2160,7 @@ class WorkspaceSyncService(SyncMappingService):
                                 role=self.role,
                                 mapping_provider=self._mapping_provider,
                                 mapping_namespace=self._mapping_namespace,
+                                commit_spec=snapshot.spec,
                             ).import_non_workflow_resources(import_spec)
                         await workflow_importer.import_workflows(
                             workflows_to_import,
@@ -2798,6 +2812,15 @@ class WorkspaceSyncService(SyncMappingService):
                 specs_by_attr[adapter.spec_attr][source_id] = spec
                 if resource_type == SyncResourceType.AGENT_PRESET:
                     new_presets.append(cast(AgentPresetResourceSpec, spec))
+                if isinstance(spec, CaseClosureRequirementsResourceSpec):
+                    enqueue(
+                        SyncResourceType.CASE_FIELD,
+                        ResourceDependencyRefs(source_ids=set(spec.fields)),
+                    )
+                    enqueue(
+                        SyncResourceType.CASE_DROPDOWN,
+                        ResourceDependencyRefs(source_ids=set(spec.dropdowns)),
+                    )
 
             if not new_presets:
                 continue
@@ -3468,6 +3491,8 @@ def _export_read_scopes_for_projection(
 def _pull_scopes_for_spec(spec: WorkspaceSpec, *, dry_run: bool) -> set[str]:
     """Collect resource scopes required by a pull spec."""
     scopes: set[str] = set()
+    if not dry_run and spec.case_closure_requirements:
+        scopes.add("case:update")
     if not dry_run and any(
         preset.is_workspace_default is not None
         for preset in spec.agent_presets.values()

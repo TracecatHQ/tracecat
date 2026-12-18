@@ -366,6 +366,7 @@ settings:
 - The `id` field inside each file identifies the resource. Renaming a resource moves its file on the next push, and a pull updates the same resource in place.
 - When two resources of one type share a name, the one that already holds the path keeps it, and Tracecat appends the `id` to the other: `workflows/Triage-alerts-wf_4f2a.../definition.yml`. If neither has been pushed, the lower `id` gets the plain name. A resource keeps its path, suffix included, until you rename it.
 - Case tags share one `case_tags/_all.yml` file, listed under `tags`.
+- Case closure requirements share one `case_closure_requirements/settings.yml` file. It lists required built-in `properties` (such as `verdict`), custom `fields`, and `dropdowns`. Use the `id` from each definition file, not a workspace UUID. Pulling this file replaces the requirements; use an empty list to clear a category. Older repositories without the file still apply their per-definition `required_on_closure` flags.
 
 <Warning>
   Keep each `id` unique. A pull rejects two files with the same `id`, so duplicate a resource in Tracecat instead of copying its folder. If two branches rename the same resource and both merge, push that resource from Tracecat to remove the extra copy.

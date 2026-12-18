@@ -79,7 +79,6 @@ class CaseFieldAdapter(FlatManifestAdapter):
                 field_type=field_def.get("type"),
                 kind=field_def.get("kind"),
                 options=field_def.get("options"),
-                required_on_closure=bool(field_def.get("required_on_closure")),
             )
             # Fields have no row of their own, so derive a stable local id from
             # the schema row id plus field ref.
@@ -105,6 +104,13 @@ class CaseFieldAdapter(FlatManifestAdapter):
         # Sort for deterministic processing; re-fetch the schema per field below
         # because create_column mutates the shared CaseFields row as we go.
         for source_id, spec in sorted(fields.items()):
+            required_on_closure = (
+                None
+                if (
+                    workspace_service.commit_spec or workspace_spec
+                ).case_closure_requirements
+                else spec.required_on_closure
+            )
             definition = await workspace_service.session.scalar(
                 select(CaseFields).where(
                     CaseFields.workspace_id == workspace_service.workspace_id
@@ -144,7 +150,7 @@ class CaseFieldAdapter(FlatManifestAdapter):
                     field_def["options"] = field_params.options
                 if field_params.kind is not None:
                     field_def["kind"] = field_params.kind.value
-                if spec.required_on_closure:
+                if required_on_closure:
                     field_def["required_on_closure"] = True
                 await field_service._update_field_schema(field_params.name, field_def)
             else:
@@ -157,7 +163,7 @@ class CaseFieldAdapter(FlatManifestAdapter):
                         display_name=spec.display_name,
                         type=field_type,
                         options=field_options,
-                        required_on_closure=spec.required_on_closure,
+                        required_on_closure=required_on_closure,
                     ),
                     commit=False,
                 )

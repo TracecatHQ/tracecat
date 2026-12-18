@@ -33,7 +33,7 @@ from tracecat.cases.durations.schemas import (
     anchor_kind,
     canonical_change_field,
 )
-from tracecat.cases.enums import CaseEventType
+from tracecat.cases.enums import CaseClosureProperty, CaseEventType
 from tracecat.cases.schemas import (
     CASE_TYPE_ICON_COLOR_DOC,
     CASE_TYPE_ICON_DOC,
@@ -92,6 +92,7 @@ TABLE_ROOT = "tables"
 CASE_TAG_ROOT = "case_tags"
 CASE_FIELD_ROOT = "case_fields"
 CASE_DROPDOWN_ROOT = "case_dropdowns"
+CASE_CLOSURE_REQUIREMENTS_ROOT = "case_closure_requirements"
 CASE_DURATION_ROOT = "case_durations"
 VARIABLE_ROOT = "variables"
 SECRET_METADATA_ROOT = "secret_metadata"
@@ -134,6 +135,10 @@ class WorkspaceManifestResources(BaseModel):
     case_dropdowns: str = Field(
         default=f"{CASE_DROPDOWN_ROOT}/",
         description="Repository-relative root directory for case dropdown files.",
+    )
+    case_closure_requirements: str = Field(
+        default=f"{CASE_CLOSURE_REQUIREMENTS_ROOT}/",
+        description="Repository-relative directory for the case closure settings file.",
     )
     case_durations: str = Field(
         default=f"{CASE_DURATION_ROOT}/",
@@ -661,10 +666,21 @@ class CaseDropdownResourceSpec(BaseModel):
     )
     icon_name: str | None = Field(default=None, description="Optional icon name.")
     position: int = Field(default=0, description="Display ordering position.")
-    required_on_closure: bool = Field(
-        default=False,
-        description="Whether a value is required before a case can close.",
+    required_on_closure: bool | None = Field(
+        default=None,
+        description="Legacy per-definition closure requirement.",
     )
+
+
+class CaseClosureRequirementsResourceSpec(BaseModel):
+    """Workspace-wide case closure requirements keyed by Git source IDs."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: Literal["settings"] = Field(default="settings")
+    properties: list[CaseClosureProperty] = Field(default_factory=list)
+    fields: list[str] = Field(default_factory=list)
+    dropdowns: list[str] = Field(default_factory=list)
 
 
 class CaseDurationAnchorSpec(BaseModel):
@@ -1364,9 +1380,9 @@ class CaseFieldResourceSpec(BaseModel):
     options: list[str] | None = Field(
         default=None, description="Allowed values for enumerated fields, if any."
     )
-    required_on_closure: bool = Field(
-        default=False,
-        description="Whether a value is required before a case can close.",
+    required_on_closure: bool | None = Field(
+        default=None,
+        description="Legacy per-definition closure requirement.",
     )
 
 
@@ -1513,6 +1529,11 @@ _RESOURCE_FIELDS: tuple[tuple[SyncResourceType, str, str], ...] = (
     (SyncResourceType.CASE_TAG, "case_tags", "Case tag"),
     (SyncResourceType.CASE_FIELD, "case_fields", "Case field"),
     (SyncResourceType.CASE_DROPDOWN, "case_dropdowns", "Case dropdown"),
+    (
+        SyncResourceType.CASE_CLOSURE_REQUIREMENTS,
+        "case_closure_requirements",
+        "Case closure requirements",
+    ),
     (SyncResourceType.CASE_DURATION, "case_durations", "Case duration"),
     (SyncResourceType.VARIABLE, "variables", "Variable"),
     (SyncResourceType.SECRET_METADATA, "secret_metadata", "Secret metadata"),
@@ -1551,6 +1572,9 @@ class WorkspaceSpec(BaseModel):
     )
     case_dropdowns: dict[str, CaseDropdownResourceSpec] = Field(
         default_factory=dict, description="Case dropdown specs keyed by source id."
+    )
+    case_closure_requirements: dict[str, CaseClosureRequirementsResourceSpec] = Field(
+        default_factory=dict, description="Singleton workspace closure settings."
     )
     case_durations: dict[str, CaseDurationResourceSpec] = Field(
         default_factory=dict, description="Case duration specs keyed by source id."

@@ -883,14 +883,11 @@ function CasesActions() {
       />
     )
   } else if (view === CasesViewMode.ClosureRequirements) {
-    // Nothing to push or create here; keep disabled placeholders so the
-    // header doesn't shift when switching tabs.
     syncActions = (
       <WorkspaceResourceSyncActions
         label="closure requirements"
         branchSlug="case-closure-requirements"
-        resources={["case_field", "case_dropdown"]}
-        disabled
+        resources={["case_closure_requirements"]}
       />
     )
   } else {
