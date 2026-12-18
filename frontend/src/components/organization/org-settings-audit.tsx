@@ -271,6 +271,13 @@ export function AuditSettingsForm({
       "audit_webhook_custom_payload"
     > = {}
     if (!hasStoredPayload || payloadMode === "replace") {
+      if (hasStoredPayload && data.custom_payload_json.trim() === "") {
+        form.setError("custom_payload_json", {
+          message:
+            "Enter replacement JSON, or click Remove to delete the saved payload.",
+        })
+        return null
+      }
       try {
         payloadUpdate.audit_webhook_custom_payload = parseCustomPayload(
           data.custom_payload_json
