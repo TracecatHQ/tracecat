@@ -12,7 +12,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import { Button } from "@/components/ui/button"
 
 const STORAGE_KEY = "tracecat:platform-registry-break-glass-ack"
 
@@ -51,20 +50,18 @@ export function PlatformRegistryBreakGlassNotice({
     <AlertDialog open={open} onOpenChange={setOpen}>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>Break-glass registry controls</AlertDialogTitle>
+          <AlertDialogTitle>Platform registry</AlertDialogTitle>
           <AlertDialogDescription>
-            Platform registry management is for break-glass and restore actions
-            only, not day-to-day use. Changes here can cause unintended
-            consequences such as a broken registry or missing registries across
-            workspaces. Use Custom registry instead to manage your own actions.
+            Changes here affect every workspace and are for emergency recovery
+            only.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <Button variant="outline" size="sm" asChild>
+          <AlertDialogCancel asChild>
             <Link href={customRegistryHref}>Go to Custom registry</Link>
-          </Button>
+          </AlertDialogCancel>
           <AlertDialogAction onClick={handleContinue}>
-            Continue anyway
+            Continue
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
@@ -108,30 +105,22 @@ export function PlatformRegistryActionConfirmDialog({
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
-          <AlertDialogDescription className="space-y-2">
-            <span className="block">{description}</span>
-            <span className="block">
-              This is a break-glass action and can cause a broken or missing
-              registry. For day-to-day changes, use{" "}
-              <Link
-                href={customRegistryHref}
-                className="underline underline-offset-4 hover:text-foreground"
-              >
-                Custom registry
-              </Link>{" "}
-              instead.
-            </span>
+          <AlertDialogDescription>
+            {description.replace(/\.$/, "")} (routine changes:{" "}
+            <Link
+              href={customRegistryHref}
+              className="underline underline-offset-4 hover:text-foreground"
+            >
+              Custom registry
+            </Link>
+            ).
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
           <AlertDialogAction
             onClick={onConfirm}
-            className={
-              destructive
-                ? "bg-destructive text-destructive-foreground hover:bg-destructive/90"
-                : undefined
-            }
+            variant={destructive ? "destructive" : undefined}
           >
             {confirmLabel}
           </AlertDialogAction>

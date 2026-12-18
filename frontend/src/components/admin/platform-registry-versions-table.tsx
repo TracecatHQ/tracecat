@@ -445,7 +445,7 @@ export function PlatformRegistryVersionsTable() {
           if (!open) setVersionPendingDelete(null)
         }}
         title="Delete registry version?"
-        description={`Permanently remove version ${versionPendingDelete?.version ?? ""}. Only non-current versions with no workflow usage can be deleted.`}
+        description={`Permanently remove version ${versionPendingDelete?.version ?? ""} if it isn't current or used by workflows.`}
         confirmLabel="Delete"
         destructive
         customRegistryHref="/organization/settings/custom-registry/versions"
