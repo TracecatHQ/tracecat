@@ -147,6 +147,8 @@ export function CasePanelView({
   const searchParams = useSearchParams()
   const { hasEntitlement } = useEntitlements()
   const caseAddonsEnabled = hasEntitlement("case_addons")
+  const requiredProperties =
+    workspace?.settings?.case_closure_required_properties ?? []
 
   const {
     caseData,
@@ -183,7 +185,7 @@ export function CasePanelView({
   const { caseFields: caseFieldDefinitions } = useCaseFields(workspaceId)
   const [closureDialog, setClosureDialog] = useState<{
     open: boolean
-    targetStatus: CaseStatus
+    targetStatus: "closed" | "resolved"
   } | null>(null)
   const customFields = useMemo(
     () => (caseData?.fields ?? []).filter((field) => !field.reserved),
@@ -334,6 +336,7 @@ export function CasePanelView({
   }
 
   const handleStatusChange = async (newStatus: CaseStatus) => {
+    if (newStatus === caseData.status) return
     if (
       caseAddonsEnabled &&
       (newStatus === "closed" || newStatus === "resolved")
@@ -342,23 +345,22 @@ export function CasePanelView({
       const reqDropdowns =
         dropdownDefinitions?.filter((d) => d.required_on_closure) ?? []
 
-      if (reqFields.length > 0 || reqDropdowns.length > 0) {
-        // Check if any required field/dropdown is empty on the current case
-        const hasEmptyField = reqFields.some((f) => {
-          const field = caseData.fields.find((cf) => cf.id === f.id)
-          return isCustomFieldValueEmpty(field?.value)
-        })
-        const hasEmptyDropdown = reqDropdowns.some((d) => {
-          const dv = caseData.dropdown_values.find(
-            (v) => v.definition_id === d.id
-          )
-          return !dv?.option_id
-        })
+      const hasEmptyVerdict =
+        requiredProperties.includes("verdict") && caseData.verdict == null
+      const hasEmptyField = reqFields.some((f) => {
+        const field = caseData.fields.find((cf) => cf.id === f.id)
+        return isCustomFieldValueEmpty(field?.value)
+      })
+      const hasEmptyDropdown = reqDropdowns.some((d) => {
+        const dv = caseData.dropdown_values.find(
+          (v) => v.definition_id === d.id
+        )
+        return !dv?.option_id
+      })
 
-        if (hasEmptyField || hasEmptyDropdown) {
-          setClosureDialog({ open: true, targetStatus: newStatus })
-          return
-        }
+      if (hasEmptyVerdict || hasEmptyField || hasEmptyDropdown) {
+        setClosureDialog({ open: true, targetStatus: newStatus })
+        return
       }
     }
     await updateCase({ status: newStatus })
@@ -896,7 +898,8 @@ export function CasePanelView({
           onOpenChange={(open) => {
             if (!open) setClosureDialog(null)
           }}
-          targetStatus={closureDialog.targetStatus as "closed" | "resolved"}
+          targetStatus={closureDialog.targetStatus}
+          requiredProperties={requiredProperties}
           requiredFields={requiredClosureFields(caseFieldDefinitions, caseData)}
           requiredDropdowns={
             dropdownDefinitions?.filter((d) => d.required_on_closure) ?? []
@@ -907,14 +910,11 @@ export function CasePanelView({
               .map((f) => [f.id, f.value])
           )}
           currentDropdownValues={caseData.dropdown_values}
+          currentVerdict={caseData.verdict}
           onSubmit={async (data) => {
             await updateCase({
+              ...data,
               status: closureDialog.targetStatus,
-              fields: data.fields,
-              dropdown_values: data.dropdown_values.map((dv) => ({
-                definition_id: dv.definition_id,
-                option_id: dv.option_id,
-              })),
             })
           }}
         />

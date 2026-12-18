@@ -26,6 +26,18 @@
   `allowed_*` is the workspace override (null when using system defaults); `effective_*` is what uploads are checked against.
 </ResponseField>
 
+<ResponseField name="get_case_closure_required_properties" type="tool">
+  Read the built-in case properties required to close or resolve cases.
+
+  Requires `workspace:read`. An empty list means no built-in property is required. Custom field and dropdown requirements are separate.
+</ResponseField>
+
+<ResponseField name="update_case_closure_required_properties" type="tool">
+  Replace the built-in case properties required to close or resolve cases.
+
+  Requires `workspace:update`. Requires the case add-ons entitlement for enforcement. Leaves custom field and dropdown requirements unchanged.
+</ResponseField>
+
 <ResponseField name="create_workflow" type="tool">
   Create a workflow, empty or from inline YAML.
 

@@ -117,6 +117,7 @@ from tracecat.cases.durations.schemas import (
 )
 from tracecat.cases.durations.service import CaseDurationDefinitionService
 from tracecat.cases.enums import (
+    CaseClosureProperty,
     CaseFieldReadType,
     CaseListLayout,
     CasePriority,
@@ -133,7 +134,14 @@ from tracecat.cases.event_schemas import (
     CaseStateRead,
 )
 from tracecat.cases.replay import CaseStateService
-from tracecat.cases.schemas import CaseFieldRead, CaseFieldReadMinimal
+from tracecat.cases.schemas import (
+    CaseBatchItemResult,
+    CaseBatchResponse,
+    CaseFieldRead,
+    CaseFieldReadMinimal,
+    ClosureRequirementsDetail,
+    SubCaseClosureRequirementsDetail,
+)
 from tracecat.cases.search_schemas import CaseCriteria, CaseQuery, CaseSearchRequest
 from tracecat.change_sets.enums import ChangeActorType, ChangeVia, OverrideKind
 from tracecat.change_sets.overrides import (
@@ -1459,6 +1467,8 @@ _WORKFLOWS_DOMAIN_ANNOTATIONS = {
     "get_platform_version": "_READ_ONLY",
     "get_concurrency_limits": "_READ_ONLY",
     "update_workspace_attachment_types": "_IDEMPOTENT",
+    "get_case_closure_required_properties": "_READ_ONLY",
+    "update_case_closure_required_properties": "_IDEMPOTENT",
     "create_workflow": "_ADDITIVE",
     "get_workflow": "_READ_ONLY",
     "list_workflow_actions": "_READ_ONLY",
@@ -20180,6 +20190,170 @@ def _service(monkeypatch: pytest.MonkeyPatch, name: str, **methods: Any) -> None
     )
 
 
+@pytest.mark.anyio
+@pytest.mark.parametrize("write", [False, True])
+async def test_case_closure_required_properties_denies_missing_scope(
+    monkeypatch: pytest.MonkeyPatch, write: bool
+) -> None:
+    workspace_id = _scoped_workspace(monkeypatch, *(VIEWER_SCOPES if write else ()))
+    service = MagicMock()
+    monkeypatch.setattr(mcp_server, "WorkspaceService", service)
+
+    scope = "workspace:update" if write else "workspace:read"
+    with pytest.raises(ToolError, match=f"Missing required scope: {scope}"):
+        if write:
+            await _tool(mcp_server.update_case_closure_required_properties)(
+                workspace_id=workspace_id,
+                case_closure_required_properties=[CaseClosureProperty.VERDICT],
+            )
+        else:
+            await _tool(mcp_server.get_case_closure_required_properties)(
+                workspace_id=workspace_id
+            )
+    assert service.mock_calls == []
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("configured", [None, ["verdict"]])
+async def test_get_case_closure_required_properties(
+    monkeypatch: pytest.MonkeyPatch, configured: list[str] | None
+) -> None:
+    workspace_id = _scoped_workspace(monkeypatch, "workspace:read")
+    get_workspace = AsyncMock(
+        return_value=SimpleNamespace(
+            settings={"case_closure_required_properties": configured}
+        )
+    )
+    update_workspace = AsyncMock()
+    _service(
+        monkeypatch,
+        "WorkspaceService",
+        get_workspace=get_workspace,
+        update_workspace=update_workspace,
+    )
+
+    result = await _tool(mcp_server.get_case_closure_required_properties)(
+        workspace_id=workspace_id
+    )
+
+    assert _payload(result) == {"case_closure_required_properties": configured or []}
+    get_workspace.assert_awaited_once_with(workspace_id)
+    update_workspace.assert_not_awaited()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("properties", [[CaseClosureProperty.VERDICT], []])
+async def test_update_case_closure_required_properties(
+    monkeypatch: pytest.MonkeyPatch, properties: list[CaseClosureProperty]
+) -> None:
+    workspace_id = _scoped_workspace(monkeypatch, "workspace:update")
+    workspace = SimpleNamespace(settings={"case_comment_tabs": ["overview"]})
+    get_workspace = AsyncMock(return_value=workspace)
+    update_workspace = AsyncMock(
+        return_value=SimpleNamespace(
+            settings={
+                **workspace.settings,
+                "case_closure_required_properties": properties,
+            }
+        )
+    )
+    _service(
+        monkeypatch,
+        "WorkspaceService",
+        get_workspace=get_workspace,
+        update_workspace=update_workspace,
+    )
+
+    result = await _tool(mcp_server.update_case_closure_required_properties)(
+        workspace_id=workspace_id, case_closure_required_properties=properties
+    )
+
+    expected = {"case_closure_required_properties": [prop.value for prop in properties]}
+    assert _payload(result) == expected
+    get_workspace.assert_awaited_once_with(workspace_id)
+    update_workspace.assert_awaited_once()
+    assert update_workspace.call_args.args == (workspace,)
+    params = update_workspace.call_args.kwargs["params"]
+    assert params.model_dump(mode="json", exclude_unset=True) == {"settings": expected}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("write", [False, True])
+async def test_case_closure_required_properties_workspace_not_found(
+    monkeypatch: pytest.MonkeyPatch, write: bool
+) -> None:
+    workspace_id = _scoped_workspace(
+        monkeypatch, "workspace:update" if write else "workspace:read"
+    )
+    update_workspace = AsyncMock()
+    _service(
+        monkeypatch,
+        "WorkspaceService",
+        get_workspace=AsyncMock(return_value=None),
+        update_workspace=update_workspace,
+    )
+
+    with pytest.raises(ToolError, match=f"Workspace {workspace_id} not found"):
+        if write:
+            await _tool(mcp_server.update_case_closure_required_properties)(
+                workspace_id=workspace_id, case_closure_required_properties=[]
+            )
+        else:
+            await _tool(mcp_server.get_case_closure_required_properties)(
+                workspace_id=workspace_id
+            )
+    update_workspace.assert_not_awaited()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("sub_case", [False, True])
+async def test_case_update_tools_forward_closure_failures(
+    monkeypatch: pytest.MonkeyPatch, sub_case: bool
+) -> None:
+    workspace_id = _scoped_workspace(monkeypatch, "case:update")
+    case_id = uuid.uuid4()
+    if sub_case:
+        detail = SubCaseClosureRequirementsDetail(
+            case_id=str(uuid.uuid4()),
+            case_short_id="CASE-2",
+            missing_properties=[CaseClosureProperty.VERDICT],
+        ).model_dump_json()
+    else:
+        detail = ClosureRequirementsDetail(
+            missing_properties=[CaseClosureProperty.VERDICT],
+        ).model_dump_json()
+    _service(
+        monkeypatch,
+        "CasesService",
+        get_case=AsyncMock(return_value=SimpleNamespace(id=case_id)),
+        update_case=AsyncMock(side_effect=TracecatValidationError(detail)),
+        batch_update_cases=AsyncMock(
+            return_value=CaseBatchResponse(
+                results=[
+                    CaseBatchItemResult(case_id=case_id, success=False, error=detail)
+                ],
+                succeeded=0,
+                failed=1,
+            )
+        ),
+    )
+
+    with pytest.raises(ToolError) as exc:
+        await _tool(mcp_server.update_case)(
+            workspace_id=workspace_id, case_id=case_id, status="closed"
+        )
+    assert str(exc.value) == detail
+
+    result = await _tool(mcp_server.update_cases)(
+        workspace_id=workspace_id, case_ids=[case_id], status="closed"
+    )
+    assert _payload(result) == {
+        "results": [{"case_id": str(case_id), "success": False, "error": detail}],
+        "succeeded": 0,
+        "failed": 1,
+    }
+
+
 _EXPANSION_TOOL_ANNOTATIONS = {
     "update_cases": "_IDEMPOTENT",
     "aggregate_cases": "_READ_ONLY",
@@ -20234,8 +20408,6 @@ async def test_expansion_tools_are_annotated_and_lean() -> None:
 async def test_update_cases_forwards_only_passed_fields(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from tracecat.cases.schemas import CaseBatchItemResult, CaseBatchResponse
-
     workspace_id = _scoped_workspace(monkeypatch, "case:update")
     seen: list[Any] = []
 

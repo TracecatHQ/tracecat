@@ -382,6 +382,12 @@ once the chain reaches the maximum length (10).
 - `search_cases(filters=...)` and `order_by="verdict"` filter and sort by verdict. Use `{"field": "verdict", "op": "is_null"}` for cases without a verdict.
 - `search_cases(..., exclude_tags=[...], exclude_assignee_id=[...], exclude_dropdown=[...], created_time_of_day={"start": "09:00", "end": "17:00", "timezone": "America/New_York"})` excludes matching tags, assignees (including `"me"` or `"unassigned"`), or dropdown options (keeping untagged/unassigned/unset cases unless explicitly excluded), and filters cases by daily local creation time of day (supporting overnight ranges where `start > end`).
 
+## Case closure requirements
+
+- `get_case_closure_required_properties(workspace_id)` reads the workspace's required built-in case properties. Requires `workspace:read`.
+- `update_case_closure_required_properties(workspace_id, case_closure_required_properties)` replaces that list. Pass `["verdict"]` to require Verdict or `[]` to clear the list. Requires `workspace:update`. This leaves custom field and dropdown requirements unchanged.
+- With the case add-ons entitlement, `update_case` and `update_cases` enforce the requirements when a case moves to `closed` or `resolved`. Pass `verdict="true_positive"` with the status to supply a required verdict. If a value is missing, the single-case error or bulk `results[].error` reports `closure_requirements_not_met`; `missing_properties` lists built-in properties such as `verdict`.
+
 ## Case activity
 
 - Response runs, pre-response checks, post-response checks, and revert attempts on a case each record a dispatch and a separate outcome. Both identify the response action and execution; post-checks and reverts also identify the source execution and Temporal run, and reverts record the attempt number. The outcome records Temporal start and finish times when available; `start_unconfirmed` means Temporal never confirmed the start within the reconciliation window. These events do not change the state returned by `get_case_state_at`.

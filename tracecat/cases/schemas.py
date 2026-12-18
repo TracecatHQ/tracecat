@@ -24,6 +24,7 @@ from tracecat.cases.dropdowns.schemas import (
 )
 from tracecat.cases.durations.schemas import CaseDurationRead
 from tracecat.cases.enums import (
+    CaseClosureProperty,
     CaseCommentAgentInvocationStatus,
     CaseErrorCode,
     CaseFieldKind,
@@ -754,17 +755,18 @@ class InternalCaseCommentData(Schema):
 
 
 class ClosureRequirementsDetail(Schema):
-    """Structured detail when a case lacks fields or dropdowns required on closure."""
+    """Structured detail when a case lacks values required on closure."""
 
     code: Literal[CaseErrorCode.CLOSURE_REQUIREMENTS_NOT_MET] = Field(
         default=CaseErrorCode.CLOSURE_REQUIREMENTS_NOT_MET
     )
     missing_fields: list[str] = Field(default_factory=list)
     missing_dropdowns: list[str] = Field(default_factory=list)
+    missing_properties: list[CaseClosureProperty] = Field(default_factory=list)
 
 
 class SubCaseClosureRequirementsDetail(Schema):
-    """Structured detail when a sub-case lacks fields required to close with its parent."""
+    """Structured detail when a sub-case lacks values required to close with its parent."""
 
     code: Literal[CaseErrorCode.CLOSURE_REQUIREMENTS_NOT_MET] = Field(
         default=CaseErrorCode.CLOSURE_REQUIREMENTS_NOT_MET
@@ -773,3 +775,4 @@ class SubCaseClosureRequirementsDetail(Schema):
     case_short_id: str
     missing_fields: list[str] = Field(default_factory=list)
     missing_dropdowns: list[str] = Field(default_factory=list)
+    missing_properties: list[CaseClosureProperty] = Field(default_factory=list)

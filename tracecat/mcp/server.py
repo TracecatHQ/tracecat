@@ -188,6 +188,7 @@ from tracecat.cases.durations.schemas import (
 )
 from tracecat.cases.durations.service import CaseDurationDefinitionService
 from tracecat.cases.enums import (
+    CaseClosureProperty,
     CaseEventType,
     CaseFieldKind,
     CaseListLayout,
@@ -3847,6 +3848,81 @@ async def update_workspace_attachment_types(
     except Exception as e:
         logger.error("Failed to update workspace attachment types", error=str(e))
         raise ToolError(f"Failed to update workspace attachment types: {e}") from None
+
+
+class MCPCaseClosureRequiredProperties(BaseModel):
+    case_closure_required_properties: list[CaseClosureProperty] = Field(
+        description="Built-in case properties required to close or resolve a case."
+    )
+
+
+async def _case_closure_required_properties(
+    workspace_id: uuid.UUID,
+    role: Role,
+    properties: list[CaseClosureProperty] | None = None,
+) -> MCPCaseClosureRequiredProperties:
+    async with WorkspaceService.with_session(role=role) as service:
+        workspace = await service.get_workspace(workspace_id)
+        if workspace is None:
+            raise ToolError(
+                f"Workspace {workspace_id} not found. Use list_workspaces "
+                "to find accessible workspace IDs."
+            )
+        if properties is not None:
+            workspace = await service.update_workspace(
+                workspace,
+                params=WorkspaceUpdate(
+                    settings=WorkspaceSettingsUpdate(
+                        case_closure_required_properties=properties
+                    )
+                ),
+            )
+        return MCPCaseClosureRequiredProperties(
+            case_closure_required_properties=(workspace.settings or {}).get(
+                "case_closure_required_properties"
+            )
+            or []
+        )
+
+
+@mcp.tool(annotations=_READ_ONLY)
+async def get_case_closure_required_properties(
+    workspace_id: uuid.UUID,
+) -> MCPCaseClosureRequiredProperties:
+    """Read the built-in case properties required to close or resolve cases.
+
+    Requires `workspace:read`. An empty list means no built-in property is
+    required. Custom field and dropdown requirements are separate.
+    """
+    try:
+        workspace_id, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "workspace:read")
+        return await _case_closure_required_properties(workspace_id, role)
+    except Exception as e:
+        raise _service_tool_error(e, "read case closure required properties") from e
+
+
+@mcp.tool(annotations=_IDEMPOTENT)
+async def update_case_closure_required_properties(
+    workspace_id: uuid.UUID,
+    case_closure_required_properties: Annotated[
+        list[CaseClosureProperty],
+        Field(description='Pass ["verdict"] to require Verdict, or [] to clear.'),
+    ],
+) -> MCPCaseClosureRequiredProperties:
+    """Replace the built-in case properties required to close or resolve cases.
+
+    Requires `workspace:update`. Requires the case add-ons entitlement for
+    enforcement. Leaves custom field and dropdown requirements unchanged.
+    """
+    try:
+        workspace_id, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "workspace:update")
+        return await _case_closure_required_properties(
+            workspace_id, role, case_closure_required_properties
+        )
+    except Exception as e:
+        raise _service_tool_error(e, "update case closure required properties") from e
 
 
 @mcp.tool(annotations=_ADDITIVE)

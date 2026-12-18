@@ -29,7 +29,6 @@ import Link from "next/link"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { type ReactNode, useCallback, useEffect, useState } from "react"
 import {
-  type CaseStatus,
   casesAddTag,
   casesCreateComment,
   casesGetCase,
@@ -984,6 +983,11 @@ function CasesSelectionActionsBar({ enabled = true }: { enabled?: boolean }) {
   const { hasEntitlement } = useEntitlements()
   const caseAddonsEnabled = hasEntitlement("case_addons")
   const shouldLoadCatalogData = enabled && selectedCount > 0
+  const { workspace, workspaceLoading } = useWorkspaceDetails({
+    enabled: shouldLoadCatalogData && caseAddonsEnabled,
+  })
+  const requiredProperties =
+    workspace?.settings?.case_closure_required_properties
   const { members, membersLoading } = useWorkspaceMembers(workspaceId, {
     enabled: shouldLoadCatalogData,
   })
@@ -1001,7 +1005,7 @@ function CasesSelectionActionsBar({ enabled = true }: { enabled?: boolean }) {
   )
   const [closureDialog, setClosureDialog] = useState<{
     open: boolean
-    targetStatus: CaseStatus
+    targetStatus: "closed" | "resolved"
   } | null>(null)
 
   // All callbacks must be defined before any early returns to satisfy React's rules of hooks
@@ -1229,7 +1233,9 @@ function CasesSelectionActionsBar({ enabled = true }: { enabled?: boolean }) {
           </DropdownMenuTrigger>
           <DropdownMenuContent align="center" className="w-44">
             <DropdownMenuSub>
-              <DropdownMenuSubTrigger disabled={!canUpdate}>
+              <DropdownMenuSubTrigger
+                disabled={!canUpdate || (caseAddonsEnabled && workspaceLoading)}
+              >
                 <span className="flex items-center gap-2">
                   <Flag className="size-3 text-muted-foreground" aria-hidden />
                   <span>Status</span>
@@ -1259,7 +1265,11 @@ function CasesSelectionActionsBar({ enabled = true }: { enabled?: boolean }) {
                           dropdownDefinitions?.filter(
                             (d) => d.required_on_closure
                           ) ?? []
-                        if (reqFields.length > 0 || reqDropdowns.length > 0) {
+                        if (
+                          requiredProperties?.length ||
+                          reqFields.length > 0 ||
+                          reqDropdowns.length > 0
+                        ) {
                           setClosureDialog({
                             open: true,
                             targetStatus: status.value,
@@ -1820,7 +1830,8 @@ function CasesSelectionActionsBar({ enabled = true }: { enabled?: boolean }) {
           onOpenChange={(open) => {
             if (!open) setClosureDialog(null)
           }}
-          targetStatus={closureDialog.targetStatus as "closed" | "resolved"}
+          targetStatus={closureDialog.targetStatus}
+          requiredProperties={requiredProperties ?? undefined}
           requiredFields={
             caseFieldDefinitions?.filter(
               (f) => !f.reserved && f.required_on_closure
@@ -1837,12 +1848,8 @@ function CasesSelectionActionsBar({ enabled = true }: { enabled?: boolean }) {
               closureDialog.targetStatus === "closed" ? "Closed" : "Resolved"
             await bulkUpdateSelectedCases(
               {
+                ...data,
                 status: closureDialog.targetStatus,
-                fields: data.fields,
-                dropdown_values: data.dropdown_values.map((dv) => ({
-                  definition_id: dv.definition_id,
-                  option_id: dv.option_id,
-                })),
               },
               {
                 successTitle: `Status set to ${statusLabel}`,

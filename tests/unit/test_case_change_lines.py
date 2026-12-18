@@ -1115,6 +1115,7 @@ def test_closure_requirements_detail_wire_json_shape() -> None:
         "code": CaseErrorCode.CLOSURE_REQUIREMENTS_NOT_MET.value,
         "missing_fields": ["root_cause"],
         "missing_dropdowns": ["resolution"],
+        "missing_properties": [],
     }
 
     sub_json = SubCaseClosureRequirementsDetail(
@@ -1130,6 +1131,7 @@ def test_closure_requirements_detail_wire_json_shape() -> None:
             "case_short_id": "CASE-42",
             "missing_fields": ["remediation"],
             "missing_dropdowns": [],
+            "missing_properties": [],
         }
     ).decode()
     assert sub_json == expected_sub_json

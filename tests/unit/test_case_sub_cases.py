@@ -21,9 +21,21 @@ from tracecat.cases.dropdowns.service import (
     CaseDropdownDefinitionsService,
     CaseDropdownValuesService,
 )
-from tracecat.cases.enums import CaseEventType, CasePriority, CaseSeverity, CaseStatus
+from tracecat.cases.enums import (
+    CaseClosureProperty,
+    CaseEventType,
+    CasePriority,
+    CaseSeverity,
+    CaseStatus,
+    CaseVerdict,
+)
 from tracecat.cases.hierarchy import CaseHierarchyService
-from tracecat.cases.schemas import CaseCreate, CaseFieldCreate, CaseUpdate
+from tracecat.cases.schemas import (
+    CaseCreate,
+    CaseFieldCreate,
+    CaseUpdate,
+    SubCaseClosureRequirementsDetail,
+)
 from tracecat.cases.service import CaseFieldsService, CasesService
 from tracecat.db.models import Case, CaseEvent, Workspace
 from tracecat.exceptions import (
@@ -575,6 +587,62 @@ async def test_closing_parent_fills_sub_case_resolution_from_parent(
         len(await _events(session, preset.id, CaseEventType.DROPDOWN_VALUE_CHANGED))
         == 1
     )
+
+
+@pytest.mark.anyio
+async def test_closing_parent_fills_only_missing_required_sub_case_verdicts(
+    cases_service: CasesService, session: AsyncSession, svc_workspace: Workspace
+) -> None:
+    svc_workspace.settings = {
+        **svc_workspace.settings,
+        "case_closure_required_properties": [CaseClosureProperty.VERDICT],
+    }
+    parent = await _create(cases_service, "Parent")
+    empty = await _create(cases_service, "Alert 1", parent.id)
+    preset = await _create(cases_service, "Alert 2", parent.id)
+    await cases_service.update_case(preset, CaseUpdate(verdict=CaseVerdict.UNKNOWN))
+
+    await cases_service.update_case(
+        parent, CaseUpdate(status=CaseStatus.CLOSED, verdict=CaseVerdict.FALSE_POSITIVE)
+    )
+
+    await session.refresh(empty)
+    await session.refresh(preset)
+    assert empty.status == preset.status == CaseStatus.CLOSED
+    assert empty.verdict == CaseVerdict.FALSE_POSITIVE
+    assert preset.verdict == CaseVerdict.UNKNOWN
+    [inherited] = await _events(session, empty.id, CaseEventType.VERDICT_CHANGED)
+    assert inherited.data["old"] is None
+    assert inherited.data["new"] == CaseVerdict.FALSE_POSITIVE.value
+    [original] = await _events(session, preset.id, CaseEventType.VERDICT_CHANGED)
+    assert original.data["new"] == CaseVerdict.UNKNOWN.value
+
+
+@pytest.mark.anyio
+async def test_sub_case_verdict_guard_rolls_back_parent_closure_if_both_unset(
+    cases_service: CasesService, session: AsyncSession, svc_workspace: Workspace
+) -> None:
+    svc_workspace.settings = {
+        **svc_workspace.settings,
+        "case_closure_required_properties": [CaseClosureProperty.VERDICT],
+    }
+    parent = await _create(cases_service, "Parent")
+    sub_case = await _create(cases_service, "Alert", parent.id)
+    sub_case_id = sub_case.id
+
+    # Bypass the earlier parent guard to exercise the sub-case guard.
+    with (
+        patch.object(cases_service, "_validate_closure_requirements", new=AsyncMock()),
+        pytest.raises(TracecatValidationError, match="verdict") as exc_info,
+    ):
+        await cases_service.update_case(parent, CaseUpdate(status=CaseStatus.CLOSED))
+
+    detail = SubCaseClosureRequirementsDetail.model_validate_json(str(exc_info.value))
+    assert detail.case_id == str(sub_case_id)
+    assert detail.model_dump(mode="json")["missing_properties"] == ["verdict"]
+    await session.refresh(parent)
+    await session.refresh(sub_case)
+    assert parent.status == sub_case.status == CaseStatus.NEW
 
 
 @pytest.mark.anyio
