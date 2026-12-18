@@ -151,6 +151,9 @@ def decode_value(column: Column, value: object) -> object:
             return value
 
 
+_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
 def _csv_text(column: Column, value: object) -> str:
     if value is None:
         return ""
@@ -160,7 +163,12 @@ def _csv_text(column: Column, value: object) -> str:
         return base64.b64encode(value).decode()
     if isinstance(value, bool):
         return "true" if value else "false"
-    return str(value)
+    text = str(value)
+    if column.kind == "str" and text.startswith(_FORMULA_PREFIXES):
+        # Spreadsheets run a cell that starts like a formula; the apostrophe
+        # makes it text. CSV is export-only, so nothing reads it back.
+        return f"'{text}"
+    return text
 
 
 def _sha256_of(path: Path) -> str:

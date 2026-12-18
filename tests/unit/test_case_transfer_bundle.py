@@ -129,6 +129,20 @@ def test_csv_bundle_is_readable_text_but_not_importable(tmp_path: Path) -> None:
         _read(bundle, tmp_path).__enter__()
 
 
+def test_csv_text_that_reads_as_a_formula_is_made_plain_text(tmp_path: Path) -> None:
+    case_id = uuid.uuid4()
+    tables = [table for table in t.TABLES if table not in t.SESSION_TABLES]
+    writer = BundleWriter(tmp_path / "work", format="csv", tables=tables)
+    writer.write(t.CASES.name, [{**_case(case_id), "summary": "=HYPERLINK(1)"}])
+    output = tmp_path / "bundle.zip"
+    writer.finish(output, _manifest("csv"))
+
+    with zipfile.ZipFile(output) as archive:
+        cases = archive.read("cases.csv").decode()
+
+    assert ",'=HYPERLINK(1)," in cases
+
+
 def test_reader_refuses_a_table_changed_after_export(tmp_path: Path) -> None:
     bundle, _ = _write(tmp_path)
     other, _ = _write(tmp_path / "other")
