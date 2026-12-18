@@ -50,6 +50,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Separator } from "@/components/ui/separator"
+import { Textarea } from "@/components/ui/textarea"
 import { useOverflowBadges } from "@/hooks/use-overflow-badges"
 import {
   getCaseFieldEditorValue,
@@ -485,12 +486,15 @@ export function CustomFieldInner({
           render={({ field }) => (
             <FormItem>
               <FormControl>
-                <Input
-                  type="text"
+                <Textarea
+                  rows={1}
                   {...field}
                   placeholder="Empty"
                   value={String(field.value || "")}
-                  className={baseInputClassName}
+                  className={cn(
+                    baseInputClassName,
+                    "h-auto min-h-7 max-h-[200px] resize-y shadow-none leading-5 [field-sizing:content]"
+                  )}
                   style={inputStyle}
                   onBlur={() => onBlur && onBlur(customField.id, field.value)}
                 />
