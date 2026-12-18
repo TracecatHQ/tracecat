@@ -459,23 +459,29 @@ async def test_audit_webhook(
                 stored_payload,
             ) = await service.get_stored_audit_webhook_secrets()
         same_target = stored_url is not None and stored_url == submitted_url
-        if not same_target and params.audit_webhook_custom_header_patch is not None:
+        has_stored_headers = bool(stored_headers) or failed
+        if (
+            not same_target
+            and has_stored_headers
+            and params.audit_webhook_custom_header_patch is not None
+        ):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Cannot reuse stored audit webhook headers when testing a different URL",
             )
         updates: dict[str, object] = {}
-        if needs_stored_headers and same_target:
-            updates["audit_webhook_custom_headers"] = (
-                resolve_audit_webhook_header_patch(
-                    stored_headers,
-                    params.audit_webhook_custom_header_patch,
-                    decryption_failed=failed,
+        if needs_stored_headers:
+            if params.audit_webhook_custom_header_patch is not None:
+                updates["audit_webhook_custom_headers"] = (
+                    resolve_audit_webhook_header_patch(
+                        stored_headers if same_target else None,
+                        params.audit_webhook_custom_header_patch,
+                        decryption_failed=failed if same_target else False,
+                    )
                 )
-                if params.audit_webhook_custom_header_patch is not None
-                else stored_headers
-            )
-            updates["audit_webhook_custom_header_patch"] = None
+                updates["audit_webhook_custom_header_patch"] = None
+            elif same_target:
+                updates["audit_webhook_custom_headers"] = stored_headers
         if needs_stored_payload and same_target:
             updates["audit_webhook_custom_payload"] = stored_payload
         if updates:
