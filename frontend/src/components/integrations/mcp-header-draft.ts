@@ -86,16 +86,19 @@ export function buildMcpHeaderPatch(
   storedNames: string[]
 ): MCPHeaderPatch | undefined {
   const stored = new Set(storedNames)
-  const remove = draft.removed.filter((name) => stored.has(name))
+  const removed = draft.removed.filter((name) => stored.has(name))
+  const removedSet = new Set(removed)
   const set: Record<string, string> = {}
   for (const [name, value] of Object.entries(draft.replaced)) {
-    if (stored.has(name) && !remove.includes(name)) {
+    if (stored.has(name) && !removedSet.has(name)) {
       set[name] = value.trim()
     }
   }
   for (const row of draft.added) {
     set[row.name.trim()] = row.value.trim()
   }
+  const setFolded = new Set(Object.keys(set).map((name) => name.toLowerCase()))
+  const remove = removed.filter((name) => !setFolded.has(name.toLowerCase()))
   if (remove.length === 0 && Object.keys(set).length === 0) {
     return undefined
   }

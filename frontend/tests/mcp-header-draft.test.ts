@@ -30,6 +30,19 @@ describe("MCP header draft", () => {
     })
   })
 
+  it("treats removing and re-adding the same header case-insensitively as a replacement", () => {
+    const draft = {
+      replaced: {},
+      removed: ["X-Api-Key"],
+      added: [{ id: "1", name: "x-api-key", value: "rotated" }],
+    }
+    expect(validateMcpHeaderDraft(draft, STORED, { required: true })).toBeNull()
+    expect(buildMcpHeaderPatch(draft, STORED)).toEqual({
+      set: { "x-api-key": "rotated" },
+      remove: [],
+    })
+  })
+
   it("requires a remaining header for API key auth only", () => {
     const draft = { ...EMPTY_MCP_HEADER_DRAFT, removed: STORED }
     expect(validateMcpHeaderDraft(draft, STORED, { required: true })).toMatch(
