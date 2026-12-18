@@ -134,4 +134,11 @@ describe("truncateLongTextPreview", () => {
     expect(result.truncated).toBe(true)
     expect(result.preview.endsWith("\n```")).toBe(true)
   })
+
+  it("places the ellipsis on a new line when truncating right after a closing fence", () => {
+    const text = '```json\n{"a": 1}\n```\nfollowing paragraph text'
+    const result = truncateLongTextPreview(text, 21)
+    expect(result.truncated).toBe(true)
+    expect(result.preview).toBe('```json\n{"a": 1}\n```\n…')
+  })
 })

@@ -37,6 +37,8 @@ export function truncateLongTextPreview(
   const hasUnclosedFence = (fenceMatches?.length ?? 0) % 2 === 1
   if (hasUnclosedFence) {
     preview = `${preview}\n\`\`\``
+  } else if (/(?:^|\n)```+$/.test(preview)) {
+    preview = `${preview}\n…`
   } else {
     preview = `${preview}…`
   }
