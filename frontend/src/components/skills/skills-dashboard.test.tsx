@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react"
+import { fireEvent, render, screen, within } from "@testing-library/react"
 import type { ContentPackRead } from "@/client"
 import { SkillsDashboard } from "@/components/skills/skills-dashboard"
 import { QueryClient, QueryClientProvider } from "@/lib/query"
@@ -255,6 +255,51 @@ describe("SkillsDashboard entitlement split", () => {
     expect(screen.getByText("Shared")).toBeInTheDocument()
     expect(screen.getByText("important")).toBeInTheDocument()
   })
+
+  it.each([false, true])(
+    "reserves a last grid column for row menus with readiness enabled: %s",
+    (readinessEnabled) => {
+      mockAppInfo.current = { ee_multi_tenant: !readinessEnabled }
+      mockHasEntitlement.mockImplementation((key) => key === "agent_addons")
+      mockSearchParams.current = new URLSearchParams("view=folders")
+      mockUseSkillDirectoryItems.mockReturnValue({
+        directoryItems: [
+          {
+            ...SKILL,
+            id: "folder-1",
+            name: "Shared",
+            type: "folder",
+            path: "/shared/",
+            num_items: 1,
+            num_skills: 1,
+          },
+          { ...SKILL, type: "skill" },
+        ],
+        directoryItemsIsLoading: false,
+        directoryItemsError: null,
+      })
+
+      renderDashboard()
+
+      const [header, ...rows] = within(
+        screen.getByRole("table", { name: "Skills" })
+      ).getAllByRole("row")
+      expect(header.lastElementChild).toHaveAccessibleName("Actions")
+      expect(header.style.gridTemplateColumns).toMatch(/ 1\.75rem$/)
+      expect(rows).toHaveLength(2)
+      for (const row of rows) {
+        expect(row.style.gridTemplateColumns).toBe(
+          header.style.gridTemplateColumns
+        )
+        expect(
+          within(row).getByRole("button", { name: /Example skill|Shared/ })
+        ).toHaveClass(readinessEnabled ? "col-[1/-3]" : "col-[1/-2]")
+        expect(row.lastElementChild).toBe(
+          within(row).getByRole("button", { name: "Open menu" })
+        )
+      }
+    }
+  )
 
   it("narrows the list to skills attached to the selected agents", () => {
     mockUseSkills.mockReturnValue({

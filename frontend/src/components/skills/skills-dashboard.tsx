@@ -761,6 +761,9 @@ function SkillCatalogRow({
     "group/row relative grid items-center gap-x-3 border-b border-border/50 px-3 hover:bg-muted/50",
     contextMenuOpen && "bg-muted/70"
   )
+  const rowBodySpan = readinessEnabled ? "col-[1/-3]" : "col-[1/-2]"
+  const rowMenuClassName =
+    "opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
 
   if (item.type === "folder") {
     const itemCountLabel = item.num_skills === 1 ? "skill" : "skills"
@@ -775,7 +778,7 @@ function SkillCatalogRow({
             type="button"
             onClick={() => onOpenFolder(item.path)}
             className={cn(
-              readinessEnabled ? "col-[1/-2]" : "col-[1/-1]",
+              rowBodySpan,
               "grid min-w-0 items-center gap-x-3 bg-transparent py-2 text-left text-xs"
             )}
             style={{ gridTemplateColumns: "subgrid" }}
@@ -795,7 +798,7 @@ function SkillCatalogRow({
             <div role="cell" className="flex justify-end" />
           ) : null}
           <RowMenu onOpenChange={setContextMenuOpen}>
-            <RowMenuButton className="shrink-0 opacity-0 group-hover/item:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100" />
+            <RowMenuButton className={rowMenuClassName} />
             <RowMenuContent className="w-48">
               <SkillFolderContextActions
                 item={item}
@@ -819,7 +822,7 @@ function SkillCatalogRow({
           type="button"
           onClick={() => onOpenSkill(item.id)}
           className={cn(
-            readinessEnabled ? "col-[1/-2]" : "col-[1/-1]",
+            rowBodySpan,
             "grid min-w-0 items-center gap-x-3 bg-transparent py-2 text-left text-xs",
             selection && "[&>span:first-child]:pl-6"
           )}
@@ -851,7 +854,7 @@ function SkillCatalogRow({
           </div>
         ) : null}
         <RowMenu onOpenChange={setContextMenuOpen}>
-          <RowMenuButton className="shrink-0 opacity-0 group-hover/item:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100" />
+          <RowMenuButton className={rowMenuClassName} />
           <RowMenuContent className="w-52">
             <SkillContextActions
               item={item}
@@ -1052,19 +1055,15 @@ export function SkillsDashboard({ workspaceId }: { workspaceId: string }) {
     filterIsLoading ||
     (flatCatalog ? skillsLoading : directoryItemsIsLoading)
   const error = (flatCatalog ? skillsError : directoryItemsError) ?? filterError
-  let gridTemplateColumns: string
-  let minWidth: number
-  if (organizationEnabled) {
-    gridTemplateColumns = readinessEnabled
-      ? "minmax(16rem,1fr) 7rem 10rem 5rem 5rem 3.5rem"
-      : "minmax(16rem,1fr) 7rem 10rem 5rem 5rem"
-    minWidth = readinessEnabled ? 836 : 768
-  } else {
-    gridTemplateColumns = readinessEnabled
-      ? "minmax(16rem,1fr) 7rem 5rem 5rem 3.5rem"
-      : "minmax(16rem,1fr) 7rem 5rem 5rem"
-    minWidth = readinessEnabled ? 664 : 596
-  }
+  const gridTemplateColumns = [
+    "minmax(16rem,1fr) 7rem",
+    ...(organizationEnabled ? ["10rem"] : []),
+    "5rem 5rem",
+    ...(readinessEnabled ? ["3.5rem"] : []),
+    "1.75rem",
+  ].join(" ")
+  const minWidth =
+    636 + (organizationEnabled ? 172 : 0) + (readinessEnabled ? 68 : 0)
 
   const agentFilterKey = filter.agentIds.join(",")
   useEffect(() => {
@@ -1189,6 +1188,7 @@ export function SkillsDashboard({ workspaceId }: { workspaceId: string }) {
               {readinessEnabled && (
                 <div role="columnheader" aria-label="Readiness" />
               )}
+              <div role="columnheader" aria-label="Actions" />
             </div>
             {visibleItems.map((item) => (
               <SkillCatalogRow
