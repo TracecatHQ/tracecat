@@ -21,7 +21,11 @@ import {
 } from "@/components/filters/multi-filter"
 import { ListHeaderSearch } from "@/components/list-header-search"
 import { Spinner } from "@/components/loading/spinner"
-import { PageFilterBar, PageToolbar } from "@/components/page-toolbar"
+import {
+  ListSelectionCheckbox,
+  PageFilterBar,
+  PageToolbar,
+} from "@/components/page-toolbar"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -40,6 +44,7 @@ export interface DataTableToolbarProps<TData> {
   fields?: DataTableToolbarField[]
   onDeleteRows?: (selectedRows: Row<TData>[]) => Promise<void> | void
   actions?: React.ReactNode
+  selectAllLabel?: string
   /**
    * Set to `false` for a short list that shows every row at once: no
    * Prev / Next pair and no page size.
@@ -80,6 +85,7 @@ export function DataTableToolbar<TData>({
   table,
   onDeleteRows,
   actions,
+  selectAllLabel,
   paginate = true,
   showSelectedRows,
   serverSidePagination,
@@ -95,6 +101,18 @@ export function DataTableToolbar<TData>({
   const canDeleteSelection = hasSelection && onDeleteRows !== undefined
   // The second band only exists when it has filters or bulk selection actions.
   const showFilterBar = hasFields || canDeleteSelection
+  const selectAll = selectAllLabel && table.getRowModel().rows.length > 0 && (
+    <ListSelectionCheckbox
+      aria-label={selectAllLabel}
+      checked={
+        table.getIsAllPageRowsSelected() ||
+        (table.getIsSomePageRowsSelected() ? "indeterminate" : false)
+      }
+      onCheckedChange={(checked) =>
+        table.toggleAllPageRowsSelected(checked === true)
+      }
+    />
+  )
 
   const filterProperties: CaseFilterProperty[] = (fields ?? []).map((field) => {
     const column = table.getColumn(field.column)
@@ -142,6 +160,7 @@ export function DataTableToolbar<TData>({
           </>
         }
       >
+        {!showFilterBar && selectAll}
         {filterProps ? (
           <ListHeaderSearch
             placeholder={filterProps.placeholder ?? "Search..."}
@@ -156,6 +175,7 @@ export function DataTableToolbar<TData>({
       </PageToolbar>
       {showFilterBar ? (
         <PageFilterBar
+          selection={{ selectAll }}
           className="flex-nowrap items-start"
           trailing={
             isFiltered ? (

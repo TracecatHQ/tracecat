@@ -3,7 +3,7 @@
 import { useState } from "react"
 import { BulkActionsPalette } from "@/components/command-palette/bulk-actions-palette"
 import { ConfirmDestructiveDialog } from "@/components/confirm-destructive-dialog"
-import { Checkbox } from "@/components/ui/checkbox"
+import { ListSelectionCheckbox } from "@/components/page-toolbar"
 import { toast } from "@/components/ui/use-toast"
 
 /** Selection controls for a list whose existing delete operation applies per item. */
@@ -25,9 +25,10 @@ export function useBulkDeleteSelection({
   if (!allSelected && count > 0) allSelected = "indeterminate"
 
   return {
-    rowCheckbox(id: string, label: string) {
-      return eligibleIds.includes(id) ? (
-        <Checkbox
+    rowCheckbox(id: string | null, label: string) {
+      if (!eligibleIds.length) return null
+      return id && eligibleIds.includes(id) ? (
+        <ListSelectionCheckbox
           aria-label={`Select ${label}`}
           checked={selection.has(id)}
           disabled={busy}
@@ -41,59 +42,69 @@ export function useBulkDeleteSelection({
             })
           }
         />
-      ) : null
+      ) : (
+        <ListSelectionCheckbox />
+      )
     },
-    controls: eligibleIds.length > 0 && (
-      <div className="flex min-h-9 shrink-0 items-center gap-2 border-b px-3">
-        <Checkbox
-          aria-label={`Select all visible ${noun}s`}
-          checked={allSelected}
-          disabled={busy}
-          onCheckedChange={(checked) =>
-            setSelection(new Set(checked ? eligibleIds : []))
+    toolbar:
+      eligibleIds.length > 0
+        ? {
+            selectAll: (
+              <ListSelectionCheckbox
+                aria-label={`Select all visible ${noun}s`}
+                checked={allSelected}
+                disabled={busy}
+                onCheckedChange={(checked) =>
+                  setSelection(new Set(checked ? eligibleIds : []))
+                }
+              />
+            ),
+            actions:
+              count > 0 ? (
+                <BulkActionsPalette
+                  count={count}
+                  clear={() => setSelection(new Set())}
+                  busy={busy}
+                  actions={[
+                    {
+                      label: `Delete selected ${noun}s`,
+                      destructive: true,
+                      run: () => setConfirmOpen(true),
+                    },
+                  ]}
+                />
+              ) : null,
           }
-        />
-        <BulkActionsPalette
-          count={count}
-          clear={() => setSelection(new Set())}
-          busy={busy}
-          actions={[
-            {
-              label: `Delete selected ${noun}s`,
-              destructive: true,
-              run: () => setConfirmOpen(true),
-            },
-          ]}
-        />
-        <ConfirmDestructiveDialog
-          open={confirmOpen && count > 0}
-          onOpenChange={setConfirmOpen}
-          title={`Delete selected ${noun}s`}
-          description={`Permanently delete ${count} selected ${noun}${count === 1 ? "" : "s"}? This cannot be undone.`}
-          confirmPhrase="delete"
-          isPending={busy}
-          onConfirm={async () => {
-            setBusy(true)
-            const failed: string[] = []
-            for (const id of selectedIds) {
-              try {
-                await remove(id)
-              } catch {
-                failed.push(id)
-              }
+        : undefined,
+    dialog: confirmOpen && count > 0 && (
+      <ConfirmDestructiveDialog
+        open={confirmOpen && count > 0}
+        onOpenChange={setConfirmOpen}
+        title={`Delete selected ${noun}s`}
+        description={`Permanently delete ${count} selected ${noun}${count === 1 ? "" : "s"}? This cannot be undone.`}
+        confirmPhrase="delete"
+        isPending={busy}
+        onConfirm={async () => {
+          setBusy(true)
+          const failed: string[] = []
+          for (const id of selectedIds) {
+            try {
+              await remove(id)
+            } catch {
+              failed.push(id)
             }
-            setSelection(new Set(failed))
-            setBusy(false)
-            setConfirmOpen(false)
-            if (failed.length) {
-              toast({
-                title: `Could not delete ${failed.length} of ${count} selected ${noun}s`,
-                variant: "destructive",
-              })
-            }
-          }}
-        />
-      </div>
+          }
+          setSelection(new Set(failed))
+          setBusy(false)
+          setConfirmOpen(false)
+          if (failed.length) {
+            toast({
+              title: `Could not delete ${failed.length} of ${count} selected ${noun}s`,
+              variant: "destructive",
+            })
+          }
+        }}
+      />
     ),
   }
 }

@@ -25,6 +25,7 @@ import { CaseInsertRowDialog } from "@/components/cases/case-insert-row-dialog"
 import { buildRelatedCasesColumnDef } from "@/components/cases/case-related-cases-cell"
 import { TASK_ICON_TRIGGER_CLASS } from "@/components/cases/case-task-fields"
 import { BulkActionsPalette } from "@/components/command-palette/bulk-actions-palette"
+import { ListSelectionCheckbox } from "@/components/page-toolbar"
 import { AgGridPagination } from "@/components/tables/ag-grid-pagination"
 import {
   GRID_ROW_ACTIONS_COLUMN,
@@ -262,6 +263,8 @@ export function CaseLinkedTable({
     [caseRows, rowsRevision]
   )
   const selectedCount = selectedRowIds.size
+  const allVisibleSelected =
+    rows.length > 0 && rows.every((row) => selectedRowIds.has(row.id))
   // One page of rows needs no arrows and no range: the count says it all.
   const isPaged = hasPreviousPage || hasNextPage
   // Stepping to a page reports the new page's bounds before its rows arrive, so
@@ -495,6 +498,7 @@ export function CaseLinkedTable({
                 isLoading={rowsIsLoading}
                 isPlaceholderData={rowsArePlaceholder}
                 selectable={canUpdate}
+                toolbarSelection
                 selectedRowIds={selectedRowIds}
                 onSelectedRowIdsChange={(ids) =>
                   setSelectedRowIds(new Set(ids))
@@ -538,19 +542,43 @@ export function CaseLinkedTable({
         isExpanded ? "px-6 pb-4 pr-14 pt-5" : "px-1 py-1.5"
       )}
     >
-      <div className="flex min-w-0 items-baseline gap-2">
-        <span className="truncate text-sm font-medium">
-          {tableName ?? "Table"}
-        </span>
-        {showRange ? (
-          <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-            {startItem}–{endItem} of {totalRows}
-          </span>
-        ) : (
-          <span className="shrink-0 text-xs text-muted-foreground">
-            {rowCount} {rowCount === 1 ? "row" : "rows"}
-          </span>
+      <div className="flex min-w-0 items-center gap-2">
+        {canUpdate && rows.length > 0 && (
+          <ListSelectionCheckbox
+            aria-label="Select all visible linked rows"
+            disabled={pagingIsBlocked || unlinkCaseRowsIsPending}
+            checked={
+              allVisibleSelected ||
+              (rows.some((row) => selectedRowIds.has(row.id))
+                ? "indeterminate"
+                : false)
+            }
+            onCheckedChange={(checked) => {
+              setSelectedRowIds((previous) => {
+                const next = new Set(previous)
+                for (const row of rows) {
+                  if (checked) next.add(row.id)
+                  else next.delete(row.id)
+                }
+                return next
+              })
+            }}
+          />
         )}
+        <div className="flex min-w-0 items-baseline gap-2">
+          <span className="truncate text-sm font-medium">
+            {tableName ?? "Table"}
+          </span>
+          {showRange ? (
+            <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+              {startItem}–{endItem} of {totalRows}
+            </span>
+          ) : (
+            <span className="shrink-0 text-xs text-muted-foreground">
+              {rowCount} {rowCount === 1 ? "row" : "rows"}
+            </span>
+          )}
+        </div>
       </div>
       <div className="flex shrink-0 items-center gap-1">
         {canUpdate && (

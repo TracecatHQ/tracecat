@@ -22,7 +22,11 @@ import {
 import { CaseViewHeaderPortal } from "@/components/cases/case-view-header-slot"
 import type { FilterOption } from "@/components/filters/filter-multi-select"
 import { ListHeaderSearch } from "@/components/list-header-search"
-import { PageFilterBar, PageToolbar } from "@/components/page-toolbar"
+import {
+  PageFilterBar,
+  type PageFilterBarProps,
+  PageToolbar,
+} from "@/components/page-toolbar"
 import { SESSION_STATUS_CONFIG } from "@/components/sessions/sessions-table"
 import UserAvatar from "@/components/user-avatar"
 import {
@@ -114,6 +118,7 @@ export function hasSessionFilters(filters: SessionFilters): boolean {
 }
 
 interface SessionsHeaderProps {
+  selection?: PageFilterBarProps["selection"]
   filters: SessionFilters
   onFiltersChange: (patch: Partial<SessionFilters>) => void
   orderBy: SessionOrderBy
@@ -140,6 +145,7 @@ interface SessionsHeaderProps {
  * button adds another.
  */
 export function SessionsHeader({
+  selection,
   filters,
   onFiltersChange,
   orderBy,
@@ -307,6 +313,7 @@ export function SessionsHeader({
       {viewPanel}
 
       <PageFilterBar
+        selection={selection}
         className="flex-nowrap items-start"
         trailing={
           <>

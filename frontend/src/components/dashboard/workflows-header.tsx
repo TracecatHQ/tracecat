@@ -36,7 +36,11 @@ import {
   ListSortSelect,
   type ListSortValue,
 } from "@/components/list-sort-select"
-import { PageFilterBar, PageToolbar } from "@/components/page-toolbar"
+import {
+  PageFilterBar,
+  type PageFilterBarProps,
+  PageToolbar,
+} from "@/components/page-toolbar"
 
 export type WorkflowsViewMode = "folders" | "list"
 
@@ -127,6 +131,7 @@ function isDefaultSort(value: WorkflowsSortValue): boolean {
 }
 
 interface WorkflowsHeaderProps {
+  selection?: PageFilterBarProps["selection"]
   searchQuery: string
   onSearchChange: (query: string) => void
   view: WorkflowsViewMode
@@ -163,6 +168,7 @@ interface WorkflowsHeaderProps {
  * row, then view, Case-style filters (`+` / `not`), sort and clear.
  */
 export function WorkflowsHeader({
+  selection,
   searchQuery,
   onSearchChange,
   view,
@@ -300,6 +306,7 @@ export function WorkflowsHeader({
       </PageToolbar>
 
       <PageFilterBar
+        selection={selection}
         className="flex-nowrap items-start"
         trailing={
           <>

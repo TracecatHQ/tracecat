@@ -5,7 +5,6 @@ import { format, sub } from "date-fns"
 import {
   CalendarClockIcon,
   CalendarIcon,
-  Check,
   CheckCircleIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -43,7 +42,11 @@ import { ListEmptyState } from "@/components/list-empty-state"
 import { ListHeaderSearch } from "@/components/list-header-search"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { AlertNotification } from "@/components/notifications"
-import { PageFilterBar, PageToolbar } from "@/components/page-toolbar"
+import {
+  ListSelectionCheckbox,
+  PageFilterBar,
+  PageToolbar,
+} from "@/components/page-toolbar"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -1707,6 +1710,39 @@ function WorkflowRunsList({
 
       <PageFilterBar
         className="flex-nowrap items-start"
+        selection={{
+          selectAll: runs.length > 0 && (
+            <ListSelectionCheckbox
+              aria-label={allVisibleSelected ? "Deselect all" : "Select all"}
+              checked={
+                allVisibleSelected ||
+                (selectedCount > 0 ? "indeterminate" : false)
+              }
+              onCheckedChange={handleSelectAllVisible}
+            />
+          ),
+          actions: selectedCount > 0 && (
+            <BulkActionsPalette
+              count={selectedCount}
+              clear={() => setSelectedExecutionIds(new Set())}
+              busy={isMutating}
+              actions={[
+                {
+                  label: `Cancel running runs (${selectedRunningCount})`,
+                  disabled: !selectedRunningCount,
+                  run: () => setBulkCancelConfirmOpen(true),
+                },
+                {
+                  label: `Terminate running runs (${selectedRunningCount})`,
+                  disabled: !selectedRunningCount,
+                  destructive: true,
+                  run: () => setBulkTerminateConfirmOpen(true),
+                },
+                { label: "Reset selected runs", run: openBulkResetDialog },
+              ]}
+            />
+          ),
+        }}
         trailing={
           <>
             <Tooltip>
@@ -1738,162 +1774,125 @@ function WorkflowRunsList({
           </>
         }
       >
-        <>
-          {runs.length > 0 && (
-            <button
-              type="button"
-              onClick={handleSelectAllVisible}
-              className="flex h-6 w-7 shrink-0 items-center justify-center"
-              aria-label={allVisibleSelected ? "Deselect all" : "Select all"}
-              title={allVisibleSelected ? "Deselect all" : "Select all"}
+        <fieldset className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+          <legend className="sr-only">Run filters</legend>
+          {relation !== "all" && (
+            <CaseMultiFilterChip
+              label="Relation"
+              icon={<SignalIcon className={FILTER_ICON_CLASS} />}
+              noun="relations"
+              options={RELATION_FILTER_OPTIONS}
+              value={[relation]}
+              onChange={setRelationFilter}
+              mode="include"
+              onModeChange={noMode}
+              allowExclude={false}
+            />
+          )}
+          {statusFilter.length > 0 && (
+            <CaseMultiFilterChip
+              label="Status"
+              icon={<SignalIcon className={FILTER_ICON_CLASS} />}
+              noun="statuses"
+              options={STATUS_FILTER_OPTIONS}
+              value={statusFilter}
+              onChange={setStatuses}
+              mode={statusMode}
+              onModeChange={setStatusMode}
+            />
+          )}
+          {triggerFilter.length > 0 && (
+            <CaseMultiFilterChip
+              label="Trigger"
+              icon={<WebhookIcon className={FILTER_ICON_CLASS} />}
+              noun="triggers"
+              options={TRIGGER_FILTER_OPTIONS}
+              value={triggerFilter}
+              onChange={(value) =>
+                setTriggerFilter(
+                  TRIGGER_FILTER_OPTIONS.map((option) => option.value).filter(
+                    (trigger) => value.includes(trigger)
+                  )
+                )
+              }
+              mode="include"
+              onModeChange={noMode}
+              allowExclude={false}
+            />
+          )}
+          {userFilter.length > 0 && (
+            <CaseMultiFilterChip
+              label="User"
+              icon={<UserIcon className={FILTER_ICON_CLASS} />}
+              noun="users"
+              options={userFilterOptions}
+              value={userFilter}
+              onChange={setSingleUserFilter}
+              mode="include"
+              onModeChange={noMode}
+              allowExclude={false}
+            />
+          )}
+          {startTimeLabel && (
+            <CaseCustomFilterChip
+              label="Start time"
+              icon={<CalendarIcon className={FILTER_ICON_CLASS} />}
+              summary={startTimeLabel}
+              onRemove={() =>
+                setStartTimeFilter(createDefaultTimeFilterState())
+              }
             >
-              <span
-                className={cn(
-                  "flex size-4 shrink-0 items-center justify-center rounded-sm border transition-colors",
-                  allVisibleSelected
-                    ? "border-primary bg-primary text-primary-foreground"
-                    : "border-muted-foreground/40 bg-transparent"
-                )}
-              >
-                {allVisibleSelected && <Check className="size-3" aria-hidden />}
-              </span>
-            </button>
+              {(onDone) => (
+                <TimeFilterForm
+                  value={startTimeFilter}
+                  onChange={setStartTimeFilter}
+                  onDone={onDone}
+                />
+              )}
+            </CaseCustomFilterChip>
+          )}
+          {closeTimeLabel && (
+            <CaseCustomFilterChip
+              label="End time"
+              icon={<CalendarIcon className={FILTER_ICON_CLASS} />}
+              summary={closeTimeLabel}
+              onRemove={() =>
+                setCloseTimeFilter(createDefaultTimeFilterState())
+              }
+            >
+              {(onDone) => (
+                <TimeFilterForm
+                  value={closeTimeFilter}
+                  onChange={setCloseTimeFilter}
+                  onDone={onDone}
+                />
+              )}
+            </CaseCustomFilterChip>
+          )}
+          {durationLabel && (
+            <CaseCustomFilterChip
+              label="Duration"
+              icon={<Clock3Icon className={FILTER_ICON_CLASS} />}
+              summary={durationLabel}
+              onRemove={() =>
+                setDuration({ minSeconds: null, maxSeconds: null })
+              }
+            >
+              {() => (
+                <DurationFilterForm
+                  minSeconds={durationMinSeconds}
+                  maxSeconds={durationMaxSeconds}
+                  onChange={setDuration}
+                />
+              )}
+            </CaseCustomFilterChip>
           )}
 
-          <fieldset className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-            <legend className="sr-only">Run filters</legend>
-            {relation !== "all" && (
-              <CaseMultiFilterChip
-                label="Relation"
-                icon={<SignalIcon className={FILTER_ICON_CLASS} />}
-                noun="relations"
-                options={RELATION_FILTER_OPTIONS}
-                value={[relation]}
-                onChange={setRelationFilter}
-                mode="include"
-                onModeChange={noMode}
-                allowExclude={false}
-              />
-            )}
-            {statusFilter.length > 0 && (
-              <CaseMultiFilterChip
-                label="Status"
-                icon={<SignalIcon className={FILTER_ICON_CLASS} />}
-                noun="statuses"
-                options={STATUS_FILTER_OPTIONS}
-                value={statusFilter}
-                onChange={setStatuses}
-                mode={statusMode}
-                onModeChange={setStatusMode}
-              />
-            )}
-            {triggerFilter.length > 0 && (
-              <CaseMultiFilterChip
-                label="Trigger"
-                icon={<WebhookIcon className={FILTER_ICON_CLASS} />}
-                noun="triggers"
-                options={TRIGGER_FILTER_OPTIONS}
-                value={triggerFilter}
-                onChange={(value) => setTriggerFilter(value as TriggerType[])}
-                mode="include"
-                onModeChange={noMode}
-                allowExclude={false}
-              />
-            )}
-            {userFilter.length > 0 && (
-              <CaseMultiFilterChip
-                label="User"
-                icon={<UserIcon className={FILTER_ICON_CLASS} />}
-                noun="users"
-                options={userFilterOptions}
-                value={userFilter}
-                onChange={setSingleUserFilter}
-                mode="include"
-                onModeChange={noMode}
-                allowExclude={false}
-              />
-            )}
-            {startTimeLabel && (
-              <CaseCustomFilterChip
-                label="Start time"
-                icon={<CalendarIcon className={FILTER_ICON_CLASS} />}
-                summary={startTimeLabel}
-                onRemove={() =>
-                  setStartTimeFilter(createDefaultTimeFilterState())
-                }
-              >
-                {(onDone) => (
-                  <TimeFilterForm
-                    value={startTimeFilter}
-                    onChange={setStartTimeFilter}
-                    onDone={onDone}
-                  />
-                )}
-              </CaseCustomFilterChip>
-            )}
-            {closeTimeLabel && (
-              <CaseCustomFilterChip
-                label="End time"
-                icon={<CalendarIcon className={FILTER_ICON_CLASS} />}
-                summary={closeTimeLabel}
-                onRemove={() =>
-                  setCloseTimeFilter(createDefaultTimeFilterState())
-                }
-              >
-                {(onDone) => (
-                  <TimeFilterForm
-                    value={closeTimeFilter}
-                    onChange={setCloseTimeFilter}
-                    onDone={onDone}
-                  />
-                )}
-              </CaseCustomFilterChip>
-            )}
-            {durationLabel && (
-              <CaseCustomFilterChip
-                label="Duration"
-                icon={<Clock3Icon className={FILTER_ICON_CLASS} />}
-                summary={durationLabel}
-                onRemove={() =>
-                  setDuration({ minSeconds: null, maxSeconds: null })
-                }
-              >
-                {() => (
-                  <DurationFilterForm
-                    minSeconds={durationMinSeconds}
-                    maxSeconds={durationMaxSeconds}
-                    onChange={setDuration}
-                  />
-                )}
-              </CaseCustomFilterChip>
-            )}
-
-            <CaseAddFilterMenu
-              properties={filterProperties}
-              showLabel={!hasFilterChips}
-            />
-
-            <BulkActionsPalette
-              count={selectedCount}
-              clear={() => setSelectedExecutionIds(new Set())}
-              busy={isMutating}
-              actions={[
-                {
-                  label: `Cancel running runs (${selectedRunningCount})`,
-                  disabled: !selectedRunningCount,
-                  run: () => setBulkCancelConfirmOpen(true),
-                },
-                {
-                  label: `Terminate running runs (${selectedRunningCount})`,
-                  disabled: !selectedRunningCount,
-                  destructive: true,
-                  run: () => setBulkTerminateConfirmOpen(true),
-                },
-                { label: "Reset selected runs", run: openBulkResetDialog },
-              ]}
-            />
-          </fieldset>
-        </>
+          <CaseAddFilterMenu
+            properties={filterProperties}
+            showLabel={!hasFilterChips}
+          />
+        </fieldset>
       </PageFilterBar>
 
       <div className="min-h-0 flex-1 overflow-auto">

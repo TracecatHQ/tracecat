@@ -49,6 +49,8 @@ const MULTI_ROW_SELECTION = {
   checkboxes: true,
 } as const satisfies RowSelectionOptions<TableRowRead>
 
+const TOOLBAR_ROW_SELECTION = { ...MULTI_ROW_SELECTION, headerCheckbox: false }
+
 const SELECTION_COLUMN_DEF: SelectionColumnDef = {
   cellClass: "ag-selection-col-aligned",
   headerClass: "ag-selection-col-aligned",
@@ -119,6 +121,7 @@ export interface TableRowsGridProps {
   isPlaceholderData?: boolean
   /** Adds the multi-row checkbox column. */
   selectable?: boolean
+  toolbarSelection?: boolean
   /** Controlled selection by `TableRowRead.id`. May span pages. */
   selectedRowIds?: ReadonlySet<string>
   /** Fires only on user-driven changes, with the full reconciled selection. */
@@ -204,6 +207,7 @@ export function TableRowsGrid({
   isLoading,
   isPlaceholderData = false,
   selectable = false,
+  toolbarSelection = false,
   selectedRowIds,
   onSelectedRowIdsChange,
   autoHeight = false,
@@ -607,7 +611,13 @@ export function TableRowsGrid({
           onSelectionChanged={handleSelectionChanged}
           onCellClicked={onRowClicked ? handleCellClicked : undefined}
           onCellDoubleClicked={onRowClicked ? cancelPendingRowClick : undefined}
-          rowSelection={selectable ? MULTI_ROW_SELECTION : undefined}
+          rowSelection={
+            selectable
+              ? toolbarSelection
+                ? TOOLBAR_ROW_SELECTION
+                : MULTI_ROW_SELECTION
+              : undefined
+          }
           selectionColumnDef={selectable ? SELECTION_COLUMN_DEF : undefined}
           suppressContextMenu
           headerHeight={36}

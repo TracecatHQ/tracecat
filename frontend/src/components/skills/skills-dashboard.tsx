@@ -761,7 +761,10 @@ function SkillCatalogRow({
     "group/row relative grid items-center gap-x-3 border-b border-border/50 px-3 hover:bg-muted/50",
     contextMenuOpen && "bg-muted/70"
   )
-  const rowBodySpan = readinessEnabled ? "col-[1/-3]" : "col-[1/-2]"
+  let rowBodySpan = readinessEnabled ? "col-[1/-3]" : "col-[1/-2]"
+  if (selection) {
+    rowBodySpan = readinessEnabled ? "col-[2/-3]" : "col-[2/-2]"
+  }
   const rowMenuClassName =
     "opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
 
@@ -774,6 +777,7 @@ function SkillCatalogRow({
           className={rowClassName}
           style={{ gridTemplateColumns }}
         >
+          {selection}
           <button
             type="button"
             onClick={() => onOpenFolder(item.path)}
@@ -817,14 +821,13 @@ function SkillCatalogRow({
   return (
     <RowMenuTarget onOpenChange={setContextMenuOpen}>
       <div role="row" className={rowClassName} style={{ gridTemplateColumns }}>
-        {selection && <div className="absolute left-3 z-10">{selection}</div>}
+        {selection}
         <button
           type="button"
           onClick={() => onOpenSkill(item.id)}
           className={cn(
             rowBodySpan,
-            "grid min-w-0 items-center gap-x-3 bg-transparent py-2 text-left text-xs",
-            selection && "[&>span:first-child]:pl-6"
+            "grid min-w-0 items-center gap-x-3 bg-transparent py-2 text-left text-xs"
           )}
           style={{ gridTemplateColumns: "subgrid" }}
         >
@@ -1055,16 +1058,6 @@ export function SkillsDashboard({ workspaceId }: { workspaceId: string }) {
     filterIsLoading ||
     (flatCatalog ? skillsLoading : directoryItemsIsLoading)
   const error = (flatCatalog ? skillsError : directoryItemsError) ?? filterError
-  const gridTemplateColumns = [
-    "minmax(16rem,1fr) 7rem",
-    ...(organizationEnabled ? ["10rem"] : []),
-    "5rem 5rem",
-    ...(readinessEnabled ? ["3.5rem"] : []),
-    "1.75rem",
-  ].join(" ")
-  const minWidth =
-    636 + (organizationEnabled ? 172 : 0) + (readinessEnabled ? 68 : 0)
-
   const agentFilterKey = filter.agentIds.join(",")
   useEffect(() => {
     setPage(0)
@@ -1119,10 +1112,19 @@ export function SkillsDashboard({ workspaceId }: { workspaceId: string }) {
         : [],
     remove: (skillId) => deleteSkill({ skillId }),
   })
+  const gridTemplateColumns = [
+    ...(bulk.toolbar ? ["1.75rem"] : []),
+    "minmax(0,2fr) minmax(0,7rem)",
+    ...(organizationEnabled ? ["minmax(0,1fr)"] : []),
+    "minmax(0,5rem) minmax(0,5rem)",
+    ...(readinessEnabled ? ["3.5rem"] : []),
+    "1.75rem",
+  ].join(" ")
 
   return (
     <div className="flex size-full flex-col overflow-hidden">
       <SkillsHeader
+        selection={bulk.toolbar}
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
         sortBy={sortBy}
@@ -1141,7 +1143,7 @@ export function SkillsDashboard({ workspaceId }: { workspaceId: string }) {
         onNextPage={() => setPage((current) => Math.min(maxPage, current + 1))}
         isPaginationLoading={isLoading}
       />
-      {bulk.controls}
+      {bulk.dialog}
       <div className="min-h-0 flex-1 overflow-auto">
         {isLoading ? (
           <div className="flex h-full items-center justify-center">
@@ -1174,17 +1176,28 @@ export function SkillsDashboard({ workspaceId }: { workspaceId: string }) {
             </Empty>
           </div>
         ) : (
-          <div role="table" aria-label="Skills" style={{ minWidth }}>
+          <div role="table" aria-label="Skills">
             <div
               role="row"
               className="sticky top-0 z-10 grid h-9 items-center gap-x-3 border-b bg-background px-3 text-xs font-medium text-muted-foreground"
               style={{ gridTemplateColumns }}
             >
-              <div role="columnheader">Name</div>
-              <div role="columnheader">Status</div>
+              {bulk.toolbar && (
+                <div role="columnheader" aria-label="Selection" />
+              )}
+              <div role="columnheader" className="truncate">
+                Name
+              </div>
+              <div role="columnheader" className="truncate">
+                Status
+              </div>
               {organizationEnabled ? <div role="columnheader">Tags</div> : null}
-              <div role="columnheader">Created</div>
-              <div role="columnheader">Updated</div>
+              <div role="columnheader" className="truncate">
+                Created
+              </div>
+              <div role="columnheader" className="truncate">
+                Updated
+              </div>
               {readinessEnabled && (
                 <div role="columnheader" aria-label="Readiness" />
               )}
@@ -1194,11 +1207,10 @@ export function SkillsDashboard({ workspaceId }: { workspaceId: string }) {
               <SkillCatalogRow
                 key={`${item.type}-${item.id}`}
                 item={item}
-                selection={
-                  item.type === "skill"
-                    ? bulk.rowCheckbox(item.id, item.name)
-                    : undefined
-                }
+                selection={bulk.rowCheckbox(
+                  item.type === "skill" ? item.id : null,
+                  item.name
+                )}
                 onOpenSkill={handleOpenSkill}
                 onOpenFolder={handleOpenFolder}
                 setSelectedItem={setSelectedItem}

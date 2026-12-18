@@ -101,7 +101,7 @@ export function RowMenuButton({
         variant="ghost"
         type="button"
         size="icon"
-        className={cn("size-7 p-0", className)}
+        className={cn("size-7 shrink-0 p-0", className)}
         onClick={(event) => event.stopPropagation()}
         aria-label={label}
       >

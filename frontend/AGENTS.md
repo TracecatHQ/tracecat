@@ -102,8 +102,10 @@ closest existing page and copy its pattern; do not invent a page-specific one.
   (`Org > Workspace > Page > Subpage`, chevron separators, small muted text)
   and page-level actions such as create, sync or backfill on the right. Do not
   add a second title, description or header bar under it.
-- The first breadcrumb, the search icon in the toolbar, and the first table
-  column start at the same x-offset.
+- Align the breadcrumb, search icon, and the first slot in the table header
+  and rows. When rows have checkboxes, put select-all at the same x-offset,
+  before View/Filter in the existing filter toolbar, like Cases. Put counts
+  and bulk actions in existing toolbars; never add a separate band for them.
 - List and table pages use `TablePage`, `PageToolbar` and `PageFilterBar`
   (`components/page-toolbar.tsx`): search on the left; counts, then
   pagination, with the page-size limit as the rightmost control; filters in
@@ -116,8 +118,9 @@ closest existing page and copy its pattern; do not invent a page-specific one.
   column band.
 - Rows that open something are real links (new tab on middle- or Cmd-click).
   Every actionable row has both a trailing `...` menu and a right-click menu
-  with the same items (`components/ui/row-menu.tsx`). Bulk actions go through
-  `BulkActionsPalette`.
+  with the same items (`components/ui/row-menu.tsx`). Keep the ellipsis on
+  the same line at the right edge; make it non-shrinking and truncate row
+  content instead of wrapping. Bulk actions go through `BulkActionsPalette`.
 - Non-table settings pages use the flat settings layout below: no nested
   cards, grid containers, callouts or intro description under the title.
 - Buttons in headers and toolbars are compact (`size="sm"`, usually

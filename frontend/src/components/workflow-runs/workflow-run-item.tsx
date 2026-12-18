@@ -3,7 +3,6 @@
 import { DotsHorizontalIcon } from "@radix-ui/react-icons"
 import { format, formatDistanceToNow } from "date-fns"
 import {
-  Check,
   CircleCheck,
   CircleDot,
   CircleHelpIcon,
@@ -19,6 +18,7 @@ import type {
   WorkflowRunReadMinimal,
 } from "@/client"
 import { WorkflowExecutionStatusIcon } from "@/components/executions/nav"
+import { ListSelectionCheckbox } from "@/components/page-toolbar"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -171,29 +171,16 @@ export function WorkflowRunItem({
           }
         }}
       >
-        <button
-          type="button"
-          className="flex h-7 w-7 shrink-0 items-center justify-center"
-          onClick={(event) => {
-            event.stopPropagation()
-            onCheckedChange(!checked)
-          }}
-          role="checkbox"
-          aria-checked={checked}
+        <ListSelectionCheckbox
+          className={cn(
+            !checked &&
+              "opacity-0 group-hover/item:opacity-100 focus-visible:opacity-100"
+          )}
+          onClick={(event) => event.stopPropagation()}
+          checked={checked}
+          onCheckedChange={(next) => onCheckedChange(next === true)}
           aria-label={`Select run ${run.id}`}
-        >
-          <span
-            className={cn(
-              "flex size-4 shrink-0 items-center justify-center rounded-sm border transition-colors",
-              !checked && "opacity-0 group-hover/item:opacity-100",
-              checked
-                ? "border-primary bg-primary text-primary-foreground"
-                : "border-muted-foreground/40 bg-transparent"
-            )}
-          >
-            {checked && <Check className="size-3" aria-hidden />}
-          </span>
-        </button>
+        />
 
         <div className="flex min-w-0 flex-1 items-center gap-3">
           <div className="flex min-w-0 flex-1 items-center gap-2">
@@ -230,7 +217,7 @@ export function WorkflowRunItem({
             )}
           </div>
 
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="flex min-w-0 shrink items-center gap-1 overflow-hidden">
             {columns.includes("trigger") && (
               <Badge
                 variant="secondary"
@@ -295,7 +282,7 @@ export function WorkflowRunItem({
           <DropdownMenuTrigger asChild>
             <Button
               variant="ghost"
-              className="size-7 p-0 text-muted-foreground opacity-0 transition-opacity group-hover/item:opacity-100 data-[state=open]:opacity-100"
+              className="size-7 shrink-0 p-0 text-muted-foreground opacity-0 transition-opacity group-hover/item:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
               onClick={(event) => event.stopPropagation()}
             >
               <span className="sr-only">Open run actions</span>

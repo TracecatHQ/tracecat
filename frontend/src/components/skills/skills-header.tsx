@@ -24,7 +24,11 @@ import {
   ListSortSelect,
   type ListSortValue,
 } from "@/components/list-sort-select"
-import { PageFilterBar, PageToolbar } from "@/components/page-toolbar"
+import {
+  PageFilterBar,
+  type PageFilterBarProps,
+  PageToolbar,
+} from "@/components/page-toolbar"
 import type { SkillAgentFilter } from "@/components/skills/use-skill-agent-filter"
 
 export type SkillsSortField = "updated_at" | "created_at" | "name"
@@ -51,6 +55,7 @@ function isDefaultSort(value: SkillsSortValue): boolean {
 }
 
 interface SkillsHeaderProps {
+  selection?: PageFilterBarProps["selection"]
   searchQuery: string
   onSearchChange: (query: string) => void
   sortBy: SkillsSortValue
@@ -76,6 +81,7 @@ interface SkillsHeaderProps {
  * limit.
  */
 export function SkillsHeader({
+  selection,
   searchQuery,
   onSearchChange,
   sortBy,
@@ -148,6 +154,7 @@ export function SkillsHeader({
       </PageToolbar>
 
       <PageFilterBar
+        selection={selection}
         className="flex-nowrap items-start"
         trailing={
           <>

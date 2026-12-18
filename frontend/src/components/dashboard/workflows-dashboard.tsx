@@ -755,10 +755,11 @@ function WorkflowsListRow({
       <RowMenuTarget onOpenChange={setIsContextMenuOpen}>
         <div
           className={cn(
-            "group/item flex items-center gap-2 px-4 py-2 transition-colors hover:bg-muted/50",
+            "group/item flex items-center gap-2 px-3 py-2 transition-colors hover:bg-muted/50",
             isContextMenuOpen && "bg-muted/70"
           )}
         >
+          {selection}
           <button
             type="button"
             onClick={() => onOpenFolder(item.path)}
@@ -801,7 +802,7 @@ function WorkflowsListRow({
     >
       <div
         className={cn(
-          "group/item group/row flex items-center gap-2 px-4 py-2 transition-colors hover:bg-muted/50",
+          "group/item group/row flex items-center gap-2 px-3 py-2 transition-colors hover:bg-muted/50",
           isContextMenuOpen && "bg-muted/70"
         )}
       >
@@ -1296,6 +1297,7 @@ export function WorkflowsDashboard() {
       <TooltipProvider>
         <div className="flex size-full flex-col overflow-hidden">
           <WorkflowsHeader
+            selection={bulk.toolbar}
             searchQuery={searchQuery}
             onSearchChange={setSearchQuery}
             view={view}
@@ -1323,7 +1325,7 @@ export function WorkflowsDashboard() {
             isPaginationLoading={isLoading}
           />
 
-          {bulk.controls}
+          {bulk.dialog}
           <div className="min-h-0 flex-1 overflow-auto">
             {isLoading ? (
               <div className="flex h-full items-center justify-center">
@@ -1359,11 +1361,10 @@ export function WorkflowsDashboard() {
                   <WorkflowsListRow
                     key={`${item.type}-${item.id}`}
                     item={item}
-                    selection={
-                      item.type === "workflow"
-                        ? bulk.rowCheckbox(item.id, item.title)
-                        : undefined
-                    }
+                    selection={bulk.rowCheckbox(
+                      item.type === "workflow" ? item.id : null,
+                      getItemName(item)
+                    )}
                     contentPack={readinessContentPack}
                     availableTags={tags}
                     areTagsLoading={tagsIsLoading}

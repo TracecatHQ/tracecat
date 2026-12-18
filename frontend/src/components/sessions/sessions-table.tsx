@@ -146,17 +146,16 @@ function gridStyle(
   showSelection = false
 ) {
   const tracks = [
-    ...(showSelection ? ["1rem"] : []),
-    "1.25rem",
+    ...(showSelection ? ["1.75rem", "1.25rem"] : ["1.75rem"]),
     "minmax(12rem,1fr)",
     ...columns.map((column) => `${COLUMN_WIDTH_REM[column]}rem`),
     ...(showActions ? ["2rem"] : []),
   ]
   const minWidthRem =
-    13.25 +
+    15.25 +
     columns.reduce((sum, column) => sum + COLUMN_WIDTH_REM[column], 0) +
     (showActions ? 2 : 0) +
-    (showSelection ? 1 : 0) +
+    (showSelection ? 1.25 : 0) +
     (tracks.length - 1) * 0.5
   return {
     gridTemplateColumns: tracks.join(" "),
@@ -521,13 +520,15 @@ function SessionRow({
         data-status={session.statusGroup}
         style={gridStyle(columns, showActions, showSelection)}
         className={cn(
-          "group/row grid cursor-pointer items-center gap-2 border-b border-border/50 py-2 pl-4 pr-3 transition-colors",
+          "group/row grid cursor-pointer items-center gap-2 border-b border-border/50 py-2 pl-3 pr-3 transition-colors",
           "hover:bg-muted/50",
           isSelected && "bg-muted hover:bg-muted"
         )}
       >
         {showSelection && <div>{selection}</div>}
-        <SessionStatusIcon status={session.statusGroup} />
+        <div className="flex justify-center">
+          <SessionStatusIcon status={session.statusGroup} />
+        </div>
         <div className="flex min-w-0 items-center gap-2">
           <span className="truncate text-xs">{getDisplayName(session)}</span>
           {session.channelThread ? (
@@ -603,7 +604,7 @@ export function SessionsTable({
     <div className="flex h-full flex-col overflow-x-auto">
       <div
         style={style}
-        className="grid h-9 shrink-0 items-center gap-2 border-b pl-4 pr-3"
+        className="grid h-9 shrink-0 items-center gap-2 border-b pl-3 pr-3"
       >
         {renderSelection && <span />}
         <span>

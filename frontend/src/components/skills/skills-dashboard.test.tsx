@@ -286,6 +286,15 @@ describe("SkillsDashboard entitlement split", () => {
       ).getAllByRole("row")
       expect(header.lastElementChild).toHaveAccessibleName("Actions")
       expect(header.style.gridTemplateColumns).toMatch(/ 1\.75rem$/)
+      expect(header.firstElementChild).toHaveAccessibleName("Selection")
+      const selectAll = screen.getByRole("checkbox", {
+        name: "Select all visible skills",
+      })
+      expect(selectAll.closest("fieldset")).toBeNull()
+      expect(selectAll.parentElement?.nextElementSibling).toHaveRole("group")
+      fireEvent.click(selectAll)
+      expect(within(rows[1]).getByRole("checkbox")).toBeChecked()
+      expect(within(rows[0]).queryByRole("checkbox")).not.toBeInTheDocument()
       expect(rows).toHaveLength(2)
       for (const row of rows) {
         expect(row.style.gridTemplateColumns).toBe(
@@ -293,7 +302,7 @@ describe("SkillsDashboard entitlement split", () => {
         )
         expect(
           within(row).getByRole("button", { name: /Example skill|Shared/ })
-        ).toHaveClass(readinessEnabled ? "col-[1/-3]" : "col-[1/-2]")
+        ).toHaveClass(readinessEnabled ? "col-[2/-3]" : "col-[2/-2]")
         expect(row.lastElementChild).toBe(
           within(row).getByRole("button", { name: "Open menu" })
         )

@@ -94,7 +94,11 @@ import {
 import { CenteredSpinner, Spinner } from "@/components/loading/spinner"
 import { ManagedResourceStatus } from "@/components/managed/managed-resource-status"
 import { BuiltinReadinessBadge } from "@/components/onboarding/builtin-readiness-badge"
-import { PageFilterBar, PageToolbar } from "@/components/page-toolbar"
+import {
+  PageFilterBar,
+  type PageFilterBarProps,
+  PageToolbar,
+} from "@/components/page-toolbar"
 import { RowTimestamps } from "@/components/timestamps"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -1766,6 +1770,7 @@ function AgentCatalogRow({
             isContextMenuOpen && "bg-muted/70"
           )}
         >
+          {selection}
           <button
             type="button"
             onClick={() => onOpenFolder(item.path)}
@@ -1925,6 +1930,7 @@ const SORT_FIELD_OPTIONS: Array<ListSortFieldOption<AgentsSortField>> = [
 ]
 
 function AgentsCatalogHeader({
+  selection,
   searchQuery,
   onSearchChange,
   sortBy,
@@ -1941,6 +1947,7 @@ function AgentsCatalogHeader({
   workflowOptions,
   workflowEmptyMessage,
 }: {
+  selection?: PageFilterBarProps["selection"]
   filters: AgentCatalogFilters
   onFiltersChange: (filters: AgentCatalogFilters) => void
   mcpOptions: FilterOption[]
@@ -2034,6 +2041,7 @@ function AgentsCatalogHeader({
       </PageToolbar>
 
       <PageFilterBar
+        selection={selection}
         className="flex-nowrap items-start"
         trailing={
           <>
@@ -2450,6 +2458,7 @@ export function AgentsDashboard() {
     <TooltipProvider>
       <div className="flex size-full flex-col overflow-hidden">
         <AgentsCatalogHeader
+          selection={bulk.toolbar}
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
           sortBy={sortBy}
@@ -2467,7 +2476,7 @@ export function AgentsDashboard() {
           workflowEmptyMessage={workflowEmptyMessage}
         />
 
-        {bulk.controls}
+        {bulk.dialog}
         <div className="min-h-0 flex-1 overflow-auto">
           {isLoading ? (
             <div className="flex h-full items-center justify-center">
@@ -2503,11 +2512,10 @@ export function AgentsDashboard() {
                 <AgentCatalogRow
                   key={`${item.type}-${item.id}`}
                   item={item}
-                  selection={
-                    item.type === "preset"
-                      ? bulk.rowCheckbox(item.id, item.name)
-                      : undefined
-                  }
+                  selection={bulk.rowCheckbox(
+                    item.type === "preset" ? item.id : null,
+                    item.name
+                  )}
                   mcpBySlug={mcpBySlug}
                   workflows={workflowsByPreset.get(item.id) ?? NO_WORKFLOWS}
                   slackPlacements={

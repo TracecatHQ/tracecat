@@ -3,14 +3,16 @@ import userEvent from "@testing-library/user-event"
 import { useBulkDeleteSelection } from "@/hooks/use-bulk-delete-selection"
 
 function List({ remove }: { remove: (id: string) => Promise<void> }) {
-  const { controls, rowCheckbox } = useBulkDeleteSelection({
+  const { toolbar, dialog, rowCheckbox } = useBulkDeleteSelection({
     noun: "workflow",
     eligibleIds: ["first", "second"],
     remove,
   })
   return (
     <>
-      {controls}
+      {toolbar?.selectAll}
+      {toolbar?.actions}
+      {dialog}
       {rowCheckbox("first", "First")}
       {rowCheckbox("second", "Second")}
       {rowCheckbox("managed", "Managed")}

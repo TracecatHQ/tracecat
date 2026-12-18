@@ -1,4 +1,5 @@
-import type { ReactNode } from "react"
+import type { ComponentProps, ReactNode } from "react"
+import { Checkbox } from "@/components/ui/checkbox"
 import { cn } from "@/lib/utils"
 
 /** Props for {@link PageToolbar}. */
@@ -40,6 +41,7 @@ export function PageToolbar({
 /** Props for {@link PageFilterBar}. */
 export interface PageFilterBarProps {
   children: ReactNode
+  selection?: { selectAll: ReactNode; actions?: ReactNode }
   /** Right-aligned controls such as sort or a page-size select. */
   trailing?: ReactNode
   className?: string
@@ -51,6 +53,7 @@ export interface PageFilterBarProps {
  */
 export function PageFilterBar({
   children,
+  selection,
   trailing,
   className,
 }: PageFilterBarProps) {
@@ -61,11 +64,24 @@ export function PageFilterBar({
         className
       )}
     >
+      {selection?.selectAll}
       {children}
-      {trailing ? (
-        <div className="ml-auto flex items-center gap-1.5">{trailing}</div>
+      {selection?.actions || trailing ? (
+        <div className="ml-auto flex shrink-0 items-center gap-1.5">
+          {selection?.actions}
+          {trailing}
+        </div>
       ) : null}
     </div>
+  )
+}
+
+/** Aligns a list checkbox with the search icon and leaves room for row content. */
+export function ListSelectionCheckbox(props: ComponentProps<typeof Checkbox>) {
+  return (
+    <span className="flex h-6 w-7 shrink-0 items-center justify-center">
+      {props?.["aria-label"] && <Checkbox {...props} />}
+    </span>
   )
 }
 

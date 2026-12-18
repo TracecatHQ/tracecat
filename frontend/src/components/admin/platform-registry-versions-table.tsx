@@ -14,7 +14,6 @@ import {
   DataTableColumnHeader,
   type DataTableToolbarProps,
 } from "@/components/data-table"
-import { HeaderActionsPortal } from "@/components/nav/header-actions-slot"
 import { Badge } from "@/components/ui/badge"
 import { Checkbox } from "@/components/ui/checkbox"
 import {
@@ -166,34 +165,35 @@ export function PlatformRegistryVersionsTable() {
 
   const toolbarProps: DataTableToolbarProps<RegistryVersionRead> = {
     ...defaultToolbarProps,
+    selectAllLabel: "Select visible versions",
     actions:
       selectedVersions.length > 0 ? (
-        <span className="whitespace-nowrap text-xs text-muted-foreground">
-          {selectedVersions.length} selected, {selectedMissingCount} missing
-          artifacts
-        </span>
+        <>
+          <span className="whitespace-nowrap text-xs text-muted-foreground">
+            {selectedVersions.length} selected, {selectedMissingCount} missing
+            artifacts
+          </span>
+          <BulkActionsPalette
+            count={selectedVersions.length}
+            clear={() => {
+              setSelectedVersions([])
+              setClearSelectionTrigger((value) => value + 1)
+            }}
+            busy={backfillArtifactsPending}
+            actions={[
+              {
+                label: "Backfill artifacts",
+                run: () => setConfirmBackfillOpen(true),
+              },
+            ]}
+          />
+        </>
       ) : undefined,
   }
 
   return (
     <div>
       <PlatformRegistryBreakGlassNotice customRegistryHref="/organization/settings/custom-registry/versions" />
-      <HeaderActionsPortal>
-        <BulkActionsPalette
-          count={selectedVersions.length}
-          clear={() => {
-            setSelectedVersions([])
-            setClearSelectionTrigger((value) => value + 1)
-          }}
-          busy={backfillArtifactsPending}
-          actions={[
-            {
-              label: "Backfill artifacts",
-              run: () => setConfirmBackfillOpen(true),
-            },
-          ]}
-        />
-      </HeaderActionsPortal>
       <DataTable
         data={versions ?? []}
         getRowId={(version) => version.id}
@@ -201,21 +201,6 @@ export function PlatformRegistryVersionsTable() {
         columns={[
           {
             id: "select",
-            header: ({ table }) => (
-              <Checkbox
-                aria-label="Select visible versions"
-                checked={
-                  table.getIsAllPageRowsSelected()
-                    ? true
-                    : table.getIsSomePageRowsSelected()
-                      ? "indeterminate"
-                      : false
-                }
-                onCheckedChange={(value) =>
-                  table.toggleAllPageRowsSelected(!!value)
-                }
-              />
-            ),
             cell: ({ row }) => (
               <Checkbox
                 aria-label={`Select version ${row.original.version}`}

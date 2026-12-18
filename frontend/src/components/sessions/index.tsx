@@ -143,7 +143,7 @@ export function SessionsLayout({
         onSelect={setSelectedId}
         onDelete={canDeleteApproval ? handleDeleteItem : undefined}
         renderSelection={
-          canDeleteApproval
+          bulk.toolbar
             ? (session) => bulk.rowCheckbox(session.id, `session ${session.id}`)
             : undefined
         }
@@ -154,6 +154,7 @@ export function SessionsLayout({
   return (
     <div className="flex size-full flex-col">
       <SessionsHeader
+        selection={bulk.toolbar}
         filters={filters}
         onFiltersChange={onFiltersChange}
         orderBy={orderBy}
@@ -174,7 +175,7 @@ export function SessionsLayout({
         viewPanel={viewPanel}
         viewActions={viewActions}
       />
-      {bulk.controls}
+      {bulk.dialog}
       <div className="min-h-0 flex-1">{content}</div>
     </div>
   )
