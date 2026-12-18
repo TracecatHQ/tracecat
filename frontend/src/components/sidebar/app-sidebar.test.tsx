@@ -66,10 +66,14 @@ jest.mock("@/components/onboarding/setup-tracecat-dialog", () => ({
 }))
 let pinnedSessionViews: { id: string; name: string }[] = []
 jest.mock("@/hooks/use-saved-views", () => ({
+  ALL_SAVED_VIEWS_PARAM: "all",
   SAVED_VIEW_PARAM: "view",
   useSavedViews: (resource: string) => ({
     pinned: resource === "sessions" ? pinnedSessionViews : [],
   }),
+}))
+jest.mock("@/hooks/use-workspace", () => ({
+  useWorkspaceDetails: () => ({ workspace: undefined }),
 }))
 jest.mock("@/providers/workspace-id", () => ({
   useWorkspaceId: () => "workspace-1",
