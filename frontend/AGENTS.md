@@ -88,6 +88,64 @@ pre-commit (`biome-check`) and CI (`lint-frontend.yml`).
   cleanly to align with their parent label instead of adding tree-connector
   borders.
 
+## App shell and page patterns
+
+Every page reuses one of a few known layouts. Before building a page, find the
+closest existing page and copy its pattern; do not invent a page-specific one.
+
+- Navigation: the icon rail (tooltips, no labels) picks a section; the
+  secondary panel lists its sub-pages under small muted group labels. Put
+  sub-pages in the panel, not as tabs in the page header, and nest a related
+  feature under its parent group instead of adding a rail item. Use flat
+  groups under subheaders, not indented trees.
+- One header per page: the top controls header holds the breadcrumbs
+  (`Org > Workspace > Page > Subpage`, chevron separators, small muted text)
+  and page-level actions such as create, sync or backfill on the right. Do not
+  add a second title, description or header bar under it.
+- The first breadcrumb, the search icon in the toolbar, and the first table
+  column start at the same x-offset.
+- List and table pages use `TablePage`, `PageToolbar` and `PageFilterBar`
+  (`components/page-toolbar.tsx`): search on the left; counts, then
+  pagination, with the page-size limit as the rightmost control; filters in
+  the Cases style (`+` to add, is / is not) in the band below; a text "Reset"
+  button, not "Clear" or an icon. No pagination footer. Leave out limit and
+  pagination when a list is always small, and leave out a filter that does not
+  fit compactly.
+- Members, roles and other identity lists follow the MCP access accordion
+  pattern: one row per item with badges and counts, details on expand, no
+  column band.
+- Rows that open something are real links (new tab on middle- or Cmd-click).
+  Every actionable row has both a trailing `...` menu and a right-click menu
+  with the same items (`components/ui/row-menu.tsx`). Bulk actions go through
+  `BulkActionsPalette`.
+- Non-table settings pages use the flat settings layout below: no nested
+  cards, grid containers, callouts or intro description under the title.
+- Buttons in headers and toolbars are compact (`size="sm"`, usually
+  `variant="outline"`); do not use large primary buttons.
+- Use a dialog for single-item create or edit forms; keep drawers for browsing
+  rich details.
+- Persist user-toggled view state (accordions, panel widths) across navigation
+  to a detail page and back.
+
+## Empty, blocked and feedback states
+
+- Empty lists use `ListEmptyState`; plan-gated pages use
+  `EntitlementRequiredEmptyState`. Both center horizontally and vertically in
+  the full page height. Do not hand-roll another empty or upgrade state.
+- Every empty state has a title and exactly one short sentence of subtext.
+- Product copy never mentions env vars, feature flags, deployment settings or
+  other operator-only configuration. Admin setup belongs in docs.
+- Hide navigation and data a user lacks permission for (settings groups,
+  sensitive member fields such as MFA status) instead of showing them
+  disabled. Gate in the API response too, not only in the UI.
+- A blocked action is blocked before the request is sent; show a toast as the
+  feedback. Never warn and then save anyway, and do not use a permanent
+  callout for it. Do not toast expected states.
+- Each setting lives at exactly one scope (workspace, organization or
+  platform); do not duplicate it at another scope.
+- Show an object's attributes on that object's own page, not as a duplicate
+  list on a related page.
+
 ## Input and focus consistency
 
 - Interactive inputs should use the standard inset focus ring:
