@@ -247,6 +247,9 @@ describe("AgentsDashboard entitlement split", () => {
         ],
         mcp_slugs: ["runreveal"],
       })
+      expect(
+        screen.getByText(PRESET.name).closest('[class~="group/item"]')
+      ).toHaveClass("pr-4")
       const sources = within(screen.getByTestId("tool-sources"))
       const slack = sources.getByRole("img", {
         name: "tools.slack, tools.slack_sdk, tools.slack_blocks",

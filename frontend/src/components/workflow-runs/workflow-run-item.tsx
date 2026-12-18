@@ -56,7 +56,9 @@ const RUN_TABLE_COLUMNS = [
   { id: "close_time", label: "Ended", width: 8 },
 ] as const
 
-const RUN_GRID_CLASS = "grid items-center gap-2 pl-[18px] pr-3"
+const RUN_GRID_CLASS = "grid items-center gap-2 pl-[18px] pr-4"
+const RUN_HEADER_FIRST_COLUMN_CLASS = "pl-[30px]"
+const RUN_ROW_FIRST_COLUMN_CLASS = "pl-7"
 const WORKFLOW_MIN_WIDTH_REM = 15.25
 const ACTIONS_WIDTH_REM = 2
 const HORIZONTAL_PADDING_REM = 1.875
@@ -100,7 +102,7 @@ export function WorkflowRunsColumnHeader({
         "sticky top-0 z-20 h-9 border-b bg-background text-xs font-medium text-muted-foreground"
       )}
     >
-      <span>Workflow</span>
+      <span className={RUN_HEADER_FIRST_COLUMN_CLASS}>Workflow</span>
       {visibleColumns.map(({ id, label }) => (
         <span key={id}>{label}</span>
       ))}
@@ -259,7 +261,12 @@ export function WorkflowRunItem({
   }
   const rowCells = (
     <>
-      <div className="flex min-w-0 items-center gap-2 pl-7">
+      <div
+        className={cn(
+          "flex min-w-0 items-center gap-2",
+          RUN_ROW_FIRST_COLUMN_CLASS
+        )}
+      >
         <span className="flex size-5 shrink-0 items-center justify-center">
           {statusIcon}
         </span>
@@ -315,7 +322,7 @@ export function WorkflowRunItem({
         <RowMenu>
           <RowMenuButton
             label="Open run actions"
-            className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground opacity-0 transition-opacity group-hover/item:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
+            className="absolute right-4 top-1/2 -translate-y-1/2 text-muted-foreground opacity-0 transition-opacity group-hover/item:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
           />
           <RowMenuContent align="end">
             {workflowPath ? (

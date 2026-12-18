@@ -256,7 +256,7 @@ export function WorkspaceVariablesInventory() {
                         }
                       >
                         <div className="border-b border-border/50">
-                          <div className="flex items-center gap-2 px-3 py-1.5 transition-colors hover:bg-muted/50">
+                          <div className="flex items-center gap-2 px-3 py-1.5 pr-4 transition-colors hover:bg-muted/50">
                             <CollapsibleTrigger asChild>
                               <button
                                 type="button"
@@ -289,7 +289,7 @@ export function WorkspaceVariablesInventory() {
                               {group.items.map((variable) => (
                                 <div
                                   key={variable.id}
-                                  className="px-3 py-1.5 pl-12"
+                                  className="px-3 py-1.5 pl-12 pr-4"
                                 >
                                   <Item
                                     variant="default"

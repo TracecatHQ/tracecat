@@ -4,7 +4,11 @@ import { DotsHorizontalIcon } from "@radix-ui/react-icons"
 import { ChevronRightIcon } from "lucide-react"
 import type { ReactNode } from "react"
 import { ListEmptyState } from "@/components/list-empty-state"
-import { PageFilterBar, PageToolbar } from "@/components/page-toolbar"
+import {
+  PAGE_LIST_ROW_TRAILING_GUTTER_CLASS,
+  PageFilterBar,
+  PageToolbar,
+} from "@/components/page-toolbar"
 import { Button } from "@/components/ui/button"
 import {
   Collapsible,
@@ -61,6 +65,7 @@ export function RbacListItem({
           <div
             className={cn(
               "flex items-center gap-3 px-3 py-2 transition-colors hover:bg-muted/50",
+              PAGE_LIST_ROW_TRAILING_GUTTER_CLASS,
               isExpanded && "bg-muted/30"
             )}
           >
@@ -122,7 +127,7 @@ export function RbacListItem({
             {/* Actions */}
             {actions && (
               <div
-                className="-mr-1 flex-shrink-0"
+                className="flex-shrink-0"
                 onClick={(e) => e.stopPropagation()}
                 onKeyDown={(e) => e.stopPropagation()}
               >
@@ -135,7 +140,7 @@ export function RbacListItem({
         {/* Expanded content */}
         {hasExpandableContent && (
           <CollapsibleContent>
-            <div className="border-t border-border/30 py-3 pl-[52px] pr-3">
+            <div className="border-t border-border/30 py-3 pl-[52px] pr-4">
               {children}
             </div>
           </CollapsibleContent>

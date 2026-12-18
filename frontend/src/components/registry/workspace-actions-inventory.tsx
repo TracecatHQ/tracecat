@@ -52,7 +52,12 @@ import {
   LockedFeatureModal,
 } from "@/components/locked-feature-modal"
 import { AlertNotification } from "@/components/notifications"
-import { PageFilterBar, PageToolbar } from "@/components/page-toolbar"
+import {
+  PAGE_LIST_ROW_GUTTER_CLASS,
+  PAGE_LIST_ROW_TRAILING_GUTTER_CLASS,
+  PageFilterBar,
+  PageToolbar,
+} from "@/components/page-toolbar"
 import { actionTypeToLabel } from "@/components/registry/icons"
 import {
   getCustomRegistryRepository,
@@ -784,7 +789,10 @@ const RegistryGroupHeader = memo(function RegistryGroupHeader({
       data-state={isExpanded ? "open" : "closed"}
       aria-expanded={isExpanded}
       onClick={() => onToggle(group.origin)}
-      className="flex w-full items-center gap-2 px-3 py-1 text-left transition-colors hover:bg-muted/50 [&[data-state=open]_.chevron]:rotate-90"
+      className={cn(
+        "flex w-full items-center gap-2 py-1 pl-3.5 text-left transition-colors hover:bg-muted/50 [&[data-state=open]_.chevron]:rotate-90",
+        PAGE_LIST_ROW_TRAILING_GUTTER_CLASS
+      )}
     >
       <div className="flex h-6 w-6 shrink-0 items-center justify-center">
         <ChevronRight className="chevron size-4 text-muted-foreground transition-transform duration-200" />
@@ -904,7 +912,10 @@ const RegistryActionRow = memo(function RegistryActionRow({
         <Item
           variant="default"
           size="sm"
-          className="w-full flex-nowrap rounded-none border-none px-3 py-1.5 text-left text-muted-foreground"
+          className={cn(
+            "w-full flex-nowrap rounded-none border-none py-1.5 text-left text-muted-foreground",
+            PAGE_LIST_ROW_GUTTER_CLASS
+          )}
         >
           {rowContent}
         </Item>
@@ -917,7 +928,10 @@ const RegistryActionRow = memo(function RegistryActionRow({
       <Item
         variant="default"
         size="sm"
-        className="w-full flex-nowrap rounded-none border-none px-3 py-1.5 text-left"
+        className={cn(
+          "w-full flex-nowrap rounded-none border-none py-1.5 text-left",
+          PAGE_LIST_ROW_GUTTER_CLASS
+        )}
       >
         {rowContent}
       </Item>

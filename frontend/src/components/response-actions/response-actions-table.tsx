@@ -6,6 +6,7 @@ import { ArrowDownIcon, ArrowUpIcon, WorkflowIcon } from "lucide-react"
 import Link from "next/link"
 import type { ResponseActionRead, ResponseActionSortBy } from "@/client"
 import type { ListSortValue } from "@/components/list-sort-select"
+import { PAGE_LIST_SCROLL_ROW_GUTTER_CLASS } from "@/components/page-toolbar"
 import {
   DefendTacticBadges,
   DefendTechniqueBadges,
@@ -118,7 +119,10 @@ export function ResponseActionsTable({
         <div style={{ minWidth: MIN_WIDTH }}>
           <div
             role="row"
-            className="sticky top-0 z-10 grid items-center border-b bg-background px-3 text-xs font-medium text-muted-foreground"
+            className={cn(
+              "sticky top-0 z-10 grid items-center border-b bg-background text-xs font-medium text-muted-foreground",
+              PAGE_LIST_SCROLL_ROW_GUTTER_CLASS
+            )}
             style={{
               gridTemplateColumns: GRID_TEMPLATE_COLUMNS,
               height: HEADER_HEIGHT,
@@ -246,7 +250,10 @@ function ResponseActionTableRow({
       <div
         role="row"
         onClick={() => onEdit(responseAction)}
-        className="grid min-h-11 cursor-pointer items-center border-b border-border/50 px-3 py-2 transition-colors hover:bg-muted/50"
+        className={cn(
+          "grid min-h-11 cursor-pointer items-center border-b border-border/50 py-2 transition-colors hover:bg-muted/50",
+          PAGE_LIST_SCROLL_ROW_GUTTER_CLASS
+        )}
         style={{ gridTemplateColumns: GRID_TEMPLATE_COLUMNS }}
       >
         <div role="gridcell" className="flex min-w-0 items-center gap-2.5 pr-3">

@@ -103,8 +103,6 @@ export function DataTableToolbar<TData>({
   const searchValue = typeof rawSearchValue === "string" ? rawSearchValue : ""
   const hasFields = fields !== undefined && fields.length > 0
   const canDeleteSelection = hasSelection && onDeleteRows !== undefined
-  // The second band only exists when it has filters or bulk selection actions.
-  const showFilterBar = hasFields || canDeleteSelection
   const selectAll = selectAllLabel && table.getRowModel().rows.length > 0 && (
     <ListSelectionCheckbox
       aria-label={selectAllLabel}
@@ -117,6 +115,7 @@ export function DataTableToolbar<TData>({
       }
     />
   )
+  const showFilterBar = hasFields || canDeleteSelection || Boolean(selectAll)
 
   const filterProperties: CaseFilterProperty[] = (fields ?? []).map((field) => {
     const column = table.getColumn(field.column)

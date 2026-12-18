@@ -18,6 +18,7 @@ import { useState } from "react"
 import type { AgentSessionStatusGroup, SessionChannelThread } from "@/client"
 import { SlackChannelBadge } from "@/components/agents/agent-slack-badges"
 import { ListEmptyState } from "@/components/list-empty-state"
+import { PAGE_LIST_ROW_TRAILING_GUTTER_CLASS } from "@/components/page-toolbar"
 import {
   getTriggerKindIcon,
   getTriggerOriginHref,
@@ -146,13 +147,13 @@ function gridStyle(
   showSelection = false
 ) {
   const tracks = [
-    ...(showSelection ? ["1.75rem", "1.25rem"] : ["1.75rem"]),
-    "minmax(12rem,1fr)",
+    ...(showSelection ? ["1.75rem"] : []),
+    `minmax(${showSelection ? 13.75 : 14.25}rem,1fr)`,
     ...columns.map((column) => `${COLUMN_WIDTH_REM[column]}rem`),
     ...(showActions ? ["2rem"] : []),
   ]
   const minWidthRem =
-    15.25 +
+    15.75 +
     columns.reduce((sum, column) => sum + COLUMN_WIDTH_REM[column], 0) +
     (showActions ? 2 : 0) +
     (showSelection ? 1.25 : 0) +
@@ -520,16 +521,22 @@ function SessionRow({
         data-status={session.statusGroup}
         style={gridStyle(columns, showActions, showSelection)}
         className={cn(
-          "group/row grid cursor-pointer items-center gap-2 border-b border-border/50 py-2 pl-3 pr-3 transition-colors",
+          "group/row grid cursor-pointer items-center gap-2 border-b border-border/50 py-2 pl-3 transition-colors",
+          PAGE_LIST_ROW_TRAILING_GUTTER_CLASS,
           "hover:bg-muted/50",
           isSelected && "bg-muted hover:bg-muted"
         )}
       >
         {showSelection && <div>{selection}</div>}
-        <div className="flex justify-center">
-          <SessionStatusIcon status={session.statusGroup} />
-        </div>
         <div className="flex min-w-0 items-center gap-2">
+          <span
+            className={cn(
+              "flex shrink-0 items-center justify-center",
+              showSelection ? "w-5" : "w-7"
+            )}
+          >
+            <SessionStatusIcon status={session.statusGroup} />
+          </span>
           <span className="truncate text-xs">{getDisplayName(session)}</span>
           {session.channelThread ? (
             <ThreadChannelBadge channelThread={session.channelThread} />
@@ -604,13 +611,16 @@ export function SessionsTable({
     <div className="flex h-full flex-col overflow-x-auto">
       <div
         style={style}
-        className="grid h-9 shrink-0 items-center gap-2 border-b pl-3 pr-3"
+        className={cn(
+          "grid h-9 shrink-0 items-center gap-2 border-b pl-3",
+          PAGE_LIST_ROW_TRAILING_GUTTER_CLASS
+        )}
       >
         {renderSelection && <span />}
-        <span>
-          <span className="sr-only">Status</span>
-        </span>
-        <PlainHead label="Title" />
+        <PlainHead
+          label="Title"
+          className={renderSelection ? "pl-0.5" : "pl-1.5"}
+        />
         {columns.map((column) => (
           <PlainHead key={column} label={COLUMN_LABELS[column]} />
         ))}

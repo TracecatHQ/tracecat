@@ -29,7 +29,11 @@ import {
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { ManagedResourceStatus } from "@/components/managed/managed-resource-status"
 import { AlertNotification } from "@/components/notifications"
-import { PageFilterBar, PageToolbar } from "@/components/page-toolbar"
+import {
+  PAGE_LIST_ROW_TRAILING_GUTTER_CLASS,
+  PageFilterBar,
+  PageToolbar,
+} from "@/components/page-toolbar"
 import { TableActions } from "@/components/tables/table-actions"
 import { DeleteTableDialog } from "@/components/tables/table-delete-dialog"
 import {
@@ -68,6 +72,7 @@ import {
   useTableFolders,
 } from "@/hooks/use-table-folders"
 import { useGetTable, useListTables } from "@/lib/hooks"
+import { cn } from "@/lib/utils"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
 type TablesSortField = "name" | "created_at" | "updated_at"
@@ -201,7 +206,12 @@ function TableFolderRow({
   return (
     <div className="border-b border-border/50">
       <RowMenuTarget>
-        <div className="flex items-center gap-3 px-3 py-1.5 transition-colors hover:bg-muted/50">
+        <div
+          className={cn(
+            "flex items-center gap-3 px-3 py-1.5 transition-colors hover:bg-muted/50",
+            PAGE_LIST_ROW_TRAILING_GUTTER_CLASS
+          )}
+        >
           <div className="flex h-7 w-7 shrink-0 items-center justify-center">
             <FolderIcon className="size-4 text-muted-foreground" />
           </div>
@@ -299,7 +309,12 @@ function TableRow({
     <Collapsible open={isExpanded} onOpenChange={onExpandedChange}>
       <div className="border-b border-border/50">
         <RowMenuTarget>
-          <div className="flex items-center gap-3 px-3 py-1.5 transition-colors hover:bg-muted/50">
+          <div
+            className={cn(
+              "flex items-center gap-3 px-3 py-1.5 transition-colors hover:bg-muted/50",
+              PAGE_LIST_ROW_TRAILING_GUTTER_CLASS
+            )}
+          >
             <CollapsibleTrigger asChild>
               <button
                 type="button"

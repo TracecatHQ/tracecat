@@ -56,6 +56,10 @@ import {
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { ManagedResourceStatus } from "@/components/managed/managed-resource-status"
 import { BuiltinReadinessBadgeForPack } from "@/components/onboarding/builtin-readiness-badge"
+import {
+  PAGE_LIST_ROW_GUTTER_CLASS,
+  PAGE_LIST_SELECTION_ROW_GUTTER_CLASS,
+} from "@/components/page-toolbar"
 import { RowTimestamps } from "@/components/timestamps"
 import { Badge } from "@/components/ui/badge"
 import {
@@ -755,7 +759,10 @@ function WorkflowsListRow({
       <RowMenuTarget onOpenChange={setIsContextMenuOpen}>
         <div
           className={cn(
-            "group/item flex items-center gap-2 px-3 py-2 transition-colors hover:bg-muted/50",
+            "group/item flex items-center gap-2 py-2 transition-colors hover:bg-muted/50",
+            selection
+              ? PAGE_LIST_SELECTION_ROW_GUTTER_CLASS
+              : PAGE_LIST_ROW_GUTTER_CLASS,
             isContextMenuOpen && "bg-muted/70"
           )}
         >
@@ -763,7 +770,10 @@ function WorkflowsListRow({
           <button
             type="button"
             onClick={() => onOpenFolder(item.path)}
-            className="flex min-w-0 flex-1 items-center gap-3 bg-transparent p-0 text-left"
+            className={cn(
+              "flex min-w-0 flex-1 items-center gap-3 bg-transparent p-0 text-left",
+              selection && "ml-2"
+            )}
           >
             <FolderIcon className="size-4 shrink-0 text-foreground" />
             <div className="flex min-w-0 flex-1 items-center gap-3">
@@ -802,7 +812,10 @@ function WorkflowsListRow({
     >
       <div
         className={cn(
-          "group/item group/row flex items-center gap-2 px-3 py-2 transition-colors hover:bg-muted/50",
+          "group/item group/row flex items-center gap-2 py-2 transition-colors hover:bg-muted/50",
+          selection
+            ? PAGE_LIST_SELECTION_ROW_GUTTER_CLASS
+            : PAGE_LIST_ROW_GUTTER_CLASS,
           isContextMenuOpen && "bg-muted/70"
         )}
       >
@@ -810,7 +823,10 @@ function WorkflowsListRow({
         <button
           type="button"
           onClick={() => onOpenWorkflow(item.id)}
-          className="flex min-w-0 flex-1 items-center gap-3 bg-transparent p-0 text-left"
+          className={cn(
+            "flex min-w-0 flex-1 items-center gap-3 bg-transparent p-0 text-left",
+            selection && "ml-2"
+          )}
         >
           <WorkflowIcon className="size-4 shrink-0 text-primary" />
           <div className="flex min-w-0 flex-1 items-center gap-3">

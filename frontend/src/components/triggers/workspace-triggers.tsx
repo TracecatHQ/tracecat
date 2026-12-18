@@ -49,6 +49,7 @@ import {
 } from "@/components/list-sort-select"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import {
+  PAGE_LIST_ROW_TRAILING_GUTTER_CLASS,
   PageFilterBar,
   PageToolbar,
   TablePage,
@@ -779,7 +780,12 @@ function TriggerRow({
     `/workspaces/${workspaceId}/triggers/${trigger.id}`
   return (
     <RowMenuTarget>
-      <li className="flex items-center gap-3 border-b border-border/50 px-3 py-1.5 text-xs transition-colors hover:bg-muted/50">
+      <li
+        className={cn(
+          "flex items-center gap-3 border-b border-border/50 px-3 py-1.5 text-xs transition-colors hover:bg-muted/50",
+          PAGE_LIST_ROW_TRAILING_GUTTER_CLASS
+        )}
+      >
         <Link
           href={href}
           className="flex min-w-0 flex-1 items-center gap-3 focus-visible:underline"

@@ -100,6 +100,28 @@ describe("WorkflowRunItem", () => {
     expect(screen.getByRole("link")).toHaveTextContent("Triage alert—Open")
     expect(screen.getByRole("img", { name: "Running" })).toBeInTheDocument()
   })
+
+  it("aligns the first run content after the selection track", () => {
+    renderItem()
+
+    const header = screen.getByText("Workflow")
+    const row = screen.getByRole("link")
+    const checkbox = screen.getByRole("checkbox", {
+      name: `Select run ${RUN.id}`,
+    })
+
+    expect(header).toHaveClass("pl-[30px]")
+    expect(header.parentElement).toHaveClass("pr-4")
+    expect(row.firstElementChild).toHaveClass("pl-7")
+    expect(row).toHaveClass("pr-4")
+    expect(checkbox.closest("div.absolute")).toHaveClass("left-3")
+    expect(
+      screen.getByRole("button", { name: "Open run actions" })
+    ).toHaveClass("right-4")
+    expect(header.parentElement?.style.gridTemplateColumns).toBe(
+      row.style.gridTemplateColumns
+    )
+  })
 })
 
 describe("normalizeRunColumns", () => {

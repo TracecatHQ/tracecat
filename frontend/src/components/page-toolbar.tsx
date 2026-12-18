@@ -2,6 +2,27 @@ import type { ComponentProps, ReactNode } from "react"
 import { Checkbox } from "@/components/ui/checkbox"
 import { cn } from "@/lib/utils"
 
+/** Horizontal padding shared by a list's search and filter bands. */
+export const PAGE_LIST_BAND_GUTTER_CLASS = "pl-3 pr-4"
+
+/** Trailing padding shared by a list's rows and table viewport. */
+export const PAGE_LIST_ROW_TRAILING_GUTTER_CLASS = "pr-4"
+
+/** Horizontal padding shared by rows in full-width list viewports. */
+export const PAGE_LIST_ROW_GUTTER_CLASS = "pl-[18px] pr-4"
+
+/** Horizontal padding shared by selectable rows with a leading checkbox. */
+export const PAGE_LIST_SELECTION_ROW_GUTTER_CLASS = "pl-3 pr-4"
+
+/** Horizontal padding shared by rows in viewports with a vertical scrollbar. */
+export const PAGE_LIST_SCROLL_ROW_GUTTER_CLASS = "pl-[18px] pr-4"
+
+/** First- and last-column padding for shared data-table cells. */
+export const PAGE_TABLE_CELL_GUTTER_CLASS = "first:pl-[18px] last:pr-0"
+
+/** Leading padding for the first data column after a selection checkbox. */
+export const PAGE_TABLE_FIRST_DATA_CELL_GUTTER_CLASS = "pl-[18px]"
+
 /** Props for {@link PageToolbar}. */
 export interface PageToolbarProps {
   /** Left side: a `ListHeaderSearch`, or a muted count when there is no search. */
@@ -23,8 +44,10 @@ export function PageToolbar({
 }: PageToolbarProps) {
   return (
     <header
+      data-page-toolbar
       className={cn(
-        "flex h-10 shrink-0 items-center gap-3 border-b pl-3 pr-4",
+        "flex h-10 shrink-0 items-center gap-3 border-b",
+        PAGE_LIST_BAND_GUTTER_CLASS,
         className
       )}
     >
@@ -57,15 +80,24 @@ export function PageFilterBar({
   trailing,
   className,
 }: PageFilterBarProps) {
+  const hasSelectAll = Boolean(selection?.selectAll)
+
   return (
     <div
+      data-page-filter-bar
       className={cn(
-        "flex shrink-0 flex-wrap items-center gap-2 border-b py-2 pl-3 pr-4",
+        "flex shrink-0 flex-wrap items-center gap-2 border-b py-2",
+        PAGE_LIST_BAND_GUTTER_CLASS,
         className
       )}
     >
       {selection?.selectAll}
-      {children}
+      <div
+        className={cn("group/filter min-w-0 flex-1", !hasSelectAll && "pl-1.5")}
+        data-has-selection={hasSelectAll}
+      >
+        {children}
+      </div>
       {selection?.actions || trailing ? (
         <div className="ml-auto flex shrink-0 items-center gap-1.5">
           {selection?.actions}

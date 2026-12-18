@@ -288,12 +288,19 @@ describe("SkillsDashboard entitlement split", () => {
       const selectAll = screen.getByRole("checkbox", {
         name: "Select all visible skills",
       })
+      expect(screen.getByRole("combobox", { name: "View" })).toHaveClass(
+        "group-data-[has-selection=true]/filter:pl-0"
+      )
       expect(selectAll.closest("fieldset")).toBeNull()
-      expect(selectAll.parentElement?.nextElementSibling).toHaveRole("group")
+      expect(selectAll.parentElement?.nextElementSibling).toHaveAttribute(
+        "data-has-selection",
+        "true"
+      )
       fireEvent.click(selectAll)
       expect(within(rows[1]).getByRole("checkbox")).toBeChecked()
       expect(within(rows[0]).queryByRole("checkbox")).not.toBeInTheDocument()
       expect(rows).toHaveLength(2)
+      expect(rows[1]).toHaveClass("pr-4")
       expect(
         within(rows[0]).getByRole("link", { name: /Shared/ })
       ).toHaveAttribute(

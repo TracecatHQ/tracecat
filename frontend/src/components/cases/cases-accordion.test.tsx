@@ -52,6 +52,14 @@ function renderedGroups(container: HTMLElement): string[] {
 }
 
 describe("CasesAccordion", () => {
+  it("aligns status-group counts with the trailing list gutter", () => {
+    renderAccordion({ stageCounts: STAGE_COUNTS })
+
+    const group = screen.getByRole("button", { name: /^New\b/i })
+    expect(group).toHaveClass("pr-4")
+    expect(group.querySelector(".ml-auto")).not.toBeNull()
+  })
+
   it("remembers opened and closed groups across remounts per workspace", () => {
     const props = { workspaceId: "test-persistence" }
     const group = () => screen.getByRole("button", { name: /^New\b/i })

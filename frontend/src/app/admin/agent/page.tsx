@@ -167,7 +167,7 @@ export default function AdminAgentPage() {
             <AccordionItem
               key={section.provider}
               value={section.provider}
-              className="px-3"
+              className="px-4"
             >
               <AccordionTrigger className="py-2.5 hover:no-underline">
                 <div className="flex min-w-0 items-center gap-3 text-left">

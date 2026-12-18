@@ -35,7 +35,11 @@ import { AlertNotification } from "@/components/notifications"
 import { useSetupTracecat } from "@/components/onboarding/setup-tracecat-dialog"
 import { builtinSecretGap } from "@/components/onboarding/setup-tracecat-model"
 import { providerForSource } from "@/components/organization/secret-store-providers"
-import { PageFilterBar, PageToolbar } from "@/components/page-toolbar"
+import {
+  PAGE_LIST_ROW_TRAILING_GUTTER_CLASS,
+  PageFilterBar,
+  PageToolbar,
+} from "@/components/page-toolbar"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -470,6 +474,7 @@ export function WorkspaceCredentialsInventory({
                           <div
                             className={cn(
                               "flex items-center gap-2 px-3 py-1.5 transition-colors",
+                              PAGE_LIST_ROW_TRAILING_GUTTER_CLASS,
                               isExpandable && "hover:bg-muted/50"
                             )}
                           >
@@ -593,7 +598,7 @@ export function WorkspaceCredentialsInventory({
                                     <Item
                                       variant="default"
                                       size="sm"
-                                      className="w-full flex-nowrap rounded-none border-none px-3 py-1.5 pl-12 text-left"
+                                      className="w-full flex-nowrap rounded-none border-none px-3 py-1.5 pl-12 pr-4 text-left"
                                     >
                                       <ItemMedia className="translate-y-0 self-center">
                                         {provider ? (

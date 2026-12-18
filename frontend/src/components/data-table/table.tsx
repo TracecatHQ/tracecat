@@ -36,6 +36,11 @@ import {
   ListEmptyState,
   splitEmptyMessage,
 } from "@/components/list-empty-state"
+import {
+  PAGE_LIST_ROW_TRAILING_GUTTER_CLASS,
+  PAGE_TABLE_CELL_GUTTER_CLASS,
+  PAGE_TABLE_FIRST_DATA_CELL_GUTTER_CLASS,
+} from "@/components/page-toolbar"
 import { RowMenuTarget } from "@/components/ui/row-menu"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
@@ -244,7 +249,12 @@ export function DataTable<TData, TValue>({
             serverSidePagination={serverSidePagination}
           />
         )}
-        <div className="w-full border-b border-border/50">
+        <div
+          className={cn(
+            "w-full border-b border-border/50",
+            PAGE_LIST_ROW_TRAILING_GUTTER_CLASS
+          )}
+        >
           <Table>
             <TableHeader>
               {table.getHeaderGroups().map((headerGroup) => (
@@ -252,8 +262,11 @@ export function DataTable<TData, TValue>({
                   key={headerGroup.id}
                   className="h-9 hover:bg-transparent"
                 >
-                  {headerGroup.headers.map((header) => {
+                  {headerGroup.headers.map((header, headerIndex) => {
                     const columnMeta = header.column.columnDef.meta
+                    const isFirstDataColumnAfterSelection =
+                      headerIndex === 1 &&
+                      headerGroup.headers[0]?.column.id === "select"
 
                     return (
                       <AuxClickMenu
@@ -264,7 +277,10 @@ export function DataTable<TData, TValue>({
                         <TableHead
                           colSpan={header.colSpan}
                           className={cn(
-                            "h-9 px-3 text-xs first:pl-[18px]",
+                            "h-9 px-3 text-xs",
+                            PAGE_TABLE_CELL_GUTTER_CLASS,
+                            isFirstDataColumnAfterSelection &&
+                              PAGE_TABLE_FIRST_DATA_CELL_GUTTER_CLASS,
                             header.column.id?.toString().toLowerCase() ===
                               "actions" && "text-right",
                             columnMeta?.headerClassName
@@ -404,9 +420,15 @@ function TableContents<TData>({
                 const columnId = cell.column.id?.toString().toLowerCase()
                 const isActionsCol = columnId === "actions"
                 const isSelectCol = columnId === "select"
+                const isFirstDataCellAfterSelection =
+                  cellIndex === 1 &&
+                  row.getVisibleCells()[0]?.column.id === "select"
                 const columnMeta = cell.column.columnDef.meta
                 const cellClassName = cn(
-                  "px-3 py-2 first:pl-[18px]",
+                  "px-3 py-2",
+                  PAGE_TABLE_CELL_GUTTER_CLASS,
+                  isFirstDataCellAfterSelection &&
+                    PAGE_TABLE_FIRST_DATA_CELL_GUTTER_CLASS,
                   columnMeta?.cellClassName
                 )
 

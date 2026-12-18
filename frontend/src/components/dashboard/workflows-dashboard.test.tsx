@@ -179,6 +179,17 @@ describe("WorkflowsDashboard built-in readiness", () => {
     ).toBeVisible()
   })
 
+  it("aligns workflow rows to the shared list gutter", () => {
+    mockSearchParams.current = new URLSearchParams("view=list")
+    renderDashboard()
+
+    const workflow = screen.getByText("Okta inventory")
+    const row = workflow.closest('[class~="group/item"]')
+
+    expect(row).toHaveClass("pl-3", "pr-4", "gap-2")
+    expect(workflow.closest("button")).toHaveClass("ml-2")
+  })
+
   it.each([
     ["folder", ""],
     ["list", "view=list"],

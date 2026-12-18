@@ -95,6 +95,7 @@ import { CenteredSpinner, Spinner } from "@/components/loading/spinner"
 import { ManagedResourceStatus } from "@/components/managed/managed-resource-status"
 import { BuiltinReadinessBadge } from "@/components/onboarding/builtin-readiness-badge"
 import {
+  PAGE_LIST_ROW_TRAILING_GUTTER_CLASS,
   PageFilterBar,
   type PageFilterBarProps,
   PageToolbar,
@@ -1767,6 +1768,7 @@ function AgentCatalogRow({
         <div
           className={cn(
             "group/item flex items-center gap-2 px-3 py-2 transition-colors hover:bg-muted/50",
+            PAGE_LIST_ROW_TRAILING_GUTTER_CLASS,
             isContextMenuOpen && "bg-muted/70"
           )}
         >
@@ -1818,6 +1820,7 @@ function AgentCatalogRow({
       <div
         className={cn(
           "group/item group/row flex items-center gap-2 px-3 py-2 transition-colors hover:bg-muted/50",
+          PAGE_LIST_ROW_TRAILING_GUTTER_CLASS,
           isContextMenuOpen && "bg-muted/70"
         )}
       >

@@ -32,6 +32,7 @@ import { ListEmptyState } from "@/components/list-empty-state"
 import { CenteredSpinner, Spinner } from "@/components/loading/spinner"
 import { ManagedResourceStatus } from "@/components/managed/managed-resource-status"
 import { BuiltinReadinessBadge } from "@/components/onboarding/builtin-readiness-badge"
+import { PAGE_LIST_ROW_TRAILING_GUTTER_CLASS } from "@/components/page-toolbar"
 import { DeleteSkillDialog } from "@/components/skills/delete-skill-dialog"
 import {
   DEFAULT_SKILL_SORT,
@@ -740,6 +741,7 @@ function SkillCatalogRow({
   const [contextMenuOpen, setContextMenuOpen] = useState(false)
   const rowClassName = cn(
     "group/item flex items-center gap-2 px-3 py-2 transition-colors hover:bg-muted/50",
+    PAGE_LIST_ROW_TRAILING_GUTTER_CLASS,
     contextMenuOpen && "bg-muted/70"
   )
   const rowMenuClassName =

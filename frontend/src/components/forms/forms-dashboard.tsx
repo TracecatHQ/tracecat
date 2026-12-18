@@ -18,7 +18,10 @@ import { ListCount } from "@/components/dashboard/list-controls"
 import { ListHeaderSearch } from "@/components/list-header-search"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { AlertNotification } from "@/components/notifications"
-import { PageToolbar } from "@/components/page-toolbar"
+import {
+  PAGE_LIST_ROW_TRAILING_GUTTER_CLASS,
+  PageToolbar,
+} from "@/components/page-toolbar"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -317,7 +320,12 @@ export function FormsDashboard() {
                 : null
               return (
                 <RowMenuTarget key={form.id}>
-                  <li className="flex items-center gap-3 border-b border-border/50 px-3 py-1.5 transition-colors hover:bg-muted/50">
+                  <li
+                    className={cn(
+                      "flex items-center gap-3 border-b border-border/50 px-3 py-1.5 transition-colors hover:bg-muted/50",
+                      PAGE_LIST_ROW_TRAILING_GUTTER_CLASS
+                    )}
+                  >
                     <span className="flex size-7 flex-none items-center justify-center">
                       <ClipboardListIcon className="size-4 text-muted-foreground" />
                     </span>
