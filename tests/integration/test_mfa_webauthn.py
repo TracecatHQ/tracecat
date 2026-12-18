@@ -1249,15 +1249,19 @@ async def test_org_session_max_age_signs_out_only_its_members() -> None:
         assert updated.status_code == 200, updated.text
         assert updated.json()["session_max_age_seconds"] == 3600
 
-    # The two-hour-old member session is over the limit, on both token readers.
+    # The two-hour-old member session is over the limit and is revoked.
     async with _client(member_token) as client:
         assert (await client.get("/users/me")).status_code == 401
-        assert (await client.get("/auth/mfa/status")).status_code == 401
     # Another organization's member and a fresh sign-in are unaffected.
     async with _client(outsider_token) as client:
         assert (await client.get("/users/me")).status_code == 200
-    async with _client(await _new_session(member)) as client:
+    fresh_token = await _new_session(member)
+    async with _client(fresh_token) as client:
         assert (await client.get("/users/me")).status_code == 200
+    # The MFA routes read the token separately and apply the same limit.
+    await _set_session_age(fresh_token, timedelta(hours=2))
+    async with _client(fresh_token) as client:
+        assert (await client.get("/auth/mfa/status")).status_code == 401
 
     async with _client(owner_token) as client:
         client.cookies.set(ACTIVE_ORG_COOKIE, str(org_id))
@@ -1267,5 +1271,12 @@ async def test_org_session_max_age_signs_out_only_its_members() -> None:
         )
         assert removed.status_code == 200, removed.text
         assert removed.json()["session_max_age_seconds"] is None
-    async with _client(member_token) as client:
+    # Removing the limit does not bring back sessions it already signed out.
+    for token in (member_token, fresh_token):
+        async with _client(token) as client:
+            assert (await client.get("/users/me")).status_code == 401
+    # A session that was never rejected is back under the platform limit.
+    aged_token = await _new_session(member)
+    await _set_session_age(aged_token, timedelta(hours=2))
+    async with _client(aged_token) as client:
         assert (await client.get("/users/me")).status_code == 200

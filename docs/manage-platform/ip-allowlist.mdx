@@ -66,7 +66,7 @@ Tracecat records the address and user agent at sign-in and refreshes `last_seen_
 
 Sessions last 7 days by default, set for the whole deployment with `SESSION_EXPIRE_TIME_SECONDS`. An organization can shorten this for its members under Maximum session length at `/organization/settings/mfa`, or with `PATCH /settings/security/session-policy` and a `session_max_age_seconds` of at least 300. It needs `org:settings:update`, and the value cannot exceed the deployment limit. Send `null` to remove the organization limit.
 
-The limit counts from sign-in, not from last activity. A session belongs to the user rather than an organization, so a member of several organizations gets the shortest limit any of them sets. Lowering the limit signs out sessions that are already older than it on their next request, within 30 seconds.
+The limit counts from sign-in, not from last activity. A session belongs to the user rather than an organization, so a member of several organizations gets the shortest limit any of them sets. Lowering the limit signs out sessions that are already older than it on their next request, within 30 seconds. A session signed out this way is revoked and stays signed out if the limit is later raised or removed.
 
 ## Related pages
 

@@ -1219,6 +1219,8 @@ class SessionMetadataDatabaseStrategy(DatabaseStrategy[User, uuid.UUID, AccessTo
         if access_token is None:
             return None
         if await session_exceeds_org_max_age(access_token):
+            # Revoke it so a later, longer limit cannot bring it back.
+            await self.database.delete(access_token)
             return None
 
         has_credentials: bool | None = None

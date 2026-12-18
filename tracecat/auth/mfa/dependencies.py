@@ -49,10 +49,13 @@ async def _load_mfa_session(request: Request, db: AsyncSession) -> MfaSession:
     if not token:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail="Unauthorized")
     max_age = datetime.now(UTC) - timedelta(seconds=config.SESSION_EXPIRE_TIME_SECONDS)
-    access_token = await SQLAlchemyAccessTokenDatabase(db, AccessToken).get_by_token(
-        token, max_age
-    )
-    if access_token is None or await session_exceeds_org_max_age(access_token):
+    token_db = SQLAlchemyAccessTokenDatabase(db, AccessToken)
+    access_token = await token_db.get_by_token(token, max_age)
+    if access_token is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail="Unauthorized")
+    if await session_exceeds_org_max_age(access_token):
+        # Revoke it so a later, longer limit cannot bring it back.
+        await token_db.delete(access_token)
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail="Unauthorized")
     user = await db.get(User, access_token.user_id)
     if user is None or not user.is_active:

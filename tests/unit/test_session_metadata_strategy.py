@@ -15,6 +15,7 @@ def _strategy() -> tuple[SessionMetadataDatabaseStrategy, MagicMock]:
     database = MagicMock(spec=SQLAlchemyAccessTokenDatabase)
     database.get_by_token = AsyncMock()
     database.update = AsyncMock()
+    database.delete = AsyncMock()
     database.session = MagicMock()
     database.session.execute = AsyncMock()
     database.session.commit = AsyncMock()
@@ -111,5 +112,6 @@ async def test_read_token_rejects_session_past_org_max_age(
 
     assert await strategy.read_token("tok", user_manager) is None
     exceeds.assert_awaited_once_with(access_token)
+    database.delete.assert_awaited_once_with(access_token)
     user_manager.get.assert_not_called()
     database.session.execute.assert_not_called()
