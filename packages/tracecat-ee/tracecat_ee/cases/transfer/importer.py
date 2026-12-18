@@ -23,7 +23,7 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import StatementError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat import config
@@ -453,7 +453,7 @@ class CaseImporter(BaseWorkspaceService):
                             self._new_id(row["case_id"])
                         )
                         await fields.editor.update_row(row_id=row_id, data=normalized)
-                except (TracecatException, ValueError, DBAPIError):
+                except (TracecatException, ValueError, StatementError):
                     self._issues.add(
                         "field_value_rejected",
                         "Custom field values that this workspace's field types"
