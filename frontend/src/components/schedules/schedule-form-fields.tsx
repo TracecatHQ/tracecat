@@ -596,9 +596,11 @@ function ScheduleDateTimeField({
 export function ScheduleFormFields({
   form,
   expectedInputs,
+  readOnly = false,
 }: {
   form: UseFormReturn<ScheduleInputs>
   expectedInputs?: Record<string, unknown> | null
+  readOnly?: boolean
 }) {
   const mode = form.watch("mode")
   const inputsYaml = form.watch("inputsYaml")
@@ -769,7 +771,7 @@ export function ScheduleFormFields({
               <FormLabel className="text-xs text-foreground/80">
                 Workflow inputs
               </FormLabel>
-              {expectedTemplate && !inputsYaml?.trim() ? (
+              {expectedTemplate && !readOnly && !inputsYaml?.trim() ? (
                 <Button
                   type="button"
                   variant="ghost"
@@ -789,6 +791,7 @@ export function ScheduleFormFields({
                 value={field.value ?? ""}
                 onChange={field.onChange}
                 language="yaml"
+                readOnly={readOnly}
                 placeholder={expectedTemplate || "key: value"}
                 className="[&_.cm-editor]:min-h-[220px]"
               />

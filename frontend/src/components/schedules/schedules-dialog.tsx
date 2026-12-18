@@ -152,9 +152,13 @@ export function SchedulesDialog({
     title = "New schedule"
     description = "Set when the workflow runs and the inputs it runs with."
   } else if (view.kind === "edit") {
-    title = "Edit schedule"
-    description = "Change when the workflow runs and the inputs it runs with."
+    title = canUpdateSchedule ? "Edit schedule" : "Schedule"
+    description = canUpdateSchedule
+      ? "Change when the workflow runs and the inputs it runs with."
+      : "When the workflow runs and the inputs it runs with."
   }
+
+  const readOnly = view.kind === "edit" && !canUpdateSchedule
 
   let body: React.ReactNode
   if (view.kind !== "list") {
@@ -175,7 +179,8 @@ export function SchedulesDialog({
           key={view.kind === "edit" ? view.schedule.id : "new"}
           schedule={view.kind === "edit" ? view.schedule : undefined}
           expectedInputs={expectedInputs}
-          disabled={saving}
+          disabled={saving || readOnly}
+          readOnly={readOnly}
           onSubmit={handleSubmit}
         />
       </div>
@@ -204,8 +209,7 @@ export function SchedulesDialog({
           <li key={schedule.id} className="flex items-center gap-3 px-3 py-2">
             <button
               type="button"
-              className="min-w-0 flex-1 text-left disabled:cursor-default"
-              disabled={!canUpdateSchedule}
+              className="min-w-0 flex-1 text-left"
               onClick={() => setView({ kind: "edit", schedule })}
             >
               <p
@@ -292,7 +296,7 @@ export function SchedulesDialog({
         Add schedule
       </Button>
     ) : null
-  } else {
+  } else if (!readOnly) {
     footer = (
       <Button size="sm" type="submit" form={SCHEDULE_FORM_ID} disabled={saving}>
         {view.kind === "edit" ? "Save" : "Create schedule"}
@@ -351,11 +355,13 @@ function ScheduleEditor({
   schedule,
   expectedInputs,
   disabled,
+  readOnly,
   onSubmit,
 }: {
   schedule?: ScheduleRead
   expectedInputs?: Record<string, unknown> | null
   disabled: boolean
+  readOnly: boolean
   onSubmit: (values: ScheduleInputs) => Promise<void>
 }) {
   const form = useScheduleForm(schedule)
@@ -363,7 +369,11 @@ function ScheduleEditor({
     <Form {...form}>
       <form id={SCHEDULE_FORM_ID} onSubmit={form.handleSubmit(onSubmit)}>
         <fieldset disabled={disabled}>
-          <ScheduleFormFields form={form} expectedInputs={expectedInputs} />
+          <ScheduleFormFields
+            form={form}
+            expectedInputs={expectedInputs}
+            readOnly={readOnly}
+          />
         </fieldset>
       </form>
     </Form>
