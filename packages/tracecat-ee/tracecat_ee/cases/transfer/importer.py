@@ -283,12 +283,13 @@ class CaseImporter(BaseWorkspaceService):
             workspace = Workspace.__table__.c
             await self.session.execute(
                 sa.update(Workspace)
-                .where(workspace.id == self.workspace_id)
-                .values(
-                    last_case_number=sa.func.greatest(
-                        workspace.last_case_number, highest
-                    )
+                # No row is locked when the counter is already high enough,
+                # so case creation is not held up for the whole import.
+                .where(
+                    workspace.id == self.workspace_id,
+                    workspace.last_case_number < highest,
                 )
+                .values(last_case_number=highest)
             )
         parents: list[dict[str, uuid.UUID]] = []
         for batch in self._reader.read(t.CASES.name):
