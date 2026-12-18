@@ -257,7 +257,7 @@ describe("SkillsDashboard entitlement split", () => {
   })
 
   it.each([false, true])(
-    "reserves a last grid column for row menus with readiness enabled: %s",
+    "keeps selection, links and trailing menus with readiness enabled: %s",
     (readinessEnabled) => {
       mockAppInfo.current = { ee_multi_tenant: !readinessEnabled }
       mockHasEntitlement.mockImplementation((key) => key === "agent_addons")
@@ -281,12 +281,10 @@ describe("SkillsDashboard entitlement split", () => {
 
       renderDashboard()
 
-      const [header, ...rows] = within(
-        screen.getByRole("table", { name: "Skills" })
-      ).getAllByRole("row")
-      expect(header.lastElementChild).toHaveAccessibleName("Actions")
-      expect(header.style.gridTemplateColumns).toMatch(/ 1\.75rem$/)
-      expect(header.firstElementChild).toHaveAccessibleName("Selection")
+      const rows = within(
+        screen.getByRole("list", { name: "Skills" })
+      ).getAllByRole("listitem")
+      expect(screen.queryByRole("columnheader")).not.toBeInTheDocument()
       const selectAll = screen.getByRole("checkbox", {
         name: "Select all visible skills",
       })
@@ -296,13 +294,16 @@ describe("SkillsDashboard entitlement split", () => {
       expect(within(rows[1]).getByRole("checkbox")).toBeChecked()
       expect(within(rows[0]).queryByRole("checkbox")).not.toBeInTheDocument()
       expect(rows).toHaveLength(2)
+      expect(
+        within(rows[0]).getByRole("link", { name: /Shared/ })
+      ).toHaveAttribute(
+        "href",
+        "/workspaces/workspace-1/skills?view=folders&path=%2Fshared"
+      )
+      expect(
+        within(rows[1]).getByRole("link", { name: /Example skill/ })
+      ).toHaveAttribute("href", "/workspaces/workspace-1/skills/skill-1")
       for (const row of rows) {
-        expect(row.style.gridTemplateColumns).toBe(
-          header.style.gridTemplateColumns
-        )
-        expect(
-          within(row).getByRole("button", { name: /Example skill|Shared/ })
-        ).toHaveClass(readinessEnabled ? "col-[2/-3]" : "col-[2/-2]")
         expect(row.lastElementChild).toBe(
           within(row).getByRole("button", { name: "Open menu" })
         )
@@ -365,7 +366,7 @@ describe("SkillsDashboard entitlement split", () => {
     )
   })
 
-  it("renders the skills table headers, including Tags for organizations", () => {
+  it("renders skill metadata without a column header band", () => {
     mockAppInfo.current = { ee_multi_tenant: false }
     mockContentPack.current = BUILTIN_SKILL_PACK
     mockHasEntitlement.mockImplementation((key) => key === "agent_addons")
@@ -373,19 +374,16 @@ describe("SkillsDashboard entitlement split", () => {
 
     renderDashboard()
 
-    expect(screen.getByRole("table", { name: "Skills" })).toBeInTheDocument()
-    for (const header of [
-      "Name",
-      "Status",
-      "Tags",
-      "Created",
-      "Updated",
-      "Readiness",
-    ]) {
-      expect(
-        screen.getByRole("columnheader", { name: header })
-      ).toBeInTheDocument()
-    }
+    const list = screen.getByRole("list", { name: "Skills" })
+    const row = within(list).getByRole("listitem")
+    expect(
+      within(row).getByRole("link", { name: /Example skill/ })
+    ).toHaveTextContent("Published")
+    expect(within(row).getByText("important")).toBeInTheDocument()
+    expect(
+      within(row).getByRole("img", { name: "Inactive" })
+    ).toBeInTheDocument()
+    expect(screen.queryByRole("columnheader")).not.toBeInTheDocument()
   })
 
   it("keeps the missing connection reason in status accessibility text without connect scopes", () => {

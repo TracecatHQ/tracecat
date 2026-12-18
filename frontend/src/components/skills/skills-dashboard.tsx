@@ -1,6 +1,7 @@
 "use client"
 
 import {
+  BoxIcon,
   Copy,
   ExternalLinkIcon,
   FolderIcon,
@@ -27,6 +28,7 @@ import {
   ROOT_FOLDER_NAME,
 } from "@/components/dashboard/file-tree-command"
 import { FolderNotEmptyDialog } from "@/components/folder-not-empty-dialog"
+import { ListEmptyState } from "@/components/list-empty-state"
 import { CenteredSpinner, Spinner } from "@/components/loading/spinner"
 import { ManagedResourceStatus } from "@/components/managed/managed-resource-status"
 import { BuiltinReadinessBadge } from "@/components/onboarding/builtin-readiness-badge"
@@ -38,6 +40,8 @@ import {
   type SkillsViewMode,
 } from "@/components/skills/skills-header"
 import { useSkillAgentFilter } from "@/components/skills/use-skill-agent-filter"
+import { RowTimestamps } from "@/components/timestamps"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -48,13 +52,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from "@/components/ui/empty"
 import { Input } from "@/components/ui/input"
 import {
   Popover,
@@ -92,7 +89,7 @@ import {
 } from "@/hooks/use-skill-tags"
 import { useDeleteSkill, useSkills } from "@/hooks/use-skills"
 import { matchesSkillAgentFilter } from "@/lib/skill-catalog-filters"
-import { cn, shortTimeAgo } from "@/lib/utils"
+import { cn } from "@/lib/utils"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
 type SkillActiveDialog =
@@ -176,18 +173,6 @@ function SkillTagPills({ tags }: { tags: TagRead[] }) {
         </span>
       ) : null}
     </div>
-  )
-}
-
-function SkillTimestamp({ value }: { value: string }) {
-  const date = new Date(value)
-  return (
-    <span
-      className="truncate text-muted-foreground"
-      title={date.toLocaleString()}
-    >
-      {shortTimeAgo(date)}
-    </span>
   )
 }
 
@@ -730,8 +715,7 @@ function SkillContextActions({
 function SkillCatalogRow({
   item,
   selection,
-  onOpenSkill,
-  onOpenFolder,
+  href,
   setSelectedItem,
   setActiveDialog,
   availableTags,
@@ -740,12 +724,10 @@ function SkillCatalogRow({
   canDeleteSkill,
   organizationEnabled,
   readinessEnabled,
-  gridTemplateColumns,
 }: {
   item: SkillDirectoryEntry
   selection?: React.ReactNode
-  onOpenSkill: (skillId: string) => void
-  onOpenFolder: (path: string) => void
+  href: string
   setSelectedItem: (item: SkillDirectoryEntry) => void
   setActiveDialog: (dialog: SkillActiveDialog) => void
   availableTags?: SkillTagRead[]
@@ -754,56 +736,74 @@ function SkillCatalogRow({
   canDeleteSkill: boolean
   organizationEnabled: boolean
   readinessEnabled: boolean
-  gridTemplateColumns: string
 }) {
   const [contextMenuOpen, setContextMenuOpen] = useState(false)
   const rowClassName = cn(
-    "group/row relative grid items-center gap-x-3 border-b border-border/50 px-3 hover:bg-muted/50",
+    "group/item flex items-center gap-2 px-3 py-2 transition-colors hover:bg-muted/50",
     contextMenuOpen && "bg-muted/70"
   )
-  let rowBodySpan = readinessEnabled ? "col-[1/-3]" : "col-[1/-2]"
-  if (selection) {
-    rowBodySpan = readinessEnabled ? "col-[2/-3]" : "col-[2/-2]"
-  }
   const rowMenuClassName =
-    "opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
+    "shrink-0 opacity-0 group-hover/item:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
+  const Icon = item.type === "folder" ? FolderIcon : Pyramid
 
-  if (item.type === "folder") {
-    const itemCountLabel = item.num_skills === 1 ? "skill" : "skills"
-    return (
-      <RowMenuTarget onOpenChange={setContextMenuOpen}>
-        <div
-          role="row"
-          className={rowClassName}
-          style={{ gridTemplateColumns }}
+  return (
+    <RowMenuTarget onOpenChange={setContextMenuOpen}>
+      <li className={rowClassName}>
+        {selection}
+        <Link
+          href={href}
+          className="flex min-w-0 flex-1 items-center gap-3 text-left focus-visible:underline"
         >
-          {selection}
-          <button
-            type="button"
-            onClick={() => onOpenFolder(item.path)}
+          <Icon
             className={cn(
-              rowBodySpan,
-              "grid min-w-0 items-center gap-x-3 bg-transparent py-2 text-left text-xs"
+              "size-4 shrink-0",
+              item.type === "folder" ? "text-foreground" : "text-primary"
             )}
-            style={{ gridTemplateColumns: "subgrid" }}
-          >
-            <span className="flex min-w-0 items-center gap-2">
-              <FolderIcon className="size-4 shrink-0 text-foreground" />
-              <span className="truncate">{item.name}</span>
-            </span>
-            <span className="truncate text-muted-foreground">
-              {item.num_skills} {itemCountLabel}
-            </span>
-            {organizationEnabled ? <span /> : null}
-            <SkillTimestamp value={item.created_at} />
-            <SkillTimestamp value={item.updated_at} />
-          </button>
-          {readinessEnabled ? (
-            <div role="cell" className="flex justify-end" />
+          />
+          <span className="min-w-0 flex-1 truncate text-xs font-medium">
+            {item.name}
+          </span>
+          {item.type === "skill" ? (
+            <ManagedResourceStatus
+              resourceType="skill"
+              id={item.id}
+              name={item.slug}
+            />
           ) : null}
-          <RowMenu onOpenChange={setContextMenuOpen}>
-            <RowMenuButton className={rowMenuClassName} />
-            <RowMenuContent className="w-48">
+          <div className="ml-auto flex min-w-0 items-center gap-2">
+            {item.type === "skill" && organizationEnabled ? (
+              <div className="min-w-0 overflow-hidden">
+                <SkillTagPills tags={item.tags} />
+              </div>
+            ) : null}
+            <Badge
+              variant="secondary"
+              className="h-5 shrink-0 px-2 text-[10px] font-normal"
+            >
+              {item.type === "folder" ? (
+                <>
+                  <BoxIcon className="mr-1 size-3" />
+                  {item.num_skills} {item.num_skills === 1 ? "skill" : "skills"}
+                </>
+              ) : item.current_version_id ? (
+                "Published"
+              ) : (
+                "Unpublished"
+              )}
+            </Badge>
+            <RowTimestamps
+              createdAt={item.created_at}
+              updatedAt={item.updated_at}
+            />
+          </div>
+        </Link>
+        {readinessEnabled && item.type === "skill" ? (
+          <BuiltinReadinessBadge resourceType="skill" id={item.id} />
+        ) : null}
+        <RowMenu onOpenChange={setContextMenuOpen}>
+          <RowMenuButton className={rowMenuClassName} />
+          <RowMenuContent className={item.type === "folder" ? "w-48" : "w-52"}>
+            {item.type === "folder" ? (
               <SkillFolderContextActions
                 item={item}
                 setActiveDialog={setActiveDialog}
@@ -811,66 +811,20 @@ function SkillCatalogRow({
                 canUpdateSkill={canUpdateSkill}
                 canDeleteSkill={canDeleteSkill}
               />
-            </RowMenuContent>
-          </RowMenu>
-        </div>
-      </RowMenuTarget>
-    )
-  }
-
-  return (
-    <RowMenuTarget onOpenChange={setContextMenuOpen}>
-      <div role="row" className={rowClassName} style={{ gridTemplateColumns }}>
-        {selection}
-        <button
-          type="button"
-          onClick={() => onOpenSkill(item.id)}
-          className={cn(
-            rowBodySpan,
-            "grid min-w-0 items-center gap-x-3 bg-transparent py-2 text-left text-xs"
-          )}
-          style={{ gridTemplateColumns: "subgrid" }}
-        >
-          <span className="flex min-w-0 items-center gap-2">
-            <Pyramid className="size-4 shrink-0 text-primary" />
-            <span className="truncate">{item.name}</span>
-            <ManagedResourceStatus
-              resourceType="skill"
-              id={item.id}
-              name={item.slug}
-            />
-          </span>
-          <span className="truncate text-muted-foreground">
-            {item.current_version_id ? "Published" : "Unpublished"}
-          </span>
-          {organizationEnabled ? (
-            <span className="min-w-0 overflow-hidden">
-              <SkillTagPills tags={item.tags} />
-            </span>
-          ) : null}
-          <SkillTimestamp value={item.created_at} />
-          <SkillTimestamp value={item.updated_at} />
-        </button>
-        {readinessEnabled ? (
-          <div role="cell" className="flex justify-end">
-            <BuiltinReadinessBadge resourceType="skill" id={item.id} />
-          </div>
-        ) : null}
-        <RowMenu onOpenChange={setContextMenuOpen}>
-          <RowMenuButton className={rowMenuClassName} />
-          <RowMenuContent className="w-52">
-            <SkillContextActions
-              item={item}
-              setActiveDialog={setActiveDialog}
-              setSelectedItem={setSelectedItem}
-              availableTags={availableTags}
-              areTagsLoading={areTagsLoading}
-              canUpdateSkill={canUpdateSkill}
-              canDeleteSkill={canDeleteSkill}
-            />
+            ) : (
+              <SkillContextActions
+                item={item}
+                setActiveDialog={setActiveDialog}
+                setSelectedItem={setSelectedItem}
+                availableTags={availableTags}
+                areTagsLoading={areTagsLoading}
+                canUpdateSkill={canUpdateSkill}
+                canDeleteSkill={canDeleteSkill}
+              />
+            )}
           </RowMenuContent>
         </RowMenu>
-      </div>
+      </li>
     </RowMenuTarget>
   )
 }
@@ -976,22 +930,15 @@ export function SkillsDashboard({ workspaceId }: { workspaceId: string }) {
     [replaceParams, searchParams]
   )
 
-  const handleOpenFolder = useCallback(
-    (path: string) => {
-      const params = new URLSearchParams(searchParams?.toString() ?? "")
-      params.set("view", "folders")
-      params.set("path", normalizeSkillFolderPath(path))
-      router.push(buildRoute(params))
-    },
-    [buildRoute, router, searchParams]
-  )
-
-  const handleOpenSkill = useCallback(
-    (skillId: string) => {
-      router.push(`/workspaces/${workspaceId}/skills/${skillId}`)
-    },
-    [router, workspaceId]
-  )
+  function getItemHref(item: SkillDirectoryEntry) {
+    if (item.type === "skill") {
+      return `/workspaces/${workspaceId}/skills/${item.id}`
+    }
+    const params = new URLSearchParams(searchParams?.toString() ?? "")
+    params.set("view", "folders")
+    params.set("path", normalizeSkillFolderPath(item.path))
+    return buildRoute(params)
+  }
 
   const normalizedSearch = searchQuery.trim().toLowerCase()
   const matchesSearch = useCallback(
@@ -1112,15 +1059,6 @@ export function SkillsDashboard({ workspaceId }: { workspaceId: string }) {
         : [],
     remove: (skillId) => deleteSkill({ skillId }),
   })
-  const gridTemplateColumns = [
-    ...(bulk.toolbar ? ["1.75rem"] : []),
-    "minmax(0,2fr) minmax(0,7rem)",
-    ...(organizationEnabled ? ["minmax(0,1fr)"] : []),
-    "minmax(0,5rem) minmax(0,5rem)",
-    ...(readinessEnabled ? ["3.5rem"] : []),
-    "1.75rem",
-  ].join(" ")
-
   return (
     <div className="flex size-full flex-col overflow-hidden">
       <SkillsHeader
@@ -1156,53 +1094,21 @@ export function SkillsDashboard({ workspaceId }: { workspaceId: string }) {
             </span>
           </div>
         ) : visibleItems.length === 0 ? (
-          <div className="flex h-full p-6">
-            <Empty>
-              <EmptyHeader>
-                <EmptyMedia variant="icon">
-                  <Pyramid className="size-5 text-muted-foreground/60" />
-                </EmptyMedia>
-                <EmptyTitle>
-                  {searchQuery.trim() || filter.active
-                    ? "No skills found"
-                    : "No skills yet"}
-                </EmptyTitle>
-                <EmptyDescription>
-                  {searchQuery.trim() || filter.active
-                    ? "No skills found matching your criteria."
-                    : "Create a skill to give agents reusable instructions and files."}
-                </EmptyDescription>
-              </EmptyHeader>
-            </Empty>
-          </div>
+          <ListEmptyState
+            icon={Pyramid}
+            title={
+              searchQuery.trim() || filter.active
+                ? "No skills found"
+                : "No skills yet"
+            }
+            description={
+              searchQuery.trim() || filter.active
+                ? "No skills found matching your criteria."
+                : "Create a skill to give agents reusable instructions and files."
+            }
+          />
         ) : (
-          <div role="table" aria-label="Skills">
-            <div
-              role="row"
-              className="sticky top-0 z-10 grid h-9 items-center gap-x-3 border-b bg-background px-3 text-xs font-medium text-muted-foreground"
-              style={{ gridTemplateColumns }}
-            >
-              {bulk.toolbar && (
-                <div role="columnheader" aria-label="Selection" />
-              )}
-              <div role="columnheader" className="truncate">
-                Name
-              </div>
-              <div role="columnheader" className="truncate">
-                Status
-              </div>
-              {organizationEnabled ? <div role="columnheader">Tags</div> : null}
-              <div role="columnheader" className="truncate">
-                Created
-              </div>
-              <div role="columnheader" className="truncate">
-                Updated
-              </div>
-              {readinessEnabled && (
-                <div role="columnheader" aria-label="Readiness" />
-              )}
-              <div role="columnheader" aria-label="Actions" />
-            </div>
+          <ul aria-label="Skills" className="divide-y">
             {visibleItems.map((item) => (
               <SkillCatalogRow
                 key={`${item.type}-${item.id}`}
@@ -1211,8 +1117,7 @@ export function SkillsDashboard({ workspaceId }: { workspaceId: string }) {
                   item.type === "skill" ? item.id : null,
                   item.name
                 )}
-                onOpenSkill={handleOpenSkill}
-                onOpenFolder={handleOpenFolder}
+                href={getItemHref(item)}
                 setSelectedItem={setSelectedItem}
                 setActiveDialog={setActiveDialog}
                 availableTags={skillTags}
@@ -1221,10 +1126,9 @@ export function SkillsDashboard({ workspaceId }: { workspaceId: string }) {
                 canDeleteSkill={canDeleteSkill}
                 organizationEnabled={organizationEnabled}
                 readinessEnabled={readinessEnabled}
-                gridTemplateColumns={gridTemplateColumns}
               />
             ))}
-          </div>
+          </ul>
         )}
       </div>
 
