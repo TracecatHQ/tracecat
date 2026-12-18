@@ -10129,13 +10129,6 @@ async def create_case(
         uuid.UUID | None,
         Field(description="Top-level case to create this one under as a sub-case."),
     ] = None,
-    case_type: Annotated[
-        str | None,
-        Field(
-            description="Deprecated and ignored. Scheduled for removal.",
-            deprecated=True,
-        ),
-    ] = None,
 ) -> CaseCreatedResponse:
     """Create a case. Returns its `id` (used by every other case tool) and
     `short_id`.

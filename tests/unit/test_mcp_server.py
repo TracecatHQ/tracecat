@@ -4862,7 +4862,6 @@ async def test_create_case_passes_tags_into_the_create(monkeypatch):
 
     async def _create_case(params, *, tags, create_missing_tags):
         captured["summary"] = params.summary
-        assert "case_type" not in params.model_fields_set
         captured["tags"] = tags
         captured["create_missing_tags"] = create_missing_tags
         return SimpleNamespace(id=case_id, short_id="CASE-0001")
@@ -4883,7 +4882,6 @@ async def test_create_case_passes_tags_into_the_create(monkeypatch):
         severity="low",
         tags=["phishing", "triage"],
         create_missing_tags=True,
-        case_type="legacy-phishing",
     )
 
     assert captured == {
@@ -4892,6 +4890,23 @@ async def test_create_case_passes_tags_into_the_create(monkeypatch):
         "create_missing_tags": True,
     }
     assert _payload(result)["id"] == str(case_id)
+
+
+@pytest.mark.anyio
+async def test_create_case_rejects_retired_case_type() -> None:
+    with pytest.raises(MCPError, match="Unexpected keyword argument"):
+        await mcp_server.mcp.call_tool(
+            "create_case",
+            {
+                "workspace_id": str(uuid.uuid4()),
+                "summary": "New case",
+                "description": "Created without a type",
+                "status": "new",
+                "priority": "medium",
+                "severity": "low",
+                "case_type": "legacy",
+            },
+        )
 
 
 @pytest.mark.anyio
@@ -13582,7 +13597,7 @@ async def test_guide_text_names_only_existing_tools_and_parameters() -> None:
         "update_case_trigger": {"event_types"},
         "update_form": {"config"},
         "search_cases": {"view_id"},
-        "create_case": {"fields", "tags", "case_type"},
+        "create_case": {"fields", "tags"},
         "update_case": {"fields", "tags"},
         "create_case_comment": {"response_action_id"},
         "update_variable": {"values"},
@@ -13597,6 +13612,7 @@ async def test_guide_text_names_only_existing_tools_and_parameters() -> None:
     }
     for tool_name, parameters in named_parameters.items():
         assert parameters <= set(tools[tool_name].parameters["properties"]), tool_name
+    assert "case_type" not in tools["create_case"].parameters["properties"]
 
 
 @pytest.mark.anyio

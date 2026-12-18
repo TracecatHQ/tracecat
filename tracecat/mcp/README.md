@@ -379,6 +379,7 @@ once the chain reaches the maximum length (10).
 ## Case verdict
 
 - `create_case(..., verdict=None)` and `update_case(..., verdict=None)` take an OCSF Incident Finding verdict: `unknown`, `false_positive`, `true_positive`, `disregard`, `suspicious`, `benign`, or `test`. Cases have no verdict until one is set; pass `verdict="none"` to `update_case` to clear it.
+- Remove the retired `case_type` argument from saved `create_case` calls.
 - `get_case` returns a lean case: each of `fields` has `name`, `type` and `value` (`list_case_fields` has the definitions), each tag has `id`, `ref` and `name`, and `assignee` has `id`, `email`, `first_name`, `last_name`, `role` and `is_active`. `update_case(..., tags=[...])` replaces the case's tags, and checks that every tag exists before changing anything unless `create_missing_tags` is set.
 - `search_cases(filters=...)` and `order_by="verdict"` filter and sort by verdict. Use `{"field": "verdict", "op": "is_null"}` for cases without a verdict.
 - `search_cases(..., exclude_tags=[...], exclude_assignee_id=[...], exclude_dropdown=[...], created_time_of_day={"start": "09:00", "end": "17:00", "timezone": "America/New_York"})` excludes matching tags, assignees (including `"me"` or `"unassigned"`), or dropdown options (keeping untagged/unassigned/unset cases unless explicitly excluded), and filters cases by daily local creation time of day (supporting overnight ranges where `start > end`).

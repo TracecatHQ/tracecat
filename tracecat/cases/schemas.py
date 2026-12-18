@@ -245,11 +245,6 @@ class CaseCreate(Schema):
         default=None,
         description="Create the case as a sub-case of this top-level case.",
     )
-    case_type: str | None = Field(
-        default=None,
-        deprecated="Ignored; this parameter will be removed in a future release.",
-        description="Deprecated and ignored. Scheduled for removal.",
-    )
 
 
 class CaseUpdate(Schema):

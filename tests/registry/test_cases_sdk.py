@@ -112,7 +112,6 @@ async def test_create_case_serializes_tags(
         description="Case description",
         tags=["triage"],
         create_missing_tags=True,
-        case_type="legacy-phishing",
     )
 
     mock_tracecat_client.post.assert_awaited_once_with(

@@ -3275,11 +3275,6 @@ export type CaseCreate = {
    * Create the case as a sub-case of this top-level case.
    */
   parent_id?: string | null
-  /**
-   * Deprecated and ignored. Scheduled for removal.
-   * @deprecated
-   */
-  case_type?: string | null
 }
 
 /**

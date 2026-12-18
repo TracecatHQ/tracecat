@@ -6,7 +6,6 @@ from urllib.parse import unquote, urlsplit
 from uuid import UUID
 
 import httpx
-from pydantic import Field
 from typing_extensions import Doc
 
 from tracecat_registry import config, ctx, registry, types
@@ -314,11 +313,6 @@ async def create_case(
             "The ID or short ID (e.g. CASE-0042) of a top-level case to create "
             "this case under as a sub-case."
         ),
-    ] = None,
-    case_type: Annotated[
-        str | None,
-        Doc("Deprecated and ignored. Scheduled for removal."),
-        Field(deprecated=True),
     ] = None,
 ) -> types.Case:
     params: dict[str, Any] = {}

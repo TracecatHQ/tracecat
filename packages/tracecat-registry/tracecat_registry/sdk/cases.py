@@ -76,7 +76,6 @@ class CasesClient:
         fields: dict[str, Any] | None | Unset = UNSET,
         dropdown_values: list[types.CaseDropdownValueInput] | None | Unset = UNSET,
         create_missing_tags: bool = False,
-        case_type: str | Unset = UNSET,
     ) -> types.CaseRead:
         """Create a new case.
 
@@ -93,7 +92,6 @@ class CasesClient:
             create_missing_tags: Create any tags that don't already exist.
             fields: Custom field values.
             dropdown_values: Dropdown selections to set on the case.
-            case_type: Deprecated and ignored. Scheduled for removal.
 
         Returns:
             Created case data.
@@ -797,7 +795,6 @@ class CasesClient:
         dropdown_values: list[types.CaseDropdownValueInput] | None | Unset = UNSET,
         create_missing_tags: bool = False,
         parent_case_id: str | Unset = UNSET,
-        case_type: str | Unset = UNSET,
     ) -> types.Case:
         """Create a new case and return simple dict format.
 
@@ -817,7 +814,6 @@ class CasesClient:
             dropdown_values: Dropdown selections to set on the case.
             parent_case_id: UUID or short ID of a top-level case to create
                 this case under as a sub-case.
-            case_type: Deprecated and ignored. Scheduled for removal.
 
         Returns:
             Created case data (CaseDict format).

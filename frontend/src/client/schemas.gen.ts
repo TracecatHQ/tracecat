@@ -11382,19 +11382,6 @@ export const $CaseCreate = {
       title: "Parent Id",
       description: "Create the case as a sub-case of this top-level case.",
     },
-    case_type: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Case Type",
-      description: "Deprecated and ignored. Scheduled for removal.",
-      deprecated: true,
-    },
   },
   type: "object",
   required: ["summary", "description", "status", "priority", "severity"],

@@ -284,7 +284,6 @@ class _CasesAsync:
         fields: dict[str, Any] | None | Unset = ...,
         dropdown_values: list[types.CaseDropdownValueInput] | None | Unset = ...,
         create_missing_tags: bool = ...,
-        case_type: str | Unset = ...,
     ) -> types.CaseRead: ...
     async def get_case(
         self,
@@ -501,7 +500,6 @@ class _CasesAsync:
         dropdown_values: list[types.CaseDropdownValueInput] | None | Unset = ...,
         create_missing_tags: bool = ...,
         parent_case_id: str | Unset = ...,
-        case_type: str | Unset = ...,
     ) -> types.Case: ...
     async def batch_set_parent(
         self, *, case_ids: list[str], parent_case_id: str
@@ -667,7 +665,6 @@ class _Cases:
         fields: dict[str, Any] | None | Unset = ...,
         dropdown_values: list[types.CaseDropdownValueInput] | None | Unset = ...,
         create_missing_tags: bool = ...,
-        case_type: str | Unset = ...,
     ) -> types.CaseRead: ...
     def get_case(
         self,
@@ -884,7 +881,6 @@ class _Cases:
         dropdown_values: list[types.CaseDropdownValueInput] | None | Unset = ...,
         create_missing_tags: bool = ...,
         parent_case_id: str | Unset = ...,
-        case_type: str | Unset = ...,
     ) -> types.Case: ...
     def batch_set_parent(
         self, *, case_ids: list[str], parent_case_id: str
