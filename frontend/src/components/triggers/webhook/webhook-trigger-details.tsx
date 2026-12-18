@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
 import { toast } from "@/components/ui/use-toast"
 import { useEntitlements } from "@/hooks/use-entitlements"
+import { useManagedResources } from "@/hooks/use-managed-resources"
 import { useTriggerMutations } from "@/hooks/use-triggers"
 import { useWebhook } from "@/lib/hooks"
 import { workflowUuidToShortId } from "@/lib/workflow-ids"
@@ -73,6 +74,7 @@ export function WebhookTriggerDetails({
 }: TriggerKindDetailsProps) {
   const hasScopes = useHasScopes()
   const [editOpen, setEditOpen] = useState(false)
+  const { isManaged } = useManagedResources(workspaceId)
   const workflowId =
     trigger.config.kind === "webhook" ? trigger.config.workflow_id : ""
   // The dialog edits the workflow's webhook row, fetched once it opens.
@@ -84,6 +86,9 @@ export function WebhookTriggerDetails({
   }
   const config = trigger.config
   const canEdit = hasScopes(["workflow:update"]) === true
+  // A managed workflow's webhook settings come from its package; only the
+  // on/off switch stays editable, as in the workflow's Webhook panel.
+  const readOnly = isManaged("workflow", config.workflow_id)
   const ownWorkflow = workflowUuidToShortId(config.workflow_id)
   const binding = trigger.bindings.find(
     (each) => workflowUuidToShortId(each.target_id) === ownWorkflow
@@ -131,7 +136,7 @@ export function WebhookTriggerDetails({
           onClick={() => setEditOpen(true)}
         >
           <PencilIcon className="mr-1 size-3.5" />
-          Edit settings
+          {readOnly ? "View settings" : "Edit settings"}
         </Button>
       ) : null}
       {webhook ? (
@@ -141,6 +146,7 @@ export function WebhookTriggerDetails({
           workflowTitle={binding?.target_name ?? trigger.name}
           workflowId={config.workflow_id}
           webhook={webhook}
+          readOnly={readOnly}
         />
       ) : null}
       <p className="text-xs text-muted-foreground">

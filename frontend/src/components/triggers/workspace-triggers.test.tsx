@@ -110,6 +110,13 @@ jest.mock("@/lib/hooks", () => ({
   useWebhook: () => ({ data: undefined }),
 }))
 let presets: { id: string; name: string; description: string | null }[] = []
+let managedWorkflowIds: string[] = []
+jest.mock("@/hooks/use-managed-resources", () => ({
+  useManagedResources: () => ({
+    isManaged: (_type: string, id?: string | null) =>
+      Boolean(id && managedWorkflowIds.includes(id)),
+  }),
+}))
 jest.mock("@/hooks/use-agent-presets", () => ({
   useAgentPresets: () => ({ presets, presetsIsLoading: false }),
 }))
@@ -1085,6 +1092,7 @@ describe("useEventSources via the form", () => {
 
 describe("TriggerDetail", () => {
   beforeEach(() => {
+    managedWorkflowIds = []
     jest.mocked(triggersGetTrigger).mockResolvedValue(TRIGGER)
     jest.mocked(triggersGetEventSource).mockResolvedValue(SOURCE)
   })
@@ -1165,6 +1173,27 @@ describe("TriggerDetail", () => {
 
     expect(await screen.findByText(reason)).toBeInTheDocument()
     expect(screen.getAllByRole("status")).toHaveLength(1)
+  })
+
+  it("offers to view, not edit, a managed workflow's webhook settings", async () => {
+    scopes = { ...scopes, "workflow:update": true }
+    jest.mocked(triggersGetTrigger).mockResolvedValue(WEBHOOK_TRIGGER)
+    const { unmount } = renderWithClient(
+      <TriggerDetail triggerId="trigger-3" />
+    )
+    expect(
+      await screen.findByRole("button", { name: "Edit settings" })
+    ).toBeInTheDocument()
+    unmount()
+
+    managedWorkflowIds = ["wf_3nF1fBrbY6AIX7Mr2qhEpR"]
+    renderWithClient(<TriggerDetail triggerId="trigger-3" />)
+    expect(
+      await screen.findByRole("button", { name: "View settings" })
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: "Edit settings" })
+    ).not.toBeInTheDocument()
   })
 
   it("pins the source to a bucket and clears the pin", async () => {
