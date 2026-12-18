@@ -42,8 +42,7 @@ describe("AdminUsersTable", () => {
     fireEvent.click(row)
 
     expect(row).toHaveAttribute("aria-expanded", "true")
-    expect(screen.getByText("Created")).toBeInTheDocument()
-    expect(screen.getByText("Not available")).toBeInTheDocument()
+    expect(screen.queryByText("Created")).not.toBeInTheDocument()
     expect(
       screen.getByText(new Date("2024-01-01T00:00:00Z").toLocaleString())
     ).toBeInTheDocument()

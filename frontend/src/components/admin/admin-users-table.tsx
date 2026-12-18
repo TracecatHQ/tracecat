@@ -524,7 +524,6 @@ export function AdminUsersTable() {
                     <RbacDetailRow label="Superuser">
                       {user.is_superuser ? "Yes" : "No"}
                     </RbacDetailRow>
-                    <RbacDetailRow label="Created">Not available</RbacDetailRow>
                     <RbacDetailRow label="Last login">
                       {lastLogin?.toLocaleString() ?? "Never"}
                     </RbacDetailRow>
