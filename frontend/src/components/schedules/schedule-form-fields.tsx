@@ -1,7 +1,7 @@
 "use client"
 
 import { zodResolver } from "@hookform/resolvers/zod"
-import { ChevronDownIcon, XIcon } from "lucide-react"
+import { ChevronDownIcon, ChevronRightIcon, XIcon } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
 import { type UseFormReturn, useForm } from "react-hook-form"
 import { parse, stringify } from "yaml"
@@ -11,6 +11,11 @@ import { CodeEditor } from "@/components/editor/codemirror/code-editor"
 import { Button } from "@/components/ui/button"
 import { Calendar } from "@/components/ui/calendar"
 import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible"
+import {
   FormControl,
   FormDescription,
   FormField,
@@ -19,6 +24,7 @@ import {
   FormMessage,
 } from "@/components/ui/form"
 import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
 import {
   Popover,
   PopoverContent,
@@ -31,12 +37,14 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import { type ToggleTabOption, ToggleTabs } from "@/components/ui/toggle-tabs"
 import {
   type Duration,
   durationSchema,
   durationToISOString,
   parseISODuration,
 } from "@/lib/time"
+import { cn } from "@/lib/utils"
 
 /*
  * The schedule settings form, shared by the workflow page's schedule dialogs
@@ -433,7 +441,157 @@ export function scheduleInputsToSettings(
   return settings
 }
 
-/** Schedule type, interval or cron, workflow inputs, timeout, offset, start and end fields. */
+const INTERVAL_UNITS = [
+  { value: "seconds", label: "Seconds" },
+  { value: "minutes", label: "Minutes" },
+  { value: "hours", label: "Hours" },
+  { value: "days", label: "Days" },
+  { value: "weeks", label: "Weeks" },
+  { value: "months", label: "Months" },
+  { value: "years", label: "Years" },
+] as const
+
+type IntervalUnit = (typeof INTERVAL_UNITS)[number]["value"]
+
+const CUSTOM_INTERVAL = "custom"
+
+const SCHEDULE_MODE_OPTIONS: ToggleTabOption<ScheduleInputs["mode"]>[] = [
+  { value: "interval", content: "Interval" },
+  { value: "cron", content: "Cron" },
+]
+
+/**
+ * The single unit an interval is expressed in, or `custom` when it mixes
+ * units (such as 1 hour 30 minutes) and needs the per-unit fields.
+ */
+function intervalUnitOf(
+  duration: ScheduleInputs["duration"]
+): IntervalUnit | typeof CUSTOM_INTERVAL {
+  const used = INTERVAL_UNITS.filter(
+    ({ value }) => Number(duration?.[value] ?? 0) > 0
+  )
+  if (used.length > 1) return CUSTOM_INTERVAL
+  return used[0]?.value ?? "minutes"
+}
+
+function ScheduleDateTimeField({
+  form,
+  name,
+  label,
+}: {
+  form: UseFormReturn<ScheduleInputs>
+  name: "startAt" | "endAt"
+  label: string
+}) {
+  const [pickerOpen, setPickerOpen] = useState(false)
+  return (
+    <FormField
+      control={form.control}
+      name={name}
+      render={({ field }) => {
+        const dateValue = field.value ? new Date(field.value) : undefined
+        const timeValue = dateValue ? dateValue.toTimeString().slice(0, 8) : ""
+
+        const handleDateChange = (date: Date | undefined) => {
+          setPickerOpen(false)
+          if (!date) {
+            field.onChange("")
+            return
+          }
+          const [hours, minutes, seconds] = (timeValue || "00:00:00").split(":")
+          date.setHours(
+            Number.parseInt(hours, 10),
+            Number.parseInt(minutes, 10),
+            Number.parseInt(seconds, 10)
+          )
+          field.onChange(date.toISOString())
+        }
+
+        const handleTimeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+          const next = dateValue ? new Date(dateValue) : new Date()
+          const [hours, minutes, seconds] = e.target.value.split(":")
+          next.setHours(
+            Number.parseInt(hours || "0", 10),
+            Number.parseInt(minutes || "0", 10),
+            Number.parseInt(seconds || "0", 10)
+          )
+          field.onChange(next.toISOString())
+        }
+
+        return (
+          <FormItem>
+            <FormLabel className="text-xs text-foreground/80">
+              {label}
+            </FormLabel>
+            <FormControl>
+              <div className="flex items-center gap-1">
+                <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
+                  <PopoverTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="h-8 min-w-0 flex-1 justify-between px-2 text-xs font-normal"
+                    >
+                      <span
+                        className={cn(
+                          "truncate",
+                          !dateValue && "text-muted-foreground"
+                        )}
+                      >
+                        {dateValue
+                          ? dateValue.toLocaleDateString()
+                          : "Any date"}
+                      </span>
+                      <ChevronDownIcon className="size-3.5 shrink-0" />
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent
+                    className="w-auto overflow-hidden p-0"
+                    align="start"
+                    portal={true}
+                  >
+                    <Calendar
+                      mode="single"
+                      selected={dateValue}
+                      captionLayout="dropdown"
+                      onSelect={handleDateChange}
+                    />
+                  </PopoverContent>
+                </Popover>
+                <Input
+                  type="time"
+                  step="1"
+                  aria-label={`${label} time`}
+                  value={timeValue}
+                  onChange={handleTimeChange}
+                  className="h-8 w-auto bg-background px-2 text-xs appearance-none [&::-webkit-calendar-picker-indicator]:hidden [&::-webkit-calendar-picker-indicator]:appearance-none"
+                />
+                {field.value ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="size-7 shrink-0 text-muted-foreground"
+                    aria-label={`Clear ${label.toLowerCase()}`}
+                    onClick={() => field.onChange("")}
+                  >
+                    <XIcon className="size-3.5" />
+                  </Button>
+                ) : null}
+              </div>
+            </FormControl>
+            <FormMessage />
+          </FormItem>
+        )
+      }}
+    />
+  )
+}
+
+/**
+ * Schedule fields: when it runs, the workflow inputs each run receives, and
+ * the optional timeout, offset, start and end under "Advanced".
+ */
 export function ScheduleFormFields({
   form,
   expectedInputs,
@@ -441,102 +599,165 @@ export function ScheduleFormFields({
   form: UseFormReturn<ScheduleInputs>
   expectedInputs?: Record<string, unknown> | null
 }) {
-  const [startDatePickerOpen, setStartDatePickerOpen] = useState(false)
-  const [endDatePickerOpen, setEndDatePickerOpen] = useState(false)
   const mode = form.watch("mode")
   const inputsYaml = form.watch("inputsYaml")
+  const duration = form.watch("duration")
+  const [intervalUnit, setIntervalUnit] = useState(() =>
+    intervalUnitOf(form.getValues("duration"))
+  )
+  const [advancedOpen, setAdvancedOpen] = useState(() => {
+    const { timeout, offset, startAt, endAt } = form.getValues()
+    return Boolean(timeout || offset || startAt || endAt)
+  })
+  const { errors } = form.formState
+  const hasAdvancedError = Boolean(
+    errors.timeout || errors.offset || errors.startAt || errors.endAt
+  )
+
+  useEffect(() => {
+    if (hasAdvancedError) setAdvancedOpen(true)
+  }, [hasAdvancedError])
 
   const expectedTemplate = useMemo(
     () => buildExpectedInputsTemplate(expectedInputs),
     [expectedInputs]
   )
 
+  const setSingleUnitInterval = (unit: IntervalUnit, amount: number) => {
+    form.setValue(
+      "duration",
+      { ...EMPTY_DURATION, [unit]: Math.max(0, Math.floor(amount) || 0) },
+      { shouldDirty: true, shouldValidate: form.formState.isSubmitted }
+    )
+  }
+  const intervalAmount =
+    intervalUnit === CUSTOM_INTERVAL ? 0 : Number(duration?.[intervalUnit] ?? 0)
+
   return (
-    <div className="space-y-4">
-      <FormField
-        control={form.control}
-        name="mode"
-        render={({ field }) => (
-          <FormItem>
-            <FormLabel className="text-xs text-foreground/80">
-              Schedule type
-            </FormLabel>
-            <FormDescription className="text-xs">
-              Choose between interval-based or cron-based scheduling.
-            </FormDescription>
-            <FormControl>
-              <Select value={field.value} onValueChange={field.onChange}>
-                <SelectTrigger className="h-8 text-xs">
-                  <SelectValue placeholder="Select schedule type" />
+    <div className="space-y-5">
+      <div className="space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <Label className="text-xs text-foreground/80">Runs</Label>
+          <ToggleTabs
+            size="sm"
+            options={SCHEDULE_MODE_OPTIONS}
+            value={mode}
+            onValueChange={(value) =>
+              form.setValue("mode", value, { shouldDirty: true })
+            }
+          />
+        </div>
+
+        {mode === "interval" && (
+          <div className="space-y-2">
+            <div className="flex items-center gap-2">
+              <span className="text-xs text-muted-foreground">Every</span>
+              {intervalUnit !== CUSTOM_INTERVAL && (
+                <Input
+                  type="number"
+                  min={0}
+                  aria-label="Interval"
+                  className="h-8 w-24 text-xs"
+                  value={intervalAmount || ""}
+                  placeholder="0"
+                  onChange={(e) =>
+                    setSingleUnitInterval(
+                      intervalUnit,
+                      Number.parseInt(e.target.value, 10)
+                    )
+                  }
+                />
+              )}
+              <Select
+                value={intervalUnit}
+                onValueChange={(value) => {
+                  const unit = INTERVAL_UNITS.find(
+                    (candidate) => candidate.value === value
+                  )?.value
+                  if (!unit) {
+                    setIntervalUnit(CUSTOM_INTERVAL)
+                    return
+                  }
+                  setIntervalUnit(unit)
+                  setSingleUnitInterval(unit, intervalAmount)
+                }}
+              >
+                <SelectTrigger
+                  className="h-8 w-36 text-xs"
+                  aria-label="Interval unit"
+                >
+                  <SelectValue />
                 </SelectTrigger>
-                <SelectContent className="text-xs">
-                  <SelectItem value="interval">Interval</SelectItem>
-                  <SelectItem value="cron">Cron</SelectItem>
+                <SelectContent>
+                  {INTERVAL_UNITS.map(({ value, label }) => (
+                    <SelectItem key={value} value={value} className="text-xs">
+                      {label}
+                    </SelectItem>
+                  ))}
+                  <SelectItem value={CUSTOM_INTERVAL} className="text-xs">
+                    Custom
+                  </SelectItem>
                 </SelectContent>
               </Select>
-            </FormControl>
-            <FormMessage />
-          </FormItem>
+            </div>
+            {intervalUnit === CUSTOM_INTERVAL && (
+              <div className="grid grid-cols-3 gap-2">
+                {DURATION_FIELDS.map(({ name, label }) => (
+                  <FormField
+                    key={name}
+                    control={form.control}
+                    name={name}
+                    render={({ field }) => (
+                      <FormItem className="space-y-1">
+                        <FormLabel className="text-xs text-muted-foreground">
+                          {label}
+                        </FormLabel>
+                        <FormControl>
+                          <Input
+                            type="number"
+                            className="h-8 text-xs"
+                            placeholder={label}
+                            value={Math.max(0, Number(field.value || 0))}
+                            {...form.register(name, {
+                              valueAsNumber: true,
+                            })}
+                          />
+                        </FormControl>
+                      </FormItem>
+                    )}
+                  />
+                ))}
+              </div>
+            )}
+            {errors.duration?.seconds?.message ? (
+              <p className="text-xs text-destructive">
+                {errors.duration.seconds.message}
+              </p>
+            ) : null}
+          </div>
         )}
-      />
 
-      {mode === "interval" && (
-        <div className="grid grid-cols-2 gap-2">
-          {DURATION_FIELDS.map(({ name, label }) => (
-            <FormField
-              key={name}
-              control={form.control}
-              name={name}
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel className="text-xs text-foreground/80">
-                    {label}
-                  </FormLabel>
-                  <FormControl>
-                    <Input
-                      type="number"
-                      className="h-8 text-xs"
-                      placeholder={label}
-                      value={Math.max(0, Number(field.value || 0))}
-                      {...form.register(name, {
-                        valueAsNumber: true,
-                      })}
-                    />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-          ))}
-        </div>
-      )}
-
-      {mode === "cron" && (
-        <FormField
-          control={form.control}
-          name="cronExpression"
-          render={({ field }) => (
-            <FormItem>
-              <FormLabel className="text-xs text-foreground/80">
-                Cron expression
-              </FormLabel>
-              <FormDescription className="text-xs">
-                Standard 5 or 6 field cron format, e.g.{" "}
-                <code className="font-mono">0 0 * * *</code>.
-              </FormDescription>
-              <FormControl>
-                <Input
-                  type="text"
-                  className="h-8 font-mono text-xs"
-                  placeholder="0 0 * * *"
-                  {...field}
-                />
-              </FormControl>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
-      )}
+        {mode === "cron" && (
+          <FormField
+            control={form.control}
+            name="cronExpression"
+            render={({ field }) => (
+              <FormItem>
+                <FormControl>
+                  <Input
+                    type="text"
+                    aria-label="Cron expression"
+                    className="h-8 font-mono text-xs"
+                    placeholder="0 9 * * *"
+                    {...field}
+                  />
+                </FormControl>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+        )}
+      </div>
 
       <FormField
         control={form.control}
@@ -550,9 +771,9 @@ export function ScheduleFormFields({
               {expectedTemplate && !inputsYaml?.trim() ? (
                 <Button
                   type="button"
-                  variant="outline"
+                  variant="ghost"
                   size="sm"
-                  className="h-6 px-2 text-[11px]"
+                  className="h-6 px-2 text-xs text-muted-foreground"
                   onClick={() => {
                     field.onChange(expectedTemplate)
                     form.clearErrors("inputsYaml")
@@ -562,306 +783,98 @@ export function ScheduleFormFields({
                 </Button>
               ) : null}
             </div>
-            <FormDescription className="text-xs">
-              Optional YAML or JSON mapping passed as{" "}
-              <code className="font-mono">TRIGGER</code> inputs on each run.
-            </FormDescription>
             <FormControl>
               <CodeEditor
                 value={field.value ?? ""}
                 onChange={field.onChange}
                 language="yaml"
                 placeholder={expectedTemplate || "key: value"}
-                className="[&_.cm-editor]:min-h-[140px]"
+                className="[&_.cm-editor]:min-h-[220px]"
               />
             </FormControl>
-            <FormMessage />
-          </FormItem>
-        )}
-      />
-
-      <FormField
-        key="timeout"
-        control={form.control}
-        name="timeout"
-        render={({ field }) => (
-          <FormItem>
-            <FormLabel className="text-xs text-foreground/80">
-              Timeout
-            </FormLabel>
             <FormDescription className="text-xs">
-              Maximum time in seconds the workflow can run. Leave blank or 0 for
-              no timeout.
+              YAML or JSON passed to every run. Leave empty for no inputs.
             </FormDescription>
-            <FormControl>
-              <Input
-                type="number"
-                className="h-8 text-xs"
-                placeholder="Timeout (seconds)"
-                value={field.value ?? ""}
-                onBlur={field.onBlur}
-                name={field.name}
-                ref={field.ref}
-                onChange={(e) =>
-                  field.onChange(
-                    e.target.value
-                      ? Number.parseFloat(e.target.value)
-                      : undefined
-                  )
-                }
-              />
-            </FormControl>
             <FormMessage />
           </FormItem>
         )}
       />
 
-      {mode === "interval" && (
-        <FormField
-          key="offset"
-          control={form.control}
-          name="offset"
-          render={({ field }) => (
-            <FormItem>
-              <FormLabel className="text-xs text-foreground/80">
-                Offset
-              </FormLabel>
-              <FormDescription className="text-xs">
-                Optional delay before the first execution in ISO 8601 duration
-                format (e.g. PT1H, P1D, PT30M).
-              </FormDescription>
-              <FormControl>
-                <Input
-                  type="text"
-                  className="h-8 text-xs"
-                  placeholder="PT1H (optional)"
-                  {...field}
-                />
-              </FormControl>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
-      )}
-
-      <FormField
-        key="startAt"
-        control={form.control}
-        name="startAt"
-        render={({ field }) => {
-          const dateValue = field.value ? new Date(field.value) : undefined
-          const timeValue = field.value
-            ? new Date(field.value).toTimeString().slice(0, 8)
-            : ""
-
-          const handleDateChange = (date: Date | undefined) => {
-            if (!date) {
-              field.onChange("")
-              setStartDatePickerOpen(false)
-              return
-            }
-
-            const currentTime = field.value
-              ? new Date(field.value).toTimeString().slice(0, 8)
-              : "00:00:00"
-            const [hours, minutes, seconds] = currentTime.split(":")
-            date.setHours(
-              Number.parseInt(hours, 10),
-              Number.parseInt(minutes, 10),
-              Number.parseInt(seconds, 10)
-            )
-            field.onChange(date.toISOString())
-            setStartDatePickerOpen(false)
-          }
-
-          const handleTimeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-            const timeStr = e.target.value
-            const currentDate = field.value ? new Date(field.value) : new Date()
-
-            const [hours, minutes, seconds] = timeStr.split(":")
-            currentDate.setHours(
-              Number.parseInt(hours || "0", 10),
-              Number.parseInt(minutes || "0", 10),
-              Number.parseInt(seconds || "0", 10)
-            )
-            field.onChange(currentDate.toISOString())
-          }
-
-          return (
-            <FormItem>
-              <FormLabel className="text-xs text-foreground/80">
-                Start after
-              </FormLabel>
-              <FormDescription className="text-xs">
-                Optional earliest date and time to begin running this schedule.
-              </FormDescription>
-              <FormControl>
-                <div className="flex items-center gap-2">
-                  <Popover
-                    open={startDatePickerOpen}
-                    onOpenChange={setStartDatePickerOpen}
-                  >
-                    <PopoverTrigger asChild>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        className="h-8 w-32 justify-between text-xs font-normal"
-                      >
-                        {dateValue
-                          ? dateValue.toLocaleDateString()
-                          : "Select date"}
-                        <ChevronDownIcon className="size-3.5" />
-                      </Button>
-                    </PopoverTrigger>
-                    <PopoverContent
-                      className="w-auto overflow-hidden p-0"
-                      align="start"
-                      portal={true}
-                    >
-                      <Calendar
-                        mode="single"
-                        selected={dateValue}
-                        captionLayout="dropdown"
-                        onSelect={handleDateChange}
+      <Collapsible open={advancedOpen} onOpenChange={setAdvancedOpen}>
+        <CollapsibleTrigger className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
+          <ChevronRightIcon
+            className={cn(
+              "size-3.5 transition-transform",
+              advancedOpen && "rotate-90"
+            )}
+          />
+          Advanced
+        </CollapsibleTrigger>
+        <CollapsibleContent>
+          <div className="grid grid-cols-2 gap-x-3 gap-y-4 pt-3">
+            <FormField
+              control={form.control}
+              name="timeout"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel className="text-xs text-foreground/80">
+                    Timeout (seconds)
+                  </FormLabel>
+                  <FormControl>
+                    <Input
+                      type="number"
+                      className="h-8 text-xs"
+                      placeholder="No timeout"
+                      value={field.value ?? ""}
+                      onBlur={field.onBlur}
+                      name={field.name}
+                      ref={field.ref}
+                      onChange={(e) =>
+                        field.onChange(
+                          e.target.value
+                            ? Number.parseFloat(e.target.value)
+                            : undefined
+                        )
+                      }
+                    />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            {mode === "interval" ? (
+              <FormField
+                control={form.control}
+                name="offset"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel className="text-xs text-foreground/80">
+                      Offset
+                    </FormLabel>
+                    <FormControl>
+                      <Input
+                        type="text"
+                        className="h-8 text-xs"
+                        placeholder="ISO 8601 duration, e.g. PT1H"
+                        {...field}
                       />
-                    </PopoverContent>
-                  </Popover>
-                  <Input
-                    type="time"
-                    step="1"
-                    value={timeValue}
-                    onChange={handleTimeChange}
-                    className="h-8 w-auto bg-background text-xs appearance-none [&::-webkit-calendar-picker-indicator]:hidden [&::-webkit-calendar-picker-indicator]:appearance-none"
-                  />
-                  {field.value ? (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      className="size-7 text-muted-foreground"
-                      aria-label="Clear start time"
-                      onClick={() => field.onChange("")}
-                    >
-                      <XIcon className="size-3.5" />
-                    </Button>
-                  ) : null}
-                </div>
-              </FormControl>
-              <FormMessage />
-            </FormItem>
-          )
-        }}
-      />
-
-      <FormField
-        key="endAt"
-        control={form.control}
-        name="endAt"
-        render={({ field }) => {
-          const dateValue = field.value ? new Date(field.value) : undefined
-          const timeValue = field.value
-            ? new Date(field.value).toTimeString().slice(0, 8)
-            : ""
-
-          const handleDateChange = (date: Date | undefined) => {
-            if (!date) {
-              field.onChange("")
-              setEndDatePickerOpen(false)
-              return
-            }
-
-            const currentTime = field.value
-              ? new Date(field.value).toTimeString().slice(0, 8)
-              : "00:00:00"
-            const [hours, minutes, seconds] = currentTime.split(":")
-            date.setHours(
-              Number.parseInt(hours, 10),
-              Number.parseInt(minutes, 10),
-              Number.parseInt(seconds, 10)
-            )
-            field.onChange(date.toISOString())
-            setEndDatePickerOpen(false)
-          }
-
-          const handleTimeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-            const timeStr = e.target.value
-            const currentDate = field.value ? new Date(field.value) : new Date()
-
-            const [hours, minutes, seconds] = timeStr.split(":")
-            currentDate.setHours(
-              Number.parseInt(hours || "0", 10),
-              Number.parseInt(minutes || "0", 10),
-              Number.parseInt(seconds || "0", 10)
-            )
-            field.onChange(currentDate.toISOString())
-          }
-
-          return (
-            <FormItem>
-              <FormLabel className="text-xs text-foreground/80">
-                End by
-              </FormLabel>
-              <FormDescription className="text-xs">
-                Optional latest date and time after which the schedule will stop
-                running.
-              </FormDescription>
-              <FormControl>
-                <div className="flex items-center gap-2">
-                  <Popover
-                    open={endDatePickerOpen}
-                    onOpenChange={setEndDatePickerOpen}
-                  >
-                    <PopoverTrigger asChild>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        className="h-8 w-32 justify-between text-xs font-normal"
-                      >
-                        {dateValue
-                          ? dateValue.toLocaleDateString()
-                          : "Select date"}
-                        <ChevronDownIcon className="size-3.5" />
-                      </Button>
-                    </PopoverTrigger>
-                    <PopoverContent
-                      className="w-auto overflow-hidden p-0"
-                      align="start"
-                      portal={true}
-                    >
-                      <Calendar
-                        mode="single"
-                        selected={dateValue}
-                        captionLayout="dropdown"
-                        onSelect={handleDateChange}
-                      />
-                    </PopoverContent>
-                  </Popover>
-                  <Input
-                    type="time"
-                    step="1"
-                    value={timeValue}
-                    onChange={handleTimeChange}
-                    className="h-8 w-auto bg-background text-xs appearance-none [&::-webkit-calendar-picker-indicator]:hidden [&::-webkit-calendar-picker-indicator]:appearance-none"
-                  />
-                  {field.value ? (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      className="size-7 text-muted-foreground"
-                      aria-label="Clear end time"
-                      onClick={() => field.onChange("")}
-                    >
-                      <XIcon className="size-3.5" />
-                    </Button>
-                  ) : null}
-                </div>
-              </FormControl>
-              <FormMessage />
-            </FormItem>
-          )
-        }}
-      />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            ) : (
+              <div />
+            )}
+            <ScheduleDateTimeField
+              form={form}
+              name="startAt"
+              label="Start after"
+            />
+            <ScheduleDateTimeField form={form} name="endAt" label="End by" />
+          </div>
+        </CollapsibleContent>
+      </Collapsible>
     </div>
   )
 }

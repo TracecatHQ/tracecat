@@ -79,6 +79,17 @@ export function ScheduleTriggerDetails({
 
   return (
     <div className="space-y-4">
+      {canEdit ? (
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-7"
+          onClick={() => setEditOpen(true)}
+        >
+          <PencilIcon className="mr-1 size-3.5" />
+          Edit schedule
+        </Button>
+      ) : null}
       <dl className="grid grid-cols-[120px_1fr] gap-x-4 gap-y-2 text-xs">
         <dt className="text-muted-foreground">Workflow</dt>
         <dd>
@@ -122,17 +133,6 @@ export function ScheduleTriggerDetails({
         <dt className="text-muted-foreground">Schedule ID</dt>
         <dd className="font-mono">{config.schedule_id}</dd>
       </dl>
-      {canEdit ? (
-        <Button
-          variant="outline"
-          size="sm"
-          className="h-7"
-          onClick={() => setEditOpen(true)}
-        >
-          <PencilIcon className="mr-1 size-3.5" />
-          Edit settings
-        </Button>
-      ) : null}
       <p className="text-xs text-muted-foreground">
         This is the workflow&apos;s schedule: changes here and on the
         workflow&apos;s Schedules panel are the same change.
@@ -190,11 +190,11 @@ function EditScheduleTriggerDialog({
         onOpenChange(next)
       }}
     >
-      <DialogContent size="lg" className="sm:max-w-xl">
+      <DialogContent size="lg">
         <DialogHeader>
-          <DialogTitle>Edit {trigger.name}</DialogTitle>
+          <DialogTitle>Edit schedule</DialogTitle>
           <DialogDescription>
-            Update the schedule timing and workflow inputs for this trigger.
+            Change when the workflow runs and the inputs it runs with.
           </DialogDescription>
         </DialogHeader>
         <DialogBody>
