@@ -50,7 +50,6 @@ interface ChangeItem {
 interface ChangeGroup {
   type: string
   label: string
-  abbr: string
   items: ChangeItem[]
 }
 
@@ -297,9 +296,6 @@ export function GitSyncChangeList({
                       isOpen && "rotate-90"
                     )}
                   />
-                  <span className="flex size-[22px] shrink-0 items-center justify-center rounded bg-muted font-mono text-[9px] font-semibold text-muted-foreground">
-                    {group.abbr}
-                  </span>
                   <span className="w-40 shrink-0 truncate text-sm font-medium">
                     {group.label}
                   </span>
@@ -489,7 +485,6 @@ function buildChangeGroups(
       return {
         type,
         label: meta?.label ?? type,
-        abbr: meta?.abbr ?? type.slice(0, 2).toUpperCase(),
         items: (itemsByType.get(type) ?? []).sort(compareItems),
       }
     })
