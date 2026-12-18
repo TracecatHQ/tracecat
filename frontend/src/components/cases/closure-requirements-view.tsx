@@ -1,24 +1,19 @@
 "use client"
 
-import { ArrowUpRight, ShieldCheck } from "lucide-react"
+import { ArrowUpRight } from "lucide-react"
 import {
+  type CaseClosureProperty,
   type CaseDropdownDefinitionRead,
   type CaseFieldReadMinimal,
   caseDropdownsUpdateDropdownDefinition,
   casesUpdateField,
+  workspacesUpdateWorkspace,
 } from "@/client"
 import { DataTable, DataTableColumnHeader } from "@/components/data-table"
 import { EntitlementRequiredEmptyState } from "@/components/entitlement-required-empty-state"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { AlertNotification } from "@/components/notifications"
 import { Button } from "@/components/ui/button"
-import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from "@/components/ui/empty"
 import { Switch } from "@/components/ui/switch"
 import { toast } from "@/components/ui/use-toast"
 import { useEntitlements } from "@/hooks/use-entitlements"
@@ -28,17 +23,17 @@ import { useMutation, useQueryClient } from "@/lib/query"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
 /** Row shape for the unified closure requirements table. */
-interface ClosureRow {
-  id: string
+type ClosureRow = {
   name: string
   type: string
-  kind: "field" | "dropdown"
   required_on_closure: boolean
-}
+} & (
+  | { kind: "property"; id: CaseClosureProperty }
+  | { kind: "field" | "dropdown"; id: string }
+)
 
 /**
- * Unified view for managing which custom fields and dropdowns
- * are required before a case can be closed or resolved.
+ * Manage the properties, custom fields, and dropdowns required on closure.
  */
 export function ClosureRequirementsView() {
   const workspaceId = useWorkspaceId()
@@ -54,6 +49,24 @@ export function ClosureRequirementsView() {
     dropdownDefinitionsIsLoading,
     dropdownDefinitionsError,
   } = useCaseDropdownDefinitions(workspaceId, caseAddonsEnabled)
+
+  const { mutateAsync: updateProperties, isPending: isUpdatingProperties } =
+    useMutation({
+      mutationFn: (properties: CaseClosureProperty[]) =>
+        workspacesUpdateWorkspace({
+          workspaceId,
+          requestBody: {
+            settings: { case_closure_required_properties: properties },
+          },
+        }),
+      meta: { suppressErrorToast: true },
+      onSuccess: async (updatedWorkspace) => {
+        queryClient.setQueryData(["workspace", workspaceId], updatedWorkspace)
+        await queryClient.invalidateQueries({
+          queryKey: ["workspace", workspaceId],
+        })
+      },
+    })
 
   const { mutateAsync: updateField } = useMutation({
     mutationFn: async ({
@@ -214,8 +227,16 @@ export function ClosureRequirementsView() {
 
   const customFields = (caseFields ?? []).filter((f) => !f.reserved)
   const dropdowns = dropdownDefinitions ?? []
+  const properties = workspace.settings?.case_closure_required_properties ?? []
 
   const rows: ClosureRow[] = [
+    {
+      id: "verdict",
+      name: "Verdict",
+      type: "Built-in property",
+      kind: "property",
+      required_on_closure: properties.includes("verdict"),
+    },
     ...customFields.map(
       (f): ClosureRow => ({
         id: f.id,
@@ -236,30 +257,12 @@ export function ClosureRequirementsView() {
     ),
   ]
 
-  if (rows.length === 0) {
-    return (
-      <div className="size-full overflow-auto">
-        <div className="container flex h-full max-w-[1000px] flex-col space-y-8 py-8">
-          <Empty className="h-full">
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <ShieldCheck className="size-6" />
-              </EmptyMedia>
-              <EmptyTitle>No fields or dropdowns defined yet</EmptyTitle>
-              <EmptyDescription>
-                Create custom fields or dropdowns first, then configure which
-                ones are required before a case can be closed or resolved.
-              </EmptyDescription>
-            </EmptyHeader>
-          </Empty>
-        </div>
-      </div>
-    )
-  }
-
   async function handleToggle(row: ClosureRow, checked: boolean) {
     try {
-      if (row.kind === "field") {
+      if (row.kind === "property") {
+        const remaining = properties.filter((property) => property !== row.id)
+        await updateProperties(checked ? [...remaining, row.id] : remaining)
+      } else if (row.kind === "field") {
         await updateField({ fieldId: row.id, requiredOnClosure: checked })
       } else {
         await updateDropdown({
@@ -338,7 +341,11 @@ export function ClosureRequirementsView() {
                 ),
                 cell: ({ row }) => (
                   <Switch
+                    aria-label={`Require ${row.original.name} on closure`}
                     checked={row.getValue<boolean>("required_on_closure")}
+                    disabled={
+                      row.original.kind === "property" && isUpdatingProperties
+                    }
                     onCheckedChange={(checked) =>
                       handleToggle(row.original, checked)
                     }

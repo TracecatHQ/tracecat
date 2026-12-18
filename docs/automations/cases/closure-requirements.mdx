@@ -1,29 +1,29 @@
 ---
 title: "Closure requirements"
-description: "Require custom fields and dropdowns to have values before a case can be closed or resolved."
+description: "Require built-in properties such as Verdict, custom fields, and dropdowns before closing or resolving a case."
 icon: "lock"
 ---
 
 <Badge icon="lock" color="blue" size="lg" shape="pill">Enterprise Edition</Badge>
 
-Closure requirements make specific custom fields and dropdowns mandatory before a case moves to `Closed` or `Resolved`.
-Use them to make sure every finished case records outcomes such as a verdict, determination, or root cause.
+Use closure requirements to require a verdict, custom field, or dropdown value before a case moves to `Closed` or `Resolved`.
 
-## Choose required fields
+## Choose required values
 
 1. Go to `Cases` and open the closure requirements view from the header toolbar.
-2. Turn on `Required` for each custom field or dropdown that must have a value.
+2. Turn on `Required` for Verdict or for any custom field or dropdown that must have a value.
 
-The view lists every custom field and dropdown in the workspace.
 Changes apply to every case, including open cases.
 
 ![Closure requirements](/img/cases/closure-requirements.png)
 
 ## Close a case in the UI
 
-When you change a case to `Closed` or `Resolved` and a required value is missing, Tracecat opens a `Close case` or `Resolve case` dialog with every required field and dropdown.
-Values that are already set are prefilled.
-Fill in the missing values to finish the status change.
+In the case details, change the status to `Closed` or `Resolved`. If a required value is missing, Tracecat opens the closure dialog and prefills values the case already has. Fill in the missing values to finish the status change.
+
+When you close or resolve cases in bulk, the dialog starts blank. The values you submit replace existing values on the selected cases.
+
+If your workspace closes sub-cases with their parent, an unset required verdict inherits the parent's verdict. Tracecat keeps existing sub-case verdicts and blocks closure if a required verdict remains unset.
 
 ![Close case dialog](/img/cases/case-closure-dialog.png)
 
@@ -38,20 +38,20 @@ Pass the required values in the same call:
   args:
     case_id: ${{ TRIGGER.case_id }}
     status: closed
-    fields:
-      verdict: True positive
+    verdict: true_positive
     dropdown_values:
       - definition_ref: determination
         option_ref: malicious
 ```
 
-If a value is still missing, the action fails with a `closure_requirements_not_met` error that lists `missing_fields` and `missing_dropdowns` by name.
+If a value is still missing, the action fails with a `closure_requirements_not_met` error. Check `missing_properties` for built-in properties such as `verdict`, `missing_fields` for custom fields, and `missing_dropdowns` for dropdowns.
 The case keeps its previous status.
 
 ## What counts as a value
 
 Tracecat treats `null`, whitespace-only text, empty lists, and empty objects as missing.
 `false` and `0` count as values, so a required `Boolean` or `Integer` field accepts them.
+The `unknown` verdict counts as a value; an unset verdict does not.
 Changes to other statuses, such as `On hold`, skip the check.
 
 ## Related pages

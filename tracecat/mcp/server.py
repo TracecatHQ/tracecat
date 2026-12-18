@@ -188,6 +188,7 @@ from tracecat.cases.durations.schemas import (
 )
 from tracecat.cases.durations.service import CaseDurationDefinitionService
 from tracecat.cases.enums import (
+    CaseClosureProperty,
     CaseEventType,
     CaseFieldKind,
     CaseListLayout,
@@ -3847,6 +3848,170 @@ async def update_workspace_attachment_types(
     except Exception as e:
         logger.error("Failed to update workspace attachment types", error=str(e))
         raise ToolError(f"Failed to update workspace attachment types: {e}") from None
+
+
+class MCPCaseClosureRequirements(BaseModel):
+    properties: list[CaseClosureProperty] = Field(
+        description="Required built-in case properties."
+    )
+    fields: list[str] = Field(
+        description="Required custom fields, by `name` from `list_case_fields`."
+    )
+    dropdowns: list[str] = Field(
+        description="Required dropdowns, by `ref` from `list_case_dropdowns`."
+    )
+
+
+def _unknown_closure_refs(kind: str, given: list[str], known: set[str]) -> None:
+    if unknown := sorted(set(given) - known):
+        raise ToolError(
+            f"Unknown case {kind}: {', '.join(unknown)}. "
+            f"Use list_case_{kind} to find valid values."
+        )
+
+
+async def _case_closure_requirements(
+    workspace_id: uuid.UUID,
+    role: Role,
+    *,
+    properties: list[CaseClosureProperty] | None = None,
+    fields: list[str] | None = None,
+    dropdowns: list[str] | None = None,
+) -> MCPCaseClosureRequirements:
+    """Read the closure requirements, first replacing each list that is given."""
+    scopes = ["workspace:read", "case:read"]
+    if properties is not None:
+        scopes.append("workspace:update")
+    if fields is not None or dropdowns is not None:
+        scopes.append("case:update")
+    check_scopes(role, *scopes)
+    # One session, so the three writes below commit or roll back together.
+    async with WorkspaceService.with_session(role=role) as workspaces:
+        session = workspaces.session
+        field_svc = CaseFieldsService(session, role=role)
+        dropdown_svc = CaseDropdownDefinitionsService(session, role=role)
+        await dropdown_svc.require_entitlement(Entitlement.CASE_ADDONS)
+        workspace = await workspaces.get_workspace(workspace_id)
+        if workspace is None:
+            raise ToolError(
+                f"Workspace {workspace_id} not found. Use list_workspaces "
+                "to find accessible workspace IDs."
+            )
+        schema = await field_svc.get_field_schema()
+        custom_fields = {
+            field.name
+            for field in await field_svc.list_field_definitions()
+            if not field.reserved
+        }
+        required_fields = {
+            name
+            for name in custom_fields
+            if schema.get(name, {}).get("required_on_closure")
+        }
+        definitions = {d.ref: d for d in await dropdown_svc.list_definitions()}
+        required_dropdowns = {
+            ref for ref, d in definitions.items() if d.required_on_closure
+        }
+        # Reject every unknown name before the first write.
+        if fields is not None:
+            _unknown_closure_refs("fields", fields, custom_fields)
+        if dropdowns is not None:
+            _unknown_closure_refs("dropdowns", dropdowns, set(definitions))
+
+        if fields is not None:
+            for name in sorted(required_fields ^ set(fields)):
+                await field_svc.update_field(
+                    name,
+                    CaseFieldUpdate(required_on_closure=name in fields),
+                    commit=False,
+                )
+            required_fields = set(fields)
+        if dropdowns is not None:
+            for ref in sorted(required_dropdowns ^ set(dropdowns)):
+                await dropdown_svc.update_definition(
+                    definitions[ref],
+                    CaseDropdownDefinitionUpdate(required_on_closure=ref in dropdowns),
+                    commit=False,
+                )
+            required_dropdowns = set(dropdowns)
+        if properties is not None:
+            workspace = await workspaces.update_workspace(
+                workspace,
+                params=WorkspaceUpdate(
+                    settings=WorkspaceSettingsUpdate(
+                        case_closure_required_properties=properties
+                    )
+                ),
+            )
+        await session.commit()
+        return MCPCaseClosureRequirements(
+            properties=(workspace.settings or {}).get(
+                "case_closure_required_properties"
+            )
+            or [],
+            fields=sorted(required_fields),
+            dropdowns=sorted(required_dropdowns),
+        )
+
+
+@mcp.tool(annotations=_READ_ONLY)
+async def get_case_closure_requirements(
+    workspace_id: uuid.UUID,
+) -> MCPCaseClosureRequirements:
+    """Read what a case needs before it can be closed or resolved: built-in
+    properties, custom fields and dropdowns.
+
+    Requires `workspace:read`, `case:read` and the case add-ons entitlement.
+    """
+    try:
+        workspace_id, role = await _resolve_workspace_role(workspace_id)
+        return await _case_closure_requirements(workspace_id, role)
+    except ToolError:
+        raise
+    except Exception as e:
+        raise _case_addon_tool_error(e, "read case closure requirements") from e
+
+
+@mcp.tool(annotations=_IDEMPOTENT)
+async def update_case_closure_requirements(
+    workspace_id: uuid.UUID,
+    properties: Annotated[
+        list[CaseClosureProperty] | None,
+        Field(description='Built-in properties, such as ["verdict"].'),
+    ] = None,
+    fields: Annotated[
+        list[str] | None,
+        Field(description="Custom field `name`s from `list_case_fields`."),
+    ] = None,
+    dropdowns: Annotated[
+        list[str] | None,
+        Field(description="Dropdown `ref`s from `list_case_dropdowns`."),
+    ] = None,
+) -> MCPCaseClosureRequirements:
+    """Set what a case needs before it can be closed or resolved.
+
+    Each list you pass replaces that category; `[]` clears it and an omitted
+    list is unchanged. The update is all-or-nothing: on an error nothing is
+    saved. Returns the resulting requirements. Requires the case
+    add-ons entitlement, `workspace:read` and `case:read`, plus
+    `workspace:update` for `properties` and `case:update` for `fields` or
+    `dropdowns`.
+    """
+    try:
+        workspace_id, role = await _resolve_workspace_role(workspace_id)
+        if properties is None and fields is None and dropdowns is None:
+            raise ToolError("Pass at least one of properties, fields or dropdowns.")
+        return await _case_closure_requirements(
+            workspace_id,
+            role,
+            properties=properties,
+            fields=fields,
+            dropdowns=dropdowns,
+        )
+    except ToolError:
+        raise
+    except Exception as e:
+        raise _case_addon_tool_error(e, "update case closure requirements") from e
 
 
 @mcp.tool(annotations=_ADDITIVE)
@@ -12623,6 +12788,7 @@ def _case_addon_tool_error(e: Exception, action: str) -> ToolError:
             EntitlementRequired()
             | TracecatNotFoundError()
             | TracecatValidationError()
+            | ManagedResourceLockedError()
             | ValueError()
         ):
             return ToolError(str(e))

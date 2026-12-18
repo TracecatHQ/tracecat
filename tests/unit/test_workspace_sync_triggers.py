@@ -34,7 +34,7 @@ from tracecat.exceptions import (
 )
 from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.managed_resources.rollout import (
-    _without_triggers,
+    _without_customer_owned_resources,
 )
 from tracecat.query.filters import Condition, FilterOp
 from tracecat.registry.lock.types import RegistryLock
@@ -1269,7 +1269,7 @@ def test_managed_rollouts_carry_no_triggers() -> None:
         paths={SyncResourceType.TRIGGER: {trigger.id: path}},
     )
 
-    stripped = _without_triggers(snapshot)
+    stripped = _without_customer_owned_resources(snapshot)
 
     assert stripped.spec.triggers == {}
     assert stripped.files == {MANIFEST_FILENAME: "{}"}

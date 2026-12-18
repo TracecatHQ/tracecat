@@ -6,7 +6,7 @@ from typing import NotRequired, Self, TypedDict
 from pydantic import EmailStr, Field, computed_field, field_validator, model_validator
 
 from tracecat import config
-from tracecat.cases.enums import CaseCommentTab, CaseListLayout
+from tracecat.cases.enums import CaseClosureProperty, CaseCommentTab, CaseListLayout
 from tracecat.core.schemas import Schema
 from tracecat.git.constants import GIT_SSH_URL_REGEX
 from tracecat.identifiers import OrganizationID, UserID, WorkspaceID
@@ -27,6 +27,7 @@ class WorkspaceSettings(TypedDict):
     close_sub_cases_with_parent: NotRequired[bool | None]
     default_case_layout: NotRequired[CaseListLayout | None]
     case_comment_tabs: NotRequired[list[CaseCommentTab] | None]
+    case_closure_required_properties: NotRequired[list[CaseClosureProperty] | None]
 
 
 # Schema
@@ -41,6 +42,9 @@ class WorkspaceSettingsRead(Schema):
     close_sub_cases_with_parent: bool | None = None
     default_case_layout: CaseListLayout | None = None
     case_comment_tabs: list[CaseCommentTab] | None = None
+    case_closure_required_properties: list[CaseClosureProperty] | None = Field(
+        default=None
+    )
 
     @computed_field
     @property
@@ -85,7 +89,7 @@ class WorkspaceSettingsUpdate(Schema):
     )
     close_sub_cases_with_parent: bool | None = Field(
         default=None,
-        description="Whether closing or resolving a parent case also closes its open sub-cases and fills their empty required-on-closure fields and dropdowns from the parent. Defaults to true.",
+        description="Whether closing or resolving a parent case also closes its open sub-cases and fills their empty required-on-closure properties, fields, and dropdowns from the parent. Defaults to true.",
     )
     default_case_layout: CaseListLayout | None = Field(
         default=None,
@@ -94,6 +98,10 @@ class WorkspaceSettingsUpdate(Schema):
     case_comment_tabs: list[CaseCommentTab] | None = Field(
         default=None,
         description="Case detail tabs that also show the case comments below their content. The Comments tab always shows them. Defaults to none.",
+    )
+    case_closure_required_properties: list[CaseClosureProperty] | None = Field(
+        default=None,
+        description="Built-in case properties that must have a value before closing or resolving a case. Defaults to none.",
     )
 
     @model_validator(mode="after")

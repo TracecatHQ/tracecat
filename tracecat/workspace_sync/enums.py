@@ -28,6 +28,7 @@ class SyncResourceType(StrEnum):
     CASE_TAG = "case_tag"
     CASE_FIELD = "case_field"
     CASE_DROPDOWN = "case_dropdown"
+    CASE_CLOSURE_REQUIREMENTS = "case_closure_requirements"
     CASE_DURATION = "case_duration"
     VARIABLE = "variable"
     SECRET_METADATA = "secret_metadata"

@@ -99,6 +99,14 @@ changes.
 - Ask clarifying questions when the task lacks enough context to make a safe
   change.
 
+## Case closure requirements
+
+Every new built-in case property must be configurable as a closure requirement
+in the same PR. Add it to `CaseClosureProperty`, enforce it in single-case,
+bulk, and automatic sub-case closure, and expose it in the closure requirements
+settings UI, closure dialog, and MCP tools. Cover it with backend, frontend,
+and MCP tests.
+
 ## MCP server coverage
 
 Customers operate Tracecat through its MCP server (`tracecat/mcp/server.py`).

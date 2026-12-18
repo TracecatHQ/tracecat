@@ -158,4 +158,82 @@ describe("CaseClosureDialog", () => {
 
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
+
+  it("requires a verdict and submits the selection", async () => {
+    const user = userEvent.setup()
+    const onSubmit = jest.fn()
+    render(
+      <CaseClosureDialog
+        open
+        onOpenChange={jest.fn()}
+        targetStatus="closed"
+        requiredProperties={["verdict"]}
+        requiredFields={[]}
+        requiredDropdowns={[]}
+        onSubmit={onSubmit}
+      />
+    )
+
+    const submit = screen.getByRole("button", { name: "Close case" })
+    expect(submit).toBeDisabled()
+    await user.click(screen.getByRole("combobox", { name: /verdict/i }))
+    await user.click(screen.getByRole("option", { name: "Unknown" }))
+    await user.click(submit)
+
+    expect(onSubmit).toHaveBeenCalledWith({
+      verdict: "unknown",
+      fields: {},
+      dropdown_values: [],
+    })
+  })
+
+  it("prefills an existing verdict when another requirement is missing", async () => {
+    const user = userEvent.setup()
+    const onSubmit = jest.fn()
+    render(
+      <CaseClosureDialog
+        open
+        onOpenChange={jest.fn()}
+        targetStatus="resolved"
+        requiredProperties={["verdict"]}
+        requiredFields={requiredFields}
+        requiredDropdowns={[]}
+        currentVerdict="true_positive"
+        onSubmit={onSubmit}
+      />
+    )
+
+    expect(
+      screen.getByRole("combobox", { name: /verdict/i })
+    ).toHaveTextContent(/true positive/i)
+    const submit = screen.getByRole("button", { name: "Resolve case" })
+    expect(submit).toBeDisabled()
+    await user.type(screen.getByRole("textbox"), "Confirmed")
+    await user.click(submit)
+    expect(onSubmit).toHaveBeenCalledWith({
+      verdict: "true_positive",
+      fields: { closure_reason: "Confirmed" },
+      dropdown_values: [],
+    })
+  })
+
+  it("omits verdict when it is not required", async () => {
+    const user = userEvent.setup()
+    const onSubmit = jest.fn()
+    render(
+      <CaseClosureDialog
+        open
+        onOpenChange={jest.fn()}
+        targetStatus="closed"
+        requiredFields={[]}
+        requiredDropdowns={[]}
+        currentVerdict="benign"
+        onSubmit={onSubmit}
+      />
+    )
+
+    expect(screen.queryByRole("combobox")).not.toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "Close case" }))
+    expect(onSubmit).toHaveBeenCalledWith({ fields: {}, dropdown_values: [] })
+  })
 })

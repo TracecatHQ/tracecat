@@ -3111,6 +3111,11 @@ export type CaseBatchUpdate = {
 }
 
 /**
+ * Built-in case properties that can be required on closure.
+ */
+export type CaseClosureProperty = "verdict"
+
+/**
  * Read model for agent attribution on a generated comment reply.
  */
 export type CaseCommentAgentAttributionRead = {
@@ -16046,6 +16051,7 @@ export type SyncResourceType =
   | "case_tag"
   | "case_field"
   | "case_dropdown"
+  | "case_closure_requirements"
   | "case_duration"
   | "variable"
   | "secret_metadata"
@@ -20286,6 +20292,7 @@ export type WorkspaceSettingsRead = {
   close_sub_cases_with_parent?: boolean | null
   default_case_layout?: CaseListLayout | null
   case_comment_tabs?: Array<CaseCommentTab> | null
+  case_closure_required_properties?: Array<CaseClosureProperty> | null
   /**
    * Returns workspace-specific extensions if set, otherwise system defaults.
    */
@@ -20320,7 +20327,7 @@ export type WorkspaceSettingsUpdate = {
    */
   validate_attachment_magic_number?: boolean | null
   /**
-   * Whether closing or resolving a parent case also closes its open sub-cases and fills their empty required-on-closure fields and dropdowns from the parent. Defaults to true.
+   * Whether closing or resolving a parent case also closes its open sub-cases and fills their empty required-on-closure properties, fields, and dropdowns from the parent. Defaults to true.
    */
   close_sub_cases_with_parent?: boolean | null
   /**
@@ -20331,6 +20338,10 @@ export type WorkspaceSettingsUpdate = {
    * Case detail tabs that also show the case comments below their content. The Comments tab always shows them. Defaults to none.
    */
   case_comment_tabs?: Array<CaseCommentTab> | null
+  /**
+   * Built-in case properties that must have a value before closing or resolving a case. Defaults to none.
+   */
+  case_closure_required_properties?: Array<CaseClosureProperty> | null
 }
 
 /**

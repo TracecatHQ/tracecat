@@ -8,6 +8,7 @@ import logging
 import re
 import uuid
 from collections.abc import AsyncIterator, Callable, Coroutine, Iterator, Sequence
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, Literal, cast
@@ -45,6 +46,8 @@ from tracecat_registry._internal.models import RegistryOAuthSecret, RegistrySecr
 
 import tracecat.mcp.auth as mcp_auth
 import tracecat.response_actions.check_runs as check_runs
+from tests.support.fake_vcs import FakeVcsServer
+from tests.support.managed_resources import mark_managed, seed_workspace
 from tracecat import __version__ as APP_VERSION
 from tracecat import config as tracecat_config
 from tracecat.agent import authoring_context
@@ -117,6 +120,7 @@ from tracecat.cases.durations.schemas import (
 )
 from tracecat.cases.durations.service import CaseDurationDefinitionService
 from tracecat.cases.enums import (
+    CaseClosureProperty,
     CaseFieldReadType,
     CaseListLayout,
     CasePriority,
@@ -133,7 +137,14 @@ from tracecat.cases.event_schemas import (
     CaseStateRead,
 )
 from tracecat.cases.replay import CaseStateService
-from tracecat.cases.schemas import CaseFieldRead, CaseFieldReadMinimal
+from tracecat.cases.schemas import (
+    CaseBatchItemResult,
+    CaseBatchResponse,
+    CaseFieldRead,
+    CaseFieldReadMinimal,
+    ClosureRequirementsDetail,
+    SubCaseClosureRequirementsDetail,
+)
 from tracecat.cases.search_schemas import CaseCriteria, CaseQuery, CaseSearchRequest
 from tracecat.change_sets.enums import ChangeActorType, ChangeVia, OverrideKind
 from tracecat.change_sets.overrides import (
@@ -149,6 +160,8 @@ from tracecat.change_sets.schemas import (
 from tracecat.change_sets.types import OverrideExportCutOff, OverrideFilters
 from tracecat.db.models import (
     Action,
+    CaseDropdownDefinition,
+    CaseFields,
     CaseTrigger,
     Schedule,
     Workflow,
@@ -205,6 +218,7 @@ from tracecat.tables.schemas import (
 )
 from tracecat.tables.service import TablesService
 from tracecat.tags.schemas import TagRead
+from tracecat.tiers.enums import Entitlement
 from tracecat.triggers.enums import (
     TriggerBindingHealth,
     TriggerErrorCode,
@@ -262,6 +276,7 @@ from tracecat.workflow.management import layout as layout_module
 from tracecat.workflow.management.schemas import ExternalWorkflowDefinition
 from tracecat.workflow.schedules import bridge as schedules_bridge
 from tracecat.workspace_sync.enums import SyncResourceType
+from tracecat.workspaces.service import WorkspaceService
 
 _original_create_mcp_auth = mcp_auth.create_mcp_auth
 try:
@@ -1459,6 +1474,8 @@ _WORKFLOWS_DOMAIN_ANNOTATIONS = {
     "get_platform_version": "_READ_ONLY",
     "get_concurrency_limits": "_READ_ONLY",
     "update_workspace_attachment_types": "_IDEMPOTENT",
+    "get_case_closure_requirements": "_READ_ONLY",
+    "update_case_closure_requirements": "_IDEMPOTENT",
     "create_workflow": "_ADDITIVE",
     "get_workflow": "_READ_ONLY",
     "list_workflow_actions": "_READ_ONLY",
@@ -20180,6 +20197,419 @@ def _service(monkeypatch: pytest.MonkeyPatch, name: str, **methods: Any) -> None
     )
 
 
+def _closure_services(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    workspace: Any = None,
+    entitled: bool = True,
+) -> SimpleNamespace:
+    """Stub the three services behind the closure requirement tools."""
+    if workspace is None:
+        workspace = SimpleNamespace(
+            settings={"case_closure_required_properties": ["verdict"]}
+        )
+    dropdowns = [
+        SimpleNamespace(ref="disposition", required_on_closure=True),
+        SimpleNamespace(ref="source", required_on_closure=False),
+    ]
+
+    async def require_entitlement(entitlement: Entitlement) -> None:
+        if not entitled:
+            raise EntitlementRequired(entitlement.value)
+
+    async def update_workspace(_workspace: Any, *, params: Any) -> Any:
+        return SimpleNamespace(
+            settings=params.settings.model_dump(mode="json", exclude_unset=True)
+        )
+
+    mocks = SimpleNamespace(
+        workspace=workspace,
+        dropdowns={d.ref: d for d in dropdowns},
+        get_workspace=AsyncMock(return_value=workspace),
+        update_workspace=AsyncMock(side_effect=update_workspace),
+        update_field=AsyncMock(),
+        update_definition=AsyncMock(),
+        commit=AsyncMock(),
+    )
+    session = SimpleNamespace(commit=mocks.commit)
+
+    def _shared_session_service(name: str, **methods: Any) -> None:
+        def build(given: Any, *, role: Any) -> SimpleNamespace:
+            assert given is session
+            return SimpleNamespace(**methods)
+
+        monkeypatch.setattr(mcp_server, name, build)
+
+    _service(
+        monkeypatch,
+        "WorkspaceService",
+        session=session,
+        get_workspace=mocks.get_workspace,
+        update_workspace=mocks.update_workspace,
+    )
+    _shared_session_service(
+        "CaseFieldsService",
+        get_field_schema=AsyncMock(
+            return_value={"root_cause": {"required_on_closure": True}, "notes": {}}
+        ),
+        list_field_definitions=AsyncMock(
+            return_value=[
+                SimpleNamespace(name="root_cause", reserved=False),
+                SimpleNamespace(name="notes", reserved=False),
+                SimpleNamespace(name="created_at", reserved=True),
+            ]
+        ),
+        update_field=mocks.update_field,
+    )
+    _shared_session_service(
+        "CaseDropdownDefinitionsService",
+        require_entitlement=require_entitlement,
+        list_definitions=AsyncMock(return_value=dropdowns),
+        update_definition=mocks.update_definition,
+    )
+    return mocks
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("scopes", "arguments", "missing"),
+    [
+        (("case:read",), {}, "workspace:read"),
+        (("workspace:read",), {}, "case:read"),
+        (
+            ("workspace:read", "case:read", "case:update"),
+            {"properties": ["verdict"]},
+            "workspace:update",
+        ),
+        (
+            ("workspace:read", "case:read", "workspace:update"),
+            {"fields": []},
+            "case:update",
+        ),
+        (
+            ("workspace:read", "case:read", "workspace:update"),
+            {"dropdowns": []},
+            "case:update",
+        ),
+    ],
+)
+async def test_case_closure_requirements_denies_missing_scope(
+    monkeypatch: pytest.MonkeyPatch,
+    scopes: tuple[str, ...],
+    arguments: dict[str, list[str]],
+    missing: str,
+) -> None:
+    workspace_id = _scoped_workspace(monkeypatch, *scopes)
+    services = {
+        name: MagicMock()
+        for name in (
+            "WorkspaceService",
+            "CaseFieldsService",
+            "CaseDropdownDefinitionsService",
+        )
+    }
+    for name, service in services.items():
+        monkeypatch.setattr(mcp_server, name, service)
+
+    tool = (
+        mcp_server.update_case_closure_requirements
+        if arguments
+        else mcp_server.get_case_closure_requirements
+    )
+    with pytest.raises(ToolError, match=f"Missing required scope: .*{missing}"):
+        await _tool(tool)(workspace_id=workspace_id, **arguments)
+    assert all(service.mock_calls == [] for service in services.values())
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("write", [False, True])
+async def test_case_closure_requirements_requires_entitlement(
+    monkeypatch: pytest.MonkeyPatch, write: bool
+) -> None:
+    workspace_id = _scoped_workspace(
+        monkeypatch, "workspace:read", "case:read", "workspace:update"
+    )
+    mocks = _closure_services(monkeypatch, entitled=False)
+
+    with pytest.raises(ToolError, match="case_addons"):
+        if write:
+            await _tool(mcp_server.update_case_closure_requirements)(
+                workspace_id=workspace_id, properties=["verdict"]
+            )
+        else:
+            await _tool(mcp_server.get_case_closure_requirements)(
+                workspace_id=workspace_id
+            )
+    mocks.get_workspace.assert_not_awaited()
+    mocks.update_workspace.assert_not_awaited()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("configured", [None, ["verdict"]])
+async def test_get_case_closure_requirements(
+    monkeypatch: pytest.MonkeyPatch, configured: list[str] | None
+) -> None:
+    workspace_id = _scoped_workspace(monkeypatch, "workspace:read", "case:read")
+    mocks = _closure_services(
+        monkeypatch,
+        workspace=SimpleNamespace(
+            settings={"case_closure_required_properties": configured}
+        ),
+    )
+
+    result = await _tool(mcp_server.get_case_closure_requirements)(
+        workspace_id=workspace_id
+    )
+
+    assert _payload(result) == {
+        "properties": configured or [],
+        "fields": ["root_cause"],
+        "dropdowns": ["disposition"],
+    }
+    mocks.get_workspace.assert_awaited_once_with(workspace_id)
+    mocks.update_workspace.assert_not_awaited()
+    mocks.update_field.assert_not_awaited()
+    mocks.update_definition.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_update_case_closure_requirements_replaces_given_lists(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = _scoped_workspace(
+        monkeypatch, "workspace:read", "case:read", "workspace:update", "case:update"
+    )
+    mocks = _closure_services(monkeypatch)
+
+    result = await _tool(mcp_server.update_case_closure_requirements)(
+        workspace_id=workspace_id,
+        properties=[],
+        fields=["notes"],
+        dropdowns=["disposition", "source"],
+    )
+
+    assert _payload(result) == {
+        "properties": [],
+        "fields": ["notes"],
+        "dropdowns": ["disposition", "source"],
+    }
+    params = mocks.update_workspace.call_args.kwargs["params"]
+    assert params.model_dump(mode="json", exclude_unset=True) == {
+        "settings": {"case_closure_required_properties": []}
+    }
+    assert [
+        (call.args[0], call.args[1].required_on_closure)
+        for call in mocks.update_field.await_args_list
+    ] == [("notes", True), ("root_cause", False)]
+    # `disposition` is already required, so only `source` changes.
+    mocks.update_definition.assert_awaited_once()
+    definition, update = mocks.update_definition.call_args.args
+    assert definition is mocks.dropdowns["source"]
+    assert update.model_dump(exclude_unset=True) == {"required_on_closure": True}
+    # Nothing commits on its own; the tool commits once at the end.
+    for call in mocks.update_field.await_args_list:
+        assert call.kwargs == {"commit": False}
+    assert mocks.update_definition.call_args.kwargs == {"commit": False}
+    mocks.commit.assert_awaited_once()
+
+
+@pytest.mark.anyio
+async def test_update_case_closure_requirements_managed_resource_saves_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = _scoped_workspace(
+        monkeypatch, "workspace:read", "case:read", "workspace:update", "case:update"
+    )
+    mocks = _closure_services(monkeypatch)
+    mocks.update_definition.side_effect = ManagedResourceLockedError(
+        SyncResourceType.CASE_DROPDOWN, uuid.uuid4()
+    )
+
+    with pytest.raises(ToolError, match="Managed by Tracecat"):
+        await _tool(mcp_server.update_case_closure_requirements)(
+            workspace_id=workspace_id,
+            properties=[],
+            fields=["notes"],
+            dropdowns=["source"],
+        )
+
+    mocks.update_field.assert_awaited()
+    mocks.update_workspace.assert_not_awaited()
+    mocks.commit.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_update_case_closure_requirements_leaves_omitted_lists(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = _scoped_workspace(
+        monkeypatch, "workspace:read", "case:read", "case:update"
+    )
+    mocks = _closure_services(monkeypatch)
+
+    result = await _tool(mcp_server.update_case_closure_requirements)(
+        workspace_id=workspace_id, dropdowns=[]
+    )
+
+    assert _payload(result) == {
+        "properties": ["verdict"],
+        "fields": ["root_cause"],
+        "dropdowns": [],
+    }
+    mocks.update_workspace.assert_not_awaited()
+    mocks.update_field.assert_not_awaited()
+    mocks.update_definition.assert_awaited_once()
+
+
+@pytest.mark.anyio
+async def test_update_case_closure_requirements_is_one_transaction(
+    session: AsyncSession, svc_role: Role, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Against the database: a refused dropdown undoes the field change too."""
+    await seed_workspace(session, svc_role, fake_vcs=FakeVcsServer())
+    workspace_id = svc_role.workspace_id
+    assert workspace_id is not None
+
+    @asynccontextmanager
+    async def with_test_session(role: Role) -> AsyncIterator[WorkspaceService]:
+        yield WorkspaceService(session, role=role)
+
+    monkeypatch.setattr(mcp_server.WorkspaceService, "with_session", with_test_session)
+    before = await mcp_server._case_closure_requirements(workspace_id, svc_role)
+
+    fields = await session.scalar(
+        select(CaseFields).where(CaseFields.workspace_id == workspace_id)
+    )
+    assert fields is not None and fields.schema
+    field_id = next(iter(fields.schema))
+    dropdown = await session.scalar(
+        select(CaseDropdownDefinition).where(
+            CaseDropdownDefinition.workspace_id == workspace_id
+        )
+    )
+    assert dropdown is not None
+    await mark_managed(session, svc_role, SyncResourceType.CASE_DROPDOWN, dropdown.id)
+    await session.commit()
+
+    with pytest.raises(ManagedResourceLockedError):
+        await mcp_server._case_closure_requirements(
+            workspace_id,
+            svc_role,
+            properties=[],
+            fields=sorted(set(before.fields) ^ {field_id}),
+            dropdowns=sorted(set(before.dropdowns) ^ {dropdown.ref}),
+        )
+    # Production sessions roll back when the failed call leaves its context.
+    await session.rollback()
+
+    after = await mcp_server._case_closure_requirements(workspace_id, svc_role)
+    assert after == before
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("arguments", "message"),
+    [
+        ({}, "Pass at least one of properties, fields or dropdowns"),
+        (
+            {"fields": ["created_at"], "dropdowns": ["source"]},
+            "Unknown case fields: created_at",
+        ),
+        (
+            {"fields": ["notes"], "dropdowns": ["missing"]},
+            "Unknown case dropdowns: missing",
+        ),
+    ],
+)
+async def test_update_case_closure_requirements_rejects_before_writing(
+    monkeypatch: pytest.MonkeyPatch, arguments: dict[str, list[str]], message: str
+) -> None:
+    workspace_id = _scoped_workspace(
+        monkeypatch, "workspace:read", "case:read", "workspace:update", "case:update"
+    )
+    mocks = _closure_services(monkeypatch)
+
+    with pytest.raises(ToolError, match=message):
+        await _tool(mcp_server.update_case_closure_requirements)(
+            workspace_id=workspace_id, **arguments
+        )
+    mocks.update_workspace.assert_not_awaited()
+    mocks.update_field.assert_not_awaited()
+    mocks.update_definition.assert_not_awaited()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("write", [False, True])
+async def test_case_closure_requirements_workspace_not_found(
+    monkeypatch: pytest.MonkeyPatch, write: bool
+) -> None:
+    workspace_id = _scoped_workspace(
+        monkeypatch, "workspace:read", "case:read", "workspace:update"
+    )
+    mocks = _closure_services(monkeypatch)
+    mocks.get_workspace.return_value = None
+
+    with pytest.raises(ToolError, match=f"Workspace {workspace_id} not found"):
+        if write:
+            await _tool(mcp_server.update_case_closure_requirements)(
+                workspace_id=workspace_id, properties=[]
+            )
+        else:
+            await _tool(mcp_server.get_case_closure_requirements)(
+                workspace_id=workspace_id
+            )
+    mocks.update_workspace.assert_not_awaited()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("sub_case", [False, True])
+async def test_case_update_tools_forward_closure_failures(
+    monkeypatch: pytest.MonkeyPatch, sub_case: bool
+) -> None:
+    workspace_id = _scoped_workspace(monkeypatch, "case:update")
+    case_id = uuid.uuid4()
+    if sub_case:
+        detail = SubCaseClosureRequirementsDetail(
+            case_id=str(uuid.uuid4()),
+            case_short_id="CASE-2",
+            missing_properties=[CaseClosureProperty.VERDICT],
+        ).model_dump_json()
+    else:
+        detail = ClosureRequirementsDetail(
+            missing_properties=[CaseClosureProperty.VERDICT],
+        ).model_dump_json()
+    _service(
+        monkeypatch,
+        "CasesService",
+        get_case=AsyncMock(return_value=SimpleNamespace(id=case_id)),
+        update_case=AsyncMock(side_effect=TracecatValidationError(detail)),
+        batch_update_cases=AsyncMock(
+            return_value=CaseBatchResponse(
+                results=[
+                    CaseBatchItemResult(case_id=case_id, success=False, error=detail)
+                ],
+                succeeded=0,
+                failed=1,
+            )
+        ),
+    )
+
+    with pytest.raises(ToolError) as exc:
+        await _tool(mcp_server.update_case)(
+            workspace_id=workspace_id, case_id=case_id, status="closed"
+        )
+    assert str(exc.value) == detail
+
+    result = await _tool(mcp_server.update_cases)(
+        workspace_id=workspace_id, case_ids=[case_id], status="closed"
+    )
+    assert _payload(result) == {
+        "results": [{"case_id": str(case_id), "success": False, "error": detail}],
+        "succeeded": 0,
+        "failed": 1,
+    }
+
+
 _EXPANSION_TOOL_ANNOTATIONS = {
     "update_cases": "_IDEMPOTENT",
     "aggregate_cases": "_READ_ONLY",
@@ -20234,8 +20664,6 @@ async def test_expansion_tools_are_annotated_and_lean() -> None:
 async def test_update_cases_forwards_only_passed_fields(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from tracecat.cases.schemas import CaseBatchItemResult, CaseBatchResponse
-
     workspace_id = _scoped_workspace(monkeypatch, "case:update")
     seen: list[Any] = []
 

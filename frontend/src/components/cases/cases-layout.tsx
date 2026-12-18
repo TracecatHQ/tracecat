@@ -53,6 +53,7 @@ import type {
   UseCasesFilters,
 } from "@/lib/case-query"
 import { runChunkedCaseBatch } from "@/lib/cases/batch"
+import { caseClosureMessage } from "@/lib/cases/closure-message"
 import { invalidateCaseListAndDetails } from "@/lib/cases/invalidation"
 import { caseHref } from "@/lib/cases/urls"
 import { getApiErrorDetail, isQueryTimeoutError } from "@/lib/errors"
@@ -268,7 +269,8 @@ export function CasesLayout({
               : `${succeededIds.size} ${verb}, ${result.failed} failed`,
             description: result.error
               ? "Please retry the remaining cases."
-              : (result.errors[0] ??
+              : (caseClosureMessage(result.errors[0]) ??
+                result.errors[0] ??
                 `Some selected cases could not be ${verb}.`),
           })
           // Keep selection changes made mid-flight; only drop what succeeded.

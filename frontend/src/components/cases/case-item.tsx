@@ -83,9 +83,11 @@ import {
 import { toast } from "@/components/ui/use-toast"
 import { User } from "@/lib/auth"
 import { formatCaseFieldDisplayLabel } from "@/lib/case-field-display"
+import { caseClosureMessage } from "@/lib/cases/closure-message"
 import { parseDurationColumnId } from "@/lib/cases/duration-columns"
 import { invalidateAfterCaseUpdate } from "@/lib/cases/invalidation"
 import { caseHref } from "@/lib/cases/urls"
+import { getApiErrorDetail } from "@/lib/errors"
 import { useQueryClient } from "@/lib/query"
 import { durationToHumanReadable, formatISODurationCompact } from "@/lib/time"
 import { cn } from "@/lib/utils"
@@ -434,9 +436,12 @@ export function CaseItem({
       await refreshCaseQueries({ status })
     } catch (error) {
       console.error("Failed to update status:", error)
+      const closureMessage = caseClosureMessage(getApiErrorDetail(error))
       toast({
         title: "Error",
-        description: "Failed to update case status",
+        description: closureMessage
+          ? `${closureMessage}. Open the case to fill in the required values.`
+          : "Failed to update case status",
         variant: "destructive",
       })
     }

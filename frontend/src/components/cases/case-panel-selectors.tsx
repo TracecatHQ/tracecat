@@ -268,6 +268,7 @@ export function VerdictSelect({
   return (
     <Select value={verdict ?? NO_VERDICT} onValueChange={handleValueChange}>
       <SelectTrigger
+        aria-label="Verdict"
         className={cn(
           linearStyles.trigger.base,
           linearStyles.trigger.hover,
