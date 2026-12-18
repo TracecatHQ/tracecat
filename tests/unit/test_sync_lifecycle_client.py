@@ -25,6 +25,7 @@ from tracecat.workspace_sync.operations.lifecycle_types import (
 from tracecat.workspace_sync.operations.schemas import (
     SyncOperationCommand,
     SyncOperationCreate,
+    SyncPushApplyOverrides,
 )
 from tracecat.workspace_sync.operations.service import SyncOperationService
 from tracecat.workspace_sync.operations.types import (
@@ -510,3 +511,140 @@ async def test_lost_retry_response_retransmission_succeeds_while_in_progress(
     )
     assert response.status == status and response.state_revision == 3
     handle.execute_update.assert_awaited_once()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("direction", "kind"),
+    [("pull", "apply"), ("push", "retry"), ("pull", "retry")],
+)
+async def test_push_overrides_rejected_for_pull_or_retry(
+    session, svc_role, monkeypatch, direction, kind
+):
+    inputs = (
+        push_inputs()
+        if direction == "push"
+        else SyncOperationCreate.model_validate(
+            {
+                "id": str(uuid.uuid4()),
+                "direction": "pull",
+                "pull": {"commit_sha": "a" * 40},
+            }
+        )
+    )
+    status: SyncStatus = "ready" if kind == "apply" else "failed"
+    value = snapshot(inputs, svc_role, status=status, revision=2)
+    _, handle = temporal_client(monkeypatch, [value])
+    command = SyncOperationCommand(
+        command_id=uuid.uuid4(),
+        preview_revision=1,
+        state_revision=2,
+        push=SyncPushApplyOverrides(message="Updated message"),
+    )
+    with pytest.raises(SyncOperationConflictError, match="Push overrides"):
+        await SyncLifecycleService(session, svc_role).command(inputs.id, kind, command)
+    handle.execute_update.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_push_overrides_forwarded_in_apply_update_and_update_id(
+    session, svc_role, monkeypatch
+):
+    inputs = push_inputs()
+    value = snapshot(inputs, svc_role, status="ready", revision=2)
+    _, handle = temporal_client(monkeypatch, [value])
+    overrides = SyncPushApplyOverrides(
+        message="Updated commit message",
+        branch="sync/renamed",
+        create_pr=False,
+    )
+    command = SyncOperationCommand(
+        command_id=uuid.uuid4(),
+        preview_revision=1,
+        state_revision=2,
+        push=overrides,
+    )
+    await SyncLifecycleService(session, svc_role).command(inputs.id, "apply", command)
+    handle.execute_update.assert_awaited_once()
+    sync_command = handle.execute_update.call_args.args[1]
+    assert sync_command.push == overrides
+    update_id = handle.execute_update.call_args.kwargs["id"]
+    assert update_id.endswith(fingerprint(overrides.model_dump(mode="json"))[:16])
+
+
+@pytest.mark.anyio
+async def test_completed_push_replay_rejects_different_overrides(
+    session, svc_role, monkeypatch
+):
+    from tracecat.db.models import WorkspaceSyncOperation
+
+    inputs = push_inputs()
+    applied = SyncPushApplyOverrides(
+        message="Applied commit message",
+        branch="sync/applied",
+        create_pr=False,
+    )
+    session.add(
+        WorkspaceSyncOperation(
+            id=inputs.id,
+            workspace_id=svc_role.workspace_id,
+            actor_id=svc_role.actor_id,
+            direction="push",
+            status="completed",
+            stage="finished",
+            attempt=1,
+            inputs=inputs.model_dump(mode="json"),
+            actor=svc_role.model_dump(mode="json"),
+            expires_at=datetime.now(UTC),
+            summary={
+                "lifecycle_version": 2,
+                "lifecycle_revision": 3,
+                "apply_push": applied.model_dump(mode="json"),
+            },
+        )
+    )
+    await session.commit()
+    value = snapshot(inputs, svc_role, status="completed", revision=3)
+    _, handle = temporal_client(monkeypatch, [value])
+
+    # Replaying with the exact applied overrides returns the completed receipt.
+    same = SyncOperationCommand(
+        command_id=uuid.uuid4(),
+        preview_revision=0,
+        state_revision=2,
+        push=applied,
+    )
+    response = await SyncLifecycleService(session, svc_role).command(
+        inputs.id, "apply", same
+    )
+    assert response.status == "completed"
+    handle.execute_update.assert_not_awaited()
+
+    # Replaying with different overrides must fail with conflict, not return success.
+    different = SyncOperationCommand(
+        command_id=same.command_id,
+        preview_revision=0,
+        state_revision=2,
+        push=SyncPushApplyOverrides(
+            message="Different message",
+            branch="sync/other",
+            create_pr=True,
+        ),
+    )
+    with pytest.raises(SyncOperationConflictError):
+        await SyncLifecycleService(session, svc_role).command(
+            inputs.id, "apply", different
+        )
+    handle.execute_update.assert_not_awaited()
+
+    # Replaying a retry (which omits push overrides) after completion returns the receipt.
+    retry_replay = SyncOperationCommand(
+        command_id=uuid.uuid4(),
+        preview_revision=0,
+        state_revision=2,
+    )
+    retry_response = await SyncLifecycleService(session, svc_role).command(
+        inputs.id, "retry", retry_replay
+    )
+    assert retry_response.status == "completed"
+    handle.execute_update.assert_not_awaited()

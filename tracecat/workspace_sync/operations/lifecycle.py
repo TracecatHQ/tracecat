@@ -19,6 +19,7 @@ with workflow.unsafe.imports_passed_through():
         SyncLifecycleState,
         SyncPreparedRef,
     )
+    from tracecat.workspace_sync.operations.schemas import SyncPushApplyOverrides
     from tracecat.workspace_sync.operations.types import VALIDATION_FAILED_MESSAGE
 
 _CONFIRMATION_WINDOW = timedelta(hours=24)
@@ -45,6 +46,7 @@ class WorkspaceSyncLifecycleWorkflow:
         self.pending = False
         self.commands: dict[str, SyncCommandReceipt] = {}
         self._waiting_updates = 0
+        self.apply_push: SyncPushApplyOverrides | None = None
 
     @workflow.query
     def snapshot(self) -> SyncLifecycleSnapshot:
@@ -133,6 +135,7 @@ class WorkspaceSyncLifecycleWorkflow:
             raise ApplicationError(
                 "A fresh successful preview is required", type="SyncCommandConflict"
             )
+        self.apply_push = command.push
         self.state = replace(
             self.state,
             status="applying",
@@ -261,9 +264,19 @@ class WorkspaceSyncLifecycleWorkflow:
                 if self.phase == "apply":
                     assert self.state.preview is not None
                     await self._publish()
+                    apply_activity = (
+                        "workspace_sync_apply_with_overrides_lifecycle"
+                        if self.apply_push is not None
+                        else "workspace_sync_apply_lifecycle"
+                    )
+                    apply_input = (
+                        SyncApplyInput(start, self.state.preview, self.apply_push)
+                        if self.apply_push is not None
+                        else SyncApplyInput(start, self.state.preview)
+                    )
                     data_applied = await workflow.execute_activity(
-                        "workspace_sync_apply_lifecycle",
-                        SyncApplyInput(start, self.state.preview),
+                        apply_activity,
+                        apply_input,
                         start_to_close_timeout=timedelta(hours=2),
                         schedule_to_close_timeout=timedelta(hours=6),
                         heartbeat_timeout=timedelta(seconds=60),

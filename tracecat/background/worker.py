@@ -85,6 +85,7 @@ from tracecat.workspace_sync.operations.activities import (
 from tracecat.workspace_sync.operations.lifecycle import WorkspaceSyncLifecycleWorkflow
 from tracecat.workspace_sync.operations.lifecycle_activities import (
     workspace_sync_apply_lifecycle,
+    workspace_sync_apply_with_overrides_lifecycle,
     workspace_sync_committed_lifecycle,
     workspace_sync_finish_lifecycle,
     workspace_sync_initialize,
@@ -135,6 +136,7 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
                     workspace_sync_initialize,
                     workspace_sync_prepare_lifecycle,
                     workspace_sync_apply_lifecycle,
+                    workspace_sync_apply_with_overrides_lifecycle,
                     workspace_sync_committed_lifecycle,
                     workspace_sync_finish_lifecycle,
                     workspace_sync_project,

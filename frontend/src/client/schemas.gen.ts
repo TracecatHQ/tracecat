@@ -50710,6 +50710,18 @@ export const $SyncOperationCommand = {
       minimum: 0,
       title: "State Revision",
     },
+    push: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/SyncPushApplyOverrides",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Optional push delivery overrides (commit message, new branch name, PR mode).",
+    },
   },
   additionalProperties: false,
   type: "object",
@@ -50974,6 +50986,55 @@ export const $SyncPreviewResource = {
   type: "object",
   required: ["resource_type", "source_id", "name", "path"],
   title: "SyncPreviewResource",
+} as const
+
+export const $SyncPushApplyOverrides = {
+  properties: {
+    message: {
+      anyOf: [
+        {
+          type: "string",
+          minLength: 1,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Message",
+      description: "Updated commit message for the push.",
+    },
+    branch: {
+      anyOf: [
+        {
+          type: "string",
+          minLength: 1,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Branch",
+      description:
+        "Updated target branch name when creating a new branch from the previewed base.",
+    },
+    create_pr: {
+      anyOf: [
+        {
+          type: "boolean",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Create Pr",
+      description: "Updated pull/merge request preference for the push.",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  title: "SyncPushApplyOverrides",
+  description:
+    "Push delivery options that may change after preview without altering its diff.",
 } as const
 
 export const $SyncPushResult = {

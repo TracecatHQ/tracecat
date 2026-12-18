@@ -3,10 +3,13 @@
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from tracecat.sync import CommitInfo, PullResourceDiff, PullResult
-from tracecat.workflow.store.schemas import WorkflowSyncPullRequest
+from tracecat.workflow.store.schemas import (
+    WorkflowSyncPullRequest,
+    validate_short_branch_name,
+)
 from tracecat.workspace_sync.operations.types import (
     SyncDirection,
     SyncStage,
@@ -39,6 +42,46 @@ class SyncOperationCreate(BaseModel):
         return self
 
 
+class SyncPushApplyOverrides(BaseModel):
+    """Push delivery options that may change after preview without altering its diff."""
+
+    model_config = ConfigDict(extra="forbid")
+    message: str | None = Field(
+        default=None,
+        min_length=1,
+        description="Updated commit message for the push.",
+    )
+    branch: str | None = Field(
+        default=None,
+        min_length=1,
+        description="Updated target branch name when creating a new branch from the previewed base.",
+    )
+    create_pr: bool | None = Field(
+        default=None,
+        description="Updated pull/merge request preference for the push.",
+    )
+
+    @field_validator("message")
+    @classmethod
+    def validate_message(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("message cannot be empty or whitespace")
+        return cleaned
+
+    @field_validator("branch")
+    @classmethod
+    def validate_branch(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("branch cannot be empty or whitespace")
+        return validate_short_branch_name(cleaned, field_name="branch")
+
+
 class SyncOperationCommand(BaseModel):
     """Repeat the same command ID and reviewed revisions after a lost response."""
 
@@ -46,6 +89,10 @@ class SyncOperationCommand(BaseModel):
     command_id: uuid.UUID
     preview_revision: int = Field(ge=0)
     state_revision: int = Field(ge=0)
+    push: SyncPushApplyOverrides | None = Field(
+        default=None,
+        description="Optional push delivery overrides (commit message, new branch name, PR mode).",
+    )
 
 
 class SyncOperationError(BaseModel):

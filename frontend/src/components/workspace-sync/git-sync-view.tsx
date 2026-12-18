@@ -176,6 +176,7 @@ function GitSyncConnectedView({
     >
       {!showConnection && (
         <PageToolbar
+          className="pl-5 pr-4"
           actions={
             <TabsList className="h-7 shrink-0 gap-0 overflow-hidden rounded-md border bg-transparent p-0">
               {canPush && (

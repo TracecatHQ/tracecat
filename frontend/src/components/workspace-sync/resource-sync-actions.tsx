@@ -132,12 +132,19 @@ export function WorkspaceResourceSyncActions({
   const repoName = getRepoDisplayName(gitRepoUrl)
   const baseBranch = getWorkspaceSyncBaseBranch(gitRepoUrl, repoBranches)
   const targetBranch = exportBranch.trim()
-  const compareRef = isCreatingBranch ? baseBranch : targetBranch || undefined
+  const isExistingTargetBranch = Boolean(
+    targetBranch &&
+      repoBranches?.some((candidate) => candidate.name === targetBranch)
+  )
+  const effectiveIsCreatingBranch = isCreatingBranch && !isExistingTargetBranch
+  const compareRef = effectiveIsCreatingBranch
+    ? baseBranch
+    : targetBranch || undefined
   const pushOutcome = getWorkspaceSyncPushOutcome({
     mode: "pull-request",
     targetBranch,
     defaultBranch: baseBranch,
-    isCreatingBranch,
+    isCreatingBranch: effectiveIsCreatingBranch,
   })
   const {
     preview,
@@ -157,6 +164,7 @@ export function WorkspaceResourceSyncActions({
     },
     compareRef,
     provider,
+    isCreatingBranch: effectiveIsCreatingBranch,
   })
   const [previewRequested, setPreviewRequested] = useState(false)
   const visiblePreview = previewRequested ? preview : undefined
@@ -205,7 +213,7 @@ export function WorkspaceResourceSyncActions({
 
   useEffect(() => {
     setPreviewRequested(false)
-  }, [compareRef, provider, targetBranch, exportMessage, previewRevision])
+  }, [compareRef, isCreatingBranch, provider, previewRevision])
 
   if (!canPushWorkspaceSync) {
     return null
@@ -218,7 +226,14 @@ export function WorkspaceResourceSyncActions({
 
     try {
       if (exportDisabled || !previewOperationId) return
-      const result = await exportWorkspace({ operationId: previewOperationId })
+      const result = await exportWorkspace({
+        operationId: previewOperationId,
+        push: {
+          message: exportMessage.trim(),
+          branch: targetBranch,
+          create_pr: pushOutcome.createPr,
+        },
+      })
       const prUrl = result.commit.pr_url
       toast({
         title: prUrl ? `${reviewRequestTitle} ready` : "Push complete",

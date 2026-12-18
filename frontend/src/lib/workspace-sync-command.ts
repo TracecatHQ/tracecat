@@ -1,6 +1,7 @@
 import {
   type SyncOperationCommand,
   type SyncOperationRead,
+  type SyncPushApplyOverrides,
   workflowsApplySyncOperation,
   workflowsRetrySyncOperation,
 } from "@/client"
@@ -8,11 +9,27 @@ import {
 type CommandKind = "apply" | "retry"
 const commands = new Map<string, SyncOperationCommand>()
 
+interface SyncOperationCommandOptions {
+  push?: SyncPushApplyOverrides
+}
+
+function samePushOverrides(
+  saved: unknown,
+  push: SyncPushApplyOverrides | undefined
+): boolean {
+  const savedPush =
+    saved && typeof saved === "object" && "push" in saved
+      ? saved.push
+      : undefined
+  return JSON.stringify(savedPush ?? null) === JSON.stringify(push ?? null)
+}
+
 /** Reuse one confirmation identity across lost responses and page reloads. */
 export function syncOperationCommand(
   workspaceId: string,
   operation: SyncOperationRead,
-  kind: CommandKind
+  kind: CommandKind,
+  options?: SyncOperationCommandOptions
 ): SyncOperationCommand {
   const key = `git-sync-command:${workspaceId}:${operation.id}:${kind}`
   let saved: unknown = commands.get(key)
@@ -24,6 +41,7 @@ export function syncOperationCommand(
   }
   const previewRevision = operation.preview_revision ?? 0
   const stateRevision = operation.state_revision ?? 0
+  const push = options?.push
   if (
     saved &&
     typeof saved === "object" &&
@@ -32,18 +50,21 @@ export function syncOperationCommand(
     "preview_revision" in saved &&
     saved.preview_revision === previewRevision &&
     "state_revision" in saved &&
-    saved.state_revision === stateRevision
+    saved.state_revision === stateRevision &&
+    samePushOverrides(saved, push)
   ) {
     return {
       command_id: saved.command_id,
       preview_revision: previewRevision,
       state_revision: stateRevision,
+      ...(push ? { push } : {}),
     }
   }
   const command: SyncOperationCommand = {
     command_id: crypto.randomUUID(),
     preview_revision: previewRevision,
     state_revision: stateRevision,
+    ...(push ? { push } : {}),
   }
   commands.set(key, command)
   if (commands.size > 128) {
@@ -62,12 +83,13 @@ export function syncOperationCommand(
 export function sendSyncOperationCommand(
   workspaceId: string,
   operation: SyncOperationRead,
-  kind: CommandKind
+  kind: CommandKind,
+  options?: SyncOperationCommandOptions
 ) {
   const request = {
     workspaceId,
     operationId: operation.id,
-    requestBody: syncOperationCommand(workspaceId, operation, kind),
+    requestBody: syncOperationCommand(workspaceId, operation, kind, options),
   }
   return kind === "apply"
     ? workflowsApplySyncOperation(request)
