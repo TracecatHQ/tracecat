@@ -3885,11 +3885,11 @@ async def _case_closure_requirements(
     if fields is not None or dropdowns is not None:
         scopes.append("case:update")
     check_scopes(role, *scopes)
-    async with (
-        WorkspaceService.with_session(role=role) as workspaces,
-        CaseFieldsService.with_session(role=role) as field_svc,
-        CaseDropdownDefinitionsService.with_session(role=role) as dropdown_svc,
-    ):
+    # One session, so the three writes below commit or roll back together.
+    async with WorkspaceService.with_session(role=role) as workspaces:
+        session = workspaces.session
+        field_svc = CaseFieldsService(session, role=role)
+        dropdown_svc = CaseDropdownDefinitionsService(session, role=role)
         await dropdown_svc.require_entitlement(Entitlement.CASE_ADDONS)
         workspace = await workspaces.get_workspace(workspace_id)
         if workspace is None:
@@ -3921,7 +3921,9 @@ async def _case_closure_requirements(
         if fields is not None:
             for name in sorted(required_fields ^ set(fields)):
                 await field_svc.update_field(
-                    name, CaseFieldUpdate(required_on_closure=name in fields)
+                    name,
+                    CaseFieldUpdate(required_on_closure=name in fields),
+                    commit=False,
                 )
             required_fields = set(fields)
         if dropdowns is not None:
@@ -3929,6 +3931,7 @@ async def _case_closure_requirements(
                 await dropdown_svc.update_definition(
                     definitions[ref],
                     CaseDropdownDefinitionUpdate(required_on_closure=ref in dropdowns),
+                    commit=False,
                 )
             required_dropdowns = set(dropdowns)
         if properties is not None:
@@ -3940,6 +3943,7 @@ async def _case_closure_requirements(
                     )
                 ),
             )
+        await session.commit()
         return MCPCaseClosureRequirements(
             properties=(workspace.settings or {}).get(
                 "case_closure_required_properties"
@@ -3987,7 +3991,8 @@ async def update_case_closure_requirements(
     """Set what a case needs before it can be closed or resolved.
 
     Each list you pass replaces that category; `[]` clears it and an omitted
-    list is unchanged. Returns the resulting requirements. Requires the case
+    list is unchanged. The update is all-or-nothing: on an error nothing is
+    saved. Returns the resulting requirements. Requires the case
     add-ons entitlement, `workspace:read` and `case:read`, plus
     `workspace:update` for `properties` and `case:update` for `fields` or
     `dropdowns`.
@@ -12783,6 +12788,7 @@ def _case_addon_tool_error(e: Exception, action: str) -> ToolError:
             EntitlementRequired()
             | TracecatNotFoundError()
             | TracecatValidationError()
+            | ManagedResourceLockedError()
             | ValueError()
         ):
             return ToolError(str(e))

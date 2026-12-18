@@ -8,6 +8,7 @@ import logging
 import re
 import uuid
 from collections.abc import AsyncIterator, Callable, Coroutine, Iterator, Sequence
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, Literal, cast
@@ -45,6 +46,8 @@ from tracecat_registry._internal.models import RegistryOAuthSecret, RegistrySecr
 
 import tracecat.mcp.auth as mcp_auth
 import tracecat.response_actions.check_runs as check_runs
+from tests.support.fake_vcs import FakeVcsServer
+from tests.support.managed_resources import mark_managed, seed_workspace
 from tracecat import __version__ as APP_VERSION
 from tracecat import config as tracecat_config
 from tracecat.agent import authoring_context
@@ -157,6 +160,8 @@ from tracecat.change_sets.schemas import (
 from tracecat.change_sets.types import OverrideExportCutOff, OverrideFilters
 from tracecat.db.models import (
     Action,
+    CaseDropdownDefinition,
+    CaseFields,
     CaseTrigger,
     Schedule,
     Workflow,
@@ -271,6 +276,7 @@ from tracecat.workflow.management import layout as layout_module
 from tracecat.workflow.management.schemas import ExternalWorkflowDefinition
 from tracecat.workflow.schedules import bridge as schedules_bridge
 from tracecat.workspace_sync.enums import SyncResourceType
+from tracecat.workspaces.service import WorkspaceService
 
 _original_create_mcp_auth = mcp_auth.create_mcp_auth
 try:
@@ -20223,15 +20229,25 @@ def _closure_services(
         update_workspace=AsyncMock(side_effect=update_workspace),
         update_field=AsyncMock(),
         update_definition=AsyncMock(),
+        commit=AsyncMock(),
     )
+    session = SimpleNamespace(commit=mocks.commit)
+
+    def _shared_session_service(name: str, **methods: Any) -> None:
+        def build(given: Any, *, role: Any) -> SimpleNamespace:
+            assert given is session
+            return SimpleNamespace(**methods)
+
+        monkeypatch.setattr(mcp_server, name, build)
+
     _service(
         monkeypatch,
         "WorkspaceService",
+        session=session,
         get_workspace=mocks.get_workspace,
         update_workspace=mocks.update_workspace,
     )
-    _service(
-        monkeypatch,
+    _shared_session_service(
         "CaseFieldsService",
         get_field_schema=AsyncMock(
             return_value={"root_cause": {"required_on_closure": True}, "notes": {}}
@@ -20245,8 +20261,7 @@ def _closure_services(
         ),
         update_field=mocks.update_field,
     )
-    _service(
-        monkeypatch,
+    _shared_session_service(
         "CaseDropdownDefinitionsService",
         require_entitlement=require_entitlement,
         list_definitions=AsyncMock(return_value=dropdowns),
@@ -20391,6 +20406,36 @@ async def test_update_case_closure_requirements_replaces_given_lists(
     definition, update = mocks.update_definition.call_args.args
     assert definition is mocks.dropdowns["source"]
     assert update.model_dump(exclude_unset=True) == {"required_on_closure": True}
+    # Nothing commits on its own; the tool commits once at the end.
+    for call in mocks.update_field.await_args_list:
+        assert call.kwargs == {"commit": False}
+    assert mocks.update_definition.call_args.kwargs == {"commit": False}
+    mocks.commit.assert_awaited_once()
+
+
+@pytest.mark.anyio
+async def test_update_case_closure_requirements_managed_resource_saves_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = _scoped_workspace(
+        monkeypatch, "workspace:read", "case:read", "workspace:update", "case:update"
+    )
+    mocks = _closure_services(monkeypatch)
+    mocks.update_definition.side_effect = ManagedResourceLockedError(
+        SyncResourceType.CASE_DROPDOWN, uuid.uuid4()
+    )
+
+    with pytest.raises(ToolError, match="Managed by Tracecat"):
+        await _tool(mcp_server.update_case_closure_requirements)(
+            workspace_id=workspace_id,
+            properties=[],
+            fields=["notes"],
+            dropdowns=["source"],
+        )
+
+    mocks.update_field.assert_awaited()
+    mocks.update_workspace.assert_not_awaited()
+    mocks.commit.assert_not_awaited()
 
 
 @pytest.mark.anyio
@@ -20414,6 +20459,51 @@ async def test_update_case_closure_requirements_leaves_omitted_lists(
     mocks.update_workspace.assert_not_awaited()
     mocks.update_field.assert_not_awaited()
     mocks.update_definition.assert_awaited_once()
+
+
+@pytest.mark.anyio
+async def test_update_case_closure_requirements_is_one_transaction(
+    session: AsyncSession, svc_role: Role, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Against the database: a refused dropdown undoes the field change too."""
+    await seed_workspace(session, svc_role, fake_vcs=FakeVcsServer())
+    workspace_id = svc_role.workspace_id
+    assert workspace_id is not None
+
+    @asynccontextmanager
+    async def with_test_session(role: Role) -> AsyncIterator[WorkspaceService]:
+        yield WorkspaceService(session, role=role)
+
+    monkeypatch.setattr(mcp_server.WorkspaceService, "with_session", with_test_session)
+    before = await mcp_server._case_closure_requirements(workspace_id, svc_role)
+
+    fields = await session.scalar(
+        select(CaseFields).where(CaseFields.workspace_id == workspace_id)
+    )
+    assert fields is not None and fields.schema
+    field_id = next(iter(fields.schema))
+    dropdown = await session.scalar(
+        select(CaseDropdownDefinition).where(
+            CaseDropdownDefinition.workspace_id == workspace_id
+        )
+    )
+    assert dropdown is not None
+    await mark_managed(session, svc_role, SyncResourceType.CASE_DROPDOWN, dropdown.id)
+    await session.commit()
+
+    with pytest.raises(ManagedResourceLockedError):
+        await mcp_server._case_closure_requirements(
+            workspace_id,
+            svc_role,
+            properties=[],
+            fields=sorted(set(before.fields) ^ {field_id}),
+            dropdowns=sorted(set(before.dropdowns) ^ {dropdown.ref}),
+        )
+    # Production sessions roll back when the failed call leaves its context.
+    await session.rollback()
+
+    after = await mcp_server._case_closure_requirements(workspace_id, svc_role)
+    assert after == before
 
 
 @pytest.mark.anyio

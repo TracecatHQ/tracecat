@@ -35,7 +35,7 @@
 <ResponseField name="update_case_closure_requirements" type="tool">
   Set what a case needs before it can be closed or resolved.
 
-  Each list you pass replaces that category; `[]` clears it and an omitted list is unchanged. Returns the resulting requirements. Requires the case add-ons entitlement, `workspace:read` and `case:read`, plus `workspace:update` for `properties` and `case:update` for `fields` or `dropdowns`.
+  Each list you pass replaces that category; `[]` clears it and an omitted list is unchanged. The update is all-or-nothing: on an error nothing is saved. Returns the resulting requirements. Requires the case add-ons entitlement, `workspace:read` and `case:read`, plus `workspace:update` for `properties` and `case:update` for `fields` or `dropdowns`.
 </ResponseField>
 
 <ResponseField name="create_workflow" type="tool">

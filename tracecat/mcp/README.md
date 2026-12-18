@@ -385,7 +385,7 @@ once the chain reaches the maximum length (10).
 ## Case closure requirements
 
 - `get_case_closure_requirements(workspace_id)` reads everything a case needs before it can be closed or resolved: built-in `properties`, custom `fields` (by name) and `dropdowns` (by ref). Requires `workspace:read`, `case:read` and the case add-ons entitlement.
-- `update_case_closure_requirements(workspace_id, properties, fields, dropdowns)` replaces each list you pass; `[]` clears it and an omitted list is unchanged. Pass `properties=["verdict"]` to require Verdict. Requires the same as the read, plus `workspace:update` for `properties` and `case:update` for `fields` or `dropdowns`.
+- `update_case_closure_requirements(workspace_id, properties, fields, dropdowns)` replaces each list you pass; `[]` clears it and an omitted list is unchanged. The update is all-or-nothing. Pass `properties=["verdict"]` to require Verdict. Requires the same as the read, plus `workspace:update` for `properties` and `case:update` for `fields` or `dropdowns`.
 - With the case add-ons entitlement, `update_case` and `update_cases` enforce the requirements when a case moves to `closed` or `resolved`. Pass `verdict="true_positive"` with the status to supply a required verdict. If a value is missing, the single-case error or bulk `results[].error` reports `closure_requirements_not_met`; `missing_properties` lists built-in properties such as `verdict`.
 
 ## Case activity
