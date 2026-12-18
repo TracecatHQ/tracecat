@@ -1,11 +1,10 @@
 ---
-title: "Pre-built and custom Response Actions"
-sidebarTitle: "Pre-built and custom"
-description: "Build a Response Action from an integration action, or from your own workflow, agent, or custom action."
+title: "Pre-built Response Actions"
+sidebarTitle: "Pre-built"
+description: "Build a Response Action from an integration action, with respond, check, and revert pairs."
 ---
 
-A Response Action wraps something that already exists in your workspace.
-Pre-built Response Actions wrap an action from the [integrations catalog](/integrations/overview). Custom Response Actions wrap a workflow, an agent, or an action from your own registry.
+Pre-built Response Actions wrap an action from the [integrations catalog](/integrations/overview). Every `tools.*` action in the catalog can be a Response Action, a check, or a revert.
 
 ```yaml response_actions/isolate-machine.yml
 version: 1
@@ -32,12 +31,11 @@ classification:
     - D3-NI
 ```
 
-## Pre-built Response Actions
-
-- Every `tools.*` action in the catalog can be a Response Action, a check, or a revert.
 - Integrations ship the response and its inverse as a pair, so one file covers respond, check, and revert.
 - The action runs with the integration's [credentials](/automations/integrations/prebuilt-credentials) from your workspace.
 - `args` are the action's own inputs. Read the analyst's input with `${{ TRIGGER.<field> }}`.
+
+## Respond, check, and revert pairs
 
 | Response | Respond | Check | Revert |
 | --- | --- | --- | --- |
@@ -112,73 +110,6 @@ classification:
 
 ![Pre-built action picked for a new Response Action](/img/response-actions/response-action-new-action.png)
 
-## Custom Response Actions
-
-- Workflow: a multi-step response you build in Tracecat. `args` is its trigger payload.
-- Agent: a response that needs judgment. The `prompt` says what to do, and the agent's [tool approvals](/agents/human-in-the-loop) gate what it changes.
-- Custom action: a [YAML template](/custom-actions/yaml-template) or [Python UDF](/custom-actions/python-udf) from your own registry. It attaches like a pre-built action.
-
-<CodeGroup>
-
-```yaml Workflow
-ref: block_sender_domain
-title: Block sender domain
-workflow_alias: block_sender_domain
-args:
-  list_name: phishing_blocklist
-check:
-  workflow_alias: lookup_blocked_domain
-revert:
-  workflow_alias: unblock_sender_domain
-  args:
-    domain: ${{ TRIGGER.domain }}
-    entry_id: ${{ RUN.result.entry_id }}
-icon: lucide:shield-ban
-icon_color: "#ef4444"
-```
-
-```yaml Agent
-ref: delete_database
-title: Delete database
-agent: rds-operator
-prompt: Delete ${{ TRIGGER.db_instance_id }} after taking a final snapshot.
-check:
-  action: tools.aws_boto3.call_api
-  args:
-    service_name: rds
-    method_name: describe_db_snapshots
-    params:
-      DBSnapshotIdentifier: ${{ RUN.result.output.final_snapshot_id }}
-revert:
-  agent: rds-operator
-  prompt: Restore ${{ TRIGGER.db_instance_id }} from ${{ RUN.result.output.final_snapshot_id }}.
-```
-
-```yaml Custom action
-ref: quarantine_mailbox
-title: Quarantine mailbox
-action: tools.acme_mail.quarantine_mailbox
-args:
-  mailbox: ${{ TRIGGER.mailbox }}
-revert:
-  action: tools.acme_mail.release_mailbox
-  args:
-    mailbox: ${{ TRIGGER.mailbox }}
-```
-
-</CodeGroup>
-
-| | Workflow | Agent | Custom action |
-| --- | --- | --- | --- |
-| Names it | `workflow_alias` or `workflow_id` | `agent` (slug) | `action` |
-| Inputs | `args`: the base of the trigger payload | `prompt` | `args` |
-| `TRIGGER` in the run | Read inside the workflow | Read in the `prompt` | Read in `args` |
-| `RUN.result` | What the workflow returns | The agent's answer, in `RUN.result.output` | What the action returns |
-
-- A workflow needs a published version before it runs. The run uses the latest one.
-- An agent needs an output type set to an object for a check or revert to read a field such as `RUN.result.output.final_snapshot_id`.
-- A workflow's trigger inputs become the form analysts fill in. An action's `TRIGGER` fields become its form.
-
 ## Classify with MITRE D3FEND
 
 ```yaml
@@ -193,7 +124,7 @@ classification:
 
 ## Related pages
 
+- See [Custom Response Actions](/response-actions/custom) to build a Response Action from a workflow, agent, or custom action.
 - See [Create a Response Action](/response-actions/create-response-action) to add one of these in the app.
 - See [Integrations](/integrations/overview) for every pre-built action and its inputs.
-- See [Custom actions](/custom-actions/custom-registry) to add your own actions.
 - See [Workspace Git sync](/gitops/workspace-git-sync#response-actions) for the file format in a repository.
