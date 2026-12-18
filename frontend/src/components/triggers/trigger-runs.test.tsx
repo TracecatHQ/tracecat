@@ -206,10 +206,11 @@ describe("TriggerRunsPanel", () => {
       />
     )
     expect(await screen.findByText(/No runs yet/)).toBeInTheDocument()
-    expect(screen.queryByRole("button", { name: "Target" })).toBeNull()
+    await userEvent.click(screen.getByRole("button", { name: "Add filter" }))
+    expect(screen.queryByRole("option", { name: "Target" })).toBeNull()
 
-    await userEvent.click(screen.getByRole("button", { name: "Status" }))
-    await userEvent.click(await screen.findByText("Failed"))
+    await userEvent.click(await screen.findByText("Status"))
+    await userEvent.click(await screen.findByRole("option", { name: "Failed" }))
     await waitFor(() =>
       expect(triggersListTriggerRuns).toHaveBeenLastCalledWith(
         expect.objectContaining({ status: ["FAILED"] })
@@ -226,18 +227,22 @@ describe("TriggerRunsPanel", () => {
         trigger={{ ...TRIGGER, bindings: [WORKFLOW_BINDING, AGENT_BINDING] }}
       />
     )
-    await userEvent.click(await screen.findByRole("button", { name: "Target" }))
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Add filter" })
+    )
+    await userEvent.click(await screen.findByText("Target"))
     // Each workflow by name, every agent as one entry.
     expect(await screen.findByText("Scan file")).toBeInTheDocument()
     expect(screen.queryByText("Triage agent")).toBeNull()
-    await userEvent.click(screen.getByText("Agents"))
+    await userEvent.click(screen.getByRole("option", { name: "Agents" }))
     await waitFor(() =>
       expect(triggersListTriggerRuns).toHaveBeenLastCalledWith(
         expect.objectContaining({ targetType: "agent", workflowId: undefined })
       )
     )
-    // One target at a time: picking a workflow replaces Agents.
-    await userEvent.click(screen.getByText("Scan file"))
+    // Deselect Agents and select Scan file.
+    await userEvent.click(screen.getByRole("option", { name: "Agents" }))
+    await userEvent.click(screen.getByRole("option", { name: "Scan file" }))
     await waitFor(() =>
       expect(triggersListTriggerRuns).toHaveBeenLastCalledWith(
         expect.objectContaining({

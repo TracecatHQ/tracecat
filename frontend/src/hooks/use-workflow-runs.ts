@@ -65,6 +65,8 @@ export interface UseWorkflowRunsFilters {
   workflowId?: string | null
   trigger?: TriggerType[]
   userId?: string
+  /** Only runs started from a case task (response action runs). */
+  fromCaseTask?: boolean
 }
 
 export interface UseWorkflowRunsOptions {
@@ -86,6 +88,7 @@ interface WorkflowRunsPaginationParams extends CursorPaginationParams {
   durationLteSeconds?: number | null
   searchTerm?: string | null
   relation?: WorkflowExecutionRelationFilter
+  fromCaseTask?: boolean
 }
 
 function normalizeString(value?: string | null): string | null {
@@ -145,6 +148,7 @@ export function useWorkflowRuns(
       filters.closeTimeTo ?? null,
       filters.durationGteSeconds ?? null,
       filters.durationLteSeconds ?? null,
+      filters.fromCaseTask ? "case-task" : null,
     ],
     queryFn: async (
       params: WorkflowRunsPaginationParams
@@ -166,6 +170,7 @@ export function useWorkflowRuns(
         durationLteSeconds: params.durationLteSeconds,
         searchTerm: params.searchTerm,
         relation: params.relation,
+        fromCaseTask: params.fromCaseTask,
       }),
     additionalParams: {
       workflowId: parsedSearchWorkflowId,
@@ -181,6 +186,7 @@ export function useWorkflowRuns(
       durationLteSeconds: filters.durationLteSeconds ?? null,
       searchTerm: parsedSearchTerm,
       relation: normalizedRelation,
+      fromCaseTask: filters.fromCaseTask ?? false,
     },
     refetchInterval: WORKFLOW_RUNS_POLL_INTERVAL_MS,
     refetchIntervalInBackground: false,

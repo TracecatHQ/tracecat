@@ -2586,6 +2586,10 @@ export const $AgentFolderDirectoryItem = {
       type: "integer",
       title: "Num Items",
     },
+    num_agents: {
+      type: "integer",
+      title: "Num Agents",
+    },
   },
   type: "object",
   required: [
@@ -2597,6 +2601,7 @@ export const $AgentFolderDirectoryItem = {
     "updated_at",
     "type",
     "num_items",
+    "num_agents",
   ],
   title: "AgentFolderDirectoryItem",
 } as const
@@ -36268,6 +36273,19 @@ export const $OrgMemberRead = {
       ],
       title: "Last Login At",
     },
+    mfa_enabled: {
+      anyOf: [
+        {
+          type: "boolean",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Mfa Enabled",
+      description:
+        "Whether the member has a security key enrolled. Null for invitations and for callers who cannot manage members.",
+    },
     expires_at: {
       anyOf: [
         {
@@ -48702,6 +48720,10 @@ export const $SkillFolderDirectoryItem = {
       type: "integer",
       title: "Num Items",
     },
+    num_skills: {
+      type: "integer",
+      title: "Num Skills",
+    },
   },
   type: "object",
   required: [
@@ -48713,6 +48735,7 @@ export const $SkillFolderDirectoryItem = {
     "updated_at",
     "type",
     "num_items",
+    "num_skills",
   ],
   title: "SkillFolderDirectoryItem",
 } as const
@@ -51330,6 +51353,10 @@ export const $TableFolderDirectoryItem = {
       type: "integer",
       title: "Num Items",
     },
+    num_tables: {
+      type: "integer",
+      title: "Num Tables",
+    },
   },
   type: "object",
   required: [
@@ -51341,6 +51368,7 @@ export const $TableFolderDirectoryItem = {
     "updated_at",
     "type",
     "num_items",
+    "num_tables",
   ],
   title: "TableFolderDirectoryItem",
 } as const
@@ -64019,6 +64047,19 @@ export const $WorkspaceMember = {
     via_group: {
       type: "boolean",
       title: "Via Group",
+    },
+    mfa_enabled: {
+      anyOf: [
+        {
+          type: "boolean",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Mfa Enabled",
+      description:
+        "Whether the workspace member has a security key enrolled. Null for callers who cannot manage workspace members.",
     },
   },
   type: "object",

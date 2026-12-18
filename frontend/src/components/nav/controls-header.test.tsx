@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react"
+import { render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { ControlsHeader } from "@/components/nav/controls-header"
 import { QueryClient, QueryClientProvider } from "@/lib/query"
@@ -39,6 +39,10 @@ jest.mock("@/components/forms/forms-dashboard", () => ({
 // Other pages' header actions pull in the ESM-only editor.
 jest.mock("@/components/tiptap-templates/simple/simple-editor", () => ({
   SimpleEditor: () => null,
+}))
+jest.mock("@/components/nav/scope-breadcrumb", () => ({
+  ...jest.requireActual("@/components/nav/scope-breadcrumb"),
+  useWorkspaceBreadcrumbScope: () => ["Org", "Workspace"],
 }))
 jest.mock("@/components/cases/case-selection-context", () => ({
   useCaseSelection: () => ({
@@ -89,7 +93,7 @@ describe("ControlsHeader on the forms list", () => {
 
     render(<ControlsHeader />)
 
-    expect(screen.getByRole("heading", { name: "Forms" })).toBeInTheDocument()
+    expect(screen.getByText("Forms")).toBeInTheDocument()
     expect(Boolean(screen.queryByRole("button", { name: "Create form" }))).toBe(
       shown
     )
@@ -118,10 +122,9 @@ describe("ControlsHeader on the cases list", () => {
       )
 
       await user.click(screen.getByRole("button", { name: "Actions" }))
-      fireEvent.keyDown(screen.getByRole("menuitem", { name: "Status" }), {
-        key: "ArrowRight",
-      })
-      await user.click(await screen.findByRole("menuitem", { name: "Closed" }))
+      await user.click(
+        await screen.findByRole("option", { name: "Status: Closed" })
+      )
 
       const options = {
         successTitle: "Status set to Closed",
@@ -159,4 +162,49 @@ describe("ControlsHeader on the cases list", () => {
       )
     }
   )
+})
+
+describe("ControlsHeader on workspace settings pages", () => {
+  it("labels the workspace general page Details", () => {
+    mockPathname = "/workspaces/workspace-1/general"
+
+    render(<ControlsHeader />)
+
+    expect(screen.getByText("Details")).toBeInTheDocument()
+    expect(screen.getByText("Settings")).toBeInTheDocument()
+  })
+
+  it("labels workspace workflow settings under Settings", () => {
+    mockPathname = "/workspaces/workspace-1/general/workflows"
+
+    render(<ControlsHeader />)
+
+    expect(screen.getByText("Workflows")).toBeInTheDocument()
+    expect(screen.getByText("Settings")).toBeInTheDocument()
+  })
+})
+
+describe("ControlsHeader on response pages", () => {
+  it("renders Response runs as a top-level Monitor breadcrumb without Cases", () => {
+    mockPathname = "/workspaces/workspace-1/response-runs"
+    scopes = new Set(["case:read", "workflow:read"])
+
+    render(<ControlsHeader />)
+
+    expect(screen.getByText("Response runs")).toBeInTheDocument()
+    expect(screen.queryByText("Cases")).not.toBeInTheDocument()
+  })
+
+  it("keeps Response actions under Cases", () => {
+    mockPathname = "/workspaces/workspace-1/response-actions"
+    scopes = new Set(["case:read"])
+
+    render(<ControlsHeader />)
+
+    expect(screen.getByText("Response actions")).toBeInTheDocument()
+    expect(screen.getByRole("link", { name: "Cases" })).toHaveAttribute(
+      "href",
+      "/workspaces/workspace-1/cases"
+    )
+  })
 })

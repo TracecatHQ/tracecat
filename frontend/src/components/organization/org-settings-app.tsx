@@ -1,34 +1,49 @@
 "use client"
 
-import { zodResolver } from "@hookform/resolvers/zod"
-import { useForm } from "react-hook-form"
-import { z } from "zod"
 import { CenteredSpinner } from "@/components/loading/spinner"
-import { AlertNotification } from "@/components/notifications"
-import { Button } from "@/components/ui/button"
+import { AutoSaveInput } from "@/components/settings/auto-save-input"
 import {
-  Form,
-  FormControl,
-  FormDescription,
-  FormField,
-  FormItem,
-  FormLabel,
-} from "@/components/ui/form"
-import { Input } from "@/components/ui/input"
+  SettingsCard,
+  SettingsRow,
+} from "@/components/settings/settings-layout"
+import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
 import { useOrgAppSettings } from "@/lib/hooks"
 
-const appFormSchema = z.object({
-  app_registry_validation_enabled: z.boolean(),
-  app_executions_query_limit: z.number().min(1).max(1000),
-  app_workflow_export_enabled: z.boolean(),
-  app_create_workspace_on_register: z.boolean(),
-  app_action_form_mode_enabled: z.boolean(),
-  app_workflow_compact_conditions_enabled: z.boolean(),
-})
+const SWITCH_SETTINGS = [
+  {
+    key: "app_registry_validation_enabled",
+    label: "Registry validation",
+    description: "Validate actions against the registry.",
+    defaultChecked: false,
+  },
+  {
+    key: "app_workflow_export_enabled",
+    label: "Workflow exports",
+    description: "Allow users to export workflows.",
+    defaultChecked: true,
+  },
+  {
+    key: "app_create_workspace_on_register",
+    label: "Create workspace on sign-up",
+    description: "Create a workspace for new users when they sign up.",
+    defaultChecked: false,
+  },
+  {
+    key: "app_action_form_mode_enabled",
+    label: "Action form mode",
+    description: "Allow form mode as an alternative to YAML for action inputs.",
+    defaultChecked: true,
+  },
+  {
+    key: "app_workflow_compact_conditions_enabled",
+    label: "Compact run if conditions",
+    description: "Show run if conditions as icons on the workflow canvas.",
+    defaultChecked: true,
+  },
+] as const
 
-type AppFormValues = z.infer<typeof appFormSchema>
-
+/** Application-wide behavior and workflow settings. */
 export function OrgSettingsAppForm() {
   const {
     appSettings,
@@ -38,194 +53,64 @@ export function OrgSettingsAppForm() {
     updateAppSettingsIsPending,
   } = useOrgAppSettings()
 
-  const form = useForm<AppFormValues>({
-    resolver: zodResolver(appFormSchema),
-    values: {
-      app_registry_validation_enabled:
-        appSettings?.app_registry_validation_enabled ?? false,
-      app_executions_query_limit:
-        appSettings?.app_executions_query_limit ?? 100,
-      app_workflow_export_enabled:
-        appSettings?.app_workflow_export_enabled ?? true,
-      app_create_workspace_on_register:
-        appSettings?.app_create_workspace_on_register ?? false,
-      app_action_form_mode_enabled:
-        appSettings?.app_action_form_mode_enabled ?? true,
-      app_workflow_compact_conditions_enabled:
-        appSettings?.app_workflow_compact_conditions_enabled ?? true,
-    },
-  })
-
-  const onSubmit = async (data: AppFormValues) => {
-    try {
-      await updateAppSettings({
-        requestBody: {
-          app_registry_validation_enabled: data.app_registry_validation_enabled,
-          app_executions_query_limit: data.app_executions_query_limit,
-          app_workflow_export_enabled: data.app_workflow_export_enabled,
-          app_create_workspace_on_register:
-            data.app_create_workspace_on_register,
-          app_action_form_mode_enabled: data.app_action_form_mode_enabled,
-          app_workflow_compact_conditions_enabled:
-            data.app_workflow_compact_conditions_enabled,
-        },
-      })
-    } catch {
-      console.error("Failed to update App settings")
-    }
-  }
-
   if (appSettingsIsLoading) {
     return <CenteredSpinner />
   }
   if (appSettingsError || !appSettings) {
     return (
-      <AlertNotification
-        level="error"
-        message={`Error loading App settings: ${appSettingsError?.message || "Unknown error"}`}
-      />
+      <p role="alert" className="text-sm text-destructive">
+        Could not load application settings.
+      </p>
     )
   }
 
   return (
-    <Form {...form}>
-      <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-8">
-        <FormField
-          control={form.control}
-          name="app_registry_validation_enabled"
-          render={({ field }) => (
-            <FormItem className="flex flex-row items-center justify-between rounded-lg border p-4">
-              <div className="space-y-0.5">
-                <FormLabel>Enable registry validation</FormLabel>
-                <FormDescription>Enable registry validation.</FormDescription>
-              </div>
-              <FormControl>
-                <Switch
-                  checked={field.value}
-                  onCheckedChange={field.onChange}
-                />
-              </FormControl>
-            </FormItem>
-          )}
-        />
-
-        <FormField
-          control={form.control}
-          name="app_executions_query_limit"
-          render={({ field }) => (
-            <FormItem className="flex flex-row items-center justify-between rounded-lg border p-4">
-              <div className="space-y-0.5">
-                <FormLabel>Workflow executions query limit</FormLabel>
-                <FormDescription>
-                  Maximum number of executions that can be queried at once.
-                </FormDescription>
-              </div>
-              <FormControl>
-                <Input
-                  type="number"
-                  min={1}
-                  max={1000}
-                  {...field}
-                  onChange={(e) => field.onChange(Number(e.target.value))}
-                  className="w-24"
-                />
-              </FormControl>
-            </FormItem>
-          )}
-        />
-
-        <FormField
-          control={form.control}
-          name="app_workflow_export_enabled"
-          render={({ field }) => (
-            <FormItem className="flex flex-row items-center justify-between rounded-lg border p-4">
-              <div className="space-y-0.5">
-                <FormLabel>Enable workflow exports</FormLabel>
-                <FormDescription>
-                  Allow users to export workflows. When disabled, users will be
-                  unable to export workflows.
-                </FormDescription>
-              </div>
-              <FormControl>
-                <Switch
-                  checked={field.value}
-                  onCheckedChange={field.onChange}
-                />
-              </FormControl>
-            </FormItem>
-          )}
-        />
-
-        <FormField
-          control={form.control}
-          name="app_create_workspace_on_register"
-          render={({ field }) => (
-            <FormItem className="flex flex-row items-center justify-between rounded-lg border p-4">
-              <div className="space-y-0.5">
-                <FormLabel>Create workspace on sign-up</FormLabel>
-                <FormDescription>
-                  Automatically create a workspace for new users when they sign
-                  up.
-                </FormDescription>
-              </div>
-              <FormControl>
-                <Switch
-                  checked={field.value}
-                  onCheckedChange={field.onChange}
-                />
-              </FormControl>
-            </FormItem>
-          )}
-        />
-
-        <FormField
-          control={form.control}
-          name="app_action_form_mode_enabled"
-          render={({ field }) => (
-            <FormItem className="flex flex-row items-center justify-between rounded-lg border p-4">
-              <div className="space-y-0.5">
-                <FormLabel>Enable action form mode</FormLabel>
-                <FormDescription>
-                  Allow form mode for action inputs. When disabled, only YAML
-                  mode is available.
-                </FormDescription>
-              </div>
-              <FormControl>
-                <Switch
-                  checked={field.value}
-                  onCheckedChange={field.onChange}
-                />
-              </FormControl>
-            </FormItem>
-          )}
-        />
-
-        <FormField
-          control={form.control}
-          name="app_workflow_compact_conditions_enabled"
-          render={({ field }) => (
-            <FormItem className="flex flex-row items-center justify-between rounded-lg border p-4">
-              <div className="space-y-0.5">
-                <FormLabel>Compact run if conditions</FormLabel>
-                <FormDescription>
-                  Show run if conditions on the workflow canvas as an icon.
-                  Hover or select an action to see the full condition.
-                </FormDescription>
-              </div>
-              <FormControl>
-                <Switch
-                  checked={field.value}
-                  onCheckedChange={field.onChange}
-                />
-              </FormControl>
-            </FormItem>
-          )}
-        />
-
-        <Button type="submit" disabled={updateAppSettingsIsPending}>
-          Update application settings
-        </Button>
-      </form>
-    </Form>
+    <SettingsCard>
+      <SettingsRow
+        label={
+          <Label htmlFor="execution-limit">
+            Workflow executions query limit
+          </Label>
+        }
+        description="Maximum number of executions that can be queried at once."
+      >
+        <div className="w-28">
+          <AutoSaveInput
+            id="execution-limit"
+            type="number"
+            min={1}
+            max={1000}
+            required
+            value={String(appSettings.app_executions_query_limit ?? 100)}
+            normalize={(value) => (value === "" ? "" : String(Number(value)))}
+            onSave={async (value) => {
+              await updateAppSettings({
+                requestBody: { app_executions_query_limit: Number(value) },
+              })
+            }}
+          />
+        </div>
+      </SettingsRow>
+      {SWITCH_SETTINGS.map(({ key, label, description, defaultChecked }) => (
+        <SettingsRow
+          key={key}
+          label={<Label htmlFor={key}>{label}</Label>}
+          description={description}
+        >
+          <Switch
+            id={key}
+            checked={appSettings[key] ?? defaultChecked}
+            disabled={updateAppSettingsIsPending}
+            onCheckedChange={(checked) => {
+              if (checked !== (appSettings[key] ?? defaultChecked)) {
+                void updateAppSettings({
+                  requestBody: { [key]: checked },
+                }).catch(() => undefined)
+              }
+            }}
+          />
+        </SettingsRow>
+      ))}
+    </SettingsCard>
   )
 }

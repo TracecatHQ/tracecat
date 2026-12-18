@@ -4,7 +4,6 @@ import {
   AlertTriangleIcon,
   CheckIcon,
   CopyPlusIcon,
-  FunnelXIcon,
   LayersIcon,
   LayersPlusIcon,
   LinkIcon,
@@ -26,6 +25,7 @@ import {
   useState,
 } from "react"
 import type { CaseViewRead, CaseViewVisibility } from "@/client"
+import { FilterResetButton } from "@/components/dashboard/list-controls"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -44,19 +44,21 @@ import {
   CommandInput,
   CommandItem,
   CommandList,
+  CommandSeparator,
 } from "@/components/ui/command"
-import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuSeparator,
-  ContextMenuTrigger,
-} from "@/components/ui/context-menu"
 import {
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover"
+import {
+  RowMenu,
+  RowMenuButton,
+  RowMenuContent,
+  RowMenuItem,
+  RowMenuSeparator,
+  RowMenuTarget,
+} from "@/components/ui/row-menu"
 import { Separator } from "@/components/ui/separator"
 import {
   Tooltip,
@@ -184,100 +186,122 @@ export function CaseViewMenu({
 
   function renderItem(item: CaseViewRead) {
     const isActive = active.viewId === item.id
-    const row = (
-      <CommandItem
-        key={item.id}
-        value={`${item.name} ${item.id}`}
-        onSelect={() => select(item.id)}
-        data-view-actions={item.kind === "custom" ? "" : undefined}
-        className="group flex items-center gap-2 text-xs"
-      >
-        <CheckIcon
-          className={cn("size-3.5 shrink-0", !isActive && "invisible")}
-        />
-        <span className="truncate">{item.name}</span>
-        <button
-          type="button"
-          aria-label={item.pinned ? "Unpin from sidebar" : "Pin to sidebar"}
-          title={item.pinned ? "Unpin from sidebar" : "Pin to sidebar"}
-          className={cn(
-            "ml-auto rounded p-0.5 text-muted-foreground hover:text-foreground",
-            !item.pinned && "opacity-0 group-hover:opacity-100"
-          )}
-          onClick={(event) => {
-            event.stopPropagation()
-            togglePin(item)
-          }}
+    function renderRow(actions: React.ReactNode) {
+      return (
+        <CommandItem
+          key={item.id}
+          value={`${item.name} ${item.id}`}
+          onSelect={() => select(item.id)}
+          data-view-actions={item.kind === "custom" ? "" : undefined}
+          className="group flex items-center gap-2 text-xs"
         >
-          <PinIcon className={cn("size-3", item.pinned && "fill-current")} />
-        </button>
-      </CommandItem>
-    )
-    if (item.kind !== "custom") return row
+          <CheckIcon
+            className={cn("size-3.5 shrink-0", !isActive && "invisible")}
+          />
+          <span className="truncate">{item.name}</span>
+          <button
+            type="button"
+            aria-label={item.pinned ? "Unpin from sidebar" : "Pin to sidebar"}
+            title={item.pinned ? "Unpin from sidebar" : "Pin to sidebar"}
+            className={cn(
+              "ml-auto rounded p-0.5 text-muted-foreground hover:text-foreground",
+              !item.pinned && "opacity-0 group-hover:opacity-100"
+            )}
+            onClick={(event) => {
+              event.stopPropagation()
+              togglePin(item)
+            }}
+          >
+            <PinIcon className={cn("size-3", item.pinned && "fill-current")} />
+          </button>
+          {actions}
+        </CommandItem>
+      )
+    }
+    if (item.kind !== "custom") {
+      return (
+        <RowMenuTarget key={item.id}>
+          {renderRow(
+            <RowMenu>
+              <RowMenuButton label="View actions" />
+              <RowMenuContent>
+                <RowMenuItem onSelect={() => togglePin(item)}>
+                  {item.pinned ? "Unpin from sidebar" : "Pin to sidebar"}
+                </RowMenuItem>
+              </RowMenuContent>
+            </RowMenu>
+          )}
+        </RowMenuTarget>
+      )
+    }
     // Duplicating saves the current filters, so it needs the view to be open.
     let duplicateBlockedReason = controls.saveBlockedReason
     if (!isActive) {
       duplicateBlockedReason = "Open this view to duplicate it."
     }
     return (
-      <ContextMenu key={item.id}>
-        <ContextMenuTrigger asChild>{row}</ContextMenuTrigger>
-        <ContextMenuContent className="w-48">
-          {item.can_edit && (
-            <ContextMenuItem
-              onSelect={() => openEditor({ kind: "edit", view: item })}
-              className="gap-2 text-xs"
-            >
-              <PencilIcon className="size-3.5" />
-              Edit...
-            </ContextMenuItem>
-          )}
-          <ContextMenuItem
-            disabled={duplicateBlockedReason !== null}
-            title={duplicateBlockedReason ?? undefined}
-            onSelect={() => openEditor({ kind: "duplicate", view: item })}
-            className="gap-2 text-xs"
-          >
-            <LayersPlusIcon className="size-3.5" />
-            Duplicate...
-          </ContextMenuItem>
-          <ContextMenuSeparator />
-          <ContextMenuItem
-            onSelect={() => togglePin(item)}
-            className="gap-2 text-xs"
-          >
-            {item.pinned ? (
-              <PinOffIcon className="size-3.5" />
-            ) : (
-              <PinIcon className="size-3.5" />
-            )}
-            {item.pinned ? "Unpin from sidebar" : "Pin to sidebar"}
-          </ContextMenuItem>
-          <ContextMenuItem
-            onSelect={() => void copyLink(item)}
-            className="gap-2 text-xs"
-          >
-            <LinkIcon className="size-3.5" />
-            Copy link
-          </ContextMenuItem>
-          {item.can_edit && (
-            <>
-              <ContextMenuSeparator />
-              <ContextMenuItem
-                onSelect={() => {
-                  setOpen(false)
-                  setDeleteTarget(item)
-                  setDeleteOpen(true)
-                }}
-                className="gap-2 text-xs text-destructive focus:text-destructive"
+      <RowMenuTarget key={item.id}>
+        {renderRow(
+          <RowMenu>
+            <RowMenuButton label="View actions" />
+            <RowMenuContent className="w-48">
+              {item.can_edit && (
+                <RowMenuItem
+                  onSelect={() => openEditor({ kind: "edit", view: item })}
+                  className="gap-2 text-xs"
+                >
+                  <PencilIcon className="size-3.5" />
+                  Edit...
+                </RowMenuItem>
+              )}
+              <RowMenuItem
+                disabled={duplicateBlockedReason !== null}
+                title={duplicateBlockedReason ?? undefined}
+                onSelect={() => openEditor({ kind: "duplicate", view: item })}
+                className="gap-2 text-xs"
               >
-                <Trash2Icon className="size-3.5" />
-                Delete
-              </ContextMenuItem>
-            </>
-          )}
-        </ContextMenuContent>
-      </ContextMenu>
+                <LayersPlusIcon className="size-3.5" />
+                Duplicate...
+              </RowMenuItem>
+              <RowMenuSeparator />
+              <RowMenuItem
+                onSelect={() => togglePin(item)}
+                className="gap-2 text-xs"
+              >
+                {item.pinned ? (
+                  <PinOffIcon className="size-3.5" />
+                ) : (
+                  <PinIcon className="size-3.5" />
+                )}
+                {item.pinned ? "Unpin from sidebar" : "Pin to sidebar"}
+              </RowMenuItem>
+              <RowMenuItem
+                onSelect={() => void copyLink(item)}
+                className="gap-2 text-xs"
+              >
+                <LinkIcon className="size-3.5" />
+                Copy link
+              </RowMenuItem>
+              {item.can_edit && (
+                <>
+                  <RowMenuSeparator />
+                  <RowMenuItem
+                    onSelect={() => {
+                      setOpen(false)
+                      setDeleteTarget(item)
+                      setDeleteOpen(true)
+                    }}
+                    className="gap-2 text-xs text-destructive focus:text-destructive"
+                  >
+                    <Trash2Icon className="size-3.5" />
+                    Delete
+                  </RowMenuItem>
+                </>
+              )}
+            </RowMenuContent>
+          </RowMenu>
+        )}
+      </RowMenuTarget>
     )
   }
 
@@ -345,29 +369,23 @@ export function CaseViewMenu({
                   {views.shared.map(renderItem)}
                 </CommandGroup>
               )}
+              <CommandSeparator />
+              <CommandGroup>
+                <CommandItem
+                  value="new view"
+                  disabled={controls.saveBlockedReason !== null}
+                  onSelect={() => openEditor({ kind: "create" })}
+                  className="flex items-center gap-2 text-xs"
+                >
+                  <LayersPlusIcon className="size-3.5 shrink-0" />
+                  {controls.saveBlockedReason ??
+                    "New view from current filters"}
+                </CommandItem>
+              </CommandGroup>
             </CommandList>
           </Command>
         </PopoverContent>
       </Popover>
-
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <span className="flex">
-            <button
-              type="button"
-              aria-label="New view"
-              disabled={controls.saveBlockedReason !== null}
-              onClick={() => editor.open({ kind: "create" })}
-              className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
-            >
-              <LayersPlusIcon className="size-3.5" />
-            </button>
-          </span>
-        </TooltipTrigger>
-        <TooltipContent side="bottom">
-          {controls.saveBlockedReason ?? "New view from the current filters"}
-        </TooltipContent>
-      </Tooltip>
 
       {active.isError && (
         <AlertTriangleIcon
@@ -671,15 +689,9 @@ export function CaseViewActions({
   )
 }
 
-/** Icon button that clears the applied case filters. */
+/** Text button that resets the applied case filters. */
 export function CaseClearFiltersButton({ onClick }: { onClick: () => void }) {
-  return (
-    <ViewActionIconButton
-      label="Clear filters"
-      icon={<FunnelXIcon className="size-3.5" />}
-      onClick={onClick}
-    />
-  )
+  return <FilterResetButton onReset={onClick} />
 }
 
 function ViewActionIconButton({

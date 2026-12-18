@@ -43,6 +43,7 @@ function mockSettingsHook(
 describe("OrgAgentOtelSettings edit gating", () => {
   beforeEach(() => {
     jest.mocked(useScopeCheck).mockReturnValue(true)
+    updateAgentOtelSettings.mockClear()
     mockSettingsHook()
   })
 
@@ -55,12 +56,15 @@ describe("OrgAgentOtelSettings edit gating", () => {
     render(<OrgAgentOtelSettings />)
 
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "Editing is disabled to protect the saved configuration."
+      "Could not load telemetry settings. Editing is disabled."
     )
-    expect(screen.getByRole("button", { name: "Save config" })).toBeDisabled()
+    expect(
+      screen.queryByRole("button", { name: "Save config" })
+    ).not.toBeInTheDocument()
   })
 
   it("stays editable when a background refetch fails with retained data", async () => {
+    const user = userEvent.setup()
     mockSettingsHook({
       agentOtelSettingsError: new Error("Request failed"),
     })
@@ -68,8 +72,20 @@ describe("OrgAgentOtelSettings edit gating", () => {
     render(<OrgAgentOtelSettings />)
 
     expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+    const telemetry = screen.getByRole("switch", {
+      name: "Enable agent telemetry",
+    })
+    await waitFor(() => expect(telemetry).toBeChecked())
+    expect(
+      screen.queryByRole("button", { name: "Save config" })
+    ).not.toBeInTheDocument()
+    await user.click(telemetry)
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Save config" })).toBeEnabled()
+      expect(updateAgentOtelSettings).toHaveBeenCalledWith({
+        requestBody: {
+          agent_otel_config: expect.objectContaining({ enabled: false }),
+        },
+      })
     )
   })
 
@@ -79,9 +95,11 @@ describe("OrgAgentOtelSettings edit gating", () => {
     render(<OrgAgentOtelSettings />)
 
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "Editing is disabled to protect the saved configuration."
+      "Could not load telemetry settings. Editing is disabled."
     )
-    expect(screen.getByRole("button", { name: "Save config" })).toBeDisabled()
+    expect(
+      screen.queryByRole("button", { name: "Save config" })
+    ).not.toBeInTheDocument()
   })
 
   it("renders settings read-only without the update scope", async () => {
@@ -89,9 +107,9 @@ describe("OrgAgentOtelSettings edit gating", () => {
 
     render(<OrgAgentOtelSettings />)
 
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "you do not have permission to update them"
-    )
+    expect(
+      screen.getByText("You do not have permission to update these settings.")
+    ).toBeInTheDocument()
     await waitFor(() =>
       expect(
         screen.getByRole("switch", { name: "Enable agent telemetry" })
@@ -100,7 +118,9 @@ describe("OrgAgentOtelSettings edit gating", () => {
     expect(
       screen.getByRole("switch", { name: "Enable agent telemetry" })
     ).toBeDisabled()
-    expect(screen.getByRole("button", { name: "Save config" })).toBeDisabled()
+    expect(
+      screen.queryByRole("button", { name: "Save config" })
+    ).not.toBeInTheDocument()
   })
 
   it("keeps controls editable with loaded settings and the update scope", async () => {
@@ -114,7 +134,9 @@ describe("OrgAgentOtelSettings edit gating", () => {
     expect(
       screen.getByRole("switch", { name: "Enable agent telemetry" })
     ).toBeEnabled()
-    expect(screen.getByRole("button", { name: "Save config" })).toBeEnabled()
+    expect(
+      screen.queryByRole("button", { name: "Save config" })
+    ).not.toBeInTheDocument()
   })
 })
 
@@ -157,24 +179,30 @@ describe("OrgAgentOtelSettings server resync", () => {
     rerender(<OrgAgentOtelSettings />)
 
     await waitFor(() => expect(endpoint).toHaveValue("my-draft"))
-    expect(screen.getByRole("button", { name: "Reset" })).toBeEnabled()
+    await user.keyboard("{Escape}")
+    expect(endpoint).toHaveValue("new-collector")
   })
 
-  it("disables Reset until the form is edited", async () => {
+  it("does not save an unchanged or invalid endpoint on blur", async () => {
+    updateAgentOtelSettings.mockClear()
+    const user = userEvent.setup()
     render(<OrgAgentOtelSettings />)
+    const endpoint = screen.getByLabelText("Collector endpoint")
+    await user.click(endpoint)
+    await user.tab()
+    expect(updateAgentOtelSettings).not.toHaveBeenCalled()
 
-    const reset = screen.getByRole("button", { name: "Reset" })
-    await waitFor(() => expect(reset).toBeDisabled())
-
-    await userEvent
-      .setup()
-      .type(screen.getByLabelText("Collector endpoint"), "x")
-    expect(reset).toBeEnabled()
+    await user.clear(endpoint)
+    await user.type(endpoint, "invalid")
+    await user.tab()
+    expect(updateAgentOtelSettings).not.toHaveBeenCalled()
   })
 })
 describe("OrgAgentOtelSettings save reseed guard", () => {
   beforeEach(() => {
     jest.mocked(useScopeCheck).mockReturnValue(true)
+    updateAgentOtelSettings.mockReset().mockResolvedValue(undefined)
+    mockSettingsHook()
   })
 
   it("keeps submitted values pristine when the post-save refetch fails", async () => {
@@ -186,11 +214,27 @@ describe("OrgAgentOtelSettings save reseed guard", () => {
     const endpoint = screen.getByLabelText("Collector endpoint")
     await user.clear(endpoint)
     await user.type(endpoint, "https://new.example.com")
-    await user.click(screen.getByRole("button", { name: "Save config" }))
+    await user.keyboard("{Enter}")
 
     await waitFor(() => expect(updateAgentOtelSettings).toHaveBeenCalled())
     expect(endpoint).toHaveValue("https://new.example.com")
-    expect(screen.getByRole("button", { name: "Reset" })).toBeDisabled()
+    expect(updateAgentOtelSettings).toHaveBeenCalledTimes(1)
+  })
+
+  it("reverts an endpoint change after a rejected save", async () => {
+    updateAgentOtelSettings.mockRejectedValueOnce(new Error("Request failed"))
+    const user = userEvent.setup()
+    render(<OrgAgentOtelSettings />)
+
+    const endpoint = screen.getByLabelText("Collector endpoint")
+    await user.clear(endpoint)
+    await user.type(endpoint, "https://new.example.com")
+    await user.tab()
+
+    await waitFor(() =>
+      expect(endpoint).toHaveValue("https://collector.example.com")
+    )
+    expect(updateAgentOtelSettings).toHaveBeenCalledTimes(1)
   })
 
   it("adopts the canonical post-save read when the refetch lands", async () => {
@@ -200,7 +244,7 @@ describe("OrgAgentOtelSettings save reseed guard", () => {
     const endpoint = screen.getByLabelText("Collector endpoint")
     await user.clear(endpoint)
     await user.type(endpoint, "https://new.example.com")
-    await user.click(screen.getByRole("button", { name: "Save config" }))
+    await user.keyboard("{Enter}")
     await waitFor(() => expect(updateAgentOtelSettings).toHaveBeenCalled())
 
     mockSettingsHook({

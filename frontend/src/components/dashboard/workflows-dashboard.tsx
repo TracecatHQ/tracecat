@@ -41,29 +41,40 @@ import { WorkflowMoveDialog } from "@/components/dashboard/workflow-move-dialog"
 import { WorkflowRenameDialog } from "@/components/dashboard/workflow-rename-dialog"
 import {
   DEFAULT_WORKFLOW_SORT,
-  type WorkflowCaseTriggerFilterValue,
   type WorkflowScheduleFilterValue,
   WorkflowsHeader,
   type WorkflowsSortValue,
   type WorkflowsViewMode,
   type WorkflowWebhookFilterValue,
 } from "@/components/dashboard/workflows-header"
+import {
+  createEmptyMultiFilter,
+  isMultiFilterActive,
+  type MultiFilterState,
+  matchesMultiFilter,
+} from "@/components/filters/multi-filter"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { ManagedResourceStatus } from "@/components/managed/managed-resource-status"
 import { BuiltinReadinessBadgeForPack } from "@/components/onboarding/builtin-readiness-badge"
+import {
+  PAGE_LIST_ROW_GUTTER_CLASS,
+  PAGE_LIST_SELECTION_ROW_GUTTER_CLASS,
+} from "@/components/page-toolbar"
 import { RowTimestamps } from "@/components/timestamps"
 import { Badge } from "@/components/ui/badge"
 import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuTrigger,
-} from "@/components/ui/context-menu"
-import {
   Empty,
+  EmptyDescription,
   EmptyHeader,
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty"
+import {
+  RowMenu,
+  RowMenuButton,
+  RowMenuContent,
+  RowMenuTarget,
+} from "@/components/ui/row-menu"
 import {
   Tooltip,
   TooltipContent,
@@ -73,8 +84,10 @@ import {
 import { toast } from "@/components/ui/use-toast"
 import { useWorkflowsPagination } from "@/hooks/pagination/use-workflows-pagination"
 import { useBuiltinContentPackEnabled } from "@/hooks/use-builtin-content-pack-enabled"
+import { useBulkDeleteSelection } from "@/hooks/use-bulk-delete-selection"
 import { useContentPack } from "@/hooks/use-content-pack"
 import { useEntitlements } from "@/hooks/use-entitlements"
+import { useManagedResources } from "@/hooks/use-managed-resources"
 import {
   type DirectoryItem,
   useFolders,
@@ -364,40 +377,32 @@ function getScheduleIntervalMs(
   return null
 }
 
-function matchesScheduleFilter(
-  triggerSummary: WorkflowTriggerSummary | null,
-  scheduleFilter: WorkflowScheduleFilterValue
-): boolean {
-  if (scheduleFilter === "all") {
-    return true
-  }
-
+function getScheduleBucket(
+  triggerSummary: WorkflowTriggerSummary | null
+): WorkflowScheduleFilterValue {
   const hasActiveSchedule = (triggerSummary?.schedule_count_online ?? 0) > 0
-  if (scheduleFilter === "never") {
-    return !hasActiveSchedule
-  }
   if (!hasActiveSchedule) {
-    return false
+    return "never"
   }
 
   const scheduleIntervalMs = getScheduleIntervalMs(triggerSummary)
   if (scheduleIntervalMs === null) {
-    return scheduleFilter === "more_than_week"
+    return "more_than_week"
   }
 
-  if (scheduleFilter === "within_minutes") {
-    return scheduleIntervalMs < HOUR_MS
+  if (scheduleIntervalMs < HOUR_MS) {
+    return "within_minutes"
   }
-  if (scheduleFilter === "within_hours") {
-    return scheduleIntervalMs >= HOUR_MS && scheduleIntervalMs < DAY_MS
+  if (scheduleIntervalMs < DAY_MS) {
+    return "within_hours"
   }
-  if (scheduleFilter === "within_days") {
-    return scheduleIntervalMs >= DAY_MS && scheduleIntervalMs < WEEK_MS
+  if (scheduleIntervalMs < WEEK_MS) {
+    return "within_days"
   }
-  if (scheduleFilter === "within_week") {
-    return scheduleIntervalMs >= WEEK_MS && scheduleIntervalMs < TWO_WEEKS_MS
+  if (scheduleIntervalMs < TWO_WEEKS_MS) {
+    return "within_week"
   }
-  return scheduleIntervalMs >= TWO_WEEKS_MS
+  return "more_than_week"
 }
 
 function WorkflowTriggerBadges({ item }: { item: WorkflowDirectoryItem }) {
@@ -630,7 +635,8 @@ function FolderMetadataBadges({ item }: { item: FolderDirectoryItem }) {
     <div className="flex shrink-0 items-center gap-1">
       <Badge variant="secondary" className="h-5 px-2 text-[10px] font-normal">
         <WorkflowIcon className="mr-1 size-3" />
-        {item.num_items} {item.num_items === 1 ? "item" : "items"}
+        {item.num_workflows}{" "}
+        {item.num_workflows === 1 ? "workflow" : "workflows"}
       </Badge>
     </div>
   )
@@ -719,6 +725,7 @@ function compareItemsBySort(
 
 function WorkflowsListRow({
   item,
+  selection,
   onOpenWorkflow,
   onOpenFolder,
   onDuplicateWorkflow,
@@ -732,6 +739,7 @@ function WorkflowsListRow({
   onWorkflowContextMenuOpen,
 }: {
   item: DirectoryItem
+  selection?: React.ReactNode
   onOpenWorkflow: (workflowId: string) => void
   onOpenFolder: (path: string) => void
   onDuplicateWorkflow: (item: WorkflowDirectoryItem) => void
@@ -748,45 +756,53 @@ function WorkflowsListRow({
 
   if (item.type === "folder") {
     return (
-      <ContextMenu onOpenChange={setIsContextMenuOpen}>
-        <ContextMenuTrigger asChild>
-          <div
+      <RowMenuTarget onOpenChange={setIsContextMenuOpen}>
+        <div
+          className={cn(
+            "group/item flex items-center gap-2 py-2 transition-colors hover:bg-muted/50",
+            selection
+              ? PAGE_LIST_SELECTION_ROW_GUTTER_CLASS
+              : PAGE_LIST_ROW_GUTTER_CLASS,
+            isContextMenuOpen && "bg-muted/70"
+          )}
+        >
+          {selection}
+          <button
+            type="button"
+            onClick={() => onOpenFolder(item.path)}
             className={cn(
-              "group/item flex items-center gap-2 px-4 py-2 transition-colors hover:bg-muted/50",
-              isContextMenuOpen && "bg-muted/70"
+              "flex min-w-0 flex-1 items-center gap-3 bg-transparent p-0 text-left",
+              selection && "ml-2"
             )}
           >
-            <button
-              type="button"
-              onClick={() => onOpenFolder(item.path)}
-              className="flex min-w-0 flex-1 items-center gap-3 bg-transparent p-0 text-left"
-            >
-              <FolderIcon className="size-4 shrink-0 text-foreground" />
-              <div className="flex min-w-0 flex-1 items-center gap-3">
-                <span className={ROW_NAME_COLUMN_CLASS}>{item.name}</span>
-                <FolderMetadataBadges item={item} />
-                <RowTimestamps
-                  className="ml-auto"
-                  createdAt={item.created_at}
-                  updatedAt={item.updated_at}
-                />
-              </div>
-            </button>
-          </div>
-        </ContextMenuTrigger>
-        <ContextMenuContent className="w-48">
-          <FolderActions
-            item={item}
-            setActiveDialog={setActiveDialog}
-            setSelectedFolder={setSelectedFolder}
-          />
-        </ContextMenuContent>
-      </ContextMenu>
+            <FolderIcon className="size-4 shrink-0 text-foreground" />
+            <div className="flex min-w-0 flex-1 items-center gap-3">
+              <span className={ROW_NAME_COLUMN_CLASS}>{item.name}</span>
+              <FolderMetadataBadges item={item} />
+              <RowTimestamps
+                className="ml-auto"
+                createdAt={item.created_at}
+                updatedAt={item.updated_at}
+              />
+            </div>
+          </button>
+          <RowMenu onOpenChange={setIsContextMenuOpen}>
+            <RowMenuButton className="shrink-0 opacity-0 group-hover/item:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100" />
+            <RowMenuContent className="w-48">
+              <FolderActions
+                item={item}
+                setActiveDialog={setActiveDialog}
+                setSelectedFolder={setSelectedFolder}
+              />
+            </RowMenuContent>
+          </RowMenu>
+        </div>
+      </RowMenuTarget>
     )
   }
 
   return (
-    <ContextMenu
+    <RowMenuTarget
       onOpenChange={(open) => {
         setIsContextMenuOpen(open)
         if (open) {
@@ -794,54 +810,68 @@ function WorkflowsListRow({
         }
       }}
     >
-      <ContextMenuTrigger asChild>
-        <div
+      <div
+        className={cn(
+          "group/item group/row flex items-center gap-2 py-2 transition-colors hover:bg-muted/50",
+          selection
+            ? PAGE_LIST_SELECTION_ROW_GUTTER_CLASS
+            : PAGE_LIST_ROW_GUTTER_CLASS,
+          isContextMenuOpen && "bg-muted/70"
+        )}
+      >
+        {selection}
+        <button
+          type="button"
+          onClick={() => onOpenWorkflow(item.id)}
           className={cn(
-            "group/item group/row flex items-center gap-2 px-4 py-2 transition-colors hover:bg-muted/50",
-            isContextMenuOpen && "bg-muted/70"
+            "flex min-w-0 flex-1 items-center gap-3 bg-transparent p-0 text-left",
+            selection && "ml-2"
           )}
         >
-          <button
-            type="button"
-            onClick={() => onOpenWorkflow(item.id)}
-            className="flex min-w-0 flex-1 items-center gap-3 bg-transparent p-0 text-left"
-          >
-            <WorkflowIcon className="size-4 shrink-0 text-primary" />
-            <div className="flex min-w-0 flex-1 items-center gap-3">
-              <span className={ROW_NAME_COLUMN_CLASS}>{item.title}</span>
-              <div className="flex min-w-0 flex-1 items-center justify-start gap-2 overflow-hidden">
-                <WorkflowMetadataBadges item={item} />
-                <WorkflowTagPills tags={item.tags} />
-              </div>
-              <WorkflowTriggerBadges item={item} />
-              <RowTimestamps
-                createdAt={item.created_at}
-                updatedAt={item.updated_at}
-                publishedAt={item.latest_definition?.created_at}
-              />
+          <WorkflowIcon className="size-4 shrink-0 text-primary" />
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            <span className={ROW_NAME_COLUMN_CLASS}>{item.title}</span>
+            <div className="flex min-w-0 flex-1 items-center justify-start gap-2 overflow-hidden">
+              <WorkflowMetadataBadges item={item} />
+              <WorkflowTagPills tags={item.tags} />
             </div>
-          </button>
-          <BuiltinReadinessBadgeForPack
-            resourceType="workflow"
-            id={item.id}
-            contentPack={contentPack}
-          />
-        </div>
-      </ContextMenuTrigger>
-      <ContextMenuContent className="w-52">
-        {/* Reuse the existing workflow action set, now rendered in right-click menu */}
-        <WorkflowActions
-          item={item}
-          onDuplicateWorkflow={onDuplicateWorkflow}
-          duplicateDisabled={duplicateDisabled}
-          availableTags={availableTags}
-          areTagsLoading={areTagsLoading}
-          showMoveToFolder
-          setSelectedWorkflow={setSelectedWorkflow}
-          setActiveDialog={setActiveDialog}
+            <WorkflowTriggerBadges item={item} />
+            <RowTimestamps
+              createdAt={item.created_at}
+              updatedAt={item.updated_at}
+              publishedAt={item.latest_definition?.created_at}
+            />
+          </div>
+        </button>
+        <BuiltinReadinessBadgeForPack
+          resourceType="workflow"
+          id={item.id}
+          contentPack={contentPack}
         />
-      </ContextMenuContent>
-    </ContextMenu>
+        <RowMenu
+          onOpenChange={(open) => {
+            setIsContextMenuOpen(open)
+            if (open) {
+              onWorkflowContextMenuOpen?.()
+            }
+          }}
+        >
+          <RowMenuButton className="shrink-0 opacity-0 group-hover/item:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100" />
+          <RowMenuContent className="w-52">
+            <WorkflowActions
+              item={item}
+              onDuplicateWorkflow={onDuplicateWorkflow}
+              duplicateDisabled={duplicateDisabled}
+              availableTags={availableTags}
+              areTagsLoading={areTagsLoading}
+              showMoveToFolder
+              setSelectedWorkflow={setSelectedWorkflow}
+              setActiveDialog={setActiveDialog}
+            />
+          </RowMenuContent>
+        </RowMenu>
+      </div>
+    </RowMenuTarget>
   )
 }
 
@@ -850,6 +880,8 @@ export function WorkflowsDashboard() {
   const workspaceId = useWorkspaceId()
   const builtinPackEnabled = useBuiltinContentPackEnabled()
   const canReadAgents = useScopeCheck("agent:read") === true
+  const canDeleteWorkflows = useScopeCheck("workflow:delete") === true
+  const { isManaged, isLoading: managedLoading } = useManagedResources()
   const { contentPack } = useContentPack(workspaceId, {
     enabled: builtinPackEnabled && canReadAgents,
   })
@@ -863,13 +895,18 @@ export function WorkflowsDashboard() {
   const currentPath = normalizeFolderPath(searchParams?.get("path"))
 
   const [searchQuery, setSearchQuery] = useState("")
-  const [tagFilter, setTagFilter] = useState<string[]>([])
-  const [webhookFilter, setWebhookFilter] =
-    useState<WorkflowWebhookFilterValue>("all")
-  const [scheduleFilter, setScheduleFilter] =
-    useState<WorkflowScheduleFilterValue>("all")
-  const [caseTriggerFilter, setCaseTriggerFilter] =
-    useState<WorkflowCaseTriggerFilterValue>([])
+  const [tagFilter, setTagFilter] = useState<MultiFilterState<string>>(
+    createEmptyMultiFilter
+  )
+  const [webhookFilter, setWebhookFilter] = useState<
+    MultiFilterState<WorkflowWebhookFilterValue>
+  >(createEmptyMultiFilter)
+  const [scheduleFilter, setScheduleFilter] = useState<
+    MultiFilterState<WorkflowScheduleFilterValue>
+  >(createEmptyMultiFilter)
+  const [caseTriggerFilter, setCaseTriggerFilter] = useState<
+    MultiFilterState<CaseEventType>
+  >(createEmptyMultiFilter)
   const [sortBy, setSortBy] = useState<WorkflowsSortValue>(
     DEFAULT_WORKFLOW_SORT
   )
@@ -882,26 +919,15 @@ export function WorkflowsDashboard() {
     useState<WorkflowReadMinimal | null>(null)
   const [selectedFolder, setSelectedFolder] =
     useState<FolderDirectoryItem | null>(null)
-  const [shouldLoadWorkflowTags, setShouldLoadWorkflowTags] = useState(false)
 
-  const { createWorkflow, moveWorkflow, addWorkflowTag } = useWorkflowManager(
-    undefined,
-    {
+  const { createWorkflow, moveWorkflow, addWorkflowTag, deleteWorkflow } =
+    useWorkflowManager(undefined, {
       listEnabled: false,
-    }
-  )
+    })
   const { folders, foldersIsLoading } = useFolders(workspaceId, {
     enabled: view === "list",
   })
-  const { tags, tagsIsLoading } = useWorkflowTags(workspaceId, {
-    enabled: shouldLoadWorkflowTags,
-  })
-
-  useEffect(() => {
-    if (tagFilter.length > 0) {
-      setShouldLoadWorkflowTags(true)
-    }
-  }, [tagFilter.length])
+  const { tags, tagsIsLoading } = useWorkflowTags(workspaceId)
 
   const tagNameByRef = useMemo(() => {
     const map = new Map<string, string>()
@@ -913,27 +939,28 @@ export function WorkflowsDashboard() {
 
   const workflowTagNames = useMemo(
     () =>
-      tagFilter
-        .map((ref) => tagNameByRef.get(ref))
-        .filter((name): name is string => Boolean(name)),
+      tagFilter.mode === "include"
+        ? tagFilter.values
+            .map((ref) => tagNameByRef.get(ref))
+            .filter((name): name is string => Boolean(name))
+        : [],
     [tagFilter, tagNameByRef]
   )
 
-  const tagFilterSet = useMemo(() => new Set(tagFilter), [tagFilter])
-  const caseTriggerFilterSet = useMemo(
-    () => new Set(caseTriggerFilter),
-    [caseTriggerFilter]
-  )
+  const isTagFilterActive = isMultiFilterActive(tagFilter)
+  const isFiltered = searchQuery.trim().length > 0 || isTagFilterActive
   const hasTriggerFiltersActive =
-    webhookFilter !== "all" ||
-    scheduleFilter !== "all" ||
-    (caseAddonsEnabled && caseTriggerFilterSet.size > 0)
+    isMultiFilterActive(webhookFilter) ||
+    isMultiFilterActive(scheduleFilter) ||
+    (caseAddonsEnabled && isMultiFilterActive(caseTriggerFilter))
   const normalizedSearch = useMemo(
     () => searchQuery.trim().toLowerCase(),
     [searchQuery]
   )
   const listFiltersActive =
-    normalizedSearch.length > 0 || hasTriggerFiltersActive
+    normalizedSearch.length > 0 ||
+    hasTriggerFiltersActive ||
+    (isTagFilterActive && tagFilter.mode === "exclude")
   const canUseServerPaginatedList =
     !listFiltersActive &&
     sortBy.field === "created_at" &&
@@ -1073,14 +1100,12 @@ export function WorkflowsDashboard() {
         }
       }
 
-      if (tagFilterSet.size > 0) {
+      if (isTagFilterActive) {
         if (item.type !== "workflow") {
           return false
         }
-        const hasMatchingTag = (item.tags ?? []).some((tag) =>
-          tagFilterSet.has(tag.ref)
-        )
-        if (!hasMatchingTag) {
+        const tagRefs = (item.tags ?? []).map((tag) => tag.ref)
+        if (!matchesMultiFilter(tagRefs, tagFilter)) {
           return false
         }
       }
@@ -1091,25 +1116,22 @@ export function WorkflowsDashboard() {
         }
 
         const triggerSummary = getWorkflowTriggerSummary(item)
-        const hasWebhook = Boolean(triggerSummary?.webhook_active)
+        const webhookStatus: WorkflowWebhookFilterValue =
+          triggerSummary?.webhook_active ? "enabled" : "disabled"
         const caseTriggerEvents = triggerSummary?.case_trigger_events ?? []
 
-        if (webhookFilter === "enabled" && !hasWebhook) {
-          return false
-        }
-        if (webhookFilter === "disabled" && hasWebhook) {
+        if (!matchesMultiFilter(webhookStatus, webhookFilter)) {
           return false
         }
 
-        if (!matchesScheduleFilter(triggerSummary, scheduleFilter)) {
+        if (
+          !matchesMultiFilter(getScheduleBucket(triggerSummary), scheduleFilter)
+        ) {
           return false
         }
 
-        if (caseAddonsEnabled && caseTriggerFilterSet.size > 0) {
-          const hasMatchingCaseTrigger = caseTriggerEvents.some((eventType) =>
-            caseTriggerFilterSet.has(eventType)
-          )
-          if (!hasMatchingCaseTrigger) {
+        if (caseAddonsEnabled && isMultiFilterActive(caseTriggerFilter)) {
+          if (!matchesMultiFilter(caseTriggerEvents, caseTriggerFilter)) {
             return false
           }
         }
@@ -1119,11 +1141,12 @@ export function WorkflowsDashboard() {
     },
     [
       caseAddonsEnabled,
-      caseTriggerFilterSet,
+      caseTriggerFilter,
       hasTriggerFiltersActive,
+      isTagFilterActive,
       normalizedSearch,
       scheduleFilter,
-      tagFilterSet,
+      tagFilter,
       webhookFilter,
     ]
   )
@@ -1162,8 +1185,8 @@ export function WorkflowsDashboard() {
   )
 
   useEffect(() => {
-    if (!caseAddonsEnabled && caseTriggerFilter.length > 0) {
-      setCaseTriggerFilter([])
+    if (!caseAddonsEnabled && isMultiFilterActive(caseTriggerFilter)) {
+      setCaseTriggerFilter(createEmptyMultiFilter())
     }
   }, [caseAddonsEnabled, caseTriggerFilter])
 
@@ -1269,6 +1292,19 @@ export function WorkflowsDashboard() {
     })
   }
 
+  const bulk = useBulkDeleteSelection({
+    noun: "workflow",
+    eligibleIds:
+      canDeleteWorkflows && !managedLoading
+        ? visibleItems.flatMap((item) =>
+            item.type === "workflow" && !isManaged("workflow", item.id)
+              ? [item.id]
+              : []
+          )
+        : [],
+    remove: deleteWorkflow,
+  })
+
   return (
     <DeleteWorkflowAlertDialog
       selectedWorkflow={selectedWorkflow}
@@ -1277,6 +1313,7 @@ export function WorkflowsDashboard() {
       <TooltipProvider>
         <div className="flex size-full flex-col overflow-hidden">
           <WorkflowsHeader
+            selection={bulk.toolbar}
             searchQuery={searchQuery}
             onSearchChange={setSearchQuery}
             view={view}
@@ -1284,11 +1321,6 @@ export function WorkflowsDashboard() {
             tags={tags}
             tagFilter={tagFilter}
             onTagChange={setTagFilter}
-            onTagFilterOpenChange={(open) => {
-              if (open) {
-                setShouldLoadWorkflowTags(true)
-              }
-            }}
             webhookFilter={webhookFilter}
             onWebhookFilterChange={setWebhookFilter}
             scheduleFilter={scheduleFilter}
@@ -1309,6 +1341,7 @@ export function WorkflowsDashboard() {
             isPaginationLoading={isLoading}
           />
 
+          {bulk.dialog}
           <div className="min-h-0 flex-1 overflow-auto">
             {isLoading ? (
               <div className="flex h-full items-center justify-center">
@@ -1327,7 +1360,14 @@ export function WorkflowsDashboard() {
                     <EmptyMedia variant="icon">
                       <WorkflowIcon className="size-5 text-muted-foreground/60" />
                     </EmptyMedia>
-                    <EmptyTitle>No workflows found in this folder</EmptyTitle>
+                    <EmptyTitle>
+                      {isFiltered ? "No workflows found" : "No workflows yet"}
+                    </EmptyTitle>
+                    <EmptyDescription>
+                      {isFiltered
+                        ? "No workflows found matching your criteria."
+                        : "Create a workflow to automate a task."}
+                    </EmptyDescription>
                   </EmptyHeader>
                 </Empty>
               </div>
@@ -1337,12 +1377,14 @@ export function WorkflowsDashboard() {
                   <WorkflowsListRow
                     key={`${item.type}-${item.id}`}
                     item={item}
+                    selection={bulk.rowCheckbox(
+                      item.type === "workflow" ? item.id : null,
+                      getItemName(item)
+                    )}
                     contentPack={readinessContentPack}
                     availableTags={tags}
-                    areTagsLoading={shouldLoadWorkflowTags && tagsIsLoading}
-                    onWorkflowContextMenuOpen={() => {
-                      setShouldLoadWorkflowTags(true)
-                    }}
+                    areTagsLoading={tagsIsLoading}
+                    onWorkflowContextMenuOpen={() => {}}
                     onOpenWorkflow={(workflowId) => {
                       router.push(
                         `/workspaces/${workspaceId}/workflows/${workflowId}`

@@ -3,24 +3,43 @@
 import {
   AlertTriangleIcon,
   ChevronRight,
+  KeyRoundIcon,
+  Layers2Icon,
   Link2,
   SquareAsterisk,
-  Unlink2,
 } from "lucide-react"
 import { useMemo, useState } from "react"
 import type { SecretDefinition } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import {
-  CatalogHeader,
-  type CatalogHeaderSelectFilter,
-} from "@/components/catalog/catalog-header"
+  CaseAddFilterMenu,
+  type CaseFilterProperty,
+  CaseMultiFilterChip,
+} from "@/components/cases/case-filter-chips"
+import { FilterResetButton } from "@/components/dashboard/list-controls"
+import {
+  createEmptyMultiFilter,
+  isMultiFilterActive,
+  type MultiFilterState,
+  matchesMultiFilter,
+} from "@/components/filters/multi-filter"
 import { SecretIcon } from "@/components/icons"
+import {
+  ListEmptyState,
+  splitEmptyMessage,
+} from "@/components/list-empty-state"
+import { ListHeaderSearch } from "@/components/list-header-search"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { ManagedResourceStatus } from "@/components/managed/managed-resource-status"
 import { AlertNotification } from "@/components/notifications"
 import { useSetupTracecat } from "@/components/onboarding/setup-tracecat-dialog"
 import { builtinSecretGap } from "@/components/onboarding/setup-tracecat-model"
 import { providerForSource } from "@/components/organization/secret-store-providers"
+import {
+  PAGE_LIST_ROW_TRAILING_GUTTER_CLASS,
+  PageFilterBar,
+  PageToolbar,
+} from "@/components/page-toolbar"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -41,12 +60,17 @@ import {
   ItemMedia,
   ItemTitle,
 } from "@/components/ui/item"
+import {
+  RowMenu,
+  RowMenuButton,
+  RowMenuContent,
+  RowMenuItem,
+  RowMenuTarget,
+} from "@/components/ui/row-menu"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { CreateCredentialDialog } from "@/components/workspaces/create-credential-dialog"
 import {
   buildCredentialGroups,
-  type CredentialConnectionFilter,
-  type CredentialSecretTypeFilter,
   credentialSecretTypeLabels,
   normalizeSecretEnvironment,
   workspaceSecretTypeLabels,
@@ -79,17 +103,40 @@ import { cn } from "@/lib/utils"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
 const SECRET_TYPE_OPTIONS: Array<{
-  value: CredentialSecretTypeFilter
+  value: string
+  label: string
+}> = Object.entries(workspaceSecretTypeLabels).map(([value, label]) => ({
+  value,
+  label,
+}))
+
+const CONNECTION_OPTIONS: Array<{
+  value: string
   label: string
 }> = [
-  { value: "all", label: "All types" },
-  ...Object.entries(workspaceSecretTypeLabels).map(([value, label]) => ({
-    value: value as CredentialSecretTypeFilter,
-    label,
-  })),
+  { value: "connected", label: "Connected" },
+  { value: "not_connected", label: "Not connected" },
 ]
 
-export function WorkspaceCredentialsInventory() {
+/** Props for {@link WorkspaceCredentialsInventory}. */
+export interface WorkspaceCredentialsInventoryProps {
+  /**
+   * `custom` lists only credentials a user created under their own name;
+   * the default lists those together with every built-in credential.
+   */
+  scope?: "all" | "custom"
+  /** Limit the list to these credential names. */
+  names?: ReadonlySet<string>
+  /** Render as a section of another surface: no search header, rows expanded. */
+  embedded?: boolean
+}
+
+/** Workspace credentials grouped by name, with their environments. */
+export function WorkspaceCredentialsInventory({
+  scope = "all",
+  names,
+  embedded = false,
+}: WorkspaceCredentialsInventoryProps = {}) {
   const workspaceId = useWorkspaceId()
   const {
     secretDefinitions,
@@ -120,11 +167,15 @@ export function WorkspaceCredentialsInventory() {
   })
   const { open: openSetup } = useSetupTracecat()
   const [searchQuery, setSearchQuery] = useState("")
-  const [connectionFilter, setConnectionFilter] =
-    useState<CredentialConnectionFilter>("all")
-  const [environmentFilter, setEnvironmentFilter] = useState("all")
-  const [secretTypeFilter, setSecretTypeFilter] =
-    useState<CredentialSecretTypeFilter>("all")
+  const [connectionFilter, setConnectionFilter] = useState<
+    MultiFilterState<string>
+  >(createEmptyMultiFilter)
+  const [environmentFilter, setEnvironmentFilter] = useState<
+    MultiFilterState<string>
+  >(createEmptyMultiFilter)
+  const [secretTypeFilter, setSecretTypeFilter] = useState<
+    MultiFilterState<string>
+  >(createEmptyMultiFilter)
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>(
     {}
   )
@@ -165,22 +216,23 @@ export function WorkspaceCredentialsInventory() {
     const normalizedSearch = searchQuery.trim().toLowerCase()
 
     return credentialGroups.filter((group) => {
+      if (scope === "custom" && group.isPrebuilt) return false
+      if (names && !names.has(group.name)) return false
       const matchesSearch =
         normalizedSearch.length === 0 ||
         group.name.toLowerCase().includes(normalizedSearch)
-      const matchesConnection =
-        connectionFilter === "all"
-          ? true
-          : connectionFilter === "connected"
-            ? group.isConnected
-            : !group.isConnected
-      const matchesEnvironment =
-        environmentFilter === "all"
-          ? true
-          : group.environments.includes(environmentFilter)
-      const matchesSecretType =
-        secretTypeFilter === "all" ||
-        group.secretTypes.includes(secretTypeFilter)
+      const matchesConnection = matchesMultiFilter(
+        group.isConnected ? "connected" : "not_connected",
+        connectionFilter
+      )
+      const matchesEnvironment = matchesMultiFilter(
+        group.environments,
+        environmentFilter
+      )
+      const matchesSecretType = matchesMultiFilter(
+        group.secretTypes,
+        secretTypeFilter
+      )
 
       return (
         matchesSearch &&
@@ -193,54 +245,70 @@ export function WorkspaceCredentialsInventory() {
     connectionFilter,
     credentialGroups,
     environmentFilter,
+    names,
+    scope,
     searchQuery,
     secretTypeFilter,
   ])
 
-  const selectFilters: CatalogHeaderSelectFilter[] = [
+  const environmentOptions = availableEnvironments.map((environment) => ({
+    value: environment,
+    label: environment,
+  }))
+  const hasFilterChips =
+    (scope !== "custom" && isMultiFilterActive(connectionFilter)) ||
+    isMultiFilterActive(environmentFilter) ||
+    isMultiFilterActive(secretTypeFilter)
+  const hasActiveFilters = searchQuery.trim().length > 0 || hasFilterChips
+
+  const secretFilterProperties: CaseFilterProperty[] = [
+    ...(scope === "custom"
+      ? []
+      : [
+          {
+            kind: "multi" as const,
+            key: "connection",
+            label: "Connection",
+            icon: <Link2 className="size-3.5 text-muted-foreground" />,
+            options: CONNECTION_OPTIONS,
+            value: connectionFilter.values,
+            onChange: (values: string[]) =>
+              setConnectionFilter((prev) => ({ ...prev, values })),
+          },
+        ]),
     {
-      key: "connection",
-      value: connectionFilter,
-      onValueChange: (value) =>
-        setConnectionFilter(value as CredentialConnectionFilter),
-      placeholder: "Connection",
-      allValue: "all",
-      options: [
-        { value: "all", label: "All connections" },
-        { value: "connected", label: "Connected", icon: Link2 },
-        {
-          value: "not_connected",
-          label: "Not connected",
-          icon: Unlink2,
-        },
-      ],
-    },
-    {
+      kind: "multi",
       key: "environment",
-      value: environmentFilter,
-      onValueChange: setEnvironmentFilter,
-      placeholder: "Environment",
-      allValue: "all",
-      widthClassName: "w-[190px]",
-      options: [
-        { value: "all", label: "All environments" },
-        ...availableEnvironments.map((environment) => ({
-          value: environment,
-          label: environment,
-        })),
-      ],
+      label: "Environment",
+      icon: <Layers2Icon className="size-3.5 text-muted-foreground" />,
+      options: environmentOptions,
+      value: environmentFilter.values,
+      onChange: (values) =>
+        setEnvironmentFilter((prev) => ({ ...prev, values })),
     },
     {
-      key: "secret-type",
-      value: secretTypeFilter,
-      onValueChange: (value) =>
-        setSecretTypeFilter(value as CredentialSecretTypeFilter),
-      placeholder: "Secret type",
-      allValue: "all",
-      widthClassName: "w-[170px]",
+      kind: "multi",
+      key: "type",
+      label: "Type",
+      icon: <KeyRoundIcon className="size-3.5 text-muted-foreground" />,
       options: SECRET_TYPE_OPTIONS,
+      value: secretTypeFilter.values,
+      onChange: (values) =>
+        setSecretTypeFilter((prev) => ({ ...prev, values })),
     },
   ]
+
+  let emptyMessage = "No secrets found matching your criteria."
+  if (scope === "custom" && allSecrets.length === 0) {
+    emptyMessage =
+      "No secrets yet. Create one to store your own keys and tokens."
+  } else if (
+    scope === "custom" &&
+    credentialGroups.every((g) => g.isPrebuilt)
+  ) {
+    emptyMessage =
+      "No secrets yet. Built-in tool credentials are under Integrations."
+  }
 
   if (secretDefinitionsIsLoading || secretsIsLoading) {
     return <CenteredSpinner />
@@ -253,7 +321,7 @@ export function WorkspaceCredentialsInventory() {
         message={
           secretDefinitionsError?.message ||
           secretsError?.message ||
-          "Error loading credentials."
+          "Error loading secrets."
         }
       />
     )
@@ -270,8 +338,105 @@ export function WorkspaceCredentialsInventory() {
           setSelectedSecret={setSelectedSecret}
         >
           <div className="flex h-full min-h-0 flex-col">
+            {embedded ? null : (
+              <>
+                <PageToolbar
+                  actions={
+                    <span className="text-xs text-muted-foreground">
+                      {filteredGroups.length}{" "}
+                      {filteredGroups.length === 1 ? "secret" : "secrets"}
+                    </span>
+                  }
+                >
+                  <ListHeaderSearch
+                    placeholder="Search secrets..."
+                    value={searchQuery}
+                    onChange={(event) => setSearchQuery(event.target.value)}
+                  />
+                </PageToolbar>
+                <PageFilterBar
+                  className="flex-nowrap items-start"
+                  trailing={
+                    hasActiveFilters ? (
+                      <FilterResetButton
+                        onReset={() => {
+                          setSearchQuery("")
+                          setConnectionFilter(createEmptyMultiFilter())
+                          setEnvironmentFilter(createEmptyMultiFilter())
+                          setSecretTypeFilter(createEmptyMultiFilter())
+                        }}
+                      />
+                    ) : undefined
+                  }
+                >
+                  <fieldset className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+                    <legend className="sr-only">Secret filters</legend>
+                    {scope !== "custom" &&
+                    isMultiFilterActive(connectionFilter) ? (
+                      <CaseMultiFilterChip
+                        label="Connection"
+                        noun="connection"
+                        icon={
+                          <Link2 className="size-3.5 text-muted-foreground" />
+                        }
+                        options={CONNECTION_OPTIONS}
+                        value={connectionFilter.values}
+                        onChange={(values) =>
+                          setConnectionFilter((prev) => ({ ...prev, values }))
+                        }
+                        mode={connectionFilter.mode}
+                        onModeChange={(mode) =>
+                          setConnectionFilter((prev) => ({ ...prev, mode }))
+                        }
+                      />
+                    ) : null}
+                    {isMultiFilterActive(environmentFilter) ? (
+                      <CaseMultiFilterChip
+                        label="Environment"
+                        noun="environment"
+                        icon={
+                          <Layers2Icon className="size-3.5 text-muted-foreground" />
+                        }
+                        options={environmentOptions}
+                        value={environmentFilter.values}
+                        onChange={(values) =>
+                          setEnvironmentFilter((prev) => ({ ...prev, values }))
+                        }
+                        mode={environmentFilter.mode}
+                        onModeChange={(mode) =>
+                          setEnvironmentFilter((prev) => ({ ...prev, mode }))
+                        }
+                      />
+                    ) : null}
+                    {isMultiFilterActive(secretTypeFilter) ? (
+                      <CaseMultiFilterChip
+                        label="Type"
+                        noun="type"
+                        icon={
+                          <KeyRoundIcon className="size-3.5 text-muted-foreground" />
+                        }
+                        options={SECRET_TYPE_OPTIONS}
+                        value={secretTypeFilter.values}
+                        onChange={(values) =>
+                          setSecretTypeFilter((prev) => ({ ...prev, values }))
+                        }
+                        mode={secretTypeFilter.mode}
+                        onModeChange={(mode) =>
+                          setSecretTypeFilter((prev) => ({ ...prev, mode }))
+                        }
+                      />
+                    ) : null}
+                    <CaseAddFilterMenu
+                      properties={secretFilterProperties}
+                      showLabel={!hasFilterChips}
+                    />
+                  </fieldset>
+                </PageFilterBar>
+              </>
+            )}
+
             {corruptedSecrets.length > 0 ? (
-              <Alert className="mx-6 mb-4 mt-6">
+              <Alert className="mx-3 my-3 w-auto shrink-0">
                 <AlertTriangleIcon className="size-4 !text-amber-600" />
                 <AlertTitle>Some secrets could not be decrypted</AlertTitle>
                 <AlertDescription>
@@ -284,20 +449,11 @@ export function WorkspaceCredentialsInventory() {
               </Alert>
             ) : null}
 
-            <CatalogHeader
-              searchQuery={searchQuery}
-              onSearchChange={setSearchQuery}
-              searchPlaceholder="Search credentials..."
-              selectFilters={selectFilters}
-              displayCount={filteredGroups.length}
-              countLabel="credentials"
-            />
-
             <ScrollArea className="flex-1 min-h-0 [&>[data-radix-scroll-area-viewport]]:[scrollbar-width:none] [&>[data-radix-scroll-area-viewport]::-webkit-scrollbar]:hidden [&>[data-orientation=vertical]]:!hidden [&>[data-orientation=horizontal]]:!hidden">
               <div className="w-full pb-10">
                 {filteredGroups.map((group) => {
                   const isExpandable = group.secrets.length > 0
-                  const isExpanded = expandedGroups[group.name] ?? false
+                  const isExpanded = expandedGroups[group.name] ?? embedded
                   const builtinGap = group.isConnected
                     ? builtinSecretGap(contentPack, group.name)
                     : null
@@ -314,99 +470,118 @@ export function WorkspaceCredentialsInventory() {
                       }
                     >
                       <div className="border-b border-border/50">
-                        <div
-                          className={cn(
-                            "flex items-center gap-2 px-3 py-1.5 transition-colors",
-                            isExpandable && "hover:bg-muted/50"
-                          )}
-                        >
-                          {isExpandable ? (
-                            <CollapsibleTrigger asChild>
-                              <button
-                                type="button"
-                                className="flex min-w-0 flex-1 items-center gap-2 text-left [&[data-state=open]_.chevron]:rotate-90"
-                              >
-                                <div className="flex h-7 w-7 shrink-0 items-center justify-center">
-                                  <ChevronRight className="chevron size-4 text-muted-foreground transition-transform duration-200" />
+                        <RowMenuTarget>
+                          <div
+                            className={cn(
+                              "flex items-center gap-2 px-3 py-1.5 transition-colors",
+                              PAGE_LIST_ROW_TRAILING_GUTTER_CLASS,
+                              isExpandable && "hover:bg-muted/50"
+                            )}
+                          >
+                            {isExpandable ? (
+                              <CollapsibleTrigger asChild>
+                                <button
+                                  type="button"
+                                  className="flex min-w-0 flex-1 items-center gap-2 text-left [&[data-state=open]_.chevron]:rotate-90"
+                                >
+                                  <div className="flex h-7 w-7 shrink-0 items-center justify-center">
+                                    <ChevronRight className="chevron size-4 text-muted-foreground transition-transform duration-200" />
+                                  </div>
+                                  <CredentialGroupContent
+                                    name={group.name}
+                                    actions={group.template?.actions}
+                                    label={
+                                      credentialSecretTypeLabels[
+                                        group.secretType
+                                      ] ?? "Secret"
+                                    }
+                                    environments={group.environments}
+                                    isConnected={group.isConnected}
+                                    statusLabel={builtinGap?.label}
+                                    connectedHoverCard={
+                                      <ConnectedEnvironmentsHoverCard
+                                        groupName={group.name}
+                                        environments={group.environments}
+                                        isConnected={group.isConnected}
+                                      />
+                                    }
+                                  />
+                                </button>
+                              </CollapsibleTrigger>
+                            ) : (
+                              <>
+                                <div className="flex h-7 w-7 shrink-0 items-center justify-center" />
+                                <div className="min-w-0 flex-1">
+                                  <CredentialGroupContent
+                                    name={group.name}
+                                    actions={group.template?.actions}
+                                    label={
+                                      credentialSecretTypeLabels[
+                                        group.secretType
+                                      ] ?? "Secret"
+                                    }
+                                    environments={group.environments}
+                                    isConnected={group.isConnected}
+                                    statusLabel={builtinGap?.label}
+                                    connectedHoverCard={
+                                      <ConnectedEnvironmentsHoverCard
+                                        groupName={group.name}
+                                        environments={group.environments}
+                                        isConnected={group.isConnected}
+                                      />
+                                    }
+                                  />
                                 </div>
-                                <CredentialGroupContent
-                                  name={group.name}
-                                  actions={group.template?.actions}
-                                  label={
-                                    credentialSecretTypeLabels[
-                                      group.secretType
-                                    ] ?? "Credential"
-                                  }
-                                  environments={group.environments}
-                                  isConnected={group.isConnected}
-                                  statusLabel={builtinGap?.label}
-                                  connectedHoverCard={
-                                    <ConnectedEnvironmentsHoverCard
-                                      groupName={group.name}
-                                      environments={group.environments}
-                                      isConnected={group.isConnected}
-                                    />
-                                  }
-                                />
-                              </button>
-                            </CollapsibleTrigger>
-                          ) : (
-                            <>
-                              <div className="flex h-7 w-7 shrink-0 items-center justify-center" />
-                              <div className="min-w-0 flex-1">
-                                <CredentialGroupContent
-                                  name={group.name}
-                                  actions={group.template?.actions}
-                                  label={
-                                    credentialSecretTypeLabels[
-                                      group.secretType
-                                    ] ?? "Credential"
-                                  }
-                                  environments={group.environments}
-                                  isConnected={group.isConnected}
-                                  statusLabel={builtinGap?.label}
-                                  connectedHoverCard={
-                                    <ConnectedEnvironmentsHoverCard
-                                      groupName={group.name}
-                                      environments={group.environments}
-                                      isConnected={group.isConnected}
-                                    />
-                                  }
-                                />
-                              </div>
-                            </>
-                          )}
+                              </>
+                            )}
 
-                          <ItemActions className="ml-auto flex shrink-0 items-center gap-1.5 pl-3">
-                            {builtinGap && canFinishBuiltinSetup ? (
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                className="h-6 border-input bg-background px-2.5 text-[11px] text-foreground hover:bg-muted"
-                                aria-label={`Finish ${builtinGap.connectionName} setup in Getting started`}
-                                onClick={(event) => {
-                                  event.stopPropagation()
-                                  openSetup("tools", builtinGap.connectionId)
-                                }}
-                              >
-                                Finish setup
-                              </Button>
-                            ) : null}
-                            {group.template ? (
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                className="h-6 border-input bg-background px-2.5 text-[11px] text-foreground hover:bg-muted"
-                                onClick={(event) => {
-                                  event.stopPropagation()
-                                  setActiveTemplate(group.template)
-                                }}
-                              >
-                                Configure
-                              </Button>
-                            ) : null}
-                          </ItemActions>
-                        </div>
+                            <ItemActions className="ml-auto flex shrink-0 items-center gap-1.5 pl-3">
+                              {builtinGap && canFinishBuiltinSetup && (
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  className="h-6 border-input bg-background px-2.5 text-[11px] text-foreground hover:bg-muted"
+                                  aria-label={`Finish ${builtinGap.connectionName} setup in Getting started`}
+                                  onClick={(event) => {
+                                    event.stopPropagation()
+                                    openSetup("tools", builtinGap.connectionId)
+                                  }}
+                                >
+                                  Finish setup
+                                </Button>
+                              )}
+                              {(builtinGap && canFinishBuiltinSetup) ||
+                              group.template ? (
+                                <RowMenu>
+                                  <RowMenuButton label="Credential group actions" />
+                                  <RowMenuContent>
+                                    {builtinGap && canFinishBuiltinSetup && (
+                                      <RowMenuItem
+                                        onSelect={() =>
+                                          openSetup(
+                                            "tools",
+                                            builtinGap.connectionId
+                                          )
+                                        }
+                                      >
+                                        Finish setup
+                                      </RowMenuItem>
+                                    )}
+                                    {group.template && (
+                                      <RowMenuItem
+                                        onSelect={() =>
+                                          setActiveTemplate(group.template)
+                                        }
+                                      >
+                                        Configure
+                                      </RowMenuItem>
+                                    )}
+                                  </RowMenuContent>
+                                </RowMenu>
+                              ) : null}
+                            </ItemActions>
+                          </div>
+                        </RowMenuTarget>
 
                         {isExpandable ? (
                           <CollapsibleContent>
@@ -419,84 +594,36 @@ export function WorkspaceCredentialsInventory() {
                                 const renderItem = (
                                   check: SecretReferenceCheck | null
                                 ) => (
-                                  <Item
-                                    key={secret.id}
-                                    variant="default"
-                                    size="sm"
-                                    className="w-full flex-nowrap rounded-none border-none px-3 py-1.5 pl-12 text-left"
-                                  >
-                                    <ItemMedia className="translate-y-0 self-center">
-                                      {provider ? (
-                                        <span
-                                          role="img"
-                                          aria-label={provider.label}
-                                        >
-                                          <provider.Icon className="size-6 rounded" />
-                                        </span>
-                                      ) : (
-                                        <SecretIcon
-                                          secretName={group.name}
-                                          actions={group.template?.actions}
-                                          className="size-6 rounded"
-                                        />
-                                      )}
-                                    </ItemMedia>
-                                    <ItemContent className="min-w-0 gap-1">
-                                      <ItemTitle className="flex w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-                                        <span className="truncate font-medium">
-                                          {normalizeSecretEnvironment(
-                                            secret.environment
-                                          )}
-                                        </span>
-                                        {isExternal &&
-                                          secret.keys.map((key) => (
-                                            <Badge
-                                              key={`${secret.id}-${key}`}
-                                              variant="secondary"
-                                              className="font-mono text-[10px]"
-                                            >
-                                              {key}
-                                            </Badge>
-                                          ))}
-                                        <ManagedResourceStatus
-                                          resourceType="secret_metadata"
-                                          id={secret.id}
-                                          name={secret.name}
-                                          showDetach
-                                        />
-                                        {secret.is_corrupted ? (
-                                          <Badge
-                                            variant="secondary"
-                                            className="text-[10px] text-amber-700"
+                                  <RowMenuTarget key={secret.id}>
+                                    <Item
+                                      variant="default"
+                                      size="sm"
+                                      className="w-full flex-nowrap rounded-none border-none px-3 py-1.5 pl-12 pr-4 text-left"
+                                    >
+                                      <ItemMedia className="translate-y-0 self-center">
+                                        {provider ? (
+                                          <span
+                                            role="img"
+                                            aria-label={provider.label}
                                           >
-                                            Reconfigure required
-                                          </Badge>
-                                        ) : null}
-                                        {isExternal && !secret.store_id ? (
-                                          <Badge
-                                            variant="secondary"
-                                            className="text-[10px] text-amber-700"
-                                          >
-                                            Choose a store
-                                          </Badge>
-                                        ) : null}
-                                      </ItemTitle>
-                                      {isExternal ? (
-                                        <p
-                                          className="truncate text-xs text-muted-foreground"
-                                          title={
-                                            secret.remote_reference ?? undefined
-                                          }
-                                        >
-                                          {secret.store_name ?? "No store"}
-                                          {" · "}
-                                          <code className="font-mono text-[11px]">
-                                            {secret.remote_reference}
-                                          </code>
-                                        </p>
-                                      ) : (
-                                        <div className="flex flex-wrap gap-1">
-                                          {secret.keys.length > 0 ? (
+                                            <provider.Icon className="size-6 rounded" />
+                                          </span>
+                                        ) : (
+                                          <SecretIcon
+                                            secretName={group.name}
+                                            actions={group.template?.actions}
+                                            className="size-6 rounded"
+                                          />
+                                        )}
+                                      </ItemMedia>
+                                      <ItemContent className="min-w-0 gap-1">
+                                        <ItemTitle className="flex w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                                          <span className="truncate font-medium">
+                                            {normalizeSecretEnvironment(
+                                              secret.environment
+                                            )}
+                                          </span>
+                                          {isExternal &&
                                             secret.keys.map((key) => (
                                               <Badge
                                                 key={`${secret.id}-${key}`}
@@ -505,80 +632,139 @@ export function WorkspaceCredentialsInventory() {
                                               >
                                                 {key}
                                               </Badge>
-                                            ))
-                                          ) : (
-                                            <span className="text-xs text-muted-foreground">
-                                              No keys available
-                                            </span>
-                                          )}
-                                        </div>
-                                      )}
-                                      {check && (
-                                        <SecretReferenceCheckHint
-                                          state={check.state}
-                                        />
-                                      )}
-                                    </ItemContent>
-                                    <ItemActions className="ml-auto flex shrink-0 items-center gap-1.5 self-start pl-3">
-                                      {check && (
-                                        <SecretReferenceCheckButton
-                                          state={check.state}
-                                          onCheck={check.run}
-                                        />
-                                      )}
-                                      {isExternal
-                                        ? externalSecretStoresEnabled &&
-                                          canUpdateSecrets && (
-                                            <Button
-                                              variant="outline"
-                                              size="sm"
-                                              className="h-6 border-input bg-background px-2.5 text-[11px] text-foreground hover:bg-muted"
-                                              onClick={(event) => {
-                                                event.stopPropagation()
-                                                setEditingExternalSecret(secret)
-                                              }}
+                                            ))}
+                                          <ManagedResourceStatus
+                                            resourceType="secret_metadata"
+                                            id={secret.id}
+                                            name={secret.name}
+                                            showDetach
+                                          />
+                                          {secret.is_corrupted ? (
+                                            <Badge
+                                              variant="secondary"
+                                              className="text-[10px] text-amber-700"
                                             >
-                                              Edit
-                                            </Button>
-                                          )
-                                        : canUpdateSecrets && (
-                                            <EditCredentialsDialogTrigger
-                                              asChild
+                                              Reconfigure required
+                                            </Badge>
+                                          ) : null}
+                                          {isExternal && !secret.store_id ? (
+                                            <Badge
+                                              variant="secondary"
+                                              className="text-[10px] text-amber-700"
                                             >
-                                              <Button
-                                                variant="outline"
-                                                size="sm"
-                                                className="h-6 border-input bg-background px-2.5 text-[11px] text-foreground hover:bg-muted"
-                                                onClick={(event) => {
-                                                  event.stopPropagation()
-                                                  setSelectedSecret(secret)
-                                                }}
-                                              >
-                                                Edit
-                                              </Button>
-                                            </EditCredentialsDialogTrigger>
-                                          )}
-                                      {canDeleteSecrets && (
-                                        <DeleteSecretAlertDialogTrigger asChild>
-                                          <Button
-                                            variant="outline"
-                                            size="sm"
-                                            disabled={isManaged(
-                                              "secret_metadata",
-                                              secret.id
-                                            )}
-                                            className="h-6 border-input bg-background px-2.5 text-[11px] text-foreground hover:border-destructive hover:bg-destructive hover:text-destructive-foreground"
-                                            onClick={(event) => {
-                                              event.stopPropagation()
-                                              setSelectedSecret(secret)
-                                            }}
+                                              Choose a store
+                                            </Badge>
+                                          ) : null}
+                                        </ItemTitle>
+                                        {isExternal ? (
+                                          <p
+                                            className="truncate text-xs text-muted-foreground"
+                                            title={
+                                              secret.remote_reference ??
+                                              undefined
+                                            }
                                           >
-                                            Delete
-                                          </Button>
-                                        </DeleteSecretAlertDialogTrigger>
-                                      )}
-                                    </ItemActions>
-                                  </Item>
+                                            {secret.store_name ?? "No store"}
+                                            {" · "}
+                                            <code className="font-mono text-[11px]">
+                                              {secret.remote_reference}
+                                            </code>
+                                          </p>
+                                        ) : (
+                                          <div className="flex flex-wrap gap-1">
+                                            {secret.keys.length > 0 ? (
+                                              secret.keys.map((key) => (
+                                                <Badge
+                                                  key={`${secret.id}-${key}`}
+                                                  variant="secondary"
+                                                  className="font-mono text-[10px]"
+                                                >
+                                                  {key}
+                                                </Badge>
+                                              ))
+                                            ) : (
+                                              <span className="text-xs text-muted-foreground">
+                                                No keys available
+                                              </span>
+                                            )}
+                                          </div>
+                                        )}
+                                        {check && (
+                                          <SecretReferenceCheckHint
+                                            state={check.state}
+                                          />
+                                        )}
+                                      </ItemContent>
+                                      <ItemActions className="ml-auto flex shrink-0 items-center gap-1.5 self-start pl-3">
+                                        {check && (
+                                          <SecretReferenceCheckButton
+                                            state={check.state}
+                                            onCheck={check.run}
+                                          />
+                                        )}
+                                        {(((isExternal
+                                          ? externalSecretStoresEnabled
+                                          : true) &&
+                                          canUpdateSecrets) ||
+                                          canDeleteSecrets) && (
+                                          <RowMenu>
+                                            <RowMenuButton label="Secret actions" />
+                                            <RowMenuContent>
+                                              {isExternal
+                                                ? externalSecretStoresEnabled &&
+                                                  canUpdateSecrets && (
+                                                    <RowMenuItem
+                                                      onClick={(event) => {
+                                                        event.stopPropagation()
+                                                        setEditingExternalSecret(
+                                                          secret
+                                                        )
+                                                      }}
+                                                    >
+                                                      Edit
+                                                    </RowMenuItem>
+                                                  )
+                                                : canUpdateSecrets && (
+                                                    <EditCredentialsDialogTrigger
+                                                      asChild
+                                                    >
+                                                      <RowMenuItem
+                                                        onClick={(event) => {
+                                                          event.stopPropagation()
+                                                          setSelectedSecret(
+                                                            secret
+                                                          )
+                                                        }}
+                                                      >
+                                                        Edit
+                                                      </RowMenuItem>
+                                                    </EditCredentialsDialogTrigger>
+                                                  )}
+                                              {canDeleteSecrets && (
+                                                <DeleteSecretAlertDialogTrigger
+                                                  asChild
+                                                >
+                                                  <RowMenuItem
+                                                    disabled={isManaged(
+                                                      "secret_metadata",
+                                                      secret.id
+                                                    )}
+                                                    className="text-destructive focus:text-destructive"
+                                                    onClick={(event) => {
+                                                      event.stopPropagation()
+                                                      setSelectedSecret(secret)
+                                                    }}
+                                                  >
+                                                    Delete
+                                                  </RowMenuItem>
+                                                </DeleteSecretAlertDialogTrigger>
+                                              )}
+                                            </RowMenuContent>
+                                          </RowMenu>
+                                        )}
+                                      </ItemActions>
+                                    </Item>
+                                  </RowMenuTarget>
                                 )
                                 if (
                                   !isExternal ||
@@ -613,11 +799,10 @@ export function WorkspaceCredentialsInventory() {
               </div>
 
               {filteredGroups.length === 0 ? (
-                <div className="py-12 text-center">
-                  <p className="text-sm text-muted-foreground">
-                    No credentials found matching your criteria.
-                  </p>
-                </div>
+                <ListEmptyState
+                  icon={KeyRoundIcon}
+                  {...splitEmptyMessage(emptyMessage)}
+                />
               ) : null}
             </ScrollArea>
           </div>
@@ -734,7 +919,10 @@ function CredentialGroupContent({
         <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
           <span className={cn(statusLabel && "text-foreground")}>{status}</span>
           {environments.length > 0 ? (
-            <span>{environments.length} environment(s)</span>
+            <span>
+              {environments.length}{" "}
+              {environments.length === 1 ? "environment" : "environments"}
+            </span>
           ) : null}
         </div>
       </ItemContent>

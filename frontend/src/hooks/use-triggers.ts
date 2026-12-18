@@ -52,7 +52,7 @@ function eventSourcesQueryKey(workspaceId: string) {
   return ["workspace-event-sources", workspaceId] as const
 }
 
-/** What the Triggers tab narrows its list by. Each one is optional. */
+/** What the Triggers page narrows its list by. Each one is optional. */
 export interface TriggerListFilters {
   kind?: TriggerKind
   status?: TriggerStatus
@@ -67,11 +67,8 @@ export interface TriggerListFilters {
   sort?: TriggerSortDirection
 }
 
-/** A field the list sorts by besides creation time (the default). */
-export type TriggerOrderBy = Exclude<
-  NonNullable<TriggersListTriggersData["orderBy"]>,
-  "created_at"
->
+/** A field the list sorts by, including the default creation time. */
+export type TriggerOrderBy = NonNullable<TriggersListTriggersData["orderBy"]>
 /** Which way `TriggerOrderBy` sorts. */
 export type TriggerSortDirection = NonNullable<TriggersListTriggersData["sort"]>
 
@@ -121,7 +118,7 @@ export function useTriggers(
       page.has_more ? (page.next_cursor ?? undefined) : undefined,
     enabled: enabled && Boolean(workspaceId),
     // While another filter loads, keep the rows. While another kind loads,
-    // keep only the counts and plan note (so the tab row stays), not rows
+    // keep only the counts and plan note (so the filter stays), not rows
     // of the wrong kind. Never keep another workspace's: the page stays
     // mounted across a workspace switch.
     placeholderData: (previous, previousQuery) => {

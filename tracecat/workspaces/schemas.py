@@ -176,6 +176,13 @@ class WorkspaceMember(Schema):
     role_name: str
     # Group-derived roles are managed in org settings, not here.
     via_group: bool
+    mfa_enabled: bool | None = Field(
+        default=None,
+        description=(
+            "Whether the workspace member has a security key enrolled. Null for "
+            "callers who cannot manage workspace members."
+        ),
+    )
 
 
 class WorkspaceRead(Schema):

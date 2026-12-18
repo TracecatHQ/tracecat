@@ -48,7 +48,7 @@ export function LinkedAccountsSettings() {
   return (
     <div className="space-y-8">
       <div className="space-y-1">
-        <h3 className="text-lg font-semibold">Linked accounts</h3>
+        <h3 className="text-sm font-medium">Linked accounts</h3>
         <p className="text-sm text-muted-foreground">
           Chat accounts that act as you when you message a Tracecat agent.
         </p>

@@ -11,18 +11,19 @@ import {
 import { Badge, badgeVariants } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuTrigger,
-} from "@/components/ui/context-menu"
-import {
   HoverCard,
   HoverCardContent,
   HoverCardTrigger,
 } from "@/components/ui/hover-card"
 import { Input } from "@/components/ui/input"
 import { Item } from "@/components/ui/item"
+import {
+  RowMenu,
+  RowMenuButton,
+  RowMenuContent,
+  RowMenuItem,
+  RowMenuTarget,
+} from "@/components/ui/row-menu"
 import {
   buildToolIndex,
   getBlockedActions,
@@ -467,8 +468,8 @@ export const ToolSelectionList = memo(function ToolSelectionList({
             const isExpanded = expanded.has(group.id) || Boolean(search)
             return (
               <div key={group.id}>
-                <ContextMenu>
-                  <ContextMenuTrigger asChild>
+                <RowMenuTarget>
+                  <div className="group relative">
                     <button
                       type="button"
                       aria-expanded={isExpanded}
@@ -481,7 +482,7 @@ export const ToolSelectionList = memo(function ToolSelectionList({
                         })
                       }
                       className={cn(
-                        "flex h-11 w-full min-w-0 items-center gap-2 py-2 text-left outline-none hover:bg-muted/50 data-[state=open]:bg-muted/70",
+                        "flex h-11 w-full min-w-0 items-center gap-2 py-2 pr-10 text-left outline-none hover:bg-muted/50",
                         TOOL_LIST_INSET,
                         FOCUS
                       )}
@@ -522,35 +523,40 @@ export const ToolSelectionList = memo(function ToolSelectionList({
                         </span>
                       </span>
                     </button>
-                  </ContextMenuTrigger>
-                  <ContextMenuContent className="w-52 shadow-none">
-                    {approvalsEnabled && (
-                      <>
-                        <ContextMenuItem
-                          className="text-xs"
-                          disabled={isSaving}
-                          onSelect={() => groupApproval(keys, true)}
-                        >
-                          Require approval for all
-                        </ContextMenuItem>
-                        <ContextMenuItem
-                          className="text-xs"
-                          disabled={isSaving}
-                          onSelect={() => groupApproval(keys, false)}
-                        >
-                          Run all automatically
-                        </ContextMenuItem>
-                      </>
-                    )}
-                    <ContextMenuItem
-                      className="text-xs text-rose-500 focus:text-rose-600"
-                      disabled={isSaving}
-                      onSelect={() => remove(keys)}
-                    >
-                      Remove all
-                    </ContextMenuItem>
-                  </ContextMenuContent>
-                </ContextMenu>
+                    <div className="absolute inset-y-0 right-2 flex items-center">
+                      <RowMenu>
+                        <RowMenuButton label="Tool group actions" />
+                        <RowMenuContent className="w-52 shadow-none">
+                          {approvalsEnabled && (
+                            <>
+                              <RowMenuItem
+                                className="text-xs"
+                                disabled={isSaving}
+                                onSelect={() => groupApproval(keys, true)}
+                              >
+                                Require approval for all
+                              </RowMenuItem>
+                              <RowMenuItem
+                                className="text-xs"
+                                disabled={isSaving}
+                                onSelect={() => groupApproval(keys, false)}
+                              >
+                                Run all automatically
+                              </RowMenuItem>
+                            </>
+                          )}
+                          <RowMenuItem
+                            className="text-xs text-rose-500 focus:text-rose-600"
+                            disabled={isSaving}
+                            onSelect={() => remove(keys)}
+                          >
+                            Remove all
+                          </RowMenuItem>
+                        </RowMenuContent>
+                      </RowMenu>
+                    </div>
+                  </div>
+                </RowMenuTarget>
                 {isExpanded &&
                   visible.map((entry) => (
                     <ToolSelectionRow
@@ -753,56 +759,81 @@ export function ToolSelectionRow({
   showIcon?: boolean
 }) {
   return (
-    <Item
-      className={cn(
-        "group h-[38px] flex-nowrap gap-2 rounded-none border-0 py-0 hover:bg-muted/50",
-        NESTED_INSET
-      )}
-    >
-      {showIcon &&
-        getIcon(tool, { className: "size-5 shrink-0 rounded border" })}
-      {title && <span className="w-32 shrink-0 truncate text-xs">{title}</span>}
-      <span
-        className="min-w-0 flex-1 truncate font-mono text-[10px] text-muted-foreground"
-        title={tool}
+    <RowMenuTarget>
+      <Item
+        className={cn(
+          "group h-[38px] flex-nowrap gap-2 rounded-none border-0 py-0 hover:bg-muted/50",
+          NESTED_INSET
+        )}
       >
-        {tool}
-      </span>
-      {onRemove && (
-        <RemoveButton label={tool} disabled={disabled} onClick={onRemove} />
-      )}
-      {onApproval && (
-        <HoverCard openDelay={300}>
-          <HoverCardTrigger asChild>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              aria-label={`Require approval for ${tool}`}
-              aria-pressed={ask}
-              disabled={disabled}
-              onClick={onApproval}
-              className={cn(
-                "h-6 shrink-0 px-2 text-[10px]",
-                FOCUS,
-                ask && APPROVAL_COLOR
-              )}
+        {showIcon &&
+          getIcon(tool, { className: "size-5 shrink-0 rounded border" })}
+        {title && (
+          <span className="w-32 shrink-0 truncate text-xs">{title}</span>
+        )}
+        <span
+          className="min-w-0 flex-1 truncate font-mono text-[10px] text-muted-foreground"
+          title={tool}
+        >
+          {tool}
+        </span>
+        {onRemove && (
+          <RemoveButton label={tool} disabled={disabled} onClick={onRemove} />
+        )}
+        {onApproval && (
+          <HoverCard openDelay={300}>
+            <HoverCardTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                aria-label={`Require approval for ${tool}`}
+                aria-pressed={ask}
+                disabled={disabled}
+                onClick={onApproval}
+                className={cn(
+                  "h-6 shrink-0 px-2 text-[10px]",
+                  FOCUS,
+                  ask && APPROVAL_COLOR
+                )}
+              >
+                {ask ? "Ask" : "Auto"}
+              </Button>
+            </HoverCardTrigger>
+            <HoverCardContent
+              align="end"
+              collisionPadding={8}
+              className="w-64 p-3 text-xs"
             >
-              {ask ? "Ask" : "Auto"}
-            </Button>
-          </HoverCardTrigger>
-          <HoverCardContent
-            align="end"
-            collisionPadding={8}
-            className="w-64 p-3 text-xs"
-          >
-            {ask
-              ? "This tool call needs human-in-the-loop approval. Click to run it automatically."
-              : "Click to require human-in-the-loop approval for this tool call."}
-          </HoverCardContent>
-        </HoverCard>
-      )}
-    </Item>
+              {ask
+                ? "This tool call needs human-in-the-loop approval. Click to run it automatically."
+                : "Click to require human-in-the-loop approval for this tool call."}
+            </HoverCardContent>
+          </HoverCard>
+        )}
+        {(onApproval || onRemove) && (
+          <RowMenu>
+            <RowMenuButton label="Tool actions" />
+            <RowMenuContent>
+              {onApproval && (
+                <RowMenuItem disabled={disabled} onSelect={onApproval}>
+                  {ask ? "Run automatically" : "Require approval"}
+                </RowMenuItem>
+              )}
+              {onRemove && (
+                <RowMenuItem
+                  disabled={disabled}
+                  onSelect={onRemove}
+                  className="text-destructive"
+                >
+                  Remove
+                </RowMenuItem>
+              )}
+            </RowMenuContent>
+          </RowMenu>
+        )}
+      </Item>
+    </RowMenuTarget>
   )
 }
 

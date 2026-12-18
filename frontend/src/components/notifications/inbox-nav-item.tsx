@@ -4,52 +4,56 @@ import { InboxIcon } from "lucide-react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
 import {
-  SidebarGroup,
-  SidebarGroupContent,
-  SidebarMenu,
-  SidebarMenuBadge,
-  SidebarMenuButton,
-  SidebarMenuItem,
-} from "@/components/ui/sidebar"
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
 import { useUnreadNotificationCount } from "@/hooks/use-notifications"
 import { describeUnreadCount, formatUnreadCount } from "@/lib/notifications"
+import { cn } from "@/lib/utils"
 
 /**
- * The sidebar's Inbox entry, above the workspace navigation.
+ * The icon rail's Inbox entry, above the workspace sections.
  *
  * Shows the unread count across every workspace, polled every 30 seconds.
  */
-export function InboxNavItem({ workspaceId }: { workspaceId: string }) {
+export function InboxNavItem({
+  workspaceId,
+  className,
+  activeClassName,
+}: {
+  workspaceId: string
+  /** Classes shared with the other rail buttons. */
+  className?: string
+  /** Classes added while the inbox is the current page. */
+  activeClassName?: string
+}) {
   const pathname = usePathname()
   const { data: count = 0 } = useUnreadNotificationCount()
   const href = `/workspaces/${workspaceId}/inbox`
+  const isActive = pathname === href
 
   return (
-    <SidebarGroup className="pb-0">
-      <SidebarGroupContent>
-        <SidebarMenu>
-          <SidebarMenuItem>
-            <SidebarMenuButton
-              asChild
-              isActive={pathname === href}
-              className={count > 0 ? "pr-9" : undefined}
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Link
+          href={href}
+          aria-label="Inbox"
+          aria-current={isActive ? "page" : undefined}
+          className={cn("relative", className, isActive && activeClassName)}
+        >
+          <InboxIcon />
+          {count > 0 && (
+            <span
+              aria-label={describeUnreadCount(count)}
+              className="absolute -right-0.5 -top-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-violet-500 px-0.5 text-[9px] font-medium leading-none text-white"
             >
-              <Link href={href}>
-                <InboxIcon />
-                <span>Inbox</span>
-              </Link>
-            </SidebarMenuButton>
-            {count > 0 && (
-              <SidebarMenuBadge
-                aria-label={describeUnreadCount(count)}
-                className="bg-violet-500/10 text-violet-700 dark:text-violet-300"
-              >
-                {formatUnreadCount(count)}
-              </SidebarMenuBadge>
-            )}
-          </SidebarMenuItem>
-        </SidebarMenu>
-      </SidebarGroupContent>
-    </SidebarGroup>
+              {formatUnreadCount(count)}
+            </span>
+          )}
+        </Link>
+      </TooltipTrigger>
+      <TooltipContent side="right">Inbox</TooltipContent>
+    </Tooltip>
   )
 }

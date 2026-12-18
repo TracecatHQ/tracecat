@@ -545,7 +545,7 @@ function FormDetailBody({ form }: { form: FormRead }) {
                     <EmptyTitle>No preview yet</EmptyTitle>
                     <EmptyDescription>
                       {check.checkFailed
-                        ? `The config could not be checked. ${canEdit ? "Edit it" : "Reload the page"} to try again.`
+                        ? "The config could not be checked."
                         : "Fix the problems in the config to see the form."}
                     </EmptyDescription>
                   </EmptyHeader>

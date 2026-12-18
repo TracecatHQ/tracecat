@@ -1,16 +1,36 @@
 "use client"
 
 import { DotsHorizontalIcon } from "@radix-ui/react-icons"
-import { PlusIcon, SearchIcon, ShieldIcon } from "lucide-react"
+import { PlusIcon, ShieldIcon } from "lucide-react"
+import type { ReactNode } from "react"
 import { type MouseEvent, useMemo, useState } from "react"
 import type { RoleReadWithScopes } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import {
+  CaseAddFilterMenu,
+  type CaseFilterProperty,
+  CaseMultiFilterChip,
+} from "@/components/cases/case-filter-chips"
+import {
+  FilterResetButton,
+  ListCount,
+} from "@/components/dashboard/list-controls"
+import {
+  createEmptyMultiFilter,
+  isMultiFilterActive,
+  type MultiFilterState,
+  matchesMultiFilter,
+} from "@/components/filters/multi-filter"
+import { ListHeaderSearch } from "@/components/list-header-search"
+import { HeaderActionsPortal } from "@/components/nav/header-actions-slot"
+import {
+  RbacBadge,
+  RbacDetailRow,
   RbacListContainer,
   RbacListEmpty,
-  RbacListHeader,
   RbacListItem,
 } from "@/components/organization/rbac-list-item"
+import { PageFilterBar, PageToolbar } from "@/components/page-toolbar"
 import { RoleFormDialog } from "@/components/rbac/role-form-dialog"
 import {
   AlertDialog,
@@ -23,22 +43,36 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogTrigger } from "@/components/ui/dialog"
+import { DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
-import { Input } from "@/components/ui/input"
+  RowMenu,
+  RowMenuContent,
+  RowMenuItem,
+  RowMenuSeparator,
+} from "@/components/ui/row-menu"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useRbacRoles, useRbacScopes } from "@/lib/hooks"
 import { groupScopesByResource } from "@/lib/rbac"
 
-export function OrgRbacRoles() {
+type RoleTypeValue = "preset" | "custom"
+
+const ROLE_TYPE_OPTIONS: ReadonlyArray<{
+  value: RoleTypeValue
+  label: string
+}> = [
+  { value: "preset", label: "Preset" },
+  { value: "custom", label: "Custom" },
+]
+
+/** Props for {@link OrgRbacRoles}. */
+export interface OrgRbacRolesProps {
+  /** Control that switches between the tables sharing this page. */
+  viewSwitcher?: ReactNode
+}
+
+export function OrgRbacRoles({ viewSwitcher }: OrgRbacRolesProps) {
   const [selectedRole, setSelectedRole] = useState<RoleReadWithScopes | null>(
     null
   )
@@ -47,6 +81,9 @@ export function OrgRbacRoles() {
   const [isEditOpen, setIsEditOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState("")
   const [isDeleteOpen, setIsDeleteOpen] = useState(false)
+  const [typeFilter, setTypeFilter] = useState<MultiFilterState<RoleTypeValue>>(
+    createEmptyMultiFilter
+  )
   const {
     roles,
     isLoading,
@@ -64,15 +101,22 @@ export function OrgRbacRoles() {
   const canUpdateRole = useScopeCheck("org:rbac:update") === true
   const canDeleteRole = useScopeCheck("org:rbac:delete") === true
 
+  const isFiltered =
+    searchQuery.trim().length > 0 || isMultiFilterActive(typeFilter)
   const filteredRoles = useMemo(() => {
-    if (!searchQuery.trim()) return roles
-    const query = searchQuery.toLowerCase()
-    return roles.filter(
-      (role) =>
+    const query = searchQuery.trim().toLowerCase()
+    return roles.filter((role) => {
+      const roleType: RoleTypeValue = role.is_system ? "preset" : "custom"
+      if (!matchesMultiFilter(roleType, typeFilter)) {
+        return false
+      }
+      return (
+        !query ||
         role.name.toLowerCase().includes(query) ||
-        role.description?.toLowerCase().includes(query)
-    )
-  }, [roles, searchQuery])
+        role.description?.toLowerCase().includes(query) === true
+      )
+    })
+  }, [roles, searchQuery, typeFilter])
 
   const handleCreateRole = async (
     name: string,
@@ -142,30 +186,101 @@ export function OrgRbacRoles() {
           }
         }}
       >
-        <div className="space-y-4">
-          <RbacListHeader
-            left={
-              <div className="relative">
-                <SearchIcon className="absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  placeholder="Search roles..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="h-9 w-[250px] pl-8"
+        <div className="flex flex-col">
+          {canCreateRole ? (
+            <HeaderActionsPortal>
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-7 bg-background text-xs"
+                onClick={() => setIsCreateOpen(true)}
+              >
+                <PlusIcon className="mr-1 size-3.5" />
+                Create role
+              </Button>
+            </HeaderActionsPortal>
+          ) : null}
+          <PageToolbar
+            actions={
+              <ListCount
+                count={filteredRoles.length}
+                label={filteredRoles.length === 1 ? "role" : "roles"}
+              />
+            }
+          >
+            <ListHeaderSearch
+              placeholder="Search roles..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+          </PageToolbar>
+          <PageFilterBar
+            className="flex-nowrap items-start"
+            trailing={
+              isFiltered ? (
+                <FilterResetButton
+                  onReset={() => {
+                    setSearchQuery("")
+                    setTypeFilter(createEmptyMultiFilter())
+                  }}
                 />
-              </div>
+              ) : undefined
             }
-            right={
-              canCreateRole ? (
-                <DialogTrigger asChild>
-                  <Button size="sm" onClick={() => setIsCreateOpen(true)}>
-                    <PlusIcon className="mr-2 size-4" />
-                    Create role
-                  </Button>
-                </DialogTrigger>
-              ) : null
-            }
-          />
+          >
+            <fieldset className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+              <legend className="sr-only">Role filters</legend>
+              {viewSwitcher}
+              {isMultiFilterActive(typeFilter) ? (
+                <CaseMultiFilterChip
+                  label="Type"
+                  noun="type"
+                  icon={
+                    <ShieldIcon className="size-3.5 text-muted-foreground" />
+                  }
+                  options={[...ROLE_TYPE_OPTIONS]}
+                  value={typeFilter.values}
+                  onChange={(values) =>
+                    setTypeFilter((prev) => ({
+                      ...prev,
+                      values: values.filter(
+                        (v): v is RoleTypeValue =>
+                          v === "preset" || v === "custom"
+                      ),
+                    }))
+                  }
+                  mode={typeFilter.mode}
+                  onModeChange={(mode) =>
+                    setTypeFilter((prev) => ({ ...prev, mode }))
+                  }
+                />
+              ) : null}
+              <CaseAddFilterMenu
+                properties={
+                  [
+                    {
+                      kind: "multi",
+                      key: "type",
+                      label: "Type",
+                      icon: (
+                        <ShieldIcon className="size-3.5 text-muted-foreground" />
+                      ),
+                      options: [...ROLE_TYPE_OPTIONS],
+                      value: typeFilter.values,
+                      onChange: (values) =>
+                        setTypeFilter((prev) => ({
+                          ...prev,
+                          values: values.filter(
+                            (v): v is RoleTypeValue =>
+                              v === "preset" || v === "custom"
+                          ),
+                        })),
+                    },
+                  ] satisfies CaseFilterProperty[]
+                }
+                showLabel={!isMultiFilterActive(typeFilter)}
+              />
+            </fieldset>
+          </PageFilterBar>
 
           {isLoading ? (
             <RbacListContainer>
@@ -187,7 +302,7 @@ export function OrgRbacRoles() {
             <RbacListContainer>
               <RbacListEmpty
                 message={
-                  searchQuery ? "No roles match your search" : "No roles found"
+                  isFiltered ? "No roles match your search" : "No roles found"
                 }
               />
             </RbacListContainer>
@@ -298,68 +413,54 @@ function RoleListItem({
       icon={<ShieldIcon className="size-4" />}
       title={role.name}
       badges={
-        <>
-          {role.is_system && (
-            <Badge variant="outline" className="text-[10px]">
-              Preset
-            </Badge>
-          )}
-          <Badge variant="secondary" className="text-[10px]">
-            {scopeCount} scope{scopeCount !== 1 && "s"}
-          </Badge>
-          {role.description && (
-            <span
-              className="min-w-0 flex-1 truncate text-xs text-muted-foreground"
-              title={role.description}
-            >
-              {role.description}
-            </span>
-          )}
-        </>
+        <RbacBadge variant={role.is_system ? "preset" : "default"}>
+          {role.is_system ? "Preset" : "Custom"}
+        </RbacBadge>
+      }
+      trailing={
+        <RbacBadge>
+          {scopeCount} {scopeCount === 1 ? "scope" : "scopes"}
+        </RbacBadge>
       }
       isExpanded={isExpanded}
       onExpandedChange={onExpandedChange}
       actions={
-        <DropdownMenu>
+        <RowMenu>
           <DropdownMenuTrigger asChild>
             <Button
               variant="ghost"
-              className="size-8 p-0 opacity-0 transition-opacity group-hover:opacity-100 data-[state=open]:opacity-100"
+              className="size-7 p-0 opacity-0 transition-opacity group-hover:opacity-100 data-[state=open]:opacity-100"
             >
               <span className="sr-only">Open menu</span>
               <DotsHorizontalIcon className="size-4" />
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem
-              onClick={() => navigator.clipboard.writeText(role.id)}
-            >
+          <RowMenuContent align="end">
+            <RowMenuItem onClick={() => navigator.clipboard.writeText(role.id)}>
               Copy role ID
-            </DropdownMenuItem>
+            </RowMenuItem>
             {!role.is_system && (
               <>
-                {(canUpdateRole || canDeleteRole) && <DropdownMenuSeparator />}
+                {(canUpdateRole || canDeleteRole) && <RowMenuSeparator />}
                 {canUpdateRole && (
                   <DialogTrigger asChild>
-                    <DropdownMenuItem onClick={onEdit}>
-                      Edit role
-                    </DropdownMenuItem>
+                    <RowMenuItem onClick={onEdit}>Edit role</RowMenuItem>
                   </DialogTrigger>
                 )}
                 {canDeleteRole && (
                   <AlertDialogTrigger asChild>
-                    <DropdownMenuItem
+                    <RowMenuItem
                       className="text-rose-500 focus:text-rose-600"
                       onClick={onDelete}
                     >
                       Delete
-                    </DropdownMenuItem>
+                    </RowMenuItem>
                   </AlertDialogTrigger>
                 )}
               </>
             )}
-          </DropdownMenuContent>
-        </DropdownMenu>
+          </RowMenuContent>
+        </RowMenu>
       }
     >
       <RoleDetails role={role} />
@@ -373,29 +474,23 @@ function RoleDetails({ role }: { role: RoleReadWithScopes }) {
     [role.scopes]
   )
 
-  if (!role.scopes || role.scopes.length === 0) {
-    return <div className="text-xs text-muted-foreground">No scopes</div>
-  }
-
   return (
     <div className="space-y-2">
+      {role.description ? (
+        <RbacDetailRow label="Description">{role.description}</RbacDetailRow>
+      ) : null}
       {Object.entries(groupedScopes).map(([resource, resourceScopes]) => (
-        <div key={resource}>
-          <div className="mb-1 text-xs font-medium text-muted-foreground">
-            {resource}
-          </div>
+        <RbacDetailRow key={resource} label={resource}>
           <div className="flex flex-wrap gap-1">
             {resourceScopes.map((scope) => (
-              <code
-                key={scope.id}
-                className="rounded bg-muted/60 px-1.5 py-0.5 text-[10px] font-mono"
-              >
-                {scope.action}
-              </code>
+              <RbacBadge key={scope.id}>{scope.action}</RbacBadge>
             ))}
           </div>
-        </div>
+        </RbacDetailRow>
       ))}
+      {role.scopes?.length ? null : (
+        <RbacDetailRow label="Scopes">None</RbacDetailRow>
+      )}
     </div>
   )
 }

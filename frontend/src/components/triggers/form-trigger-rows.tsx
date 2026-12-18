@@ -1,11 +1,24 @@
 "use client"
 
-import { ClipboardListIcon, LockKeyholeIcon, WorkflowIcon } from "lucide-react"
+import {
+  ClipboardListIcon,
+  ExternalLinkIcon,
+  LockKeyholeIcon,
+  WorkflowIcon,
+} from "lucide-react"
 import Link from "next/link"
 import { useId, useMemo, useState } from "react"
 import type { FormReadMinimal } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import { TriggerStatusLabel } from "@/components/triggers/trigger-status"
+import { Badge } from "@/components/ui/badge"
+import {
+  RowMenu,
+  RowMenuButton,
+  RowMenuContent,
+  RowMenuItem,
+  RowMenuTarget,
+} from "@/components/ui/row-menu"
 import {
   Tooltip,
   TooltipContent,
@@ -14,7 +27,6 @@ import {
 import { useEntitlements } from "@/hooks/use-entitlements"
 import { useForms } from "@/hooks/use-forms"
 import { useFormsAccess } from "@/hooks/use-forms-access"
-import { cn } from "@/lib/utils"
 
 const NO_FORMS: FormReadMinimal[] = []
 const PLAN_UNKNOWN = new Error("Couldn't check the plan")
@@ -76,47 +88,36 @@ export function FormsLockedNote({ locked }: { locked: boolean }) {
 }
 
 /**
- * Read-only rows for forms, in the trigger list's columns. Each links to the
+ * Read-only forms in the trigger list. Each links to the
  * form's page, where it is edited and switched on or off, and carries a lock
  * whose tooltip says so.
  */
 export function FormTriggerRows({
   workspaceId,
   forms,
-  error,
-  kindColumn = true,
 }: {
   workspaceId: string
   forms: FormReadMinimal[]
-  error: unknown
-  /** Off on the Form tab, where the source column takes its width. */
-  kindColumn?: boolean
 }) {
   // One copy of the note describes every row, so screen readers don't hear
   // it in each row's name.
   const noteId = useId()
-  if (forms.length === 0 && !error) {
+  if (forms.length === 0) {
     return null
   }
   return (
     <>
-      <p id={noteId} hidden>
+      <li id={noteId} hidden>
         {READ_ONLY_NOTE}
-      </p>
+      </li>
       {forms.map((form) => (
         <FormTriggerRow
           key={form.id}
           workspaceId={workspaceId}
           form={form}
-          kindColumn={kindColumn}
           noteId={noteId}
         />
       ))}
-      {error ? (
-        <p className="px-4 py-2 text-xs text-destructive">
-          Couldn't load forms.
-        </p>
-      ) : null}
     </>
   )
 }
@@ -124,12 +125,10 @@ export function FormTriggerRows({
 function FormTriggerRow({
   workspaceId,
   form,
-  kindColumn,
   noteId,
 }: {
   workspaceId: string
   form: FormReadMinimal
-  kindColumn: boolean
   /** The id of the hidden note that describes the row. */
   noteId: string
 }) {
@@ -142,62 +141,80 @@ function FormTriggerRow({
     document.dispatchEvent(new CustomEvent(RADIX_TOOLTIP_OPEN))
     setNoteOpen(true)
   }
+  const href = `/workspaces/${workspaceId}/forms/${form.id}`
   return (
-    <Link
-      href={`/workspaces/${workspaceId}/forms/${form.id}`}
-      className="flex items-center gap-2 px-4 py-2 text-xs transition-colors hover:bg-muted/50"
-      aria-describedby={noteId}
-      onFocus={openOnFocus}
-      onBlur={() => setNoteOpen(false)}
-    >
-      <ClipboardListIcon className="size-4 shrink-0 text-muted-foreground" />
-      <span className="flex w-[220px] shrink-0 items-center gap-1">
-        <span className="truncate">{form.title}</span>
-        <Tooltip open={noteOpen} onOpenChange={setNoteOpen}>
-          <TooltipTrigger asChild>
-            <span
-              role="img"
-              aria-label="Read-only"
-              className="inline-flex shrink-0 text-muted-foreground"
-            >
-              <LockKeyholeIcon className="size-3" />
-            </span>
-          </TooltipTrigger>
-          <TooltipContent
-            className="max-w-xs"
-            // The note is portaled out of the link, but React still bubbles
-            // its clicks to it.
-            onClick={(event) => event.stopPropagation()}
-          >
-            {READ_ONLY_NOTE}
-          </TooltipContent>
-        </Tooltip>
-      </span>
-      {kindColumn ? (
-        <span className="w-[120px] shrink-0 truncate text-muted-foreground">
-          Form
-        </span>
-      ) : null}
-      <span
-        className={cn(
-          "shrink-0 truncate text-muted-foreground",
-          kindColumn ? "w-[220px]" : "w-[300px]"
-        )}
-      >
-        Form submissions
-      </span>
-      <span className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
-        <span
-          className="inline-flex min-w-0 items-center gap-1 rounded border px-1.5 py-0.5"
-          title={form.workflow_title ?? undefined}
+    <RowMenuTarget>
+      <li className="flex items-center gap-3 border-b border-border/50 px-3 py-1.5 text-xs transition-colors hover:bg-muted/50">
+        <Link
+          href={href}
+          className="flex min-w-0 flex-1 items-center gap-3 focus-visible:underline"
+          aria-describedby={noteId}
+          onFocus={openOnFocus}
+          onBlur={() => setNoteOpen(false)}
         >
-          <WorkflowIcon className="size-3 shrink-0" />
-          <span className="truncate">{form.workflow_title}</span>
-        </span>
-      </span>
-      <span className="w-16 shrink-0">
-        <TriggerStatusLabel status={form.status} />
-      </span>
-    </Link>
+          <span className="flex size-7 shrink-0 items-center justify-center">
+            <ClipboardListIcon className="size-4 text-muted-foreground" />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="flex items-center gap-1 font-medium">
+              <span className="truncate">{form.title}</span>
+              <Tooltip open={noteOpen} onOpenChange={setNoteOpen}>
+                <TooltipTrigger asChild>
+                  <span
+                    role="img"
+                    aria-label="Read-only"
+                    className="inline-flex shrink-0 text-muted-foreground"
+                  >
+                    <LockKeyholeIcon className="size-3" />
+                  </span>
+                </TooltipTrigger>
+                <TooltipContent
+                  className="max-w-xs"
+                  // The note is portaled out of the link, but React still bubbles
+                  // its clicks to it.
+                  onClick={(event) => event.stopPropagation()}
+                >
+                  {READ_ONLY_NOTE}
+                </TooltipContent>
+              </Tooltip>
+            </span>
+            <span className="block truncate text-[11px] text-muted-foreground">
+              Form submissions
+            </span>
+          </span>
+          <Badge
+            variant="outline"
+            className="h-5 min-w-0 max-w-[40%] gap-1 px-2 text-[10px] font-normal"
+            title={form.workflow_title ?? undefined}
+          >
+            <WorkflowIcon className="size-3 shrink-0" />
+            <span className="truncate">{form.workflow_title}</span>
+          </Badge>
+          <Badge
+            variant="secondary"
+            className="h-5 shrink-0 px-2 text-[10px] font-normal"
+          >
+            Form
+          </Badge>
+          <Badge variant="secondary" className="h-5 shrink-0 px-2 font-normal">
+            <TriggerStatusLabel status={form.status} />
+          </Badge>
+        </Link>
+        <RowMenu>
+          <RowMenuButton
+            className="shrink-0"
+            label={`Open menu for ${form.title}`}
+          />
+          <RowMenuContent align="end">
+            <RowMenuItem asChild className="text-xs">
+              <Link href={href}>
+                <ExternalLinkIcon className="mr-2 size-3" />
+                Open form
+              </Link>
+            </RowMenuItem>
+          </RowMenuContent>
+        </RowMenu>
+      </li>
+    </RowMenuTarget>
   )
 }

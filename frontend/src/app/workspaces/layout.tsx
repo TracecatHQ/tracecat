@@ -18,9 +18,14 @@ import { CommandPalette } from "@/components/command-palette/command-palette"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { ControlsHeader } from "@/components/nav/controls-header"
 import { DynamicNavbar } from "@/components/nav/dynamic-nav"
+import { HeaderActionsSlotProvider } from "@/components/nav/header-actions-slot"
 import { SetupTracecatDialog } from "@/components/onboarding/setup-tracecat-dialog"
 import { SettingsModal } from "@/components/settings/settings-modal"
-import { AppSidebar } from "@/components/sidebar/app-sidebar"
+import {
+  APP_SIDEBAR_RAIL_ONLY_CLASS,
+  AppSidebar,
+} from "@/components/sidebar/app-sidebar"
+import { useAppSidebarStyle } from "@/components/sidebar/app-sidebar-width"
 import { Button } from "@/components/ui/button"
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
 import { useAuth, useAuthActions } from "@/hooks/use-auth"
@@ -260,11 +265,13 @@ function WorkspaceChildren({
   children: React.ReactNode
 }) {
   return (
-    <CaseViewHeaderSlotProvider>
-      <WorkspaceChildrenContent workspaceId={workspaceId}>
-        {children}
-      </WorkspaceChildrenContent>
-    </CaseViewHeaderSlotProvider>
+    <HeaderActionsSlotProvider>
+      <CaseViewHeaderSlotProvider>
+        <WorkspaceChildrenContent workspaceId={workspaceId}>
+          {children}
+        </WorkspaceChildrenContent>
+      </CaseViewHeaderSlotProvider>
+    </HeaderActionsSlotProvider>
   )
 }
 
@@ -277,6 +284,7 @@ function WorkspaceChildrenContent({
 }) {
   const params = useParams<{ workflowId?: string }>()
   const router = useRouter()
+  const appSidebarStyle = useAppSidebarStyle()
   const canReadWorkspace = useScopeCheck("workspace:read")
   const canViewAgents = useScopeCheck("agent:read")
   const ossSetupEnabled = useBuiltinContentPackEnabled()
@@ -303,7 +311,9 @@ function WorkspaceChildrenContent({
   }, [intakePath, router])
 
   const isWorkflowBuilder = !!params?.workflowId
-  const isCasesPage = Boolean(pathname?.match(/\/cases(\/|$)/))
+  const casesPath = `/workspaces/${workspaceId}/cases`
+  const isCasesPage =
+    pathname === casesPath || pathname?.startsWith(`${casesPath}/`)
   const isSessionsPage = pathname?.includes("/sessions")
   const isTablesPage = Boolean(pathname?.match(/\/tables(\/|$)/))
   const isSettingsPage = pathname?.includes("/settings")
@@ -348,7 +358,10 @@ function WorkspaceChildrenContent({
     Boolean(pathname?.match(/\/inbox(\/|$)/))
 
   return (
-    <SidebarProvider>
+    <SidebarProvider
+      style={appSidebarStyle}
+      className={APP_SIDEBAR_RAIL_ONLY_CLASS}
+    >
       <OrganizationBrandingStyle />
       <AppSidebar />
       {canViewAgents === true && ossSetupEnabled && (
@@ -361,7 +374,7 @@ function WorkspaceChildrenContent({
           <CaseSelectionProvider>
             <div className="flex h-full flex-1 flex-col">
               <ControlsHeader />
-              <div className="flex-1 overflow-y-scroll">{children}</div>
+              <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
             </div>
           </CaseSelectionProvider>
         </SidebarInset>

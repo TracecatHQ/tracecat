@@ -119,6 +119,11 @@ async def test_list_org_members_omits_superuser_flag(
     with (
         patch.object(organization_router, "OrgService") as MockService,
         patch.object(organization_router, "InvitationService") as MockInvitationService,
+        patch.object(
+            organization_router,
+            "users_with_credentials",
+            AsyncMock(return_value=set()),
+        ),
     ):
         mock_svc = AsyncMock()
         mock_svc.list_members.return_value = [user]
@@ -152,6 +157,11 @@ async def test_list_org_members_labels_roleless_member(
     with (
         patch.object(organization_router, "OrgService") as MockService,
         patch.object(organization_router, "InvitationService") as MockInvitationService,
+        patch.object(
+            organization_router,
+            "users_with_credentials",
+            AsyncMock(return_value=set()),
+        ),
     ):
         mock_svc = AsyncMock()
         mock_svc.list_members.return_value = [user]
@@ -174,6 +184,8 @@ async def test_list_org_members_serializes_member_and_invitation_access(
     client: TestClient, test_admin_role: Role
 ) -> None:
     user = _member_user()
+    user_without_key = _member_user()
+    user_without_key.email = "without-key@example.com"
     role_id = uuid.uuid4()
     workspace_id = uuid.uuid4()
     group_id = uuid.uuid4()
@@ -220,8 +232,11 @@ async def test_list_org_members_serializes_member_and_invitation_access(
         patch.object(organization_router, "InvitationService") as MockInvitationService,
     ):
         mock_svc = AsyncMock()
-        mock_svc.list_members.return_value = [user]
-        mock_svc.list_member_access.return_value = {user.id: member_access}
+        mock_svc.list_members.return_value = [user, user_without_key]
+        mock_svc.list_member_access.return_value = {
+            user.id: member_access,
+            user_without_key.id: OrgMemberAccess(),
+        }
         mock_svc.list_invitation_access.return_value = {
             invitation_id: invitation_access
         }
@@ -230,10 +245,21 @@ async def test_list_org_members_serializes_member_and_invitation_access(
             return_value=[invitation]
         )
 
-        response = client.get("/organization/members")
+        with patch.object(
+            organization_router,
+            "users_with_credentials",
+            AsyncMock(return_value={user.id}),
+        ) as mock_users_with_credentials:
+            response = client.get("/organization/members")
 
     assert response.status_code == status.HTTP_200_OK
-    active, invited = response.json()
+    active, active_without_key, invited = response.json()
+    assert active["mfa_enabled"] is True
+    assert active_without_key["mfa_enabled"] is False
+    assert invited["mfa_enabled"] is None
+    mock_users_with_credentials.assert_awaited_once_with(
+        mock_session, [user.id, user_without_key.id]
+    )
     assert active["roles"] == [{"id": str(role_id), "name": "Incident Responder"}]
     assert active["workspaces"] == [
         {"id": str(workspace_id), "name": "Security Operations"}
@@ -249,6 +275,45 @@ async def test_list_org_members_serializes_member_and_invitation_access(
     ]
     assert invited["groups"] == []
     mock_session.execute.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_list_org_members_hides_mfa_status_from_read_only_members(
+    client: TestClient, test_admin_role: Role
+) -> None:
+    user = _member_user()
+    mock_session = await app.dependency_overrides[get_async_session]()
+    mock_session.execute = AsyncMock()
+    read_only_role = test_admin_role.model_copy(
+        update={"scopes": frozenset({"org:member:read"})}
+    )
+    role_token = ctx_role.set(read_only_role)
+
+    with (
+        patch.object(organization_router, "OrgService") as MockService,
+        patch.object(organization_router, "InvitationService") as MockInvitationService,
+        patch.object(
+            organization_router,
+            "users_with_credentials",
+            AsyncMock(return_value={user.id}),
+        ) as mock_users_with_credentials,
+    ):
+        mock_svc = AsyncMock()
+        mock_svc.list_members.return_value = [user]
+        mock_svc.list_member_access.return_value = {user.id: OrgMemberAccess()}
+        mock_svc.list_invitation_access.return_value = {}
+        MockService.return_value = mock_svc
+        MockInvitationService.return_value.list_invitations = AsyncMock(return_value=[])
+
+        try:
+            response = client.get("/organization/members")
+        finally:
+            ctx_role.reset(role_token)
+
+    assert response.status_code == status.HTTP_200_OK
+    [member] = response.json()
+    assert member["mfa_enabled"] is None
+    mock_users_with_credentials.assert_not_awaited()
 
 
 @pytest.mark.anyio

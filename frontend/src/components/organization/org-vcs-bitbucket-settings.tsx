@@ -44,11 +44,7 @@ export function BitbucketSettings() {
             <p className="text-xs text-muted-foreground">{statusLabel}</p>
           </div>
         </div>
-        <Button
-          size="sm"
-          variant={configured ? "outline" : "default"}
-          onClick={() => setOpen(true)}
-        >
+        <Button size="sm" variant="outline" onClick={() => setOpen(true)}>
           {configured || statuses.some((s) => s.credentialsStatusError)
             ? "Manage"
             : "Connect"}

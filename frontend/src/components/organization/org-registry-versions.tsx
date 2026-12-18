@@ -21,6 +21,7 @@ import {
   OrgRegistryVersionsTable,
   type VersionRow,
 } from "@/components/organization/org-registry-versions-table"
+import { PageToolbar, TablePage } from "@/components/page-toolbar"
 import { SyncRepositoryDialog } from "@/components/registry/dialogs/repository-sync-dialog"
 import { VersionDiffDialog } from "@/components/registry/dialogs/version-diff-dialog"
 import {
@@ -64,32 +65,26 @@ const DEFAULT_BRANCH = "main"
 
 /** Props for {@link OrgRegistryVersionsShell}. */
 export interface OrgRegistryVersionsShellProps {
-  /** Rendered on the right of the page header. */
+  /** Toolbar band contents: repository summary on the left. */
+  summary?: ReactNode
+  /** Rendered at the right end of the toolbar. */
   action?: ReactNode
   children: ReactNode
 }
 
-/** Standard settings layout and header for the Versions page. */
+/** Full-width table layout for the Versions page. */
 export function OrgRegistryVersionsShell({
+  summary,
   action,
   children,
 }: OrgRegistryVersionsShellProps) {
   return (
-    <div className="size-full overflow-auto">
-      <div className="container flex h-full max-w-[1000px] flex-col space-y-12">
-        <div className="flex w-full items-start justify-between gap-4">
-          <div className="items-start space-y-3 text-left">
-            <h2 className="text-2xl font-semibold tracking-tight">Versions</h2>
-            <p className="text-base text-muted-foreground">
-              Sync commits from the remote repository and choose which version
-              is active.
-            </p>
-          </div>
-          {action}
-        </div>
-        {children}
-      </div>
-    </div>
+    <TablePage>
+      {summary || action ? (
+        <PageToolbar actions={action}>{summary}</PageToolbar>
+      ) : null}
+      {children}
+    </TablePage>
   )
 }
 
@@ -347,12 +342,13 @@ export function OrgRegistryVersions() {
     <Button
       variant="outline"
       size="sm"
+      className="h-7 text-xs"
       onClick={() => setSyncTarget({ commit: null })}
       disabled={mutationInFlight}
     >
       <RefreshCcw
         className={
-          syncRepoIsPending ? "mr-1.5 size-3.5 animate-spin" : "mr-1.5 size-3.5"
+          syncRepoIsPending ? "mr-1 size-3.5 animate-spin" : "mr-1 size-3.5"
         }
       />
       Sync from remote
@@ -360,10 +356,11 @@ export function OrgRegistryVersions() {
   ) : null
 
   return (
-    <OrgRegistryVersionsShell action={syncButton}>
-      <div className="space-y-4">
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
-          <span className="break-all font-mono text-xs text-foreground">
+    <OrgRegistryVersionsShell
+      action={syncButton}
+      summary={
+        <div className="flex min-w-0 flex-1 items-center gap-x-2 overflow-hidden whitespace-nowrap pl-1 text-xs text-muted-foreground">
+          <span className="truncate font-mono text-foreground">
             {repo.origin}
           </span>
           <span aria-hidden="true">·</span>
@@ -371,7 +368,7 @@ export function OrgRegistryVersions() {
           <span aria-hidden="true">·</span>
           <span className="inline-flex items-center gap-1.5">
             Repository ID
-            <span className="font-mono text-xs text-foreground">{repo.id}</span>
+            <span className="font-mono text-foreground">{repo.id}</span>
             <CopyButton
               value={repo.id}
               toastMessage="Copied repository ID to clipboard"
@@ -379,9 +376,11 @@ export function OrgRegistryVersions() {
             />
           </span>
         </div>
-
+      }
+    >
+      <div className="flex flex-1 flex-col">
         {commitsError && (
-          <Alert>
+          <Alert className="m-3 w-auto">
             <AlertTriangleIcon className="size-4" />
             <AlertTitle>Couldn't load commits from {branch}</AlertTitle>
             <AlertDescription>

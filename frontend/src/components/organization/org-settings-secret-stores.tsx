@@ -6,13 +6,17 @@ import {
   EllipsisIcon,
   PlusIcon,
   SearchIcon,
+  VaultIcon,
 } from "lucide-react"
 import Link from "next/link"
 import * as React from "react"
 import type { SecretStoreProvider, SecretStoreRead } from "@/client"
 import { ScopeGuard, useScopeCheck } from "@/components/auth/scope-guard"
+import { ListHeaderSearch } from "@/components/list-header-search"
 import { CenteredSpinner } from "@/components/loading/spinner"
+import { HeaderActionsPortal } from "@/components/nav/header-actions-slot"
 import { AlertNotification } from "@/components/notifications"
+import { PageToolbar } from "@/components/page-toolbar"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -45,6 +49,13 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import {
@@ -52,6 +63,13 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover"
+import {
+  RowMenu,
+  RowMenuContent,
+  RowMenuItem,
+  RowMenuSeparator,
+  RowMenuTarget,
+} from "@/components/ui/row-menu"
 import { Switch } from "@/components/ui/switch"
 import { useOrgSecretStores } from "@/hooks/use-secret-stores"
 import { useWorkspaceManager } from "@/lib/hooks"
@@ -62,7 +80,7 @@ import {
 } from "./secret-store-providers"
 
 const ROW_GRID =
-  "grid grid-cols-[minmax(0,2.2fr)_minmax(0,1fr)_minmax(0,1.4fr)_minmax(0,0.7fr)_minmax(0,1.2fr)_132px] items-center gap-3 px-4"
+  "grid grid-cols-[minmax(0,2.2fr)_minmax(0,1fr)_minmax(0,1.4fr)_minmax(0,0.7fr)_minmax(0,1.2fr)_132px] items-center gap-3 px-3"
 const USAGE_INLINE_LIMIT = 3
 
 function pluralize(count: number, noun: string): string {
@@ -75,62 +93,103 @@ export function OrgSettingsSecretStores() {
   const [expandedId, setExpandedId] = React.useState<string | null>(null)
   const [createProvider, setCreateProvider] =
     React.useState<SecretStoreProvider | null>(null)
-
-  if (isLoading) {
-    return <CenteredSpinner />
-  }
-  if (error) {
-    return (
-      <AlertNotification
-        level="error"
-        message={`Error loading secret stores: ${error.message}`}
-      />
-    )
-  }
+  const [searchQuery, setSearchQuery] = React.useState("")
 
   const providerKeys = Object.keys(
     SECRET_STORE_PROVIDERS
   ) as SecretStoreProvider[]
+  const query = searchQuery.trim().toLowerCase()
+  const visibleStores = (stores ?? []).filter(
+    (store) => !query || store.name.toLowerCase().includes(query)
+  )
   const groups = providerKeys
     .map((key) => ({
       key,
-      stores: (stores ?? []).filter((store) => store.provider === key),
+      stores: visibleStores.filter((store) => store.provider === key),
     }))
     .filter((group) => group.stores.length > 0)
 
+  function renderContent() {
+    if (isLoading) {
+      return <CenteredSpinner />
+    }
+    if (error) {
+      return (
+        <div className="p-3">
+          <AlertNotification
+            level="error"
+            message={`Error loading secret stores: ${error.message}`}
+          />
+        </div>
+      )
+    }
+    if ((stores ?? []).length === 0) {
+      return (
+        <Empty className="flex-1 rounded-none border-0">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <VaultIcon />
+            </EmptyMedia>
+            <EmptyTitle>No secret stores yet</EmptyTitle>
+            <EmptyDescription>
+              Add a store so workspaces can reference its secrets.
+            </EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      )
+    }
+    if (groups.length === 0) {
+      return (
+        <Empty className="flex-1 rounded-none border-0">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <SearchIcon />
+            </EmptyMedia>
+            <EmptyTitle>No matching secret stores</EmptyTitle>
+            <EmptyDescription>
+              Adjust the search query to find a secret store.
+            </EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      )
+    }
+    return groups.map((group) => (
+      <ProviderSection
+        key={group.key}
+        providerKey={group.key}
+        stores={group.stores}
+        expandedId={expandedId}
+        onExpandedChange={setExpandedId}
+      />
+    ))
+  }
+
   return (
-    <div className="space-y-8 pb-8">
-      <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <p className="max-w-xl text-sm text-muted-foreground">
-          Tracecat reads secret values from your secret manager when needed.
-          Values are never stored in Tracecat.
-        </p>
-        <ScopeGuard scope="org:secret:create">
+    <div className="flex min-h-full flex-1 flex-col">
+      <HeaderActionsPortal>
+        <ScopeGuard scope="org:secret:create" loading={null}>
           <AddStoreMenu
             providerKeys={providerKeys}
             onChoose={setCreateProvider}
           />
         </ScopeGuard>
-      </div>
-      {groups.length === 0 ? (
-        <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed px-6 py-12 text-center text-sm">
-          <p className="font-medium">No secret stores yet</p>
-          <p className="max-w-md text-muted-foreground">
-            Connect a secret manager so workspaces can reference its secrets.
-            Use Add store to choose a provider.
-          </p>
-        </div>
-      ) : (
-        groups.map((group) => (
-          <ProviderSection
-            key={group.key}
-            providerKey={group.key}
-            stores={group.stores}
-            expandedId={expandedId}
-            onExpandedChange={setExpandedId}
-          />
-        ))
-      )}
+      </HeaderActionsPortal>
+      <PageToolbar
+        actions={
+          stores ? (
+            <span className="text-xs text-muted-foreground">
+              {pluralize(visibleStores.length, "store")}
+            </span>
+          ) : null
+        }
+      >
+        <ListHeaderSearch
+          placeholder="Search secret stores..."
+          value={searchQuery}
+          onChange={(event) => setSearchQuery(event.target.value)}
+        />
+      </PageToolbar>
+      {renderContent()}
       {createProvider && (
         <CreateSecretStoreDialog
           providerKey={createProvider}
@@ -151,8 +210,12 @@ function AddStoreMenu({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button size="sm" variant="outline" className="shrink-0 shadow-none">
-          <PlusIcon className="mr-2 size-4" />
+        <Button
+          size="sm"
+          variant="outline"
+          className="h-7 shrink-0 text-xs shadow-none"
+        >
+          <PlusIcon className="mr-1 size-3.5" />
           Add store
         </Button>
       </DropdownMenuTrigger>
@@ -308,11 +371,11 @@ function ProviderSection({
   return (
     <section
       aria-label={`${provider.label} stores`}
-      className="flex flex-col rounded-lg border"
+      className="flex flex-col border-b"
     >
-      <div className="flex items-center gap-3 border-b px-4 py-3">
-        <provider.Icon className="size-7 shrink-0 rounded-md" />
-        <h3 className="text-sm font-semibold">{provider.label}</h3>
+      <div className="flex h-9 items-center gap-2 border-b bg-muted/40 px-3">
+        <provider.Icon className="size-5 shrink-0 rounded" />
+        <h3 className="text-xs font-medium">{provider.label}</h3>
         <span className="text-xs text-muted-foreground">
           {pluralize(stores.length, "store")}
         </span>
@@ -322,7 +385,7 @@ function ProviderSection({
           <div
             className={cn(
               ROW_GRID,
-              "bg-muted/40 py-2 text-xs text-muted-foreground"
+              "h-9 text-xs font-medium text-muted-foreground"
             )}
           >
             <span>Name</span>
@@ -408,101 +471,105 @@ function StoreRow({
 
   return (
     <div className={cn("border-t", isOpen && "bg-muted/30")}>
-      <div className={cn(ROW_GRID, "min-h-[52px] py-2 text-sm")}>
-        <button
-          type="button"
-          // A store in setup has nothing to inspect yet; open its setup flow.
-          aria-expanded={setupComplete ? isOpen : undefined}
-          aria-haspopup={setupComplete ? undefined : "dialog"}
-          onClick={() =>
-            setupComplete ? onExpandedChange(!isOpen) : setSettingUp(true)
-          }
-          className="flex min-w-0 items-center gap-2 text-left font-medium"
-        >
-          <ChevronRightIcon
-            className={cn(
-              "size-3.5 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none",
-              isOpen && "rotate-90"
-            )}
-          />
-          <span className="break-all">{store.name}</span>
-        </button>
-        <span className="text-muted-foreground">{provider.summary(store)}</span>
-        <WorkspaceAccessMenu store={store} />
-        <span className="tabular-nums text-muted-foreground">
-          {referenceCount}
-        </span>
-        <span>
-          <Badge
-            variant="outline"
-            className={cn(
-              "whitespace-nowrap font-normal",
-              status === "Disabled" && "text-muted-foreground"
-            )}
+      <RowMenuTarget>
+        <div className={cn(ROW_GRID, "min-h-[52px] py-2 text-sm")}>
+          <button
+            type="button"
+            // A store in setup has nothing to inspect yet; open its setup flow.
+            aria-expanded={setupComplete ? isOpen : undefined}
+            aria-haspopup={setupComplete ? undefined : "dialog"}
+            onClick={() =>
+              setupComplete ? onExpandedChange(!isOpen) : setSettingUp(true)
+            }
+            className="flex min-w-0 items-center gap-2 text-left font-medium"
           >
-            {status}
-          </Badge>
-        </span>
-        <div className="flex items-center justify-end gap-1.5">
-          {(canUpdate || canDelete) && (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  size="icon"
-                  variant="ghost"
-                  className="size-7 text-muted-foreground"
-                  aria-label={`Actions for ${store.name}`}
-                  disabled={pending}
-                >
-                  <EllipsisIcon className="size-4" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="min-w-56 shadow-none">
-                {canUpdate && !setupComplete && (
-                  <DropdownMenuItem
-                    className="text-xs"
-                    onSelect={() => setSettingUp(true)}
+            <ChevronRightIcon
+              className={cn(
+                "size-3.5 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none",
+                isOpen && "rotate-90"
+              )}
+            />
+            <span className="break-all">{store.name}</span>
+          </button>
+          <span className="text-muted-foreground">
+            {provider.summary(store)}
+          </span>
+          <WorkspaceAccessMenu store={store} />
+          <span className="tabular-nums text-muted-foreground">
+            {referenceCount}
+          </span>
+          <span>
+            <Badge
+              variant="outline"
+              className={cn(
+                "whitespace-nowrap font-normal",
+                status === "Disabled" && "text-muted-foreground"
+              )}
+            >
+              {status}
+            </Badge>
+          </span>
+          <div className="flex items-center justify-end gap-1.5">
+            {(canUpdate || canDelete) && (
+              <RowMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    className="size-7 text-muted-foreground"
+                    aria-label={`Actions for ${store.name}`}
+                    disabled={pending}
                   >
-                    Finish setup
-                  </DropdownMenuItem>
-                )}
-                {canUpdate && (
-                  // A store in setup may need its region fixed before the role saves.
-                  <DropdownMenuItem
-                    className="text-xs"
-                    onSelect={() => setEditing(true)}
-                  >
-                    Edit store
-                  </DropdownMenuItem>
-                )}
-                {canUpdate && setupComplete && (
-                  <DropdownMenuItem className="text-xs" onSelect={handleToggle}>
-                    {toggleLabel}
-                  </DropdownMenuItem>
-                )}
-                {canUpdate && canDelete && <DropdownMenuSeparator />}
-                {canDelete && (
-                  <>
-                    <DropdownMenuItem
-                      disabled={referenceCount > 0}
-                      onSelect={() => setConfirm("delete")}
-                      className="text-xs text-destructive focus:text-destructive"
+                    <EllipsisIcon className="size-4" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <RowMenuContent align="end" className="min-w-56 shadow-none">
+                  {canUpdate && !setupComplete && (
+                    <RowMenuItem
+                      className="text-xs"
+                      onSelect={() => setSettingUp(true)}
                     >
-                      Delete
-                    </DropdownMenuItem>
-                    {referenceCount > 0 && (
-                      <p className="whitespace-nowrap px-2 pb-1.5 text-xs text-muted-foreground">
-                        In use by {pluralize(referenceCount, "secret")}. Remove
-                        them first.
-                      </p>
-                    )}
-                  </>
-                )}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
+                      Finish setup
+                    </RowMenuItem>
+                  )}
+                  {canUpdate && (
+                    // A store in setup may need its region fixed before the role saves.
+                    <RowMenuItem
+                      className="text-xs"
+                      onSelect={() => setEditing(true)}
+                    >
+                      Edit store
+                    </RowMenuItem>
+                  )}
+                  {canUpdate && setupComplete && (
+                    <RowMenuItem className="text-xs" onSelect={handleToggle}>
+                      {toggleLabel}
+                    </RowMenuItem>
+                  )}
+                  {canUpdate && canDelete && <RowMenuSeparator />}
+                  {canDelete && (
+                    <>
+                      <RowMenuItem
+                        disabled={referenceCount > 0}
+                        onSelect={() => setConfirm("delete")}
+                        className="text-xs text-destructive focus:text-destructive"
+                      >
+                        Delete
+                      </RowMenuItem>
+                      {referenceCount > 0 && (
+                        <p className="whitespace-nowrap px-2 pb-1.5 text-xs text-muted-foreground">
+                          In use by {pluralize(referenceCount, "secret")}.
+                          Remove them first.
+                        </p>
+                      )}
+                    </>
+                  )}
+                </RowMenuContent>
+              </RowMenu>
+            )}
+          </div>
         </div>
-      </div>
+      </RowMenuTarget>
 
       {isOpen && (
         <div className="mx-4 mb-4 flex flex-col gap-4 rounded-lg border bg-background p-4">
@@ -658,9 +725,9 @@ function StoreUsage({ store }: { store: SecretStoreRead }) {
   const { workspaces } = useWorkspaceManager()
   // Org-wide secret:read covers every workspace; otherwise let the workspace
   // landing page pick a section the user can read.
-  const canReadCredentials = useScopeCheck("secret:read") === true
+  const canReadSecrets = useScopeCheck("secret:read") === true
   const workspaceHref = (id: string) =>
-    canReadCredentials ? `/workspaces/${id}/credentials` : `/workspaces/${id}`
+    canReadSecrets ? `/workspaces/${id}/secrets` : `/workspaces/${id}`
   const [open, setOpen] = React.useState(false)
   const [query, setQuery] = React.useState("")
   const usage = store.workspace_usage ?? []

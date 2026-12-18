@@ -8,12 +8,11 @@ import {
   FileUpIcon,
   HistoryIcon,
   Loader2,
-  PencilIcon,
-  Trash2Icon,
 } from "lucide-react"
 import { useParams } from "next/navigation"
 import { useState } from "react"
 import { useScopeCheck } from "@/components/auth/scope-guard"
+import { BulkActionsPalette } from "@/components/command-palette/bulk-actions-palette"
 import {
   type BulkRowDialog,
   TableBulkRowDialogs,
@@ -23,6 +22,7 @@ import { TableImportCsvDialog } from "@/components/tables/table-import-csv-dialo
 import { TableInsertColumnDialog } from "@/components/tables/table-insert-column-dialog"
 import { TableInsertRowDialog } from "@/components/tables/table-insert-row-dialog"
 import { TableSchemaHistoryDialog } from "@/components/tables/table-schema-history-dialog"
+import { useTableSelection } from "@/components/tables/table-selection-context"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -52,7 +52,8 @@ export function TableActionsButton() {
   const { isManaged, isLoading: managedLoading } = useManagedResources()
   const schemaLocked = managedLoading || isManaged("table", tableId)
   const { exportCsv, isExporting } = useTableCsvExport(tableId)
-  const { canEdit, canDelete } = useSelectedRowActions()
+  const { selectedCount, canEdit, canDelete } = useSelectedRowActions()
+  const { gridApi } = useTableSelection()
   const [rowDialog, setRowDialog] = useState<BulkRowDialog>(null)
   const workspaceId = useWorkspaceId()
   // The toggle shows the table's current setting, so it needs to read it too.
@@ -168,34 +169,6 @@ export function TableActionsButton() {
               </DropdownMenuGroup>
             </>
           )}
-          {(canEdit || canDelete) && (
-            <>
-              <DropdownMenuSeparator />
-              <DropdownMenuGroup>
-                <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
-                  Selection
-                </DropdownMenuLabel>
-                {canEdit && (
-                  <DropdownMenuItem
-                    className="gap-2"
-                    onSelect={() => setRowDialog("edit")}
-                  >
-                    <PencilIcon className={ITEM_ICON_CLASS} />
-                    Edit rows
-                  </DropdownMenuItem>
-                )}
-                {canDelete && (
-                  <DropdownMenuItem
-                    className="gap-2 text-destructive focus:text-destructive dark:text-red-400 dark:focus:text-red-400"
-                    onSelect={() => setRowDialog("delete")}
-                  >
-                    <Trash2Icon className="size-4" />
-                    Delete rows
-                  </DropdownMenuItem>
-                )}
-              </DropdownMenuGroup>
-            </>
-          )}
         </DropdownMenuContent>
       </DropdownMenu>
 
@@ -209,6 +182,24 @@ export function TableActionsButton() {
         onOpenChange={() => setActiveDialog(null)}
       />
 
+      <BulkActionsPalette
+        count={selectedCount}
+        clear={() => gridApi?.deselectAll()}
+        actions={[
+          ...(canEdit
+            ? [{ label: "Edit rows", run: () => setRowDialog("edit") }]
+            : []),
+          ...(canDelete
+            ? [
+                {
+                  label: "Delete rows",
+                  destructive: true,
+                  run: () => setRowDialog("delete"),
+                },
+              ]
+            : []),
+        ]}
+      />
       <TableBulkRowDialogs dialog={rowDialog} onDialogChange={setRowDialog} />
 
       <TableImportCsvDialog

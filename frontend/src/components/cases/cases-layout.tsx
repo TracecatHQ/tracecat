@@ -567,8 +567,7 @@ export function CasesLayout({
                 </EmptyMedia>
                 <EmptyTitle>Search took too long</EmptyTitle>
                 <EmptyDescription>
-                  Try a more specific search term or narrow the filters. Or
-                  contact the Tracecat team for support.
+                  Try a more specific search term or narrow the filters.
                 </EmptyDescription>
               </EmptyHeader>
             </Empty>
@@ -651,6 +650,7 @@ export function CasesLayout({
               </section>
             )}
             <CasesAccordion
+              workspaceId={workspaceId}
               cases={filteredCases}
               selectedId={sidePanelCaseId ?? selectedId}
               selectedCaseIds={selectedCaseIdsSet}

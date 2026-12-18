@@ -8,11 +8,6 @@ export type SettingsSection =
   | "security"
   | "linked-accounts"
   | "notifications"
-  | "workspace-general"
-  | "workspace-runtime"
-  | "workspace-cases"
-  | "workspace-models"
-  | "workspace-files"
 
 interface SettingsModalContextValue {
   open: boolean

@@ -11,7 +11,6 @@ import {
   FolderTreeIcon,
   GitCommitHorizontal,
   HistoryIcon,
-  LayoutTemplateIcon,
   ShapesIcon,
   SquareFunctionIcon,
 } from "lucide-react"
@@ -25,10 +24,23 @@ import type {
 import { adminRegistryListRegistryVersions } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import {
-  CatalogHeader,
-  type CatalogHeaderSelectFilter,
-} from "@/components/catalog/catalog-header"
+  CaseAddFilterMenu,
+  type CaseFilterProperty,
+  CaseMultiFilterChip,
+} from "@/components/cases/case-filter-chips"
+import {
+  FilterResetButton,
+  ListCount,
+} from "@/components/dashboard/list-controls"
+import {
+  createEmptyMultiFilter,
+  isMultiFilterActive,
+  type MultiFilterState,
+  matchesMultiFilter,
+} from "@/components/filters/multi-filter"
 import { getIcon } from "@/components/icons"
+import { ListEmptyState } from "@/components/list-empty-state"
+import { ListHeaderSearch } from "@/components/list-header-search"
 import {
   type ListSortDirection,
   type ListSortFieldOption,
@@ -40,6 +52,12 @@ import {
   LockedFeatureModal,
 } from "@/components/locked-feature-modal"
 import { AlertNotification } from "@/components/notifications"
+import {
+  PAGE_LIST_ROW_GUTTER_CLASS,
+  PAGE_LIST_ROW_TRAILING_GUTTER_CLASS,
+  PageFilterBar,
+  PageToolbar,
+} from "@/components/page-toolbar"
 import { actionTypeToLabel } from "@/components/registry/icons"
 import {
   getCustomRegistryRepository,
@@ -49,12 +67,7 @@ import {
 } from "@/components/registry/utils"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+import { DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import {
   Item,
   ItemActions,
@@ -63,6 +76,12 @@ import {
   ItemMedia,
   ItemTitle,
 } from "@/components/ui/item"
+import {
+  RowMenu,
+  RowMenuContent,
+  RowMenuItem,
+  RowMenuTarget,
+} from "@/components/ui/row-menu"
 import {
   Tooltip,
   TooltipContent,
@@ -75,7 +94,6 @@ import { useRegistryActions, useRegistryRepositories } from "@/lib/hooks"
 import { useQueries } from "@/lib/query"
 import { cn, copyToClipboard } from "@/lib/utils"
 
-type ActionTypeFilter = RegistryActionReadMinimal["type"] | "all"
 type ActionSortField = "name" | "action" | "namespace"
 type ActionSortDirection = ListSortDirection
 type TracecatVersionState =
@@ -86,9 +104,13 @@ type TracecatVersionState =
   | { status: "error" }
 
 const PLATFORM_VERSION_FETCH_LIMIT = 200
+const ACTION_TYPE_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: "template", label: actionTypeToLabel.template.label },
+  { value: "udf", label: actionTypeToLabel.udf.label },
+]
 const ACTION_SORT_OPTIONS: Array<ListSortFieldOption<ActionSortField>> = [
   { value: "name", label: "Name", icon: CaseSensitiveIcon },
-  { value: "action", label: "Action name", icon: SquareFunctionIcon },
+  { value: "action", label: "Action", icon: SquareFunctionIcon },
   { value: "namespace", label: "Namespace", icon: FolderTreeIcon },
 ]
 type InventoryRow =
@@ -262,6 +284,7 @@ function RegistryGroupMetadata({ group }: { group: RegistryActionGroup }) {
   )
 }
 
+/** The workspace Actions page: every registry action, grouped by origin. */
 export function WorkspaceActionsInventory() {
   const { user, userIsLoading, userError } = useAuth()
   const canAdministerOrg = useScopeCheck("org:update")
@@ -277,9 +300,15 @@ export function WorkspaceActionsInventory() {
       suppressErrorToast: true,
     })
   const [searchQuery, setSearchQuery] = useState("")
-  const [namespaceFilter, setNamespaceFilter] = useState("all")
-  const [typeFilter, setTypeFilter] = useState<ActionTypeFilter>("all")
-  const [originFilter, setOriginFilter] = useState("all")
+  const [namespaceFilter, setNamespaceFilter] = useState<
+    MultiFilterState<string>
+  >(createEmptyMultiFilter)
+  const [typeFilter, setTypeFilter] = useState<MultiFilterState<string>>(
+    createEmptyMultiFilter
+  )
+  const [originFilter, setOriginFilter] = useState<MultiFilterState<string>>(
+    createEmptyMultiFilter
+  )
   const [sortField, setSortField] = useState<ActionSortField>("action")
   const [sortDirection, setSortDirection] = useState<ActionSortDirection>("asc")
   const [lockedFeatureDialogOpen, setLockedFeatureDialogOpen] = useState(false)
@@ -401,11 +430,12 @@ export function WorkspaceActionsInventory() {
       const matchesSearch =
         normalizedSearch.length === 0 ||
         buildSearchText(action).includes(normalizedSearch)
-      const matchesNamespace =
-        namespaceFilter === "all" || action.namespace === namespaceFilter
-      const matchesType = typeFilter === "all" || action.type === typeFilter
-      const matchesOrigin =
-        originFilter === "all" || action.origin === originFilter
+      const matchesNamespace = matchesMultiFilter(
+        action.namespace,
+        namespaceFilter
+      )
+      const matchesType = matchesMultiFilter(action.type, typeFilter)
+      const matchesOrigin = matchesMultiFilter(action.origin, originFilter)
 
       return matchesSearch && matchesNamespace && matchesType && matchesOrigin
     })
@@ -538,53 +568,48 @@ export function WorkspaceActionsInventory() {
     })
   }, [groupedActions])
 
-  const selectFilters: CatalogHeaderSelectFilter[] = [
+  const hasFilterChips =
+    isMultiFilterActive(namespaceFilter) ||
+    isMultiFilterActive(typeFilter) ||
+    isMultiFilterActive(originFilter)
+  const hasFilters = searchQuery.trim().length > 0 || hasFilterChips
+
+  const actionFilterProperties: CaseFilterProperty[] = [
     {
+      kind: "multi",
       key: "namespace",
-      value: namespaceFilter,
-      onValueChange: setNamespaceFilter,
-      placeholder: "Namespace",
-      allValue: "all",
-      options: [
-        { value: "all", label: "All namespaces", icon: FolderTreeIcon },
-        ...namespaceOptions,
-      ],
-      widthClassName: "w-[180px]",
+      label: "Namespace",
+      icon: <FolderTreeIcon className="size-3.5 text-muted-foreground" />,
+      options: namespaceOptions,
+      value: namespaceFilter.values,
+      onChange: (values) => setNamespaceFilter((prev) => ({ ...prev, values })),
     },
     {
+      kind: "multi",
       key: "type",
-      value: typeFilter,
-      onValueChange: (value) => setTypeFilter(value as ActionTypeFilter),
-      placeholder: "Type",
-      allValue: "all",
-      options: [
-        { value: "all", label: "All types", icon: ShapesIcon },
-        {
-          value: "template",
-          label: actionTypeToLabel.template.label,
-          icon: LayoutTemplateIcon,
-        },
-        {
-          value: "udf",
-          label: actionTypeToLabel.udf.label,
-          icon: SquareFunctionIcon,
-        },
-      ],
-      widthClassName: "w-[190px]",
+      label: "Type",
+      icon: <ShapesIcon className="size-3.5 text-muted-foreground" />,
+      options: ACTION_TYPE_OPTIONS,
+      value: typeFilter.values,
+      onChange: (values) => setTypeFilter((prev) => ({ ...prev, values })),
     },
     {
+      kind: "multi",
       key: "origin",
-      value: originFilter,
-      onValueChange: setOriginFilter,
-      placeholder: "Origin",
-      allValue: "all",
-      options: [
-        { value: "all", label: "All origins", icon: BoxesIcon },
-        ...originOptions,
-      ],
-      widthClassName: "w-[170px]",
+      label: "Origin",
+      icon: <BoxesIcon className="size-3.5 text-muted-foreground" />,
+      options: originOptions,
+      value: originFilter.values,
+      onChange: (values) => setOriginFilter((prev) => ({ ...prev, values })),
     },
   ]
+
+  function resetFilters() {
+    setSearchQuery("")
+    setNamespaceFilter(createEmptyMultiFilter())
+    setTypeFilter(createEmptyMultiFilter())
+    setOriginFilter(createEmptyMultiFilter())
+  }
 
   if (
     userIsLoading ||
@@ -616,33 +641,100 @@ export function WorkspaceActionsInventory() {
         open={lockedFeatureDialogOpen}
         onOpenChange={setLockedFeatureDialogOpen}
       />
-      <CatalogHeader
-        searchQuery={searchQuery}
-        onSearchChange={setSearchQuery}
-        searchPlaceholder="Search actions..."
-        selectFilters={selectFilters}
-        displayCount={filteredActions.length}
-        countLabel="actions"
-        actions={
-          <ListSortSelect
-            value={{ field: sortField, direction: sortDirection }}
-            onChange={(next) => {
-              setSortField(next.field)
-              setSortDirection(next.direction)
-            }}
-            options={ACTION_SORT_OPTIONS}
-          />
+      <PageToolbar
+        actions={<ListCount count={filteredActions.length} label="actions" />}
+      >
+        <ListHeaderSearch
+          placeholder="Search actions..."
+          value={searchQuery}
+          onChange={(event) => setSearchQuery(event.target.value)}
+        />
+      </PageToolbar>
+      <PageFilterBar
+        className="flex-nowrap items-start"
+        trailing={
+          <>
+            <ListSortSelect
+              value={{ field: sortField, direction: sortDirection }}
+              onChange={(next) => {
+                setSortField(next.field)
+                setSortDirection(next.direction)
+              }}
+              options={ACTION_SORT_OPTIONS}
+            />
+            {hasFilters ? <FilterResetButton onReset={resetFilters} /> : null}
+          </>
         }
-      />
+      >
+        <fieldset className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+          <legend className="sr-only">Action filters</legend>
+          {isMultiFilterActive(namespaceFilter) ? (
+            <CaseMultiFilterChip
+              label="Namespace"
+              noun="namespace"
+              icon={
+                <FolderTreeIcon className="size-3.5 text-muted-foreground" />
+              }
+              options={namespaceOptions}
+              value={namespaceFilter.values}
+              onChange={(values) =>
+                setNamespaceFilter((prev) => ({ ...prev, values }))
+              }
+              mode={namespaceFilter.mode}
+              onModeChange={(mode) =>
+                setNamespaceFilter((prev) => ({ ...prev, mode }))
+              }
+            />
+          ) : null}
+          {isMultiFilterActive(typeFilter) ? (
+            <CaseMultiFilterChip
+              label="Type"
+              noun="type"
+              icon={<ShapesIcon className="size-3.5 text-muted-foreground" />}
+              options={ACTION_TYPE_OPTIONS}
+              value={typeFilter.values}
+              onChange={(values) =>
+                setTypeFilter((prev) => ({ ...prev, values }))
+              }
+              mode={typeFilter.mode}
+              onModeChange={(mode) =>
+                setTypeFilter((prev) => ({ ...prev, mode }))
+              }
+            />
+          ) : null}
+          {isMultiFilterActive(originFilter) ? (
+            <CaseMultiFilterChip
+              label="Origin"
+              noun="origin"
+              icon={<BoxesIcon className="size-3.5 text-muted-foreground" />}
+              options={originOptions}
+              value={originFilter.values}
+              onChange={(values) =>
+                setOriginFilter((prev) => ({ ...prev, values }))
+              }
+              mode={originFilter.mode}
+              onModeChange={(mode) =>
+                setOriginFilter((prev) => ({ ...prev, mode }))
+              }
+            />
+          ) : null}
+          <CaseAddFilterMenu
+            properties={actionFilterProperties}
+            showLabel={!hasFilterChips}
+          />
+        </fieldset>
+      </PageFilterBar>
 
       <div
         ref={listRef}
         className="no-scrollbar min-h-0 flex-1 overflow-y-auto overflow-x-hidden"
       >
         {groupedActions.length === 0 ? (
-          <div className="py-12 text-center text-sm text-muted-foreground">
-            No actions found matching your criteria.
-          </div>
+          <ListEmptyState
+            icon={SquareFunctionIcon}
+            title="No actions found"
+            description="No actions found matching your criteria."
+          />
         ) : (
           <div
             className="relative w-full"
@@ -697,7 +789,10 @@ const RegistryGroupHeader = memo(function RegistryGroupHeader({
       data-state={isExpanded ? "open" : "closed"}
       aria-expanded={isExpanded}
       onClick={() => onToggle(group.origin)}
-      className="flex w-full items-center gap-2 px-3 py-1 text-left transition-colors hover:bg-muted/50 [&[data-state=open]_.chevron]:rotate-90"
+      className={cn(
+        "flex w-full items-center gap-2 py-1 pl-3.5 text-left transition-colors hover:bg-muted/50 [&[data-state=open]_.chevron]:rotate-90",
+        PAGE_LIST_ROW_TRAILING_GUTTER_CLASS
+      )}
     >
       <div className="flex h-6 w-6 shrink-0 items-center justify-center">
         <ChevronRight className="chevron size-4 text-muted-foreground transition-transform duration-200" />
@@ -775,15 +870,15 @@ const RegistryActionRow = memo(function RegistryActionRow({
       </ItemContent>
       <ItemActions className="ml-auto flex shrink-0 items-center gap-1.5 pl-3">
         {badges}
-        <DropdownMenu>
+        <RowMenu>
           <DropdownMenuTrigger asChild>
             <Button variant="ghost" className="size-8 p-0">
               <span className="sr-only">Open menu</span>
               <DotsHorizontalIcon className="size-4" />
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem
+          <RowMenuContent align="end">
+            <RowMenuItem
               onSelect={async () => {
                 try {
                   await copyToClipboard({
@@ -804,32 +899,42 @@ const RegistryActionRow = memo(function RegistryActionRow({
               }}
             >
               Copy action name
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+            </RowMenuItem>
+          </RowMenuContent>
+        </RowMenu>
       </ItemActions>
     </>
   )
 
   if (isLocked) {
     return (
-      <Item
-        variant="default"
-        size="sm"
-        className="w-full flex-nowrap rounded-none border-none px-3 py-1.5 text-left text-muted-foreground"
-      >
-        {rowContent}
-      </Item>
+      <RowMenuTarget>
+        <Item
+          variant="default"
+          size="sm"
+          className={cn(
+            "w-full flex-nowrap rounded-none border-none py-1.5 text-left text-muted-foreground",
+            PAGE_LIST_ROW_GUTTER_CLASS
+          )}
+        >
+          {rowContent}
+        </Item>
+      </RowMenuTarget>
     )
   }
 
   return (
-    <Item
-      variant="default"
-      size="sm"
-      className="w-full flex-nowrap rounded-none border-none px-3 py-1.5 text-left"
-    >
-      {rowContent}
-    </Item>
+    <RowMenuTarget>
+      <Item
+        variant="default"
+        size="sm"
+        className={cn(
+          "w-full flex-nowrap rounded-none border-none py-1.5 text-left",
+          PAGE_LIST_ROW_GUTTER_CLASS
+        )}
+      >
+        {rowContent}
+      </Item>
+    </RowMenuTarget>
   )
 })

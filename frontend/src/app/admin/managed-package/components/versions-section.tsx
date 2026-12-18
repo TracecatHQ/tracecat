@@ -7,6 +7,12 @@ import type {
   ManagedReleaseCandidateRead,
   ManagedTargetRead,
 } from "@/client"
+import { ListEmptyState } from "@/components/list-empty-state"
+import {
+  SettingsCard,
+  SettingsRow,
+  SettingsSection,
+} from "@/components/settings/settings-layout"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -19,14 +25,6 @@ import {
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table"
 import { toast } from "@/components/ui/use-toast"
 import { getApiErrorDetail } from "@/lib/errors"
 import { formatTimestamp, RELEASE_TAG_PATTERN } from "../managed-package-utils"
@@ -62,14 +60,9 @@ export function VersionsSection({
   }
 
   return (
-    <section className="space-y-4">
-      <div className="flex items-end justify-between gap-4">
-        <div className="space-y-1">
-          <h3 className="text-lg font-semibold">Versions</h3>
-          <p className="text-sm text-muted-foreground">
-            Release tags in the source repository, newest first.
-          </p>
-        </div>
+    <SettingsSection
+      title="Versions"
+      action={
         <Button
           size="sm"
           variant="outline"
@@ -79,15 +72,17 @@ export function VersionsSection({
           <PlusIcon className="mr-1 size-3" />
           Cut release
         </Button>
-      </div>
-
-      <VersionsTable
-        tags={tags}
-        pinnedCounts={pinnedCounts}
-        isLoading={isLoading}
-        error={error}
-        hasSource={hasSource}
-      />
+      }
+    >
+      <SettingsCard>
+        <VersionRows
+          tags={tags}
+          pinnedCounts={pinnedCounts}
+          isLoading={isLoading}
+          error={error}
+          hasSource={hasSource}
+        />
+      </SettingsCard>
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
         <DialogContent size="md">
@@ -99,11 +94,11 @@ export function VersionsSection({
           )}
         </DialogContent>
       </Dialog>
-    </section>
+    </SettingsSection>
   )
 }
 
-function VersionsTable({
+function VersionRows({
   tags,
   pinnedCounts,
   isLoading,
@@ -118,60 +113,50 @@ function VersionsTable({
 }) {
   if (!hasSource) {
     return (
-      <div className="text-sm text-muted-foreground">
-        Configure a source to see its versions.
-      </div>
+      <ListEmptyState
+        className="!min-h-40"
+        title="No versions"
+        description="Choose a source workspace to see its versions."
+      />
     )
   }
   if (isLoading) {
-    return <div className="text-sm text-muted-foreground">Loading tags...</div>
+    return <SettingsRow label="Loading tags..." />
   }
   if (error) {
     return (
-      <div className="text-sm text-destructive">
-        {getApiErrorDetail(error) ?? "Failed to load tags."}
-      </div>
+      <SettingsRow
+        label={
+          <span role="alert" className="text-destructive">
+            {getApiErrorDetail(error) ?? "Failed to load tags."}
+          </span>
+        }
+      />
     )
   }
   if (tags.length === 0) {
     return (
-      <div className="text-sm text-muted-foreground">
-        No tags yet. Cut a release to create the first one.
-      </div>
+      <ListEmptyState
+        className="!min-h-40"
+        title="No versions"
+        description="Cut a release to create the first version."
+      />
     )
   }
-  return (
-    <div className="rounded-md border">
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead className="text-xs">Tag</TableHead>
-            <TableHead className="text-xs">Commit</TableHead>
-            <TableHead className="text-xs">Date</TableHead>
-            <TableHead className="text-right text-xs">Pinned targets</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {tags.map((tag) => (
-            <TableRow key={tag.name}>
-              <TableCell className="font-mono text-xs">{tag.name}</TableCell>
-              <TableCell>
-                <code className="text-xs text-muted-foreground">
-                  {tag.commit_sha.substring(0, 7)}
-                </code>
-              </TableCell>
-              <TableCell className="text-xs text-muted-foreground">
-                {formatTimestamp(tag.date)}
-              </TableCell>
-              <TableCell className="text-right text-xs">
-                {pinnedCounts.get(tag.name) ?? 0}
-              </TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-    </div>
-  )
+  return tags.map((tag) => {
+    const count = pinnedCounts.get(tag.name) ?? 0
+    return (
+      <SettingsRow
+        key={tag.name}
+        label={<code>{tag.name}</code>}
+        description={`${tag.commit_sha.substring(0, 7)} · ${formatTimestamp(tag.date)}`}
+      >
+        <span className="text-sm text-muted-foreground">
+          {count} pinned {count === 1 ? "target" : "targets"}
+        </span>
+      </SettingsRow>
+    )
+  })
 }
 
 function CutReleaseForm({

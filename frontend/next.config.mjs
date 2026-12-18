@@ -54,6 +54,11 @@ const nextConfig = {
         destination: "/workspaces/:workspaceId/agents/:path*",
         permanent: true,
       },
+      {
+        source: "/workspaces/:workspaceId/credentials",
+        destination: "/workspaces/:workspaceId/secrets",
+        permanent: true,
+      },
     ]
   },
 }

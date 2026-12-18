@@ -26,6 +26,7 @@ import {
   SlackClientCredentialFields,
   SlackManualSetup,
 } from "@/components/agents/external-channels/slack-setup-fields"
+import { EntitlementRequiredEmptyState } from "@/components/entitlement-required-empty-state"
 import { ProviderIcon } from "@/components/icons"
 import {
   AlertDialog,
@@ -41,7 +42,11 @@ import {
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { useAdminSlackApp } from "@/hooks/use-admin"
-import { getApiErrorDetail } from "@/lib/errors"
+import {
+  getApiErrorDetail,
+  getErrorStatus,
+  isEntitlementRequiredError,
+} from "@/lib/errors"
 
 // Slack requires a square app icon between 512px and 2000px.
 const TRACECAT_ICON_URL = "/tracecat-icon-1024.png"
@@ -70,6 +75,14 @@ export function PlatformSlackAppSettings() {
   }
   // A failed refetch keeps the loaded app, so typed credentials survive it.
   if (!slackApp) {
+    if (
+      isEntitlementRequiredError(slackAppError) ||
+      getErrorStatus(slackAppError) === 404
+    ) {
+      return (
+        <EntitlementRequiredEmptyState description="The Slack app is unavailable on your current plan." />
+      )
+    }
     return (
       <p className="text-sm text-muted-foreground">
         {getApiErrorDetail(slackAppError) ?? "Failed to load the Slack app."}

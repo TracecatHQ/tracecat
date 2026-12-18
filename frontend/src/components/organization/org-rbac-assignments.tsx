@@ -1,22 +1,23 @@
 "use client"
 
 import { DotsHorizontalIcon } from "@radix-ui/react-icons"
-import {
-  FolderIcon,
-  GlobeIcon,
-  PlusIcon,
-  SearchIcon,
-  UsersIcon,
-} from "lucide-react"
+import { FolderIcon, GlobeIcon, PlusIcon, UsersIcon } from "lucide-react"
+import type { ReactNode } from "react"
 import { useMemo, useState } from "react"
 import type { GroupRoleAssignmentReadWithDetails } from "@/client"
+import {
+  FilterResetButton,
+  ListCount,
+} from "@/components/dashboard/list-controls"
+import { ListHeaderSearch } from "@/components/list-header-search"
+import { HeaderActionsPortal } from "@/components/nav/header-actions-slot"
 import {
   RbacDetailRow,
   RbacListContainer,
   RbacListEmpty,
-  RbacListHeader,
   RbacListItem,
 } from "@/components/organization/rbac-list-item"
+import { PageFilterBar, PageToolbar } from "@/components/page-toolbar"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -40,15 +41,14 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
-import { Input } from "@/components/ui/input"
+import { DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Label } from "@/components/ui/label"
+import {
+  RowMenu,
+  RowMenuContent,
+  RowMenuItem,
+  RowMenuSeparator,
+} from "@/components/ui/row-menu"
 import {
   Select,
   SelectContent,
@@ -65,7 +65,13 @@ import {
 } from "@/lib/hooks"
 import { rolesForAssignmentEdit, rolesForScope } from "@/lib/rbac"
 
-export function OrgRbacAssignments() {
+/** Props for {@link OrgRbacAssignments}. */
+export interface OrgRbacAssignmentsProps {
+  /** Control that switches between the tables sharing this page. */
+  viewSwitcher?: ReactNode
+}
+
+export function OrgRbacAssignments({ viewSwitcher }: OrgRbacAssignmentsProps) {
   const [selectedAssignment, setSelectedAssignment] =
     useState<GroupRoleAssignmentReadWithDetails | null>(null)
   const [expandedAssignmentId, setExpandedAssignmentId] = useState<
@@ -160,28 +166,48 @@ export function OrgRbacAssignments() {
           }
         }}
       >
-        <div className="space-y-4">
-          <RbacListHeader
-            left={
-              <div className="relative">
-                <SearchIcon className="absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  placeholder="Search assignments..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="h-9 w-[250px] pl-8"
-                />
-              </div>
+        <div className="flex flex-col">
+          <HeaderActionsPortal>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7 bg-background text-xs"
+              onClick={() => setIsCreateOpen(true)}
+            >
+              <PlusIcon className="mr-1 size-3.5" />
+              Create assignment
+            </Button>
+          </HeaderActionsPortal>
+          <PageToolbar
+            actions={
+              <ListCount
+                count={filteredAssignments.length}
+                label={
+                  filteredAssignments.length === 1
+                    ? "assignment"
+                    : "assignments"
+                }
+              />
             }
-            right={
-              <DialogTrigger asChild>
-                <Button size="sm" onClick={() => setIsCreateOpen(true)}>
-                  <PlusIcon className="mr-2 size-4" />
-                  Create assignment
-                </Button>
-              </DialogTrigger>
-            }
-          />
+          >
+            <ListHeaderSearch
+              placeholder="Search assignments..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+          </PageToolbar>
+          {viewSwitcher || searchQuery.trim().length > 0 ? (
+            <PageFilterBar
+              className="flex-nowrap items-start"
+              trailing={
+                searchQuery.trim().length > 0 ? (
+                  <FilterResetButton onReset={() => setSearchQuery("")} />
+                ) : undefined
+              }
+            >
+              {viewSwitcher}
+            </PageFilterBar>
+          ) : null}
 
           {isLoading ? (
             <RbacListContainer>
@@ -240,7 +266,7 @@ export function OrgRbacAssignments() {
                     setExpandedAssignmentId(expanded ? assignment.id : null)
                   }
                   actions={
-                    <DropdownMenu>
+                    <RowMenu>
                       <DropdownMenuTrigger asChild>
                         <Button
                           variant="ghost"
@@ -250,35 +276,35 @@ export function OrgRbacAssignments() {
                           <DotsHorizontalIcon className="size-4" />
                         </Button>
                       </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
-                        <DropdownMenuItem
+                      <RowMenuContent align="end">
+                        <RowMenuItem
                           onClick={() =>
                             navigator.clipboard.writeText(assignment.id)
                           }
                         >
                           Copy assignment ID
-                        </DropdownMenuItem>
-                        <DropdownMenuSeparator />
+                        </RowMenuItem>
+                        <RowMenuSeparator />
                         <DialogTrigger asChild>
-                          <DropdownMenuItem
+                          <RowMenuItem
                             onClick={() => {
                               setSelectedAssignment(assignment)
                               setIsEditOpen(true)
                             }}
                           >
                             Change role
-                          </DropdownMenuItem>
+                          </RowMenuItem>
                         </DialogTrigger>
                         <AlertDialogTrigger asChild>
-                          <DropdownMenuItem
+                          <RowMenuItem
                             className="text-rose-500 focus:text-rose-600"
                             onClick={() => setSelectedAssignment(assignment)}
                           >
                             Delete
-                          </DropdownMenuItem>
+                          </RowMenuItem>
                         </AlertDialogTrigger>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
+                      </RowMenuContent>
+                    </RowMenu>
                   }
                 >
                   <div className="space-y-3">

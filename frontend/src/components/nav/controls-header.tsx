@@ -1,28 +1,15 @@
 "use client"
 
 import {
-  AlertTriangle,
-  Check,
   ChevronDown,
   ExternalLinkIcon,
-  FileText,
   FileUpIcon,
-  Flag,
-  Flame,
   FolderIcon,
-  KeyRound,
-  ListIcon,
-  ListTreeIcon,
   LockKeyhole,
-  MessageSquare,
   MousePointerClickIcon,
   PanelRight,
   Plus,
-  TagsIcon,
-  Trash2,
-  UngroupIcon,
-  User,
-  X,
+  Sparkles,
 } from "lucide-react"
 import dynamic from "next/dynamic"
 import Link from "next/link"
@@ -41,7 +28,6 @@ import {
 } from "@/components/agents/agents-catalog-view-toggle"
 import { AgentFolderCreateDialog } from "@/components/agents/agents-dashboard"
 import { CreateAgentDialog } from "@/components/agents/create-agent-dialog"
-import { useAgentsChannelsHref } from "@/components/agents/external-channels/agents-channels-href"
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import { AddCaseDropdown } from "@/components/cases/add-case-dropdown"
 import { AddCaseDuration } from "@/components/cases/add-case-duration"
@@ -49,7 +35,6 @@ import { AddCaseTag } from "@/components/cases/add-case-tag"
 import { AddCaseType } from "@/components/cases/add-case-type"
 import { AddCustomField } from "@/components/cases/add-custom-field"
 import {
-  getCategoryTextClass,
   PRIORITIES,
   SEVERITIES,
   STATUSES,
@@ -66,13 +51,16 @@ import {
   CasesViewToggle,
 } from "@/components/cases/cases-view-toggle"
 import { RetitleBrokenChatsButton } from "@/components/chat/retitle-broken-chats-button"
+import {
+  type BulkAction,
+  BulkActionsPalette,
+} from "@/components/command-palette/bulk-actions-palette"
 import { AddWorkflowTag } from "@/components/dashboard/add-workflow-tag"
 import { CreateWorkflowButton } from "@/components/dashboard/create-workflow-button"
 import {
   WorkflowsCatalogViewMode,
   WorkflowsCatalogViewToggle,
 } from "@/components/dashboard/workflows-catalog-view-toggle"
-import { DynamicLucideIcon } from "@/components/dynamic-lucide-icon"
 import { FormViewToggle } from "@/components/forms/form-view-toggle"
 import { CreateFormDialog } from "@/components/forms/forms-dashboard"
 import { CreateCustomProviderDialog } from "@/components/integrations/create-custom-provider-dialog"
@@ -82,6 +70,7 @@ import {
   FolderPathBreadcrumb,
   normalizeFolderPath,
 } from "@/components/nav/folder-path-breadcrumb"
+import { HeaderActionsSlot } from "@/components/nav/header-actions-slot"
 import { CreateResponseActionButton } from "@/components/response-actions/create-response-action-dialog"
 import { CreateSkillButton } from "@/components/skills/create-skill-button"
 import {
@@ -90,7 +79,6 @@ import {
 } from "@/components/skills/skills-catalog-view-toggle"
 import { SkillFolderCreateDialog } from "@/components/skills/skills-dashboard"
 import { SkillsDetailActions } from "@/components/skills/skills-detail-actions"
-import { TableSelectionCount } from "@/components/tables/ag-grid-bulk-actions"
 import { TableActionsButton } from "@/components/tables/table-actions-button"
 import { CreateTableDialog } from "@/components/tables/table-create-dialog"
 import {
@@ -115,6 +103,12 @@ const SimpleEditor = dynamic(
 )
 
 import {
+  CrumbSeparator,
+  ScopeBreadcrumb,
+  type ScopeCrumb,
+  useWorkspaceBreadcrumbScope,
+} from "@/components/nav/scope-breadcrumb"
+import {
   AlertDialog,
   AlertDialogAction,
   AlertDialogCancel,
@@ -130,10 +124,8 @@ import {
   BreadcrumbLink,
   BreadcrumbList,
   BreadcrumbPage,
-  BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb"
 import { Button } from "@/components/ui/button"
-import { ButtonGroup, ButtonGroupText } from "@/components/ui/button-group"
 import {
   Dialog,
   DialogBody,
@@ -148,10 +140,6 @@ import {
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Kbd } from "@/components/ui/kbd"
@@ -199,11 +187,14 @@ import {
   useGetCase,
   useGetTable,
 } from "@/lib/hooks"
-import { cn } from "@/lib/utils"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
 interface PageConfig {
   title: string | ReactNode
+  /** The page a string `title` is a subpage of, shown before it. */
+  parent?: ScopeCrumb
+  /** Further ancestors of a string `title`, shown between `parent` and it. */
+  ancestors?: ScopeCrumb[]
   actions?: ReactNode
   /**
    * Browser tab title. Defaults to `title` when it is a string; pages whose
@@ -375,8 +366,21 @@ function ResponseActionsHeaderActions() {
 
 function IntegrationsActions() {
   const [oauthDialogOpen, setOauthDialogOpen] = useState(false)
-  const [credentialDialogOpen, setCredentialDialogOpen] = useState(false)
-  const canCreateSecrets = useScopeCheck("secret:create") === true
+  const canCreateIntegrations = useScopeCheck("integration:create") === true
+  const pathname = usePathname()
+  const searchParams = useSearchParams()
+  const router = useRouter()
+
+  if (!canCreateIntegrations) {
+    return null
+  }
+
+  function openCreateMcpServer() {
+    if (!pathname) return
+    const params = new URLSearchParams(searchParams?.toString())
+    params.set("createMcpServer", Date.now().toString())
+    router.replace(`${pathname}?${params.toString()}`, { scroll: false })
+  }
 
   return (
     <>
@@ -397,17 +401,6 @@ function IntegrationsActions() {
           "
         >
           <DropdownMenuGroup>
-            {canCreateSecrets ? (
-              <DropdownMenuItem onSelect={() => setCredentialDialogOpen(true)}>
-                <KeyRound className="size-4 text-foreground/80" />
-                <div className="flex flex-col text-xs">
-                  <span>Key-value credentials</span>
-                  <span className="text-xs text-muted-foreground">
-                    Store API keys and tokens
-                  </span>
-                </div>
-              </DropdownMenuItem>
-            ) : null}
             <DropdownMenuItem onSelect={() => setOauthDialogOpen(true)}>
               <LockKeyhole className="size-4 text-foreground/80" />
               <div className="flex flex-col text-xs">
@@ -417,13 +410,18 @@ function IntegrationsActions() {
                 </span>
               </div>
             </DropdownMenuItem>
+            <DropdownMenuItem onSelect={openCreateMcpServer}>
+              <Sparkles className="size-4 text-foreground/80" />
+              <div className="flex flex-col text-xs">
+                <span>Custom MCP server</span>
+                <span className="text-xs text-muted-foreground">
+                  Connect by URL or command
+                </span>
+              </div>
+            </DropdownMenuItem>
           </DropdownMenuGroup>
         </DropdownMenuContent>
       </DropdownMenu>
-      <CreateCredentialDialog
-        open={credentialDialogOpen}
-        onOpenChange={setCredentialDialogOpen}
-      />
       <CreateCustomProviderDialog
         open={oauthDialogOpen}
         onOpenChange={setOauthDialogOpen}
@@ -552,7 +550,7 @@ function BreadcrumbEntityPage({
   }
 
   return (
-    <BreadcrumbPage className="font-semibold text-muted-foreground">
+    <BreadcrumbPage className="font-medium text-muted-foreground">
       {label}
     </BreadcrumbPage>
   )
@@ -570,15 +568,13 @@ function SkillsBreadcrumb({
 
   return (
     <Breadcrumb>
-      <BreadcrumbList className="relative z-10 flex items-center gap-2 text-sm flex-nowrap overflow-hidden whitespace-nowrap min-w-0 bg-transparent pr-1">
+      <BreadcrumbList className="relative z-10 flex items-center gap-1.5 text-xs flex-nowrap overflow-hidden whitespace-nowrap min-w-0 bg-transparent pr-1">
         <BreadcrumbItem>
-          <BreadcrumbLink asChild className="font-semibold hover:no-underline">
+          <BreadcrumbLink asChild className="font-medium hover:no-underline">
             <Link href={`/workspaces/${workspaceId}/skills`}>Skills</Link>
           </BreadcrumbLink>
         </BreadcrumbItem>
-        <BreadcrumbSeparator className="shrink-0">
-          <span className="text-muted-foreground">/</span>
-        </BreadcrumbSeparator>
+        <CrumbSeparator />
         <BreadcrumbItem className="gap-2">
           <BreadcrumbEntityPage
             label={skill?.name}
@@ -662,7 +658,6 @@ function AgentsActions() {
   const [createTagDialogOpen, setCreateTagDialogOpen] = useState(false)
   const [folderDialogOpen, setFolderDialogOpen] = useState(false)
 
-  const channelsHref = useAgentsChannelsHref(workspaceId)
   const catalogView = pathname?.includes("/agents/tags")
     ? AgentsCatalogViewMode.Tags
     : pathname?.includes("/agents/channels")
@@ -748,12 +743,11 @@ function AgentsActions() {
 
   return (
     <>
-      {organizationEnabled || channelsHref ? (
+      {organizationEnabled && catalogView !== AgentsCatalogViewMode.Channels ? (
         <AgentsCatalogViewToggle
           view={catalogView}
           agentsHref={agentsHref}
-          tagsHref={organizationEnabled ? tagsHref : undefined}
-          channelsHref={channelsHref}
+          tagsHref={tagsHref}
         />
       ) : null}
       <WorkspaceResourceSyncActions
@@ -826,21 +820,6 @@ function CasesActions() {
   const tagsHref = workspaceId
     ? `/workspaces/${workspaceId}/cases/tags`
     : undefined
-  const customFieldsHref = workspaceId
-    ? `/workspaces/${workspaceId}/cases/custom-fields`
-    : undefined
-  const dropdownsHref = workspaceId
-    ? `/workspaces/${workspaceId}/cases/dropdowns`
-    : undefined
-  const closureRequirementsHref = workspaceId
-    ? `/workspaces/${workspaceId}/cases/closure-requirements`
-    : undefined
-  const durationsHref = workspaceId
-    ? `/workspaces/${workspaceId}/cases/durations`
-    : undefined
-  const caseTypesHref = workspaceId
-    ? `/workspaces/${workspaceId}/cases/case-types`
-    : undefined
   let syncActions: ReactNode = null
   if (view === CasesViewMode.CaseTypes) {
     syncActions = (
@@ -904,16 +883,13 @@ function CasesActions() {
 
   return (
     <>
-      <CasesViewToggle
-        view={view}
-        casesHref={casesHref}
-        caseTypesHref={caseTypesHref}
-        tagsHref={tagsHref}
-        customFieldsHref={customFieldsHref}
-        dropdownsHref={dropdownsHref}
-        closureRequirementsHref={closureRequirementsHref}
-        durationsHref={durationsHref}
-      />
+      {view === CasesViewMode.Cases || view === CasesViewMode.Tags ? (
+        <CasesViewToggle
+          view={view}
+          casesHref={casesHref}
+          tagsHref={tagsHref}
+        />
+      ) : null}
       {syncActions}
       {view === CasesViewMode.CaseTypes ? (
         <AddCaseType />
@@ -1174,17 +1150,138 @@ function CasesSelectionActionsBar({ enabled = true }: { enabled?: boolean }) {
     isAddingComments ||
     isAppending ||
     Boolean(isChangingParent)
-  const canUpdate = Boolean(bulkUpdateSelectedCases) && !isBusy
   const canChangeParent = Boolean(setParentForSelectedCases) && !isBusy
   const pluralisedCases = `${selectedCount} case${selectedCount === 1 ? "" : "s"}`
-  const canApplyTags = !isBusy && caseTags && caseTags.length > 0
+  const updateCases = (
+    fields: Parameters<NonNullable<typeof bulkUpdateSelectedCases>>[0],
+    successTitle: string
+  ) =>
+    bulkUpdateSelectedCases?.(fields, {
+      successTitle,
+      successDescription: `Applied to ${pluralisedCases}.`,
+    })
 
-  const handleClearSelection = () => {
-    if (isBusy) {
-      return
-    }
-    clearSelection?.()
-  }
+  const actions: BulkAction[] = [
+    ...statusOptions.map((status) => ({
+      label: `Status: ${status.label}`,
+      disabled: caseAddonsEnabled && workspaceLoading,
+      run: () => {
+        if (
+          caseAddonsEnabled &&
+          (status.value === "closed" || status.value === "resolved") &&
+          (requiredProperties?.length ||
+            caseFieldDefinitions?.some(
+              (field) => !field.reserved && field.required_on_closure
+            ) ||
+            dropdownDefinitions?.some(
+              (definition) => definition.required_on_closure
+            ))
+        ) {
+          setClosureDialog({ open: true, targetStatus: status.value })
+          return
+        }
+        return updateCases(
+          { status: status.value },
+          `Status set to ${status.label}`
+        )
+      },
+    })),
+    ...priorityOptions.map((priority) => ({
+      label: `Priority: ${priority.label}`,
+      run: () =>
+        updateCases(
+          { priority: priority.value },
+          `Priority set to ${priority.label}`
+        ),
+    })),
+    ...severityOptions.map((severity) => ({
+      label: `Severity: ${severity.label}`,
+      run: () =>
+        updateCases(
+          { severity: severity.value },
+          `Severity set to ${severity.label}`
+        ),
+    })),
+    ...(caseAddonsEnabled && !dropdownDefinitionsIsLoading
+      ? (dropdownDefinitions ?? []).flatMap((definition) => [
+          {
+            id: `${definition.id}:none`,
+            label: `${definition.name}: None`,
+            run: () =>
+              updateCases(
+                {
+                  dropdown_values: [
+                    { definition_id: definition.id, option_id: null },
+                  ],
+                },
+                `${definition.name} cleared`
+              ),
+          },
+          ...(definition.options ?? []).map((option) => ({
+            id: `${definition.id}:${option.id}`,
+            label: `${definition.name}: ${option.label}`,
+            run: () =>
+              updateCases(
+                {
+                  dropdown_values: [
+                    { definition_id: definition.id, option_id: option.id },
+                  ],
+                },
+                `${definition.name} set to ${option.label}`
+              ),
+          })),
+        ])
+      : []),
+    ...(!membersLoading
+      ? assigneeOptions.map((assignee) => ({
+          id: `assignee:${assignee.value}`,
+          label: `Assign to: ${assignee.label}`,
+          run: () =>
+            updateCases(
+              {
+                assignee_id:
+                  assignee.value === UNASSIGNED ? null : assignee.value,
+              },
+              assignee.value === UNASSIGNED
+                ? "Cases unassigned"
+                : `Assigned to ${assignee.label}`
+            ),
+        }))
+      : []),
+    ...(!caseTagsIsLoading
+      ? (caseTags ?? []).map((tag) => ({
+          id: `tag:${tag.id}`,
+          label: `Tag: ${tag.name}`,
+          selected: selectedTagIds.has(tag.id),
+          keepOpen: true,
+          run: () => handleToggleTagSelection(tag.id),
+        }))
+      : []),
+    {
+      id: "apply-tags",
+      label: `Apply tags (${selectedTagIds.size})`,
+      disabled: selectedTagIds.size === 0 || !caseTags?.length,
+      run: handleApplyTags,
+    },
+    {
+      label: "Group case",
+      disabled: !canChangeParent,
+      run: () => setParentPickerOpen(true),
+    },
+    {
+      label: "Ungroup case",
+      disabled: !canChangeParent,
+      run: () => setParentForSelectedCases?.(null),
+    },
+    { label: "Add comment", run: () => setCommentDialogOpen(true) },
+    { label: "Append to description", run: () => setAppendDialogOpen(true) },
+    {
+      label: "Delete",
+      disabled: !deleteSelected,
+      destructive: true,
+      run: () => setConfirmDeleteOpen(true),
+    },
+  ]
 
   const handleDelete = async () => {
     if (!deleteSelected) {
@@ -1196,502 +1293,14 @@ function CasesSelectionActionsBar({ enabled = true }: { enabled?: boolean }) {
 
   return (
     <>
-      <ButtonGroup className="max-w-full">
-        <ButtonGroupText className="h-7 px-4 text-xs">
-          <span className="font-medium">{selectedCount}</span>
-          <span>selected {selectedCount === 1 ? "case" : "cases"}</span>
-          {clearSelection && (
-            <button
-              type="button"
-              onClick={handleClearSelection}
-              disabled={isBusy}
-              className={cn(
-                "ml-1 flex size-5 items-center justify-center rounded-full border border-border text-muted-foreground transition hover:bg-muted",
-                isBusy && "cursor-not-allowed opacity-60 hover:bg-transparent"
-              )}
-              aria-label="Clear case selection"
-            >
-              <X className="size-3.5" />
-            </button>
-          )}
-        </ButtonGroupText>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-7 px-3 text-xs font-medium"
-              disabled={isBusy || !bulkUpdateSelectedCases}
-            >
-              {isBusy && <Spinner className="mr-2 size-3" />}
-              Actions
-              <ChevronDown className="ml-1 size-3" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="center" className="w-44">
-            <DropdownMenuSub>
-              <DropdownMenuSubTrigger
-                disabled={!canUpdate || (caseAddonsEnabled && workspaceLoading)}
-              >
-                <span className="flex items-center gap-2">
-                  <Flag className="size-3 text-muted-foreground" aria-hidden />
-                  <span>Status</span>
-                </span>
-              </DropdownMenuSubTrigger>
-              <DropdownMenuSubContent className="w-48">
-                {statusOptions.map((status) => (
-                  <DropdownMenuItem
-                    key={status.value}
-                    disabled={!canUpdate}
-                    className="flex items-center gap-2"
-                    onSelect={async () => {
-                      if (!bulkUpdateSelectedCases) {
-                        return
-                      }
-                      // Intercept closed/resolved for closure requirements
-                      if (
-                        caseAddonsEnabled &&
-                        (status.value === "closed" ||
-                          status.value === "resolved")
-                      ) {
-                        const reqFields =
-                          caseFieldDefinitions?.filter(
-                            (f) => !f.reserved && f.required_on_closure
-                          ) ?? []
-                        const reqDropdowns =
-                          dropdownDefinitions?.filter(
-                            (d) => d.required_on_closure
-                          ) ?? []
-                        if (
-                          requiredProperties?.length ||
-                          reqFields.length > 0 ||
-                          reqDropdowns.length > 0
-                        ) {
-                          setClosureDialog({
-                            open: true,
-                            targetStatus: status.value,
-                          })
-                          return
-                        }
-                      }
-                      await bulkUpdateSelectedCases(
-                        { status: status.value },
-                        {
-                          successTitle: `Status set to ${status.label}`,
-                          successDescription: `Applied to ${pluralisedCases}.`,
-                        }
-                      )
-                    }}
-                  >
-                    {status.icon && (
-                      <status.icon
-                        className={cn(
-                          "size-3",
-                          getCategoryTextClass(status.color)
-                        )}
-                        aria-hidden
-                      />
-                    )}
-                    <span>{status.label}</span>
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuSubContent>
-            </DropdownMenuSub>
-            <DropdownMenuSub>
-              <DropdownMenuSubTrigger disabled={!canUpdate}>
-                <span className="flex items-center gap-2">
-                  <AlertTriangle
-                    className="size-3 text-muted-foreground"
-                    aria-hidden
-                  />
-                  <span>Priority</span>
-                </span>
-              </DropdownMenuSubTrigger>
-              <DropdownMenuSubContent className="w-48">
-                {priorityOptions.map((priority) => (
-                  <DropdownMenuItem
-                    key={priority.value}
-                    disabled={!canUpdate}
-                    className="flex items-center gap-2"
-                    onSelect={async () => {
-                      if (!bulkUpdateSelectedCases) {
-                        return
-                      }
-                      await bulkUpdateSelectedCases(
-                        { priority: priority.value },
-                        {
-                          successTitle: `Priority set to ${priority.label}`,
-                          successDescription: `Applied to ${pluralisedCases}.`,
-                        }
-                      )
-                    }}
-                  >
-                    {priority.icon && (
-                      <priority.icon
-                        className={cn(
-                          "size-3",
-                          getCategoryTextClass(priority.color)
-                        )}
-                        aria-hidden
-                      />
-                    )}
-                    <span>{priority.label}</span>
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuSubContent>
-            </DropdownMenuSub>
-            <DropdownMenuSub>
-              <DropdownMenuSubTrigger disabled={!canUpdate}>
-                <span className="flex items-center gap-2">
-                  <Flame className="size-3 text-muted-foreground" aria-hidden />
-                  <span>Severity</span>
-                </span>
-              </DropdownMenuSubTrigger>
-              <DropdownMenuSubContent className="w-48">
-                {severityOptions.map((severity) => (
-                  <DropdownMenuItem
-                    key={severity.value}
-                    disabled={!canUpdate}
-                    className="flex items-center gap-2"
-                    onSelect={async () => {
-                      if (!bulkUpdateSelectedCases) {
-                        return
-                      }
-                      await bulkUpdateSelectedCases(
-                        { severity: severity.value },
-                        {
-                          successTitle: `Severity set to ${severity.label}`,
-                          successDescription: `Applied to ${pluralisedCases}.`,
-                        }
-                      )
-                    }}
-                  >
-                    {severity.icon && (
-                      <severity.icon
-                        className={cn(
-                          "size-3",
-                          getCategoryTextClass(severity.color)
-                        )}
-                        aria-hidden
-                      />
-                    )}
-                    <span>{severity.label}</span>
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuSubContent>
-            </DropdownMenuSub>
-            {caseAddonsEnabled && dropdownDefinitionsIsLoading && (
-              <DropdownMenuItem disabled>
-                <Spinner className="mr-2 size-3" /> Loading dropdowns...
-              </DropdownMenuItem>
-            )}
-            {caseAddonsEnabled &&
-              !dropdownDefinitionsIsLoading &&
-              dropdownDefinitions?.map((definition) => (
-                <DropdownMenuSub key={definition.id}>
-                  <DropdownMenuSubTrigger disabled={!canUpdate}>
-                    <span className="flex min-w-0 items-center gap-2">
-                      <span className="shrink-0">
-                        {definition.icon_name ? (
-                          <DynamicLucideIcon
-                            name={definition.icon_name}
-                            className="size-3 text-muted-foreground"
-                            fallback={
-                              <ListIcon className="size-3 text-muted-foreground" />
-                            }
-                          />
-                        ) : (
-                          <ListIcon className="size-3 text-muted-foreground" />
-                        )}
-                      </span>
-                      <span className="truncate" title={definition.name}>
-                        {definition.name}
-                      </span>
-                    </span>
-                  </DropdownMenuSubTrigger>
-                  <DropdownMenuSubContent className="w-48">
-                    <DropdownMenuItem
-                      disabled={!canUpdate}
-                      className="flex items-center gap-2"
-                      onSelect={async () => {
-                        if (!bulkUpdateSelectedCases) return
-                        await bulkUpdateSelectedCases(
-                          {
-                            dropdown_values: [
-                              {
-                                definition_id: definition.id,
-                                option_id: null,
-                              },
-                            ],
-                          },
-                          {
-                            successTitle: `${definition.name} cleared`,
-                            successDescription: `Applied to ${pluralisedCases}.`,
-                          }
-                        )
-                      }}
-                    >
-                      <span className="text-muted-foreground">None</span>
-                    </DropdownMenuItem>
-                    {definition.options?.map((opt) => {
-                      const optionStyle = opt.color
-                        ? ({ color: opt.color } as React.CSSProperties)
-                        : undefined
-                      return (
-                        <DropdownMenuItem
-                          key={opt.id}
-                          disabled={!canUpdate}
-                          className="flex items-center gap-2"
-                          onSelect={async () => {
-                            if (!bulkUpdateSelectedCases) return
-                            await bulkUpdateSelectedCases(
-                              {
-                                dropdown_values: [
-                                  {
-                                    definition_id: definition.id,
-                                    option_id: opt.id,
-                                  },
-                                ],
-                              },
-                              {
-                                successTitle: `${definition.name} set to ${opt.label}`,
-                                successDescription: `Applied to ${pluralisedCases}.`,
-                              }
-                            )
-                          }}
-                        >
-                          {opt.icon_name ? (
-                            <DynamicLucideIcon
-                              name={opt.icon_name}
-                              className="size-3"
-                              style={optionStyle}
-                              fallback={
-                                <span
-                                  className="size-3 shrink-0 rounded-full bg-muted-foreground/40"
-                                  style={optionStyle}
-                                />
-                              }
-                            />
-                          ) : opt.color ? (
-                            <span
-                              className="size-3 shrink-0 rounded-full"
-                              style={{ backgroundColor: opt.color }}
-                            />
-                          ) : null}
-                          <span style={optionStyle}>{opt.label}</span>
-                        </DropdownMenuItem>
-                      )
-                    })}
-                  </DropdownMenuSubContent>
-                </DropdownMenuSub>
-              ))}
-            <DropdownMenuSub>
-              <DropdownMenuSubTrigger disabled={!canUpdate}>
-                <span className="flex items-center gap-2">
-                  <User className="size-3 text-muted-foreground" aria-hidden />
-                  <span>Assign to</span>
-                </span>
-              </DropdownMenuSubTrigger>
-              <DropdownMenuSubContent className="w-56">
-                {membersLoading && (
-                  <DropdownMenuItem disabled>
-                    <Spinner className="mr-2 size-3" /> Loading assignees...
-                  </DropdownMenuItem>
-                )}
-                {!membersLoading && assigneeOptions.length <= 1 && (
-                  <DropdownMenuItem disabled>No members found</DropdownMenuItem>
-                )}
-                {!membersLoading &&
-                  assigneeOptions.map((assignee) => (
-                    <DropdownMenuItem
-                      key={assignee.value}
-                      disabled={!canUpdate}
-                      onSelect={async () => {
-                        if (!bulkUpdateSelectedCases) {
-                          return
-                        }
-                        const isUnassigned = assignee.value === UNASSIGNED
-                        await bulkUpdateSelectedCases(
-                          { assignee_id: isUnassigned ? null : assignee.value },
-                          {
-                            successTitle: isUnassigned
-                              ? "Cases unassigned"
-                              : `Assigned to ${assignee.label}`,
-                            successDescription: `Applied to ${pluralisedCases}.`,
-                          }
-                        )
-                      }}
-                    >
-                      {assignee.label}
-                    </DropdownMenuItem>
-                  ))}
-              </DropdownMenuSubContent>
-            </DropdownMenuSub>
-            <DropdownMenuSub>
-              <DropdownMenuSubTrigger disabled={!canApplyTags}>
-                <span className="flex items-center gap-2">
-                  <TagsIcon
-                    className="size-3 text-muted-foreground"
-                    aria-hidden
-                  />
-                  <span>Apply tags</span>
-                </span>
-              </DropdownMenuSubTrigger>
-              <DropdownMenuSubContent className="w-56">
-                {caseTagsIsLoading && (
-                  <DropdownMenuItem disabled>
-                    <Spinner className="mr-2 size-3" /> Loading tags...
-                  </DropdownMenuItem>
-                )}
-                {!caseTagsIsLoading && (!caseTags || caseTags.length === 0) && (
-                  <DropdownMenuItem disabled>
-                    No tags available
-                  </DropdownMenuItem>
-                )}
-                {!caseTagsIsLoading && caseTags && caseTags.length > 0 && (
-                  <>
-                    <div className="max-h-48 overflow-y-auto">
-                      {caseTags.map((tag) => {
-                        const isSelected = selectedTagIds.has(tag.id)
-                        return (
-                          <DropdownMenuItem
-                            key={tag.id}
-                            disabled={isBusy}
-                            className="flex items-center gap-2"
-                            onSelect={(e) => {
-                              e.preventDefault()
-                              handleToggleTagSelection(tag.id)
-                            }}
-                          >
-                            <div
-                              className={cn(
-                                "flex size-4 shrink-0 items-center justify-center rounded-sm border",
-                                isSelected
-                                  ? "border-primary bg-primary text-primary-foreground"
-                                  : "border-muted-foreground/40"
-                              )}
-                            >
-                              {isSelected && (
-                                <Check className="size-3" aria-hidden />
-                              )}
-                            </div>
-                            <div
-                              className="size-2 shrink-0 rounded-full"
-                              style={{
-                                backgroundColor: tag.color || undefined,
-                              }}
-                            />
-                            <span className="truncate">{tag.name}</span>
-                          </DropdownMenuItem>
-                        )
-                      })}
-                    </div>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      disabled={selectedTagIds.size === 0 || isBusy}
-                      className="justify-center font-medium"
-                      onSelect={async (e) => {
-                        e.preventDefault()
-                        await handleApplyTags()
-                      }}
-                    >
-                      {isApplyingTags ? (
-                        <>
-                          <Spinner className="mr-2 size-3" />
-                          Applying...
-                        </>
-                      ) : (
-                        <>
-                          Apply{" "}
-                          {selectedTagIds.size > 0 &&
-                            `(${selectedTagIds.size})`}
-                        </>
-                      )}
-                    </DropdownMenuItem>
-                  </>
-                )}
-              </DropdownMenuSubContent>
-            </DropdownMenuSub>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              disabled={!canChangeParent}
-              onSelect={(event) => {
-                event.preventDefault()
-                setParentPickerOpen(true)
-              }}
-            >
-              <span className="flex items-center gap-2">
-                <ListTreeIcon
-                  className="size-3 text-muted-foreground"
-                  aria-hidden
-                />
-                <span>Group case</span>
-              </span>
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              disabled={!canChangeParent}
-              onSelect={async () => {
-                await setParentForSelectedCases?.(null)
-              }}
-            >
-              <span className="flex items-center gap-2">
-                <UngroupIcon
-                  className="size-3 text-muted-foreground"
-                  aria-hidden
-                />
-                <span>Ungroup case</span>
-              </span>
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              disabled={isBusy}
-              onSelect={(event) => {
-                event.preventDefault()
-                setCommentDialogOpen(true)
-              }}
-            >
-              <span className="flex items-center gap-2">
-                <MessageSquare
-                  className="size-3 text-muted-foreground"
-                  aria-hidden
-                />
-                <span>Add comment</span>
-              </span>
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              disabled={isBusy}
-              onSelect={(event) => {
-                event.preventDefault()
-                setAppendDialogOpen(true)
-              }}
-            >
-              <span className="flex items-center gap-2">
-                <FileText
-                  className="size-3 text-muted-foreground"
-                  aria-hidden
-                />
-                <span>Append to description</span>
-              </span>
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              className="text-destructive focus:text-destructive"
-              disabled={!deleteSelected || isBusy}
-              onSelect={(event) => {
-                event.preventDefault()
-                if (deleteSelected) {
-                  setConfirmDeleteOpen(true)
-                }
-              }}
-            >
-              <span className="flex items-center gap-2">
-                <Trash2 className="size-3" aria-hidden />
-                <span>Delete</span>
-              </span>
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </ButtonGroup>
+      <BulkActionsPalette
+        count={selectedCount}
+        countLabel={`${selectedCount} selected ${selectedCount === 1 ? "case" : "cases"}`}
+        clear={clearSelection}
+        clearLabel="Clear case selection"
+        busy={isBusy}
+        actions={bulkUpdateSelectedCases ? actions : []}
+      />
       <CasePickerDialog
         open={Boolean(setParentForSelectedCases) && parentPickerOpen}
         onOpenChange={setParentPickerOpen}
@@ -1870,15 +1479,15 @@ function MembersActions() {
   return <AddWorkspaceMember workspace={workspace} />
 }
 
-function CredentialsActions() {
+function SecretsActions() {
   const [dialogOpen, setDialogOpen] = useState(false)
   const canCreateSecrets = useScopeCheck("secret:create")
 
   return (
     <>
       <WorkspaceResourceSyncActions
-        label="credential metadata"
-        branchSlug="credentials"
+        label="secret metadata"
+        branchSlug="secrets"
         resources={["secret_metadata"]}
       />
       {canCreateSecrets === true && (
@@ -1890,7 +1499,7 @@ function CredentialsActions() {
             onClick={() => setDialogOpen(true)}
           >
             <Plus className="mr-1 h-3.5 w-3.5" />
-            Create credential
+            Create secret
           </Button>
           <CreateCredentialDialog
             open={dialogOpen}
@@ -1929,35 +1538,6 @@ function ServiceAccountsActions() {
     >
       <Plus className="mr-1 h-3.5 w-3.5" />
       Create service account
-    </Button>
-  )
-}
-
-function McpServersActions() {
-  const canCreate = useScopeCheck("integration:create")
-  const pathname = usePathname()
-  const searchParams = useSearchParams()
-  const router = useRouter()
-
-  if (canCreate !== true || !pathname) {
-    return null
-  }
-
-  return (
-    <Button
-      variant="outline"
-      size="sm"
-      className="h-7 bg-background"
-      onClick={() => {
-        const params = new URLSearchParams(searchParams?.toString())
-        params.set("createMcpServer", Date.now().toString())
-        router.replace(`${pathname}?${params.toString()}`, {
-          scroll: false,
-        })
-      }}
-    >
-      <Plus className="mr-1 h-3.5 w-3.5" />
-      Add MCP server
     </Button>
   )
 }
@@ -2023,15 +1603,13 @@ function CaseBreadcrumb({
 
   return (
     <Breadcrumb>
-      <BreadcrumbList className="relative z-10 flex items-center gap-2 text-sm flex-nowrap overflow-hidden whitespace-nowrap min-w-0 bg-transparent pr-1">
+      <BreadcrumbList className="relative z-10 flex items-center gap-1.5 text-xs flex-nowrap overflow-hidden whitespace-nowrap min-w-0 bg-transparent pr-1">
         <BreadcrumbItem>
-          <BreadcrumbLink asChild className="font-semibold hover:no-underline">
+          <BreadcrumbLink asChild className="font-medium hover:no-underline">
             <Link href={`/workspaces/${workspaceId}/cases`}>Cases</Link>
           </BreadcrumbLink>
         </BreadcrumbItem>
-        <BreadcrumbSeparator className="shrink-0">
-          <span className="text-muted-foreground">/</span>
-        </BreadcrumbSeparator>
+        <CrumbSeparator />
         <BreadcrumbItem>
           <BreadcrumbEntityPage
             label={caseData?.short_id}
@@ -2139,9 +1717,7 @@ function FormBreadcrumb({
   )
 
   if (!enabled) {
-    return (
-      <h1 className="text-sm font-semibold text-muted-foreground">Forms</h1>
-    )
+    return <h1 className="text-xs font-medium text-muted-foreground">Forms</h1>
   }
 
   async function setOnline(next: boolean) {
@@ -2166,18 +1742,13 @@ function FormBreadcrumb({
   return (
     <div className="flex min-w-0 items-center gap-3">
       <Breadcrumb className="min-w-0">
-        <BreadcrumbList className="flex min-w-0 flex-nowrap items-center gap-2 overflow-hidden whitespace-nowrap text-sm">
+        <BreadcrumbList className="flex min-w-0 flex-nowrap items-center gap-1.5 overflow-hidden whitespace-nowrap text-xs">
           <BreadcrumbItem>
-            <BreadcrumbLink
-              asChild
-              className="font-semibold hover:no-underline"
-            >
+            <BreadcrumbLink asChild className="font-medium hover:no-underline">
               <Link href={`/workspaces/${workspaceId}/forms`}>Forms</Link>
             </BreadcrumbLink>
           </BreadcrumbItem>
-          <BreadcrumbSeparator className="shrink-0">
-            <span className="text-muted-foreground">/</span>
-          </BreadcrumbSeparator>
+          <CrumbSeparator />
           <BreadcrumbItem className="min-w-0 [&>span]:truncate">
             <BreadcrumbEntityPage label={label} skeletonClassName="h-4 w-28" />
           </BreadcrumbItem>
@@ -2247,20 +1818,18 @@ function TriggerBreadcrumb({
   )
 
   if (!canLoad) {
-    return <h1 className="text-sm font-semibold">Triggers</h1>
+    return <h1 className="text-xs font-medium">Triggers</h1>
   }
 
   return (
     <Breadcrumb>
-      <BreadcrumbList className="relative z-10 flex items-center gap-2 text-sm flex-nowrap overflow-hidden whitespace-nowrap min-w-0 bg-transparent pr-1">
+      <BreadcrumbList className="relative z-10 flex items-center gap-1.5 text-xs flex-nowrap overflow-hidden whitespace-nowrap min-w-0 bg-transparent pr-1">
         <BreadcrumbItem>
-          <BreadcrumbLink asChild className="font-semibold hover:no-underline">
+          <BreadcrumbLink asChild className="font-medium hover:no-underline">
             <Link href={`/workspaces/${workspaceId}/triggers`}>Triggers</Link>
           </BreadcrumbLink>
         </BreadcrumbItem>
-        <BreadcrumbSeparator className="shrink-0">
-          <span className="text-muted-foreground">/</span>
-        </BreadcrumbSeparator>
+        <CrumbSeparator />
         <BreadcrumbItem>
           <BreadcrumbEntityPage
             label={trigger?.name}
@@ -2284,15 +1853,13 @@ function TableBreadcrumb({
 
   return (
     <Breadcrumb>
-      <BreadcrumbList className="relative z-10 flex items-center gap-2 text-sm flex-nowrap overflow-hidden whitespace-nowrap min-w-0 bg-transparent pr-1">
+      <BreadcrumbList className="relative z-10 flex items-center gap-1.5 text-xs flex-nowrap overflow-hidden whitespace-nowrap min-w-0 bg-transparent pr-1">
         <BreadcrumbItem>
-          <BreadcrumbLink asChild className="font-semibold hover:no-underline">
+          <BreadcrumbLink asChild className="font-medium hover:no-underline">
             <Link href={`/workspaces/${workspaceId}/tables`}>Tables</Link>
           </BreadcrumbLink>
         </BreadcrumbItem>
-        <BreadcrumbSeparator className="shrink-0">
-          <span className="text-muted-foreground">/</span>
-        </BreadcrumbSeparator>
+        <CrumbSeparator />
         <BreadcrumbItem className="gap-2">
           <BreadcrumbEntityPage
             label={table?.name}
@@ -2323,7 +1890,6 @@ function TableDetailsActions({ tableId }: { tableId: string }) {
         branchSlug="tables"
         resources={["table"]}
       />
-      <TableSelectionCount />
       <TableActionsButton />
     </>
   )
@@ -2405,6 +1971,15 @@ function getPageConfig(
   const pagePath = pathname.replace(basePath, "") || "/"
 
   // Match routes and return appropriate config
+  if (pagePath === "/workflows/tags") {
+    return {
+      title: "Tags",
+      parent: { label: "Workflows", href: `${basePath}/workflows` },
+      documentTitle: formatDocumentTitle("Workflows", "Tags"),
+      actions: <WorkflowsActions />,
+    }
+  }
+
   if (pagePath === "/" || pagePath.startsWith("/workflows")) {
     const workflowView =
       searchParams?.get("view") === "list" ? "list" : "folders"
@@ -2435,11 +2010,18 @@ function getPageConfig(
     }
   }
 
+  if (pagePath.startsWith("/response-runs")) {
+    return {
+      title: "Response runs",
+    }
+  }
+
   if (pagePath.startsWith("/agents")) {
     // Tags page
     if (pagePath === "/agents/tags") {
       return {
-        title: "Agents",
+        title: "Tags",
+        parent: { label: "Agents", href: `${basePath}/agents` },
         documentTitle: formatDocumentTitle("Agents", "Tags"),
         actions: <AgentsActions />,
       }
@@ -2447,14 +2029,9 @@ function getPageConfig(
 
     if (pagePath === "/agents/channels") {
       return {
-        title: (
-          <FolderPathBreadcrumb
-            rootLabel="Agents"
-            rootHref={`${basePath}/agents`}
-            currentPage="Channels"
-          />
-        ),
-        actions: <AgentsActions />,
+        title: "Channels",
+        parent: { label: "Agents", href: `${basePath}/agents` },
+        documentTitle: formatDocumentTitle("Agents", "Channels"),
       }
     }
 
@@ -2501,7 +2078,8 @@ function getPageConfig(
     const caseSettingsPage = CASE_SETTINGS_PAGE_TITLES[pagePath]
     if (caseSettingsPage) {
       return {
-        title: "Cases",
+        title: caseSettingsPage,
+        parent: { label: "Cases", href: `${basePath}/cases` },
         documentTitle: formatDocumentTitle("Cases", caseSettingsPage),
         actions: <CasesActions />,
       }
@@ -2552,6 +2130,29 @@ function getPageConfig(
       }
     }
 
+    const tableFolderSegments = (searchParams?.get("path") ?? "/")
+      .split("/")
+      .filter(Boolean)
+    const tableFolderCrumbs = tableFolderSegments.map((segment, index) => ({
+      label: segment,
+      href: `${basePath}/tables?path=${encodeURIComponent(
+        `/${tableFolderSegments.slice(0, index + 1).join("/")}/`
+      )}`,
+    }))
+    const currentTableFolder = tableFolderCrumbs.at(-1)
+    if (currentTableFolder) {
+      return {
+        title: currentTableFolder.label,
+        parent: { label: "Tables", href: `${basePath}/tables` },
+        ancestors: tableFolderCrumbs.slice(0, -1),
+        documentTitle: folderDocumentTitle(
+          "Tables",
+          searchParams?.get("path") ?? null
+        ),
+        actions: <TablesActions />,
+      }
+    }
+
     return {
       title: "Tables",
       documentTitle: folderDocumentTitle(
@@ -2578,6 +2179,7 @@ function getPageConfig(
   if (pagePath.startsWith("/response-actions")) {
     return {
       title: "Response actions",
+      parent: { label: "Cases", href: `${basePath}/cases` },
       actions: <ResponseActionsHeaderActions />,
     }
   }
@@ -2585,7 +2187,8 @@ function getPageConfig(
   if (pagePath.startsWith("/skills")) {
     if (pagePath === "/skills/tags") {
       return {
-        title: "Skills",
+        title: "Tags",
+        parent: { label: "Skills", href: `${basePath}/skills` },
         documentTitle: formatDocumentTitle("Skills", "Tags"),
         actions: <SkillsActions />,
       }
@@ -2623,24 +2226,18 @@ function getPageConfig(
     }
   }
 
-  if (pagePath.startsWith("/credentials")) {
+  if (pagePath.startsWith("/secrets")) {
     return {
-      title: "Credentials",
-      documentTitle: formatDocumentTitle("Workspace", "Credentials"),
-      actions: <CredentialsActions />,
-    }
-  }
-
-  if (pagePath.startsWith("/mcp-servers")) {
-    return {
-      title: "MCP servers",
-      actions: <McpServersActions />,
+      title: "Secrets",
+      documentTitle: formatDocumentTitle("Workspace", "Secrets"),
+      actions: <SecretsActions />,
     }
   }
 
   if (pagePath.startsWith("/service-accounts")) {
     return {
       title: "Service accounts",
+      parent: { label: "Settings" },
       documentTitle: formatDocumentTitle("Workspace", "Service accounts"),
       actions: <ServiceAccountsActions />,
     }
@@ -2649,6 +2246,7 @@ function getPageConfig(
   if (pagePath.startsWith("/mcp")) {
     return {
       title: "MCP access",
+      parent: { label: "Settings" },
       documentTitle: formatDocumentTitle("Workspace", "MCP access"),
       actions: <McpAccessActions />,
     }
@@ -2680,6 +2278,7 @@ function getPageConfig(
   if (pagePath === "/tunnels") {
     return {
       title: "Tunnels",
+      parent: { label: "Settings" },
       documentTitle: formatDocumentTitle("Workspace", "Tunnels"),
       actions: <CreateTunnelButton />,
     }
@@ -2692,9 +2291,49 @@ function getPageConfig(
     }
   }
 
+  if (pagePath.startsWith("/git-sync")) {
+    return {
+      title: "Git sync",
+      documentTitle: formatDocumentTitle("Workspace", "Git sync"),
+    }
+  }
+
+  if (pagePath === "/general") {
+    return {
+      title: "Details",
+      parent: { label: "Settings" },
+      documentTitle: formatDocumentTitle("Workspace", "Details"),
+    }
+  }
+
+  if (pagePath === "/general/workflows") {
+    return {
+      title: "Workflows",
+      parent: { label: "Settings" },
+      documentTitle: formatDocumentTitle("Workspace", "Workflows"),
+    }
+  }
+
+  if (pagePath === "/general/cases") {
+    return {
+      title: "Cases",
+      parent: { label: "Settings" },
+      documentTitle: formatDocumentTitle("Workspace", "Cases"),
+    }
+  }
+
+  if (pagePath === "/general/files") {
+    return {
+      title: "Files",
+      parent: { label: "Settings" },
+      documentTitle: formatDocumentTitle("Workspace", "Files"),
+    }
+  }
+
   if (pagePath === "/members") {
     return {
       title: "Members",
+      parent: { label: "Settings" },
       documentTitle: formatDocumentTitle("Workspace", "Members"),
       actions: <MembersActions />,
     }
@@ -2720,6 +2359,7 @@ export function ControlsHeader({ onToggleChat }: ControlsHeaderProps = {}) {
   const pathname = usePathname()
   const searchParams = useSearchParams()
   const workspaceId = useWorkspaceId()
+  const scope = useWorkspaceBreadcrumbScope()
   const pagePath = pathname
     ? pathname.replace(`/workspaces/${workspaceId}`, "") || "/"
     : "/"
@@ -2809,22 +2449,23 @@ export function ControlsHeader({ onToggleChat }: ControlsHeaderProps = {}) {
 
   const titleContent =
     typeof pageConfig.title === "string" ? (
-      <h1 className="text-sm font-semibold text-muted-foreground">
-        {pageConfig.title}
-      </h1>
+      <ScopeBreadcrumb
+        scope={scope}
+        crumbs={[
+          ...(pageConfig.parent ? [pageConfig.parent] : []),
+          ...(pageConfig.ancestors ?? []),
+          { label: pageConfig.title },
+        ]}
+      />
     ) : (
-      pageConfig.title
+      <ScopeBreadcrumb scope={scope}>{pageConfig.title}</ScopeBreadcrumb>
     )
 
   return (
-    // Transparent at every route, cases included: a status-tinted band read as
-    // a colour wash across the top of the app and fought the duration pills
-    // sitting in it. The status already has three homes — the pill in this
-    // header, the Properties rail, and the case list.
-    <header className="flex h-10 items-center overflow-hidden border-b px-3">
+    <header className="flex h-10 items-center overflow-hidden border-b pl-[18px] pr-3">
       {/* Left section: sidebar toggle + title */}
       <div className="flex items-center gap-3 min-w-0">
-        <SidebarTrigger className="h-7 w-7 flex-shrink-0" />
+        <SidebarTrigger className="h-7 w-7 flex-shrink-0 md:hidden" />
         {caseId ? <div className="min-w-0">{titleContent}</div> : titleContent}
         {(pagePath === "/sessions" || pagePath === "/runs") && (
           <CaseViewHeaderSlot />
@@ -2844,6 +2485,7 @@ export function ControlsHeader({ onToggleChat }: ControlsHeaderProps = {}) {
 
       {/* Right section: actions / timestamp / chat toggle */}
       <div className="flex items-center gap-2 flex-shrink-0">
+        <HeaderActionsSlot />
         {pageConfig.actions
           ? pageConfig.actions
           : caseId && (

@@ -232,10 +232,7 @@ export function WorkspaceChatView({ chatId }: { chatId?: string }) {
     return (
       <div className="size-full overflow-auto">
         <div className="mx-auto flex h-full w-full max-w-3xl flex-1 items-center justify-center py-12">
-          <EntitlementRequiredEmptyState
-            title="Upgrade required"
-            description="Chat is unavailable on your current plan."
-          />
+          <EntitlementRequiredEmptyState description="Chat is unavailable on your current plan." />
         </div>
       </div>
     )

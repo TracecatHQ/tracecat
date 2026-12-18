@@ -113,7 +113,7 @@ describe("CommandPalette", () => {
     window.removeEventListener("keydown", claim, true)
   })
 
-  it("shows organization pages without workspace pages outside a workspace", () => {
+  it("shows and navigates to organization pages without workspace pages outside a workspace", () => {
     workspaceId = undefined
     scopes = new Set(["org:settings:read", "workflow:read"])
     render(<CommandPalette />)
@@ -122,11 +122,15 @@ describe("CommandPalette", () => {
     expect(
       screen.getByRole("option", { name: "Audit logs" })
     ).toBeInTheDocument()
+    expect(screen.getByRole("option", { name: "MFA" })).toBeInTheDocument()
     expect(
       screen.queryByRole("option", { name: "Runs" })
     ).not.toBeInTheDocument()
     expect(
       screen.queryByRole("option", { name: /Triage phishing/ })
     ).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole("option", { name: "MFA" }))
+    expect(push).toHaveBeenCalledWith("/organization/settings/mfa")
   })
 })

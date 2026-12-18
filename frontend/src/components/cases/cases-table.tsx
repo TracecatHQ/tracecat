@@ -154,10 +154,12 @@ export function CasesTable({
     ...[...STATUS_COLUMNS, ...customColumns, ...TRAILING_COLUMNS].map(
       (column) => toWidth(column.width)
     ),
+    "28px",
   ].join(" ")
   // Row padding (pl-3 + pr-3) plus every column's minimum width.
   const minWidth =
     24 +
+    28 +
     CHECKBOX_WIDTH +
     SUMMARY_MIN_WIDTH +
     fixedColumns.reduce((total, column) => total + column.width, 0)

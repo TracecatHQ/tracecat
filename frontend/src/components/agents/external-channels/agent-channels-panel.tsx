@@ -93,13 +93,7 @@ function ChannelBotsPanel({
     // Stale cached entitlements, or a deployment without the enterprise extension.
     if (isEntitlementRequiredError(botsError)) {
       return (
-        <EntitlementRequiredEmptyState
-          title="Channels unavailable"
-          description={
-            botsError.body?.message ??
-            "Agent channels are not available on this deployment."
-          }
-        />
+        <EntitlementRequiredEmptyState description="Channels are unavailable on your current plan." />
       )
     }
     return (

@@ -100,9 +100,9 @@ describe("ChannelBotsPanel", () => {
       })
     )
     renderPanel()
-    expect(await screen.findByText("Channels unavailable")).toBeInTheDocument()
+    expect(await screen.findByText("Upgrade required")).toBeInTheDocument()
     expect(
-      screen.getByText("Channel bots require Tracecat Enterprise")
+      screen.getByText("Channels are unavailable on your current plan.")
     ).toBeInTheDocument()
     expect(screen.queryByText(/Unable to load/)).toBeNull()
   })

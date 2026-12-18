@@ -9,8 +9,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from sqlalchemy.sql.elements import ColumnElement
 
+from tracecat.auth.mfa.policy import users_with_credentials
 from tracecat.auth.types import Role
-from tracecat.authz.controls import ensure_can_grant_scopes, require_scope
+from tracecat.authz.controls import ensure_can_grant_scopes, has_scope, require_scope
 from tracecat.authz.membership import (
     lock_role_changes,
 )
@@ -423,6 +424,16 @@ class MembershipService(BaseService):
             .order_by(paths.c.user_id, paths.c.org_wide, paths.c.via_group, DBRole.name)
         )
         rows = (await self.session.execute(statement)).tuples().all()
+        role = self.role
+        can_view_mfa = role is not None and (
+            role.is_platform_superuser
+            or has_scope(role.scopes or frozenset(), "workspace:member:remove")
+        )
+        enrolled_user_ids = (
+            await users_with_credentials(self.session, [user.id for user, _, _ in rows])
+            if can_view_mfa
+            else set()
+        )
         return [
             WorkspaceMember(
                 user_id=user.id,
@@ -431,6 +442,7 @@ class MembershipService(BaseService):
                 email=user.email,
                 role_name=role_name,
                 via_group=via_group,
+                mfa_enabled=user.id in enrolled_user_ids if can_view_mfa else None,
             )
             for user, role_name, via_group in rows
         ]

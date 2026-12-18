@@ -1,15 +1,12 @@
 "use client"
 
-import { AlertTriangleIcon, ArrowUpRight } from "lucide-react"
+import { AlertTriangleIcon } from "lucide-react"
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import { EntitlementRequiredEmptyState } from "@/components/entitlement-required-empty-state"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { AlertNotification } from "@/components/notifications"
 import { Button } from "@/components/ui/button"
-import {
-  GitSyncHeader,
-  GitSyncView,
-} from "@/components/workspace-sync/git-sync-view"
+import { GitSyncView } from "@/components/workspace-sync/git-sync-view"
 import {
   formatDocumentTitle,
   useDocumentTitle,
@@ -56,7 +53,6 @@ export default function WorkspaceGitSyncPage() {
   if (!hasEntitlementData) {
     return (
       <div className="flex h-full flex-col">
-        <GitSyncHeader />
         <div className="flex flex-1 items-center justify-center">
           <EntitlementRequiredEmptyState
             icon={<AlertTriangleIcon className="size-6" />}
@@ -78,27 +74,8 @@ export default function WorkspaceGitSyncPage() {
   if (!hasEntitlement("git_sync")) {
     return (
       <div className="flex h-full flex-col">
-        <GitSyncHeader />
         <div className="flex flex-1 items-center justify-center">
-          <EntitlementRequiredEmptyState
-            title="Upgrade required"
-            description="Git sync is unavailable on your current plan."
-          >
-            <Button
-              variant="link"
-              asChild
-              className="text-muted-foreground"
-              size="sm"
-            >
-              <a
-                href="https://tracecat.com"
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                Learn more <ArrowUpRight className="size-4" />
-              </a>
-            </Button>
-          </EntitlementRequiredEmptyState>
+          <EntitlementRequiredEmptyState description="Git sync is unavailable on your current plan." />
         </div>
       </div>
     )
@@ -112,7 +89,6 @@ export default function WorkspaceGitSyncPage() {
   ) {
     return (
       <div className="flex h-full flex-col">
-        <GitSyncHeader />
         <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">
           You don&apos;t have permission to sync this workspace.
         </div>

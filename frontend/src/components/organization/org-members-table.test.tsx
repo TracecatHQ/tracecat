@@ -11,10 +11,15 @@ import {
 } from "@/client"
 import { CancelablePromise } from "@/client/core/CancelablePromise"
 import { useScopeCheck } from "@/components/auth/scope-guard"
-import { ManageUserRolesDialog } from "@/components/organization/org-members-table"
+import {
+  ManageUserRolesDialog,
+  OrgMembersTable,
+} from "@/components/organization/org-members-table"
 import { Dialog } from "@/components/ui/dialog"
 import { useEntitlements } from "@/hooks/use-entitlements"
 import {
+  useAppInfo,
+  useOrgMembers,
   useRbacRoles,
   useRbacUserAssignments,
   useWorkspaceManager,
@@ -29,12 +34,16 @@ jest.mock("@/client", () => ({
 jest.mock("@/hooks/use-entitlements", () => ({ useEntitlements: jest.fn() }))
 jest.mock("@/components/auth/scope-guard", () => ({ useScopeCheck: jest.fn() }))
 jest.mock("@/lib/hooks", () => ({
+  useAppInfo: jest.fn(),
+  useOrgMembers: jest.fn(),
   useRbacRoles: jest.fn(),
   useRbacUserAssignments: jest.fn(),
   useWorkspaceManager: jest.fn(),
 }))
 jest.mock("@/components/data-table", () => ({}))
-jest.mock("@/components/organization/invite-member-dialog", () => ({}))
+jest.mock("@/components/organization/invite-member-dialog", () => ({
+  InviteMemberDialogButton: () => null,
+}))
 jest.mock("next/navigation", () => ({ useSearchParams: jest.fn() }))
 
 const member: OrgMemberRead = {
@@ -134,6 +143,50 @@ async function renderDialog(onCloseAutoFocus?: (event: Event) => void) {
   )
   return { ...view, client, user: userEvent.setup() }
 }
+
+function setupOrgMembersTable(members: OrgMemberRead[]) {
+  jest.mocked(useAppInfo).mockReturnValue({
+    appInfo: {
+      auth_allowed_types: ["basic"],
+      saml_enabled: false,
+      saml_enforced: false,
+      ee_multi_tenant: false,
+      version: "test",
+      public_app_url: "http://localhost",
+    },
+    appInfoIsLoading: false,
+    appInfoError: null,
+  })
+  jest.mocked(useOrgMembers).mockReturnValue({
+    orgMembers: members,
+    orgMembersIsLoading: false,
+    orgMembersError: null,
+    updateOrgMember: jest.fn(),
+    updateOrgMemberIsPending: false,
+    updateOrgMemberError: null,
+    deleteOrgMember: jest.fn(),
+    deleteOrgMemberIsPending: false,
+    deleteOrgMemberError: null,
+    createInvitation: jest.fn(),
+    createInvitationIsPending: false,
+    revokeInvitation: jest.fn(),
+    resendInvitation: jest.fn(),
+    resendInvitationIsPending: false,
+  })
+}
+
+async function renderOrgMembersTable() {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  const view = render(
+    <QueryClientProvider client={client}>
+      <OrgMembersTable />
+    </QueryClientProvider>
+  )
+  return { ...view, user: userEvent.setup() }
+}
+
 async function addRole(
   user: ReturnType<typeof userEvent.setup>,
   roleName: string,
@@ -669,4 +722,56 @@ test("returns focus to the surviving menu button when the dialog unmounts", asyn
   unmount()
   await waitFor(() => expect(trigger).toHaveFocus())
   trigger.remove()
+})
+
+it.each([
+  {
+    status: "enrolled",
+    mfa_enabled: true,
+    badge: "MFA",
+    details: "Security key enrolled",
+  },
+  {
+    status: "not enrolled",
+    mfa_enabled: false,
+    badge: "No MFA",
+    details: "Not set up",
+  },
+  {
+    status: "unknown",
+    mfa_enabled: null,
+    badge: null,
+    details: null,
+  },
+])("shows the $status MFA state on organization members", async (testCase) => {
+  jest.mocked(useScopeCheck).mockReturnValue(false)
+  const email = `${testCase.status.replaceAll(" ", "-")}@example.com`
+  setupOrgMembersTable([
+    {
+      user_id: `user-${testCase.status}`,
+      email,
+      role_name: "Organization Member",
+      status: "active",
+      mfa_enabled: testCase.mfa_enabled,
+    },
+  ])
+
+  const { user } = await renderOrgMembersTable()
+  const row = screen.getByRole("button", { name: new RegExp(email) })
+
+  if (testCase.badge) {
+    expect(within(row).getByText(testCase.badge)).toBeInTheDocument()
+  } else {
+    expect(within(row).queryByText("MFA")).not.toBeInTheDocument()
+    expect(within(row).queryByText("No MFA")).not.toBeInTheDocument()
+  }
+
+  await user.click(row)
+
+  if (testCase.details) {
+    expect(screen.getByText(testCase.details)).toBeInTheDocument()
+  } else {
+    expect(screen.queryByText("Security key enrolled")).not.toBeInTheDocument()
+    expect(screen.queryByText("Not set up")).not.toBeInTheDocument()
+  }
 })

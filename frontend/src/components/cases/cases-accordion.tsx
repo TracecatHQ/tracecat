@@ -31,6 +31,8 @@ import type {
   FilterMode,
   SortDirection,
 } from "@/components/filters/filter-multi-select"
+import { PAGE_LIST_ROW_TRAILING_GUTTER_CLASS } from "@/components/page-toolbar"
+import { useLocalStorage } from "@/hooks/use-local-storage"
 import { formatCaseCount } from "@/lib/cases/case-count"
 import { cn } from "@/lib/utils"
 
@@ -115,8 +117,8 @@ const GROUP_ORDER: StatusGroup[] = [
   "unknown",
 ]
 
-function isStatusGroup(value: string): value is StatusGroup {
-  return value in STATUS_GROUPS
+function isStatusGroup(value: unknown): value is StatusGroup {
+  return typeof value === "string" && Object.hasOwn(STATUS_GROUPS, value)
 }
 
 /**
@@ -173,6 +175,7 @@ export function orderCasesForDisplay(
 }
 
 interface CasesAccordionProps {
+  workspaceId: string | undefined
   cases: CaseReadMinimal[]
   selectedId: string | null
   selectedCaseIds: Set<string>
@@ -359,6 +362,7 @@ function VirtualizedGroupRows({
 }
 
 export function CasesAccordion({
+  workspaceId,
   cases,
   selectedId,
   selectedCaseIds,
@@ -388,7 +392,13 @@ export function CasesAccordion({
   isFetchingNextPage = false,
   onLoadMore,
 }: CasesAccordionProps) {
-  const [expandedGroups, setExpandedGroups] = useState<StatusGroup[]>([])
+  const [storedGroups, setExpandedGroups] = useLocalStorage<unknown>(
+    `cases-expanded-groups:${workspaceId ?? ""}`,
+    []
+  )
+  const expandedGroups = Array.isArray(storedGroups)
+    ? storedGroups.filter(isStatusGroup)
+    : []
   const hasExplicitSort =
     hasExplicitSortProp ||
     prioritySortDirection ||
@@ -487,7 +497,8 @@ export function CasesAccordion({
               <AccordionPrimitive.Header className="flex">
                 <AccordionPrimitive.Trigger
                   className={cn(
-                    "flex w-full items-center gap-1 border-l-2 border-l-transparent py-1.5 pl-[10px] pr-3 text-left transition-colors",
+                    "flex w-full items-center gap-1 border-l-2 border-l-transparent py-1.5 pl-[10px] text-left transition-colors",
+                    PAGE_LIST_ROW_TRAILING_GUTTER_CLASS,
                     "hover:bg-muted/50",
                     "[&[data-state=open]_.chevron]:rotate-90",
                     "data-[state=open]:border-l-current",
@@ -510,12 +521,12 @@ export function CasesAccordion({
                   <div className="flex h-7 w-7 shrink-0 items-center justify-center">
                     <ChevronRightIcon className="chevron size-4 text-muted-foreground transition-transform duration-200" />
                   </div>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex min-w-0 flex-1 items-center gap-1.5">
                     <StatusIcon
                       className={cn("size-4 shrink-0", config.iconColor)}
                     />
                     <span className="text-xs font-medium">{config.label}</span>
-                    <span className="text-xs text-muted-foreground">
+                    <span className="ml-auto shrink-0 text-xs text-muted-foreground">
                       {formatCaseCount(groupCount, isGroupCountCapped)}
                       {typeof knownCount !== "number" && " loaded"}
                     </span>

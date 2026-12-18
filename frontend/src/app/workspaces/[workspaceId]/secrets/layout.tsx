@@ -1,10 +1,10 @@
 import type { Metadata } from "next"
 
 export const metadata: Metadata = {
-  title: "Workspace › Credentials",
+  title: "Workspace › Secrets",
 }
 
-export default function CredentialsLayout({
+export default function SecretsLayout({
   children,
 }: {
   children: React.ReactNode

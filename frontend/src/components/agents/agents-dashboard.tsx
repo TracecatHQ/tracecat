@@ -2,8 +2,6 @@
 
 import {
   AlertTriangleIcon,
-  ArrowDownIcon,
-  ArrowUpIcon,
   BoxIcon,
   Calendar,
   ChevronDownIcon,
@@ -14,7 +12,6 @@ import {
   FolderIcon,
   FolderKanban,
   Leaf,
-  ListIcon,
   MousePointerClickIcon,
   Pencil,
   Sparkles,
@@ -61,6 +58,11 @@ import {
 } from "@/components/agents/use-agent-catalog-filters"
 import { WorkspaceDefaultAgentBadge } from "@/components/agents/workspace-default-agent-badge"
 import { useScopeCheck } from "@/components/auth/scope-guard"
+import {
+  CaseAddFilterMenu,
+  type CaseFilterProperty,
+  CaseMultiFilterChip,
+} from "@/components/cases/case-filter-chips"
 import { CollapsibleSection } from "@/components/collapsible-section"
 import { ConfirmDestructiveDialog } from "@/components/confirm-destructive-dialog"
 import { CopyButton } from "@/components/copy-button"
@@ -70,9 +72,11 @@ import {
   ROOT_FOLDER_NAME,
 } from "@/components/dashboard/file-tree-command"
 import {
-  FilterMultiSelect,
-  type FilterOption,
-} from "@/components/filters/filter-multi-select"
+  FilterResetButton,
+  ListCount,
+  ListViewSelect,
+} from "@/components/dashboard/list-controls"
+import type { FilterOption } from "@/components/filters/filter-multi-select"
 import { FolderNotEmptyDialog } from "@/components/folder-not-empty-dialog"
 import {
   getIcon,
@@ -83,9 +87,19 @@ import {
 } from "@/components/icons"
 import { JsonViewWithControls } from "@/components/json-viewer"
 import { ListHeaderSearch } from "@/components/list-header-search"
+import {
+  type ListSortFieldOption,
+  ListSortSelect,
+} from "@/components/list-sort-select"
 import { CenteredSpinner, Spinner } from "@/components/loading/spinner"
 import { ManagedResourceStatus } from "@/components/managed/managed-resource-status"
 import { BuiltinReadinessBadge } from "@/components/onboarding/builtin-readiness-badge"
+import {
+  PAGE_LIST_ROW_TRAILING_GUTTER_CLASS,
+  PageFilterBar,
+  type PageFilterBarProps,
+  PageToolbar,
+} from "@/components/page-toolbar"
 import { RowTimestamps } from "@/components/timestamps"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -95,19 +109,6 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible"
-import {
-  ContextMenu,
-  ContextMenuCheckboxItem,
-  ContextMenuContent,
-  ContextMenuGroup,
-  ContextMenuItem,
-  ContextMenuPortal,
-  ContextMenuSeparator,
-  ContextMenuSub,
-  ContextMenuSubContent,
-  ContextMenuSubTrigger,
-  ContextMenuTrigger,
-} from "@/components/ui/context-menu"
 import {
   Dialog,
   DialogBody,
@@ -131,12 +132,19 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover"
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
+  RowMenu,
+  RowMenuButton,
+  RowMenuCheckboxItem,
+  RowMenuContent,
+  RowMenuGroup,
+  RowMenuItem,
+  RowMenuPortal,
+  RowMenuSeparator,
+  RowMenuSub,
+  RowMenuSubContent,
+  RowMenuSubTrigger,
+  RowMenuTarget,
+} from "@/components/ui/row-menu"
 import {
   Tooltip,
   TooltipContent,
@@ -157,6 +165,7 @@ import {
   useSetDefaultAgent,
   useUpdateAgentPreset,
 } from "@/hooks/use-agent-presets"
+import { useBulkDeleteSelection } from "@/hooks/use-bulk-delete-selection"
 import { useEntitlements } from "@/hooks/use-entitlements"
 import { useManagedResources } from "@/hooks/use-managed-resources"
 import { useWorkspaceDetails } from "@/hooks/use-workspace"
@@ -1261,8 +1270,8 @@ function AgentFolderContextActions({
   const workspaceId = useWorkspaceId()
   const { deleteFolder } = useAgentFolders(workspaceId, { enabled: false })
   return (
-    <ContextMenuGroup>
-      <ContextMenuItem
+    <RowMenuGroup>
+      <RowMenuItem
         className="text-xs"
         onClick={(e) => e.stopPropagation()}
         onSelect={(e) => {
@@ -1273,9 +1282,9 @@ function AgentFolderContextActions({
       >
         <Copy className="mr-2 size-3.5" />
         Copy folder ID
-      </ContextMenuItem>
+      </RowMenuItem>
       {canUpdateAgent ? (
-        <ContextMenuItem
+        <RowMenuItem
           className="text-xs"
           onClick={(e) => e.stopPropagation()}
           onSelect={(e) => {
@@ -1286,12 +1295,12 @@ function AgentFolderContextActions({
         >
           <Pencil className="mr-2 size-3.5" />
           Rename folder
-        </ContextMenuItem>
+        </RowMenuItem>
       ) : null}
       {canDeleteAgent ? (
         <>
-          <ContextMenuSeparator />
-          <ContextMenuItem
+          <RowMenuSeparator />
+          <RowMenuItem
             className="text-xs text-rose-500 focus:text-rose-600"
             onClick={(e) => e.stopPropagation()}
             onSelect={(e) => {
@@ -1308,10 +1317,10 @@ function AgentFolderContextActions({
           >
             <Trash2 className="mr-2 size-3.5" />
             Delete
-          </ContextMenuItem>
+          </RowMenuItem>
         </>
       ) : null}
-    </ContextMenuGroup>
+    </RowMenuGroup>
   )
 }
 
@@ -1354,8 +1363,8 @@ function AgentPresetContextActions({
   const { updateAgentPreset, updateAgentPresetIsPending } =
     useUpdateAgentPreset(workspaceId)
   return (
-    <ContextMenuGroup>
-      <ContextMenuItem
+    <RowMenuGroup>
+      <RowMenuItem
         className="text-xs"
         onClick={(e) => e.stopPropagation()}
         asChild
@@ -1368,9 +1377,9 @@ function AgentPresetContextActions({
           <ExternalLinkIcon className="mr-2 size-3.5" />
           Open in new tab
         </Link>
-      </ContextMenuItem>
+      </RowMenuItem>
       {defaultAgentActions.canSet ? (
-        <ContextMenuItem
+        <RowMenuItem
           className="text-xs"
           disabled={
             defaultAgentActions.isPending ||
@@ -1384,10 +1393,10 @@ function AgentPresetContextActions({
         >
           <StarIcon className="mr-2 size-3.5" />
           Make default
-        </ContextMenuItem>
+        </RowMenuItem>
       ) : null}
       {canUpdateAgent ? (
-        <ContextMenuCheckboxItem
+        <RowMenuCheckboxItem
           className="text-xs"
           checked={item.use_in_chat}
           disabled={updateAgentPresetIsPending}
@@ -1401,10 +1410,10 @@ function AgentPresetContextActions({
           }}
         >
           Use in chat
-        </ContextMenuCheckboxItem>
+        </RowMenuCheckboxItem>
       ) : null}
       {canOrganize ? (
-        <ContextMenuItem
+        <RowMenuItem
           className="text-xs"
           onClick={(e) => e.stopPropagation()}
           onSelect={(e) => {
@@ -1415,24 +1424,24 @@ function AgentPresetContextActions({
         >
           <FolderKanban className="mr-2 size-3.5" />
           Move to folder
-        </ContextMenuItem>
+        </RowMenuItem>
       ) : null}
       {canOrganize ? (
         availableTags && availableTags.length > 0 ? (
-          <ContextMenuSub>
-            <ContextMenuSubTrigger
+          <RowMenuSub>
+            <RowMenuSubTrigger
               className="text-xs"
               onClick={(e) => e.stopPropagation()}
             >
               <TagsIcon className="mr-2 size-3.5" />
               Tags
-            </ContextMenuSubTrigger>
-            <ContextMenuPortal>
-              <ContextMenuSubContent>
+            </RowMenuSubTrigger>
+            <RowMenuPortal>
+              <RowMenuSubContent>
                 {availableTags.map((tag) => {
                   const hasTag = item.tags?.some((t) => t.id === tag.id)
                   return (
-                    <ContextMenuCheckboxItem
+                    <RowMenuCheckboxItem
                       key={tag.id}
                       className="text-xs"
                       checked={hasTag}
@@ -1488,31 +1497,31 @@ function AgentPresetContextActions({
                         }}
                       />
                       <span>{tag.name}</span>
-                    </ContextMenuCheckboxItem>
+                    </RowMenuCheckboxItem>
                   )
                 })}
-              </ContextMenuSubContent>
-            </ContextMenuPortal>
-          </ContextMenuSub>
+              </RowMenuSubContent>
+            </RowMenuPortal>
+          </RowMenuSub>
         ) : areTagsLoading ? (
-          <ContextMenuItem
+          <RowMenuItem
             className="!bg-transparent text-xs !text-muted-foreground"
             onClick={(e) => e.stopPropagation()}
           >
             <TagsIcon className="mr-2 size-3.5" />
             <span>Loading tags...</span>
-          </ContextMenuItem>
+          </RowMenuItem>
         ) : (
-          <ContextMenuItem
+          <RowMenuItem
             className="!bg-transparent text-xs !text-muted-foreground hover:cursor-not-allowed"
             onClick={(e) => e.stopPropagation()}
           >
             <TagsIcon className="mr-2 size-3.5" />
             <span>No tags available</span>
-          </ContextMenuItem>
+          </RowMenuItem>
         )
       ) : null}
-      <ContextMenuItem
+      <RowMenuItem
         className="text-xs"
         onClick={(e) => e.stopPropagation()}
         onSelect={(e) => {
@@ -1523,9 +1532,9 @@ function AgentPresetContextActions({
       >
         <Copy className="mr-2 size-3.5" />
         Copy agent ID
-      </ContextMenuItem>
+      </RowMenuItem>
       {onDuplicate && canDuplicateAgent ? (
-        <ContextMenuItem
+        <RowMenuItem
           className="text-xs"
           disabled={duplicateDisabled}
           onClick={(e) => {
@@ -1535,12 +1544,12 @@ function AgentPresetContextActions({
         >
           <CopyPlus className="mr-2 size-3.5" />
           Duplicate agent
-        </ContextMenuItem>
+        </RowMenuItem>
       ) : null}
       {canDeleteAgent ? (
         <>
-          <ContextMenuSeparator />
-          <ContextMenuItem
+          <RowMenuSeparator />
+          <RowMenuItem
             className="text-xs text-rose-500 focus:text-rose-600"
             onClick={(e) => e.stopPropagation()}
             onSelect={(e) => {
@@ -1551,10 +1560,10 @@ function AgentPresetContextActions({
           >
             <Trash2 className="mr-2 size-3.5" />
             Delete
-          </ContextMenuItem>
+          </RowMenuItem>
         </>
       ) : null}
-    </ContextMenuGroup>
+    </RowMenuGroup>
   )
 }
 
@@ -1712,6 +1721,7 @@ const AgentToolSources = memo(function AgentToolSources({
 
 function AgentCatalogRow({
   item,
+  selection,
   onOpenPreset,
   onOpenFolder,
   setSelectedItem,
@@ -1730,6 +1740,7 @@ function AgentCatalogRow({
   slackPlacements,
 }: {
   item: AgentDirectoryItem
+  selection?: React.ReactNode
   mcpBySlug: McpIntegrationsBySlug
   workflows: AgentWorkflowRef[]
   slackPlacements: SlackPlacement[]
@@ -1750,182 +1761,179 @@ function AgentCatalogRow({
   const [isContextMenuOpen, setIsContextMenuOpen] = useState(false)
 
   if (item.type === "folder") {
-    const itemCountLabel = item.num_items === 1 ? "item" : "items"
+    const itemCountLabel = item.num_agents === 1 ? "agent" : "agents"
 
     return (
-      <ContextMenu onOpenChange={setIsContextMenuOpen}>
-        <ContextMenuTrigger asChild>
-          <div
-            className={cn(
-              "group/item flex items-center gap-2 px-4 py-2 transition-colors hover:bg-muted/50",
-              isContextMenuOpen && "bg-muted/70"
-            )}
-          >
-            <button
-              type="button"
-              onClick={() => onOpenFolder(item.path)}
-              className="flex min-w-0 flex-1 items-center gap-3 bg-transparent p-0 text-left"
-            >
-              <FolderIcon className="size-4 shrink-0 text-foreground" />
-              <div className="flex min-w-0 flex-1 items-center gap-3">
-                <span className={ROW_NAME_COLUMN_CLASS}>{item.name}</span>
-                <div className="ml-auto flex shrink-0 items-center gap-1">
-                  <Badge
-                    variant="secondary"
-                    className="h-5 px-2 text-[10px] font-normal"
-                  >
-                    <BoxIcon className="mr-1 size-3" />
-                    {item.num_items} {itemCountLabel}
-                  </Badge>
-                  <RowTimestamps
-                    className="ml-1"
-                    createdAt={item.created_at}
-                    updatedAt={item.updated_at}
-                  />
-                </div>
-              </div>
-            </button>
-          </div>
-        </ContextMenuTrigger>
-        <ContextMenuContent className="w-48">
-          <AgentFolderContextActions
-            item={item}
-            setActiveDialog={setActiveDialog}
-            setSelectedItem={setSelectedItem}
-            canUpdateAgent={canUpdateAgent}
-            canDeleteAgent={canDeleteAgent}
-          />
-        </ContextMenuContent>
-      </ContextMenu>
-    )
-  }
-
-  // Preset row
-  return (
-    <ContextMenu onOpenChange={setIsContextMenuOpen}>
-      <ContextMenuTrigger asChild>
+      <RowMenuTarget onOpenChange={setIsContextMenuOpen}>
         <div
           className={cn(
-            "group/item group/row flex items-center gap-2 px-4 py-2 transition-colors hover:bg-muted/50",
+            "group/item flex items-center gap-2 px-3 py-2 transition-colors hover:bg-muted/50",
+            PAGE_LIST_ROW_TRAILING_GUTTER_CLASS,
             isContextMenuOpen && "bg-muted/70"
           )}
         >
+          {selection}
           <button
             type="button"
-            onClick={() => onOpenPreset(item.id)}
+            onClick={() => onOpenFolder(item.path)}
             className="flex min-w-0 flex-1 items-center gap-3 bg-transparent p-0 text-left"
           >
-            <MousePointerClickIcon className="size-4 shrink-0 text-primary" />
+            <FolderIcon className="size-4 shrink-0 text-foreground" />
             <div className="flex min-w-0 flex-1 items-center gap-3">
               <span className={ROW_NAME_COLUMN_CLASS}>{item.name}</span>
-              <ManagedResourceStatus
-                resourceType="agent_preset"
-                id={item.id}
-                name={item.slug}
-              />
-              <AgentToolSources
-                summary={item.tool_summary}
-                mcpBySlug={mcpBySlug}
-              />
-              <div className="ml-auto flex shrink-0 items-center gap-2">
-                <AgentSlackBadges placements={slackPlacements} />
-                <AgentWorkflowBadges workflows={workflows} />
-                <div className="flex shrink-0 items-center gap-1">
-                  {item.inherit_default_model ? (
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <Badge
-                          variant="secondary"
-                          className="h-5 shrink-0 gap-1 px-2 text-[10px] font-normal"
-                        >
-                          Workspace default
-                        </Badge>
-                      </TooltipTrigger>
-                      <TooltipContent>
-                        Uses the workspace default model
-                      </TooltipContent>
-                    </Tooltip>
-                  ) : item.model_name && item.model_provider ? (
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <Badge
-                          variant="secondary"
-                          className="h-5 shrink-0 gap-1 px-2 text-[10px] font-normal"
-                        >
-                          <ProviderIcon
-                            providerId={getModelProviderIconId(
-                              item.model_provider
-                            )}
-                            className="size-3 rounded-none bg-transparent p-0 [&>svg]:size-full [&>svg]:rounded-none [&>svg]:bg-transparent"
-                          />
-                          {item.model_name}
-                        </Badge>
-                      </TooltipTrigger>
-                      <TooltipContent>{item.model_provider}</TooltipContent>
-                    </Tooltip>
-                  ) : null}
-                  {defaultAgentActions.presetId === item.id ? (
-                    <Badge
-                      variant="outline"
-                      className="h-5 gap-1 px-2 text-[10px] font-normal"
-                    >
-                      <StarIcon className="size-3" />
-                      Default
-                    </Badge>
-                  ) : null}
-                </div>
-                {organizationEnabled ? (
-                  <AgentPresetTagPills tags={item.tags} />
-                ) : null}
+              <div className="ml-auto flex shrink-0 items-center gap-1">
+                <Badge
+                  variant="secondary"
+                  className="h-5 px-2 text-[10px] font-normal"
+                >
+                  <BoxIcon className="mr-1 size-3" />
+                  {item.num_agents} {itemCountLabel}
+                </Badge>
                 <RowTimestamps
+                  className="ml-1"
                   createdAt={item.created_at}
                   updatedAt={item.updated_at}
                 />
               </div>
             </div>
           </button>
-          <BuiltinReadinessBadge resourceType="agent_preset" id={item.id} />
+          <RowMenu onOpenChange={setIsContextMenuOpen}>
+            <RowMenuButton className="shrink-0 opacity-0 group-hover/item:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100" />
+            <RowMenuContent className="w-48">
+              <AgentFolderContextActions
+                item={item}
+                setActiveDialog={setActiveDialog}
+                setSelectedItem={setSelectedItem}
+                canUpdateAgent={canUpdateAgent}
+                canDeleteAgent={canDeleteAgent}
+              />
+            </RowMenuContent>
+          </RowMenu>
         </div>
-      </ContextMenuTrigger>
-      <ContextMenuContent className="w-52">
-        <AgentPresetContextActions
-          item={item}
-          setActiveDialog={setActiveDialog}
-          setSelectedItem={setSelectedItem}
-          availableTags={availableTags}
-          areTagsLoading={areTagsLoading}
-          onDuplicate={onDuplicate}
-          duplicateDisabled={duplicateDisabled}
-          canUpdateAgent={canUpdateAgent}
-          canDeleteAgent={canDeleteAgent}
-          canDuplicateAgent={canDuplicateAgent}
-          organizationEnabled={organizationEnabled}
-          defaultAgentActions={defaultAgentActions}
-        />
-      </ContextMenuContent>
-    </ContextMenu>
+      </RowMenuTarget>
+    )
+  }
+
+  // Preset row
+  return (
+    <RowMenuTarget onOpenChange={setIsContextMenuOpen}>
+      <div
+        className={cn(
+          "group/item group/row flex items-center gap-2 px-3 py-2 transition-colors hover:bg-muted/50",
+          PAGE_LIST_ROW_TRAILING_GUTTER_CLASS,
+          isContextMenuOpen && "bg-muted/70"
+        )}
+      >
+        {selection}
+        <button
+          type="button"
+          onClick={() => onOpenPreset(item.id)}
+          className="flex min-w-0 flex-1 items-center gap-3 bg-transparent p-0 text-left"
+        >
+          <MousePointerClickIcon className="size-4 shrink-0 text-primary" />
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            <span className={ROW_NAME_COLUMN_CLASS}>{item.name}</span>
+            <ManagedResourceStatus
+              resourceType="agent_preset"
+              id={item.id}
+              name={item.slug}
+            />
+            <AgentToolSources
+              summary={item.tool_summary}
+              mcpBySlug={mcpBySlug}
+            />
+            <div className="ml-auto flex shrink-0 items-center gap-2">
+              <AgentSlackBadges placements={slackPlacements} />
+              <AgentWorkflowBadges workflows={workflows} />
+              <div className="flex shrink-0 items-center gap-1">
+                {item.inherit_default_model ? (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Badge
+                        variant="secondary"
+                        className="h-5 shrink-0 gap-1 px-2 text-[10px] font-normal"
+                      >
+                        Workspace default
+                      </Badge>
+                    </TooltipTrigger>
+                    <TooltipContent>
+                      Uses the workspace default model
+                    </TooltipContent>
+                  </Tooltip>
+                ) : item.model_name && item.model_provider ? (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Badge
+                        variant="secondary"
+                        className="h-5 shrink-0 gap-1 px-2 text-[10px] font-normal"
+                      >
+                        <ProviderIcon
+                          providerId={getModelProviderIconId(
+                            item.model_provider
+                          )}
+                          className="size-3 rounded-none bg-transparent p-0 [&>svg]:size-full [&>svg]:rounded-none [&>svg]:bg-transparent"
+                        />
+                        {item.model_name}
+                      </Badge>
+                    </TooltipTrigger>
+                    <TooltipContent>{item.model_provider}</TooltipContent>
+                  </Tooltip>
+                ) : null}
+                {defaultAgentActions.presetId === item.id ? (
+                  <Badge
+                    variant="outline"
+                    className="h-5 gap-1 px-2 text-[10px] font-normal"
+                  >
+                    <StarIcon className="size-3" />
+                    Default
+                  </Badge>
+                ) : null}
+              </div>
+              {organizationEnabled ? (
+                <AgentPresetTagPills tags={item.tags} />
+              ) : null}
+              <RowTimestamps
+                createdAt={item.created_at}
+                updatedAt={item.updated_at}
+              />
+            </div>
+          </div>
+        </button>
+        <BuiltinReadinessBadge resourceType="agent_preset" id={item.id} />
+        <RowMenu onOpenChange={setIsContextMenuOpen}>
+          <RowMenuButton className="shrink-0 opacity-0 group-hover/item:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100" />
+          <RowMenuContent className="w-52">
+            <AgentPresetContextActions
+              item={item}
+              setActiveDialog={setActiveDialog}
+              setSelectedItem={setSelectedItem}
+              availableTags={availableTags}
+              areTagsLoading={areTagsLoading}
+              onDuplicate={onDuplicate}
+              duplicateDisabled={duplicateDisabled}
+              canUpdateAgent={canUpdateAgent}
+              canDeleteAgent={canDeleteAgent}
+              canDuplicateAgent={canDuplicateAgent}
+              organizationEnabled={organizationEnabled}
+              defaultAgentActions={defaultAgentActions}
+            />
+          </RowMenuContent>
+        </RowMenu>
+      </div>
+    </RowMenuTarget>
   )
 }
 
 // -- Header ------------------------------------------------------------------
 
-const SORT_FIELD_OPTIONS = [
+const SORT_FIELD_OPTIONS: Array<ListSortFieldOption<AgentsSortField>> = [
   { value: "updated_at", label: "Updated", icon: Clock3 },
   { value: "created_at", label: "Created", icon: Calendar },
   { value: "name", label: "Name", icon: Type },
-] as const
-
-const VIEW_ICON: Record<AgentsViewMode, React.ReactNode> = {
-  list: <ListIcon className="size-3.5 text-muted-foreground" />,
-  folders: <FolderIcon className="size-3.5 text-muted-foreground" />,
-}
-
-const VIEW_LABEL: Record<AgentsViewMode, string> = {
-  list: "List",
-  folders: "Folders",
-}
+]
 
 function AgentsCatalogHeader({
+  selection,
   searchQuery,
   onSearchChange,
   sortBy,
@@ -1942,6 +1950,7 @@ function AgentsCatalogHeader({
   workflowOptions,
   workflowEmptyMessage,
 }: {
+  selection?: PageFilterBarProps["selection"]
   filters: AgentCatalogFilters
   onFiltersChange: (filters: AgentCatalogFilters) => void
   mcpOptions: FilterOption[]
@@ -1959,125 +1968,154 @@ function AgentsCatalogHeader({
   viewSwitchEnabled?: boolean
   defaultAgentId?: string | null
 }) {
-  const selectedSortLabel =
-    SORT_FIELD_OPTIONS.find((o) => o.value === sortBy.field)?.label ?? "Updated"
+  const hasFilters =
+    searchQuery.trim().length > 0 ||
+    sortBy.field !== DEFAULT_AGENT_SORT.field ||
+    sortBy.direction !== DEFAULT_AGENT_SORT.direction ||
+    filters.mcpSlugs.length > 0 ||
+    filters.workflowIds.length > 0
+
+  const handleReset = () => {
+    onSearchChange("")
+    onSortByChange(DEFAULT_AGENT_SORT)
+    onFiltersChange({
+      mcpSlugs: [],
+      workflowIds: [],
+    })
+  }
+
+  const hasFilterChips =
+    filters.mcpSlugs.length > 0 || filters.workflowIds.length > 0
+
+  const agentFilterProperties: CaseFilterProperty[] = [
+    {
+      kind: "multi",
+      key: "mcp",
+      label: "MCP servers",
+      icon: <Sparkles className="size-3.5 text-muted-foreground" />,
+      options: mcpOptions,
+      value: filters.mcpSlugs,
+      emptyMessage: mcpEmptyMessage,
+      onChange: (mcpSlugs) =>
+        onFiltersChange({
+          ...filters,
+          mcpSlugs,
+          ...(mcpSlugs.length === 0 ? { mcpMode: "include" } : {}),
+        }),
+    },
+    ...(workflowOptions
+      ? [
+          {
+            kind: "multi" as const,
+            key: "workflow",
+            label: "Workflows",
+            icon: <WorkflowIcon className="size-3.5 text-muted-foreground" />,
+            options: workflowOptions,
+            value: filters.workflowIds,
+            emptyMessage: workflowEmptyMessage,
+            onChange: (workflowIds: string[]) =>
+              onFiltersChange({
+                ...filters,
+                workflowIds,
+                ...(workflowIds.length === 0
+                  ? { workflowMode: "include" }
+                  : {}),
+              }),
+          },
+        ]
+      : []),
+  ]
 
   return (
-    <div className="shrink-0 border-b">
-      <header className="flex h-10 items-center gap-3 border-b pl-3 pr-4">
+    <div className="shrink-0">
+      <PageToolbar
+        actions={
+          <ListCount
+            count={totalCount}
+            label={totalCount === 1 ? "agent" : "agents"}
+          />
+        }
+      >
         <ListHeaderSearch
           placeholder="Search agents..."
           value={searchQuery}
           onChange={(e) => onSearchChange(e.target.value)}
         />
-        <div className="ml-auto flex items-center gap-2">
-          <span className="text-xs text-muted-foreground">
-            {totalCount} agents
-          </span>
-        </div>
-      </header>
+      </PageToolbar>
 
-      <div className="flex flex-wrap items-center gap-2 px-4 py-2">
-        {viewSwitchEnabled ? (
-          <Select
-            value={view}
-            onValueChange={(v) => onViewChange(v as AgentsViewMode)}
-          >
-            <SelectTrigger className="h-6 w-[138px] rounded-md px-2 text-xs font-medium">
-              <div className="flex items-center gap-1.5">
-                {VIEW_ICON[view]}
-                <span>View</span>
-              </div>
-              <SelectValue placeholder={VIEW_LABEL[view]} />
-            </SelectTrigger>
-            <SelectContent align="start">
-              <SelectItem value="list">List</SelectItem>
-              <SelectItem value="folders">Folders</SelectItem>
-            </SelectContent>
-          </Select>
-        ) : null}
-
-        <div className="inline-flex items-center rounded-md border border-input bg-transparent">
-          <Select
-            value={sortBy.field}
-            onValueChange={(nextField) =>
-              onSortByChange({
-                field: nextField as AgentsSortField,
-                direction: sortBy.direction,
-              })
-            }
-          >
-            <SelectTrigger className="h-6 w-[145px] rounded-r-none border-0 bg-transparent px-2 text-xs font-medium shadow-none focus:ring-0">
-              <span className="text-muted-foreground">Sort by</span>
-              <span className="text-foreground">{selectedSortLabel}</span>
-            </SelectTrigger>
-            <SelectContent align="start">
-              {SORT_FIELD_OPTIONS.map((option) => {
-                const Icon = option.icon
-                return (
-                  <SelectItem key={option.value} value={option.value}>
-                    <span className="flex items-center gap-2">
-                      <Icon className="size-3.5 text-muted-foreground" />
-                      <span>{option.label}</span>
-                    </span>
-                  </SelectItem>
-                )
-              })}
-            </SelectContent>
-          </Select>
-          <button
-            type="button"
-            className="flex h-6 w-7 items-center justify-center border-l border-input text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
-            onClick={() =>
-              onSortByChange({
-                field: sortBy.field,
-                direction: sortBy.direction === "asc" ? "desc" : "asc",
-              })
-            }
-            aria-label={
-              sortBy.direction === "asc" ? "Sort ascending" : "Sort descending"
-            }
-          >
-            {sortBy.direction === "asc" ? (
-              <ArrowUpIcon className="size-3.5" />
-            ) : (
-              <ArrowDownIcon className="size-3.5" />
-            )}
-          </button>
-        </div>
-        <FilterMultiSelect
-          placeholder="MCP servers"
-          icon={Sparkles}
-          value={filters.mcpSlugs}
-          options={mcpOptions}
-          onChange={(mcpSlugs) => onFiltersChange({ ...filters, mcpSlugs })}
-          mode="include"
-          onModeChange={() => {}}
-          allowExclude={false}
-          emptyMessage={mcpEmptyMessage}
-        />
-        {workflowOptions ? (
-          <FilterMultiSelect
-            placeholder="Workflows"
-            icon={WorkflowIcon}
-            value={filters.workflowIds}
-            options={workflowOptions}
-            onChange={(workflowIds) =>
-              onFiltersChange({ ...filters, workflowIds })
-            }
-            mode="include"
-            onModeChange={() => {}}
-            allowExclude={false}
-            emptyMessage={workflowEmptyMessage}
+      <PageFilterBar
+        selection={selection}
+        className="flex-nowrap items-start"
+        trailing={
+          <>
+            {defaultAgentId ? (
+              <WorkspaceDefaultAgentBadge
+                presetId={defaultAgentId}
+                organizationEnabled={viewSwitchEnabled}
+              />
+            ) : null}
+            <ListSortSelect
+              value={sortBy}
+              onChange={onSortByChange}
+              options={SORT_FIELD_OPTIONS}
+            />
+            {hasFilters ? <FilterResetButton onReset={handleReset} /> : null}
+          </>
+        }
+      >
+        <fieldset className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+          <legend className="sr-only">Agent filters</legend>
+          {viewSwitchEnabled ? (
+            <ListViewSelect value={view} onChange={onViewChange} />
+          ) : null}
+          {filters.mcpSlugs.length > 0 ? (
+            <CaseMultiFilterChip
+              label="MCP servers"
+              noun="MCP server"
+              icon={<Sparkles className="size-3.5 text-muted-foreground" />}
+              options={mcpOptions}
+              value={filters.mcpSlugs}
+              onChange={(mcpSlugs) =>
+                onFiltersChange({
+                  ...filters,
+                  mcpSlugs,
+                  ...(mcpSlugs.length === 0 ? { mcpMode: "include" } : {}),
+                })
+              }
+              mode={filters.mcpMode ?? "include"}
+              onModeChange={(mcpMode) =>
+                onFiltersChange({ ...filters, mcpMode })
+              }
+            />
+          ) : null}
+          {workflowOptions && filters.workflowIds.length > 0 ? (
+            <CaseMultiFilterChip
+              label="Workflows"
+              noun="workflow"
+              icon={<WorkflowIcon className="size-3.5 text-muted-foreground" />}
+              options={workflowOptions}
+              value={filters.workflowIds}
+              onChange={(workflowIds) =>
+                onFiltersChange({
+                  ...filters,
+                  workflowIds,
+                  ...(workflowIds.length === 0
+                    ? { workflowMode: "include" }
+                    : {}),
+                })
+              }
+              mode={filters.workflowMode ?? "include"}
+              onModeChange={(workflowMode) =>
+                onFiltersChange({ ...filters, workflowMode })
+              }
+            />
+          ) : null}
+          <CaseAddFilterMenu
+            properties={agentFilterProperties}
+            showLabel={!hasFilterChips}
           />
-        ) : null}
-        {defaultAgentId ? (
-          <WorkspaceDefaultAgentBadge
-            presetId={defaultAgentId}
-            organizationEnabled={viewSwitchEnabled}
-          />
-        ) : null}
-      </div>
+        </fieldset>
+      </PageFilterBar>
     </div>
   )
 }
@@ -2146,6 +2184,8 @@ export function AgentsDashboard() {
   // A folder only lists its own children, so an active filter searches the
   // flat catalog to reach agents in nested folders.
   const flatCatalog = view === "list" || hasAgentCatalogFilters(filters)
+  const isFiltered =
+    searchQuery.trim().length > 0 || hasAgentCatalogFilters(filters)
 
   // Data hooks. The flat list also feeds the MCP filter options in the
   // folder view, so agents in nested folders stay selectable.
@@ -2390,24 +2430,45 @@ export function AgentsDashboard() {
   }, [presets, matchesQuery, sortBy])
 
   const visibleItems = flatCatalog ? sortedListItems : sortedDirectoryItems
+  const agentCount = flatCatalog
+    ? sortedListItems.length
+    : sortedDirectoryItems.reduce(
+        (total, item) => total + (item.type === "folder" ? item.num_agents : 1),
+        0
+      )
   const isLoading =
     entitlementsLoading ||
     workflowFilterIsLoading ||
     (flatCatalog ? presetsIsLoading : directoryItemsIsLoading)
   const error =
     (flatCatalog ? presetsError : directoryItemsError) ?? workflowFilterError
+  const { isManaged, isLoading: managedLoading } = useManagedResources()
+  const { deleteAgentPreset } = useDeleteAgentPreset(workspaceId)
+  const bulk = useBulkDeleteSelection({
+    noun: "agent",
+    eligibleIds:
+      canDeleteAgent && !managedLoading
+        ? visibleItems.flatMap((item) =>
+            item.type === "preset" && !isManaged("agent_preset", item.id)
+              ? [item.id]
+              : []
+          )
+        : [],
+    remove: (presetId) => deleteAgentPreset({ presetId }),
+  })
 
   return (
     <TooltipProvider>
       <div className="flex size-full flex-col overflow-hidden">
         <AgentsCatalogHeader
+          selection={bulk.toolbar}
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
           sortBy={sortBy}
           onSortByChange={setSortBy}
           view={view}
           onViewChange={handleViewChange}
-          totalCount={visibleItems.length}
+          totalCount={agentCount}
           viewSwitchEnabled={organizationEnabled}
           defaultAgentId={defaultAgentId}
           filters={filters}
@@ -2418,6 +2479,7 @@ export function AgentsDashboard() {
           workflowEmptyMessage={workflowEmptyMessage}
         />
 
+        {bulk.dialog}
         <div className="min-h-0 flex-1 overflow-auto">
           {isLoading ? (
             <div className="flex h-full items-center justify-center">
@@ -2436,7 +2498,14 @@ export function AgentsDashboard() {
                   <EmptyMedia variant="icon">
                     <MousePointerClickIcon className="size-5 text-muted-foreground/60" />
                   </EmptyMedia>
-                  <EmptyTitle>No agents yet</EmptyTitle>
+                  <EmptyTitle>
+                    {isFiltered ? "No agents found" : "No agents yet"}
+                  </EmptyTitle>
+                  <EmptyDescription>
+                    {isFiltered
+                      ? "No agents found matching your criteria."
+                      : "Create an agent to run tasks with tools and skills."}
+                  </EmptyDescription>
                 </EmptyHeader>
               </Empty>
             </div>
@@ -2446,6 +2515,10 @@ export function AgentsDashboard() {
                 <AgentCatalogRow
                   key={`${item.type}-${item.id}`}
                   item={item}
+                  selection={bulk.rowCheckbox(
+                    item.type === "preset" ? item.id : null,
+                    item.name
+                  )}
                   mcpBySlug={mcpBySlug}
                   workflows={workflowsByPreset.get(item.id) ?? NO_WORKFLOWS}
                   slackPlacements={

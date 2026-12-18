@@ -1,12 +1,12 @@
 import Link from "next/link"
 import { Fragment, type ReactNode } from "react"
+import { CrumbSeparator } from "@/components/nav/scope-breadcrumb"
 import {
   Breadcrumb,
   BreadcrumbItem,
   BreadcrumbLink,
   BreadcrumbList,
   BreadcrumbPage,
-  BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb"
 
 export function normalizeFolderPath(folderPath: string | null | undefined) {
@@ -44,9 +44,9 @@ export function FolderPathBreadcrumb({
 
   return (
     <Breadcrumb>
-      <BreadcrumbList className="relative z-10 flex items-center gap-2 text-sm flex-nowrap overflow-hidden whitespace-nowrap min-w-0 bg-transparent pr-1">
+      <BreadcrumbList className="relative z-10 flex items-center gap-1.5 text-xs flex-nowrap overflow-hidden whitespace-nowrap min-w-0 bg-transparent pr-1">
         <BreadcrumbItem>
-          <BreadcrumbLink asChild className="font-semibold hover:no-underline">
+          <BreadcrumbLink asChild className="font-medium hover:no-underline">
             <Link href={rootHref}>{rootLabel}</Link>
           </BreadcrumbLink>
         </BreadcrumbItem>
@@ -56,18 +56,16 @@ export function FolderPathBreadcrumb({
           const shouldRenderAsPage = isLastFolder && !hasCurrentPage
           return (
             <Fragment key={currentFolderPath}>
-              <BreadcrumbSeparator className="shrink-0">
-                <span className="text-muted-foreground">/</span>
-              </BreadcrumbSeparator>
+              <CrumbSeparator />
               <BreadcrumbItem>
                 {shouldRenderAsPage ? (
-                  <BreadcrumbPage className="font-semibold text-muted-foreground">
+                  <BreadcrumbPage className="font-medium text-muted-foreground">
                     {segment}
                   </BreadcrumbPage>
                 ) : (
                   <BreadcrumbLink
                     asChild
-                    className="font-semibold hover:no-underline"
+                    className="font-medium hover:no-underline"
                   >
                     <Link href={getFolderPathHref(rootHref, currentFolderPath)}>
                       {segment}
@@ -80,12 +78,10 @@ export function FolderPathBreadcrumb({
         })}
         {hasCurrentPage ? (
           <>
-            <BreadcrumbSeparator className="shrink-0">
-              <span className="text-muted-foreground">/</span>
-            </BreadcrumbSeparator>
+            <CrumbSeparator />
             <BreadcrumbItem>
               {currentPage !== undefined && currentPage !== null ? (
-                <BreadcrumbPage className="min-w-0 font-semibold text-muted-foreground">
+                <BreadcrumbPage className="min-w-0 font-medium text-muted-foreground">
                   {currentPage}
                 </BreadcrumbPage>
               ) : (

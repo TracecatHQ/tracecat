@@ -5,6 +5,7 @@ import {
   type CaseFilterProperty,
   CaseMultiFilterChip,
 } from "@/components/cases/case-filter-chips"
+import { ListSelectionCheckbox, PageFilterBar } from "@/components/page-toolbar"
 
 const TAG_OPTIONS = [
   { value: "phishing", label: "phishing" },
@@ -113,7 +114,9 @@ describe("CaseAddFilterMenu", () => {
       />
     )
 
-    await userEvent.click(screen.getByRole("button", { name: "Add filter" }))
+    const addFilter = screen.getByRole("button", { name: "Add filter" })
+    expect(addFilter).toHaveClass("pl-0", "pr-2")
+    await userEvent.click(addFilter)
     await userEvent.click(await screen.findByRole("option", { name: "Tags" }))
     await userEvent.click(
       await screen.findByRole("option", { name: "malware" })
@@ -136,5 +139,26 @@ describe("CaseAddFilterMenu", () => {
       await screen.findByRole("option", { name: "phishing" })
     )
     expect(onChange).toHaveBeenCalledWith(["phishing"])
+  })
+
+  it("aligns the filter icon after the select-all control", () => {
+    render(
+      <PageFilterBar
+        selection={{
+          selectAll: <ListSelectionCheckbox aria-label="Select all" />,
+        }}
+      >
+        <CaseAddFilterMenu
+          properties={[tagProperty([], jest.fn())]}
+          showLabel
+        />
+      </PageFilterBar>
+    )
+
+    expect(screen.getByRole("button", { name: "Add filter" })).toHaveClass(
+      "pl-0",
+      "pr-2",
+      "group-data-[has-selection=true]/filter:pl-0"
+    )
   })
 })

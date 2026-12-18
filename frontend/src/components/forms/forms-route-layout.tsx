@@ -28,10 +28,7 @@ export function FormsRouteLayout({ children }: { children: ReactNode }) {
       <WorkspaceCollectionRouteLayout>
         {access === "locked" ? (
           <div className="flex h-full items-center justify-center p-8">
-            <EntitlementRequiredEmptyState
-              title="Forms aren't available"
-              description="Forms are not included in your organization's plan. Contact your administrator."
-            />
+            <EntitlementRequiredEmptyState description="Forms are unavailable on your current plan." />
           </div>
         ) : (
           children

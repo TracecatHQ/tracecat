@@ -75,8 +75,6 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import {
@@ -90,6 +88,14 @@ import {
 } from "@/components/ui/form"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import {
+  RowMenu,
+  RowMenuContent,
+  RowMenuItem,
+  RowMenuLabel,
+  RowMenuSeparator,
+  RowMenuTarget,
+} from "@/components/ui/row-menu"
 import { Separator } from "@/components/ui/separator"
 import { Switch } from "@/components/ui/switch"
 import {
@@ -1221,149 +1227,152 @@ export function ScheduleControls({ workflowId }: { workflowId: string }) {
                 const endLabel = formatScheduleDate(end_at)
 
                 return (
-                  <TableRow key={id} className="ext-xs text-muted-foreground">
-                    <TableCell className="items-center pl-3 text-xs">
-                      <TooltipProvider>
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <button
-                              type="button"
-                              className="font-mono text-xs hover:text-foreground transition-colors cursor-pointer"
-                              onClick={async () => {
-                                await navigator.clipboard.writeText(id!)
-                                toast({
-                                  title: "Copied to clipboard",
-                                  description:
-                                    "Schedule ID copied successfully",
-                                })
-                              }}
-                            >
-                              {id?.slice(0, 8)}...
-                            </button>
-                          </TooltipTrigger>
-                          <TooltipContent>
-                            <p className="font-mono text-xs">{id}</p>
-                            <p className="text-xs text-muted-foreground">
-                              Click to copy
-                            </p>
-                          </TooltipContent>
-                        </Tooltip>
-                      </TooltipProvider>
-                    </TableCell>
-                    <TableCell className="items-center text-xs">
-                      {isCron ? "Cron" : "Interval"}
-                    </TableCell>
-                    <TableCell className="items-center text-xs">
-                      {isCron ? (
-                        <code className="rounded bg-muted px-1 py-0.5 text-xs">
-                          {scheduleLabel}
-                        </code>
-                      ) : (
-                        scheduleLabel
-                      )}
-                    </TableCell>
-                    <TableCell className="text-xs capitalize">
-                      <div className="flex">
-                        <p>{status}</p>
-                      </div>
-                    </TableCell>
-                    <TableCell className="text-xs capitalize">
-                      <div className="flex">
-                        <p>{timeout ? `${timeout}s` : "None"}</p>
-                      </div>
-                    </TableCell>
-                    <TableCell className="text-xs">
-                      <div className="flex">
-                        <p>{offsetLabel}</p>
-                      </div>
-                    </TableCell>
-                    <TableCell className="text-xs">
-                      <div className="flex">
-                        <p>{startLabel}</p>
-                      </div>
-                    </TableCell>
-                    <TableCell className="text-xs">
-                      <div className="flex">
-                        <p>{endLabel}</p>
-                      </div>
-                    </TableCell>
-                    <TableCell className="items-center pr-3 text-xs">
-                      <div className="flex justify-end">
-                        <AlertDialog>
-                          <DropdownMenu>
-                            <DropdownMenuTrigger asChild>
-                              <Button className="p-0 size-6" variant="ghost">
-                                <DotsHorizontalIcon className="size-4" />
-                              </Button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent>
-                              <DropdownMenuLabel className="text-xs">
-                                Actions
-                              </DropdownMenuLabel>
-                              <DropdownMenuItem
-                                onClick={() =>
-                                  id && navigator.clipboard.writeText(id)
-                                }
-                                className="text-xs"
-                              >
-                                Copy ID
-                              </DropdownMenuItem>
-                              <DropdownMenuSeparator />
-                              <DropdownMenuItem
-                                className={cn("text-xs", status === "online")}
+                  <RowMenuTarget key={id}>
+                    <TableRow className="ext-xs text-muted-foreground">
+                      <TableCell className="items-center pl-3 text-xs">
+                        <TooltipProvider>
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <button
+                                type="button"
+                                className="font-mono text-xs hover:text-foreground transition-colors cursor-pointer"
                                 onClick={async () => {
                                   if (!id) return
-                                  await updateSchedule({
-                                    workspaceId,
-                                    scheduleId: id,
-                                    requestBody: {
-                                      status:
-                                        status === "online"
-                                          ? "offline"
-                                          : "online",
-                                    },
+                                  await navigator.clipboard.writeText(id)
+                                  toast({
+                                    title: "Copied to clipboard",
+                                    description:
+                                      "Schedule ID copied successfully",
                                   })
                                 }}
                               >
-                                {status === "online" ? "Pause" : "Unpause"}
-                              </DropdownMenuItem>
-                              <AlertDialogTrigger asChild>
-                                <DropdownMenuItem className="text-xs text-rose-500 focus:text-rose-600">
-                                  Delete
-                                </DropdownMenuItem>
-                              </AlertDialogTrigger>
-                            </DropdownMenuContent>
-                          </DropdownMenu>
-                          <AlertDialogContent>
-                            <AlertDialogHeader>
-                              <AlertDialogTitle>
-                                Delete schedule
-                              </AlertDialogTitle>
-                              <AlertDialogDescription>
-                                Are you sure you want to delete this schedule?
-                                This action cannot be undone.
-                              </AlertDialogDescription>
-                            </AlertDialogHeader>
-                            <AlertDialogFooter>
-                              <AlertDialogCancel>Cancel</AlertDialogCancel>
-                              <AlertDialogAction
-                                variant="destructive"
-                                onClick={async () => {
-                                  if (!id) return
-                                  await deleteSchedule({
-                                    workspaceId,
-                                    scheduleId: id,
-                                  })
-                                }}
-                              >
-                                Confirm
-                              </AlertDialogAction>
-                            </AlertDialogFooter>
-                          </AlertDialogContent>
-                        </AlertDialog>
-                      </div>
-                    </TableCell>
-                  </TableRow>
+                                {id?.slice(0, 8)}...
+                              </button>
+                            </TooltipTrigger>
+                            <TooltipContent>
+                              <p className="font-mono text-xs">{id}</p>
+                              <p className="text-xs text-muted-foreground">
+                                Click to copy
+                              </p>
+                            </TooltipContent>
+                          </Tooltip>
+                        </TooltipProvider>
+                      </TableCell>
+                      <TableCell className="items-center text-xs">
+                        {isCron ? "Cron" : "Interval"}
+                      </TableCell>
+                      <TableCell className="items-center text-xs">
+                        {isCron ? (
+                          <code className="rounded bg-muted px-1 py-0.5 text-xs">
+                            {scheduleLabel}
+                          </code>
+                        ) : (
+                          scheduleLabel
+                        )}
+                      </TableCell>
+                      <TableCell className="text-xs capitalize">
+                        <div className="flex">
+                          <p>{status}</p>
+                        </div>
+                      </TableCell>
+                      <TableCell className="text-xs capitalize">
+                        <div className="flex">
+                          <p>{timeout ? `${timeout}s` : "None"}</p>
+                        </div>
+                      </TableCell>
+                      <TableCell className="text-xs">
+                        <div className="flex">
+                          <p>{offsetLabel}</p>
+                        </div>
+                      </TableCell>
+                      <TableCell className="text-xs">
+                        <div className="flex">
+                          <p>{startLabel}</p>
+                        </div>
+                      </TableCell>
+                      <TableCell className="text-xs">
+                        <div className="flex">
+                          <p>{endLabel}</p>
+                        </div>
+                      </TableCell>
+                      <TableCell className="items-center pr-3 text-xs">
+                        <div className="flex justify-end">
+                          <AlertDialog>
+                            <RowMenu>
+                              <DropdownMenuTrigger asChild>
+                                <Button className="p-0 size-6" variant="ghost">
+                                  <DotsHorizontalIcon className="size-4" />
+                                </Button>
+                              </DropdownMenuTrigger>
+                              <RowMenuContent>
+                                <RowMenuLabel className="text-xs">
+                                  Actions
+                                </RowMenuLabel>
+                                <RowMenuItem
+                                  onClick={() =>
+                                    id && navigator.clipboard.writeText(id)
+                                  }
+                                  className="text-xs"
+                                >
+                                  Copy ID
+                                </RowMenuItem>
+                                <RowMenuSeparator />
+                                <RowMenuItem
+                                  className={cn("text-xs", status === "online")}
+                                  onClick={async () => {
+                                    if (!id) return
+                                    await updateSchedule({
+                                      workspaceId,
+                                      scheduleId: id,
+                                      requestBody: {
+                                        status:
+                                          status === "online"
+                                            ? "offline"
+                                            : "online",
+                                      },
+                                    })
+                                  }}
+                                >
+                                  {status === "online" ? "Pause" : "Unpause"}
+                                </RowMenuItem>
+                                <AlertDialogTrigger asChild>
+                                  <RowMenuItem className="text-xs text-rose-500 focus:text-rose-600">
+                                    Delete
+                                  </RowMenuItem>
+                                </AlertDialogTrigger>
+                              </RowMenuContent>
+                            </RowMenu>
+                            <AlertDialogContent>
+                              <AlertDialogHeader>
+                                <AlertDialogTitle>
+                                  Delete schedule
+                                </AlertDialogTitle>
+                                <AlertDialogDescription>
+                                  Are you sure you want to delete this schedule?
+                                  This action cannot be undone.
+                                </AlertDialogDescription>
+                              </AlertDialogHeader>
+                              <AlertDialogFooter>
+                                <AlertDialogCancel>Cancel</AlertDialogCancel>
+                                <AlertDialogAction
+                                  variant="destructive"
+                                  onClick={async () => {
+                                    if (!id) return
+                                    await deleteSchedule({
+                                      workspaceId,
+                                      scheduleId: id,
+                                    })
+                                  }}
+                                >
+                                  Confirm
+                                </AlertDialogAction>
+                              </AlertDialogFooter>
+                            </AlertDialogContent>
+                          </AlertDialog>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  </RowMenuTarget>
                 )
               }
             )

@@ -1,13 +1,22 @@
 "use client"
 
 import { RefreshCwIcon } from "lucide-react"
+import { useState } from "react"
+import {
+  PlatformRegistryActionConfirmDialog,
+  PlatformRegistryBreakGlassNotice,
+} from "@/components/admin/platform-registry-break-glass-dialog"
 import { PlatformRegistryReposTable } from "@/components/admin/platform-registry-repos-table"
 import { PlatformRegistryStatus } from "@/components/admin/platform-registry-status"
+import { HeaderActionsPortal } from "@/components/nav/header-actions-slot"
+import { TablePage } from "@/components/page-toolbar"
 import { Button } from "@/components/ui/button"
 import { toast } from "@/components/ui/use-toast"
 import { useAdminRegistryStatus, useAdminRegistrySync } from "@/hooks/use-admin"
+import { cn } from "@/lib/utils"
 
 export default function AdminRegistryPage() {
+  const [confirmSyncAllOpen, setConfirmSyncAllOpen] = useState(false)
   const { status, isLoading, refetch } = useAdminRegistryStatus()
   const { syncAllRepositories, syncAllPending } = useAdminRegistrySync()
 
@@ -30,30 +39,36 @@ export default function AdminRegistryPage() {
   }
 
   return (
-    <div className="size-full overflow-auto">
-      <div className="container flex h-full max-w-[1000px] flex-col space-y-12">
-        <div className="flex w-full">
-          <div className="items-start space-y-3 text-left">
-            <h2 className="text-2xl font-semibold tracking-tight">
-              Repositories
-            </h2>
-            <p className="text-base text-muted-foreground">
-              Platform registry repositories and their sync status.
-            </p>
-          </div>
-          <div className="ml-auto flex items-center space-x-2">
-            <Button size="sm" onClick={handleSyncAll} disabled={syncAllPending}>
-              <RefreshCwIcon
-                className={`mr-2 size-4 ${syncAllPending ? "animate-spin" : ""}`}
-              />
-              {syncAllPending ? "Syncing..." : "Sync all"}
-            </Button>
-          </div>
-        </div>
-
+    <TablePage>
+      <PlatformRegistryBreakGlassNotice customRegistryHref="/organization/settings/custom-registry" />
+      <HeaderActionsPortal>
         <PlatformRegistryStatus status={status} isLoading={isLoading} />
-        <PlatformRegistryReposTable />
-      </div>
-    </div>
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-7 bg-background text-xs"
+          onClick={() => setConfirmSyncAllOpen(true)}
+          disabled={syncAllPending}
+        >
+          <RefreshCwIcon
+            className={cn("mr-1 size-3.5", syncAllPending && "animate-spin")}
+          />
+          {syncAllPending ? "Syncing..." : "Sync all"}
+        </Button>
+      </HeaderActionsPortal>
+      <PlatformRegistryReposTable />
+      <PlatformRegistryActionConfirmDialog
+        open={confirmSyncAllOpen}
+        onOpenChange={setConfirmSyncAllOpen}
+        title="Sync all platform repositories?"
+        description="Re-sync all built-in platform registry repositories from upstream."
+        confirmLabel="Sync all"
+        customRegistryHref="/organization/settings/custom-registry"
+        onConfirm={() => {
+          setConfirmSyncAllOpen(false)
+          void handleSyncAll()
+        }}
+      />
+    </TablePage>
   )
 }

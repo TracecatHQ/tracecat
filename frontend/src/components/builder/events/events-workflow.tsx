@@ -37,12 +37,8 @@ import {
 import { getExecutionStatusIcon } from "@/components/executions/nav"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+import { DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { RowMenu, RowMenuContent, RowMenuItem } from "@/components/ui/row-menu"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import {
   Tooltip,
@@ -534,7 +530,7 @@ export function WorkflowEvents({
         subflowLink: childWorkflowRunLink,
         onSelect: () => handleRowClick(actionRef),
         trailing: (
-          <DropdownMenu>
+          <RowMenu>
             <DropdownMenuTrigger asChild>
               <Button
                 className="size-4 p-0 focus-visible:ring-0"
@@ -543,7 +539,7 @@ export function WorkflowEvents({
                 <DotsHorizontalIcon className="size-4" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent
+            <RowMenuContent
               className={cn(
                 "flex flex-col",
                 "[&_[data-radix-collection-item]]:flex",
@@ -553,7 +549,7 @@ export function WorkflowEvents({
                 "[&_[data-radix-collection-item]]:text-foreground/80"
               )}
             >
-              <DropdownMenuItem
+              <RowMenuItem
                 disabled={!canViewInput}
                 onClick={(e) => {
                   e.stopPropagation()
@@ -564,8 +560,8 @@ export function WorkflowEvents({
               >
                 <LayoutListIcon className="size-3" />
                 <span>View last input</span>
-              </DropdownMenuItem>
-              <DropdownMenuItem
+              </RowMenuItem>
+              <RowMenuItem
                 disabled={!canViewResult}
                 onClick={(e) => {
                   e.stopPropagation()
@@ -576,8 +572,8 @@ export function WorkflowEvents({
               >
                 <CircleCheckBigIcon className="size-3" />
                 <span>View last result</span>
-              </DropdownMenuItem>
-              <DropdownMenuItem
+              </RowMenuItem>
+              <RowMenuItem
                 disabled={!canFocusAction}
                 onClick={(e) => {
                   e.stopPropagation()
@@ -590,9 +586,9 @@ export function WorkflowEvents({
                   <ScanEyeIcon className="size-3" />
                 )}
                 <span>Focus action</span>
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+              </RowMenuItem>
+            </RowMenuContent>
+          </RowMenu>
         ),
       }
     }

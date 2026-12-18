@@ -31,6 +31,7 @@ from tracecat.db.models import (
     Scope,
     User,
     UserRoleAssignment,
+    WebAuthnCredential,
     Workspace,
 )
 from tracecat.db.models import Role as DBRole
@@ -567,6 +568,53 @@ async def test_list_workspace_members_reports_each_path_once(
     # The winning path is what via_group reports.
     assert by_user[actor_user.id].via_group is True
     assert by_user[member_user.id].via_group is False
+
+
+async def test_list_workspace_members_shows_mfa_only_to_member_managers(
+    session: AsyncSession,
+    actor_role: Role,
+    organization: Organization,
+    workspace: Workspace,
+    member_user: User,
+    actor_user: User,
+) -> None:
+    """Workspace member managers see enrollment state; viewers do not."""
+    for user in (actor_user, member_user):
+        await grant_workspace_membership(
+            session,
+            user_id=user.id,
+            organization_id=organization.id,
+            workspace_id=workspace.id,
+        )
+    session.add(
+        WebAuthnCredential(
+            user_id=member_user.id,
+            credential_id=uuid.uuid4().bytes,
+            public_key=b"pk",
+            sign_count=0,
+            aaguid=uuid.UUID(int=0),
+            name="Key",
+        )
+    )
+    await session.commit()
+
+    admin_role = actor_role.model_copy(
+        update={"scopes": frozenset({"workspace:member:remove"})}
+    )
+    admin_members = await MembershipService(
+        session, role=admin_role
+    ).list_workspace_members(workspace.id)
+    admin_by_user = {member.user_id: member for member in admin_members}
+    assert admin_by_user[member_user.id].mfa_enabled is True
+    assert admin_by_user[actor_user.id].mfa_enabled is False
+
+    viewer_role = actor_role.model_copy(
+        update={"scopes": frozenset({"workspace:member:read"})}
+    )
+    viewer_members = await MembershipService(
+        session, role=viewer_role
+    ).list_workspace_members(workspace.id)
+    assert {member.mfa_enabled for member in viewer_members} == {None}
 
 
 @pytest.mark.parametrize("idp_managed", [False, True])

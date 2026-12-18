@@ -73,12 +73,15 @@ async def test_directory_lists_folders_then_tables_by_name(
     folder_service: TableFolderService,
 ) -> None:
     parent = await folder_service.create_folder(name="detection", parent_path="/")
-    await folder_service.create_folder(name="nested", parent_path="/detection/")
+    nested = await folder_service.create_folder(
+        name="nested", parent_path="/detection/"
+    )
     folder_service.session.add_all(
         [
             _table(folder_service, "zeta_root"),
             _table(folder_service, "alpha_root"),
             _table(folder_service, "inside", folder_id=parent.id),
+            _table(folder_service, "deep", folder_id=nested.id),
         ]
     )
     await folder_service.session.commit()
@@ -92,6 +95,8 @@ async def test_directory_lists_folders_then_tables_by_name(
     folder_item = root_items[0]
     assert isinstance(folder_item, TableFolderDirectoryItem)
     assert folder_item.num_items == 2
+    # Tables at any depth, without folders.
+    assert folder_item.num_tables == 2
 
     nested_items = await folder_service.get_directory_items("/detection/")
     assert [(item.type, item.name) for item in nested_items] == [

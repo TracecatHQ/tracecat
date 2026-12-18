@@ -1,7 +1,8 @@
 export { DataTableColumnHeader } from "./column-header"
 export { DataTableFacetedFilter } from "./faceted-filter"
 export {
-  DataTablePagination,
+  DataTableLimitSelect,
+  DataTablePageControls,
   type ServerSidePaginationProps,
 } from "./pagination"
 export { SimpleColumnHeader } from "./simple-column-header"

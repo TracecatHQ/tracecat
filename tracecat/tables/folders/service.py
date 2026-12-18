@@ -638,6 +638,7 @@ class TableFolderService(BaseWorkspaceService):
         folder_paths = {folder.path for folder in folders}
         table_counts_by_folder_id: dict[uuid.UUID, int] = {}
         child_folder_counts_by_path: dict[str, int] = {}
+        subtree_counts_by_path: dict[str, int] = {}
 
         if folder_ids:
             table_folder_result = await self.session.execute(
@@ -672,6 +673,29 @@ class TableFolderService(BaseWorkspaceService):
                         child_folder_counts_by_path.get(parent_path, 0) + 1
                     )
 
+            subtree_result = await self.session.execute(
+                select(TableFolder.path, func.count(Table.id))
+                .join(Table, Table.folder_id == TableFolder.id)
+                .where(
+                    TableFolder.workspace_id == self.workspace_id,
+                    Table.workspace_id == self.workspace_id,
+                    sa.or_(
+                        *(
+                            TableFolder.path.startswith(folder_path, autoescape=True)
+                            for folder_path in folder_paths
+                        )
+                    ),
+                )
+                .group_by(TableFolder.path)
+            )
+            for descendant_path, count in subtree_result.tuples().all():
+                # Credit every listed folder that contains this one.
+                for folder_path in folder_paths:
+                    if descendant_path.startswith(folder_path):
+                        subtree_counts_by_path[folder_path] = (
+                            subtree_counts_by_path.get(folder_path, 0) + count
+                        )
+
         items_by_id: dict[uuid.UUID, DirectoryItem] = {}
         for f in folders:
             num_items = child_folder_counts_by_path.get(
@@ -680,6 +704,7 @@ class TableFolderService(BaseWorkspaceService):
             items_by_id[f.id] = TableFolderDirectoryItem(
                 type="folder",
                 num_items=num_items,
+                num_tables=subtree_counts_by_path.get(f.path, 0),
                 id=f.id,
                 name=f.name,
                 path=f.path,

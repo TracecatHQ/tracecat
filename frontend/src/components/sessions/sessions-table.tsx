@@ -17,6 +17,8 @@ import Link from "next/link"
 import { useState } from "react"
 import type { AgentSessionStatusGroup, SessionChannelThread } from "@/client"
 import { SlackChannelBadge } from "@/components/agents/agent-slack-badges"
+import { ListEmptyState } from "@/components/list-empty-state"
+import { PAGE_LIST_ROW_TRAILING_GUTTER_CLASS } from "@/components/page-toolbar"
 import {
   getTriggerKindIcon,
   getTriggerOriginHref,
@@ -32,6 +34,13 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { Badge, badgeVariants } from "@/components/ui/badge"
+import {
+  RowMenu,
+  RowMenuButton,
+  RowMenuContent,
+  RowMenuItem,
+  RowMenuTarget,
+} from "@/components/ui/row-menu"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import {
   Tooltip,
@@ -132,17 +141,22 @@ const COLUMN_WIDTH_REM: Record<SessionColumnId, number> = {
 // The title column keeps a min width so it cannot be crushed to nothing. With
 // the fixed columns this gives the grid a natural minimum width, which the
 // outer wrapper scrolls horizontally once the side pane narrows the inset.
-function gridStyle(columns: SessionColumnId[], showActions: boolean) {
+function gridStyle(
+  columns: SessionColumnId[],
+  showActions: boolean,
+  showSelection = false
+) {
   const tracks = [
-    "1.25rem",
-    "minmax(12rem,1fr)",
+    ...(showSelection ? ["1.75rem"] : []),
+    `minmax(${showSelection ? 13.75 : 14.25}rem,1fr)`,
     ...columns.map((column) => `${COLUMN_WIDTH_REM[column]}rem`),
     ...(showActions ? ["2rem"] : []),
   ]
   const minWidthRem =
-    13.25 +
+    15.75 +
     columns.reduce((sum, column) => sum + COLUMN_WIDTH_REM[column], 0) +
     (showActions ? 2 : 0) +
+    (showSelection ? 1.25 : 0) +
     (tracks.length - 1) * 0.5
   return {
     gridTemplateColumns: tracks.join(" "),
@@ -427,6 +441,8 @@ interface SessionRowProps {
   isSelected: boolean
   isDeleting: boolean
   showActions: boolean
+  showSelection?: boolean
+  selection?: React.ReactNode
   onSelect: (id: string) => void
   onRequestDelete?: (id: string) => void
 }
@@ -437,6 +453,8 @@ function SessionRow({
   isSelected,
   isDeleting,
   showActions,
+  showSelection,
+  selection,
   onSelect,
   onRequestDelete,
 }: SessionRowProps) {
@@ -486,59 +504,66 @@ function SessionRow({
   }
 
   return (
-    <div
-      onClick={() => onSelect(session.id)}
-      onKeyDown={(e) => {
-        if (e.target !== e.currentTarget) {
-          return
-        }
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault()
-          onSelect(session.id)
-        }
-      }}
-      role="button"
-      tabIndex={0}
-      data-status={session.statusGroup}
-      style={gridStyle(columns, showActions)}
-      className={cn(
-        "group/row grid cursor-pointer items-center gap-2 border-b border-border/50 py-2 pl-4 pr-3 transition-colors",
-        "hover:bg-muted/50",
-        isSelected && "bg-muted hover:bg-muted"
-      )}
-    >
-      <SessionStatusIcon status={session.statusGroup} />
-      <div className="flex min-w-0 items-center gap-2">
-        <span className="truncate text-xs">{getDisplayName(session)}</span>
-        {session.channelThread ? (
-          <ThreadChannelBadge channelThread={session.channelThread} />
-        ) : null}
-      </div>
-      {columns.map(renderCell)}
-      {showActions && (
-        <div className="flex justify-end">
-          {onRequestDelete && session.pendingApprovalCount > 0 && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation()
-                onRequestDelete(session.id)
-              }}
-              disabled={isDeleting}
-              className={cn(
-                "flex size-6 items-center justify-center rounded text-muted-foreground transition-colors",
-                "opacity-0 group-hover/row:opacity-100",
-                "hover:bg-destructive/10 hover:text-destructive",
-                isDeleting && "cursor-not-allowed opacity-50"
-              )}
-              aria-label="Delete approval"
-            >
-              <Trash2Icon className="size-3.5" />
-            </button>
-          )}
+    <RowMenuTarget>
+      <div
+        onClick={() => onSelect(session.id)}
+        onKeyDown={(e) => {
+          if (e.target !== e.currentTarget) {
+            return
+          }
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault()
+            onSelect(session.id)
+          }
+        }}
+        role="button"
+        tabIndex={0}
+        data-status={session.statusGroup}
+        style={gridStyle(columns, showActions, showSelection)}
+        className={cn(
+          "group/row grid cursor-pointer items-center gap-2 border-b border-border/50 py-2 pl-3 transition-colors",
+          PAGE_LIST_ROW_TRAILING_GUTTER_CLASS,
+          "hover:bg-muted/50",
+          isSelected && "bg-muted hover:bg-muted"
+        )}
+      >
+        {showSelection && <div>{selection}</div>}
+        <div className="flex min-w-0 items-center gap-2">
+          <span
+            className={cn(
+              "flex shrink-0 items-center justify-center",
+              showSelection ? "w-5" : "w-7"
+            )}
+          >
+            <SessionStatusIcon status={session.statusGroup} />
+          </span>
+          <span className="truncate text-xs">{getDisplayName(session)}</span>
+          {session.channelThread ? (
+            <ThreadChannelBadge channelThread={session.channelThread} />
+          ) : null}
         </div>
-      )}
-    </div>
+        {columns.map(renderCell)}
+        {showActions && (
+          <div className="flex justify-end">
+            {onRequestDelete && session.pendingApprovalCount > 0 && (
+              <RowMenu>
+                <RowMenuButton className="opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100" />
+                <RowMenuContent>
+                  <RowMenuItem
+                    disabled={isDeleting}
+                    className="text-destructive focus:text-destructive"
+                    onSelect={() => onRequestDelete(session.id)}
+                  >
+                    <Trash2Icon className="mr-2 size-3.5" />
+                    Delete approval
+                  </RowMenuItem>
+                </RowMenuContent>
+              </RowMenu>
+            )}
+          </div>
+        )}
+      </div>
+    </RowMenuTarget>
   )
 }
 
@@ -553,6 +578,7 @@ interface SessionsTableProps {
   onLoadMore: () => void
   onSelect: (id: string) => void
   onDelete?: (id: string) => void
+  renderSelection?: (session: SessionListItem) => React.ReactNode
 }
 
 /**
@@ -573,10 +599,11 @@ export function SessionsTable({
   onLoadMore,
   onSelect,
   onDelete,
+  renderSelection,
 }: SessionsTableProps) {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
   const showActions = Boolean(onDelete)
-  const style = gridStyle(columns, showActions)
+  const style = gridStyle(columns, showActions, Boolean(renderSelection))
 
   return (
     // Horizontal scroll lives on the outer column so the header and the
@@ -584,12 +611,16 @@ export function SessionsTable({
     <div className="flex h-full flex-col overflow-x-auto">
       <div
         style={style}
-        className="grid shrink-0 items-center gap-2 border-b py-1.5 pl-4 pr-3"
+        className={cn(
+          "grid h-9 shrink-0 items-center gap-2 border-b pl-3",
+          PAGE_LIST_ROW_TRAILING_GUTTER_CLASS
+        )}
       >
-        <span>
-          <span className="sr-only">Status</span>
-        </span>
-        <PlainHead label="Title" />
+        {renderSelection && <span />}
+        <PlainHead
+          label="Title"
+          className={renderSelection ? "pl-0.5" : "pl-1.5"}
+        />
         {columns.map((column) => (
           <PlainHead key={column} label={COLUMN_LABELS[column]} />
         ))}
@@ -601,11 +632,11 @@ export function SessionsTable({
         style={{ minWidth: style.minWidth }}
       >
         {sessions.length === 0 && (
-          <div className="flex h-32 items-center justify-center">
-            <span className="text-sm text-muted-foreground">
-              No sessions match
-            </span>
-          </div>
+          <ListEmptyState
+            icon={MessageSquareIcon}
+            title="No sessions found"
+            description="Sessions that match your search and filters show up here."
+          />
         )}
         {sessions.map((session) => (
           <SessionRow
@@ -615,6 +646,8 @@ export function SessionsTable({
             isSelected={selectedId === session.id}
             isDeleting={deletingId === session.id}
             showActions={showActions}
+            showSelection={Boolean(renderSelection)}
+            selection={renderSelection?.(session)}
             onSelect={onSelect}
             onRequestDelete={
               onDelete && session.statusGroup === "approval_required"

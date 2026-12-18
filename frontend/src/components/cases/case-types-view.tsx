@@ -3,10 +3,12 @@
 import { ShapesIcon } from "lucide-react"
 import { useState } from "react"
 import type { CaseTypeReadMinimal } from "@/client"
+import { CaseSettingsEmptyState } from "@/components/cases/case-settings-page"
 import { CaseTypeSheet } from "@/components/cases/case-type-sheet"
 import { CaseTypesTable } from "@/components/cases/case-types-table"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { AlertNotification } from "@/components/notifications"
+import { TablePage } from "@/components/page-toolbar"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -17,13 +19,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from "@/components/ui/empty"
 import { toast } from "@/components/ui/use-toast"
 import { useCaseTypeMutations, useCaseTypes } from "@/hooks/use-case-types"
 import { getApiErrorDetail } from "@/lib/errors"
@@ -69,26 +64,22 @@ export function CaseTypesView() {
   }
 
   return (
-    <div className="flex size-full min-h-0 flex-col">
+    <>
       {!caseTypes || caseTypes.length === 0 ? (
-        <Empty className="h-full">
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <ShapesIcon className="size-6" />
-            </EmptyMedia>
-            <EmptyTitle>No case types defined yet</EmptyTitle>
-            <EmptyDescription>
-              Add your first case type using the button in the header
-            </EmptyDescription>
-          </EmptyHeader>
-        </Empty>
-      ) : (
-        <CaseTypesTable
-          caseTypes={caseTypes}
-          onEdit={setEditing}
-          onDuplicate={setDuplicating}
-          onDelete={setDeleting}
+        <CaseSettingsEmptyState
+          icon={<ShapesIcon className="size-6" />}
+          title="No case types defined yet"
+          description="Case types set the fields and layout a case starts with."
         />
+      ) : (
+        <TablePage>
+          <CaseTypesTable
+            caseTypes={caseTypes}
+            onEdit={setEditing}
+            onDuplicate={setDuplicating}
+            onDelete={setDeleting}
+          />
+        </TablePage>
       )}
       <CaseTypeSheet
         open={editing !== null}
@@ -141,6 +132,6 @@ export function CaseTypesView() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </div>
+    </>
   )
 }

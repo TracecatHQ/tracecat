@@ -52,17 +52,18 @@ import { CaseTaskWorkflowCommand } from "@/components/cases/case-task-workflow-p
 import { WorkflowTriggerDialog } from "@/components/cases/workflow-trigger-dialog"
 import { ResponseActionIcon } from "@/components/response-actions/response-action-icon"
 import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuRadioGroup,
-  ContextMenuRadioItem,
-  ContextMenuSeparator,
-  ContextMenuSub,
-  ContextMenuSubContent,
-  ContextMenuSubTrigger,
-  ContextMenuTrigger,
-} from "@/components/ui/context-menu"
+  RowMenu,
+  RowMenuButton,
+  RowMenuContent,
+  RowMenuItem,
+  RowMenuRadioGroup,
+  RowMenuRadioItem,
+  RowMenuSeparator,
+  RowMenuSub,
+  RowMenuSubContent,
+  RowMenuSubTrigger,
+  RowMenuTarget,
+} from "@/components/ui/row-menu"
 import {
   Tooltip,
   TooltipContent,
@@ -381,304 +382,300 @@ function CaseTaskReadRow({
     <>
       {/* Non-modal: a modal menu that closes as the details drawer opens can
           leave the page without pointer events. */}
-      <ContextMenu modal={false} onOpenChange={setContextMenuOpen}>
-        <ContextMenuTrigger asChild>
-          <div
-            className={cn(
-              CASE_TASK_ROW_CLASS,
-              "group/task",
-              contextMenuOpen ? "bg-muted/50" : "hover:bg-muted/50"
-            )}
-          >
-            <div className="flex h-11 items-center gap-2">
-              {/* Priority leads, then status: both are fixed 24px glyphs,
+      <RowMenuTarget modal={false} onOpenChange={setContextMenuOpen}>
+        <div
+          className={cn(
+            CASE_TASK_ROW_CLASS,
+            "group/task",
+            contextMenuOpen ? "bg-muted/50" : "hover:bg-muted/50"
+          )}
+        >
+          <div className="flex h-11 items-center gap-2">
+            {/* Priority leads, then status: both are fixed 24px glyphs,
                   so they line up as columns down the list. */}
-              <div className="flex shrink-0 items-center">
-                <CaseTaskFieldMenu
-                  items={PRIORITY_MENU_ITEMS}
-                  value={priority}
-                  onSelect={(value) => {
-                    if (isCasePriority(value)) {
-                      patchPriority(value)
-                    }
-                  }}
-                  ariaLabel="Set priority"
-                  tooltip={
-                    showPriority ? priorityDefinition.label : "Set priority"
+            <div className="flex shrink-0 items-center">
+              <CaseTaskFieldMenu
+                items={PRIORITY_MENU_ITEMS}
+                value={priority}
+                onSelect={(value) => {
+                  if (isCasePriority(value)) {
+                    patchPriority(value)
                   }
+                }}
+                ariaLabel="Set priority"
+                tooltip={
+                  showPriority ? priorityDefinition.label : "Set priority"
+                }
+              >
+                <button
+                  type="button"
+                  aria-label={`Set priority: ${priorityDefinition.label}`}
+                  className={TASK_ICON_TRIGGER_CLASS}
                 >
-                  <button
-                    type="button"
-                    aria-label={`Set priority: ${priorityDefinition.label}`}
-                    className={TASK_ICON_TRIGGER_CLASS}
-                  >
-                    <PriorityIcon
-                      className={cn(
-                        "size-4",
-                        showPriority
-                          ? priorityIconTone(priority)
-                          : "text-muted-foreground/50"
-                      )}
-                    />
-                  </button>
-                </CaseTaskFieldMenu>
-                <CaseTaskFieldMenu
-                  items={STATUS_MENU_ITEMS}
-                  value={status}
-                  onSelect={(value) => {
-                    if (isCaseTaskStatus(value)) {
-                      patchStatus(value)
-                    }
-                  }}
-                  ariaLabel="Change status"
-                  tooltip={statusDefinition.label}
+                  <PriorityIcon
+                    className={cn(
+                      "size-4",
+                      showPriority
+                        ? priorityIconTone(priority)
+                        : "text-muted-foreground/50"
+                    )}
+                  />
+                </button>
+              </CaseTaskFieldMenu>
+              <CaseTaskFieldMenu
+                items={STATUS_MENU_ITEMS}
+                value={status}
+                onSelect={(value) => {
+                  if (isCaseTaskStatus(value)) {
+                    patchStatus(value)
+                  }
+                }}
+                ariaLabel="Change status"
+                tooltip={statusDefinition.label}
+              >
+                <button
+                  type="button"
+                  aria-label={`Change status: ${statusDefinition.label}`}
+                  className={TASK_ICON_TRIGGER_CLASS}
                 >
-                  <button
-                    type="button"
-                    aria-label={`Change status: ${statusDefinition.label}`}
-                    className={TASK_ICON_TRIGGER_CLASS}
-                  >
-                    <CaseTaskStatusIcon status={status} className="size-4" />
-                  </button>
-                </CaseTaskFieldMenu>
-              </div>
-              {/* The title is the row's way into the details drawer. It
+                  <CaseTaskStatusIcon status={status} className="size-4" />
+                </button>
+              </CaseTaskFieldMenu>
+            </div>
+            {/* The title is the row's way into the details drawer. It
                   fills the line and truncates rather than wrapping, so the
                   row stays one line at any width. */}
-              <button
-                type="button"
-                aria-label={`View task details: ${task.title}`}
-                onClick={() => setDetailsOpen(true)}
-                className="flex h-full min-w-0 flex-1 items-center rounded text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
-              >
-                <span className="min-w-0 truncate text-sm font-medium leading-6 text-foreground">
-                  {task.title}
-                </span>
-              </button>
-              {/* Metadata cluster, right-aligned: the run chip, then the
+            <button
+              type="button"
+              aria-label={`View task details: ${task.title}`}
+              onClick={() => setDetailsOpen(true)}
+              className="flex h-full min-w-0 flex-1 items-center rounded text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+            >
+              <span className="min-w-0 truncate text-sm font-medium leading-6 text-foreground">
+                {task.title}
+              </span>
+            </button>
+            {/* Metadata cluster, right-aligned: the run chip, then the
                   assignee. The pill is the only variable-width
                   control, so it sits inside; the two fixed 24px glyphs hold
                   the right edge and line up as columns down the list. */}
-              <div className="flex shrink-0 items-center gap-1.5 pl-2">
-                {/* The workflow pill is the run button, and it disappears
+            <div className="flex shrink-0 items-center gap-1.5 pl-2">
+              {/* The workflow pill is the run button, and it disappears
                     entirely when no workflow is set. Picking a workflow lives
                     in the composer and the context menu. */}
-                {resolvedResponseAction && (
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <button
-                        type="button"
-                        aria-label={`${runLabel}: ${resolvedResponseAction.title}`}
-                        aria-disabled={runResponseAction.isPending}
-                        onClick={
-                          runResponseAction.isPending ? undefined : handleRun
-                        }
-                        className={TASK_RESPONSE_CHIP_CLASS}
-                      >
-                        <ResponseActionIcon
-                          responseAction={resolvedResponseAction}
-                          className="size-3.5 rounded-sm"
-                          iconClassName="size-3.5"
-                          fallback={<Workflow className="size-3.5 shrink-0" />}
-                        />
-                        <span className="truncate">
-                          {resolvedResponseAction.title}
-                        </span>
-                        {resolvedResponseAction.check ? (
-                          <CircleCheck
-                            aria-label="Has a check target"
-                            className="size-3 shrink-0 opacity-60"
-                          />
-                        ) : null}
-                        {resolvedResponseAction.revertible ? (
-                          <Undo2
-                            aria-label="Revertible"
-                            className="size-3 shrink-0 opacity-60"
-                          />
-                        ) : null}
-                      </button>
-                    </TooltipTrigger>
-                    <TooltipContent side="top" className="text-xs">
-                      {runLabel}
-                    </TooltipContent>
-                  </Tooltip>
-                )}
-                <CaseTaskFieldPicker
-                  items={assigneeItems}
-                  value={assigneeId}
-                  emptyValue={UNASSIGNED}
-                  onSelect={patchAssignee}
-                  placeholder="Assign to…"
-                  ariaLabel="Assign to"
-                  tooltip={assignee ? assignee.email : "Assign to"}
-                >
-                  <button
-                    type="button"
-                    aria-label={
-                      assignee
-                        ? `Assign to: currently ${assignee.email}`
-                        : "Assign to"
-                    }
-                    className="flex size-6 shrink-0 items-center justify-center rounded-full transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                  >
-                    {assignee ? (
-                      <UserAvatar
-                        alt={assignee.firstName || assignee.email}
-                        email={assignee.email}
-                        firstName={assignee.firstName}
-                        className="size-5"
-                        fallbackClassName="text-[10px]"
-                      />
-                    ) : (
-                      <CircleUserRound className="size-4 text-muted-foreground/50" />
-                    )}
-                  </button>
-                </CaseTaskFieldPicker>
-              </div>
-            </div>
-          </div>
-        </ContextMenuTrigger>
-        <ContextMenuContent className="w-48">
-          {/* The row carries no `⋯`: right-click is the whole menu. Edit leads
-              it — it is the one item that opens something rather than setting
-              a field — then the four field submenus, then Delete. "Edit task"
-              rather than "Edit": the menu also edits fields, so the bare verb
-              did not say what it opened. */}
-          <ContextMenuItem
-            className="text-xs"
-            onClick={() => onRequestEdit(task)}
-          >
-            <Pencil className="mr-2 size-3.5" />
-            Edit task
-          </ContextMenuItem>
-          <ContextMenuItem
-            className="text-xs"
-            onClick={() => setDetailsOpen(true)}
-          >
-            <PanelLeft className="mr-2 size-3.5" />
-            View details
-          </ContextMenuItem>
-          <ContextMenuSeparator />
-          <ContextMenuSub>
-            <ContextMenuSubTrigger className="text-xs">
-              <CircleDot className="mr-2 size-3.5" />
-              Change status
-            </ContextMenuSubTrigger>
-            <ContextMenuSubContent className="w-40">
-              <ContextMenuRadioGroup value={status}>
-                {CASE_TASK_STATUS_VALUES.map((value) => {
-                  const definition = CASE_TASK_STATUSES[value]
-                  const Icon = definition.icon
-                  return (
-                    <ContextMenuRadioItem
-                      key={value}
-                      value={value}
-                      className="text-xs"
-                      onClick={() => patchStatus(value)}
+              {resolvedResponseAction && (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <button
+                      type="button"
+                      aria-label={`${runLabel}: ${resolvedResponseAction.title}`}
+                      aria-disabled={runResponseAction.isPending}
+                      onClick={
+                        runResponseAction.isPending ? undefined : handleRun
+                      }
+                      className={TASK_RESPONSE_CHIP_CLASS}
                     >
-                      <Icon
-                        className={cn(
-                          "mr-2 size-3.5",
-                          definition.iconClassName
-                        )}
+                      <ResponseActionIcon
+                        responseAction={resolvedResponseAction}
+                        className="size-3.5 rounded-sm"
+                        iconClassName="size-3.5"
+                        fallback={<Workflow className="size-3.5 shrink-0" />}
                       />
-                      {definition.label}
-                    </ContextMenuRadioItem>
-                  )
-                })}
-              </ContextMenuRadioGroup>
-            </ContextMenuSubContent>
-          </ContextMenuSub>
-          <ContextMenuSub>
-            <ContextMenuSubTrigger className="text-xs">
-              <User className="mr-2 size-3.5" />
-              Assign to
-            </ContextMenuSubTrigger>
-            <ContextMenuSubContent className="w-56">
-              <ContextMenuRadioGroup value={assigneeId ?? UNASSIGNED}>
-                <ContextMenuRadioItem
-                  value={UNASSIGNED}
-                  className="text-xs"
-                  onClick={() => patchAssignee(null)}
+                      <span className="truncate">
+                        {resolvedResponseAction.title}
+                      </span>
+                      {resolvedResponseAction.check ? (
+                        <CircleCheck
+                          aria-label="Has a check target"
+                          className="size-3 shrink-0 opacity-60"
+                        />
+                      ) : null}
+                      {resolvedResponseAction.revertible ? (
+                        <Undo2
+                          aria-label="Revertible"
+                          className="size-3 shrink-0 opacity-60"
+                        />
+                      ) : null}
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent side="top" className="text-xs">
+                    {runLabel}
+                  </TooltipContent>
+                </Tooltip>
+              )}
+              <CaseTaskFieldPicker
+                items={assigneeItems}
+                value={assigneeId}
+                emptyValue={UNASSIGNED}
+                onSelect={patchAssignee}
+                placeholder="Assign to…"
+                ariaLabel="Assign to"
+                tooltip={assignee ? assignee.email : "Assign to"}
+              >
+                <button
+                  type="button"
+                  aria-label={
+                    assignee
+                      ? `Assign to: currently ${assignee.email}`
+                      : "Assign to"
+                  }
+                  className="flex size-6 shrink-0 items-center justify-center rounded-full transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                 >
-                  <CircleSlash className="mr-2 size-3 text-muted-foreground/50" />
-                  No assignee
-                </ContextMenuRadioItem>
-                {sortedMembers.map((member) => (
-                  <ContextMenuRadioItem
-                    key={member.user_id}
-                    value={member.user_id}
-                    className="text-xs"
-                    onClick={() => patchAssignee(member.user_id)}
-                  >
+                  {assignee ? (
                     <UserAvatar
-                      alt={member.first_name || member.email}
-                      email={member.email}
-                      firstName={member.first_name}
-                      className="mr-2 size-4"
+                      alt={assignee.firstName || assignee.email}
+                      email={assignee.email}
+                      firstName={assignee.firstName}
+                      className="size-5"
                       fallbackClassName="text-[10px]"
                     />
-                    <span className="truncate">{member.email}</span>
-                  </ContextMenuRadioItem>
-                ))}
-              </ContextMenuRadioGroup>
-            </ContextMenuSubContent>
-          </ContextMenuSub>
-          <ContextMenuSub>
-            <ContextMenuSubTrigger className="text-xs">
-              <SignalHigh className="mr-2 size-3.5" />
-              Set priority
-            </ContextMenuSubTrigger>
-            <ContextMenuSubContent className="w-40">
-              <ContextMenuRadioGroup value={priority}>
-                {Object.values(PRIORITIES).map((priority) => {
-                  const Icon = priority.icon
-                  return (
-                    <ContextMenuRadioItem
-                      key={priority.value}
-                      value={priority.value}
-                      className="text-xs"
-                      onClick={() => patchPriority(priority.value)}
-                    >
-                      <Icon
-                        className={cn(
-                          "mr-2 size-3.5",
-                          priorityIconTone(priority.value)
-                        )}
-                      />
-                      {priority.label}
-                    </ContextMenuRadioItem>
-                  )
-                })}
-              </ContextMenuRadioGroup>
-            </ContextMenuSubContent>
-          </ContextMenuSub>
-          <ContextMenuSub>
-            <ContextMenuSubTrigger className="text-xs">
-              <Workflow className="mr-2 size-3.5" />
-              Set action
-            </ContextMenuSubTrigger>
-            <ContextMenuSubContent className="w-72 p-0">
-              <CaseTaskWorkflowCommand
-                responseActions={responseActions}
-                value={responseActionId}
-                onSelect={(value) => {
-                  patchWorkflow(value)
-                  closeContextMenu()
-                }}
-              />
-            </ContextMenuSubContent>
-          </ContextMenuSub>
-          <ContextMenuSeparator />
-          <ContextMenuItem
-            className="text-xs text-red-600 focus:text-red-600 dark:text-red-400 dark:focus:text-red-400"
-            onClick={() => onDelete(task)}
-          >
-            <Trash2 className="mr-2 size-3.5" />
-            Delete
-          </ContextMenuItem>
-        </ContextMenuContent>
-      </ContextMenu>
+                  ) : (
+                    <CircleUserRound className="size-4 text-muted-foreground/50" />
+                  )}
+                </button>
+              </CaseTaskFieldPicker>
+            </div>
+            <RowMenu modal={false} onOpenChange={setContextMenuOpen}>
+              <RowMenuButton className="shrink-0 opacity-0 group-hover/task:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100" />
+              <RowMenuContent className="w-48">
+                <RowMenuItem
+                  className="text-xs"
+                  onClick={() => onRequestEdit(task)}
+                >
+                  <Pencil className="mr-2 size-3.5" />
+                  Edit task
+                </RowMenuItem>
+                <RowMenuItem
+                  className="text-xs"
+                  onClick={() => setDetailsOpen(true)}
+                >
+                  <PanelLeft className="mr-2 size-3.5" />
+                  View details
+                </RowMenuItem>
+                <RowMenuSeparator />
+                <RowMenuSub>
+                  <RowMenuSubTrigger className="text-xs">
+                    <CircleDot className="mr-2 size-3.5" />
+                    Change status
+                  </RowMenuSubTrigger>
+                  <RowMenuSubContent className="w-40">
+                    <RowMenuRadioGroup value={status}>
+                      {CASE_TASK_STATUS_VALUES.map((value) => {
+                        const definition = CASE_TASK_STATUSES[value]
+                        const Icon = definition.icon
+                        return (
+                          <RowMenuRadioItem
+                            key={value}
+                            value={value}
+                            className="text-xs"
+                            onClick={() => patchStatus(value)}
+                          >
+                            <Icon
+                              className={cn(
+                                "mr-2 size-3.5",
+                                definition.iconClassName
+                              )}
+                            />
+                            {definition.label}
+                          </RowMenuRadioItem>
+                        )
+                      })}
+                    </RowMenuRadioGroup>
+                  </RowMenuSubContent>
+                </RowMenuSub>
+                <RowMenuSub>
+                  <RowMenuSubTrigger className="text-xs">
+                    <User className="mr-2 size-3.5" />
+                    Assign to
+                  </RowMenuSubTrigger>
+                  <RowMenuSubContent className="w-56">
+                    <RowMenuRadioGroup value={assigneeId ?? UNASSIGNED}>
+                      <RowMenuRadioItem
+                        value={UNASSIGNED}
+                        className="text-xs"
+                        onClick={() => patchAssignee(null)}
+                      >
+                        <CircleSlash className="mr-2 size-3 text-muted-foreground/50" />
+                        No assignee
+                      </RowMenuRadioItem>
+                      {sortedMembers.map((member) => (
+                        <RowMenuRadioItem
+                          key={member.user_id}
+                          value={member.user_id}
+                          className="text-xs"
+                          onClick={() => patchAssignee(member.user_id)}
+                        >
+                          <UserAvatar
+                            alt={member.first_name || member.email}
+                            email={member.email}
+                            firstName={member.first_name}
+                            className="mr-2 size-4"
+                            fallbackClassName="text-[10px]"
+                          />
+                          <span className="truncate">{member.email}</span>
+                        </RowMenuRadioItem>
+                      ))}
+                    </RowMenuRadioGroup>
+                  </RowMenuSubContent>
+                </RowMenuSub>
+                <RowMenuSub>
+                  <RowMenuSubTrigger className="text-xs">
+                    <SignalHigh className="mr-2 size-3.5" />
+                    Set priority
+                  </RowMenuSubTrigger>
+                  <RowMenuSubContent className="w-40">
+                    <RowMenuRadioGroup value={priority}>
+                      {Object.values(PRIORITIES).map((priority) => {
+                        const Icon = priority.icon
+                        return (
+                          <RowMenuRadioItem
+                            key={priority.value}
+                            value={priority.value}
+                            className="text-xs"
+                            onClick={() => patchPriority(priority.value)}
+                          >
+                            <Icon
+                              className={cn(
+                                "mr-2 size-3.5",
+                                priorityIconTone(priority.value)
+                              )}
+                            />
+                            {priority.label}
+                          </RowMenuRadioItem>
+                        )
+                      })}
+                    </RowMenuRadioGroup>
+                  </RowMenuSubContent>
+                </RowMenuSub>
+                <RowMenuSub>
+                  <RowMenuSubTrigger className="text-xs">
+                    <Workflow className="mr-2 size-3.5" />
+                    Set action
+                  </RowMenuSubTrigger>
+                  <RowMenuSubContent className="w-72 p-0">
+                    <CaseTaskWorkflowCommand
+                      responseActions={responseActions}
+                      value={responseActionId}
+                      onSelect={(value) => {
+                        patchWorkflow(value)
+                        closeContextMenu()
+                      }}
+                    />
+                  </RowMenuSubContent>
+                </RowMenuSub>
+                <RowMenuSeparator />
+                <RowMenuItem
+                  className="text-xs text-red-600 focus:text-red-600 dark:text-red-400 dark:focus:text-red-400"
+                  onClick={() => onDelete(task)}
+                >
+                  <Trash2 className="mr-2 size-3.5" />
+                  Delete
+                </RowMenuItem>
+              </RowMenuContent>
+            </RowMenu>
+          </div>
+        </div>
+      </RowMenuTarget>
       {resolvedResponseAction ? (
         <CaseTaskRunConfirmDialog
           open={runConfirmOpen}

@@ -80,6 +80,10 @@ import { getApiErrorDetail } from "@/lib/errors"
 import { useChatReadiness } from "@/lib/hooks"
 import { useQueryClient } from "@/lib/query"
 import { cn } from "@/lib/utils"
+import {
+  WORKSPACE_CHAT_LOCATION_EVENT,
+  WORKSPACE_CHAT_NEW_EVENT,
+} from "@/lib/workspace-chat-location"
 import { useWorkspaceId } from "@/providers/workspace-id"
 import type { ChatSurface } from "@/types/chat-surface"
 
@@ -268,8 +272,25 @@ export function ChatInterface({
         "",
         `${url.pathname}${url.search}`
       )
+      window.dispatchEvent(new Event(WORKSPACE_CHAT_LOCATION_EVENT))
     }
   }, [inWorkspaceChat, workspaceId, selectedChatId])
+
+  // The sidebar's "New chat" link cannot reset this view by navigating: the
+  // draft route stays mounted while the URL above points at a session.
+  useEffect(() => {
+    if (!inWorkspaceChat) {
+      return
+    }
+    const startDraft = () => {
+      setIsDraftChat(true)
+      setPendingFirstMessage(null)
+      setSelectedChatId(undefined)
+    }
+    window.addEventListener(WORKSPACE_CHAT_NEW_EVENT, startDraft)
+    return () =>
+      window.removeEventListener(WORKSPACE_CHAT_NEW_EVENT, startDraft)
+  }, [inWorkspaceChat])
 
   const {
     selectedPreset,

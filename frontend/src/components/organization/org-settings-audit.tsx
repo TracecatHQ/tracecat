@@ -460,7 +460,11 @@ export function AuditSettingsForm({
         </div>
         {isConnected ? (
           <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" onClick={() => handleDialogOpenChange(true)}>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => handleDialogOpenChange(true)}
+            >
               Update
             </Button>
             <Button
@@ -475,7 +479,11 @@ export function AuditSettingsForm({
             </Button>
           </div>
         ) : (
-          <Button size="sm" onClick={() => handleDialogOpenChange(true)}>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => handleDialogOpenChange(true)}
+          >
             Connect
           </Button>
         )}

@@ -1,7 +1,9 @@
 "use client"
 
+import type { ReactNode } from "react"
 import type { TableColumnRead } from "@/client"
 import { ListHeaderSearch } from "@/components/list-header-search"
+import { PageFilterBar, PageToolbar } from "@/components/page-toolbar"
 import {
   Select,
   SelectContent,
@@ -22,11 +24,13 @@ export interface TableRowSearchBarProps {
   onColumnChange: (column: string) => void
   /** Row count to show on the right; omitted when no true count is known. */
   rowCount?: number
+  selectAll?: ReactNode
+  pagination: ReactNode
 }
 
 /**
- * The tables view's search row: a borderless input on the left, and on the
- * right the column being searched and the table's row count.
+ * The table detail toolbar: search and count above selection, search scope,
+ * and pagination.
  */
 export function TableRowSearchBar({
   searchableColumns,
@@ -35,21 +39,34 @@ export function TableRowSearchBar({
   column,
   onColumnChange,
   rowCount,
+  selectAll,
+  pagination,
 }: TableRowSearchBarProps) {
   const canSearch = searchableColumns.length > 0
 
   return (
-    <header className="flex h-10 shrink-0 items-center gap-3 border-b pl-3 pr-4">
-      <ListHeaderSearch
-        aria-label="Search rows"
-        placeholder={canSearch ? "Search rows..." : "No text columns to search"}
-        value={term}
-        maxLength={1000}
-        onChange={(event) => onTermChange(event.target.value)}
-        disabled={!canSearch}
-      />
-
-      <div className="ml-auto flex shrink-0 items-center gap-2">
+    <>
+      <PageToolbar
+        actions={
+          rowCount !== undefined && rowCount > 0 ? (
+            <span className="text-xs text-muted-foreground tabular-nums">
+              {rowCount} {rowCount === 1 ? "row" : "rows"}
+            </span>
+          ) : undefined
+        }
+      >
+        <ListHeaderSearch
+          aria-label="Search rows"
+          placeholder={
+            canSearch ? "Search rows..." : "No text columns to search"
+          }
+          value={term}
+          maxLength={1000}
+          onChange={(event) => onTermChange(event.target.value)}
+          disabled={!canSearch}
+        />
+      </PageToolbar>
+      <PageFilterBar selection={{ selectAll }} trailing={pagination}>
         {canSearch && column && (
           <Select value={column} onValueChange={onColumnChange}>
             <SelectTrigger
@@ -67,12 +84,7 @@ export function TableRowSearchBar({
             </SelectContent>
           </Select>
         )}
-        {rowCount !== undefined && rowCount > 0 && (
-          <span className="text-xs text-muted-foreground tabular-nums">
-            {rowCount} {rowCount === 1 ? "row" : "rows"}
-          </span>
-        )}
-      </div>
-    </header>
+      </PageFilterBar>
+    </>
   )
 }

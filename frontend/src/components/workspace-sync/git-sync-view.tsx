@@ -1,8 +1,9 @@
 "use client"
 
 import { ArrowDownIcon, ArrowUpIcon, GitBranchIcon } from "lucide-react"
-import { type ReactNode, useState } from "react"
+import { useState } from "react"
 import type { VcsProvider, WorkspaceRead } from "@/client"
+import { PageToolbar } from "@/components/page-toolbar"
 import {
   Empty,
   EmptyDescription,
@@ -10,7 +11,6 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty"
-import { SidebarTrigger } from "@/components/ui/sidebar"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { getWorkspaceSyncBaseBranch } from "@/components/workspace-sync/branch-target-selector"
 import { GitSyncConnectionPanel } from "@/components/workspace-sync/git-sync-connection"
@@ -73,7 +73,6 @@ export function GitSyncView({
       : canUpdateConnection
     return (
       <div className="flex h-full flex-col">
-        <GitSyncHeader />
         {canSync && <SyncOperationStatus workspaceId={workspace.id} />}
         {showConnectionPanel ? (
           <GitSyncConnectionPanel
@@ -175,21 +174,9 @@ function GitSyncConnectedView({
       onValueChange={(value) => setDirection(value as SyncDirection)}
       className="flex h-full flex-col"
     >
-      <GitSyncHeader>
-        {!showConnection && (
-          <div className="ml-auto flex min-w-0 items-center gap-3">
-            <GitSyncRepoStatus
-              provider={provider}
-              repoName={repoDisplayName ?? gitRepoUrl}
-              branchesIsLoading={branchesIsLoading}
-              hasBranchesError={Boolean(branchesError)}
-              onEditConnection={
-                canUpdateConnection || canDeleteConnection
-                  ? () => setShowConnection(true)
-                  : undefined
-              }
-            />
-            <span aria-hidden className="h-4 w-px shrink-0 bg-border" />
+      {!showConnection && (
+        <PageToolbar
+          actions={
             <TabsList className="h-7 shrink-0 gap-0 overflow-hidden rounded-md border bg-transparent p-0">
               {canPush && (
                 <TabsTrigger
@@ -215,9 +202,23 @@ function GitSyncConnectedView({
                 </TabsTrigger>
               )}
             </TabsList>
+          }
+        >
+          <div className="flex min-w-0 flex-1 items-center">
+            <GitSyncRepoStatus
+              provider={provider}
+              repoName={repoDisplayName ?? gitRepoUrl}
+              branchesIsLoading={branchesIsLoading}
+              hasBranchesError={Boolean(branchesError)}
+              onEditConnection={
+                canUpdateConnection || canDeleteConnection
+                  ? () => setShowConnection(true)
+                  : undefined
+              }
+            />
           </div>
-        )}
-      </GitSyncHeader>
+        </PageToolbar>
+      )}
       {showConnection && (
         <GitSyncConnectionPanel
           workspace={workspace}
@@ -291,22 +292,6 @@ function GitSyncConnectedView({
 const DIRECTION_TAB_CLASS_NAME =
   "h-full gap-1.5 rounded-none px-2.5 text-xs data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=inactive]:bg-accent data-[state=inactive]:text-muted-foreground data-[state=inactive]:hover:bg-muted/50"
 
-/**
- * Page header in the controls-header shape. ControlsHeader has no config for
- * this route, so the page owns its header and the direction state.
- */
-export function GitSyncHeader({ children }: { children?: ReactNode }) {
-  return (
-    <header className="flex h-10 shrink-0 items-center gap-3 overflow-hidden border-b px-3">
-      <SidebarTrigger className="h-7 w-7 flex-shrink-0" />
-      <h1 className="shrink-0 text-sm font-semibold text-muted-foreground">
-        Git sync
-      </h1>
-      {children}
-    </header>
-  )
-}
-
 function GitSyncConnectionEmptyState() {
   return (
     <Empty className="flex-1">
@@ -316,8 +301,7 @@ function GitSyncConnectionEmptyState() {
         </EmptyMedia>
         <EmptyTitle>No repository connected</EmptyTitle>
         <EmptyDescription>
-          Ask a workspace admin to connect one. Once it&apos;s connected, you
-          can push and pull here.
+          Ask a workspace admin to connect one.
         </EmptyDescription>
       </EmptyHeader>
     </Empty>

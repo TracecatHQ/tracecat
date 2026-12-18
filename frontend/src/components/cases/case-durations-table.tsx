@@ -45,13 +45,13 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+  RowMenu,
+  RowMenuContent,
+  RowMenuItem,
+  RowMenuSeparator,
+} from "@/components/ui/row-menu"
 import {
   Tooltip,
   TooltipContent,
@@ -79,8 +79,10 @@ const SELECTION_LABELS: Record<CaseDurationAnchorSelection, string> = {
 }
 
 const defaultToolbarProps: DataTableToolbarProps<CaseDurationDefinitionRead> = {
+  itemLabel: "duration",
+  paginate: false,
   filterProps: {
-    placeholder: "Filter durations...",
+    placeholder: "Search durations...",
     column: "name",
   },
 }
@@ -333,7 +335,7 @@ export function CaseDurationsTable({
             },
             {
               id: "start_anchor",
-              header: () => <span className="text-xs font-semibold">From</span>,
+              header: () => <span className="text-xs">From</span>,
               cell: ({ row }) => (
                 <AnchorCell
                   anchor={row.original.start_anchor}
@@ -349,7 +351,7 @@ export function CaseDurationsTable({
             },
             {
               id: "end_anchor",
-              header: () => <span className="text-xs font-semibold">To</span>,
+              header: () => <span className="text-xs">To</span>,
               cell: ({ row }) => (
                 <AnchorCell
                   anchor={row.original.end_anchor}
@@ -368,15 +370,15 @@ export function CaseDurationsTable({
               enableHiding: false,
               cell: ({ row }) => (
                 <div className="flex justify-end">
-                  <DropdownMenu>
+                  <RowMenu>
                     <DropdownMenuTrigger asChild>
                       <Button variant="ghost" className="size-8 p-0">
                         <span className="sr-only">Open menu</span>
                         <DotsHorizontalIcon className="size-4" />
                       </Button>
                     </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
-                      <DropdownMenuItem
+                    <RowMenuContent align="end">
+                      <RowMenuItem
                         disabled={isManaged("case_duration", row.original.id)}
                         onClick={() => {
                           setEditingDuration(row.original)
@@ -384,22 +386,22 @@ export function CaseDurationsTable({
                         }}
                       >
                         Update duration
-                      </DropdownMenuItem>
-                      <DropdownMenuSeparator />
+                      </RowMenuItem>
+                      <RowMenuSeparator />
                       <AlertDialogTrigger
                         asChild
                         disabled={isManaged("case_duration", row.original.id)}
                       >
-                        <DropdownMenuItem
+                        <RowMenuItem
                           className="text-rose-500 focus:text-rose-600"
                           disabled={isManaged("case_duration", row.original.id)}
                           onClick={() => setSelectedDuration(row.original)}
                         >
                           Delete
-                        </DropdownMenuItem>
+                        </RowMenuItem>
                       </AlertDialogTrigger>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
+                    </RowMenuContent>
+                  </RowMenu>
                 </div>
               ),
             },

@@ -32,6 +32,13 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty"
+import {
+  RowMenu,
+  RowMenuButton,
+  RowMenuContent,
+  RowMenuItem,
+  RowMenuTarget,
+} from "@/components/ui/row-menu"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import {
   Select,
@@ -186,13 +193,45 @@ export function NotificationInbox() {
           ) : (
             <ul className="flex flex-col gap-0.5 px-2 pb-2">
               {items.map((item) => (
-                <li key={item.id}>
-                  <NotificationRow
-                    item={item}
-                    isSelected={item.id === current?.id}
-                    onSelect={() => select(item)}
-                  />
-                </li>
+                <RowMenuTarget key={item.id}>
+                  <li className="group relative">
+                    <NotificationRow
+                      item={item}
+                      isSelected={item.id === current?.id}
+                      onSelect={() => select(item)}
+                    />
+                    <div className="absolute inset-y-0 right-1 flex items-center">
+                      <RowMenu>
+                        <RowMenuButton
+                          label="Notification actions"
+                          className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
+                        />
+                        <RowMenuContent>
+                          <RowMenuItem
+                            onSelect={() =>
+                              update(item, { read: !item.read_at })
+                            }
+                          >
+                            {item.read_at ? <MailIcon /> : <MailOpenIcon />}
+                            {item.read_at ? "Mark unread" : "Mark read"}
+                          </RowMenuItem>
+                          <RowMenuItem
+                            onSelect={() =>
+                              update(item, { archived: !item.archived_at })
+                            }
+                          >
+                            {item.archived_at ? (
+                              <ArchiveRestoreIcon />
+                            ) : (
+                              <ArchiveIcon />
+                            )}
+                            {item.archived_at ? "Restore" : "Archive"}
+                          </RowMenuItem>
+                        </RowMenuContent>
+                      </RowMenu>
+                    </div>
+                  </li>
+                </RowMenuTarget>
               ))}
             </ul>
           )}
@@ -280,7 +319,7 @@ function NotificationRow({
       onClick={onSelect}
       aria-current={isSelected ? "true" : undefined}
       className={cn(
-        "flex w-full items-start gap-3 rounded-md px-2 py-2 text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+        "flex w-full items-start gap-3 rounded-md py-2 pr-10 pl-2 text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
         isSelected ? "bg-muted" : "hover:bg-muted/60"
       )}
     >

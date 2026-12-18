@@ -484,8 +484,13 @@ export function InviteMemberDialogButton() {
 
   return (
     <>
-      <Button size="sm" onClick={() => setOpen(true)}>
-        <PlusIcon className="mr-2 size-4" />
+      <Button
+        variant="outline"
+        size="sm"
+        className="h-7 bg-background text-xs"
+        onClick={() => setOpen(true)}
+      >
+        <PlusIcon className="mr-1 size-3.5" />
         Invite member
       </Button>
       <InviteMemberDialog open={open} onOpenChange={setOpen} />

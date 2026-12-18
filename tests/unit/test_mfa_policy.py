@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from typing import Any, cast
+from unittest.mock import AsyncMock, Mock
 
 import orjson
 import pytest
@@ -27,6 +28,15 @@ from tracecat.db.models import (
 from tracecat.settings import service as settings_service
 
 pytestmark = pytest.mark.usefixtures("db")
+
+
+@pytest.mark.anyio
+async def test_users_with_credentials_skips_query_for_empty_user_ids() -> None:
+    session = Mock()
+    session.execute = AsyncMock()
+
+    assert await mfa_policy.users_with_credentials(session, []) == set()
+    session.execute.assert_not_awaited()
 
 
 @pytest.mark.anyio

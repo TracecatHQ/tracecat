@@ -5,7 +5,6 @@ import {
   CheckCircle2Icon,
   PencilIcon,
   PlusIcon,
-  ShieldAlertIcon,
   Trash2Icon,
   XCircleIcon,
 } from "lucide-react"
@@ -19,9 +18,14 @@ import type {
   SecuritySettingsRead,
   SecuritySettingsUpdate,
 } from "@/client"
+import { ListEmptyState } from "@/components/list-empty-state"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { AlertNotification } from "@/components/notifications"
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import {
+  SettingsCard,
+  SettingsRow,
+  SettingsSection,
+} from "@/components/settings/settings-layout"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -53,15 +57,14 @@ import {
 } from "@/components/ui/form"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { Switch } from "@/components/ui/switch"
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table"
+  RowMenu,
+  RowMenuButton,
+  RowMenuContent,
+  RowMenuItem,
+  RowMenuTarget,
+} from "@/components/ui/row-menu"
+import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import { useOrgSecuritySettings } from "@/hooks/use-org-security-settings"
 import type { TracecatApiError } from "@/lib/errors"
@@ -237,151 +240,125 @@ export function IPAllowlistSettingsForm({
   const deleting = deletingIndex === null ? null : allowlists[deletingIndex]
 
   return (
-    <div className="space-y-12">
-      <div className="flex items-center justify-between rounded-lg border p-4">
-        <div className="space-y-0.5">
-          <Label htmlFor="ip-allowlist-enabled">Enforce IP allowlist</Label>
-          <p className="text-sm text-muted-foreground">
-            {enforcementDescription}
-          </p>
-        </div>
-        <Switch
-          id="ip-allowlist-enabled"
-          checked={enabled}
-          disabled={updateSecuritySettingsIsPending}
-          onCheckedChange={onToggleEnabled}
-        />
-      </div>
+    <>
+      <SettingsSection title="IP allowlist">
+        <SettingsCard>
+          <SettingsRow
+            label={
+              <Label htmlFor="ip-allowlist-enabled">Enforce IP allowlist</Label>
+            }
+            description={enforcementDescription}
+          >
+            <Switch
+              id="ip-allowlist-enabled"
+              checked={enabled}
+              disabled={updateSecuritySettingsIsPending}
+              onCheckedChange={onToggleEnabled}
+            />
+          </SettingsRow>
+        </SettingsCard>
+      </SettingsSection>
 
-      {enabled && allowlists.length === 0 && (
-        <Alert>
-          <ShieldAlertIcon className="size-4" />
-          <AlertTitle>No IP allowlists configured</AlertTitle>
-          <AlertDescription>
-            Enforcement has no effect until at least one allowlist is created.
-          </AlertDescription>
-        </Alert>
-      )}
-
-      <div className="space-y-4">
-        <div className="flex items-start justify-between gap-4">
-          <div className="space-y-1">
-            <h3 className="text-lg font-semibold tracking-tight">
-              IP allowlists
-            </h3>
-            <p className="text-sm text-muted-foreground">
-              Group IP addresses or CIDR ranges by purpose, for example a VPN
-              egress or an office network. Up to {MAX_ALLOWLISTS} allowlists
-              with {MAX_CIDRS_PER_ALLOWLIST} ranges each.
-            </p>
-          </div>
+      <SettingsSection
+        title="IP ranges"
+        action={
           <Button
             type="button"
             size="sm"
+            variant="outline"
             onClick={openCreate}
             disabled={allowlists.length >= MAX_ALLOWLISTS}
           >
-            <PlusIcon className="mr-2 size-4" />
+            <PlusIcon className="size-4" />
             Create IP allowlist
           </Button>
-        </div>
-
-        {allowlists.length === 0 ? (
-          <div className="rounded-lg border border-dashed p-8 text-center">
-            <p className="text-sm font-medium">No IP allowlists</p>
-            <p className="text-sm text-muted-foreground">
-              Create an allowlist before enforcing IP restrictions.
-            </p>
-          </div>
-        ) : (
-          <div className="rounded-lg border">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Name</TableHead>
-                  <TableHead>Description</TableHead>
-                  <TableHead>IP ranges</TableHead>
-                  <TableHead className="w-24" />
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {allowlists.map((item, index) => (
-                  <TableRow key={item.name}>
-                    <TableCell className="font-medium">{item.name}</TableCell>
-                    <TableCell className="max-w-xs text-muted-foreground">
-                      {item.description || (
-                        <span className="italic">No description</span>
-                      )}
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex flex-col gap-0.5 font-mono text-xs">
-                        {item.cidrs.map((cidr) => (
-                          <span key={cidr}>{cidr}</span>
-                        ))}
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex justify-end gap-1">
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          aria-label={`Edit ${item.name}`}
-                          onClick={() => openEdit(index)}
-                        >
+        }
+      >
+        <SettingsCard>
+          {allowlists.length === 0 ? (
+            <ListEmptyState
+              className="!min-h-40"
+              title="No IP allowlists"
+              description="Add an allowlist to restrict access by IP address."
+            />
+          ) : (
+            allowlists.map((item, index) => (
+              <RowMenuTarget key={item.name}>
+                <div>
+                  <SettingsRow
+                    label={item.name}
+                    description={
+                      <>
+                        {item.description && (
+                          <span className="block">{item.description}</span>
+                        )}
+                        <span className="block break-all font-mono">
+                          {item.cidrs.join(", ")}
+                        </span>
+                      </>
+                    }
+                  >
+                    <RowMenu>
+                      <RowMenuButton />
+                      <RowMenuContent>
+                        <RowMenuItem onClick={() => openEdit(index)}>
                           <PencilIcon className="size-4" />
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          aria-label={`Delete ${item.name}`}
-                          onClick={() => setDeletingIndex(index)}
-                        >
+                          Edit
+                        </RowMenuItem>
+                        <RowMenuItem onClick={() => setDeletingIndex(index)}>
                           <Trash2Icon className="size-4" />
-                        </Button>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
-        )}
-      </div>
+                          Delete
+                        </RowMenuItem>
+                      </RowMenuContent>
+                    </RowMenu>
+                  </SettingsRow>
+                </div>
+              </RowMenuTarget>
+            ))
+          )}
+        </SettingsCard>
+      </SettingsSection>
 
-      <div className="space-y-3">
-        <div>
-          <h3 className="text-lg font-semibold tracking-tight">
-            Validate an IP address
-          </h3>
-          <p className="text-sm text-muted-foreground">
-            Check whether an IP address is admitted by the saved allowlists.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Input
-            value={checkIp}
-            onChange={(e) => {
-              setCheckIp(e.target.value)
-              setCheckResult(null)
-            }}
-            placeholder="8.8.8.8 or 2001:db8::1"
-            className="max-w-sm font-mono"
-            autoComplete="off"
-            spellCheck={false}
-          />
-          <Button
-            type="button"
-            variant="outline"
-            onClick={onCheckIp}
-            disabled={checkIpAllowlistIsPending || !checkIp.trim()}
+      <SettingsSection title="Validation">
+        <SettingsCard>
+          <SettingsRow
+            label={
+              <Label htmlFor="check-ip-address">Validate an IP address</Label>
+            }
+            description={
+              checkResult ? (
+                <IpCheckResult result={checkResult} />
+              ) : (
+                "Check an address against the saved allowlists."
+              )
+            }
           >
-            Check
-          </Button>
-        </div>
-        {checkResult && <IpCheckResult result={checkResult} />}
-      </div>
+            <div className="flex items-center gap-2">
+              <Input
+                id="check-ip-address"
+                value={checkIp}
+                onChange={(e) => {
+                  setCheckIp(e.target.value)
+                  setCheckResult(null)
+                }}
+                placeholder="203.0.113.1"
+                className="h-8 w-36 font-mono"
+                autoComplete="off"
+                spellCheck={false}
+              />
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={onCheckIp}
+                disabled={checkIpAllowlistIsPending || !checkIp.trim()}
+              >
+                Check
+              </Button>
+            </div>
+          </SettingsRow>
+        </SettingsCard>
+      </SettingsSection>
 
       {dialogOpen && (
         <AllowlistDialog
@@ -433,7 +410,7 @@ export function IPAllowlistSettingsForm({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </div>
+    </>
   )
 }
 
@@ -567,7 +544,7 @@ function AllowlistDialog({
 function IpCheckResult({ result }: { result: IPAllowlistCheckResult }) {
   if (!result.enforced) {
     return (
-      <p className="flex items-center gap-2 text-sm text-muted-foreground">
+      <p className="flex items-center gap-2 text-muted-foreground">
         <CheckCircle2Icon className="size-4" />
         Allowed. The allowlist is not currently enforced.
       </p>
@@ -575,7 +552,7 @@ function IpCheckResult({ result }: { result: IPAllowlistCheckResult }) {
   }
   if (result.allowed) {
     return (
-      <p className="flex items-center gap-2 text-sm text-emerald-700">
+      <p className="flex items-center gap-2 text-emerald-700">
         <CheckCircle2Icon className="size-4" />
         Allowed by {result.matched_cidr}
         {result.matched_allowlist ? ` (${result.matched_allowlist})` : ""}
@@ -583,7 +560,7 @@ function IpCheckResult({ result }: { result: IPAllowlistCheckResult }) {
     )
   }
   return (
-    <p className="flex items-center gap-2 text-sm text-destructive">
+    <p className="flex items-center gap-2 text-destructive">
       <XCircleIcon className="size-4" />
       Not allowed by the current allowlists
     </p>

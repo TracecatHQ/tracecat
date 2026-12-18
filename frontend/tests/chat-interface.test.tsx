@@ -545,7 +545,7 @@ describe("ChatInterface model readiness", () => {
 
     expect(screen.getByText("Workspace models disabled")).toBeInTheDocument()
     expect(
-      screen.getByText(/organization admin can enable more models/)
+      screen.getByText(/Ask an organization admin to enable more models/)
     ).toBeInTheDocument()
   })
 

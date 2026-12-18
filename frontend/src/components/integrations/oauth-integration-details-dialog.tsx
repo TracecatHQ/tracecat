@@ -25,13 +25,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import { DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+  RowMenu,
+  RowMenuContent,
+  RowMenuItem,
+  RowMenuSeparator,
+  RowMenuTarget,
+} from "@/components/ui/row-menu"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useBuiltinContentPackEnabled } from "@/hooks/use-builtin-content-pack-enabled"
 import { useContentPack } from "@/hooks/use-content-pack"
@@ -213,117 +214,119 @@ export function OAuthIntegrationDetailsDialog({
                   <section className="space-y-3 px-6 py-5">
                     <h3 className="text-sm font-semibold">Connection</h3>
                     {hasConnection ? (
-                      <div className="flex items-center justify-between gap-3">
-                        <div className="flex min-w-0 flex-1 items-center gap-3">
-                          <span
-                            className={
-                              needsReauth || isExpired
-                                ? "flex size-7 shrink-0 items-center justify-center rounded-full bg-amber-100 text-amber-700"
-                                : "flex size-7 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-700"
-                            }
-                          >
-                            <CheckCircle2 className="size-4" />
-                          </span>
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-2">
-                              <p className="truncate text-sm font-medium text-foreground">
-                                {providerName}
+                      <RowMenuTarget>
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="flex min-w-0 flex-1 items-center gap-3">
+                            <span
+                              className={
+                                needsReauth || isExpired
+                                  ? "flex size-7 shrink-0 items-center justify-center rounded-full bg-amber-100 text-amber-700"
+                                  : "flex size-7 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-700"
+                              }
+                            >
+                              <CheckCircle2 className="size-4" />
+                            </span>
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2">
+                                <p className="truncate text-sm font-medium text-foreground">
+                                  {providerName}
+                                </p>
+                                {needsReauth ? (
+                                  <Badge
+                                    variant="outline"
+                                    className="h-4 border-amber-300 bg-amber-50 px-1.5 text-[10px] uppercase text-amber-700"
+                                  >
+                                    Reconnect required
+                                  </Badge>
+                                ) : isExpired ? (
+                                  <Badge
+                                    variant="outline"
+                                    className="h-4 border-amber-300 bg-amber-50 px-1.5 text-[10px] uppercase text-amber-700"
+                                  >
+                                    Expired
+                                  </Badge>
+                                ) : null}
+                              </div>
+                              <p className="text-xs text-muted-foreground">
+                                {connectionStatusDescription}
                               </p>
-                              {needsReauth ? (
-                                <Badge
-                                  variant="outline"
-                                  className="h-4 border-amber-300 bg-amber-50 px-1.5 text-[10px] uppercase text-amber-700"
-                                >
-                                  Reconnect required
-                                </Badge>
-                              ) : isExpired ? (
-                                <Badge
-                                  variant="outline"
-                                  className="h-4 border-amber-300 bg-amber-50 px-1.5 text-[10px] uppercase text-amber-700"
-                                >
-                                  Expired
-                                </Badge>
-                              ) : null}
                             </div>
-                            <p className="text-xs text-muted-foreground">
-                              {connectionStatusDescription}
-                            </p>
                           </div>
-                        </div>
-                        {canUpdate ? (
-                          <DropdownMenu>
-                            <DropdownMenuTrigger asChild>
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                className="size-8 shrink-0 text-muted-foreground"
-                                disabled={anyActionPending}
-                                aria-label="Connection actions"
-                              >
-                                {anyActionPending ? (
-                                  <Loader2 className="size-4 animate-spin" />
-                                ) : (
-                                  <MoreHorizontal className="size-4" />
-                                )}
-                              </Button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end" className="w-44">
-                              {supportsReauthorize ? (
-                                <DropdownMenuItem
-                                  onClick={() =>
-                                    reauthorizeMutation.mutate({ providerId })
-                                  }
-                                  disabled={reauthorizeMutation.isPending}
+                          {canUpdate ? (
+                            <RowMenu>
+                              <DropdownMenuTrigger asChild>
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  className="size-8 shrink-0 text-muted-foreground"
+                                  disabled={anyActionPending}
+                                  aria-label="Connection actions"
                                 >
-                                  <Link2 className="mr-2 size-4 text-muted-foreground" />
-                                  Reauthorize
-                                </DropdownMenuItem>
-                              ) : null}
-                              {supportsTest ? (
-                                <DropdownMenuItem
-                                  onClick={() =>
-                                    testMutation.mutate({
-                                      providerId,
-                                      grantType,
-                                    })
-                                  }
-                                  disabled={testMutation.isPending}
-                                >
-                                  <PlayCircle className="mr-2 size-4 text-muted-foreground" />
-                                  Test
-                                </DropdownMenuItem>
-                              ) : null}
-                              <DropdownMenuSeparator />
-                              <DropdownMenuItem
-                                className="text-destructive focus:bg-destructive/10 focus:text-destructive"
-                                disabled={
-                                  disconnectMutation.isPending ||
-                                  (contentPackEnabled && contentPackLoading)
-                                }
-                                onSelect={(event) => {
-                                  event.preventDefault()
-                                  setConfirmDisconnectOpen(true)
-                                }}
-                              >
-                                <Trash2 className="mr-2 size-4" />
-                                Disconnect
-                              </DropdownMenuItem>
-                              {showDelete ? (
-                                <DropdownMenuItem
+                                  {anyActionPending ? (
+                                    <Loader2 className="size-4 animate-spin" />
+                                  ) : (
+                                    <MoreHorizontal className="size-4" />
+                                  )}
+                                </Button>
+                              </DropdownMenuTrigger>
+                              <RowMenuContent align="end" className="w-44">
+                                {supportsReauthorize ? (
+                                  <RowMenuItem
+                                    onClick={() =>
+                                      reauthorizeMutation.mutate({ providerId })
+                                    }
+                                    disabled={reauthorizeMutation.isPending}
+                                  >
+                                    <Link2 className="mr-2 size-4 text-muted-foreground" />
+                                    Reauthorize
+                                  </RowMenuItem>
+                                ) : null}
+                                {supportsTest ? (
+                                  <RowMenuItem
+                                    onClick={() =>
+                                      testMutation.mutate({
+                                        providerId,
+                                        grantType,
+                                      })
+                                    }
+                                    disabled={testMutation.isPending}
+                                  >
+                                    <PlayCircle className="mr-2 size-4 text-muted-foreground" />
+                                    Test
+                                  </RowMenuItem>
+                                ) : null}
+                                <RowMenuSeparator />
+                                <RowMenuItem
                                   className="text-destructive focus:bg-destructive/10 focus:text-destructive"
+                                  disabled={
+                                    disconnectMutation.isPending ||
+                                    (contentPackEnabled && contentPackLoading)
+                                  }
                                   onSelect={(event) => {
                                     event.preventDefault()
-                                    setConfirmDeleteOpen(true)
+                                    setConfirmDisconnectOpen(true)
                                   }}
                                 >
                                   <Trash2 className="mr-2 size-4" />
-                                  Delete provider
-                                </DropdownMenuItem>
-                              ) : null}
-                            </DropdownMenuContent>
-                          </DropdownMenu>
-                        ) : null}
-                      </div>
+                                  Disconnect
+                                </RowMenuItem>
+                                {showDelete ? (
+                                  <RowMenuItem
+                                    className="text-destructive focus:bg-destructive/10 focus:text-destructive"
+                                    onSelect={(event) => {
+                                      event.preventDefault()
+                                      setConfirmDeleteOpen(true)
+                                    }}
+                                  >
+                                    <Trash2 className="mr-2 size-4" />
+                                    Delete provider
+                                  </RowMenuItem>
+                                ) : null}
+                              </RowMenuContent>
+                            </RowMenu>
+                          ) : null}
+                        </div>
+                      </RowMenuTarget>
                     ) : (
                       <p className="text-sm text-muted-foreground">
                         Not connected yet.

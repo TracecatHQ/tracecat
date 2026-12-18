@@ -7,7 +7,6 @@ import { useMemo } from "react"
 import { useForm } from "react-hook-form"
 import z from "zod"
 import { Spinner } from "@/components/loading/spinner"
-import { useSettingsModal } from "@/components/settings/settings-modal-context"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -80,16 +79,10 @@ function CreateAgentDialogContent({
 }) {
   const workspaceId = useWorkspaceId()
   const router = useRouter()
-  const { setOpen: setSettingsOpen, setActiveSection } = useSettingsModal()
   const { userScopes } = useUserScopes()
   const canAdministerOrg = hasGrantedScope(
     "org:update",
     new Set(userScopes?.scopes ?? [])
-  )
-  const { userScopes: workspaceScopes } = useUserScopes(workspaceId)
-  const canAdministerWorkspace = hasGrantedScope(
-    "workspace:update",
-    new Set(workspaceScopes?.scopes ?? [])
   )
   const {
     models,
@@ -191,9 +184,8 @@ function CreateAgentDialogContent({
     // A legacy name may remain after its model is disabled organization-wide.
     let description: string
     if (hasOrgDefault) {
-      description = canAdministerWorkspace
-        ? "The organization default model is not enabled for this workspace. Enable it in workspace AI model settings before creating an agent."
-        : "The organization default model is not enabled for this workspace. Ask a workspace administrator to enable it before creating an agent."
+      description =
+        "The organization default model is not enabled for this workspace. Ask an organization administrator to enable it before creating an agent."
     } else {
       description = canAdministerOrg
         ? "Choose a default model in organization settings before creating an agent."
@@ -210,20 +202,6 @@ function CreateAgentDialogContent({
           </DialogTitle>
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
-        {hasOrgDefault && canAdministerWorkspace ? (
-          <DialogFooter>
-            <Button
-              variant="outline"
-              onClick={() => {
-                onOpenChange(false)
-                setActiveSection("workspace-models")
-                setSettingsOpen(true)
-              }}
-            >
-              Configure workspace models
-            </Button>
-          </DialogFooter>
-        ) : null}
         {!hasOrgDefault && canAdministerOrg ? (
           <DialogFooter>
             <Button asChild variant="outline">

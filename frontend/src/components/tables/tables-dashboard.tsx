@@ -15,11 +15,12 @@ import {
   TypeIcon,
 } from "lucide-react"
 import { useRouter, useSearchParams } from "next/navigation"
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import type { TableFolderDirectoryItem, TableReadMinimal } from "@/client"
-import { CatalogHeader } from "@/components/catalog/catalog-header"
+import { FilterResetButton } from "@/components/dashboard/list-controls"
 import { SqlTypeBadge } from "@/components/data-type/sql-type-display"
 import { FolderNotEmptyDialog } from "@/components/folder-not-empty-dialog"
+import { ListHeaderSearch } from "@/components/list-header-search"
 import {
   type ListSortFieldOption,
   ListSortSelect,
@@ -28,6 +29,11 @@ import {
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { ManagedResourceStatus } from "@/components/managed/managed-resource-status"
 import { AlertNotification } from "@/components/notifications"
+import {
+  PAGE_LIST_ROW_TRAILING_GUTTER_CLASS,
+  PageFilterBar,
+  PageToolbar,
+} from "@/components/page-toolbar"
 import { TableActions } from "@/components/tables/table-actions"
 import { DeleteTableDialog } from "@/components/tables/table-delete-dialog"
 import {
@@ -43,13 +49,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+import { DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import {
   Empty,
   EmptyDescription,
@@ -58,6 +58,13 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty"
 import { Item, ItemContent, ItemTitle } from "@/components/ui/item"
+import {
+  RowMenu,
+  RowMenuContent,
+  RowMenuGroup,
+  RowMenuItem,
+  RowMenuTarget,
+} from "@/components/ui/row-menu"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { toast } from "@/components/ui/use-toast"
 import {
@@ -65,6 +72,7 @@ import {
   useTableFolders,
 } from "@/hooks/use-table-folders"
 import { useGetTable, useListTables } from "@/lib/hooks"
+import { cn } from "@/lib/utils"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
 type TablesSortField = "name" | "created_at" | "updated_at"
@@ -184,50 +192,6 @@ function folderPathHref(workspaceId: string, path: string) {
   return path === "/" ? base : `${base}?path=${encodeURIComponent(path)}`
 }
 
-function TableFolderBreadcrumb({
-  path,
-  onNavigate,
-}: {
-  path: string
-  onNavigate: (path: string) => void
-}) {
-  const segments = path.split("/").filter(Boolean)
-  return (
-    <nav
-      aria-label="Folder path"
-      className="flex items-center gap-1 border-b border-border/50 px-4 py-2 text-xs text-muted-foreground"
-    >
-      <button
-        type="button"
-        className="hover:text-foreground"
-        onClick={() => onNavigate("/")}
-      >
-        Tables
-      </button>
-      {segments.map((segment, index) => {
-        const segmentPath = `/${segments.slice(0, index + 1).join("/")}/`
-        const isLast = index === segments.length - 1
-        return (
-          <span key={segmentPath} className="flex items-center gap-1">
-            <ChevronRight className="size-3" />
-            {isLast ? (
-              <span className="text-foreground">{segment}</span>
-            ) : (
-              <button
-                type="button"
-                className="hover:text-foreground"
-                onClick={() => onNavigate(segmentPath)}
-              >
-                {segment}
-              </button>
-            )}
-          </span>
-        )
-      })}
-    </nav>
-  )
-}
-
 function TableFolderRow({
   folder,
   onOpen,
@@ -241,74 +205,81 @@ function TableFolderRow({
   const { deleteFolder } = useTableFolders(workspaceId, { enabled: false })
   return (
     <div className="border-b border-border/50">
-      <div className="flex items-center gap-3 px-3 py-1.5 transition-colors hover:bg-muted/50">
-        <div className="flex h-7 w-7 shrink-0 items-center justify-center">
-          <FolderIcon className="size-4 text-muted-foreground" />
-        </div>
-        <button
-          type="button"
-          className="flex min-w-0 flex-1 items-center gap-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          onClick={() => onOpen(folder.path)}
+      <RowMenuTarget>
+        <div
+          className={cn(
+            "flex items-center gap-3 px-3 py-1.5 transition-colors hover:bg-muted/50",
+            PAGE_LIST_ROW_TRAILING_GUTTER_CLASS
+          )}
         >
-          <span className="min-w-0 truncate text-xs font-medium">
-            {folder.name}
-          </span>
-          <span className="ml-auto text-xs text-muted-foreground">
-            {folder.num_items} {folder.num_items === 1 ? "item" : "items"}
-          </span>
-        </button>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="sm" className="size-7 p-0">
-              <span className="sr-only">Open folder menu</span>
-              <DotsHorizontalIcon className="size-4" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuGroup>
-              <DropdownMenuItem
-                className="text-xs"
-                onClick={() => {
-                  navigator.clipboard.writeText(folder.id)
-                  toast({ title: "Copied", description: "Folder ID copied" })
-                }}
-              >
-                <Copy className="mr-2 h-3 w-3" />
-                Copy folder ID
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                className="text-xs"
-                onClick={() => onDialog({ kind: "rename", folder })}
-              >
-                <Pencil className="mr-2 h-3 w-3" />
-                Rename folder
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                className="text-xs"
-                onClick={() => onDialog({ kind: "move", folder })}
-              >
-                <FolderKanban className="mr-2 h-3 w-3" />
-                Move folder
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                className="text-xs text-destructive focus:text-destructive"
-                onClick={() => {
-                  if (folder.num_items > 0) {
-                    onDialog({ kind: "not-empty", folder })
-                    return
-                  }
-                  void deleteFolder({ folderId: folder.id }).catch(() => {
-                    // The mutation hook reports failures.
-                  })
-                }}
-              >
-                <Trash2 className="mr-2 h-3 w-3" />
-                Delete folder
-              </DropdownMenuItem>
-            </DropdownMenuGroup>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </div>
+          <div className="flex h-7 w-7 shrink-0 items-center justify-center">
+            <FolderIcon className="size-4 text-muted-foreground" />
+          </div>
+          <button
+            type="button"
+            className="flex min-w-0 flex-1 items-center gap-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            onClick={() => onOpen(folder.path)}
+          >
+            <span className="min-w-0 truncate text-xs font-medium">
+              {folder.name}
+            </span>
+            <span className="ml-auto text-xs text-muted-foreground">
+              {folder.num_tables} {folder.num_tables === 1 ? "table" : "tables"}
+            </span>
+          </button>
+          <RowMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="sm" className="size-7 p-0">
+                <span className="sr-only">Open folder menu</span>
+                <DotsHorizontalIcon className="size-4" />
+              </Button>
+            </DropdownMenuTrigger>
+            <RowMenuContent align="end">
+              <RowMenuGroup>
+                <RowMenuItem
+                  className="text-xs"
+                  onClick={() => {
+                    navigator.clipboard.writeText(folder.id)
+                    toast({ title: "Copied", description: "Folder ID copied" })
+                  }}
+                >
+                  <Copy className="mr-2 h-3 w-3" />
+                  Copy folder ID
+                </RowMenuItem>
+                <RowMenuItem
+                  className="text-xs"
+                  onClick={() => onDialog({ kind: "rename", folder })}
+                >
+                  <Pencil className="mr-2 h-3 w-3" />
+                  Rename folder
+                </RowMenuItem>
+                <RowMenuItem
+                  className="text-xs"
+                  onClick={() => onDialog({ kind: "move", folder })}
+                >
+                  <FolderKanban className="mr-2 h-3 w-3" />
+                  Move folder
+                </RowMenuItem>
+                <RowMenuItem
+                  className="text-xs text-destructive focus:text-destructive"
+                  onClick={() => {
+                    if (folder.num_items > 0) {
+                      onDialog({ kind: "not-empty", folder })
+                      return
+                    }
+                    void deleteFolder({ folderId: folder.id }).catch(() => {
+                      // The mutation hook reports failures.
+                    })
+                  }}
+                >
+                  <Trash2 className="mr-2 h-3 w-3" />
+                  Delete folder
+                </RowMenuItem>
+              </RowMenuGroup>
+            </RowMenuContent>
+          </RowMenu>
+        </div>
+      </RowMenuTarget>
     </div>
   )
 }
@@ -337,76 +308,83 @@ function TableRow({
   return (
     <Collapsible open={isExpanded} onOpenChange={onExpandedChange}>
       <div className="border-b border-border/50">
-        <div className="flex items-center gap-3 px-3 py-1.5 transition-colors hover:bg-muted/50">
-          <CollapsibleTrigger asChild>
-            <button
-              type="button"
-              className="flex h-7 w-7 shrink-0 items-center justify-center [&[data-state=open]_.chevron]:rotate-90"
-              aria-label={
-                isExpanded
-                  ? `Collapse ${table.name} columns`
-                  : `Expand ${table.name} columns`
-              }
-            >
-              <ChevronRight className="chevron size-4 text-muted-foreground transition-transform duration-200" />
-            </button>
-          </CollapsibleTrigger>
-
+        <RowMenuTarget>
           <div
-            role="link"
-            tabIndex={0}
-            className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-            onClick={openTable}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" || event.key === " ") {
-                event.preventDefault()
-                openTable()
-              }
-            }}
+            className={cn(
+              "flex items-center gap-3 px-3 py-1.5 transition-colors hover:bg-muted/50",
+              PAGE_LIST_ROW_TRAILING_GUTTER_CLASS
+            )}
           >
-            <Item className="w-full flex-nowrap rounded-none border-none px-0 py-0">
-              <ItemContent className="min-w-0 gap-0">
-                <ItemTitle className="min-w-0 truncate text-xs">
-                  {table.name}
-                </ItemTitle>
-              </ItemContent>
-              <ManagedResourceStatus
-                resourceType="table"
-                id={table.id}
-                name={table.name}
-              />
-            </Item>
+            <CollapsibleTrigger asChild>
+              <button
+                type="button"
+                className="flex h-7 w-7 shrink-0 items-center justify-center [&[data-state=open]_.chevron]:rotate-90"
+                aria-label={
+                  isExpanded
+                    ? `Collapse ${table.name} columns`
+                    : `Expand ${table.name} columns`
+                }
+              >
+                <ChevronRight className="chevron size-4 text-muted-foreground transition-transform duration-200" />
+              </button>
+            </CollapsibleTrigger>
 
-            <RowTimestamps
-              className="ml-auto"
-              createdAt={table.created_at}
-              updatedAt={table.updated_at}
-            />
-          </div>
-
-          <div className="flex shrink-0 items-center gap-2">
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="size-7 p-0"
-                  onClick={(event) => event.stopPropagation()}
-                >
-                  <span className="sr-only">Open menu</span>
-                  <DotsHorizontalIcon className="size-4" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <TableActions
-                  table={table}
-                  onDeleteClick={onDeleteClick}
-                  onMoveClick={onMoveClick}
+            <div
+              role="link"
+              tabIndex={0}
+              className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+              onClick={openTable}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault()
+                  openTable()
+                }
+              }}
+            >
+              <Item className="w-full flex-nowrap rounded-none border-none px-0 py-0">
+                <ItemContent className="min-w-0 gap-0">
+                  <ItemTitle className="min-w-0 truncate text-xs">
+                    {table.name}
+                  </ItemTitle>
+                </ItemContent>
+                <ManagedResourceStatus
+                  resourceType="table"
+                  id={table.id}
+                  name={table.name}
                 />
-              </DropdownMenuContent>
-            </DropdownMenu>
+              </Item>
+
+              <RowTimestamps
+                className="ml-auto"
+                createdAt={table.created_at}
+                updatedAt={table.updated_at}
+              />
+            </div>
+
+            <div className="flex shrink-0 items-center gap-2">
+              <RowMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="size-7 p-0"
+                    onClick={(event) => event.stopPropagation()}
+                  >
+                    <span className="sr-only">Open menu</span>
+                    <DotsHorizontalIcon className="size-4" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <RowMenuContent align="end">
+                  <TableActions
+                    table={table}
+                    onDeleteClick={onDeleteClick}
+                    onMoveClick={onMoveClick}
+                  />
+                </RowMenuContent>
+              </RowMenu>
+            </div>
           </div>
-        </div>
+        </RowMenuTarget>
 
         <CollapsibleContent>
           {isExpanded ? <TableColumnsPreview tableId={table.id} /> : null}
@@ -429,6 +407,10 @@ export function TablesDashboard() {
   const [searchQuery, setSearchQuery] = useState("")
   const [sortBy, setSortBy] = useState<TablesSortValue>(DEFAULT_TABLES_SORT)
   const hasActiveSearch = searchQuery.trim().length > 0
+  // Opening a folder from the top breadcrumb leaves workspace-wide search.
+  useEffect(() => {
+    setSearchQuery("")
+  }, [currentPath])
   const { directoryItems, directoryItemsError, directoryItemsIsLoading } =
     useTableDirectoryItems(currentPath, workspaceId, {
       enabled: !hasActiveSearch,
@@ -498,6 +480,13 @@ export function TablesDashboard() {
   }
 
   const isEmpty = folderItems.length === 0 && tableItems.length === 0
+  const tableCount = folderItems.reduce(
+    (total, folder) => total + folder.num_tables,
+    tableItems.length
+  )
+  const isDefaultSort =
+    sortBy.field === DEFAULT_TABLES_SORT.field &&
+    sortBy.direction === DEFAULT_TABLES_SORT.direction
 
   return (
     <>
@@ -549,26 +538,34 @@ export function TablesDashboard() {
       ) : null}
 
       <div className="flex h-full min-h-0 flex-col">
-        <CatalogHeader
-          searchQuery={searchQuery}
-          onSearchChange={setSearchQuery}
-          searchPlaceholder="Search tables..."
-          displayCount={tableItems.length}
-          countLabel="tables"
+        <PageToolbar
           actions={
-            <ListSortSelect
-              value={sortBy}
-              onChange={setSortBy}
-              options={TABLES_SORT_OPTIONS}
-            />
+            <span className="text-xs text-muted-foreground">
+              {tableCount} {tableCount === 1 ? "table" : "tables"}
+            </span>
           }
-        />
-        {!hasActiveSearch && currentPath !== "/" ? (
-          <TableFolderBreadcrumb
-            path={currentPath}
-            onNavigate={navigateToFolder}
+        >
+          <ListHeaderSearch
+            placeholder="Search tables..."
+            value={searchQuery}
+            onChange={(event) => setSearchQuery(event.target.value)}
           />
-        ) : null}
+        </PageToolbar>
+        <PageFilterBar>
+          <ListSortSelect
+            value={sortBy}
+            onChange={setSortBy}
+            options={TABLES_SORT_OPTIONS}
+          />
+          {hasActiveSearch || !isDefaultSort ? (
+            <FilterResetButton
+              onReset={() => {
+                setSearchQuery("")
+                setSortBy(DEFAULT_TABLES_SORT)
+              }}
+            />
+          ) : null}
+        </PageFilterBar>
 
         <div className="min-h-0 flex-1 overflow-auto">
           {isEmpty ? (

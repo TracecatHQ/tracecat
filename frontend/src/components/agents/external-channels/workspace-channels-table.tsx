@@ -1,6 +1,5 @@
 "use client"
 
-import { Cross2Icon, PlusCircledIcon } from "@radix-ui/react-icons"
 import {
   type ColumnDef,
   type ColumnFiltersState,
@@ -13,14 +12,14 @@ import {
   type Table as TanstackTable,
   useReactTable,
 } from "@tanstack/react-table"
-import { Check, ChevronDown, SlidersHorizontalIcon } from "lucide-react"
 import {
-  type ReactNode,
-  type RefObject,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react"
+  Check,
+  ChevronDown,
+  HashIcon,
+  ListFilterIcon,
+  SlidersHorizontalIcon,
+} from "lucide-react"
+import { type ReactNode, useState } from "react"
 import type {
   AgentChannelBotRead,
   AgentPresetReadMinimal,
@@ -40,17 +39,30 @@ import {
   type ChannelsGroupBy,
   type ChannelTableRow,
   channelBotTitle,
-  channelCount,
   FACETS,
   groupByAgent,
   groupByBot,
   matchesChannelSearch,
 } from "@/components/agents/external-channels/workspace-channels-rows"
 import { useScopeCheck } from "@/components/auth/scope-guard"
+import {
+  CaseAddFilterMenu,
+  type CaseFilterProperty,
+  CaseMultiFilterChip,
+} from "@/components/cases/case-filter-chips"
+import {
+  FilterResetButton,
+  ListCount,
+} from "@/components/dashboard/list-controls"
 import { DataTableColumnHeader } from "@/components/data-table"
-import { DataTableFacetedFilter } from "@/components/data-table/faceted-filter"
-import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
+import {
+  matchesTableMultiFilter,
+  parseTableMultiFilterValue,
+  toTableMultiFilterValue,
+} from "@/components/filters/multi-filter"
+import { ListEmptyState } from "@/components/list-empty-state"
+import { ListHeaderSearch } from "@/components/list-header-search"
+import { PageFilterBar, PageToolbar } from "@/components/page-toolbar"
 import {
   Popover,
   PopoverContent,
@@ -73,9 +85,6 @@ const GROUP_BY_OPTIONS: ReadonlyArray<[ChannelsGroupBy, string]> = [
   ["none", "None"],
 ]
 
-/** The search box never shrinks below this. */
-const SEARCH_MIN_WIDTH = 160
-
 const COLUMN_TITLES: Record<ChannelsColumn, string> = {
   channel: "Channel",
   agent: "Agent",
@@ -96,13 +105,13 @@ const COLUMNS: ColumnDef<ChannelTableRow>[] = [
     accessorFn: (row) => row.botTitle,
     enableHiding: false,
   },
-  // Facets match any picked value exactly; Provider and App only filter.
+  // Facets support include ("is" / "is any of") and exclude ("is not" / "is none of").
   ...FACETS.map(
     ({ column, value }): ColumnDef<ChannelTableRow> => ({
       id: column,
       accessorFn: value,
-      filterFn: (row, id, picked: string[]) =>
-        picked.includes(row.getValue<string>(id)),
+      filterFn: (row, id, filterValue) =>
+        matchesTableMultiFilter(row.getValue(id), filterValue),
       enableSorting: column === "agent" || column === "status",
       enableHiding: false,
     })
@@ -164,34 +173,10 @@ export function WorkspaceChannelsTable({
   const shown = table.getRowModel().rows.map((row) => row.original)
   const filtering = columnFilters.length > 0
   const search = (table.getColumn("channel")?.getFilterValue() as string) ?? ""
-  const toolbarRef = useRef<HTMLDivElement>(null)
-  const facetsRef = useRef<HTMLDivElement>(null)
-  const trailingRef = useRef<HTMLDivElement>(null)
-  const compact = useFacetsOverflow(toolbarRef, facetsRef, trailingRef)
-  const facetFilters = (
-    <>
-      {FACETS.map(({ column, title, value }) => (
-        <DataTableFacetedFilter
-          key={column}
-          column={table.getColumn(column)}
-          title={title}
-          options={[...new Set(rows.map(value))]
-            .sort()
-            .map((option) => ({ label: option, value: option }))}
-        />
-      ))}
-      {filtering ? (
-        <Button
-          variant="ghost"
-          onClick={() => table.resetColumnFilters()}
-          className="h-8 px-2 text-xs text-foreground/80 lg:px-3"
-        >
-          Reset
-          <Cross2Icon className="ml-2 size-4" />
-        </Button>
-      ) : null}
-    </>
-  )
+  const channelCountLabel =
+    shown.filter((row) => row.kind !== "default").length === 1
+      ? "channel"
+      : "channels"
   const context: ChannelsRowContext = {
     workspaceId,
     chatAgents,
@@ -250,52 +235,108 @@ export function WorkspaceChannelsTable({
     ))
   }
 
+  const facetProperties: CaseFilterProperty[] = FACETS.map(
+    ({ column, title, value }) => {
+      const tableColumn = table.getColumn(column)
+      const state = parseTableMultiFilterValue(tableColumn?.getFilterValue())
+      const options = [...new Set(rows.map(value))]
+        .sort()
+        .map((option) => ({ label: option, value: option }))
+      return {
+        kind: "multi",
+        key: column,
+        label: title,
+        icon: <ListFilterIcon className="size-3.5 text-muted-foreground" />,
+        options,
+        value: state.values,
+        onChange: (values) =>
+          tableColumn?.setFilterValue(
+            toTableMultiFilterValue({ values, mode: state.mode })
+          ),
+      }
+    }
+  )
+
+  const hasFacetChips = FACETS.some(
+    ({ column }) =>
+      parseTableMultiFilterValue(table.getColumn(column)?.getFilterValue())
+        .values.length > 0
+  )
+
   return (
-    <div className="space-y-3">
-      <div
-        ref={toolbarRef}
-        className="relative flex flex-wrap items-center justify-between gap-2"
+    <>
+      <PageToolbar
+        actions={
+          <>
+            <ListCount
+              count={shown.filter((row) => row.kind !== "default").length}
+              label={channelCountLabel}
+            />
+            <DisplayMenu groupBy={groupBy} onChange={setGroupBy} />
+          </>
+        }
       >
-        {/* Clipped copy of the facets, measured to decide whether they fit. */}
-        <div
-          aria-hidden
-          className="invisible absolute inset-x-0 top-0 h-0 overflow-hidden"
-        >
-          <div ref={facetsRef} className="flex w-max items-center gap-2">
-            {facetFilters}
-          </div>
-        </div>
-        {/* Room for the search box and Filters; the trailing controls wrap below that. */}
-        <div className="flex min-w-0 flex-1 basis-[280px] items-center gap-2">
-          <Input
-            type="search"
-            placeholder="Search channels..."
-            aria-label="Search channels"
-            value={search}
-            onChange={(event) =>
-              table.getColumn("channel")?.setFilterValue(event.target.value)
+        <ListHeaderSearch
+          placeholder="Search channels..."
+          aria-label="Search channels"
+          value={search}
+          onChange={(event) =>
+            table.getColumn("channel")?.setFilterValue(event.target.value)
+          }
+        />
+      </PageToolbar>
+      <PageFilterBar
+        className="flex-nowrap items-start"
+        trailing={
+          filtering ? (
+            <FilterResetButton onReset={() => table.resetColumnFilters()} />
+          ) : undefined
+        }
+      >
+        <fieldset className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+          <legend className="sr-only">Channel filters</legend>
+          {FACETS.map(({ column, title, value }) => {
+            const tableColumn = table.getColumn(column)
+            const state = parseTableMultiFilterValue(
+              tableColumn?.getFilterValue()
+            )
+            if (state.values.length === 0) {
+              return null
             }
-            style={{ minWidth: SEARCH_MIN_WIDTH }}
-            className="h-8 w-[250px] shrink text-xs"
+            const options = [...new Set(rows.map(value))]
+              .sort()
+              .map((option) => ({ label: option, value: option }))
+            return (
+              <CaseMultiFilterChip
+                key={column}
+                label={title}
+                noun={title.toLowerCase()}
+                icon={
+                  <ListFilterIcon className="size-3.5 text-muted-foreground" />
+                }
+                options={options}
+                value={state.values}
+                onChange={(values) =>
+                  tableColumn?.setFilterValue(
+                    toTableMultiFilterValue({ values, mode: state.mode })
+                  )
+                }
+                mode={state.mode}
+                onModeChange={(mode) =>
+                  tableColumn?.setFilterValue(
+                    toTableMultiFilterValue({ values: state.values, mode })
+                  )
+                }
+              />
+            )
+          })}
+          <CaseAddFilterMenu
+            properties={facetProperties}
+            showLabel={!hasFacetChips}
           />
-          {compact ? (
-            <FiltersMenu
-              active={columnFilters.filter((f) => f.id !== "channel").length}
-            >
-              {facetFilters}
-            </FiltersMenu>
-          ) : (
-            facetFilters
-          )}
-        </div>
-        <div ref={trailingRef} className="flex shrink-0 items-center gap-2">
-          <span className="whitespace-nowrap text-xs text-muted-foreground">
-            {channelCount(shown.filter((row) => row.kind !== "default").length)}
-          </span>
-          <DisplayMenu groupBy={groupBy} onChange={setGroupBy} />
-        </div>
-      </div>
-      <div className="rounded-md border">
+        </fieldset>
+      </PageFilterBar>
+      <div className="border-b">
         <Table className="table-fixed text-xs" aria-label="Channels">
           <TableHeader>
             <HeaderRow table={table} groupBy={groupBy} />
@@ -303,27 +344,29 @@ export function WorkspaceChannelsTable({
           <TableBody>
             {body}
             {filtering && shown.length === 0 ? (
-              <TableRow>
-                <TableCell
-                  colSpan={columnSpan(groupBy)}
-                  className="h-16 text-center text-muted-foreground"
-                >
-                  No channels match. Invite a bot to the channel, then add it
-                  here.
+              <TableRow className="hover:bg-transparent">
+                <TableCell colSpan={columnSpan(groupBy)} className="p-0">
+                  <ListEmptyState
+                    icon={HashIcon}
+                    title="No channels found"
+                    description="Invite a bot to the channel, then add it here."
+                  />
                 </TableCell>
               </TableRow>
             ) : null}
           </TableBody>
         </Table>
       </div>
-      {routesError ? (
-        <p className="text-xs text-destructive">
-          {getApiErrorDetail(routesError) ?? "Failed to load the channels."}
+      <div className="space-y-1 px-3 py-2">
+        {routesError ? (
+          <p className="text-xs text-destructive">
+            {getApiErrorDetail(routesError) ?? "Failed to load the channels."}
+          </p>
+        ) : null}
+        <p className="text-xs text-muted-foreground">
+          Threads already started keep their agent.
         </p>
-      ) : null}
-      <p className="text-xs text-muted-foreground">
-        Threads already started keep their agent.
-      </p>
+      </div>
       {addingTo ? (
         <AddChannelRouteDialog
           workspaceId={workspaceId}
@@ -342,76 +385,7 @@ export function WorkspaceChannelsTable({
           onClose={() => setAddingTo(null)}
         />
       ) : null}
-    </div>
-  )
-}
-
-/**
- * Whether the facets must fold into one Filters button to keep the toolbar on
- * one row: the search box at its minimum, the facets and the trailing controls.
- */
-function useFacetsOverflow(
-  toolbarRef: RefObject<HTMLDivElement | null>,
-  facetsRef: RefObject<HTMLDivElement | null>,
-  trailingRef: RefObject<HTMLDivElement | null>
-): boolean {
-  const [compact, setCompact] = useState(false)
-  useLayoutEffect(() => {
-    const toolbar = toolbarRef.current
-    const facets = facetsRef.current
-    const trailing = trailingRef.current
-    if (!toolbar || !facets || !trailing) {
-      return
-    }
-    // Search to facets, and facets to the trailing controls.
-    const gaps = 2 * 8
-    const measure = () =>
-      setCompact(
-        SEARCH_MIN_WIDTH + facets.offsetWidth + trailing.offsetWidth + gaps >
-          toolbar.clientWidth
-      )
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(toolbar)
-    observer.observe(facets)
-    observer.observe(trailing)
-    return () => observer.disconnect()
-  }, [toolbarRef, facetsRef, trailingRef])
-  return compact
-}
-
-/** The facets behind one dashed button, when the toolbar has no room for them. */
-function FiltersMenu({
-  active,
-  children,
-}: {
-  active: number
-  children: ReactNode
-}) {
-  return (
-    <Popover>
-      <PopoverTrigger asChild>
-        <Button
-          variant="outline"
-          size="sm"
-          className="h-8 shrink-0 border-dashed"
-        >
-          <PlusCircledIcon className="mr-2 size-4" />
-          Filters
-          {active > 0 ? (
-            <span className="ml-2 rounded-sm bg-secondary px-1 font-normal">
-              {active}
-            </span>
-          ) : null}
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent
-        align="start"
-        className="flex w-auto flex-col items-start gap-2 p-2"
-      >
-        {children}
-      </PopoverContent>
-    </Popover>
+    </>
   )
 }
 
@@ -481,11 +455,11 @@ function HeaderRow({
     bot: flat ? "w-[20%]" : "w-[24%]",
   }
   return (
-    <TableRow>
+    <TableRow className="hover:bg-transparent">
       {CHANNELS_LAYOUT[groupBy].map((id) => {
         const column = table.getColumn(id)
         return (
-          <TableHead key={id} className={cn("h-8 text-xs", widths[id])}>
+          <TableHead key={id} className={cn("h-9 px-3 text-xs", widths[id])}>
             {column ? (
               <DataTableColumnHeader
                 column={column}
@@ -495,7 +469,7 @@ function HeaderRow({
           </TableHead>
         )
       })}
-      <TableHead className="h-8 w-[90px]" />
+      <TableHead className="h-9 w-[90px] px-3" />
     </TableRow>
   )
 }

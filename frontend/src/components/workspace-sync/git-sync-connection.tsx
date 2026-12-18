@@ -21,6 +21,7 @@ import type {
   WorkspaceRead,
 } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
+import { ListEmptyState } from "@/components/list-empty-state"
 import {
   VcsProviderIcon,
   VcsProviderLogo,
@@ -155,6 +156,19 @@ export function GitSyncConnectionPanel({
     )
   }
 
+  if (
+    showRemoteLine &&
+    !onBack &&
+    providers.kind === "known" &&
+    providers.providers.length === 0
+  ) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col overflow-auto">
+        <NoProviderState canSetUp={canManageOrgSettings} />
+      </div>
+    )
+  }
+
   return (
     <div className="min-h-0 flex-1 overflow-auto">
       <div className="mx-auto w-full max-w-[620px] space-y-8 px-6 pb-16 pt-16 md:pt-24">
@@ -206,30 +220,29 @@ function ConnectSkeleton() {
 
 function NoProviderState({ canSetUp }: { canSetUp: boolean }) {
   return (
-    <div className="space-y-3">
-      <h3 className="text-base font-semibold">
-        Your organization hasn&apos;t set up a Git provider
-      </h3>
+    <ListEmptyState
+      icon={GitBranchIcon}
+      title="No Git provider set up"
+      description={
+        canSetUp
+          ? "Set up a Git provider for your organization to connect a repository."
+          : "Ask an organization admin to set up a Git provider."
+      }
+    >
       {canSetUp ? (
-        <>
-          <p className="text-sm text-muted-foreground">
-            Set up GitHub, GitLab or Bitbucket once in Organization › Git
-            providers. Every workspace can then connect a repository.
-          </p>
-          <Button variant="outline" size="sm" className="gap-1.5" asChild>
-            <Link href="/organization/vcs">
-              Set up a Git provider
-              <ArrowUpRight className="size-3.5" />
-            </Link>
-          </Button>
-        </>
-      ) : (
-        <p className="text-sm text-muted-foreground">
-          Ask an org admin to set one up in Organization › Git providers. You
-          can connect a repository here once they have.
-        </p>
-      )}
-    </div>
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-7 bg-background text-xs"
+          asChild
+        >
+          <Link href="/organization/vcs">
+            Set up a Git provider
+            <ArrowUpRight className="ml-1 size-3.5" />
+          </Link>
+        </Button>
+      ) : null}
+    </ListEmptyState>
   )
 }
 

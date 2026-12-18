@@ -157,6 +157,20 @@ export function isManagedResourceLockedError(error: unknown): boolean {
   )
 }
 
+const NO_ORGANIZATION_MEMBERSHIPS_DETAIL =
+  "User has no organization memberships"
+
+/**
+ * Whether the API rejected an org-scoped request because the signed-in user
+ * has no organization memberships (e.g. a platform superuser on admin routes).
+ */
+export function isNoOrganizationMembershipsError(error: unknown): boolean {
+  return (
+    getErrorStatus(error) === 400 &&
+    getApiErrorDetail(error) === NO_ORGANIZATION_MEMBERSHIPS_DETAIL
+  )
+}
+
 const GLOBAL_ERROR_HANDLERS: GlobalErrorHandler[] = [
   // Forbidden responses signal missing scopes or entitlements. The UI gates
   // those surfaces inline, so they are swallowed rather than toasted. A
@@ -164,6 +178,9 @@ const GLOBAL_ERROR_HANDLERS: GlobalErrorHandler[] = [
   // detach the resource, so it falls through to the toast.
   (error) =>
     getErrorStatus(error) === 403 && !isManagedResourceLockedError(error),
+  // Platform superusers without organization memberships should not receive
+  // noisy fallback toasts from background org-scoped shell queries.
+  (error) => isNoOrganizationMembershipsError(error),
 ]
 
 /**

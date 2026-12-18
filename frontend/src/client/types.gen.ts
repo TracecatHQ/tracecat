@@ -780,6 +780,7 @@ export type AgentFolderDirectoryItem = {
   updated_at: string
   type: "folder"
   num_items: number
+  num_agents: number
 }
 
 export type AgentFolderMove = {
@@ -11507,6 +11508,10 @@ export type OrgMemberRead = {
   first_name?: string | null
   last_name?: string | null
   last_login_at?: string | null
+  /**
+   * Whether the member has a security key enrolled. Null for invitations and for callers who cannot manage members.
+   */
+  mfa_enabled?: boolean | null
   expires_at?: string | null
   created_at?: string | null
 }
@@ -15389,6 +15394,7 @@ export type SkillFolderDirectoryItem = {
   updated_at: string
   type: "folder"
   num_items: number
+  num_skills: number
 }
 
 export type SkillFolderMove = {
@@ -16211,6 +16217,7 @@ export type TableFolderDirectoryItem = {
   updated_at: string
   type: "folder"
   num_items: number
+  num_tables: number
 }
 
 export type TableFolderMove = {
@@ -20156,6 +20163,10 @@ export type WorkspaceMember = {
   email: string
   role_name: string
   via_group: boolean
+  /**
+   * Whether the workspace member has a security key enrolled. Null for callers who cannot manage workspace members.
+   */
+  mfa_enabled?: boolean | null
 }
 
 export type WorkspaceMembershipCreate = {
@@ -26494,6 +26505,10 @@ export type WorkflowExecutionsSearchWorkflowExecutionsData = {
   cursor?: string | null
   durationGteSeconds?: number | null
   durationLteSeconds?: number | null
+  /**
+   * Only runs started from a case task: response action runs, with their reverts and checks.
+   */
+  fromCaseTask?: boolean
   limit?: number
   relation?: WorkflowExecutionRelationFilter
   reverse?: boolean

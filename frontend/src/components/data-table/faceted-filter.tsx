@@ -41,8 +41,12 @@ export function DataTableFacetedFilter<TData, TValue>({
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button variant="outline" size="sm" className="h-8 border-dashed">
-          <PlusCircledIcon className="mr-2 size-4" />
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-6 rounded-md border-dashed px-2 text-xs font-medium"
+        >
+          <PlusCircledIcon className="mr-1.5 size-3.5 text-muted-foreground" />
           {title}
           {selectedValues?.size > 0 && (
             <>
@@ -125,7 +129,7 @@ export function DataTableFacetedFilter<TData, TValue>({
                     onSelect={() => column?.setFilterValue(undefined)}
                     className="justify-center text-center"
                   >
-                    Clear filters
+                    Reset
                   </CommandItem>
                 </CommandGroup>
               </>

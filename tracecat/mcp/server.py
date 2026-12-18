@@ -499,7 +499,10 @@ from tracecat.workflow.case_triggers.schemas import (
 )
 from tracecat.workflow.case_triggers.service import CaseTriggersService
 from tracecat.workflow.events.activity import WorkflowActivityService
-from tracecat.workflow.executions.correlation import build_case_task_correlation_id
+from tracecat.workflow.executions.correlation import (
+    CASE_TASK_CORRELATION_KIND,
+    build_case_task_correlation_id,
+)
 from tracecat.workflow.executions.enums import (
     WORKFLOW_RUN_EXCLUDED_WORKFLOW_TYPES,
     ExecutionType,
@@ -10435,6 +10438,13 @@ class MCPWorkspaceMember(BaseModel):
     last_name: str | None = Field(default=None)
     role_name: str
     via_group: bool = Field(description="Role comes from a group, not a direct grant.")
+    mfa_enabled: bool | None = Field(
+        default=None,
+        description=(
+            "Whether the member has a security key enrolled; null unless you can "
+            "manage workspace members."
+        ),
+    )
 
 
 @mcp.tool(annotations=_READ_ONLY)
@@ -10467,6 +10477,7 @@ async def list_workspace_members(
                 last_name=member.last_name,
                 role_name=member.role_name,
                 via_group=member.via_group,
+                mfa_enabled=member.mfa_enabled,
             )
             for member in members
             if not needle
@@ -12040,6 +12051,56 @@ async def revert_response_action_run(
         raise
     except Exception as e:
         raise _response_action_tool_error(e, "revert response action run") from e
+
+
+@mcp.tool(annotations=_READ_ONLY)
+async def list_response_action_runs(
+    workspace_id: uuid.UUID,
+    status: Annotated[
+        list[WorkflowExecutionStatusLiteral] | None,
+        Field(description="Run statuses to keep, such as `RUNNING` or `FAILED`."),
+    ] = None,
+    limit: Annotated[int, Field(description="1-100.")] = 20,
+    cursor: Annotated[
+        str | None, Field(description="`next_cursor` of the previous page.")
+    ] = None,
+) -> MCPPaginatedResponse[MCPExecutionSummary]:
+    """List runs started from case tasks, newest first.
+
+    These are the runs of response actions across the workspace, with their
+    reverts and checks. Pass an item's `id` as `execution_id` to
+    `get_workflow_execution`, or revert a completed one with
+    `revert_response_action_run`.
+    """
+
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "workflow:read")
+        limit = _normalize_limit(limit, default=20, max_limit=100)
+        exec_service = await WorkflowExecutionsService.connect(role=role)
+        executions = await exec_service.list_executions_paginated(
+            pagination=CursorPaginationParams(limit=limit, cursor=cursor),
+            statuses=set(status) if status else None,
+            execution_types={ExecutionType.PUBLISHED},
+            exclude_workflow_types=set(WORKFLOW_RUN_EXCLUDED_WORKFLOW_TYPES),
+            correlation_kind=CASE_TASK_CORRELATION_KIND,
+        )
+        return MCPPaginatedResponse[MCPExecutionSummary](
+            items=[
+                MCPExecutionSummary.model_validate(
+                    build_execution_summary(execution).model_dump(mode="json")
+                )
+                for execution in executions.items
+            ],
+            next_cursor=executions.next_cursor,
+            prev_cursor=executions.prev_cursor,
+            has_more=executions.has_more,
+            has_previous=executions.has_previous,
+        )
+    except ToolError:
+        raise
+    except Exception as e:
+        raise _response_action_tool_error(e, "list response action runs") from e
 
 
 class _DefendCatalog(_CaseConfigModel):

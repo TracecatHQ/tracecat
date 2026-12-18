@@ -24,12 +24,8 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+import { DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { RowMenu, RowMenuContent, RowMenuItem } from "@/components/ui/row-menu"
 import { useManagedResources } from "@/hooks/use-managed-resources"
 import { getCaseFieldTypeConfig } from "@/lib/data-type"
 
@@ -224,31 +220,31 @@ export function CustomFieldsTable({
                 const isLocked = isManaged("case_field", row.original.id)
                 return (
                   <div className="flex justify-end">
-                    <DropdownMenu>
+                    <RowMenu>
                       <DropdownMenuTrigger asChild>
                         <Button variant="ghost" className="size-8 p-0">
                           <span className="sr-only">Open menu</span>
                           <DotsHorizontalIcon className="size-4" />
                         </Button>
                       </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
-                        <DropdownMenuItem
+                      <RowMenuContent align="end">
+                        <RowMenuItem
                           onClick={() =>
                             navigator.clipboard.writeText(row.original.id)
                           }
                         >
                           Copy reference
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
+                        </RowMenuItem>
+                        <RowMenuItem
                           disabled={isLocked}
                           onClick={() => {
                             setEditingField(row.original)
                           }}
                         >
                           Edit field
-                        </DropdownMenuItem>
+                        </RowMenuItem>
                         <AlertDialogTrigger asChild disabled={isLocked}>
-                          <DropdownMenuItem
+                          <RowMenuItem
                             className="text-rose-500 focus:text-rose-600"
                             disabled={isLocked}
                             onClick={() => {
@@ -256,10 +252,10 @@ export function CustomFieldsTable({
                             }}
                           >
                             Delete
-                          </DropdownMenuItem>
+                          </RowMenuItem>
                         </AlertDialogTrigger>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
+                      </RowMenuContent>
+                    </RowMenu>
                   </div>
                 )
               },
@@ -313,8 +309,10 @@ export function CustomFieldsTable({
 }
 
 const defaultToolbarProps: DataTableToolbarProps<CaseFieldReadMinimal> = {
+  itemLabel: "field",
+  paginate: false,
   filterProps: {
-    placeholder: "Filter fields by name...",
+    placeholder: "Search fields...",
     column: "display_name",
   },
 }

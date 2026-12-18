@@ -1,5 +1,6 @@
 "use client"
 
+import { SettingsRow } from "@/components/settings/settings-layout"
 import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
 import { useMfaPolicy } from "@/hooks/use-mfa"
@@ -15,18 +16,19 @@ export function MfaPolicyCard({
   const id = `mfa-required-${scope}`
   const unavailable = policy ? !policy.webauthn_available : false
   return (
-    <div className="flex items-start justify-between gap-6 rounded-md border p-4">
-      <div className="space-y-1">
-        <Label htmlFor={id} className="text-sm font-medium">
-          Require security key
-        </Label>
-        <p className="text-sm text-muted-foreground">{description}</p>
-        {unavailable && (
-          <p className="text-sm text-destructive">
-            {policy?.webauthn_unavailable_reason}
-          </p>
-        )}
-      </div>
+    <SettingsRow
+      label={<Label htmlFor={id}>Require security key</Label>}
+      description={
+        <>
+          {description}
+          {unavailable && (
+            <span className="mt-1 block text-destructive">
+              Security keys are unavailable.
+            </span>
+          )}
+        </>
+      }
+    >
       <Switch
         id={id}
         checked={policy?.mfa_required ?? false}
@@ -37,6 +39,6 @@ export function MfaPolicyCard({
           void updatePolicy(checked).catch(() => undefined)
         }}
       />
-    </div>
+    </SettingsRow>
   )
 }

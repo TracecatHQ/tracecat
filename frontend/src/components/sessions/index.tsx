@@ -7,12 +7,21 @@ import { CenteredSpinner } from "@/components/loading/spinner"
 import { SessionsHeader } from "@/components/sessions/sessions-header"
 import { SessionsTable } from "@/components/sessions/sessions-table"
 import { toast } from "@/components/ui/use-toast"
+import { useBulkDeleteSelection } from "@/hooks/use-bulk-delete-selection"
 import { type UseSessionsResult, useDeleteApproval } from "@/hooks/use-sessions"
 import type {
   SessionColumnId,
   SessionFilters,
   SessionOrderBy,
 } from "@/lib/sessions"
+
+/** Count shown in the toolbar; more pages may exist beyond the loaded rows. */
+function sessionCountLabel(count: number, hasMore: boolean): string {
+  if (hasMore) {
+    return `Showing ${count}`
+  }
+  return count === 1 ? "1 session" : `${count} sessions`
+}
 
 interface SessionsLayoutProps {
   list: UseSessionsResult
@@ -62,6 +71,18 @@ export function SessionsLayout({
     isPending: isDeletePending,
   } = useDeleteApproval()
   const deletingId = isDeletePending ? (variables ?? null) : null
+  const bulk = useBulkDeleteSelection({
+    noun: "approval",
+    eligibleIds: canDeleteApproval
+      ? sessions
+          .filter((item) => item.statusGroup === "approval_required")
+          .map((item) => item.id)
+      : [],
+    remove: async (id) => {
+      await deleteApproval(id)
+      if (selectedIdRef.current === id) setSelectedId(null)
+    },
+  })
 
   // Always reflects the current selectedId without closing over a stale value.
   const selectedIdRef = useRef(selectedId)
@@ -121,6 +142,11 @@ export function SessionsLayout({
         onLoadMore={list.loadMore}
         onSelect={setSelectedId}
         onDelete={canDeleteApproval ? handleDeleteItem : undefined}
+        renderSelection={
+          bulk.toolbar
+            ? (session) => bulk.rowCheckbox(session.id, `session ${session.id}`)
+            : undefined
+        }
       />
     )
   }
@@ -128,6 +154,7 @@ export function SessionsLayout({
   return (
     <div className="flex size-full flex-col">
       <SessionsHeader
+        selection={bulk.toolbar}
         filters={filters}
         onFiltersChange={onFiltersChange}
         orderBy={orderBy}
@@ -137,10 +164,18 @@ export function SessionsLayout({
         onToggleColumn={onToggleColumn}
         caseId={caseId}
         onClearCaseFilter={onClearCaseFilter}
+        count={
+          sessions.length > 0 ? (
+            <span className="text-xs text-muted-foreground">
+              {sessionCountLabel(sessions.length, list.hasMore)}
+            </span>
+          ) : null
+        }
         viewMenu={viewMenu}
         viewPanel={viewPanel}
         viewActions={viewActions}
       />
+      {bulk.dialog}
       <div className="min-h-0 flex-1">{content}</div>
     </div>
   )

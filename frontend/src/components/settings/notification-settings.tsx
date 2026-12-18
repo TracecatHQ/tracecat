@@ -22,7 +22,7 @@ export function NotificationSettings() {
   return (
     <div className="space-y-6">
       <div className="space-y-1">
-        <h2 className="text-lg font-semibold tracking-tight">Notifications</h2>
+        <h2 className="text-sm font-medium">Notifications</h2>
         <p className="text-sm text-muted-foreground">
           Choose which notifications appear in your inbox. These settings apply
           in every workspace.

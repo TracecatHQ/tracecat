@@ -1,20 +1,16 @@
 "use client"
 
-import { ArrowUpRight, Timer } from "lucide-react"
+import { Timer } from "lucide-react"
 import { useState } from "react"
 import type { CaseDurationDefinitionUpdate } from "@/client"
 import { CaseDurationsTable } from "@/components/cases/case-durations-table"
-import { EntitlementRequiredEmptyState } from "@/components/entitlement-required-empty-state"
+import {
+  CaseSettingsEmptyState,
+  CaseSettingsEntitlementState,
+} from "@/components/cases/case-settings-page"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { AlertNotification } from "@/components/notifications"
-import { Button } from "@/components/ui/button"
-import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from "@/components/ui/empty"
+import { TablePage } from "@/components/page-toolbar"
 import { toast } from "@/components/ui/use-toast"
 import { useEntitlements } from "@/hooks/use-entitlements"
 import { useWorkspaceDetails } from "@/hooks/use-workspace"
@@ -26,6 +22,7 @@ import { useCaseDurationDefinitions } from "@/lib/hooks"
 import { useMutation, useQueryClient } from "@/lib/query"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
+/** Case durations configuration page. */
 export function CaseDurationsView() {
   const workspaceId = useWorkspaceId()
   const { workspace, workspaceLoading, workspaceError } = useWorkspaceDetails()
@@ -137,29 +134,7 @@ export function CaseDurationsView() {
   // This shows immediately after feature flags load (~200ms)
   if (!caseAddonsEnabled) {
     return (
-      <div className="size-full overflow-auto">
-        <div className="container flex h-full max-w-[1000px] items-center justify-center py-8">
-          <EntitlementRequiredEmptyState
-            title="Enterprise only"
-            description="Case durations are only available on enterprise plans."
-          >
-            <Button
-              variant="link"
-              asChild
-              className="text-muted-foreground"
-              size="sm"
-            >
-              <a
-                href="https://tracecat.com"
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                Learn more <ArrowUpRight className="size-4" />
-              </a>
-            </Button>
-          </EntitlementRequiredEmptyState>
-        </div>
-      </div>
+      <CaseSettingsEntitlementState description="Case durations are unavailable on your current plan." />
     )
   }
 
@@ -192,38 +167,26 @@ export function CaseDurationsView() {
 
   if (!caseDurationDefinitions || caseDurationDefinitions.length === 0) {
     return (
-      <div className="size-full overflow-auto">
-        <div className="container flex h-full max-w-[1000px] items-center justify-center py-8">
-          <Empty>
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <Timer className="size-6" />
-              </EmptyMedia>
-              <EmptyTitle>No durations defined yet</EmptyTitle>
-              <EmptyDescription>
-                Add your first duration metric using the button in the header.
-              </EmptyDescription>
-            </EmptyHeader>
-          </Empty>
-        </div>
-      </div>
+      <CaseSettingsEmptyState
+        icon={<Timer className="size-6" />}
+        title="No durations defined yet"
+        description="Durations measure the time between two case events."
+      />
     )
   }
 
   return (
-    <div className="size-full overflow-auto">
-      <div className="flex h-full w-full flex-col space-y-8 p-8">
-        <CaseDurationsTable
-          durations={caseDurationDefinitions}
-          onDeleteDuration={handleDelete}
-          isDeleting={deleteIsPending}
-          onUpdateDuration={async (durationId, payload) => {
-            await handleUpdate({ durationId, payload })
-          }}
-          isUpdating={updateIsPending}
-          updatingDurationId={updatingDurationId}
-        />
-      </div>
-    </div>
+    <TablePage>
+      <CaseDurationsTable
+        durations={caseDurationDefinitions}
+        onDeleteDuration={handleDelete}
+        isDeleting={deleteIsPending}
+        onUpdateDuration={async (durationId, payload) => {
+          await handleUpdate({ durationId, payload })
+        }}
+        isUpdating={updateIsPending}
+        updatingDurationId={updatingDurationId}
+      />
+    </TablePage>
   )
 }

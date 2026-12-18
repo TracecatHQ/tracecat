@@ -376,3 +376,13 @@ class TestCaseTaskCorrelation:
                 workspace_id=mock_role_with_workspace.workspace_id,
                 correlation_id="case-task:x' OR '1'='1",
             )
+
+    async def test_build_query_filters_by_correlation_kind(
+        self, mock_role_with_workspace: Role
+    ) -> None:
+        assert mock_role_with_workspace.workspace_id is not None
+        query = build_query(
+            workspace_id=mock_role_with_workspace.workspace_id,
+            correlation_kind="case-task",
+        )
+        assert "TracecatCorrelationId STARTS_WITH 'case-task:'" in query

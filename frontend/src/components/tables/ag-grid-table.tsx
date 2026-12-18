@@ -22,6 +22,7 @@ import {
   useState,
 } from "react"
 import type { TableRead, TableRowRead } from "@/client"
+import { ListSelectionCheckbox } from "@/components/page-toolbar"
 import { handleGridKeyDown } from "@/components/tables/ag-grid-clipboard"
 import {
   buildEditableColumnDef,
@@ -30,6 +31,7 @@ import {
 import { AgGridColumnHeader } from "@/components/tables/ag-grid-column-header"
 import { AgGridContextMenu } from "@/components/tables/ag-grid-context-menu"
 import { AgGridPagination } from "@/components/tables/ag-grid-pagination"
+import { GRID_ROW_ACTIONS_COLUMN } from "@/components/tables/ag-grid-row-actions"
 import { tracecatTheme } from "@/components/tables/ag-grid-theme"
 import {
   type TableRowQuery,
@@ -55,13 +57,13 @@ const EMPTY_ROWS: TableRowRead[] = []
 const MULTI_ROW_SELECTION: RowSelectionOptions = {
   mode: "multiRow",
   enableClickSelection: false,
-  headerCheckbox: true,
+  headerCheckbox: false,
   checkboxes: true,
 }
 
 const SELECTION_COLUMN_DEF: SelectionColumnDef = {
   cellClass: "ag-selection-col-aligned",
-  headerClass: "ag-selection-col-aligned",
+  cellStyle: { "--ag-selection-padding-left": "17px" },
 }
 
 function getRowId(params: GetRowIdParams<TableRowRead>): string {
@@ -82,6 +84,9 @@ export function AgGridTable({
   const [gridApi, setGridApi] = useState<GridApi | null>(null)
   const { updateRow } = useUpdateRow()
   const { updateSelection } = useTableSelection()
+  const [selectedRowIds, setSelectedRowIds] = useState<ReadonlySet<string>>(
+    new Set()
+  )
   const [savedWidths, setSavedWidths] = useLocalStorage<Record<string, number>>(
     `ag-grid-col-widths:${id}`,
     {}
@@ -202,6 +207,7 @@ export function AgGridTable({
   const handleSelectionChanged = useCallback(
     (event: SelectionChangedEvent) => {
       const selectedRows = event.api.getSelectedRows() as TableRowRead[]
+      setSelectedRowIds(new Set(selectedRows.map((row) => row.id)))
       updateSelection({
         selectedCount: selectedRows.length,
         selectedRowIds: selectedRows.map((r) => r.id),
@@ -239,10 +245,10 @@ export function AgGridTable({
     [setSavedWidths]
   )
 
-  const columnDefs: ColDef[] = useMemo(
-    () =>
-      columns.map(
-        (column): ColDef => ({
+  const columnDefs: ColDef<TableRowRead>[] = useMemo(
+    () => [
+      ...columns.map(
+        (column): ColDef<TableRowRead> => ({
           ...buildEditableColumnDef(column, savedWidths),
           headerComponent: AgGridColumnHeader,
           headerComponentParams: {
@@ -250,6 +256,8 @@ export function AgGridTable({
           },
         })
       ),
+      GRID_ROW_ACTIONS_COLUMN,
+    ],
     [columns, savedWidths]
   )
 
@@ -301,31 +309,49 @@ export function AgGridTable({
   return (
     <div className="flex h-full flex-col pb-2">
       <TableRowSearchBar
+        selectAll={
+          rowData.length > 0 && (
+            <ListSelectionCheckbox
+              aria-label="Select all visible rows"
+              disabled={isPlaceholderData || !gridApi}
+              checked={
+                rowData.every((row) => selectedRowIds.has(row.id)) ||
+                (rowData.some((row) => selectedRowIds.has(row.id))
+                  ? "indeterminate"
+                  : false)
+              }
+              onCheckedChange={(checked) => {
+                if (checked) gridApi?.selectAll()
+                else gridApi?.deselectAll()
+              }}
+            />
+          )
+        }
         searchableColumns={searchableColumns}
         term={search.term}
         onTermChange={(term) => setSearch({ ...search, term })}
         column={resolveSearchColumn(search.column)}
         onColumnChange={(column) => setSearch({ ...search, column })}
         rowCount={totalRows}
+        pagination={
+          <AgGridPagination
+            currentPage={currentPage}
+            hasNextPage={hasNextPage}
+            hasPreviousPage={hasPreviousPage}
+            pageSize={pageSize}
+            totalEstimate={totalRows}
+            startItem={startItem}
+            endItem={endItem}
+            onNextPage={goToNextPage}
+            onPreviousPage={goToPreviousPage}
+            onFirstPage={goToFirstPage}
+            onPageSizeChange={handlePageSizeChange}
+            // The placeholder rows' cursors belong to the previous request.
+            isLoading={isLoading || isPlaceholderData}
+          />
+        }
       />
       <div className="min-h-0 flex-1">{gridContent}</div>
-      <div className="pt-2">
-        <AgGridPagination
-          currentPage={currentPage}
-          hasNextPage={hasNextPage}
-          hasPreviousPage={hasPreviousPage}
-          pageSize={pageSize}
-          totalEstimate={totalRows}
-          startItem={startItem}
-          endItem={endItem}
-          onNextPage={goToNextPage}
-          onPreviousPage={goToPreviousPage}
-          onFirstPage={goToFirstPage}
-          onPageSizeChange={handlePageSizeChange}
-          // The placeholder rows' cursors belong to the previous request.
-          isLoading={isLoading || isPlaceholderData}
-        />
-      </div>
     </div>
   )
 }

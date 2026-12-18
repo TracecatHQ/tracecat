@@ -188,6 +188,23 @@ describe("SessionsTable status", () => {
     expect(screen.getByLabelText("Completed")).toBeInTheDocument()
     expect(screen.queryByRole("button", { expanded: true })).toBeNull()
   })
+
+  it("aligns the title header with the first status cell", () => {
+    mockPreview = false
+    renderRows([sessionItem("aligned", null)])
+
+    const header = screen.getByText("Title")
+    const headerGrid = header.parentElement
+    const status = screen.getByLabelText("Completed")
+    const row = status.closest('[role="button"]')
+
+    expect(headerGrid?.firstElementChild).toBe(header)
+    expect(header).toHaveClass("pl-1.5")
+    expect(headerGrid).toHaveClass("pr-4")
+    expect(row?.firstElementChild).toContainElement(status)
+    expect(row).toHaveClass("pr-4")
+    expect(row?.getAttribute("style")).toBe(headerGrid?.getAttribute("style"))
+  })
 })
 
 describe("SessionsTable source", () => {

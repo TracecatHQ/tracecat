@@ -1,16 +1,26 @@
 "use client"
 
-import { BracketsIcon, ChevronRight } from "lucide-react"
+import { BracketsIcon, ChevronRight, Layers2Icon } from "lucide-react"
 import { useMemo, useState } from "react"
 import { stringify } from "yaml"
 import type { VariableReadMinimal } from "@/client"
 import {
-  CatalogHeader,
-  type CatalogHeaderSelectFilter,
-} from "@/components/catalog/catalog-header"
+  CaseAddFilterMenu,
+  type CaseFilterProperty,
+  CaseMultiFilterChip,
+} from "@/components/cases/case-filter-chips"
+import { FilterResetButton } from "@/components/dashboard/list-controls"
+import {
+  createEmptyMultiFilter,
+  isMultiFilterActive,
+  type MultiFilterState,
+  matchesMultiFilter,
+} from "@/components/filters/multi-filter"
+import { ListHeaderSearch } from "@/components/list-header-search"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { ManagedResourceStatus } from "@/components/managed/managed-resource-status"
 import { AlertNotification } from "@/components/notifications"
+import { PageFilterBar, PageToolbar } from "@/components/page-toolbar"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -63,13 +73,16 @@ function stringifyVariableValue(value: unknown): string {
   }
 }
 
+/** Workspace variables grouped by name, with their environments. */
 export function WorkspaceVariablesInventory() {
   const workspaceId = useWorkspaceId()
   const { variables, variablesIsLoading, variablesError } =
     useWorkspaceVariables(workspaceId)
   const { isManaged } = useManagedResources(workspaceId)
   const [searchQuery, setSearchQuery] = useState("")
-  const [environmentFilter, setEnvironmentFilter] = useState("all")
+  const [environmentFilter, setEnvironmentFilter] = useState<
+    MultiFilterState<string>
+  >(createEmptyMultiFilter)
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>(
     {}
   )
@@ -77,8 +90,8 @@ export function WorkspaceVariablesInventory() {
     useState<VariableReadMinimal | null>(null)
 
   const allVariables = variables ?? []
-  const hasActiveFilters =
-    searchQuery.trim().length > 0 || environmentFilter !== "all"
+  const hasFilterChips = isMultiFilterActive(environmentFilter)
+  const hasActiveFilters = searchQuery.trim().length > 0 || hasFilterChips
 
   const availableEnvironments = useMemo(
     () =>
@@ -100,32 +113,31 @@ export function WorkspaceVariablesInventory() {
         const matchesSearch =
           normalizedSearch.length === 0 ||
           variable.name.toLowerCase().includes(normalizedSearch)
-        const matchesEnvironment =
-          environmentFilter === "all"
-            ? true
-            : normalizeVariableEnvironment(variable.environment) ===
-              environmentFilter
+        const matchesEnvironment = matchesMultiFilter(
+          normalizeVariableEnvironment(variable.environment),
+          environmentFilter
+        )
 
         return matchesSearch && matchesEnvironment
       })
     )
   }, [allVariables, environmentFilter, searchQuery])
 
-  const selectFilters: CatalogHeaderSelectFilter[] = [
+  const environmentOptions = availableEnvironments.map((environment) => ({
+    value: environment,
+    label: environment,
+  }))
+
+  const variableFilterProperties: CaseFilterProperty[] = [
     {
+      kind: "multi",
       key: "environment",
-      value: environmentFilter,
-      onValueChange: setEnvironmentFilter,
-      placeholder: "Environment",
-      allValue: "all",
-      widthClassName: "w-[190px]",
-      options: [
-        { value: "all", label: "All environments" },
-        ...availableEnvironments.map((environment) => ({
-          value: environment,
-          label: environment,
-        })),
-      ],
+      label: "Environment",
+      icon: <Layers2Icon className="size-3.5 text-muted-foreground" />,
+      options: environmentOptions,
+      value: environmentFilter.values,
+      onChange: (values) =>
+        setEnvironmentFilter((prev) => ({ ...prev, values })),
     },
   ]
 
@@ -152,14 +164,58 @@ export function WorkspaceVariablesInventory() {
         setSelectedVariable={setSelectedVariable}
       >
         <div className="flex h-full min-h-0 flex-col">
-          <CatalogHeader
-            searchQuery={searchQuery}
-            onSearchChange={setSearchQuery}
-            searchPlaceholder="Search variables..."
-            selectFilters={selectFilters}
-            displayCount={filteredGroups.length}
-            countLabel="variables"
-          />
+          <PageToolbar
+            actions={
+              <span className="text-xs text-muted-foreground">
+                {filteredGroups.length} variables
+              </span>
+            }
+          >
+            <ListHeaderSearch
+              placeholder="Search variables..."
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+            />
+          </PageToolbar>
+          <PageFilterBar
+            className="flex-nowrap items-start"
+            trailing={
+              hasActiveFilters ? (
+                <FilterResetButton
+                  onReset={() => {
+                    setSearchQuery("")
+                    setEnvironmentFilter(createEmptyMultiFilter())
+                  }}
+                />
+              ) : undefined
+            }
+          >
+            <fieldset className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+              <legend className="sr-only">Variable filters</legend>
+              {isMultiFilterActive(environmentFilter) ? (
+                <CaseMultiFilterChip
+                  label="Environment"
+                  noun="environment"
+                  icon={
+                    <Layers2Icon className="size-3.5 text-muted-foreground" />
+                  }
+                  options={environmentOptions}
+                  value={environmentFilter.values}
+                  onChange={(values) =>
+                    setEnvironmentFilter((prev) => ({ ...prev, values }))
+                  }
+                  mode={environmentFilter.mode}
+                  onModeChange={(mode) =>
+                    setEnvironmentFilter((prev) => ({ ...prev, mode }))
+                  }
+                />
+              ) : null}
+              <CaseAddFilterMenu
+                properties={variableFilterProperties}
+                showLabel={!hasFilterChips}
+              />
+            </fieldset>
+          </PageFilterBar>
 
           <div className="min-h-0 flex-1 overflow-auto">
             {filteredGroups.length === 0 ? (
@@ -200,7 +256,7 @@ export function WorkspaceVariablesInventory() {
                         }
                       >
                         <div className="border-b border-border/50">
-                          <div className="flex items-center gap-2 px-3 py-1.5 transition-colors hover:bg-muted/50">
+                          <div className="flex items-center gap-2 px-3 py-1.5 pr-4 transition-colors hover:bg-muted/50">
                             <CollapsibleTrigger asChild>
                               <button
                                 type="button"
@@ -217,7 +273,9 @@ export function WorkspaceVariablesInventory() {
                                     <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
                                       <span>
                                         {group.environments.length}{" "}
-                                        environment(s)
+                                        {group.environments.length === 1
+                                          ? "environment"
+                                          : "environments"}
                                       </span>
                                     </div>
                                   </ItemContent>
@@ -231,7 +289,7 @@ export function WorkspaceVariablesInventory() {
                               {group.items.map((variable) => (
                                 <div
                                   key={variable.id}
-                                  className="px-3 py-1.5 pl-12"
+                                  className="px-3 py-1.5 pl-12 pr-4"
                                 >
                                   <Item
                                     variant="default"

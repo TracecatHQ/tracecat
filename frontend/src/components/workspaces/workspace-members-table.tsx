@@ -1,14 +1,23 @@
 "use client"
 
 import { DotsHorizontalIcon } from "@radix-ui/react-icons"
-import { useState } from "react"
+import { UserIcon, UsersIcon } from "lucide-react"
+import { useMemo, useState } from "react"
 import type { WorkspaceMember, WorkspaceRead } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
+import { ListCount } from "@/components/dashboard/list-controls"
+import { ListEmptyState } from "@/components/list-empty-state"
+import { ListHeaderSearch } from "@/components/list-header-search"
+import { CenteredSpinner } from "@/components/loading/spinner"
+import { AlertNotification } from "@/components/notifications"
 import {
-  DataTable,
-  DataTableColumnHeader,
-  type DataTableToolbarProps,
-} from "@/components/data-table"
+  RbacBadge,
+  RbacDetailRow,
+  RbacListContainer,
+  RbacListItem,
+  RbacStatusBadge,
+} from "@/components/organization/rbac-list-item"
+import { PageToolbar } from "@/components/page-toolbar"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -21,12 +30,8 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+import { DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { RowMenu, RowMenuContent, RowMenuItem } from "@/components/ui/row-menu"
 import { toast } from "@/components/ui/use-toast"
 import {
   useWorkspaceMembers,
@@ -34,6 +39,11 @@ import {
 } from "@/hooks/use-workspace"
 import { getApiErrorDetail } from "@/lib/errors"
 
+function memberName(member: WorkspaceMember): string {
+  return [member.first_name, member.last_name].filter(Boolean).join(" ")
+}
+
+/** Workspace members as a searchable list in the access list layout. */
 export function WorkspaceMembersTable({
   workspace,
 }: {
@@ -41,10 +51,142 @@ export function WorkspaceMembersTable({
 }) {
   const canRemoveMembers = useScopeCheck("workspace:member:remove")
   const [selectedUser, setSelectedUser] = useState<WorkspaceMember | null>(null)
+  const [searchQuery, setSearchQuery] = useState("")
+  const [expandedMember, setExpandedMember] = useState<string | null>(null)
   const { removeMember } = useWorkspaceMutations()
   const { members, membersLoading, membersError } = useWorkspaceMembers(
     workspace.id
   )
+
+  const isFiltered = searchQuery.trim().length > 0
+  const visibleMembers = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase()
+    return (members ?? [])
+      .filter((member) => {
+        return (
+          !query ||
+          `${member.email} ${memberName(member)}`.toLowerCase().includes(query)
+        )
+      })
+      .sort((a, b) => a.email.localeCompare(b.email))
+  }, [members, searchQuery])
+
+  function renderRows() {
+    if (membersLoading) {
+      return (
+        <div className="flex min-h-64 flex-1 items-center justify-center">
+          <CenteredSpinner />
+        </div>
+      )
+    }
+    if (membersError) {
+      return (
+        <div className="p-3">
+          <AlertNotification
+            level="error"
+            message={`Error loading members: ${membersError.message}`}
+          />
+        </div>
+      )
+    }
+    if (visibleMembers.length === 0) {
+      return (
+        <ListEmptyState
+          icon={UsersIcon}
+          title={isFiltered ? "No members found" : "No members yet"}
+          description={
+            isFiltered
+              ? "No members found matching your criteria."
+              : "Add a member to give them access to this workspace."
+          }
+        />
+      )
+    }
+    return (
+      <RbacListContainer>
+        {visibleMembers.map((member) => (
+          <RbacListItem
+            key={member.user_id}
+            icon={<UserIcon className="size-4" />}
+            title={member.email}
+            badges={
+              <>
+                {memberName(member) ? (
+                  <span className="truncate text-xs text-muted-foreground">
+                    {memberName(member)}
+                  </span>
+                ) : null}
+                <RbacBadge className="capitalize">{member.role_name}</RbacBadge>
+                {member.via_group ? (
+                  <RbacBadge variant="preset">Via group</RbacBadge>
+                ) : null}
+                {typeof member.mfa_enabled === "boolean" ? (
+                  <RbacStatusBadge
+                    label={member.mfa_enabled ? "MFA" : "No MFA"}
+                    tone={member.mfa_enabled ? "positive" : "muted"}
+                  />
+                ) : null}
+              </>
+            }
+            isExpanded={expandedMember === member.user_id}
+            onExpandedChange={(expanded) =>
+              setExpandedMember(expanded ? member.user_id : null)
+            }
+            actions={
+              <RowMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    className="size-7 p-0 opacity-0 transition-opacity group-hover:opacity-100 data-[state=open]:opacity-100"
+                  >
+                    <span className="sr-only">Open menu</span>
+                    <DotsHorizontalIcon className="size-4" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <RowMenuContent align="end">
+                  <RowMenuItem
+                    onClick={() =>
+                      navigator.clipboard.writeText(member.user_id)
+                    }
+                  >
+                    Copy user ID
+                  </RowMenuItem>
+                  {canRemoveMembers && (
+                    <AlertDialogTrigger asChild>
+                      <RowMenuItem
+                        className="text-rose-500 focus:text-rose-600"
+                        onClick={() => setSelectedUser(member)}
+                      >
+                        Remove from workspace
+                      </RowMenuItem>
+                    </AlertDialogTrigger>
+                  )}
+                </RowMenuContent>
+              </RowMenu>
+            }
+          >
+            <div className="space-y-2">
+              <RbacDetailRow label="Email">{member.email}</RbacDetailRow>
+              <RbacDetailRow label="Name">
+                {memberName(member) || "Not set"}
+              </RbacDetailRow>
+              <RbacDetailRow label="Role">
+                <span className="capitalize">{member.role_name}</span>
+              </RbacDetailRow>
+              <RbacDetailRow label="Access">
+                {member.via_group ? "Granted through a group" : "Direct"}
+              </RbacDetailRow>
+              {typeof member.mfa_enabled === "boolean" ? (
+                <RbacDetailRow label="MFA">
+                  {member.mfa_enabled ? "Security key enrolled" : "Not set up"}
+                </RbacDetailRow>
+              ) : null}
+            </div>
+          </RbacListItem>
+        ))}
+      </RbacListContainer>
+    )
+  }
 
   return (
     <AlertDialog
@@ -54,128 +196,21 @@ export function WorkspaceMembersTable({
         }
       }}
     >
-      <DataTable
-        data={members}
-        isLoading={membersLoading}
-        error={membersError}
-        columns={[
-          {
-            accessorKey: "email",
-            header: ({ column }) => (
-              <DataTableColumnHeader
-                className="text-xs"
-                column={column}
-                title="Email"
-              />
-            ),
-            cell: ({ row }) => (
-              <div className="text-xs">
-                {row.getValue<WorkspaceMember["email"]>("email")}
-              </div>
-            ),
-            enableSorting: true,
-            enableHiding: false,
-          },
-          {
-            accessorKey: "first_name",
-            header: ({ column }) => (
-              <DataTableColumnHeader
-                className="text-xs"
-                column={column}
-                title="First name"
-              />
-            ),
-            cell: ({ row }) => (
-              <div className="text-xs">
-                {row.getValue<WorkspaceMember["first_name"]>("first_name") ||
-                  "-"}
-              </div>
-            ),
-            enableSorting: true,
-            enableHiding: false,
-          },
-          {
-            accessorKey: "last_name",
-            header: ({ column }) => (
-              <DataTableColumnHeader
-                className="text-xs"
-                column={column}
-                title="Last name"
-              />
-            ),
-            cell: ({ row }) => (
-              <div className="text-xs">
-                {row.getValue<WorkspaceMember["last_name"]>("last_name") || "-"}
-              </div>
-            ),
-            enableSorting: true,
-            enableHiding: false,
-          },
-          {
-            accessorKey: "role_name",
-            header: ({ column }) => (
-              <DataTableColumnHeader
-                className="text-xs"
-                column={column}
-                title="Role"
-              />
-            ),
-            cell: ({ row }) => (
-              <div className="flex items-center gap-2 text-xs">
-                <span className="capitalize">
-                  {row.getValue<string>("role_name")}
-                </span>
-                {row.original.via_group && (
-                  <span className="text-muted-foreground">via group</span>
-                )}
-              </div>
-            ),
-            enableSorting: true,
-            enableHiding: false,
-          },
-
-          {
-            id: "actions",
-            enableHiding: false,
-            cell: ({ row }) => {
-              return (
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button variant="ghost" className="size-8 p-0">
-                      <span className="sr-only">Open menu</span>
-                      <DotsHorizontalIcon className="size-4" />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent>
-                    <DropdownMenuItem
-                      onClick={() =>
-                        navigator.clipboard.writeText(row.original.user_id)
-                      }
-                    >
-                      Copy user ID
-                    </DropdownMenuItem>
-
-                    {canRemoveMembers && (
-                      <AlertDialogTrigger asChild>
-                        <DropdownMenuItem
-                          className="text-rose-500 focus:text-rose-600"
-                          onClick={() => {
-                            setSelectedUser(row.original)
-                            console.debug("Selected user", row.original)
-                          }}
-                        >
-                          Remove from workspace
-                        </DropdownMenuItem>
-                      </AlertDialogTrigger>
-                    )}
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              )
-            },
-          },
-        ]}
-        toolbarProps={defaultToolbarProps}
-      />
+      <PageToolbar
+        actions={
+          <ListCount
+            count={visibleMembers.length}
+            label={visibleMembers.length === 1 ? "member" : "members"}
+          />
+        }
+      >
+        <ListHeaderSearch
+          placeholder="Search members..."
+          value={searchQuery}
+          onChange={(event) => setSearchQuery(event.target.value)}
+        />
+      </PageToolbar>
+      {renderRows()}
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>Remove user</AlertDialogTitle>
@@ -214,11 +249,4 @@ export function WorkspaceMembersTable({
       </AlertDialogContent>
     </AlertDialog>
   )
-}
-
-const defaultToolbarProps: DataTableToolbarProps<WorkspaceMember> = {
-  filterProps: {
-    placeholder: "Filter users by email...",
-    column: "email",
-  },
 }

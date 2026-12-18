@@ -494,12 +494,9 @@ describe("GitSyncConnectionPanel remote line", () => {
   it.each([
     [
       ["org:vcs:update"],
-      "Set up GitHub, GitLab or Bitbucket once in Organization › Git providers. Every workspace can then connect a repository.",
+      "Set up a Git provider for your organization to connect a repository.",
     ],
-    [
-      [],
-      "Ask an org admin to set one up in Organization › Git providers. You can connect a repository here once they have.",
-    ],
+    [[], "Ask an organization admin to set up a Git provider."],
   ])("blocks the flow when the org has no provider", (scopes, body) => {
     render(
       <GitSyncConnectionPanel
@@ -510,9 +507,7 @@ describe("GitSyncConnectionPanel remote line", () => {
       />
     )
 
-    expect(
-      screen.getByText("Your organization hasn't set up a Git provider")
-    ).toBeInTheDocument()
+    expect(screen.getByText("No Git provider set up")).toBeInTheDocument()
     expect(screen.getByText(body)).toBeInTheDocument()
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument()
     const link = screen.queryByRole("link", { name: /Set up a Git provider/ })
@@ -804,9 +799,7 @@ describe("GitSyncView connection", () => {
     expect(screen.getByText("No repository connected")).toBeInTheDocument()
     expect(screen.getByTestId("sync-operation-status")).toBeInTheDocument()
     expect(
-      screen.getByText(
-        "Ask a workspace admin to connect one. Once it's connected, you can push and pull here."
-      )
+      screen.getByText("Ask a workspace admin to connect one.")
     ).toBeInTheDocument()
     expect(useGitHubAppRepositories).not.toHaveBeenCalled()
   })
