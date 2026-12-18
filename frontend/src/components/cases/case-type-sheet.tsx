@@ -37,16 +37,16 @@ import { CenteredSpinner } from "@/components/loading/spinner"
 import { AlertNotification } from "@/components/notifications"
 import { Button } from "@/components/ui/button"
 import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
+import {
   HoverCard,
   HoverCardContent,
   HoverCardTrigger,
 } from "@/components/ui/hover-card"
-import {
-  Sheet,
-  SheetContent,
-  SheetHeader,
-  SheetTitle,
-} from "@/components/ui/sheet"
 import { type ToggleTabOption, ToggleTabs } from "@/components/ui/toggle-tabs"
 import { toast } from "@/components/ui/use-toast"
 import {
@@ -111,7 +111,7 @@ interface CaseTypeSheetProps {
   duplicateRef?: string
 }
 
-/** Let Escape dismiss an open autocomplete instead of closing the sheet. */
+/** Let Escape dismiss an open autocomplete instead of closing the dialog. */
 function closeEditorCompletion(event: KeyboardEvent) {
   const editor =
     event.target instanceof Element ? event.target.closest(".cm-editor") : null
@@ -134,7 +134,7 @@ function sheetCopy(editRef?: string, duplicateRef?: string) {
 }
 
 /**
- * Side panel that creates a case type from YAML, edits one when `editRef` is
+ * Dialog that creates a case type from YAML, edits one when `editRef` is
  * set, or starts a new one from a copy when `duplicateRef` is set.
  */
 export function CaseTypeSheet({
@@ -145,16 +145,18 @@ export function CaseTypeSheet({
 }: CaseTypeSheetProps) {
   const copy = sheetCopy(editRef, duplicateRef)
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent
-        side="right"
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent
+        size="xl"
         aria-describedby={undefined}
         onEscapeKeyDown={closeEditorCompletion}
-        className="flex w-full flex-col gap-0 p-0 sm:max-w-2xl"
+        className="sm:max-w-4xl"
       >
-        <SheetHeader className="border-b px-4 py-3 pr-12 text-left">
-          <SheetTitle className="text-base">{copy.title}</SheetTitle>
-        </SheetHeader>
+        <DialogHeader>
+          <DialogTitle>{copy.title}</DialogTitle>
+        </DialogHeader>
+        {/* The form and the YAML editor scroll themselves and pin their own
+            status bar, so they take the place of DialogBody and DialogFooter. */}
         {open && (
           <CaseTypeLoader
             editRef={editRef}
@@ -162,8 +164,8 @@ export function CaseTypeSheet({
             onDone={() => onOpenChange(false)}
           />
         )}
-      </SheetContent>
-    </Sheet>
+      </DialogContent>
+    </Dialog>
   )
 }
 

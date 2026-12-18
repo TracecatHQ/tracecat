@@ -784,6 +784,13 @@ export function useGenerateWebhookApiKey(
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["workflow", workflowId] })
+      // The Triggers page reads the key from the webhook and trigger queries.
+      queryClient.invalidateQueries({
+        queryKey: webhookQueryKey(workspaceId, workflowId),
+      })
+      queryClient.invalidateQueries({
+        queryKey: triggersQueryKey(workspaceId),
+      })
     },
     onError: (error) => {
       console.error("Failed to generate webhook API key:", error)
@@ -809,6 +816,13 @@ export function useRevokeWebhookApiKey(
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["workflow", workflowId] })
+      // The Triggers page reads the key from the webhook and trigger queries.
+      queryClient.invalidateQueries({
+        queryKey: webhookQueryKey(workspaceId, workflowId),
+      })
+      queryClient.invalidateQueries({
+        queryKey: triggersQueryKey(workspaceId),
+      })
       toast({
         title: "API key revoked",
         description: "Webhook API key revoked successfully.",
@@ -839,6 +853,13 @@ export function useDeleteWebhookApiKey(
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["workflow", workflowId] })
+      // The Triggers page reads the key from the webhook and trigger queries.
+      queryClient.invalidateQueries({
+        queryKey: webhookQueryKey(workspaceId, workflowId),
+      })
+      queryClient.invalidateQueries({
+        queryKey: triggersQueryKey(workspaceId),
+      })
       toast({
         title: "API key deleted",
         description: "Webhook API key removed successfully.",

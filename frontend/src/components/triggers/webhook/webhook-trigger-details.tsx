@@ -1,16 +1,22 @@
 "use client"
 
+import { PencilIcon } from "lucide-react"
 import Link from "next/link"
+import { useState } from "react"
 import type { TriggerRead } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
+import { WebhookSettingsDialog } from "@/components/builder/panel/trigger-panel"
 import { CopyableValue } from "@/components/triggers/object-storage/copyable-value"
 import { describeTriggerError } from "@/components/triggers/trigger-errors"
 import type { TriggerKindDetailsProps } from "@/components/triggers/trigger-kind-types"
 import { useHasScopes } from "@/components/triggers/trigger-target-scopes"
+import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
 import { toast } from "@/components/ui/use-toast"
 import { useEntitlements } from "@/hooks/use-entitlements"
+import { useManagedResources } from "@/hooks/use-managed-resources"
 import { useTriggerMutations } from "@/hooks/use-triggers"
+import { useWebhook } from "@/lib/hooks"
 import { workflowUuidToShortId } from "@/lib/workflow-ids"
 
 /**
@@ -66,10 +72,23 @@ export function WebhookTriggerDetails({
   workspaceId,
   trigger,
 }: TriggerKindDetailsProps) {
+  const hasScopes = useHasScopes()
+  const [editOpen, setEditOpen] = useState(false)
+  const { isManaged } = useManagedResources(workspaceId)
+  const workflowId =
+    trigger.config.kind === "webhook" ? trigger.config.workflow_id : ""
+  // The dialog edits the workflow's webhook row, fetched once it opens.
+  const { data: webhook } = useWebhook(workspaceId, workflowId, {
+    enabled: editOpen,
+  })
   if (trigger.config.kind !== "webhook") {
     return null
   }
   const config = trigger.config
+  const canEdit = hasScopes(["workflow:update"]) === true
+  // A managed workflow's webhook settings come from its package; only the
+  // on/off switch stays editable, as in the workflow's Webhook panel.
+  const readOnly = isManaged("workflow", config.workflow_id)
   const ownWorkflow = workflowUuidToShortId(config.workflow_id)
   const binding = trigger.bindings.find(
     (each) => workflowUuidToShortId(each.target_id) === ownWorkflow
@@ -109,14 +128,30 @@ export function WebhookTriggerDetails({
         <dd className="font-mono">{config.webhook_id}</dd>
       </dl>
       <WebhookWaitMode workspaceId={workspaceId} trigger={trigger} />
+      {canEdit ? (
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-7"
+          onClick={() => setEditOpen(true)}
+        >
+          <PencilIcon className="mr-1 size-3.5" />
+          {readOnly ? "View settings" : "Edit settings"}
+        </Button>
+      ) : null}
+      {webhook ? (
+        <WebhookSettingsDialog
+          open={editOpen}
+          onOpenChange={setEditOpen}
+          workflowTitle={binding?.target_name ?? trigger.name}
+          workflowId={config.workflow_id}
+          webhook={webhook}
+          readOnly={readOnly}
+        />
+      ) : null}
       <p className="text-xs text-muted-foreground">
-        This is the workflow&apos;s webhook: turning it on or off here and on
-        the workflow&apos;s Webhook panel is the same change. Edit its methods,
-        allowlist and API key on the{" "}
-        <Link href={workflowHref} className="underline">
-          workflow page
-        </Link>
-        .
+        This is the workflow&apos;s webhook: changes here and on the
+        workflow&apos;s Webhook panel are the same change.
       </p>
     </div>
   )
