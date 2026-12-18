@@ -26,8 +26,8 @@ MAX_TABLE_ROWS = 20
 MAX_TABLE_COLUMNS = 20
 MAX_CELL_LENGTH = 200
 MAX_VALUE_LENGTH = 1000
-MAX_RENDERED_TITLE_LENGTH = 500
-MAX_RENDERED_DESCRIPTION_LENGTH = 20_000
+MAX_RENDERED_TITLE_LENGTH = 255
+MAX_RENDERED_DESCRIPTION_LENGTH = 1000
 
 _BLOCK = re.compile(r"\$\{\{(.*?)\}\}", re.DOTALL)
 _REFERENCE = re.compile(r"\A\s*case\.(fields|tables)\.([A-Za-z_][A-Za-z0-9_]*)\s*\Z")
@@ -226,15 +226,6 @@ def upgrade() -> None:
     conn = op.get_bind()
     # Enforce the cutover at the write boundary, including old pods during rollout.
     op.execute("SET LOCAL lock_timeout = '10s'")
-    op.alter_column(
-        "case_task", "title", existing_type=sa.String(255), type_=sa.String(500)
-    )
-    op.alter_column(
-        "case_task",
-        "description",
-        existing_type=sa.String(1000),
-        type_=sa.String(20_000),
-    )
     op.execute('LOCK TABLE "case", case_task IN SHARE ROW EXCLUSIVE MODE')
     last_id = 0
     while (
