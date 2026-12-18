@@ -235,14 +235,7 @@ def upgrade() -> None:
         existing_type=sa.String(1000),
         type_=sa.String(20_000),
     )
-    op.execute(
-        'ALTER TABLE "case" ADD CONSTRAINT ck_case_retired_type_pin '
-        "CHECK (case_type_version_id IS NULL) NOT VALID"
-    )
-    op.execute(
-        "ALTER TABLE case_task ADD CONSTRAINT ck_case_task_retired_type_position "
-        "CHECK (position IS NULL) NOT VALID"
-    )
+    op.execute('LOCK TABLE "case", case_task IN SHARE ROW EXCLUSIVE MODE')
     last_id = 0
     while (
         cases := conn.execute(
@@ -319,10 +312,6 @@ def upgrade() -> None:
             )
     op.execute(
         'UPDATE "case" SET case_type_version_id = NULL WHERE case_type_version_id IS NOT NULL'
-    )
-    op.execute('ALTER TABLE "case" VALIDATE CONSTRAINT ck_case_retired_type_pin')
-    op.execute(
-        "ALTER TABLE case_task VALIDATE CONSTRAINT ck_case_task_retired_type_position"
     )
 
 
