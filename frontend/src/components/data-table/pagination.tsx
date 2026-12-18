@@ -24,7 +24,11 @@ export interface ServerSidePaginationProps {
   isLoading?: boolean
 }
 
+/** Nouns used for item counts in a data table. */
+export type DataTableItemLabel = string | { singular: string; plural: string }
+
 interface DataTablePaginationProps<TData> {
+  itemLabel?: DataTableItemLabel
   table: Table<TData>
   showSelectedRows?: boolean
   serverSide?: ServerSidePaginationProps
@@ -34,8 +38,11 @@ interface DataTablePaginationProps<TData> {
 
 const PAGE_SIZE_OPTIONS: readonly number[] = [10, 20, 50, 75, 100]
 
-function rowLabel(count: number): string {
-  return count === 1 ? "row" : "rows"
+function countLabel(itemLabel: DataTableItemLabel, count: number): string {
+  if (typeof itemLabel === "string") {
+    return count === 1 ? itemLabel : `${itemLabel}s`
+  }
+  return count === 1 ? itemLabel.singular : itemLabel.plural
 }
 
 /**
@@ -47,16 +54,20 @@ export function DataTablePageControls<TData>({
   showSelectedRows,
   serverSide,
   paginate = true,
+  itemLabel = "row",
 }: DataTablePaginationProps<TData>) {
   const filteredCount = table.getFilteredRowModel().rows.length
   let count = (
-    <ListCount count={filteredCount} label={rowLabel(filteredCount)} />
+    <ListCount
+      count={filteredCount}
+      label={countLabel(itemLabel, filteredCount)}
+    />
   )
   if (showSelectedRows) {
     count = (
       <span className="whitespace-nowrap text-xs text-muted-foreground">
         {table.getFilteredSelectedRowModel().rows.length} of {filteredCount}{" "}
-        selected
+        {countLabel(itemLabel, filteredCount)} selected
       </span>
     )
   } else if (
@@ -67,14 +78,15 @@ export function DataTablePageControls<TData>({
     count = (
       <span className="whitespace-nowrap text-xs text-muted-foreground">
         {serverSide.startItem}-{serverSide.endItem} of{" "}
-        {serverSide.totalEstimate}
+        {serverSide.totalEstimate}{" "}
+        {countLabel(itemLabel, serverSide.totalEstimate)}
       </span>
     )
   } else if (serverSide?.totalEstimate) {
     count = (
       <ListCount
         count={serverSide.totalEstimate}
-        label={rowLabel(serverSide.totalEstimate)}
+        label={countLabel(itemLabel, serverSide.totalEstimate)}
       />
     )
   }

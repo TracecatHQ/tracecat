@@ -22,6 +22,7 @@ interface CaseTypesTableProps {
 }
 
 const defaultToolbarProps: DataTableToolbarProps<CaseTypeReadMinimal> = {
+  itemLabel: "case type",
   filterProps: {
     placeholder: "Search case types...",
     column: "name",

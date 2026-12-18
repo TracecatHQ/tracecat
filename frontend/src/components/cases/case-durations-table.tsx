@@ -79,6 +79,8 @@ const SELECTION_LABELS: Record<CaseDurationAnchorSelection, string> = {
 }
 
 const defaultToolbarProps: DataTableToolbarProps<CaseDurationDefinitionRead> = {
+  itemLabel: "duration",
+  paginate: false,
   filterProps: {
     placeholder: "Search durations...",
     column: "name",

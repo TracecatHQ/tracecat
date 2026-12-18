@@ -119,6 +119,7 @@ it("lists only user-created secrets with the custom scope", () => {
 
   expect(screen.getByPlaceholderText("Search secrets...")).toBeInTheDocument()
   expect(screen.getByText("1 secret")).toBeInTheDocument()
+  expect(screen.getByText("1 environment")).toBeInTheDocument()
   expect(screen.getByText("internal_api")).toBeInTheDocument()
   // Built-in credentials, connected or not, live under Integrations.
   expect(screen.queryByText("slack")).not.toBeInTheDocument()

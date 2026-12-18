@@ -808,6 +808,7 @@ function EditDefinitionDialog({
 }
 
 const defaultToolbarProps: DataTableToolbarProps<CaseDropdownDefinitionRead> = {
+  itemLabel: "dropdown",
   filterProps: {
     placeholder: "Search dropdowns...",
     column: "name",

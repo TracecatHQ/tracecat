@@ -174,11 +174,10 @@ export function OrgSettingsScim() {
           setRemovals([])
         }}
       />
-      {!connectionError && (
+      {!connectionError && connection && (
         <OrgSettingsScimMappings
-          connected={Boolean(connection)}
-          status={connection?.status}
-          revoked={Boolean(connection?.revoked_at)}
+          status={connection.status}
+          revoked={Boolean(connection.revoked_at)}
           drafts={drafts}
           removals={removals}
           reviewIsPending={reviewIsPending}

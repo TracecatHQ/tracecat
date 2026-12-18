@@ -11,6 +11,7 @@ import {
 } from "@/components/cases/case-filter-chips"
 import { DataTableViewOptions } from "@/components/data-table"
 import {
+  type DataTableItemLabel,
   DataTableLimitSelect,
   DataTablePageControls,
   type ServerSidePaginationProps,
@@ -39,7 +40,9 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 
+/** Controls and item labels for a data table toolbar. */
 export interface DataTableToolbarProps<TData> {
+  itemLabel?: DataTableItemLabel
   filterProps?: DataTableToolbarFilterProps
   fields?: DataTableToolbarField[]
   onDeleteRows?: (selectedRows: Row<TData>[]) => Promise<void> | void
@@ -87,6 +90,7 @@ export function DataTableToolbar<TData>({
   actions,
   selectAllLabel,
   paginate = true,
+  itemLabel,
   showSelectedRows,
   serverSidePagination,
 }: InternalDataTableToolbarProps<TData>) {
@@ -150,6 +154,7 @@ export function DataTableToolbar<TData>({
               showSelectedRows={showSelectedRows}
               serverSide={serverSidePagination}
               paginate={paginate}
+              itemLabel={itemLabel}
             />
             {paginate ? (
               <DataTableLimitSelect

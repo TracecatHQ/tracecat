@@ -96,6 +96,7 @@ export function AdminOrganizationsTable({
       },
       actions,
       paginate: false,
+      itemLabel: "organization",
     }),
     [actions]
   )

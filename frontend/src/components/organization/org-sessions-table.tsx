@@ -243,6 +243,7 @@ export function OrgSessionsTable() {
 }
 
 const defaultToolbarProps: DataTableToolbarProps<SessionRead> = {
+  itemLabel: "session",
   filterProps: {
     placeholder: "Search sessions...",
     column: "user_email",

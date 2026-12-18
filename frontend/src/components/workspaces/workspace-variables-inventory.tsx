@@ -273,7 +273,9 @@ export function WorkspaceVariablesInventory() {
                                     <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
                                       <span>
                                         {group.environments.length}{" "}
-                                        environment(s)
+                                        {group.environments.length === 1
+                                          ? "environment"
+                                          : "environments"}
                                       </span>
                                     </div>
                                   </ItemContent>

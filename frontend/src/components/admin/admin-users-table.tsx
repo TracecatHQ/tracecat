@@ -653,6 +653,7 @@ export function AdminUsersTable() {
 }
 
 const defaultToolbarProps: DataTableToolbarProps<AdminUserRead> = {
+  itemLabel: "user",
   filterProps: {
     placeholder: "Search users...",
     column: "email",

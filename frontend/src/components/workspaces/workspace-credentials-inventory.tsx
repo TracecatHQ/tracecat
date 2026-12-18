@@ -914,7 +914,10 @@ function CredentialGroupContent({
         <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
           <span className={cn(statusLabel && "text-foreground")}>{status}</span>
           {environments.length > 0 ? (
-            <span>{environments.length} environment(s)</span>
+            <span>
+              {environments.length}{" "}
+              {environments.length === 1 ? "environment" : "environments"}
+            </span>
           ) : null}
         </div>
       </ItemContent>

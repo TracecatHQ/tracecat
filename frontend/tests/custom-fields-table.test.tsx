@@ -58,5 +58,8 @@ describe("CustomFieldsTable", () => {
         .map((header) => header.textContent)
     ).toEqual(["Field name", "Data type", "Reference"])
     expect(screen.getByPlaceholderText("Search fields...")).toBeInTheDocument()
+    expect(screen.getByText("1 field")).toBeInTheDocument()
+    expect(screen.queryByText("Limit")).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Next page" })).toBeNull()
   })
 })

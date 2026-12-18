@@ -309,6 +309,8 @@ export function CustomFieldsTable({
 }
 
 const defaultToolbarProps: DataTableToolbarProps<CaseFieldReadMinimal> = {
+  itemLabel: "field",
+  paginate: false,
   filterProps: {
     placeholder: "Search fields...",
     column: "display_name",

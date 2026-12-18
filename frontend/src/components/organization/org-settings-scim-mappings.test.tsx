@@ -575,6 +575,16 @@ test("a SCIM-only custom role can navigate to SCIM settings", () => {
   expect(screen.queryByText("Settings")).toBeNull()
 })
 
+test("an unconfigured directory only shows the token setup state", () => {
+  connection = null
+  renderScim()
+
+  expect(screen.getByText("SCIM is not configured")).toBeInTheDocument()
+  expect(screen.getByRole("button", { name: "Generate token" })).toBeEnabled()
+  expect(screen.queryByText("Group mappings")).not.toBeInTheDocument()
+  expect(screen.queryByText("Connect SCIM first")).not.toBeInTheDocument()
+})
+
 test("a new token is shown once alongside the base URL", async () => {
   connection = null
   issueToken.mockResolvedValue({ connection: initialConnection, token: "raw" })

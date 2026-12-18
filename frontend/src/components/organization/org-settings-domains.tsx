@@ -18,6 +18,8 @@ function formatVerificationMethod(method: string): string {
 
 const TOOLBAR_PROPS: DataTableToolbarProps<tracecat__organization__schemas__OrgDomainRead> =
   {
+    itemLabel: "domain",
+    paginate: false,
     filterProps: {
       placeholder: "Search domains...",
       column: "domain",

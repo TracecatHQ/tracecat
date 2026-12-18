@@ -6,6 +6,7 @@ import { useEffect, useState } from "react"
 import type { ScimConnectionRead } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import { CopyButton } from "@/components/copy-button"
+import { ListEmptyState } from "@/components/list-empty-state"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import {
@@ -27,14 +28,6 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
-import {
-  Empty,
-  EmptyContent,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from "@/components/ui/empty"
 import {
   RowMenu,
   RowMenuContent,
@@ -295,29 +288,23 @@ export function OrgSettingsScimConnection({
       )}
 
       {!connectionError && !connection && (
-        <Empty className="gap-4 py-12">
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <KeyRoundIcon className="size-6" />
-            </EmptyMedia>
-            <EmptyTitle>SCIM is not configured</EmptyTitle>
-            <EmptyDescription>
-              Generate a token to connect your identity provider.
-            </EmptyDescription>
-          </EmptyHeader>
-          <EmptyContent>
-            <Button
-              variant="outline"
-              onClick={() => void handleIssue().catch(() => {})}
-              disabled={canManage !== true || issueTokenIsPending}
-            >
-              {issueTokenIsPending ? (
-                <Loader2 className="mr-2 size-4 animate-spin" />
-              ) : null}
-              Generate token
-            </Button>
-          </EmptyContent>
-        </Empty>
+        <ListEmptyState
+          icon={KeyRoundIcon}
+          title="SCIM is not configured"
+          description="Generate a token to connect your identity provider."
+        >
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => void handleIssue().catch(() => {})}
+            disabled={canManage !== true || issueTokenIsPending}
+          >
+            {issueTokenIsPending ? (
+              <Loader2 className="mr-2 size-4 animate-spin" />
+            ) : null}
+            Generate token
+          </Button>
+        </ListEmptyState>
       )}
 
       <Dialog

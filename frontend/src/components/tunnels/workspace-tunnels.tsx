@@ -323,6 +323,7 @@ export function WorkspaceTunnels() {
         getRowId={(tunnel) => tunnel.id}
         emptyMessage="No matching tunnels."
         toolbarProps={{
+          itemLabel: "tunnel",
           filterProps: { placeholder: "Search tunnels...", column: "name" },
         }}
         columns={[

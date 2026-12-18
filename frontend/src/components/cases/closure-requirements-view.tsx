@@ -248,6 +248,7 @@ export function ClosureRequirementsView() {
       <DataTable
         data={rows}
         toolbarProps={{
+          itemLabel: "requirement",
           filterProps: {
             column: "name",
             placeholder: "Search requirements...",

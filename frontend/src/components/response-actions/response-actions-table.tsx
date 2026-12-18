@@ -26,9 +26,7 @@ import { ScrollBar } from "@/components/ui/scroll-area"
 import { cn } from "@/lib/utils"
 
 const HEADER_HEIGHT = 36
-const NAME_MIN_WIDTH = 220
-const TECHNIQUES_MIN_WIDTH = 320
-const ROW_PADDING = 24
+const MIN_WIDTH = 880
 
 interface TableColumn {
   key: string
@@ -45,32 +43,22 @@ function usedByLabel(taskCount: number): string {
 }
 
 const COLUMNS: TableColumn[] = [
-  { key: "type", label: "Type", width: 160 },
-  { key: "tactics", label: "D3FEND tactics", width: 160 },
+  { key: "type", label: "Type", width: 184 },
+  { key: "tactics", label: "D3FEND tactics", width: 120 },
   { key: "techniques", label: "D3FEND techniques", width: 0 },
-  { key: "revertible", label: "Revertible", width: 88 },
-  { key: "tasks", label: "Used by", width: 80 },
-  { key: "updated", label: "Updated", width: 88, sortField: "updated_at" },
-  { key: "created", label: "Created", width: 88, sortField: "created_at" },
+  { key: "revertible", label: "Revertible", width: 80 },
+  { key: "tasks", label: "Used by", width: 64 },
+  { key: "updated", label: "Updated", width: 72, sortField: "updated_at" },
+  { key: "created", label: "Created", width: 72, sortField: "created_at" },
   { key: "menu", label: "", width: 36 },
 ]
 
-// Name and techniques share the spare width; techniques get more so
-// technique names show in full.
 const GRID_TEMPLATE_COLUMNS = [
-  `minmax(${NAME_MIN_WIDTH}px, 1fr)`,
+  "minmax(0, 1fr)",
   ...COLUMNS.map((column) =>
-    column.key === "techniques"
-      ? `minmax(${TECHNIQUES_MIN_WIDTH}px, 1.6fr)`
-      : `${column.width}px`
+    column.key === "techniques" ? "minmax(0, 1.4fr)" : `${column.width}px`
   ),
 ].join(" ")
-
-const MIN_WIDTH =
-  ROW_PADDING +
-  NAME_MIN_WIDTH +
-  TECHNIQUES_MIN_WIDTH +
-  COLUMNS.reduce((total, column) => total + column.width, 0)
 
 const statusBadgeClassName = "h-5 shrink-0 px-2 text-[10px] font-normal"
 
@@ -272,7 +260,10 @@ function ResponseActionTableRow({
               </span>
             }
           />
-          <span className="truncate text-xs font-medium">
+          <span
+            className="truncate text-xs font-medium"
+            title={responseAction.title}
+          >
             {responseAction.title}
           </span>
         </div>
@@ -292,10 +283,10 @@ function ResponseActionTableRow({
             </Badge>
           ) : null}
         </div>
-        <div role="gridcell" className="min-w-0 pr-3">
+        <div role="gridcell" className="min-w-0 overflow-hidden pr-3">
           <DefendTacticBadges techniques={techniques} />
         </div>
-        <div role="gridcell" className="min-w-0 pr-3">
+        <div role="gridcell" className="min-w-0 overflow-hidden pr-3">
           <DefendTechniqueBadges techniques={techniques} />
         </div>
         <div

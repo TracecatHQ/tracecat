@@ -79,7 +79,6 @@ function ErrorAlert({ title, children }: { title: string; children?: string }) {
  * activation; active ones apply them together after one review.
  */
 export function OrgSettingsScimMappings({
-  connected,
   status,
   revoked,
   drafts,
@@ -90,8 +89,7 @@ export function OrgSettingsScimMappings({
   onDiscardDrafts,
   onReviewChanges,
 }: {
-  connected: boolean
-  status?: ScimConnectionStatus
+  status: ScimConnectionStatus
   revoked: boolean
   drafts: ScimMappingDraft[]
   removals: ExternalGroupMappingRead[]
@@ -157,25 +155,6 @@ export function OrgSettingsScimMappings({
       ) : null}
     </div>
   )
-
-  if (!connected) {
-    return (
-      <div className="space-y-4">
-        {header}
-        <Empty className="gap-4 py-12">
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <UsersIcon className="size-6" />
-            </EmptyMedia>
-            <EmptyTitle>Connect SCIM first</EmptyTitle>
-            <EmptyDescription>
-              Groups pushed by your identity provider appear here.
-            </EmptyDescription>
-          </EmptyHeader>
-        </Empty>
-      </div>
-    )
-  }
 
   // A pending connection edits drafts only, so live mappings cannot block it.
   if (
