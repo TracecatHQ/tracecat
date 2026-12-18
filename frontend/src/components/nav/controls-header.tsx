@@ -16,7 +16,6 @@ import Link from "next/link"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { type ReactNode, useCallback, useEffect, useState } from "react"
 import {
-  type CaseStatus,
   casesAddTag,
   casesCreateComment,
   casesGetCase,
@@ -863,14 +862,11 @@ function CasesActions() {
       />
     )
   } else if (view === CasesViewMode.ClosureRequirements) {
-    // Nothing to push or create here; keep disabled placeholders so the
-    // header doesn't shift when switching tabs.
     syncActions = (
       <WorkspaceResourceSyncActions
         label="closure requirements"
         branchSlug="case-closure-requirements"
-        resources={["case_field", "case_dropdown"]}
-        disabled
+        resources={["case_closure_requirements"]}
       />
     )
   } else {
@@ -960,6 +956,11 @@ function CasesSelectionActionsBar({ enabled = true }: { enabled?: boolean }) {
   const { hasEntitlement } = useEntitlements()
   const caseAddonsEnabled = hasEntitlement("case_addons")
   const shouldLoadCatalogData = enabled && selectedCount > 0
+  const { workspace, workspaceLoading } = useWorkspaceDetails({
+    enabled: shouldLoadCatalogData && caseAddonsEnabled,
+  })
+  const requiredProperties =
+    workspace?.settings?.case_closure_required_properties
   const { members, membersLoading } = useWorkspaceMembers(workspaceId, {
     enabled: shouldLoadCatalogData,
   })
@@ -977,7 +978,7 @@ function CasesSelectionActionsBar({ enabled = true }: { enabled?: boolean }) {
   )
   const [closureDialog, setClosureDialog] = useState<{
     open: boolean
-    targetStatus: CaseStatus
+    targetStatus: "closed" | "resolved"
   } | null>(null)
 
   // All callbacks must be defined before any early returns to satisfy React's rules of hooks
@@ -1163,13 +1164,15 @@ function CasesSelectionActionsBar({ enabled = true }: { enabled?: boolean }) {
   const actions: BulkAction[] = [
     ...statusOptions.map((status) => ({
       label: `Status: ${status.label}`,
+      disabled: caseAddonsEnabled && workspaceLoading,
       run: () => {
         if (
           caseAddonsEnabled &&
           (status.value === "closed" || status.value === "resolved") &&
-          (caseFieldDefinitions?.some(
-            (field) => !field.reserved && field.required_on_closure
-          ) ||
+          (requiredProperties?.length ||
+            caseFieldDefinitions?.some(
+              (field) => !field.reserved && field.required_on_closure
+            ) ||
             dropdownDefinitions?.some(
               (definition) => definition.required_on_closure
             ))
@@ -1433,7 +1436,8 @@ function CasesSelectionActionsBar({ enabled = true }: { enabled?: boolean }) {
           onOpenChange={(open) => {
             if (!open) setClosureDialog(null)
           }}
-          targetStatus={closureDialog.targetStatus as "closed" | "resolved"}
+          targetStatus={closureDialog.targetStatus}
+          requiredProperties={requiredProperties ?? undefined}
           requiredFields={
             caseFieldDefinitions?.filter(
               (f) => !f.reserved && f.required_on_closure
@@ -1450,12 +1454,8 @@ function CasesSelectionActionsBar({ enabled = true }: { enabled?: boolean }) {
               closureDialog.targetStatus === "closed" ? "Closed" : "Resolved"
             await bulkUpdateSelectedCases(
               {
+                ...data,
                 status: closureDialog.targetStatus,
-                fields: data.fields,
-                dropdown_values: data.dropdown_values.map((dv) => ({
-                  definition_id: dv.definition_id,
-                  option_id: dv.option_id,
-                })),
               },
               {
                 successTitle: `Status set to ${statusLabel}`,

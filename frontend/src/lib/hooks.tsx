@@ -388,6 +388,7 @@ import {
   getAuditWebhookTestTitle,
 } from "@/lib/audit-webhook-test"
 import { listCaseDurationDefinitions } from "@/lib/case-durations"
+import { caseClosureMessage } from "@/lib/cases/closure-message"
 import {
   activeCaseCommentInvocationIds,
   activeCaseCommentThreadInvocationIds,
@@ -4179,33 +4180,6 @@ export function useCreateCase(workspaceId: string) {
   }
 }
 
-/** Readable message for a parent close blocked by a sub-case's empty required fields. */
-export function subCaseClosureMessage(error: TracecatApiError): string | null {
-  const detail = error.body?.detail
-  if (typeof detail !== "string") {
-    return null
-  }
-  try {
-    const parsed: unknown = JSON.parse(detail)
-    if (
-      typeof parsed === "object" &&
-      parsed !== null &&
-      "case_short_id" in parsed &&
-      typeof parsed.case_short_id === "string" &&
-      "missing_fields" in parsed &&
-      Array.isArray(parsed.missing_fields) &&
-      parsed.missing_fields.every(
-        (field): field is string => typeof field === "string"
-      )
-    ) {
-      return `Sub-case ${parsed.case_short_id} is missing required fields: ${parsed.missing_fields.join(", ")}`
-    }
-  } catch {
-    return null
-  }
-  return null
-}
-
 export function useUpdateCase({
   workspaceId,
   caseId,
@@ -4241,7 +4215,7 @@ export function useUpdateCase({
           console.error("Error updating case", error)
           return toast({
             title: "Error updating case",
-            description: `An error occurred while updating the case: ${subCaseClosureMessage(error) ?? getApiErrorDetail(error) ?? "Please try again."}`,
+            description: `An error occurred while updating the case: ${caseClosureMessage(error.body?.detail) ?? getApiErrorDetail(error) ?? "Please try again."}`,
             variant: "destructive",
           })
       }

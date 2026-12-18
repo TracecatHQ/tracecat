@@ -157,8 +157,13 @@ class CaseDropdownDefinitionsService(BaseWorkspaceService):
         self,
         definition: CaseDropdownDefinition,
         params: CaseDropdownDefinitionUpdate,
+        *,
+        commit: bool = True,
     ) -> CaseDropdownDefinition:
-        """Update an existing dropdown definition."""
+        """Update an existing dropdown definition.
+
+        Pass ``commit=False`` to leave the change in the caller's transaction.
+        """
         await ensure_unmanaged(
             self.session,
             workspace_id=self.workspace_id,
@@ -192,7 +197,10 @@ class CaseDropdownDefinitionsService(BaseWorkspaceService):
         for key, value in update_data.items():
             setattr(definition, key, value)
         try:
-            await self.session.commit()
+            if commit:
+                await self.session.commit()
+            else:
+                await self.session.flush()
         except IntegrityError as err:
             await self.session.rollback()
             if not is_unique_violation(

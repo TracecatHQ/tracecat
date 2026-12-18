@@ -1,8 +1,8 @@
 import { act, renderHook } from "@testing-library/react"
 import type { ReactNode } from "react"
 import { casesUpdateCase } from "@/client"
-import type { TracecatApiError } from "@/lib/errors"
-import { subCaseClosureMessage, useUpdateCase } from "@/lib/hooks"
+import { caseClosureMessage } from "@/lib/cases/closure-message"
+import { useUpdateCase } from "@/lib/hooks"
 import { QueryClient, QueryClientProvider } from "@/lib/query"
 
 jest.mock("@/client", () => ({
@@ -70,44 +70,63 @@ describe("useUpdateCase", () => {
   })
 })
 
-describe("subCaseClosureMessage", () => {
-  function errorWithDetail(detail: unknown): TracecatApiError {
-    return {
-      name: "ApiError",
-      message: "Bad Request",
-      url: "/cases/parent",
-      status: 400,
-      statusText: "Bad Request",
-      request: { method: "PATCH", url: "/cases/parent" },
-      body: { detail },
-    }
-  }
-
+describe("caseClosureMessage", () => {
   it("formats a valid sub-case closure error", () => {
-    const error = errorWithDetail(
-      JSON.stringify({
-        case_short_id: "TC-42",
-        missing_fields: ["severity", "root_cause"],
-      })
-    )
-    expect(subCaseClosureMessage(error)).toBe(
+    const detail = JSON.stringify({
+      case_short_id: "TC-42",
+      missing_fields: ["severity", "root_cause"],
+    })
+    expect(caseClosureMessage(detail)).toBe(
       "Sub-case TC-42 is missing required fields: severity, root_cause"
     )
   })
 
   it("returns null when case_short_id or missing_fields elements are not strings", () => {
     expect(
-      subCaseClosureMessage(
-        errorWithDetail(
-          JSON.stringify({ case_short_id: 42, missing_fields: ["severity"] })
-        )
+      caseClosureMessage(
+        JSON.stringify({ case_short_id: 42, missing_fields: ["severity"] })
       )
     ).toBeNull()
     expect(
-      subCaseClosureMessage(
-        errorWithDetail(
-          JSON.stringify({ case_short_id: "TC-42", missing_fields: ["ok", 1] })
-        )
+      caseClosureMessage(
+        JSON.stringify({ case_short_id: "TC-42", missing_fields: ["ok", 1] })
+      )
+    ).toBeNull()
+  })
+
+  it("shows verdict alongside missing fields and dropdowns", () => {
+    const detail = JSON.stringify({
+      code: "closure_requirements_not_met",
+      missing_properties: ["verdict"],
+      missing_fields: ["root_cause"],
+      missing_dropdowns: ["Disposition"],
+    })
+    expect(caseClosureMessage(detail)).toBe(
+      "This case is missing required properties: Verdict; fields: root_cause; dropdowns: Disposition"
+    )
+  })
+
+  it("shows verdict alone for a blocked sub-case", () => {
+    const detail = JSON.stringify({
+      code: "closure_requirements_not_met",
+      case_short_id: "TC-42",
+      missing_properties: ["verdict"],
+      missing_fields: [],
+      missing_dropdowns: [],
+    })
+    expect(caseClosureMessage(detail)).toBe(
+      "Sub-case TC-42 is missing required properties: Verdict"
+    )
+  })
+
+  it("ignores empty and unrelated errors", () => {
+    expect(caseClosureMessage("Permission denied")).toBeNull()
+    expect(
+      caseClosureMessage(
+        JSON.stringify({
+          code: "closure_requirements_not_met",
+          missing_properties: [],
+        })
       )
     ).toBeNull()
   })

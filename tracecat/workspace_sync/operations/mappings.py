@@ -19,6 +19,7 @@ from tracecat.db.models import (
     Table,
     Trigger,
     Workflow,
+    Workspace,
     WorkspaceVariable,
 )
 from tracecat.workspace_sync.adapters.base import SyncMappingService
@@ -62,6 +63,18 @@ async def surviving_mapping_targets(
         )
     live: set[tuple[str, uuid.UUID]] = set()
     for resource_type, local_ids in selected.items():
+        if resource_type == SyncResourceType.CASE_CLOSURE_REQUIREMENTS:
+            workspace_id = await service.session.scalar(
+                select(Workspace.id)
+                .where(
+                    Workspace.id == service.workspace_id,
+                    Workspace.id.in_(local_ids),
+                )
+                .with_for_update(read=True)
+            )
+            if workspace_id is not None:
+                live.add((resource_type, workspace_id))
+            continue
         if resource_type == SyncResourceType.CASE_FIELD:
             # Case fields have derived UUIDs inside one schema, not own rows.
             await service.session.execute(

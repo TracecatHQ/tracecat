@@ -125,8 +125,14 @@ export function CaseViewMenu({
   function select(viewId: string | null) {
     setOpen(false)
     editor.close()
+    if (viewId === null) {
+      controls.selectAllCases()
+      return
+    }
     if (viewId !== active.viewId) {
       active.selectView(viewId)
+    } else {
+      controls.reset()
     }
   }
 

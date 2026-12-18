@@ -55,9 +55,11 @@ from tracecat.cases.dropdowns.service import (
 )
 from tracecat.cases.enums import (
     CaseAgentSessionInteractionOperation,
+    CaseClosureProperty,
     CasePriority,
     CaseSeverity,
     CaseStatus,
+    CaseVerdict,
     CaseVersionField,
     MentionTargetType,
 )
@@ -223,6 +225,7 @@ from tracecat.tables.service import (
 )
 from tracecat.tiers.enums import Entitlement
 from tracecat.workspace_sync.enums import SyncResourceType
+from tracecat.workspaces.schemas import WorkspaceSettings
 
 _COMMENT_TOMBSTONE_CONTENT = "Comment deleted"
 
@@ -998,25 +1001,36 @@ class CasesService(BaseWorkspaceService):
     async def _validate_closure_requirements(
         self,
         case: Case,
+        *,
+        required_properties: Sequence[CaseClosureProperty],
+        effective_verdict: CaseVerdict | None,
         pending_fields: dict[str, Any] | None,
         pending_dropdown_values: list[dict[str, Any]] | None,
     ) -> None:
-        """Validate that all required-on-closure fields and dropdowns are non-empty.
+        """Validate that all values required on closure are non-empty.
 
         Checks the merged state of current values + pending updates. Only runs
         when the CASE_ADDONS entitlement is active.
 
         Args:
             case: The case being updated.
+            required_properties: Built-in properties required by the workspace.
+            effective_verdict: The verdict after applying the pending update.
             pending_fields: Field values from the update request (merged on top of current).
             pending_dropdown_values: Dropdown values from the update request.
 
         Raises:
-            TracecatValidationError: If any required field or dropdown is empty.
+            TracecatValidationError: If any required value is empty.
         """
         if not await self.has_entitlement(Entitlement.CASE_ADDONS):
             return
 
+        missing_properties: list[CaseClosureProperty] = []
+        if (
+            CaseClosureProperty.VERDICT in required_properties
+            and effective_verdict is None
+        ):
+            missing_properties.append(CaseClosureProperty.VERDICT)
         missing_fields = await self._missing_closure_fields(case, pending_fields)
         missing_dropdowns: list[str] = []
 
@@ -1059,10 +1073,11 @@ class CasesService(BaseWorkspaceService):
                 if not current_dropdown_map.get(defn.id):
                     missing_dropdowns.append(defn.name)
 
-        if missing_fields or missing_dropdowns:
+        if missing_fields or missing_dropdowns or missing_properties:
             detail = ClosureRequirementsDetail(
                 missing_fields=missing_fields,
                 missing_dropdowns=missing_dropdowns,
+                missing_properties=missing_properties,
             ).model_dump_json()
             raise TracecatValidationError(detail)
 
@@ -1171,10 +1186,26 @@ class CasesService(BaseWorkspaceService):
         await _validate_case_assignee(self.session, set_fields.get("assignee_id"))
 
         # Validate closure requirements before any mutations
+        closure_settings: WorkspaceSettings = {}
         if (peek_status := set_fields.get("status")) and peek_status != case.status:
             if peek_status in (CaseStatus.CLOSED, CaseStatus.RESOLVED):
+                closure_settings = (
+                    await self.session.scalar(
+                        select(Workspace.settings).where(
+                            Workspace.id == self.workspace_id
+                        )
+                    )
+                    or {}
+                )
                 await self._validate_closure_requirements(
                     case,
+                    required_properties=closure_settings.get(
+                        "case_closure_required_properties"
+                    )
+                    or (),
+                    effective_verdict=params.verdict
+                    if "verdict" in set_fields
+                    else case.verdict,
                     pending_fields=set_fields.get("fields"),
                     pending_dropdown_values=dropdown_values,
                 )
@@ -1323,22 +1354,21 @@ class CasesService(BaseWorkspaceService):
             await self.events.create_event(case=case, event=event)
 
         if closed_status is not None and case.parent_id is None:
-            await self._close_sub_cases_with_parent(case, closed_status)
+            await self._close_sub_cases_with_parent(
+                case, closed_status, closure_settings
+            )
 
     async def _close_sub_cases_with_parent(
-        self, parent: Case, status: CaseStatus
+        self, parent: Case, status: CaseStatus, settings: WorkspaceSettings
     ) -> None:
         """Close a parent's open sub-cases with the parent's closing status.
 
-        Empty required-on-closure fields and dropdowns on each sub-case are
+        Empty required-on-closure values on each sub-case are
         filled from the parent, so sub-cases carry the parent's resolution.
         Runs in the caller's transaction; skipped when the workspace setting
         ``close_sub_cases_with_parent`` is false.
         """
-        settings = await self.session.scalar(
-            select(Workspace.settings).where(Workspace.id == self.workspace_id)
-        )
-        if (settings or {}).get("close_sub_cases_with_parent") is False:
+        if settings.get("close_sub_cases_with_parent") is False:
             return
         sub_cases = await self.hierarchy.lock_open_sub_cases(parent.id)
         if not sub_cases:
@@ -1352,18 +1382,34 @@ class CasesService(BaseWorkspaceService):
             events.extend(
                 await self._fill_sub_case_closure_dropdowns(parent, sub_cases)
             )
+            requires_verdict = CaseClosureProperty.VERDICT in (
+                settings.get("case_closure_required_properties") or ()
+            )
             # The parent's check covers only its own type's fields. A sub-case
             # of another type can require fields the parent could not supply.
             for sub_case in sub_cases:
-                if sub_case.case_type_version_id == parent.case_type_version_id:
-                    continue
-                if missing := await self._missing_closure_fields(sub_case, None):
+                missing_fields = []
+                if sub_case.case_type_version_id != parent.case_type_version_id:
+                    missing_fields = await self._missing_closure_fields(sub_case, None)
+                missing_properties: list[CaseClosureProperty] = []
+                if requires_verdict and sub_case.verdict is None:
+                    if parent.verdict is None:
+                        missing_properties.append(CaseClosureProperty.VERDICT)
+                    else:
+                        sub_case.verdict = parent.verdict
+                        events.append(
+                            (
+                                sub_case,
+                                VerdictChangedEvent(old=None, new=parent.verdict),
+                            )
+                        )
+                if missing_fields or missing_properties:
                     raise TracecatValidationError(
                         SubCaseClosureRequirementsDetail(
                             case_id=str(sub_case.id),
                             case_short_id=sub_case.short_id,
-                            missing_fields=missing,
-                            missing_dropdowns=[],
+                            missing_fields=missing_fields,
+                            missing_properties=missing_properties,
                         ).model_dump_json()
                     )
         for sub_case in sub_cases:
