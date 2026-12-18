@@ -65,6 +65,7 @@ from tracecat_registry.sdk.exceptions import (
     TracecatValidationError as SDKValidationError,
 )
 
+from tests.shared import add_workspace_member
 from tracecat import config
 from tracecat.auth.dependencies import (
     ExecutorWorkspaceRole,
@@ -493,10 +494,10 @@ def blob_storage_config(monkeypatch: pytest.MonkeyPatch):
 async def test_user(
     db,  # noqa: ARG001
     session: AsyncSession,
-    svc_workspace: Workspace,  # noqa: ARG001
+    svc_workspace: Workspace,
     cases_ctx: Role,  # noqa: ARG001
 ) -> User:
-    """Create a test user for assign_user tests.
+    """Create a workspace member for assign_user tests.
 
     Uses the test session which is shared with the API via dependency override.
 
@@ -516,6 +517,12 @@ async def test_user(
     )
     session.add(user)
     await session.flush()
+    await add_workspace_member(
+        session,
+        organization_id=svc_workspace.organization_id,
+        workspace_id=svc_workspace.id,
+        user_id=user.id,
+    )
     return user
 
 
