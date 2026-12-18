@@ -26,6 +26,12 @@
   `allowed_*` is the workspace override (null when using system defaults); `effective_*` is what uploads are checked against.
 </ResponseField>
 
+<ResponseField name="update_workspace_default_views" type="tool">
+  Read or update the default Cases, Runs, and Sessions views for a workspace.
+
+  With no view IDs passed, reads the current defaults (`workspace:read`). Passing any view ID updates those defaults (`workspace:update`). Only built-in or workspace-shared views can be set as defaults; personal views are rejected. Pass an empty string (`""`) to clear a default back to All cases / All runs / All sessions.
+</ResponseField>
+
 <ResponseField name="get_case_closure_requirements" type="tool">
   Read what a case needs before it can be closed or resolved: built-in properties, custom fields and dropdowns.
 

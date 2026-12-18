@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import uuid
 from collections.abc import Sequence
 
 from pydantic import UUID4
@@ -7,6 +8,7 @@ from sqlalchemy import bindparam, cast, func, select, update
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import load_only, noload
 
+from tracecat.agent.session.builtin_views import BUILTIN_AGENT_SESSION_VIEW_IDS
 from tracecat.audit.logger import audit_log
 from tracecat.auth.types import Role
 from tracecat.authz.controls import check_scopes, has_scope, require_scope
@@ -16,9 +18,12 @@ from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
 from tracecat.cases.service import CaseFieldsService
 from tracecat.db.models import (
     AgentPreset,
+    AgentSessionView,
+    CaseView,
     Membership,
     Organization,
     Ownership,
+    WorkflowRunView,
     Workspace,
 )
 from tracecat.exceptions import (
@@ -33,6 +38,7 @@ from tracecat.service import BaseOrgService
 from tracecat.tiers.entitlements import check_entitlement
 from tracecat.tiers.enums import Entitlement
 from tracecat.triggers.managed_sns.service import has_managed_sns_sources
+from tracecat.views.schemas import ViewVisibility
 from tracecat.workflow.schedules.service import WorkflowSchedulesService
 from tracecat.workspaces.delete_hooks import run_workspace_delete_hooks
 from tracecat.workspaces.schemas import (
@@ -41,6 +47,25 @@ from tracecat.workspaces.schemas import (
 )
 
 _GIT_SYNC_SETTINGS_KEYS: frozenset[str] = frozenset({"git_provider", "git_repo_url"})
+_BUILTIN_CASE_VIEW_IDS: frozenset[str] = frozenset({"assigned_to_me"})
+_DEFAULT_VIEW_TARGETS: tuple[
+    tuple[
+        str,
+        type[CaseView] | type[WorkflowRunView] | type[AgentSessionView],
+        frozenset[str],
+        str,
+    ],
+    ...,
+] = (
+    ("default_case_view_id", CaseView, _BUILTIN_CASE_VIEW_IDS, "case"),
+    ("default_run_view_id", WorkflowRunView, frozenset(), "run"),
+    (
+        "default_session_view_id",
+        AgentSessionView,
+        frozenset(BUILTIN_AGENT_SESSION_VIEW_IDS),
+        "session",
+    ),
+)
 
 
 def _required_workspace_update_scopes(
@@ -304,6 +329,38 @@ class WorkspaceService(BaseOrgService):
         settings_update = set_fields.pop("settings", missing)
         if settings_update is missing and not set_fields:
             return workspace
+
+        if isinstance(settings_update, dict):
+            for key, model, builtin_ids, label in _DEFAULT_VIEW_TARGETS:
+                if key not in settings_update:
+                    continue
+                raw_view_id = settings_update[key]
+                if raw_view_id is None:
+                    continue
+                if raw_view_id in builtin_ids:
+                    continue
+                try:
+                    parsed_view_id = uuid.UUID(raw_view_id)
+                except ValueError as exc:
+                    raise TracecatValidationError(
+                        f"Default {label} view must be a built-in or workspace-shared view in this workspace"
+                    ) from exc
+                visibility = await self.session.scalar(
+                    select(model.visibility)
+                    .where(
+                        model.workspace_id == workspace.id,
+                        model.id == parsed_view_id,
+                    )
+                    .with_for_update()
+                )
+                if visibility is None:
+                    raise TracecatValidationError(
+                        f"Default {label} view was not found in this workspace"
+                    )
+                if visibility != ViewVisibility.WORKSPACE:
+                    raise TracecatValidationError(
+                        f"Default {label} view must be shared with the workspace"
+                    )
 
         statement = update(Workspace).where(
             Workspace.organization_id == self.organization_id,

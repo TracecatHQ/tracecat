@@ -29,6 +29,9 @@ import { useMutation, useQuery, useQueryClient } from "@/lib/query"
 /** The URL search parameter that names the open run or session view. */
 export const SAVED_VIEW_PARAM = "view"
 
+/** Explicit `?view=all` override so users can open All runs/sessions even with a default view set. */
+export const ALL_SAVED_VIEWS_PARAM = "all"
+
 const VIEWS_PAGE_SIZE = 200
 // A safety stop for the page loop; 50 pages is 10,000 saved views.
 const VIEWS_MAX_PAGES = 50
@@ -253,6 +256,10 @@ export function useSavedViewMutations<QueryT>(
   const queryClient = useQueryClient()
   const invalidate = () =>
     queryClient.invalidateQueries({ queryKey: [api.key, workspaceId] })
+  const invalidateWithWorkspace = () => {
+    invalidate()
+    queryClient.invalidateQueries({ queryKey: ["workspace", workspaceId] })
+  }
 
   const createView = useMutation({
     mutationFn: (
@@ -274,11 +281,11 @@ export function useSavedViewMutations<QueryT>(
         visibility?: ViewVisibility
       }
     }) => api.update(workspaceId, viewId, requestBody),
-    onSuccess: invalidate,
+    onSuccess: invalidateWithWorkspace,
   })
   const deleteView = useMutation({
     mutationFn: (viewId: string) => api.remove(workspaceId, viewId),
-    onSuccess: invalidate,
+    onSuccess: invalidateWithWorkspace,
   })
   const pinView = useMutation({
     mutationFn: (view: SavedViewRead) => api.pin(workspaceId, view),
@@ -292,31 +299,54 @@ export function useSavedViewMutations<QueryT>(
   return { createView, updateView, deleteView, pinView, unpinView }
 }
 
-/** The view named by `?view=` in the URL, and how to switch views. */
+/** The view named by `?view=` (or workspace default), and how to switch views. */
 export interface ActiveSavedView<V extends SavedViewRead = SavedViewRead> {
-  /** The `?view=` value, or null when no view is open. */
+  /** The resolved view ID, or null when no view is open. */
   viewId: string | null
   /** The open view, or null while loading, when missing, or with none open. */
   view: V | null
   isLoading: boolean
-  /** The URL names a view the user cannot open, for example a deleted one. */
+  /** The URL explicitly names a view the user cannot open, for example a deleted one. */
   isMissing: boolean
+  /** True when `viewId` came from the workspace default rather than `?view=`. */
+  isUsingDefault: boolean
   selectView: (viewId: string | null) => void
 }
 
+/** Optional workspace default view resolution settings for `useActiveSavedView`. */
+export interface ActiveSavedViewOptions {
+  defaultViewId?: string | null
+  isDefaultLoading?: boolean
+}
+
 /**
- * Resolve `?view=` against the views the user can open.
+ * Resolve `?view=` (falling back to the workspace default view) against the
+ * views the user can open.
  *
  * The page mounts its list once per view (keyed by `viewId`) with the view's
  * filters as the starting state, so nothing has to be applied or undone later.
  */
 export function useActiveSavedView<V extends SavedViewRead>(
-  lists: SavedViewLists<V>
+  lists: SavedViewLists<V>,
+  options?: ActiveSavedViewOptions
 ): ActiveSavedView<V> {
   const searchParams = useSearchParams()
   const router = useRouter()
   const pathname = usePathname()
-  const viewId = searchParams?.get(SAVED_VIEW_PARAM) ?? null
+  const defaultViewId = options?.defaultViewId ?? null
+  const isDefaultLoading = options?.isDefaultLoading ?? false
+  const urlViewParam = searchParams?.get(SAVED_VIEW_PARAM) ?? null
+  const isUsingDefault = urlViewParam === null && defaultViewId !== null
+
+  let viewId: string | null = null
+  if (urlViewParam === ALL_SAVED_VIEWS_PARAM) {
+    viewId = null
+  } else if (urlViewParam !== null) {
+    viewId = urlViewParam
+  } else {
+    viewId = defaultViewId
+  }
+
   const view = useMemo(() => {
     if (viewId === null) return null
     const all = [...lists.builtins, ...lists.personal, ...lists.shared]
@@ -327,21 +357,33 @@ export function useActiveSavedView<V extends SavedViewRead>(
     (nextViewId: string | null) => {
       const params = new URLSearchParams(searchParams?.toString())
       if (nextViewId === null) {
-        params.delete(SAVED_VIEW_PARAM)
+        if (defaultViewId !== null) {
+          params.set(SAVED_VIEW_PARAM, ALL_SAVED_VIEWS_PARAM)
+        } else {
+          params.delete(SAVED_VIEW_PARAM)
+        }
       } else {
         params.set(SAVED_VIEW_PARAM, nextViewId)
       }
       const query = params.toString()
       router.push(query ? `${pathname}?${query}` : (pathname ?? ""))
     },
-    [pathname, router, searchParams]
+    [defaultViewId, pathname, router, searchParams]
   )
 
+  const waitingForDefault = urlViewParam === null && isDefaultLoading
+  const waitingForView = viewId !== null && view === null && lists.isLoading
+  const isLoading = waitingForDefault || waitingForView
+  // Fail open if a configured workspace default is missing or unentitled.
+  const isMissing =
+    !isUsingDefault && viewId !== null && view === null && !lists.isLoading
+
   return {
-    viewId,
+    viewId: isUsingDefault && !isLoading && view === null ? null : viewId,
     view,
-    isLoading: viewId !== null && view === null && lists.isLoading,
-    isMissing: viewId !== null && view === null && !lists.isLoading,
+    isLoading,
+    isMissing,
+    isUsingDefault,
     selectView,
   }
 }

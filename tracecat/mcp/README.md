@@ -112,6 +112,7 @@ own embedded collection truncation behavior below.
 ## Workspace settings tools
 
 - `update_workspace_attachment_types(workspace_id, allowed_extensions=None, allowed_mime_types=None)`
+- `update_workspace_default_views(workspace_id, default_case_view_id=None, default_run_view_id=None, default_session_view_id=None)`
 
 Each list replaces the workspace allowlist for case attachments, and an empty
 list restores the system defaults. Call it with no lists to read the current

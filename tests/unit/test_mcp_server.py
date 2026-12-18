@@ -1474,6 +1474,7 @@ _WORKFLOWS_DOMAIN_ANNOTATIONS = {
     "get_platform_version": "_READ_ONLY",
     "get_concurrency_limits": "_READ_ONLY",
     "update_workspace_attachment_types": "_IDEMPOTENT",
+    "update_workspace_default_views": "_IDEMPOTENT",
     "get_case_closure_requirements": "_READ_ONLY",
     "update_case_closure_requirements": "_IDEMPOTENT",
     "create_workflow": "_ADDITIVE",
@@ -1868,6 +1869,96 @@ async def test_update_workspace_attachment_types_reads_without_echoing_workspace
         await _tool(mcp_server.update_workspace_attachment_types)(
             workspace_id=str(workspace_id), allowed_extensions=[".zip"]
         )
+
+
+@pytest.mark.anyio
+async def test_update_workspace_default_views_read_write_and_scope(monkeypatch):
+    workspace_id = uuid.uuid4()
+    viewer_role = Role(
+        type="service",
+        service_id="tracecat-mcp",
+        workspace_id=workspace_id,
+        organization_id=uuid.uuid4(),
+        scopes=frozenset({"workspace:read"}),
+    )
+    editor_role = Role(
+        type="service",
+        service_id="tracecat-mcp",
+        workspace_id=workspace_id,
+        organization_id=uuid.uuid4(),
+        scopes=frozenset({"workspace:read", "workspace:update"}),
+    )
+    active_role = viewer_role
+    workspace = SimpleNamespace(
+        settings={
+            "default_case_view_id": "assigned_to_me",
+            "default_run_view_id": None,
+            "default_session_view_id": "approval_required",
+        },
+    )
+    calls: list[str] = []
+
+    class _WorkspaceService:
+        def __init__(self, _session, role):
+            _ = role
+
+        async def get_workspace(self, _workspace_id):
+            calls.append("get_workspace")
+            return workspace
+
+        async def update_workspace(self, ws, params):
+            calls.append("update_workspace")
+            patch = params.settings.model_dump(exclude_unset=True)
+            ws.settings = {**(ws.settings or {}), **patch}
+            return ws
+
+    async def _resolve(_workspace_id):
+        return workspace_id, active_role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server,
+        "get_async_session_context_manager",
+        lambda: _AsyncContext(object()),
+    )
+    monkeypatch.setattr(mcp_server, "WorkspaceService", _WorkspaceService)
+
+    # Read works with workspace:read
+    payload = _payload(
+        await _tool(mcp_server.update_workspace_default_views)(
+            workspace_id=str(workspace_id)
+        )
+    )
+    assert payload == {
+        "default_case_view_id": "assigned_to_me",
+        "default_run_view_id": None,
+        "default_session_view_id": "approval_required",
+    }
+
+    # Write fails before touching WorkspaceService when missing workspace:update
+    calls.clear()
+    with pytest.raises(ToolError, match="Missing required scope: workspace:update"):
+        await _tool(mcp_server.update_workspace_default_views)(
+            workspace_id=str(workspace_id),
+            default_case_view_id="",
+        )
+    assert calls == []
+
+    # Write succeeds with workspace:update and empty string clears default to None
+    active_role = editor_role
+    updated = _payload(
+        await _tool(mcp_server.update_workspace_default_views)(
+            workspace_id=str(workspace_id),
+            default_case_view_id="",
+            default_session_view_id="approval_required",
+        )
+    )
+    assert updated == {
+        "default_case_view_id": None,
+        "default_run_view_id": None,
+        "default_session_view_id": "approval_required",
+    }
+    assert calls == ["get_workspace", "update_workspace"]
 
 
 def _chained_workflow_stub(workflow_id: uuid.UUID) -> SimpleNamespace:

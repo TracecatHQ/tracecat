@@ -26,6 +26,9 @@ class WorkspaceSettings(TypedDict):
     validate_attachment_magic_number: NotRequired[bool | None]
     close_sub_cases_with_parent: NotRequired[bool | None]
     default_case_layout: NotRequired[CaseListLayout | None]
+    default_case_view_id: NotRequired[str | None]
+    default_run_view_id: NotRequired[str | None]
+    default_session_view_id: NotRequired[str | None]
     case_comment_tabs: NotRequired[list[CaseCommentTab] | None]
     case_closure_required_properties: NotRequired[list[CaseClosureProperty] | None]
 
@@ -41,6 +44,9 @@ class WorkspaceSettingsRead(Schema):
     validate_attachment_magic_number: bool | None = None
     close_sub_cases_with_parent: bool | None = None
     default_case_layout: CaseListLayout | None = None
+    default_case_view_id: str | None = Field(default=None)
+    default_run_view_id: str | None = Field(default=None)
+    default_session_view_id: str | None = Field(default=None)
     case_comment_tabs: list[CaseCommentTab] | None = None
     case_closure_required_properties: list[CaseClosureProperty] | None = Field(
         default=None
@@ -94,6 +100,18 @@ class WorkspaceSettingsUpdate(Schema):
     default_case_layout: CaseListLayout | None = Field(
         default=None,
         description="Case list layout members see until they pick their own: 'minimal' (grouped by status) or 'columns' (a flat table with column headers). Defaults to 'minimal'.",
+    )
+    default_case_view_id: str | None = Field(
+        default=None,
+        description="Built-in or workspace-shared case view ID opened by default when members visit Cases without a ?view= parameter. Null uses All cases.",
+    )
+    default_run_view_id: str | None = Field(
+        default=None,
+        description="Workspace-shared workflow run view ID opened by default when members visit Runs without a ?view= parameter. Null uses All runs.",
+    )
+    default_session_view_id: str | None = Field(
+        default=None,
+        description="Built-in or workspace-shared agent session view ID opened by default when members visit Sessions without a ?view= parameter. Null uses All sessions.",
     )
     case_comment_tabs: list[CaseCommentTab] | None = Field(
         default=None,

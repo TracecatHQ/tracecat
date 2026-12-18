@@ -64471,6 +64471,39 @@ export const $WorkspaceSettingsRead = {
         },
       ],
     },
+    default_case_view_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Default Case View Id",
+    },
+    default_run_view_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Default Run View Id",
+    },
+    default_session_view_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Default Session View Id",
+    },
     case_comment_tabs: {
       anyOf: [
         {
@@ -64647,6 +64680,45 @@ export const $WorkspaceSettingsUpdate = {
       ],
       description:
         "Case list layout members see until they pick their own: 'minimal' (grouped by status) or 'columns' (a flat table with column headers). Defaults to 'minimal'.",
+    },
+    default_case_view_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Default Case View Id",
+      description:
+        "Built-in or workspace-shared case view ID opened by default when members visit Cases without a ?view= parameter. Null uses All cases.",
+    },
+    default_run_view_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Default Run View Id",
+      description:
+        "Workspace-shared workflow run view ID opened by default when members visit Runs without a ?view= parameter. Null uses All runs.",
+    },
+    default_session_view_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Default Session View Id",
+      description:
+        "Built-in or workspace-shared agent session view ID opened by default when members visit Sessions without a ?view= parameter. Null uses All sessions.",
     },
     case_comment_tabs: {
       anyOf: [

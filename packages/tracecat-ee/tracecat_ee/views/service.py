@@ -8,6 +8,7 @@ from typing import Any, ClassVar, cast
 import sqlalchemy as sa
 from pydantic import BaseModel
 from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
@@ -18,6 +19,7 @@ from tracecat.db.models import (
     AgentSessionViewPin,
     WorkflowRunView,
     WorkflowRunViewPin,
+    Workspace,
 )
 from tracecat.exceptions import (
     TracecatAuthorizationError,
@@ -59,6 +61,7 @@ class SavedViewsService[QueryT: BaseModel, OrderT: str](BaseWorkspaceService):
     pin_model: ClassVar[type[SavedViewPin]]
     query_model: ClassVar[type[BaseModel]]
     shared_view_scope: ClassVar[str]
+    default_view_setting_key: ClassVar[str]
 
     # Visibility and permissions
 
@@ -182,6 +185,8 @@ class SavedViewsService[QueryT: BaseModel, OrderT: str](BaseWorkspaceService):
         ):
             self._check_visibility_change(view, params.visibility)
             view.visibility = params.visibility
+            if params.visibility == ViewVisibility.PERSONAL:
+                await self._clear_workspace_default(view.id)
         if "name" in changes and params.name is not None:
             view.name = params.name
         if "query" in changes and params.query is not None:
@@ -203,8 +208,25 @@ class SavedViewsService[QueryT: BaseModel, OrderT: str](BaseWorkspaceService):
     async def delete_view(self, view_id: uuid.UUID) -> None:
         """Delete a view the requesting user may edit. Pins go with it."""
         view = await self._get_editable(view_id)
+        await self._clear_workspace_default(view.id)
         await self.session.delete(view)
         await self.session.commit()
+
+    async def _clear_workspace_default(self, view_id: uuid.UUID) -> None:
+        """Clear the workspace default view setting if it points to ``view_id``."""
+        setting_key = self.default_view_setting_key
+        await self.session.execute(
+            sa.update(Workspace)
+            .where(
+                Workspace.id == self.workspace_id,
+                Workspace.settings[setting_key].astext == str(view_id),
+            )
+            .values(
+                settings=Workspace.settings.op("||")(
+                    sa.cast({setting_key: None}, JSONB)
+                )
+            )
+        )
 
     @requires_entitlement(Entitlement.CUSTOM_VIEWS)
     async def pin_view(

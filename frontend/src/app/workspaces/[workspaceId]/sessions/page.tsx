@@ -21,6 +21,7 @@ import {
   useSavedViews,
 } from "@/hooks/use-saved-views"
 import { useSessions } from "@/hooks/use-sessions"
+import { useWorkspaceDetails } from "@/hooks/use-workspace"
 import {
   DEFAULT_SESSION_FILTERS,
   DEFAULT_SESSION_SORT,
@@ -40,12 +41,18 @@ import { useWorkspaceId } from "@/providers/workspace-id"
 export default function SessionsPage() {
   const canReadSessions = useScopeCheck("agent:read")
   const workspaceId = useWorkspaceId()
+  const { workspace, workspaceLoading } = useWorkspaceDetails({
+    enabled: canReadSessions === true,
+  })
   const lists = useSavedViews<AgentSessionViewRead>(
     "sessions",
     workspaceId,
     canReadSessions === true
   )
-  const active = useActiveSavedView(lists)
+  const active = useActiveSavedView(lists, {
+    defaultViewId: workspace?.settings?.default_session_view_id ?? null,
+    isDefaultLoading: workspaceLoading,
+  })
 
   if (!canReadSessions) {
     return null

@@ -8,6 +8,7 @@ from typing import Literal, cast
 
 import sqlalchemy as sa
 from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -33,6 +34,7 @@ from tracecat.db.models import (
     CaseTag,
     CaseView,
     CaseViewPin,
+    Workspace,
 )
 from tracecat.exceptions import (
     TracecatAuthorizationError,
@@ -263,6 +265,8 @@ class CaseViewsService(BaseWorkspaceService):
         if "visibility" in changes and params.visibility != view.visibility:
             self._check_visibility_change(view, params.visibility)
             view.visibility = cast(CaseViewVisibility, params.visibility)
+            if params.visibility == CaseViewVisibility.PERSONAL:
+                await self._clear_workspace_default(view.id)
         if "name" in changes and params.name is not None:
             view.name = params.name
         if "query" in changes and params.query is not None:
@@ -288,8 +292,24 @@ class CaseViewsService(BaseWorkspaceService):
     async def delete_view(self, view_id: str | uuid.UUID) -> None:
         """Delete a view the requesting user may edit. Pins go with it."""
         view = await self._get_editable(view_id)
+        await self._clear_workspace_default(view.id)
         await self.session.delete(view)
         await self.session.commit()
+
+    async def _clear_workspace_default(self, view_id: uuid.UUID) -> None:
+        """Clear the workspace default case view setting if it points to ``view_id``."""
+        await self.session.execute(
+            sa.update(Workspace)
+            .where(
+                Workspace.id == self.workspace_id,
+                Workspace.settings["default_case_view_id"].astext == str(view_id),
+            )
+            .values(
+                settings=Workspace.settings.op("||")(
+                    sa.cast({"default_case_view_id": None}, JSONB)
+                )
+            )
+        )
 
     @requires_entitlement(Entitlement.CASE_ADDONS)
     async def pin_view(
