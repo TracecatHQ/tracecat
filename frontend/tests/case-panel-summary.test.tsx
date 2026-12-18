@@ -37,12 +37,63 @@ describe("CasePanelSummary", () => {
       />
     )
 
-    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" })
+    const textbox = screen.getByRole("textbox")
+    fireEvent.change(textbox, {
+      target: { value: "Confirmed phishing attempt" },
+    })
+    fireEvent.keyDown(textbox, { key: "Enter" })
 
     await waitFor(() => {
       expect(updateCase).toHaveBeenCalledWith({
-        summary: "Suspicious login activity",
+        summary: "Confirmed phishing attempt",
       })
     })
   })
+
+  it.each([false, true])(
+    "does not call updateCase on blur or enter when summary is unchanged (compact=%s)",
+    (compact) => {
+      const updateCase = jest.fn().mockResolvedValue(undefined)
+
+      render(
+        <CasePanelSummary
+          caseData={CASE_FIXTURE}
+          updateCase={updateCase}
+          compact={compact}
+        />
+      )
+
+      const textbox = screen.getByRole("textbox")
+      fireEvent.focus(textbox)
+      fireEvent.blur(textbox)
+      fireEvent.keyDown(textbox, { key: "Enter" })
+
+      expect(updateCase).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each([false, true])(
+    "calls updateCase on blur when summary changed (compact=%s)",
+    async (compact) => {
+      const updateCase = jest.fn().mockResolvedValue(undefined)
+
+      render(
+        <CasePanelSummary
+          caseData={CASE_FIXTURE}
+          updateCase={updateCase}
+          compact={compact}
+        />
+      )
+
+      const textbox = screen.getByRole("textbox")
+      fireEvent.change(textbox, { target: { value: "Updated summary" } })
+      fireEvent.blur(textbox)
+
+      await waitFor(() => {
+        expect(updateCase).toHaveBeenCalledWith({
+          summary: "Updated summary",
+        })
+      })
+    }
+  )
 })

@@ -37,6 +37,9 @@ export function CasePanelSummary({
     },
   })
   const handleSummarySubmit = async (values: SummaryFormSchema) => {
+    if (values.summary === (caseData?.summary || "")) {
+      return
+    }
     await updateCase({ summary: values.summary })
   }
 
