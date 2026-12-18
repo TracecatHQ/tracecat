@@ -284,6 +284,7 @@ describe("AppSidebar rail and panel", () => {
       "/workspaces/workspace-1/general",
       "/workspaces/workspace-1/general/workflows",
       "/workspaces/workspace-1/general/cases",
+      "/workspaces/workspace-1/general/views",
       "/workspaces/workspace-1/general/files",
     ]) {
       expect(getSettingsLink(href)).toBeNull()
@@ -296,6 +297,7 @@ describe("AppSidebar rail and panel", () => {
       ["Details", "/workspaces/workspace-1/general"],
       ["Workflows", "/workspaces/workspace-1/general/workflows"],
       ["Cases", "/workspaces/workspace-1/general/cases"],
+      ["Views", "/workspaces/workspace-1/general/views"],
       ["Files", "/workspaces/workspace-1/general/files"],
     ]) {
       expect(getSettingsLink(href)).toHaveTextContent(title)
@@ -333,6 +335,7 @@ describe("AppSidebar rail and panel", () => {
       "/workspaces/workspace-1/general",
       "/workspaces/workspace-1/general/workflows",
       "/workspaces/workspace-1/general/cases",
+      "/workspaces/workspace-1/general/views",
       "/workspaces/workspace-1/general/files",
       "/workspaces/workspace-1/tunnels",
     ])

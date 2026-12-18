@@ -2322,6 +2322,14 @@ function getPageConfig(
     }
   }
 
+  if (pagePath === "/general/views") {
+    return {
+      title: "Views",
+      parent: { label: "Settings" },
+      documentTitle: formatDocumentTitle("Workspace", "Views"),
+    }
+  }
+
   if (pagePath === "/general/files") {
     return {
       title: "Files",

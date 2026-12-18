@@ -899,6 +899,15 @@ export function AppSidebar({
         subheading: "General",
       },
       {
+        title: "Views",
+        url: `${basePath}/general/views`,
+        icon: SlidersHorizontalIcon,
+        isActive: under("/general/views"),
+        visible: canUpdateWorkspace === true,
+        heading: "Workspace",
+        subheading: "General",
+      },
+      {
         title: "Files",
         url: `${basePath}/general/files`,
         icon: FileIcon,
