@@ -2,7 +2,6 @@
 
 import { format, formatDistanceToNow } from "date-fns"
 import {
-  ChevronRightIcon,
   CircleDotIcon,
   CircleXIcon,
   GlobeIcon,
@@ -40,6 +39,10 @@ import {
 import { ListEmptyState } from "@/components/list-empty-state"
 import { ListHeaderSearch } from "@/components/list-header-search"
 import { AlertNotification } from "@/components/notifications"
+import {
+  RbacCountBadge,
+  RbacListItem,
+} from "@/components/organization/rbac-list-item"
 import { PageFilterBar, PageToolbar } from "@/components/page-toolbar"
 import {
   AlertDialog,
@@ -436,27 +439,6 @@ function StatusBadge({ status }: { status: TokenStatus | "inactive" }) {
         className={cn("size-1.5 shrink-0 rounded-full", config.dotClassName)}
       />
       <span>{config.label}</span>
-    </Badge>
-  )
-}
-
-function CountBadge({
-  label,
-  count,
-  children,
-}: {
-  label: string
-  count: number
-  children: React.ReactNode
-}) {
-  return (
-    <Badge
-      variant="secondary"
-      title={`${count} ${label}`}
-      className="h-5 shrink-0 gap-1 px-1.5 py-0 text-[10px] font-normal"
-    >
-      {children}
-      {count.toString()}
     </Badge>
   )
 }
@@ -866,91 +848,52 @@ export function WorkspaceMcpAccess() {
         {filteredUsers.map((user) => {
           const isExpanded = expandedUserId === user.user_id
           const isOwnAccess = currentUser?.id === user.user_id
-          function toggle() {
-            setExpandedUserId(isExpanded ? null : user.user_id)
-          }
-
           return (
-            <div key={user.user_id}>
-              <div
-                className={cn(
-                  "flex cursor-pointer items-center gap-3 px-3 py-2 text-left transition-colors",
-                  "hover:bg-muted/50",
-                  isExpanded && "bg-muted/30"
-                )}
-                role="button"
-                tabIndex={0}
-                onClick={toggle}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" || event.key === " ") {
-                    event.preventDefault()
-                    toggle()
-                  }
-                }}
-                aria-expanded={isExpanded}
-              >
-                <div className="flex h-7 w-7 shrink-0 items-center justify-center">
-                  <ChevronRightIcon
-                    className={cn(
-                      "size-4 text-muted-foreground transition-transform duration-200",
-                      isExpanded && "rotate-90"
-                    )}
-                  />
-                </div>
-
-                <div className="flex min-w-0 flex-1 items-center gap-3 overflow-hidden">
-                  <div className="flex min-w-0 flex-1 items-center gap-2">
-                    <UserIcon className="size-4 shrink-0 text-muted-foreground" />
-                    <span
-                      className="min-w-0 truncate text-xs font-medium"
-                      title={user.email}
-                    >
-                      {user.email}
-                    </span>
-                  </div>
-
-                  <div className="w-[90px] shrink-0">
-                    <StatusBadge
-                      status={user.is_active ? "active" : "inactive"}
-                    />
-                  </div>
-
-                  <div className="flex w-[150px] shrink-0 items-center gap-2">
-                    <CountBadge
-                      label="MCP API tokens"
-                      count={user.tokens?.length ?? 0}
-                    >
-                      <KeyRoundIcon className="size-3 shrink-0 text-muted-foreground" />
-                    </CountBadge>
-                    <CountBadge
-                      label="connections"
-                      count={user.connections?.length ?? 0}
-                    >
-                      <PlugIcon className="size-3 shrink-0 text-muted-foreground" />
-                    </CountBadge>
-                  </div>
+            <RbacListItem
+              key={user.user_id}
+              title={<span title={user.email}>{user.email}</span>}
+              icon={<UserIcon className="size-4" />}
+              badges={
+                <StatusBadge status={user.is_active ? "active" : "inactive"} />
+              }
+              isExpanded={isExpanded}
+              onExpandedChange={(expanded) =>
+                setExpandedUserId(expanded ? user.user_id : null)
+              }
+              trailing={
+                <>
+                  <RbacCountBadge
+                    label="MCP API tokens"
+                    count={user.tokens?.length ?? 0}
+                  >
+                    <KeyRoundIcon className="size-3 shrink-0 text-muted-foreground" />
+                  </RbacCountBadge>
+                  <RbacCountBadge
+                    label="connections"
+                    count={user.connections?.length ?? 0}
+                  >
+                    <PlugIcon className="size-3 shrink-0 text-muted-foreground" />
+                  </RbacCountBadge>
 
                   <span
-                    className="w-[200px] shrink-0 truncate text-xs text-muted-foreground"
+                    className="text-xs text-muted-foreground"
                     title={formatFullTimestamp(user.last_connected_at)}
                   >
                     {user.last_connected_at
                       ? `Last connected ${formatRelativeTimestamp(user.last_connected_at)}`
                       : "Never connected"}
                   </span>
-                </div>
-              </div>
-
-              {isExpanded ? (
-                <UserDetailPanel
-                  user={user}
-                  canRevoke={isOwnAccess || canManageAllUsers}
-                  onRevoke={(token) =>
-                    setRevokeTarget({ token, email: user.email })
-                  }
-                />
-              ) : null}
-            </div>
+                </>
+              }
+            >
+              <UserDetailPanel
+                user={user}
+                canRevoke={isOwnAccess || canManageAllUsers}
+                onRevoke={(token) =>
+                  setRevokeTarget({ token, email: user.email })
+                }
+              />
+            </RbacListItem>
           )
         })}
 
@@ -969,8 +912,8 @@ export function WorkspaceMcpAccess() {
   }
 
   return (
-    <div className="flex size-full flex-col">
-      <div className="shrink-0">
+    <div className="flex size-full flex-col overflow-auto">
+      <div className="sticky top-0 z-10 shrink-0 bg-background">
         <PageToolbar
           actions={
             <span className="text-xs text-muted-foreground">
@@ -1050,18 +993,9 @@ export function WorkspaceMcpAccess() {
             />
           </fieldset>
         </PageFilterBar>
-        <div className="flex h-9 items-center gap-3 border-b px-3 text-xs font-medium text-muted-foreground">
-          <div className="w-7 shrink-0" />
-          <div className="flex min-w-0 flex-1 items-center gap-3">
-            <span className="min-w-0 flex-1">User</span>
-            <span className="w-[90px] shrink-0">Status</span>
-            <span className="w-[150px] shrink-0">Credentials</span>
-            <span className="w-[200px] shrink-0">Last connected</span>
-          </div>
-        </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-auto">{renderBody()}</div>
+      <div className="flex-1">{renderBody()}</div>
 
       <CreateTokenDialog
         open={createOpen}

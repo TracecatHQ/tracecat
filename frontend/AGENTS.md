@@ -113,9 +113,10 @@ closest existing page and copy its pattern; do not invent a page-specific one.
   button, not "Clear" or an icon. No pagination footer. Leave out limit and
   pagination when a list is always small, and leave out a filter that does not
   fit compactly.
-- Members, roles and other identity lists follow the MCP access accordion
-  pattern: one row per item with badges and counts, details on expand, no
-  column band.
+- Members, Roles, Service accounts, platform Users, and MCP access use
+  accordion rows: chevron, icon, and name with badges on the row, counts and
+  last activity on the right, and details in the expanded panel. Place the
+  row menu at the trailing edge where applicable; omit the column header band.
 - Rows that open something are real links (new tab on middle- or Cmd-click).
   Every actionable row has both a trailing `...` menu and a right-click menu
   with the same items (`components/ui/row-menu.tsx`). Keep the ellipsis on

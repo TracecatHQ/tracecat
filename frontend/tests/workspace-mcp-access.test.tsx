@@ -235,6 +235,11 @@ describe("WorkspaceMcpAccess", () => {
     render(<WorkspaceMcpAccess />)
 
     expect(screen.getByText("bob.builder@example.com")).toBeInTheDocument()
+    expect(screen.queryByRole("columnheader")).not.toBeInTheDocument()
+    expect(screen.queryByText("Credentials")).not.toBeInTheDocument()
+    expect(screen.getByTitle(/MCP API tokens/)).toBeInTheDocument()
+    expect(screen.getByTitle(/connections/)).toBeInTheDocument()
+    expect(screen.getByText(/Last connected /)).toBeInTheDocument()
     expect(screen.queryByText("codex")).not.toBeInTheDocument()
 
     fireEvent.click(

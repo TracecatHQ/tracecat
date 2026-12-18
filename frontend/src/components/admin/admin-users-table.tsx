@@ -1,18 +1,33 @@
 "use client"
 
 import { zodResolver } from "@hookform/resolvers/zod"
-import { DotsHorizontalIcon } from "@radix-ui/react-icons"
-import { PlusIcon } from "lucide-react"
-import { useState } from "react"
+import {
+  type ColumnDef,
+  getCoreRowModel,
+  getFilteredRowModel,
+  getPaginationRowModel,
+  getSortedRowModel,
+  useReactTable,
+} from "@tanstack/react-table"
+import { PlusIcon, UserIcon } from "lucide-react"
+import { useMemo, useState } from "react"
 import { useForm } from "react-hook-form"
 import { z } from "zod"
 import { type AdminUserRead, ApiError } from "@/client"
 import {
-  DataTable,
-  DataTableColumnHeader,
-  type DataTableToolbarProps,
+  DataTableLimitSelect,
+  DataTablePageControls,
 } from "@/components/data-table"
+import { ListHeaderSearch } from "@/components/list-header-search"
 import { HeaderActionsPortal } from "@/components/nav/header-actions-slot"
+import {
+  RbacBadge,
+  RbacDetailRow,
+  RbacListContainer,
+  RbacListItem,
+  RbacStatusBadge,
+} from "@/components/organization/rbac-list-item"
+import { PageToolbar } from "@/components/page-toolbar"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -36,7 +51,6 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog"
-import { DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import {
   Form,
   FormControl,
@@ -50,6 +64,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import {
   RowMenu,
+  RowMenuButton,
   RowMenuContent,
   RowMenuItem,
   RowMenuSeparator,
@@ -78,7 +93,13 @@ const USER_ACTION_CONFIRM_LABELS: Record<UserActionType, string> = {
   "reset-mfa": "Reset security keys",
 }
 
+const EMPTY_USERS: AdminUserRead[] = []
+const USER_COLUMNS: ColumnDef<AdminUserRead>[] = [{ accessorKey: "email" }]
+
+/** Searchable, paginated accordion list for platform administrators. */
 export function AdminUsersTable() {
+  const [searchQuery, setSearchQuery] = useState("")
+  const [expandedUserId, setExpandedUserId] = useState<string | null>(null)
   const [selectedUser, setSelectedUser] = useState<AdminUserRead | null>(null)
   const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false)
   const [actionType, setActionType] = useState<UserActionType | null>(null)
@@ -97,6 +118,20 @@ export function AdminUsersTable() {
     resetUserMfa,
     resetMfaPending,
   } = useAdminUsers()
+  const columnFilters = useMemo(
+    () => (searchQuery ? [{ id: "email", value: searchQuery }] : []),
+    [searchQuery]
+  )
+  const table = useReactTable({
+    data: users ?? EMPTY_USERS,
+    columns: USER_COLUMNS,
+    initialState: { sorting: [{ id: "email", desc: false }] },
+    state: { columnFilters },
+    getCoreRowModel: getCoreRowModel(),
+    getFilteredRowModel: getFilteredRowModel(),
+    getSortedRowModel: getSortedRowModel(),
+    getPaginationRowModel: getPaginationRowModel(),
+  })
   const createUserForm = useForm<CreateUserFormValues>({
     resolver: zodResolver(createUserFormSchema),
     defaultValues: {
@@ -201,6 +236,81 @@ export function AdminUsersTable() {
       setActionType(null)
       setDeleteConfirmationEmail("")
     }
+  }
+
+  function renderUserActions(rowUser: AdminUserRead) {
+    const isSelf = currentUser?.id === rowUser.id
+    const isLastSuperuser = rowUser.is_superuser && superuserCount <= 1
+
+    return (
+      <RowMenu>
+        <RowMenuButton />
+        <RowMenuContent align="end">
+          <RowMenuItem
+            onSelect={() => navigator.clipboard.writeText(rowUser.id)}
+          >
+            Copy user ID
+          </RowMenuItem>
+          <RowMenuSeparator />
+          {rowUser.is_superuser ? (
+            <AlertDialogTrigger asChild>
+              <RowMenuItem
+                className="text-rose-500 focus:text-rose-600"
+                disabled={isSelf || isLastSuperuser}
+                onSelect={() => {
+                  setSelectedUser(rowUser)
+                  setActionType("demote")
+                }}
+              >
+                {isLastSuperuser
+                  ? "Cannot demote last superuser"
+                  : isSelf
+                    ? "Cannot demote yourself"
+                    : "Demote from superuser"}
+              </RowMenuItem>
+            </AlertDialogTrigger>
+          ) : (
+            <AlertDialogTrigger asChild>
+              <RowMenuItem
+                onSelect={() => {
+                  setSelectedUser(rowUser)
+                  setActionType("promote")
+                }}
+              >
+                Promote to superuser
+              </RowMenuItem>
+            </AlertDialogTrigger>
+          )}
+          <AlertDialogTrigger asChild>
+            <RowMenuItem
+              onSelect={() => {
+                setSelectedUser(rowUser)
+                setActionType("reset-mfa")
+              }}
+            >
+              Reset security keys
+            </RowMenuItem>
+          </AlertDialogTrigger>
+          <AlertDialogTrigger asChild>
+            <RowMenuItem
+              className="text-rose-500 focus:text-rose-600"
+              disabled={isSelf || isLastSuperuser}
+              onSelect={() => {
+                setSelectedUser(rowUser)
+                setActionType("delete")
+                setDeleteConfirmationEmail("")
+              }}
+            >
+              {isLastSuperuser
+                ? "Cannot delete last superuser"
+                : isSelf
+                  ? "Cannot delete yourself"
+                  : "Delete"}
+            </RowMenuItem>
+          </AlertDialogTrigger>
+        </RowMenuContent>
+      </RowMenu>
+    )
   }
 
   const createUserDialog = (
@@ -344,234 +454,86 @@ export function AdminUsersTable() {
           }
         }}
       >
-        <DataTable
-          data={users ?? []}
-          initialSortingState={[{ id: "email", desc: false }]}
-          columns={[
-            {
-              accessorKey: "email",
-              header: ({ column }) => (
-                <DataTableColumnHeader
-                  className="text-xs"
-                  column={column}
-                  title="Email"
-                />
-              ),
-              cell: ({ row }) => (
-                <div className="text-xs font-medium">
-                  {row.getValue<AdminUserRead["email"]>("email")}
-                </div>
-              ),
-              enableSorting: true,
-              enableHiding: false,
-            },
-            {
-              accessorKey: "first_name",
-              header: ({ column }) => (
-                <DataTableColumnHeader
-                  className="text-xs"
-                  column={column}
-                  title="First name"
-                />
-              ),
-              cell: ({ row }) => (
-                <div className="text-xs">
-                  {row.getValue<AdminUserRead["first_name"]>("first_name") ||
-                    "-"}
-                </div>
-              ),
-              enableSorting: true,
-              enableHiding: true,
-            },
-            {
-              accessorKey: "last_name",
-              header: ({ column }) => (
-                <DataTableColumnHeader
-                  className="text-xs"
-                  column={column}
-                  title="Last name"
-                />
-              ),
-              cell: ({ row }) => (
-                <div className="text-xs">
-                  {row.getValue<AdminUserRead["last_name"]>("last_name") || "-"}
-                </div>
-              ),
-              enableSorting: true,
-              enableHiding: true,
-            },
-            {
-              accessorKey: "role",
-              header: ({ column }) => (
-                <DataTableColumnHeader
-                  className="text-xs"
-                  column={column}
-                  title="Role"
-                />
-              ),
-              cell: ({ row }) => (
-                <div className="text-xs capitalize">
-                  {row.getValue<AdminUserRead["role"]>("role")}
-                </div>
-              ),
-              enableSorting: true,
-              enableHiding: false,
-            },
-            {
-              accessorKey: "is_superuser",
-              header: ({ column }) => (
-                <DataTableColumnHeader
-                  className="text-xs"
-                  column={column}
-                  title="Superuser"
-                />
-              ),
-              cell: ({ row }) => (
-                <div className="text-xs">
-                  {row.getValue<AdminUserRead["is_superuser"]>("is_superuser")
-                    ? "Yes"
-                    : "No"}
-                </div>
-              ),
-              enableSorting: true,
-              enableHiding: false,
-            },
-            {
-              accessorKey: "is_active",
-              header: ({ column }) => (
-                <DataTableColumnHeader
-                  className="text-xs"
-                  column={column}
-                  title="Active"
-                />
-              ),
-              cell: ({ row }) => (
-                <div className="text-xs">
-                  {row.getValue<AdminUserRead["is_active"]>("is_active")
-                    ? "Active"
-                    : "Inactive"}
-                </div>
-              ),
-              enableSorting: true,
-              enableHiding: false,
-            },
-            {
-              accessorKey: "last_login_at",
-              header: ({ column }) => (
-                <DataTableColumnHeader
-                  className="text-xs"
-                  column={column}
-                  title="Last login"
-                />
-              ),
-              cell: ({ row }) => {
-                const lastLoginAt =
-                  row.getValue<AdminUserRead["last_login_at"]>("last_login_at")
-                if (!lastLoginAt) {
-                  return <div className="text-xs text-muted-foreground">-</div>
-                }
-                const date = new Date(lastLoginAt)
-                const ago = getRelativeTime(date)
-                return (
-                  <div className="text-xs text-muted-foreground">
-                    <span>{date.toLocaleDateString()}</span>
-                    <span className="ml-1">({ago})</span>
-                  </div>
-                )
-              },
-              enableSorting: true,
-              enableHiding: false,
-            },
-            {
-              id: "actions",
-              enableHiding: false,
-              cell: ({ row }) => {
-                const rowUser = row.original
-                const isSelf = currentUser?.id === rowUser.id
-                const isLastSuperuser =
-                  rowUser.is_superuser && superuserCount <= 1
+        <PageToolbar
+          actions={
+            <>
+              <DataTablePageControls table={table} itemLabel="user" />
+              <DataTableLimitSelect table={table} />
+            </>
+          }
+        >
+          <ListHeaderSearch
+            placeholder="Search users..."
+            value={searchQuery}
+            onChange={(event) => setSearchQuery(event.target.value)}
+          />
+        </PageToolbar>
+        {table.getRowModel().rows.length === 0 ? (
+          <p className="py-8 text-center text-sm">No results.</p>
+        ) : (
+          <RbacListContainer className="divide-y divide-border/50">
+            {table.getRowModel().rows.map(({ original: user }) => {
+              const name = [user.first_name, user.last_name]
+                .filter(Boolean)
+                .join(" ")
+              const lastLogin = user.last_login_at
+                ? new Date(user.last_login_at)
+                : null
 
-                return (
-                  <RowMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button variant="ghost" className="size-8 p-0">
-                        <span className="sr-only">Open menu</span>
-                        <DotsHorizontalIcon className="size-4" />
-                      </Button>
-                    </DropdownMenuTrigger>
-                    <RowMenuContent align="end">
-                      <RowMenuItem
-                        onSelect={() =>
-                          navigator.clipboard.writeText(rowUser.id)
-                        }
-                      >
-                        Copy user ID
-                      </RowMenuItem>
-                      <RowMenuSeparator />
-                      {rowUser.is_superuser ? (
-                        <AlertDialogTrigger asChild>
-                          <RowMenuItem
-                            className="text-rose-500 focus:text-rose-600"
-                            disabled={isSelf || isLastSuperuser}
-                            onSelect={() => {
-                              setSelectedUser(rowUser)
-                              setActionType("demote")
-                            }}
-                          >
-                            {isLastSuperuser
-                              ? "Cannot demote last superuser"
-                              : isSelf
-                                ? "Cannot demote yourself"
-                                : "Demote from superuser"}
-                          </RowMenuItem>
-                        </AlertDialogTrigger>
-                      ) : (
-                        <AlertDialogTrigger asChild>
-                          <RowMenuItem
-                            onSelect={() => {
-                              setSelectedUser(rowUser)
-                              setActionType("promote")
-                            }}
-                          >
-                            Promote to superuser
-                          </RowMenuItem>
-                        </AlertDialogTrigger>
+              return (
+                <RbacListItem
+                  key={user.id}
+                  icon={<UserIcon className="size-4" />}
+                  title={user.email}
+                  badges={
+                    <>
+                      {name && (
+                        <span className="truncate text-xs text-muted-foreground">
+                          {name}
+                        </span>
                       )}
-                      <AlertDialogTrigger asChild>
-                        <RowMenuItem
-                          onSelect={() => {
-                            setSelectedUser(rowUser)
-                            setActionType("reset-mfa")
-                          }}
-                        >
-                          Reset security keys
-                        </RowMenuItem>
-                      </AlertDialogTrigger>
-                      <AlertDialogTrigger asChild>
-                        <RowMenuItem
-                          className="text-rose-500 focus:text-rose-600"
-                          disabled={isSelf || isLastSuperuser}
-                          onSelect={() => {
-                            setSelectedUser(rowUser)
-                            setActionType("delete")
-                            setDeleteConfirmationEmail("")
-                          }}
-                        >
-                          {isLastSuperuser
-                            ? "Cannot delete last superuser"
-                            : isSelf
-                              ? "Cannot delete yourself"
-                              : "Delete"}
-                        </RowMenuItem>
-                      </AlertDialogTrigger>
-                    </RowMenuContent>
-                  </RowMenu>
-                )
-              },
-            },
-          ]}
-          toolbarProps={defaultToolbarProps}
-        />
+                      <RbacBadge className="capitalize">{user.role}</RbacBadge>
+                      {user.is_superuser && <RbacBadge>Superuser</RbacBadge>}
+                      <RbacStatusBadge
+                        label={user.is_active ? "Active" : "Inactive"}
+                        tone={user.is_active ? "positive" : "muted"}
+                      />
+                    </>
+                  }
+                  isExpanded={expandedUserId === user.id}
+                  onExpandedChange={(expanded) =>
+                    setExpandedUserId(expanded ? user.id : null)
+                  }
+                  trailing={
+                    <span
+                      className="text-xs text-muted-foreground"
+                      title={lastLogin?.toLocaleString()}
+                    >
+                      {lastLogin
+                        ? `Last login ${getRelativeTime(lastLogin)}`
+                        : "Never logged in"}
+                    </span>
+                  }
+                  actions={renderUserActions(user)}
+                >
+                  <div className="space-y-2">
+                    <RbacDetailRow label="Name">{name || "-"}</RbacDetailRow>
+                    <RbacDetailRow label="Role">
+                      <span className="capitalize">{user.role}</span>
+                    </RbacDetailRow>
+                    <RbacDetailRow label="Superuser">
+                      {user.is_superuser ? "Yes" : "No"}
+                    </RbacDetailRow>
+                    <RbacDetailRow label="Created">Not available</RbacDetailRow>
+                    <RbacDetailRow label="Last login">
+                      {lastLogin?.toLocaleString() ?? "Never"}
+                    </RbacDetailRow>
+                  </div>
+                </RbacListItem>
+              )
+            })}
+          </RbacListContainer>
+        )}
         <HeaderActionsPortal>{createUserDialog}</HeaderActionsPortal>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -650,12 +612,4 @@ export function AdminUsersTable() {
       </AlertDialog>
     </div>
   )
-}
-
-const defaultToolbarProps: DataTableToolbarProps<AdminUserRead> = {
-  itemLabel: "user",
-  filterProps: {
-    placeholder: "Search users...",
-    column: "email",
-  },
 }

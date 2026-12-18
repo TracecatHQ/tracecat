@@ -3,11 +3,9 @@
 import { format, formatDistanceToNow } from "date-fns"
 import {
   BotIcon,
-  ChevronRightIcon,
   CircleCheckIcon,
   CircleDotIcon,
   CircleXIcon,
-  ClockIcon,
   KeyRoundIcon,
   PlusIcon,
   RefreshCwIcon,
@@ -48,6 +46,10 @@ import {
 import { ListHeaderSearch } from "@/components/list-header-search"
 import { HeaderActionsPortal } from "@/components/nav/header-actions-slot"
 import { AlertNotification } from "@/components/notifications"
+import {
+  RbacCountBadge,
+  RbacListItem,
+} from "@/components/organization/rbac-list-item"
 import { PageFilterBar, PageToolbar } from "@/components/page-toolbar"
 import { PermissionsEditor } from "@/components/rbac/permissions-editor"
 import {
@@ -95,11 +97,6 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip"
 import { toast } from "@/components/ui/use-toast"
 import type { TracecatApiError } from "@/lib/errors"
 import { useQuery } from "@/lib/query"
@@ -247,15 +244,6 @@ function isServiceAccountStatusValue(
   return value === "active" || value === "disabled" || value === "no-active-key"
 }
 
-const SERVICE_ACCOUNT_NAME_COLUMN_CLASS =
-  "min-w-0 w-[220px] shrink-0 truncate text-xs font-medium"
-const SERVICE_ACCOUNT_STATUS_COLUMN_CLASS = "w-[120px] shrink-0"
-const SERVICE_ACCOUNT_DESCRIPTION_COLUMN_CLASS =
-  "min-w-0 flex-1 truncate text-xs text-muted-foreground"
-const SERVICE_ACCOUNT_CREATOR_COLUMN_CLASS =
-  "w-[260px] shrink-0 truncate text-left text-xs text-muted-foreground"
-const SERVICE_ACCOUNT_SUMMARY_COLUMN_CLASS =
-  "flex w-[130px] shrink-0 items-center gap-2"
 const INLINE_NAME_HIGHLIGHT_CLASS =
   "mx-1 inline-flex rounded bg-secondary px-1.5 py-0.5 align-middle font-mono text-xs font-normal text-foreground"
 
@@ -354,36 +342,13 @@ function matchesServiceAccountSearchQuery(
 }
 
 function LastUsedIndicator({ value }: { value?: string | null }) {
-  const relativeTimestamp = formatTimestamp(value)
-  const fullTimestamp = formatFullTimestamp(value)
-  const label = !value ? "Last used: Never" : `Last used ${relativeTimestamp}`
-  const accessibleLabel = value ? `${label}; ${fullTimestamp}` : label
-
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <span
-          className={cn(
-            "flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors",
-            "hover:bg-muted hover:text-foreground focus:outline-none focus:ring-1 focus:ring-inset focus:ring-ring"
-          )}
-          tabIndex={0}
-          aria-label={accessibleLabel}
-          onClick={(event) => event.stopPropagation()}
-          onKeyDown={(event) => event.stopPropagation()}
-        >
-          <ClockIcon className="size-3.5" />
-        </span>
-      </TooltipTrigger>
-      <TooltipContent className="text-xs">
-        <div className="flex flex-col gap-1">
-          <span>{label}</span>
-          {value ? (
-            <span className="text-muted-foreground">{fullTimestamp}</span>
-          ) : null}
-        </div>
-      </TooltipContent>
-    </Tooltip>
+    <span
+      className="text-xs text-muted-foreground"
+      title={value ? formatFullTimestamp(value) : undefined}
+    >
+      {value ? `Last used ${formatTimestamp(value)}` : "Never used"}
+    </span>
   )
 }
 
@@ -853,7 +818,7 @@ export function ServiceAccountsManager({
   }
 
   return (
-    <div className="flex size-full flex-col">
+    <div className="flex size-full flex-col overflow-auto">
       {canCreate && showCreateAction ? (
         <HeaderActionsPortal>
           <Button
@@ -867,7 +832,7 @@ export function ServiceAccountsManager({
           </Button>
         </HeaderActionsPortal>
       ) : null}
-      <div className="shrink-0">
+      <div className="sticky top-0 z-10 shrink-0 bg-background">
         <PageToolbar
           actions={
             <span className="text-xs text-muted-foreground">
@@ -927,20 +892,9 @@ export function ServiceAccountsManager({
             />
           </fieldset>
         </PageFilterBar>
-        <div className="flex h-9 items-center gap-3 border-b px-3 text-xs font-medium text-muted-foreground">
-          <div className="w-7 shrink-0" />
-          <div className="flex min-w-0 flex-1 items-center gap-3">
-            <span className="w-[244px] shrink-0">Name</span>
-            <span className={SERVICE_ACCOUNT_STATUS_COLUMN_CLASS}>Status</span>
-            <span className="min-w-0 flex-1">Description</span>
-            <span className="w-[260px] shrink-0">Created by</span>
-            <span className="w-[130px] shrink-0">Access</span>
-          </div>
-          <div className="w-[92px] shrink-0" />
-        </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-auto">
+      <div className="flex-1">
         {isLoading ? (
           <div className="px-4 py-3 text-sm text-muted-foreground">
             Loading service accounts...
@@ -982,173 +936,128 @@ export function ServiceAccountsManager({
               )
 
               return (
-                <div key={serviceAccount.id}>
-                  <RowMenuTarget>
-                    <div
-                      className={cn(
-                        "group/item flex cursor-pointer items-center gap-3 px-3 py-2 text-left transition-colors",
-                        "hover:bg-muted/50",
-                        isExpanded && "bg-muted/30"
-                      )}
-                      role="button"
-                      tabIndex={0}
-                      onClick={() =>
-                        setExpandedServiceAccountId(
-                          isExpanded ? null : serviceAccount.id
-                        )
-                      }
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter" || event.key === " ") {
-                          event.preventDefault()
-                          setExpandedServiceAccountId(
-                            isExpanded ? null : serviceAccount.id
-                          )
-                        }
-                      }}
-                      aria-expanded={isExpanded}
-                    >
-                      <div className="flex h-7 w-7 shrink-0 items-center justify-center">
-                        <ChevronRightIcon
-                          className={cn(
-                            "size-4 text-muted-foreground transition-transform duration-200",
-                            isExpanded && "rotate-90"
-                          )}
-                        />
-                      </div>
-
-                      <div className="flex min-w-0 flex-1 items-center gap-3 overflow-hidden">
-                        <div className="flex min-w-0 shrink-0 items-center gap-2">
-                          <BotIcon className="size-4 shrink-0 text-muted-foreground" />
-                          <span className={SERVICE_ACCOUNT_NAME_COLUMN_CLASS}>
-                            {serviceAccount.name}
+                <RbacListItem
+                  key={serviceAccount.id}
+                  title={serviceAccount.name}
+                  icon={<BotIcon className="size-4" />}
+                  subtitle={
+                    (serviceAccount.description || ownerLabel) && (
+                      <span className="flex gap-2">
+                        {serviceAccount.description && (
+                          <span className="truncate">
+                            {serviceAccount.description}
                           </span>
-                        </div>
-
-                        <div className={SERVICE_ACCOUNT_STATUS_COLUMN_CLASS}>
-                          <Badge
-                            variant="secondary"
-                            className={cn(
-                              "h-5 shrink-0 gap-1.5 bg-secondary px-1.5 py-0 text-[10px] font-normal",
-                              statusConfig.textClassName
-                            )}
-                          >
-                            <span
-                              className={cn(
-                                "size-1.5 shrink-0 rounded-full",
-                                statusConfig.dotClassName
-                              )}
-                            />
-                            <span>{statusConfig.label}</span>
-                          </Badge>
-                        </div>
-
-                        <span
-                          className={SERVICE_ACCOUNT_DESCRIPTION_COLUMN_CLASS}
-                        >
-                          {serviceAccount.description ?? ""}
-                        </span>
-
-                        <span
-                          className={SERVICE_ACCOUNT_CREATOR_COLUMN_CLASS}
-                          title={ownerLabel ?? undefined}
-                        >
-                          {ownerLabel ? `Created by ${ownerLabel}` : ""}
-                        </span>
-
-                        <div className={SERVICE_ACCOUNT_SUMMARY_COLUMN_CLASS}>
-                          <Badge
-                            variant="secondary"
-                            className="h-5 shrink-0 gap-1 px-1.5 py-0 text-[10px] font-normal"
-                          >
-                            <ShieldIcon className="size-3 shrink-0 text-muted-foreground" />
-                            {(serviceAccount.scopes?.length ?? 0).toString()}
-                          </Badge>
-                          <Badge
-                            variant="secondary"
-                            className="h-5 shrink-0 gap-1 px-1.5 py-0 text-[10px] font-normal"
-                          >
-                            <KeyRoundIcon className="size-3 shrink-0 text-muted-foreground" />
-                            {(
-                              serviceAccount.api_key_counts?.total ?? 0
-                            ).toString()}
-                          </Badge>
-                          <LastUsedIndicator
-                            value={serviceAccount.last_used_at}
-                          />
-                        </div>
-                      </div>
-
-                      <div
-                        className="flex shrink-0 items-center gap-1 opacity-0 transition-opacity focus-within:opacity-100 group-hover/item:opacity-100"
-                        onClick={(event) => event.stopPropagation()}
-                        onKeyDown={(event) => event.stopPropagation()}
+                        )}
+                        {ownerLabel && (
+                          <span className="truncate" title={ownerLabel}>
+                            Created by {ownerLabel}
+                          </span>
+                        )}
+                      </span>
+                    )
+                  }
+                  isExpanded={isExpanded}
+                  onExpandedChange={(expanded) =>
+                    setExpandedServiceAccountId(
+                      expanded ? serviceAccount.id : null
+                    )
+                  }
+                  badges={
+                    <Badge
+                      variant="secondary"
+                      className={cn(
+                        "h-5 shrink-0 gap-1.5 bg-secondary px-1.5 py-0 text-[10px] font-normal",
+                        statusConfig.textClassName
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          "size-1.5 shrink-0 rounded-full",
+                          statusConfig.dotClassName
+                        )}
+                      />
+                      <span>{statusConfig.label}</span>
+                    </Badge>
+                  }
+                  trailing={
+                    <>
+                      <RbacCountBadge
+                        label="scopes"
+                        count={serviceAccount.scopes?.length ?? 0}
                       >
-                        <RowMenu>
-                          <RowMenuButton />
-                          <RowMenuContent>
-                            <RowMenuItem
-                              disabled={!canUpdate}
-                              onClick={() => openEditDialog(serviceAccount)}
-                              className="gap-2"
-                            >
-                              <SquarePenIcon className="size-3.5" />
-                              Edit service account
-                            </RowMenuItem>
-                            <RowMenuItem
-                              disabled={
-                                Boolean(serviceAccount.disabled_at) ||
-                                !canUpdate
-                              }
-                              onClick={() => {
-                                setIssueTarget(serviceAccount)
-                                setIssueKeyName(
-                                  serviceAccount.active_api_key?.name ??
-                                    "Primary"
-                                )
-                              }}
-                              className="gap-2"
-                            >
-                              <RefreshCwIcon className="size-3.5" />
-                              Create API key
-                            </RowMenuItem>
-                            <RowMenuItem
-                              disabled={!canDisable}
-                              onClick={() =>
-                                setActionDialogState({
-                                  type: serviceAccount.disabled_at
-                                    ? "enable"
-                                    : "disable",
-                                  serviceAccount,
-                                })
-                              }
-                              className="gap-2"
-                            >
-                              {serviceAccount.disabled_at ? (
-                                <CircleCheckIcon className="size-3.5 text-green-600" />
-                              ) : (
-                                <CircleXIcon className="size-3.5 text-destructive" />
-                              )}
-                              {serviceAccount.disabled_at
-                                ? "Enable service account"
-                                : "Disable service account"}
-                            </RowMenuItem>
-                          </RowMenuContent>
-                        </RowMenu>
-                      </div>
-                    </div>
-                  </RowMenuTarget>
-                  {isExpanded && (
-                    <ServiceAccountDetailPanel
-                      serviceAccount={serviceAccount}
-                      expanded={isExpanded}
-                      listApiKeys={listApiKeys}
-                      apiKeysQueryKeyPrefix={apiKeysQueryKeyPrefix}
-                      canUpdate={canUpdate}
-                      revokeApiKeyPending={revokeApiKeyPending}
-                      onOpenActionDialog={setActionDialogState}
-                    />
-                  )}
-                </div>
+                        <ShieldIcon className="size-3 shrink-0 text-muted-foreground" />
+                      </RbacCountBadge>
+                      <RbacCountBadge
+                        label="API keys"
+                        count={serviceAccount.api_key_counts?.total ?? 0}
+                      >
+                        <KeyRoundIcon className="size-3 shrink-0 text-muted-foreground" />
+                      </RbacCountBadge>
+                      <LastUsedIndicator value={serviceAccount.last_used_at} />
+                    </>
+                  }
+                  actions={
+                    <RowMenu>
+                      <RowMenuButton className="opacity-0 transition-opacity focus:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100" />
+                      <RowMenuContent>
+                        <RowMenuItem
+                          disabled={!canUpdate}
+                          onClick={() => openEditDialog(serviceAccount)}
+                          className="gap-2"
+                        >
+                          <SquarePenIcon className="size-3.5" />
+                          Edit service account
+                        </RowMenuItem>
+                        <RowMenuItem
+                          disabled={
+                            Boolean(serviceAccount.disabled_at) || !canUpdate
+                          }
+                          onClick={() => {
+                            setIssueTarget(serviceAccount)
+                            setIssueKeyName(
+                              serviceAccount.active_api_key?.name ?? "Primary"
+                            )
+                          }}
+                          className="gap-2"
+                        >
+                          <RefreshCwIcon className="size-3.5" />
+                          Create API key
+                        </RowMenuItem>
+                        <RowMenuItem
+                          disabled={!canDisable}
+                          onClick={() =>
+                            setActionDialogState({
+                              type: serviceAccount.disabled_at
+                                ? "enable"
+                                : "disable",
+                              serviceAccount,
+                            })
+                          }
+                          className="gap-2"
+                        >
+                          {serviceAccount.disabled_at ? (
+                            <CircleCheckIcon className="size-3.5 text-green-600" />
+                          ) : (
+                            <CircleXIcon className="size-3.5 text-destructive" />
+                          )}
+                          {serviceAccount.disabled_at
+                            ? "Enable service account"
+                            : "Disable service account"}
+                        </RowMenuItem>
+                      </RowMenuContent>
+                    </RowMenu>
+                  }
+                >
+                  <ServiceAccountDetailPanel
+                    serviceAccount={serviceAccount}
+                    expanded={isExpanded}
+                    listApiKeys={listApiKeys}
+                    apiKeysQueryKeyPrefix={apiKeysQueryKeyPrefix}
+                    canUpdate={canUpdate}
+                    revokeApiKeyPending={revokeApiKeyPending}
+                    onOpenActionDialog={setActionDialogState}
+                  />
+                </RbacListItem>
               )
             })}
           </div>
